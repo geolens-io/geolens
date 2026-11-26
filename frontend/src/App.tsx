@@ -14,6 +14,10 @@ import { SessionExpiredDialog } from '@/components/auth/SessionExpiredDialog';
 import { SessionRestoreNotice } from '@/components/auth/SessionRestoreNotice';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { preload, requires } from '@/lib/route-preload';
+import { isEmbedViewer } from '@/lib/embed-context';
+import { useAuthStore } from '@/stores/auth-store';
+
+const CHANGE_PASSWORD_PATH = '/change-password';
 
 const loadLoginPage = () =>
   import('./pages/LoginPage').then(m => ({ default: m.LoginPage }));
@@ -27,6 +31,9 @@ const VerifyEmailPage = lazy(loadVerifyEmailPage);
 const loadTrustBrowserPage = () =>
   import('./pages/TrustBrowserPage').then(m => ({ default: m.TrustBrowserPage }));
 const TrustBrowserPage = lazy(loadTrustBrowserPage);
+const loadChangePasswordPage = () =>
+  import('./pages/ChangePasswordPage').then(m => ({ default: m.ChangePasswordPage }));
+const ChangePasswordPage = lazy(loadChangePasswordPage);
 const loadOAuthCallbackPage = () =>
   import('./pages/OAuthCallbackPage').then(m => ({ default: m.OAuthCallbackPage }));
 const OAuthCallbackPage = lazy(loadOAuthCallbackPage);
@@ -102,6 +109,12 @@ const loadNotFoundPage = () =>
 const NotFoundPage = lazy(loadNotFoundPage);
 
 function RootLayout() {
+  const location = useLocation();
+  // The server refuses everything else until the password changes, so the user
+  // is kept on the one page that can change it.
+  const mustChangePassword = useAuthStore((s) => s.token !== null && s.user?.must_change_password === true);
+  const sendToPasswordChange =
+    mustChangePassword && location.pathname !== CHANGE_PASSWORD_PATH && !isEmbedViewer();
   return (
     <LazyLoadErrorBoundary>
       {/* Needs router context for the sign-in-returns-to-route action, so it
@@ -117,7 +130,15 @@ function RootLayout() {
           catalog, so that is accepted. */}
       <AnalysisJobWatcher />
       <Suspense fallback={<LoadingState />}>
-        <Outlet />
+        {sendToPasswordChange ? (
+          <Navigate
+            to={CHANGE_PASSWORD_PATH}
+            replace
+            state={{ from: location.pathname + location.search }}
+          />
+        ) : (
+          <Outlet />
+        )}
       </Suspense>
     </LazyLoadErrorBoundary>
   );
@@ -147,6 +168,7 @@ export const appRoutes = (
     <Route element={<BannerShell />}>
       <Route path="/login" element={<LoginPage />} handle={preload(loadLoginPage)} errorElement={<RouteErrorBoundary />} />
       <Route path="/login/trust" element={<TrustBrowserPage />} handle={preload(loadTrustBrowserPage)} errorElement={<RouteErrorBoundary />} />
+      <Route path={CHANGE_PASSWORD_PATH} element={<ChangePasswordPage />} handle={preload(loadChangePasswordPage)} errorElement={<RouteErrorBoundary />} />
       <Route path="/register" element={<RegisterPage />} handle={preload(loadRegisterPage)} errorElement={<RouteErrorBoundary />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} handle={preload(loadVerifyEmailPage)} errorElement={<RouteErrorBoundary />} />
       <Route path="/oauth/callback" element={<OAuthCallbackPage />} handle={preload(loadOAuthCallbackPage)} errorElement={<RouteErrorBoundary />} />

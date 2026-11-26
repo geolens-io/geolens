@@ -1,0 +1,103 @@
+import { render, screen, waitFor } from '@/test/test-utils';
+import { MemoryRouter, Routes, Route } from 'react-router';
+import userEvent from '@testing-library/user-event';
+import { ApiError } from '@/api/client';
+import { useAuthStore } from '@/stores/auth-store';
+
+vi.mock('sonner', () => ({
+  toast: { info: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
+
+vi.mock('@/api/auth', () => ({
+  changePassword: vi.fn(),
+}));
+
+const auth = vi.hoisted(() => ({
+  user: null as null | { username: string; must_change_password: boolean },
+  login: vi.fn(),
+  logout: vi.fn(),
+}));
+vi.mock('@/hooks/use-auth', () => ({ useAuth: () => auth }));
+
+import { changePassword } from '@/api/auth';
+import { ChangePasswordPage } from '../ChangePasswordPage';
+
+const mockedChange = vi.mocked(changePassword);
+
+function renderAt(from = '/maps') {
+  function Wrapper({ children: _children }: { children: React.ReactNode }) {
+    return (
+      <MemoryRouter initialEntries={[{ pathname: '/change-password', state: { from } }]}>
+        <Routes>
+          <Route path="/change-password" element={<ChangePasswordPage />} />
+          <Route path="/maps" element={<div>MAPS PAGE</div>} />
+          <Route path="/login" element={<div>LOGIN PAGE</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+  }
+  return render(<ChangePasswordPage />, { wrapper: Wrapper });
+}
+
+async function fill(current: string, next: string, confirm = next) {
+  await userEvent.type(await screen.findByLabelText('Current password'), current);
+  await userEvent.type(screen.getByLabelText('New password'), next);
+  await userEvent.type(screen.getByLabelText('Confirm new password'), confirm);
+  await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
+}
+
+describe('ChangePasswordPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    auth.user = { username: 'admin', must_change_password: true };
+    useAuthStore.setState({ token: 'token' });
+  });
+  afterEach(() => useAuthStore.setState({ token: null }));
+
+  it('changes the password, then signs back in with the new one', async () => {
+    mockedChange.mockResolvedValue(undefined);
+    auth.login.mockResolvedValue(undefined);
+    renderAt();
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Choose a new password' })).toBeInTheDocument();
+    await fill('generated-secret', 'My-New-Password-1');
+
+    await waitFor(() => expect(auth.login).toHaveBeenCalledWith('admin', 'My-New-Password-1'));
+    expect(mockedChange).toHaveBeenCalledWith('generated-secret', 'My-New-Password-1');
+  });
+
+  it('refuses mismatched new passwords without calling the server', async () => {
+    renderAt();
+
+    await fill('generated-secret', 'My-New-Password-1', 'My-New-Password-2');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("The new passwords don't match.");
+    expect(mockedChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Confirm new password')).toHaveFocus();
+  });
+
+  it('shows the server refusal and stays on the page', async () => {
+    mockedChange.mockRejectedValue(new ApiError('The current password is incorrect.', 400));
+    renderAt();
+
+    await fill('wrong', 'My-New-Password-1');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The current password is incorrect.');
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Current password')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('sends a user who has nothing to change on to where they were going', async () => {
+    auth.user = { username: 'admin', must_change_password: false };
+    renderAt('/maps');
+
+    expect(await screen.findByText('MAPS PAGE')).toBeInTheDocument();
+  });
+
+  it('sends a signed-out visitor to sign in', async () => {
+    useAuthStore.setState({ token: null });
+    renderAt();
+
+    expect(await screen.findByText('LOGIN PAGE')).toBeInTheDocument();
+  });
+});

@@ -28,12 +28,14 @@ export function useAuth() {
 
   const userRoleKey = user?.roles.join('\0') ?? '';
   const meRoleKey = meQuery.data?.roles.join('\0') ?? '';
+  const userMustChange = user?.must_change_password === true;
+  const meMustChange = meQuery.data?.must_change_password === true;
 
   useEffect(() => {
     if (!token || !meQuery.data) return;
-    if (user?.id === meQuery.data.id && userRoleKey === meRoleKey) return;
+    if (user?.id === meQuery.data.id && userRoleKey === meRoleKey && userMustChange === meMustChange) return;
     useAuthStore.setState({ user: meQuery.data });
-  }, [token, meQuery.data, user?.id, userRoleKey, meRoleKey]);
+  }, [token, meQuery.data, user?.id, userRoleKey, meRoleKey, userMustChange, meMustChange]);
 
   // Refresh 60 seconds before expiry, through the shared tryRefresh() mutex so
   // a concurrent 401-driven refresh collapses to a single /auth/refresh/ POST.
