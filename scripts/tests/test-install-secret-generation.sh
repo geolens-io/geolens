@@ -48,7 +48,7 @@ grep -q 'generated_admin_pw=true' "$INSTALL_SH" \
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pgfns="$work/pgfns.sh"
-for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists; do
+for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value ensure_admin_credentials; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" {f=1} f{print} f&&/^}/{exit}' "$INSTALL_SH" >>"$pgfns"
 done
 say() { :; }
@@ -163,5 +163,28 @@ write_env 'TILE_SIGNING_SECRET=keepme'
 ( ENV_CREATED=true; ensure_dedicated_signing_keys )
 [ "$(get_env_value TILE_SIGNING_SECRET)" = keepme ] && [ -n "$(get_env_value SESSION_SECRET_KEY)" ] \
   || { echo "FAIL: a key already set in a new .env was replaced"; exit 1; }
+
+# GEOLENS_ADMIN_PASSWORD_GENERATED=true only when this run generated the admin
+# password; an operator's own password turns a stale value off.
+run_admin() {
+  ( unset GEOLENS_ADMIN_USERNAME GEOLENS_ADMIN_PASSWORD; HAS_TTY=false
+    [ -n "${1:-}" ] && GEOLENS_ADMIN_PASSWORD="$1"
+    ensure_admin_credentials )
+}
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
+run_admin
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
+  || { echo "FAIL: a generated admin password was not marked generated"; exit 1; }
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
+run_admin 'Operator-Chosen-1'
+[ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ] \
+  || { echo "FAIL: an operator's admin password was marked generated"; exit 1; }
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD=\nGEOLENS_ADMIN_PASSWORD_GENERATED=true'
+run_admin 'Operator-Chosen-1'
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = false ] \
+  || { echo "FAIL: a stale generated marker survived an operator's password"; exit 1; }
+write_env 'GEOLENS_ADMIN_USERNAME=admin\nGEOLENS_ADMIN_PASSWORD=kept'
+run_admin
+unchanged || { echo "FAIL: existing admin credentials were changed"; exit 1; }
 
 echo "PASS: install.sh secret generation (SEC-010 / SEC-011)"

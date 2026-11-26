@@ -343,6 +343,44 @@ prompt_value() {
   printf '%s\n' "$default"
 }
 
+# Admin credentials: set only if either is empty. Honors GEOLENS_ADMIN_USERNAME /
+# GEOLENS_ADMIN_PASSWORD env vars for non-interactive installs. Sets admin_user and
+# generated_admin_pw for the closing banner.
+ensure_admin_credentials() {
+  existing_admin_user="$(get_env_value GEOLENS_ADMIN_USERNAME)"
+  existing_admin_pass="$(get_env_value GEOLENS_ADMIN_PASSWORD)"
+  generated_admin_pw=false
+  if [ -z "$existing_admin_user" ] || [ -z "$existing_admin_pass" ]; then
+    admin_user="$(prompt_value 'Admin username' 'admin' false GEOLENS_ADMIN_USERNAME)"
+    # Password: honor an explicitly-provided GEOLENS_ADMIN_PASSWORD;
+    # interactively let the operator type one (blank = generate). Otherwise
+    # GENERATE a strong password — never silently default to 'admin', which a
+    # headless `curl | sh` install would otherwise do for an internet-facing app.
+    admin_password="${GEOLENS_ADMIN_PASSWORD:-}"
+    if [ -z "$admin_password" ] && [ "$HAS_TTY" = "true" ]; then
+      admin_password="$(prompt_value 'Admin password (blank = generate a strong one)' '' true)"
+    fi
+    if [ -z "$admin_password" ]; then
+      admin_password="$(generate_password)"
+      generated_admin_pw=true
+    fi
+    update_env_value GEOLENS_ADMIN_USERNAME "$admin_user"
+    update_env_value GEOLENS_ADMIN_PASSWORD "$admin_password"
+    if [ "$generated_admin_pw" = "true" ]; then
+      # The admin created from it must choose a new password at first sign-in.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
+      # Do not echo the secret to stdout/logs; it is stored in .env.
+      say "Generated a strong admin password — retrieve it with: grep '^GEOLENS_ADMIN_PASSWORD=' .env"
+      say "The first sign-in will ask for a new password."
+    elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
+      # A value left from an earlier generated password no longer describes this one.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false
+    fi
+  else
+    say ".env already has admin credentials; leaving unchanged."
+  fi
+}
+
 # Wait up to 300s for the stack to become healthy. The migrate one-shot must
 # exit 0; every healthcheck-having service must report (healthy). A migrate
 # failure is a real failure (return 1, with its log tail). A timeout is not
@@ -574,34 +612,7 @@ main() {
 
   ensure_postgres_password
 
-  # Admin credentials: set only if either is empty. Honors GEOLENS_ADMIN_USERNAME /
-  # GEOLENS_ADMIN_PASSWORD env vars for non-interactive installs.
-  existing_admin_user="$(get_env_value GEOLENS_ADMIN_USERNAME)"
-  existing_admin_pass="$(get_env_value GEOLENS_ADMIN_PASSWORD)"
-  generated_admin_pw=false
-  if [ -z "$existing_admin_user" ] || [ -z "$existing_admin_pass" ]; then
-    admin_user="$(prompt_value 'Admin username' 'admin' false GEOLENS_ADMIN_USERNAME)"
-    # Password: honor an explicitly-provided GEOLENS_ADMIN_PASSWORD;
-    # interactively let the operator type one (blank = generate). Otherwise
-    # GENERATE a strong password — never silently default to 'admin', which a
-    # headless `curl | sh` install would otherwise do for an internet-facing app.
-    admin_password="${GEOLENS_ADMIN_PASSWORD:-}"
-    if [ -z "$admin_password" ] && [ "$HAS_TTY" = "true" ]; then
-      admin_password="$(prompt_value 'Admin password (blank = generate a strong one)' '' true)"
-    fi
-    if [ -z "$admin_password" ]; then
-      admin_password="$(generate_password)"
-      generated_admin_pw=true
-    fi
-    update_env_value GEOLENS_ADMIN_USERNAME "$admin_user"
-    update_env_value GEOLENS_ADMIN_PASSWORD "$admin_password"
-    if [ "$generated_admin_pw" = "true" ]; then
-      # Do not echo the secret to stdout/logs; it is stored in .env.
-      say "Generated a strong admin password — retrieve it with: grep '^GEOLENS_ADMIN_PASSWORD=' .env"
-    fi
-  else
-    say ".env already has admin credentials; leaving unchanged."
-  fi
+  ensure_admin_credentials
 
   # Docker Compose interpolates required MinIO variables even when the cloud-dev
   # profile is inactive, so populate generated values unless the operator already
@@ -786,6 +797,7 @@ main() {
     else
       say "  grep '^GEOLENS_ADMIN_PASSWORD=' .env"
     fi
+    say "The first sign-in will ask you to choose a new password."
   fi
 
   # Backups are DEFAULT-ON. A plain `docker compose up`

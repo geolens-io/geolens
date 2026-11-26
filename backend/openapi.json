@@ -28018,6 +28018,12 @@
             "title": "Can Reset Password",
             "type": "boolean"
           },
+          "must_change_password": {
+            "default": false,
+            "description": "Whether the user must change their password before anything else. Until they do, every other authenticated request answers 403 with code password_change_required.",
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
           "quota_usage": {
             "anyOf": [
               {
@@ -36548,7 +36554,7 @@
     },
     "/auth/change-password/": {
       "post": {
-        "description": "Change the current user's password (requires current password).",
+        "description": "Change the current user's password (requires current password).\n\nThe new password must differ from the current one. A successful change\nlifts the first-sign-in password change requirement.",
         "operationId": "change_password_auth_change_password__post",
         "requestBody": {
           "content": {

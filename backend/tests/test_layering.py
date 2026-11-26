@@ -1396,7 +1396,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/standards/ogc/filtering.py": 1343,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
-    "backend/app/modules/auth/router.py": 1541,
+    "backend/app/modules/auth/router.py": 1555,
     # The app object, its middleware and exception handlers, route registration
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
@@ -1447,7 +1447,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/platform/refresh/service.py": 1201,
     # Central settings and boot-validation debt, including the service-credential
     # http allowlist; split by configuration domain before raising further.
-    "backend/app/core/config.py": 1550,
+    "backend/app/core/config.py": 1551,
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
@@ -1496,9 +1496,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
     "backend/app/processing/analysis/tasks.py": 1426,
-    # Every credential lane resolves here, with each key scope's route rule at
-    # the one chokepoint that refuses it.
-    "backend/app/modules/auth/dependencies.py": 1012,
+    # Every credential lane resolves here, with each key scope's route rule and
+    # the pending password change refused at the one chokepoint.
+    "backend/app/modules/auth/dependencies.py": 1060,
     # Map endpoints share response assembly, visibility and ownership checks,
     # and the map_author key's limits on the routes it may write.
     "backend/app/modules/catalog/maps/router.py": 1340,
