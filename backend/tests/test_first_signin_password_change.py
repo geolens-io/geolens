@@ -58,6 +58,17 @@ async def test_flagged_user_reads_profile_but_nothing_else(
     )
 
 
+async def test_admins_see_who_must_change_their_password(
+    client: AsyncClient, admin_auth_header, test_db_session
+):
+    _, user_id = await create_user(client, admin_auth_header, "viewer")
+    await _flag(test_db_session, user_id)
+
+    one = await client.get(f"/admin/users/{user_id}", headers=admin_auth_header)
+    assert one.status_code == 200, one.text
+    assert one.json()["must_change_password"] is True
+
+
 async def test_anonymous_reads_are_unaffected(
     client: AsyncClient, admin_auth_header, test_db_session
 ):

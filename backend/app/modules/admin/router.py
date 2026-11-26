@@ -120,6 +120,7 @@ def _user_response(user: User) -> UserResponse:
         created_at=user.created_at,
         roles=sorted(r.name for r in user.roles),
         can_reset_password=user.auth_provider == "local",
+        must_change_password=user.must_change_password,
     )
 
 
@@ -289,6 +290,7 @@ async def list_users(
             created_at=u.created_at,
             roles=sorted(r.name for r in u.roles),
             can_reset_password=u.auth_provider == "local",
+            must_change_password=u.must_change_password,
             quota_usage=usage_by_user[u.id],
         )
         for u in users
