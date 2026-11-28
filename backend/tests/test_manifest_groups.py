@@ -3139,6 +3139,43 @@ async def test_a_retry_isnt_refused_for_a_share_its_queued_job_publishes(
     assert await _dataset_grants(test_db_session, dataset_id) == {groups["a"].id}
 
 
+async def test_a_publish_key_retry_isnt_refused_for_a_share_queued_signed_in(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    """Signed in, the owner queues a swap from group a to b; the same entry
+    sent again with their publish key can't make the swap, but the queued job
+    still does, so the retry answers dataset_busy, not A056."""
+    _stage_fixture()
+    user = await _admin_user(test_db_session)
+    groups = {letter: await _group(test_db_session, user.id) for letter in "ab"}
+    key = f"groups-queued-{uuid.uuid4().hex[:8]}"
+    dataset_id = await _manifest_dataset(
+        test_db_session, user, key, "restricted", "published"
+    )
+    test_db_session.add(
+        DatasetGroupGrant(dataset_id=dataset_id, group_id=groups["a"].id)
+    )
+    await test_db_session.commit()
+    entry = await _uploaded(
+        client, admin_auth_header, key, groups=[str(groups["b"].id)]
+    )
+    queued, task = await _queue_update(test_db_session, user, entry)
+    assert queued.action == "update", queued
+
+    for dry_run in (True, False):
+        user = await _admin_user(test_db_session)
+        with _publish_key(test_db_session):
+            response, _ = await _apply_entries(
+                test_db_session, user, _entries_request(entry, dry_run=dry_run)
+            )
+        [answer] = response.results
+        assert answer.errors == ["dataset_busy"], answer
+
+    job = await _run_update(test_db_session, queued, task)
+    assert (job.status, job.error_message) == ("complete", None)
+    assert await _dataset_grants(test_db_session, dataset_id) == {groups["b"].id}
+
+
 async def test_a_dry_run_refuses_a_queued_replacement_its_job_will_refuse(
     client, admin_auth_header, test_db_session, clean_tables
 ):

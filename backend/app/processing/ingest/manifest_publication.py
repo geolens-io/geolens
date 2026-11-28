@@ -247,9 +247,13 @@ async def in_flight_job_matches(
     try:
         await resolve_entry_groups(db, dataset, user, fields, existing)
     except ManifestEntryRefused:
-        # The job plans from the grants it was submitted over, so it can
-        # publish a share planned now would refuse; it isn't this entry's then.
-        if await job_is_refused(db, user, dataset, fields, existing, metadata):
+        # The job plans from the grants it was submitted over, under the
+        # credential that submitted it, so it can publish a share planned now
+        # would refuse; it isn't this entry's then.
+        by_key = bool(metadata.get(ADMITTED_PUBLISH_KEY_METADATA_KEY))
+        if by_key == is_publish_key(db) and await job_is_refused(
+            db, user, dataset, fields, existing, metadata
+        ):
             raise
         fields.messages.clear()
         return False
