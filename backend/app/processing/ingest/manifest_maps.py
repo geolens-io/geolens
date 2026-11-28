@@ -31,7 +31,10 @@ from app.processing.ingest.manifest_schemas import (
     ManifestMapResult,
     ManifestMessage,
 )
-from app.processing.ingest.manifest_sources import publication_to_catalog_fields
+from app.processing.ingest.manifest_sources import (
+    publication_to_catalog_fields,
+    published_title,
+)
 from app.processing.ingest.manifest_share_links import (
     ShareOriginUnavailable,
     minted_share_links,
@@ -90,11 +93,13 @@ def planned_publication(
     if not result.decided:
         # Its own ids aren't filtered by what the caller may grant, so the
         # dataset is judged on the groups it has.
-        return PendingManifestDataset(dataset.visibility, record_status, dataset.title)
+        return PendingManifestDataset(
+            dataset.visibility, record_status, published_title(dataset)
+        )
     return PendingManifestDataset(
         result.decided_visibility,
         record_status,
-        dataset.title,
+        published_title(dataset),
         result.planned_group_ids,
         result.role_granted,
     )

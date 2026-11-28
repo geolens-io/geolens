@@ -2421,6 +2421,29 @@ async def test_a_dry_run_judges_a_layer_on_the_groups_its_dataset_is_published_t
     assert await test_db_session.scalar(select(func.count()).select_from(Map)) == 0
 
 
+async def test_a_pending_layers_warning_names_the_title_its_job_publishes(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    """A source's own title is the dataset's once its job publishes it."""
+    _stage_fixture()
+    headers, editor = await _editor(client, test_db_session, admin_auth_header)
+    _, reader = await _editor(client, test_db_session, admin_auth_header)
+    readers = await _group(test_db_session, editor.id, reader.id)
+    key = "groups-pending-source-title"
+    entry = await _uploaded(client, headers, key)
+    entry["sources"][0]["title"] = "Street grid survey"
+
+    [without] = await _dry_run_maps(
+        test_db_session,
+        editor,
+        entry,
+        _map("groups-pending-title", _layer(dataset_key=key), groups=[str(readers.id)]),
+    )
+
+    [(_, gap)] = _layer_gaps(without)
+    assert ("Street grid survey" in gap, entry["title"] in gap) == (True, False)
+
+
 async def test_a_dry_run_judges_a_layer_on_the_groups_a_replacement_leaves(
     client, admin_auth_header, test_db_session, clean_tables
 ):
