@@ -42,6 +42,7 @@ The dev catalog is demo content, so a check that imports, re-uploads or edits wo
 - Map sharing: `GET /api/maps/{id}/share/` returns a token hint, not the raw token. To obtain a new raw token, first call `DELETE /api/maps/{id}/share/` to revoke the existing token, then call `POST /api/maps/{id}/share/`. The DELETE also revokes the map's embed tokens, so embeds of that map stop working until new ones are created.
 - A story reads at `/stories/{id}` and edits at `/stories/{id}/edit`. Copy one with `POST /api/stories/{id}/duplicate` and delete the copy afterwards.
 - A relationship reports `broken` from the dataset's stored `column_info`, not the live table.
+- A throwaway user is `POST /api/admin/users/` with `{username, password, role}` as an admin. `role` is `admin`, `editor` or `viewer` and defaults to `viewer`. The password must meet the stack's policy and fit in 72 UTF-8 bytes; the defaults are 12 characters from three of the four character classes (`PASSWORD_MIN_LENGTH`, `PASSWORD_REQUIRE_CLASSES`). For API calls as that user, `POST /api/auth/login` with a form-encoded `username` and `password` returns its tokens in the response and counts against the per-minute sign-in limit. Send it without the `X-GeoLens-Auth-Mode: cookie` header the web app adds: with that header the response replaces the browser's refresh cookie, and without it the open browser stays signed in as the admin. To check a role or sign-out in the browser, sign in through the form in a fresh browser context.
 
 ## Cleaning up
 
