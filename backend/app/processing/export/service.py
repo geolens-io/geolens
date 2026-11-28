@@ -304,6 +304,30 @@ async def read_filter_strings_as_rendered(db: AsyncSession) -> None:
     await db.execute(text("SET LOCAL standard_conforming_strings = on"))
 
 
+_QUOTED_RUN = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+
+
+def _percent_name_escaped(match: re.Match[str]) -> str:
+    run = match.group(0)
+    if "%(" not in run:
+        return run
+    return "U&" + run.replace("\\", "\\\\").replace("%", "\\0025")
+
+
+def sql_for_text(sql: str) -> str:
+    """``sql`` written so ``text()`` on asyncpg compiles it back to the same SQL.
+
+    ``sql`` is a validated filter render or a quoted name, whose ``:`` and
+    ``%`` characters are all inside quotes. text() reads ``:name`` as a bind,
+    so each colon is escaped as ``\\:``. The compiler then rewrites every
+    ``%(name)s`` in the statement as a positional parameter, quoted or not,
+    with no escape for it, so a quoted run holding ``%(`` is written in
+    PostgreSQL's ``U&`` form with each percent as ``\\0025``: the same value
+    or name. A ``U&`` string needs ``read_filter_strings_as_rendered``.
+    """
+    return _QUOTED_RUN.sub(_percent_name_escaped, sql).replace(":", "\\:")
+
+
 _DOWNLOAD_STEM_MAX_BYTES = 150
 
 
