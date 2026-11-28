@@ -424,13 +424,17 @@ async def settle_job_groups(
     if existing is None:
         return
     written = _publication_as_written(job_metadata, fields, existing.record)
+    held_to = _groups_held_to(job_metadata)
     shared_groups = None
     stored = _stored_share(job_metadata)
     if isinstance(stored, GroupShare):
         share = stored
         fields.groups = fields.group_names = None
         fields.groups_added = False
-        left_with = await _granted_now(db, existing.id)
+        # Only a job held to its entry's groups reads the grants it leaves.
+        left_with = set()
+        if held_to is not None:
+            left_with = await _granted_now(db, existing.id)
     else:
         wanted, granted = stored
         level, record_status = level_at_share(written, job_metadata, existing.record)
@@ -482,7 +486,6 @@ async def settle_job_groups(
         record_status=publication.get("record_status"),
         group_ids=grants,
     )
-    held_to = _groups_held_to(job_metadata)
     if refusal is not None:
         fields.job_refused_publishing = True
         fields.job_refused_because = refusal
