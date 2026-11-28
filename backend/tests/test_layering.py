@@ -1232,6 +1232,9 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset lifecycle.
         "backend/app/modules/catalog/maps/service_crud.py": 854,
+        # A dataset's group share and the manifest's stated-grant check of it
+        # read one level rule, which reads role grants only where they decide.
+        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
         # Page search and its counts share one candidate and semantic-window selection.
         "backend/app/modules/catalog/search/service_datasets.py": 316,
         # Shared-map audience decisions stay behind the permission extension seam,

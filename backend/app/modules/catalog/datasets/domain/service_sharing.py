@@ -108,10 +108,8 @@ async def set_dataset_groups(
         wanted |= current
     added, removed = wanted - current, current - wanted
     await refuse_unjoined_groups(session, added, actor, is_admin=is_admin)
-    visibility = level_with_groups(
-        record.visibility,
-        bool(wanted),
-        role_granted=await role_granted(session, dataset.id),
+    visibility = await _level_with_groups(
+        session, dataset.id, record.visibility, wanted
     )
     refuse_publish_key_widening_share(
         session,
@@ -161,6 +159,16 @@ async def set_dataset_groups(
     return True
 
 
+async def _level_with_groups(
+    session: AsyncSession, dataset_id: uuid.UUID, level: str, wanted: set[uuid.UUID]
+) -> str:
+    """``level_with_groups``, reading role grants only where they decide it:
+    a restricted dataset left with no group."""
+    keeps = level == "restricted" and not wanted
+    by_role = keeps and await role_granted(session, dataset_id)
+    return level_with_groups(level, bool(wanted), role_granted=by_role)
+
+
 async def dataset_share_refusal(
     session: AsyncSession,
     dataset: Dataset,
@@ -182,10 +190,8 @@ async def dataset_share_refusal(
     )
     wanted = set(group_ids)
     current = set(await session.scalars(_granted(dataset.id)))
-    visibility = level_with_groups(
-        record.visibility,
-        bool(wanted),
-        role_granted=await role_granted(session, dataset.id),
+    visibility = await _level_with_groups(
+        session, dataset.id, record.visibility, wanted
     )
     # The guard runs only where grants decide who reads, as the share's own.
     if record.visibility not in ("private", "restricted") or (
