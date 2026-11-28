@@ -2444,6 +2444,48 @@ async def test_a_pending_layers_warning_names_the_title_its_job_publishes(
     assert ("Street grid survey" in gap, entry["title"] in gap) == (True, False)
 
 
+async def test_a_replacements_blank_source_title_keeps_the_stored_one_in_warnings(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    """A replacement's publish trims its title and keeps the dataset's when
+    nothing is left, so its layer's warning names the dataset as it stays."""
+    _stage_fixture()
+    user = await _admin_user(test_db_session)
+    _, reader = await _editor(client, test_db_session, admin_auth_header)
+    readers = await _group(test_db_session, reader.id)
+    key = "groups-pending-blank-title"
+    dataset_id = await _manifest_dataset(
+        test_db_session, user, key, "private", "published"
+    )
+    await test_db_session.execute(
+        update(Record)
+        .where(
+            Record.id
+            == select(Dataset.record_id)
+            .where(Dataset.id == dataset_id)
+            .scalar_subquery()
+        )
+        .values(title="Street grid survey")
+    )
+    await test_db_session.commit()
+    entry = await _uploaded(client, admin_auth_header, key)
+    entry["sources"][0]["title"] = "   "
+
+    [without] = await _dry_run_maps(
+        test_db_session,
+        user,
+        entry,
+        _map(
+            "groups-pending-blank",
+            _layer(dataset_id=str(dataset_id)),
+            groups=[str(readers.id)],
+        ),
+    )
+
+    [(_, gap)] = _layer_gaps(without)
+    assert "'Street grid survey'" in gap, gap
+
+
 async def test_a_dry_run_judges_a_layer_on_the_groups_a_replacement_leaves(
     client, admin_auth_header, test_db_session, clean_tables
 ):

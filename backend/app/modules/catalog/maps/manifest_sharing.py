@@ -213,10 +213,15 @@ def planned_dataset(
         level = level_with_groups(
             level, bool(planned.group_ids), role_granted=planned.role_granted
         )
+    title = planned.title
+    if dataset is not None:
+        # A replacement's publish trims the title and keeps the stored one
+        # when nothing is left.
+        title = title.strip() or dataset.title
     return ShownDataset(
         key,
         dataset_id if dataset is not None else None,
-        planned.title,
+        title,
         level,
         planned.record_status,
         planned=True,
