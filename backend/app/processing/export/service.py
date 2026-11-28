@@ -307,11 +307,12 @@ async def read_filter_strings_as_rendered(db: AsyncSession) -> None:
 _QUOTED_RUN = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 
 
-def _percent_name_escaped(match: re.Match[str]) -> str:
+def _compiler_patterns_escaped(match: re.Match[str]) -> str:
     run = match.group(0)
-    if "%(" not in run:
+    if "%(" not in run and "__[" not in run:
         return run
-    return "U&" + run.replace("\\", "\\\\").replace("%", "\\0025")
+    escaped = run.replace("\\", "\\\\").replace("%", "\\0025")
+    return "U&" + escaped.replace("[", "\\005B")
 
 
 def sql_for_text(sql: str) -> str:
@@ -321,11 +322,13 @@ def sql_for_text(sql: str) -> str:
     ``%`` characters are all inside quotes. text() reads ``:name`` as a bind,
     so each colon is escaped as ``\\:``. The compiler then rewrites every
     ``%(name)s`` in the statement as a positional parameter, quoted or not,
-    with no escape for it, so a quoted run holding ``%(`` is written in
-    PostgreSQL's ``U&`` form with each percent as ``\\0025``: the same value
+    with no escape for it, and does the same to ``__[POSTCOMPILE_name]`` and
+    ``__[SCHEMA_name]`` when the statement has such parameters. So a quoted
+    run holding ``%(`` or ``__[`` is written in PostgreSQL's ``U&`` form with
+    each percent as ``\\0025`` and each bracket as ``\\005B``: the same value
     or name. A ``U&`` string needs ``read_filter_strings_as_rendered``.
     """
-    return _QUOTED_RUN.sub(_percent_name_escaped, sql).replace(":", "\\:")
+    return _QUOTED_RUN.sub(_compiler_patterns_escaped, sql).replace(":", "\\:")
 
 
 _DOWNLOAD_STEM_MAX_BYTES = 150
