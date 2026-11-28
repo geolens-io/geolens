@@ -3019,8 +3019,9 @@ async def test_a_dry_run_over_a_queued_replacement_answers_as_its_job_ends(
         )
     [again] = applied.results
     if outcome == "refused" and by_key:
-        # The share planned now is refused too, so the job isn't this entry's.
-        assert again.errors == ["dataset_busy"], again
+        # The share planned now is refused as the job's will be.
+        assert again.action == "error", again
+        assert [(m.code, m.severity) for m in again.messages] == [("A056", "error")]
     else:
         assert (again.action, again.job_id) == ("skip", queued.job_id)
         assert _job_refusals(again) == (
@@ -3042,6 +3043,7 @@ async def test_a_dry_run_over_a_queued_replacement_answers_as_its_job_ends(
         )
     else:
         assert answer.action == "error", answer
+        assert [(m.code, m.severity) for m in answer.messages] == [("A056", "error")]
         with pytest.raises(ValueError, match="groups this publish leaves out"):
             await _run_update(test_db_session, queued, task)
         assert (await _failed_job(test_db_session, queued)).status == "failed"

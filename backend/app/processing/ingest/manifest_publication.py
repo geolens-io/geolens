@@ -223,7 +223,10 @@ async def in_flight_job_matches(
     """Whether an in-flight job of an unchanged entry publishes what this
     apply would, by the same policy and to the same groups. ``fields`` then
     holds the groups that job will share with, judged as its publish judges
-    them. A version 1 apply reuses only a version 1 job."""
+    them. A version 1 apply reuses only a version 1 job.
+
+    Raises the refusal of a group change this apply would be refused, which
+    the job's publish meets too."""
     metadata = job.user_metadata or {}
     if fields is None:
         return not is_version_2(metadata)
@@ -239,12 +242,7 @@ async def in_flight_job_matches(
     except ManifestSourceError:
         fields.messages.clear()
         return False
-    try:
-        await resolve_entry_groups(db, dataset, user, fields, existing)
-    except ManifestEntryRefused:
-        # A group change this apply would be refused is not the job's.
-        fields.messages.clear()
-        return False
+    await resolve_entry_groups(db, dataset, user, fields, existing)
     _, record_status = publication_to_catalog_fields(dataset.publication)
     effective = {
         "visibility": fields.visibility,
