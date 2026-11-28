@@ -226,7 +226,8 @@ async def in_flight_job_matches(
     them. A version 1 apply reuses only a version 1 job.
 
     Raises the refusal of a group change this apply would be refused, which
-    the job's publish meets too."""
+    the job's publish meets too, and of a job the caller's roles no longer
+    cover, which its publish fails."""
     metadata = job.user_metadata or {}
     if fields is None:
         return not is_version_2(metadata)
@@ -254,6 +255,7 @@ async def in_flight_job_matches(
         effective[GROUPS_METADATA_KEY] = [str(group_id) for group_id in fields.groups]
     if not _same_policy(metadata, effective):
         return False
+    await check_job_capabilities(db, user, metadata)
     await settle_job_groups(db, user, dataset, fields, existing, metadata)
     return True
 
