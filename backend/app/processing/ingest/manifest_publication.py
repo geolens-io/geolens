@@ -46,6 +46,7 @@ from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryRefused,
     append_job_warning,
     check_job_capabilities,
+    job_is_refused,
     load_submitter,
     public_refused_message,
     resolve_entry_groups,
@@ -225,9 +226,9 @@ async def in_flight_job_matches(
     holds the groups that job will share with, judged as its publish judges
     them. A version 1 apply reuses only a version 1 job.
 
-    Raises the refusal of a group change this apply would be refused, which
-    the job's publish meets too, and of a job the caller's roles no longer
-    cover, which its publish fails."""
+    Raises the refusal of a group change this apply would be refused when
+    the job's publish will be refused too, and of a job the caller's roles
+    no longer cover, which its publish fails."""
     metadata = job.user_metadata or {}
     if fields is None:
         return not is_version_2(metadata)
@@ -243,7 +244,15 @@ async def in_flight_job_matches(
     except ManifestSourceError:
         fields.messages.clear()
         return False
-    await resolve_entry_groups(db, dataset, user, fields, existing)
+    try:
+        await resolve_entry_groups(db, dataset, user, fields, existing)
+    except ManifestEntryRefused:
+        # The job plans from the grants it was submitted over, so it can
+        # publish a share planned now would refuse; it isn't this entry's then.
+        if await job_is_refused(db, user, dataset, fields, existing, metadata):
+            raise
+        fields.messages.clear()
+        return False
     _, record_status = publication_to_catalog_fields(dataset.publication)
     effective = {
         "visibility": fields.visibility,

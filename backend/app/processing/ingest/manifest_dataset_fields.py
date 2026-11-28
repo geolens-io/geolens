@@ -502,6 +502,21 @@ async def settle_job_groups(
     fields.groups_added = False
 
 
+async def job_is_refused(
+    db: AsyncSession,
+    user: Identity,
+    dataset: ManifestDataset,
+    fields: ManifestEntryFields,
+    existing: Any,
+    job_metadata: dict,
+) -> bool:
+    """Whether the job storing ``job_metadata`` will be refused, judged by
+    ``settle_job_groups`` as a queued job is. ``fields`` doesn't change."""
+    trial = replace(fields, messages=[])
+    await settle_job_groups(db, user, dataset, trial, existing, job_metadata)
+    return trial.job_refusal is not None
+
+
 async def refuse_a_share_its_job_refuses(
     db: AsyncSession,
     user: Identity,
