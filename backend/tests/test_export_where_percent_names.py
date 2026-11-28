@@ -20,21 +20,22 @@ _NAMES = [
     "a%%b",
     "a:b",
     "plain",
+    "\\%(limit)s:\\",
 ]
 _WORLD = [-180.0, -90.0, 180.0, 90.0]
 
 # (filter, rows it selects as written, whether the request carries a bbox)
 _CASES = [
     ("name = '%(limit)s'", 1, False),
-    ("'%(limit)s' <> '$1'", 8, False),
+    ("'%(limit)s' <> '$1'", 9, False),
     ("name = '%(minx)s'", 1, True),
     ("name = '%(__cap)s'", 1, True),
     ("name LIKE '%(former)school%'", 1, False),
-    ("name LIKE '%(%' OR name = 'a%%b'", 5, False),
+    ("name LIKE '%(%' OR name = 'a%%b'", 6, False),
     ("name LIKE '100%'", 1, False),
     ("\"%(label)s\" = '%(limit)s'", 1, False),
     ("name = 'a:b' OR name = '%(limit)s'", 2, False),
-    ("name <> '\\%(limit)s:\\'", 8, True),
+    ("name = '\\%(limit)s:\\'", 1, True),
 ]
 _IDS = [f"case{i}" for i in range(len(_CASES))]
 
@@ -72,15 +73,23 @@ def _render(where: str) -> str:
     return validate_where_clause(where, _COLUMNS)
 
 
-async def _driver_count(session, table: str, where: str, bbox: bool) -> int:
-    """The rows the render selects with no SQLAlchemy compile, as ogr2ogr reads it."""
+async def _driver_names(session, table: str, where: str, bbox: bool) -> list[str]:
+    """The names the render selects with no SQLAlchemy compile, as ogr2ogr reads it.
+
+    ogr2ogr turns standard_conforming_strings on for its connection. The read
+    does the same in a transaction of its own, which ends before the export
+    runs so the export has to set the mode itself.
+    """
     envelope = " AND geom_4326 && ST_MakeEnvelope(-180, -90, 180, 90, 4326)"
     conn = await session.connection()
+    await conn.exec_driver_sql("SET LOCAL standard_conforming_strings = on")
     result = await conn.exec_driver_sql(
-        f"SELECT COUNT(*) FROM data.{table} WHERE ({_render(where)})"
+        f"SELECT name FROM data.{table} WHERE ({_render(where)})"
         + (envelope if bbox else "")
     )
-    return result.scalar_one()
+    names = sorted(result.scalars().all())
+    await session.rollback()
+    return names
 
 
 @pytest.mark.anyio
@@ -90,7 +99,8 @@ async def test_the_count_reads_the_filter_as_written(
 ):
     from app.processing.export import selection
 
-    assert await _driver_count(test_db_session, percent_table, where, bbox) == expected
+    names = await _driver_names(test_db_session, percent_table, where, bbox)
+    assert len(names) == expected
     count = await selection._count_selected_features(
         test_db_session,
         table_name=percent_table,
@@ -133,7 +143,8 @@ async def test_the_geoparquet_count_reads_the_filter_as_written(
 ):
     from app.processing.export import parquet
 
-    assert await _driver_count(test_db_session, percent_table, where, bbox) == expected
+    names = await _driver_names(test_db_session, percent_table, where, bbox)
+    assert len(names) == expected
     # The plan refuses a selection over the cap, so the count is exactly
     # ``expected`` when a cap of ``expected`` passes and one below refuses.
     monkeypatch.setattr(parquet, "_MAX_EXPORT_FEATURES", expected)
@@ -164,15 +175,7 @@ async def test_the_geoparquet_stream_reads_the_filter_as_written(
 
     from app.processing.export.parquet import export_parquet, plan_parquet_export
 
-    driver_names = sorted(
-        (
-            await (await test_db_session.connection()).exec_driver_sql(
-                f"SELECT name FROM data.{percent_table} WHERE ({_render(where)})"
-            )
-        )
-        .scalars()
-        .all()
-    )
+    driver_names = await _driver_names(test_db_session, percent_table, where, bbox)
     assert len(driver_names) == expected
     plan = await plan_parquet_export(
         test_db_session,
