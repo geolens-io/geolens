@@ -315,7 +315,7 @@ async def test_non_finite_bbox_rejected_by_stac_search_post(
 
 @pytest.mark.anyio
 async def test_collection_items_empty_bbox_is_400_and_absent_is_200(
-    client: AsyncClient,
+    client: AsyncClient, stac_raster_dataset: Dataset
 ):
     """An explicitly empty bbox is refused; omitting it keeps working."""
     url = f"/stac/collections/{STAC_UNASSIGNED}/items"
