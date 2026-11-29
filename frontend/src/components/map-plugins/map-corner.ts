@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 
+/** Gap kept between the credits and anything resting above them. */
+export const ATTRIBUTION_GAP_PX = 12;
+/** Resting `bottom` of the bottom anchors, in px: clears the scale control and badge (left), the map edge (right). */
+export const BOTTOM_FLOOR_PX = { 'bottom-left': 56, 'bottom-right': 16 } as const;
+
 export interface MapCorner {
   /** Distance from the map's bottom edge to the top of the credits corner; 0 with no credits. */
   height: number;
-  /** Distance from the viewport's bottom edge to the top of the credits corner; 0 with no credits. */
+  /** Distance from the viewport's bottom edge to the top of the credits corner; 0 with no credits or while they are folded to their button. */
   clearance: number;
   /** The map's own height. */
   mapHeight: number;
@@ -30,9 +35,15 @@ export function observeMapCorner(
     // bottom edge, which a docked table would otherwise count as credits.
     const hasCredits = corner.offsetHeight > 0;
     const top = corner.getBoundingClientRect().top;
+    // A folded control is only its button, which toasts may rest beside.
+    const attribution = corner.querySelector('.maplibregl-ctrl-attrib');
+    const folded =
+      !!attribution &&
+      attribution.classList.contains('maplibregl-compact') &&
+      !attribution.classList.contains('maplibregl-compact-show');
     onChange({
       height: hasCredits ? Math.max(0, container.getBoundingClientRect().bottom - top) : 0,
-      clearance: hasCredits ? Math.max(0, window.innerHeight - top) : 0,
+      clearance: hasCredits && !folded ? Math.max(0, window.innerHeight - top) : 0,
       mapHeight: container.offsetHeight,
       controlsBottom:
         controls && controls.offsetHeight > 0

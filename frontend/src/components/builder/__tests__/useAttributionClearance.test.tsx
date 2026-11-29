@@ -106,6 +106,22 @@ describe('useAttributionClearance', () => {
     expect(read(CLEARANCE)).toBe('294px');
   });
 
+  it('leaves toasts alone while the credits are folded to their button', () => {
+    const m = mapWithCorner(44, 756);
+    const control = document.createElement('details');
+    control.className = 'maplibregl-ctrl-attrib maplibregl-compact';
+    m.corner.append(control);
+    render(<Probe map={m.map} />);
+    // The rail still has to clear the button; toasts need not rise for it.
+    expect(read(HEIGHT)).toBe('44px');
+    expect(read(CLEARANCE)).toBe('0px');
+
+    control.classList.add('maplibregl-compact-show');
+    m.set({ height: 88, top: 712 });
+    resized(m.corner);
+    expect(read(CLEARANCE)).toBe('88px');
+  });
+
   it('clears the variables when the map goes away', () => {
     const m = mapWithCorner(40, 760);
     const { unmount } = render(<Probe map={m.map} />);

@@ -16,6 +16,7 @@ import { buildTileTransformRequest, featureGid, isMvtSourceLayerConfigReady, ref
 import { useMapSelectionStore } from '@/stores/map-selection-store';
 import { toMapLibreAttribution } from '@/lib/attribution-safety';
 import { useAttributionClearance } from './useAttributionClearance';
+import { useCollapsedAttribution } from './useCollapsedAttribution';
 import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
 import { isRasterTileAuthError, isRefreshableRasterAuthError, logUnhandledMapError } from '@/lib/map-error-log';
 import { useTileTokens, useInvalidateTileTokens } from '@/hooks/use-tile-token';
@@ -238,6 +239,7 @@ export const BuilderMap = memo(function BuilderMap({
   // State mirror of mapRef.current so MapCoordReadout consumes the map via
   // state rather than reading a ref during render.
   const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
+  useCollapsedAttribution(mapInstance);
   useAttributionClearance(mapInstance);
   const [tilesLoading, setTilesLoading] = useState(false);
   const [basemapNotice, setBasemapNotice] = useState<'style' | 'tiles' | null>(null);
