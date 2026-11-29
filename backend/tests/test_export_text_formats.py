@@ -21,6 +21,8 @@ from tests.factories import create_dataset, get_user_id
 
 async def _make_table(session, geom_type: str, srid: int, rows: list[tuple]) -> str:  # noqa: E501
     """A GeoLens-shaped table: ``geom`` in ``srid`` plus a generated ``geom_4326``."""
+    from app.processing.ingest.metadata_projection import _geom_4326_expr
+
     table = f"exp_gl_{uuid.uuid4().hex[:12]}"
     # An untyped column holds every dimension (Z, M, ZM).
     typmod = "" if geom_type == "Geometry" else f"({geom_type}, {{srid}})"
@@ -29,7 +31,7 @@ async def _make_table(session, geom_type: str, srid: int, rows: list[tuple]) -> 
             f"CREATE TABLE data.{table} (gid serial PRIMARY KEY, name varchar, "
             f"geom geometry{typmod.format(srid=srid)}, "
             f"geom_4326 geometry{typmod.format(srid=4326)} "
-            "GENERATED ALWAYS AS (ST_Transform(geom, 4326)) STORED)"
+            f"GENERATED ALWAYS AS ({_geom_4326_expr(srid)}) STORED)"
         )
     )
     for name, wkt in rows:

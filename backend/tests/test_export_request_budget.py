@@ -208,10 +208,13 @@ class TestExportSubprocessBudget:
         reserve = export_ogr.export_post_work_reserve_seconds()
         expected = EDGE_PROXY_READ_TIMEOUT_SECONDS - 100 - reserve
         assert seen["timeout"] == pytest.approx(expected, abs=1)
-        # libpq wants an integer number of milliseconds.
+        # libpq wants an integer number of milliseconds. The string settings
+        # are fixed at connect so a KML prelude's filter reads as validated.
         assert seen["env"]["PGOPTIONS"] == (
-            f"-c statement_timeout={int(seen['timeout'] * 1000)}"
+            f"-c statement_timeout={int(seen['timeout'] * 1000)} "
+            "-c standard_conforming_strings=on"
         )
+        assert seen["env"]["PGCLIENTENCODING"] == "UTF8"
 
     @pytest.mark.anyio
     async def test_the_deadline_terminates_the_child(self, monkeypatch, tmp_path):
