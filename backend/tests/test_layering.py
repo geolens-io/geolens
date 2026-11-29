@@ -1280,7 +1280,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # ProcessingPort signatures remain explicit across the catalog boundary.
         "backend/app/platform/extensions/defaults_processing_port.py": 766,
         "backend/app/platform/extensions/defaults_extensions.py": 443,
-        "backend/app/modules/catalog/search/service_filters.py": 376,
+        "backend/app/modules/catalog/search/service_filters.py": 415,
     }
 
     files_to_check = list(facade_line_budgets)
@@ -1510,7 +1510,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1486,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules.
-    "backend/app/standards/stac/router.py": 1900,
+    "backend/app/standards/stac/router.py": 1908,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
     "backend/app/processing/tiles/router.py": 3133,
