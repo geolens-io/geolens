@@ -1050,7 +1050,7 @@ async def get_collection_items(
 
     stmt = _base_published_raster_query(user, user_roles).where(collection_scope)
 
-    if bbox:
+    if bbox is not None:
         try:
             bbox_vals = parse_bbox(bbox)
         except (ValueError, TypeError) as e:
@@ -1136,7 +1136,7 @@ async def get_collection_items(
 
     base_href = f"{stac_api_url}/collections/{collection_id}/items"
     active_params: dict[str, str] = {}
-    if bbox:
+    if bbox is not None:
         active_params["bbox"] = bbox
     if datetime_param:
         active_params["datetime"] = datetime_param

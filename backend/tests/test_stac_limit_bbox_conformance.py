@@ -311,3 +311,15 @@ async def test_non_finite_bbox_rejected_by_stac_search_post(
         headers={"content-type": "application/json"},
     )
     assert resp.status_code == 400, resp.text
+
+
+@pytest.mark.anyio
+async def test_collection_items_empty_bbox_is_400_and_absent_is_200(
+    client: AsyncClient,
+):
+    """An explicitly empty bbox is refused; omitting it keeps working."""
+    url = f"/stac/collections/{STAC_UNASSIGNED}/items"
+    empty = await client.get(url, params={"bbox": ""})
+    assert empty.status_code == 400, empty.text
+    assert "invalid bbox" in empty.json()["detail"].lower()
+    assert (await client.get(url)).status_code == 200
