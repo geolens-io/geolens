@@ -1337,6 +1337,7 @@ def _build_search_filters(
         that the caller should return an empty result immediately.
     """
     filters = []
+    ids_empty = False
 
     if ids:
         id_strings = ids.split(",") if isinstance(ids, str) else ids
@@ -1349,7 +1350,8 @@ def _build_search_filters(
         if parsed_ids:
             filters.append(Dataset.id.in_(parsed_ids))
         else:
-            return [], True
+            # Keep building so a bad intersects or bbox still answers 400.
+            ids_empty = True
 
     if collections:
         coll_strings = (
@@ -1385,13 +1387,13 @@ def _build_search_filters(
             filters.append(Dataset.id.in_([]))
 
     # bbox and intersects are mutually exclusive per the STAC Item Search spec.
-    if intersects and bbox:
+    if intersects is not None and bbox is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only one of bbox and intersects may be specified",
         )
 
-    if intersects:
+    if intersects is not None:
         intersects_str = (
             intersects if isinstance(intersects, str) else json.dumps(intersects)
         )
@@ -1424,7 +1426,7 @@ def _build_search_filters(
                 ),
             )
         )
-    elif bbox:
+    elif bbox is not None:
         # Filter by bbox (only if intersects not provided). parse_bbox takes the
         # GET string and the POST list, so both spellings validate identically.
         try:
@@ -1436,7 +1438,7 @@ def _build_search_filters(
             )
         filters.append(_visible_bbox_filter(user, user_roles, bbox_vals))
 
-    return filters, False
+    return filters, ids_empty
 
 
 def _build_search_links(
@@ -1454,7 +1456,7 @@ def _build_search_links(
     """Build pagination and navigation links for STAC search results."""
     search_href = f"{stac_api_url}/search"
     active_params: dict[str, str] = {}
-    if bbox:
+    if bbox is not None:
         active_params["bbox"] = (
             bbox if isinstance(bbox, str) else ",".join(str(v) for v in bbox)
         )
@@ -1466,7 +1468,7 @@ def _build_search_links(
         )
     if ids:
         active_params["ids"] = ids if isinstance(ids, str) else ",".join(ids)
-    if intersects:
+    if intersects is not None:
         active_params["intersects"] = (
             intersects if isinstance(intersects, str) else json.dumps(intersects)
         )
