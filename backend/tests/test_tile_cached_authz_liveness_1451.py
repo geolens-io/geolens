@@ -370,9 +370,9 @@ class _RecordingSession:
 
     async def execute(self, _stmt):
         self._events.append("db.execute")
-        # The probe answers the row's tile cache version, the one _fake_meta holds.
-        value = 1 if self._registered else None
-        return SimpleNamespace(scalar_one_or_none=lambda: value)
+        # The probe answers the row's version and column fingerprint, as _fake_meta holds them.
+        row = (1, None) if self._registered else None
+        return SimpleNamespace(one_or_none=lambda: row)
 
     async def rollback(self) -> None:
         self._events.append("db.rollback")

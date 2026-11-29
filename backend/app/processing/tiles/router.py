@@ -25,7 +25,7 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import func, select, text
+from sqlalchemy import Text, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -273,6 +273,8 @@ class _DatasetMeta(NamedTuple):
     # The tile cache's purge generation for the table, read before the row;
     # None when it could not be read.
     purge_generation: str | None = None
+    # `_column_fingerprint` of the row, which the miss probe compares.
+    column_fingerprint: str | None = None
 
 
 # Bounded LRU so a long-lived tile worker cannot grow one entry per distinct
@@ -306,6 +308,25 @@ def _evict_dataset_meta(table_name: str) -> None:
 
 
 register_table_invalidation_listener(_evict_dataset_meta)
+
+
+def _evict_dataset_meta_older_than(table_name: str, version: int) -> None:
+    """Drop the table's cached meta entries read below tile cache ``version``.
+
+    An entry a concurrent request re-read at ``version`` or later stays, so
+    misses racing on one outdated snapshot don't evict each other's re-read.
+    """
+    suffix = f":{table_name}"
+    with _dataset_cache_lock:
+        stale = [
+            key
+            for key, (_read_at, meta) in _dataset_cache.items()
+            if (key == table_name or key.endswith(suffix))
+            and meta.tile_cache_version < version
+        ]
+        for key in stale:
+            _dataset_cache.pop(key, None)
+
 
 # Short-TTL cache for raster dataset/asset metadata. The whole row is cached,
 # including visibility and record_status, so a dataset made private or
@@ -867,7 +888,7 @@ async def _read_raster_meta(
         is_dem=row["is_dem"],
         band_info=row["band_info"],
         nodata=row["nodata"],
-        tile_cache_version=row["tile_cache_version"] or 1,
+        tile_cache_version=_row_tile_cache_version(row["tile_cache_version"]),
         publication_version=row["publication_version"] or 0,
         member_sources=row["member_sources"] or {},
         members_beyond_audience=members_beyond_audience,
@@ -2150,6 +2171,23 @@ async def _read_purge_generation(tile_cache: Any, table_name: str) -> str | None
     return None if tile_cache is None else await tile_cache.generation(table_name)
 
 
+def _column_fingerprint(dataset_cls: Any) -> Any:
+    """The columns and tile column list a tile may carry, hashed by the database.
+
+    The snapshot and the miss probe both select it, so the two compare equal
+    exactly when neither column fact changed, whatever else rolled the row's
+    tile cache version.
+    """
+    facts = func.jsonb_build_array(
+        dataset_cls.column_info, func.to_jsonb(dataset_cls.tile_columns)
+    )
+    return func.md5(cast(facts, Text))
+
+
+def _row_tile_cache_version(value: int | None) -> int:
+    return 1 if value is None else value
+
+
 async def _read_dataset_meta(
     db: AsyncSession, table_name: str, tid: str | None
 ) -> _DatasetMeta:
@@ -2157,7 +2195,7 @@ async def _read_dataset_meta(
     from app.modules.catalog.datasets.domain.models import Dataset as DatasetORM
 
     stmt = (
-        select(DatasetORM)
+        select(DatasetORM, _column_fingerprint(DatasetORM))
         .options(joinedload(DatasetORM.record))
         .where(DatasetORM.table_name == table_name)
     )
@@ -2166,13 +2204,13 @@ async def _read_dataset_meta(
         # tenant's dataset when names collide.
         stmt = stmt.where(DatasetORM.tenant_id == tid)
 
-    result = await db.execute(stmt)
-    dataset = result.scalar_one_or_none()
+    row = (await db.execute(stmt)).one_or_none()
 
-    if dataset is None:
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
         )
+    dataset, column_fingerprint = row
 
     return _DatasetMeta(
         dataset_id=dataset.id,
@@ -2187,8 +2225,9 @@ async def _read_dataset_meta(
         tile_cache_ttl=dataset.tile_cache_ttl,
         tile_columns=dataset.tile_columns,
         publication_version=dataset.publication_version or 0,
-        tile_cache_version=dataset.tile_cache_version or 1,
+        tile_cache_version=_row_tile_cache_version(dataset.tile_cache_version),
         updated_at=dataset.record.updated_at,
+        column_fingerprint=column_fingerprint,
     )
 
 
@@ -2312,7 +2351,7 @@ async def _resolve_dataset_meta(
     read records the purge generation before it reads the row, so a snapshot
     that predates the edit never picks the tile key or the columns again,
     wherever the tile cache is shared. That costs one tile cache read per
-    request. A miss also checks the snapshot's tile cache version against the
+    request. A miss also checks the snapshot's column facts against the
     catalog before rendering (``_assert_dataset_still_registered``), so a miss
     never starts rendering from a column list older than the catalog's, even
     when the generation fails.
@@ -2404,7 +2443,7 @@ async def _resolve_dataset_meta_for_serving(
 
 
 class _SnapshotOutdated(Exception):
-    """The catalog row is at another tile cache version than the request's snapshot."""
+    """The catalog row's columns or tile column list differ from the request's snapshot."""
 
     def __init__(self, tile_cache_version: int) -> None:
         super().__init__(tile_cache_version)
@@ -2417,7 +2456,7 @@ async def _assert_dataset_still_registered(
     dataset_id: uuid.UUID,
     table_name: str,
     tid: Any,
-    tile_cache_version: int,
+    snapshot: _DatasetMeta,
 ) -> None:
     """Refuse a cached authorization the catalog no longer backs.
 
@@ -2441,12 +2480,12 @@ async def _assert_dataset_still_registered(
     cache miss, since threading cache-hit state through would let a caller
     skip the check by getting that flag wrong.
 
-    The same read returns the row's tile cache version, which every edit to
-    the columns or the tile column list rolls. A row at a version other than
-    ``tile_cache_version`` raises ``_SnapshotOutdated`` after evicting the
-    snapshot: the snapshot's column list decides what the tile may carry, and
+    The same read returns the row's ``_column_fingerprint``. One that differs
+    from ``snapshot``'s raises ``_SnapshotOutdated`` with the row's tile cache
+    version: the snapshot's column list decides what the tile may carry, and
     the purge generation that otherwise retires it can be unreadable, lost,
-    or confined to the editing worker's memory.
+    or confined to the editing worker's memory. A version rolled by feature
+    writes alone leaves the fingerprint, and the tile, unchanged.
 
     Scope: every caller reading a ``data``-schema relation off cached
     authorization (vector and cluster, via ``_acquire_and_serve_tile``). The
@@ -2455,7 +2494,7 @@ async def _assert_dataset_still_registered(
     """
     from app.modules.catalog.datasets.domain.models import Dataset as DatasetORM
 
-    stmt = select(func.coalesce(DatasetORM.tile_cache_version, 1)).where(
+    stmt = select(DatasetORM.tile_cache_version, _column_fingerprint(DatasetORM)).where(
         DatasetORM.id == dataset_id,
         DatasetORM.table_name == table_name,
     )
@@ -2464,18 +2503,20 @@ async def _assert_dataset_still_registered(
         # satisfied by another tenant's row carrying the same table_name.
         stmt = stmt.where(DatasetORM.tenant_id == tid)
 
-    registered_version = (await db.execute(stmt)).scalar_one_or_none()
+    registered = (await db.execute(stmt)).one_or_none()
 
     # Hand the API-pool connection back before returning, or every tile would
     # occupy one through its PostGIS query and gzip. Read-only, so the rollback
     # discards nothing.
     await db.rollback()
 
-    if registered_version == tile_cache_version:
-        return
-    if registered_version is not None:
-        _evict_dataset_meta(table_name)
-        raise _SnapshotOutdated(registered_version)
+    if registered is not None:
+        version, column_fingerprint = registered
+        if column_fingerprint == snapshot.column_fingerprint:
+            return
+        version = _row_tile_cache_version(version)
+        _evict_dataset_meta_older_than(table_name, version)
+        raise _SnapshotOutdated(version)
 
     # Drop the entry that got us here so the next request re-resolves and 404s
     # in _resolve_dataset_meta, rather than re-paying this probe for the TTL.
@@ -2497,7 +2538,8 @@ async def _serve_on_current_snapshot(
 
     The retry passes ``serve`` the version the catalog reported, so it reads a
     snapshot at least that new rather than one already in flight. A snapshot
-    outdated again by a later edit answers the retryable 429.
+    outdated again by another column edit during the retry answers the
+    retryable 429.
     """
     try:
         return await serve(None)
@@ -2996,7 +3038,7 @@ async def _serve_cluster_tile(
             dataset_id=meta.dataset_id,
             table_name=table_name,
             tid=_cluster_tid,
-            tile_cache_version=meta.tile_cache_version,
+            snapshot=meta,
         )
 
         # Cold storage must be ready before querying; uses the cached status.
@@ -3246,7 +3288,7 @@ async def _serve_vector_tile(
             dataset_id=meta.dataset_id,
             table_name=table_name,
             tid=_tile_tid,
-            tile_cache_version=meta.tile_cache_version,
+            snapshot=meta,
         )
 
         # Cold-rehydrate seam, before the tile query, on the cached

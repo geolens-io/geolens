@@ -30,11 +30,11 @@ def _session_answering_liveness_probe() -> AsyncMock:
     The DB-miss tile path re-checks that the cached authorization still has a
     catalog row behind it before reading the relation. These tests are about the
     hosted serving contract for datasets that ARE registered, so the double
-    answers with the row's tile cache version, the one the test's meta holds,
-    rather than the probe being patched out.
+    answers with the row's tile cache version and column fingerprint, the ones
+    the test's meta holds, rather than the probe being patched out.
     """
     db = AsyncMock()
-    db.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=1))
+    db.execute.return_value = MagicMock(one_or_none=MagicMock(return_value=(1, None)))
     return db
 
 

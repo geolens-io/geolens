@@ -413,3 +413,70 @@ async def test_a_delete_purges_again_once_the_row_is_gone(
         assert response.status_code == 204, response.text
 
     assert row_seen_at_purge and row_seen_at_purge[-1] is False
+
+
+async def test_feature_writes_alone_never_send_a_miss_back_for_a_retry(
+    client: AsyncClient, admin_auth_header: dict, layer, monkeypatch
+):
+    """A miss renders on its snapshot when only feature writes rolled the version since."""
+    dataset_id, table_name = layer
+    tile_router._evict_dataset_meta(table_name)
+    read_row = tile_router._read_dataset_meta
+    reads: list[int] = []
+
+    async def read_row_then_write_a_feature(*args, **kwargs):
+        meta = await read_row(*args, **kwargs)
+        reads.append(meta.tile_cache_version)
+        written = await client.post(
+            f"/datasets/{dataset_id}/features/",
+            json={
+                "geometry": {"type": "Point", "coordinates": [11, 11]},
+                "properties": {"shown": f"written_{len(reads)}"},
+            },
+            headers=admin_auth_header,
+        )
+        assert written.status_code == 201, written.text
+        assert written.json()["tile_cache_version"] > meta.tile_cache_version
+        return meta
+
+    monkeypatch.setattr(
+        tile_router, "_read_dataset_meta", read_row_then_write_a_feature
+    )
+
+    response = await client.get(
+        f"/tiles/data.{table_name}/0/0/0.pbf", headers=admin_auth_header
+    )
+    assert response.status_code == 200, response.text
+    assert b"bravo_value" in response.content
+    assert len(reads) == 1, "the miss re-read its snapshot for a feature write"
+
+
+async def test_an_outdated_miss_keeps_a_snapshot_already_re_read_past_it():
+    """Only entries older than the version the catalog reported are evicted."""
+    table = f"evict_{uuid.uuid4().hex[:8]}"
+
+    def meta(version: int):
+        return tile_router._DatasetMeta(
+            dataset_id=uuid.uuid4(),
+            record_id=uuid.uuid4(),
+            table_name=table,
+            visibility="public",
+            record_status="published",
+            created_by=uuid.uuid4(),
+            record_type="vector_dataset",
+            geometry_type="Point",
+            column_info=[],
+            tile_cache_ttl=30,
+            tile_columns=None,
+            publication_version=0,
+            tile_cache_version=version,
+            updated_at=None,
+        )
+
+    with tile_router._dataset_cache_lock:
+        tile_router._dataset_cache[table] = (0.0, meta(5))
+    tile_router._evict_dataset_meta_older_than(table, 5)
+    assert _cached_snapshot(table) is not None
+
+    tile_router._evict_dataset_meta_older_than(table, 6)
+    assert _cached_snapshot(table) is None
