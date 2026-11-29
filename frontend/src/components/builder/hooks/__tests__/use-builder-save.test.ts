@@ -3769,6 +3769,15 @@ describe('useBuilderSave', () => {
           expect(mockUploadThumbnail).not.toHaveBeenCalled();
         });
 
+        it('uploads only the thumbnail when the map has a preview and no thumbnail', async () => {
+          await openWith(
+            { thumbnail_url: null, og_image_url: '/o.jpg' },
+            { hasThumbnail: false, hasOgImage: true },
+          );
+          expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
+          expect(mockUploadOgImage).not.toHaveBeenCalled();
+        });
+
         it('uploads nothing when the map has both images', async () => {
           await openWith(
             { thumbnail_url: '/t.jpg', og_image_url: '/o.jpg' },
