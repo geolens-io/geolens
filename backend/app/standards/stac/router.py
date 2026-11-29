@@ -1854,10 +1854,18 @@ def _apply_datetime_filter(stmt, datetime_str: str):
     search/service.py so STAC and OGC Records share one implementation.
     Malformed inputs raise HTTP 400 rather than being silently ignored.
     """
-    from app.modules.catalog.search.service import parse_ogc_datetime, utc_midnight
+    from app.modules.catalog.search.service import (
+        YEAR_ZERO,
+        open_start_temporal,
+        parse_ogc_datetime,
+        utc_midnight,
+    )
 
     datetime_str = validate_rfc3339_datetime(datetime_str.strip())
     start, end = parse_ogc_datetime(datetime_str)
+    if end is YEAR_ZERO:
+        stmt = stmt.where(open_start_temporal())
+        end = None
 
     # For records without temporal bounds, filter by created_at, matching the
     # datetime advertised by dataset_to_ogc_record. parse_ogc_datetime truncates

@@ -3,7 +3,7 @@ import hashlib
 import json
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, Request, status
@@ -234,6 +234,17 @@ _RFC3339_DATETIME_RE = re.compile(
 
 _FULL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+# RFC 3339 allows year 0000 and Python dates start at year 1. Year 0000 is
+# parsed as year 0004, also a leap year, then moved back the 1461 days between.
+_YEAR_ZERO_STANDIN = "0004"
+_YEAR_ZERO_SHIFT = timedelta(days=1461)
+
+
+def _utc_position(parsed: datetime, year_zero: bool) -> timedelta:
+    """Time from 0001-01-01T00:00Z to ``parsed``, negative before it."""
+    position = parsed.replace(tzinfo=None) - datetime.min - parsed.utcoffset()
+    return position - _YEAR_ZERO_SHIFT if year_zero else position
+
 
 def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) -> str:
     """Enforce the strict RFC 3339 datetime syntax, returning a normalized
@@ -242,7 +253,7 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
     ``allow_date`` also accepts a bare RFC 3339 full-date as an endpoint.
     """
 
-    def _parse_side(part: str) -> tuple[datetime, Decimal] | None:
+    def _parse_side(part: str) -> tuple[timedelta, Decimal] | None:
         if part in ("", ".."):
             return None
         if allow_date and _FULL_DATE_RE.match(part):
@@ -253,6 +264,7 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid RFC 3339 datetime: {part!r}",
             )
+        year_zero = part.startswith("0000")
         try:
             # RFC 3339 allows lowercase t/z and a leap second; fromisoformat
             # allows neither. Second 60 is read as 59.999999, with its own
@@ -260,17 +272,23 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
             # among other 60.x; whether the leap second really exists is not
             # checked.
             normalized = part.upper()
+            if year_zero:
+                normalized = _YEAR_ZERO_STANDIN + normalized[4:]
             leap = re.search(r"T\d{2}:\d{2}:60", normalized)
             if not leap:
-                return datetime.fromisoformat(normalized), Decimal(-1)
+                parsed = datetime.fromisoformat(normalized)
+                return _utc_position(parsed, year_zero), Decimal(-1)
             fraction = re.search(r":60(\.\d+)", normalized)
             normalized = re.sub(r"(T\d{2}:\d{2}:)60(\.\d+)?", r"\g<1>59", normalized)
             parsed = datetime.fromisoformat(normalized).replace(microsecond=999999)
-            return parsed, Decimal("0" + fraction.group(1)) if fraction else Decimal(0)
+            tie_break = Decimal("0" + fraction.group(1)) if fraction else Decimal(0)
+            return _utc_position(parsed, year_zero), tie_break
         except ValueError as e:
+            # The stand-in year would name year 4 in the error.
+            reason = repr(part) if year_zero else str(e)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid RFC 3339 datetime: {e}",
+                detail=f"Invalid RFC 3339 datetime: {reason}",
             )
 
     if "/" in datetime_str:
