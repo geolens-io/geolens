@@ -1,5 +1,5 @@
 import type React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { LayoutGrid } from 'lucide-react';
@@ -153,10 +153,27 @@ describe('PluginHost', () => {
   });
 });
 
-class NoopResizeObserver {
-  observe() {}
-  disconnect() {}
+// Notifies only elements that were observed, like the real one.
+const observers = new Set<RecordingResizeObserver>();
+class RecordingResizeObserver {
+  targets = new Set<Element>();
+  private cb: () => void;
+  constructor(cb: () => void) {
+    this.cb = cb;
+    observers.add(this);
+  }
+  observe(el: Element) {
+    this.targets.add(el);
+  }
+  disconnect() {
+    this.targets.clear();
+    observers.delete(this);
+  }
+  fire(el: Element) {
+    if (this.targets.has(el)) this.cb();
+  }
 }
+const resized = (el: Element) => act(() => observers.forEach((o) => o.fire(el)));
 
 /**
  * A map `mapHeight` px tall whose credits corner is `cornerHeight` px tall at its
@@ -169,8 +186,9 @@ function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0) {
   Object.defineProperty(corner, 'offsetHeight', { get: () => cornerHeight });
   const controls = document.createElement('div');
   controls.className = 'maplibregl-ctrl-top-left';
-  Object.defineProperty(controls, 'offsetHeight', { get: () => controlsBottom });
-  controls.getBoundingClientRect = () => ({ bottom: controlsBottom }) as DOMRect;
+  controls.dataset.bottom = String(controlsBottom);
+  Object.defineProperty(controls, 'offsetHeight', { get: () => Number(controls.dataset.bottom) });
+  controls.getBoundingClientRect = () => ({ bottom: Number(controls.dataset.bottom) }) as DOMRect;
   container.append(controls);
   Object.defineProperty(container, 'offsetHeight', { get: () => mapHeight });
   corner.getBoundingClientRect = () => ({ top: mapHeight - cornerHeight }) as DOMRect;
@@ -196,13 +214,14 @@ describe('PluginHost in a map of limited height', () => {
   };
 
   beforeEach(() => {
-    vi.stubGlobal('ResizeObserver', NoopResizeObserver);
+    vi.stubGlobal('ResizeObserver', RecordingResizeObserver);
     usePluginStore.setState(initialState, true);
     mockEnabledPlugins = undefined;
     usePluginStore.getState().open(PLUGIN_BOTTOM_ID);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    observers.clear();
   });
 
   it('lifts the bottom anchor above an expanded attribution', () => {
@@ -256,6 +275,46 @@ describe('PluginHost in a map of limited height', () => {
     renderIn(300, 24, undefined, 129);
     expect(screen.queryByTestId('plugin-bottom')).toBeNull();
     expect(screen.getByRole('button', { name: 'plugins.bottom' })).toBeInTheDocument();
+  });
+
+  it('follows the zoom and compass column as it grows', () => {
+    const map = fakeMap(450, 24, 0);
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={{ ...testCtx, mapInstance: map }} />;
+    }
+    render(<Host />);
+    expect(anchor().style.maxHeight).toBe('346px');
+
+    const controls = map.getContainer().querySelector<HTMLElement>('.maplibregl-ctrl-top-left')!;
+    controls.dataset.bottom = '129';
+    resized(controls);
+    expect(anchor().style.maxHeight).toBe('257px');
+  });
+
+  it('gives the room back when the filter chips go away', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: 0, bottom: this.dataset.pluginAnchor === 'top-left' ? 160 : 0 } as DOMRect;
+    });
+    try {
+      const map = fakeMap(450, 24, 129);
+      function Host({ chips }: { chips: boolean }) {
+        const { byAnchor } = usePartitionedPlugins();
+        return (
+          <PluginHost
+            byAnchor={byAnchor}
+            ctx={{ ...testCtx, mapInstance: map }}
+            topLeftSlot={chips ? <button type="button">Filters</button> : undefined}
+          />
+        );
+      }
+      const { rerender } = render(<Host chips />);
+      expect(anchor().style.maxHeight).toBe('226px');
+      rerender(<Host chips={false} />);
+      expect(anchor().style.maxHeight).toBe('257px');
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it('keeps the panel under the filter chips', () => {

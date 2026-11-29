@@ -42,6 +42,7 @@ describe('useCollapsedAttribution', () => {
 
     expect(element).toHaveClass('maplibregl-compact');
     expect(element).not.toHaveClass('maplibregl-compact-show');
+    expect(element).not.toHaveAttribute('open');
     const button = element.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-button')!;
     expect(button).toHaveAttribute('aria-label');
     expect(element.querySelector('.maplibregl-ctrl-attrib-inner')).toHaveTextContent('Credit A | Credit B');
@@ -71,6 +72,19 @@ describe('useCollapsedAttribution', () => {
     render(<Probe map={map} />);
     const button = element.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-button')!;
     act(() => button.click());
+    expect(element).toHaveClass('maplibregl-compact-show');
+  });
+
+  it('stays open once the reader opens credits that arrived late', async () => {
+    const { map, element, control } = mapWithControl([]);
+    render(<Probe map={map} />);
+    control.options.customAttribution = ['Credit A'];
+    (control as unknown as { _updateAttributions: () => void })._updateAttributions();
+    await Promise.resolve();
+    expect(element).not.toHaveClass('maplibregl-compact-show');
+
+    act(() => element.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-button')!.click());
+    await Promise.resolve();
     expect(element).toHaveClass('maplibregl-compact-show');
   });
 });
