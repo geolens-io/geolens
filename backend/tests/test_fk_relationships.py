@@ -541,6 +541,77 @@ class TestFKRelationships:
         )
         assert again.status_code == 409, again.text
 
+    async def test_a_repaired_join_column_retires_the_cached_tiles(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        monkeypatch,
+    ):
+        """Dropping the join column from column_info rolls the tile cache version and purges the tiles."""
+        from app.platform.cache import provider as cache_provider
+        from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+
+        tiles = InMemoryTileCacheProvider()
+        monkeypatch.setattr(cache_provider, "_tile_cache", tiles)
+        admin_id = await get_user_id(test_db_session, "admin")
+        source = await create_dataset(
+            test_db_session, created_by=admin_id, name="Tile-Drop Source"
+        )
+        target = await create_dataset(
+            test_db_session, created_by=admin_id, name="Tile-Drop Target"
+        )
+        for ds in (source, target):
+            await test_db_session.execute(
+                text(
+                    f"CREATE TABLE data.{ds.table_name} "
+                    "(gid integer PRIMARY KEY, target_id integer)"
+                )
+            )
+        await test_db_session.execute(
+            text(
+                f"INSERT INTO data.{source.table_name} (gid, target_id) VALUES (1, 42)"
+            )
+        )
+        await test_db_session.commit()
+        create_resp = await client.post(
+            f"/datasets/{source.id}/relationships/",
+            json={
+                "target_dataset_id": str(target.record_id),
+                "source_column": "target_id",
+                "target_column": "target_id",
+            },
+            headers=admin_auth_header,
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        rel_id = create_resp.json()["id"]
+
+        version_sql = text(
+            "SELECT tile_cache_version FROM catalog.datasets WHERE id = :id"
+        )
+        before = (
+            await test_db_session.execute(version_sql, {"id": target.id})
+        ).scalar_one()
+        await tiles.set(f"{target.table_name}:v{before}", 0, 0, 0, b"old", ttl=60)
+        await test_db_session.execute(
+            text(f"ALTER TABLE data.{target.table_name} DROP COLUMN target_id")
+        )
+        await test_db_session.commit()
+
+        resp = await client.get(
+            f"/datasets/{source.id}/features/1/related/{rel_id}/",
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 409, resp.text
+
+        await test_db_session.rollback()
+        after = (
+            await test_db_session.execute(version_sql, {"id": target.id})
+        ).scalar_one()
+        assert after == (before or 1) + 1
+        assert await tiles.get(f"{target.table_name}:v{before}", 0, 0, 0) is None
+        assert await tiles.generation(target.table_name) != ""
+
     async def test_related_records_column_dropped_live_read_by_anonymous_does_not_write(
         self,
         client: AsyncClient,
