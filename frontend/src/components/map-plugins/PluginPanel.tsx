@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useId, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePluginStore } from '@/stores/map-plugin-store';
@@ -21,6 +21,7 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
   const { t } = useTranslation('builder');
   const Icon = def.icon;
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const [wasCompact, setWasCompact] = useState(compact);
   // Leaving compact mode drops the choice, so the next squeeze starts folded.
   if (wasCompact !== compact) {
@@ -33,6 +34,7 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
   // The compact toggle is the same element folded and open, so focus stays on it.
   return (
     <div
+      id={panelId}
       className={
         folded
           ? 'shrink-0'
@@ -45,6 +47,7 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
+            aria-controls={panelId}
             aria-label={label}
             title={label}
             className={

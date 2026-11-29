@@ -277,6 +277,9 @@ describe('PluginHost in a map of limited height', () => {
     await user.click(toggle);
     expect(document.activeElement).toBe(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toContainElement(
+      screen.getByTestId('plugin-bottom'),
+    );
 
     await user.click(toggle);
     expect(document.activeElement).toBe(toggle);
