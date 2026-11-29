@@ -31,10 +31,14 @@ from tests.write_recheck_races import (  # noqa: F401 - people is a fixture
     _deactivate,
     _map_with_layer,
     _move_to_role,
+    delete_users,
     people,
 )
 
-pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("_init_tile_pool_for_tests", "clean_tables"),
+]
 
 
 @pytest.fixture
@@ -58,9 +62,12 @@ async def shared_map(
 
 
 @pytest.fixture
-async def revoking_admin(client: AsyncClient, admin_auth_header: dict) -> tuple:
+async def revoking_admin(client: AsyncClient, admin_auth_header: dict):
     headers, user_id = await create_user(client, admin_auth_header, "admin")
-    return headers, uuid.UUID(user_id)
+    try:
+        yield headers, uuid.UUID(user_id)
+    finally:
+        await delete_users(uuid.UUID(user_id))
 
 
 def _standing_change(change: str | None, user_id: uuid.UUID):

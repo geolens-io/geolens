@@ -45,9 +45,23 @@ from tests.write_recheck_races import (  # noqa: F401 - people is a fixture
     people,
 )
 
-pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("_init_tile_pool_for_tests", "clean_tables"),
+]
 
 _JOIN_COLUMNS = [{"name": "ref_id", "type": "integer"}]
+
+
+@pytest.fixture
+async def data_tables(test_db_session: AsyncSession):
+    """Names of physical ``data`` tables a test made; dropped at teardown."""
+    names: list[str] = []
+    yield names
+    await test_db_session.rollback()
+    for name in names:
+        await test_db_session.execute(text(f"DROP TABLE IF EXISTS data.{name}"))
+    await test_db_session.commit()
 
 
 async def _related_pair(
@@ -137,10 +151,12 @@ async def test_join_column_repair_is_skipped_after_a_transfer(
     client: AsyncClient,
     test_db_session: AsyncSession,
     people: dict,  # noqa: F811
+    data_tables: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner_headers, owner_id = people["owner"]
     source, target = await _related_pair(test_db_session, owner_id)
+    data_tables.extend([source.table_name, target.table_name])
     for dataset in (source, target):
         await test_db_session.execute(
             text(

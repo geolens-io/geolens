@@ -39,24 +39,36 @@ from app.modules.catalog.maps.service import (
     lock_map_layers,
 )
 from tests.factories import create_dataset, create_map_via_api, create_user
+from tests.write_recheck_races import delete_users
 
-pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-async def people(client: AsyncClient, admin_auth_header: dict) -> dict:
-    owner_headers, owner_id = await create_user(client, admin_auth_header, "editor")
-    _, target_id = await create_user(client, admin_auth_header, "editor")
-    _, admin_id = await create_user(client, admin_auth_header, "admin")
-    return {
-        "owner": (owner_headers, uuid.UUID(owner_id)),
-        "target": uuid.UUID(target_id),
-        "admin": uuid.UUID(admin_id),
-    }
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
 
 
 @pytest.fixture
-async def request_session(client: AsyncClient) -> AsyncIterator[AsyncSession]:
+async def people(client: AsyncClient, admin_auth_header: dict):
+    ids: list[uuid.UUID] = []
+    try:
+        owner_headers, owner_id = await create_user(client, admin_auth_header, "editor")
+        ids.append(uuid.UUID(owner_id))
+        _, target_id = await create_user(client, admin_auth_header, "editor")
+        ids.append(uuid.UUID(target_id))
+        _, admin_id = await create_user(client, admin_auth_header, "admin")
+        ids.append(uuid.UUID(admin_id))
+        yield {
+            "owner": (owner_headers, ids[0]),
+            "target": ids[1],
+            "admin": ids[2],
+        }
+    finally:
+        if ids:
+            await delete_users(*ids)
+
+
+@pytest.fixture
+async def request_session(
+    client: AsyncClient,
+    people: dict,  # noqa: ARG001 - set up first, so the users go after this session
+) -> AsyncIterator[AsyncSession]:
     """The session a request handler would hold, apart from the test's own."""
     async with db_module.async_session() as session:
         yield session
