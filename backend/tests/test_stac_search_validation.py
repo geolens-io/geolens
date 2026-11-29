@@ -16,6 +16,8 @@ import json
 import pytest
 from httpx import AsyncClient
 
+from tests.factories import create_raster_dataset, get_user_id
+
 # ---------------------------------------------------------------------------
 # Helper: build a synthetic GeoJSON polygon string of a target byte count
 # ---------------------------------------------------------------------------
@@ -305,19 +307,33 @@ class TestStacSearchEmptyCollections:
         assert "collections" in resp.json()["detail"].lower()
 
     async def test_null_absent_and_unknown_keep_their_meaning(
-        self, client: AsyncClient
+        self, client: AsyncClient, test_db_session
     ):
-        """``null`` and an absent key mean no filter; an unknown id matches nothing."""
-        assert (
-            await client.post("/stac/search", json={"collections": None})
-        ).status_code == 200
-        assert (await client.get("/stac/search")).status_code == 200
-        for resp in (
-            await client.get("/stac/search", params={"collections": ","}),
-            await client.post("/stac/search", json={"collections": ["unknown"]}),
-        ):
+        """``null`` and absent mean no filter; ``,``, ``[""]`` and an unknown id match nothing."""
+        admin_id = await get_user_id(test_db_session, "admin")
+        raster = await create_raster_dataset(
+            test_db_session, created_by=admin_id, name="Unscoped STAC raster"
+        )
+        item = str(raster.id)
+
+        def ids(resp) -> list[str]:
             assert resp.status_code == 200, resp.text
-            assert resp.json()["features"] == []
+            return [f["id"] for f in resp.json()["features"]]
+
+        assert ids(await client.get("/stac/search", params={"ids": item})) == [item]
+        assert ids(
+            await client.post("/stac/search", json={"ids": [item], "collections": None})
+        ) == [item]
+        for resp in (
+            await client.get("/stac/search", params={"ids": item, "collections": ","}),
+            await client.post(
+                "/stac/search", json={"ids": [item], "collections": ["unknown"]}
+            ),
+            await client.post(
+                "/stac/search", json={"ids": [item], "collections": [""]}
+            ),
+        ):
+            assert ids(resp) == []
 
 
 @pytest.mark.anyio

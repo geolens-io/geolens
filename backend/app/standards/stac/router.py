@@ -1331,6 +1331,10 @@ def _build_search_filters(
 ) -> tuple[list, bool]:
     """Build SQLAlchemy filter clauses for STAC search.
 
+    Only a literally empty ``collections`` (``""`` or ``[]``) answers 400. A
+    value such as ``","`` or ``[""]`` names IDs that match nothing, so the
+    search returns no items, as for an unknown ID.
+
     Returns:
         A tuple of ``(filter_clauses, ids_empty)``. ``ids_empty`` is true when an ids
         parameter was provided but all values were invalid UUIDs, signaling
@@ -1354,7 +1358,8 @@ def _build_search_filters(
             ids_empty = True
 
     if collections is not None:
-        # The STAC API names "one or more" collections; none is not a filter.
+        # The STAC README asks for "one or more" collections; refusing none
+        # is a choice, since its OpenAPI schema sets no minItems.
         if not collections:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
