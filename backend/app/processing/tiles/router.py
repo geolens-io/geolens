@@ -270,6 +270,9 @@ class _DatasetMeta(NamedTuple):
     publication_version: int
     tile_cache_version: int
     updated_at: datetime
+    # The tile cache's purge generation for the table, read before the row;
+    # None when it could not be read.
+    purge_generation: str | None = None
 
 
 # Bounded LRU so a long-lived tile worker cannot grow one entry per distinct
@@ -2133,6 +2136,20 @@ def _client_saw_newer_state(raw: str | None, meta: _DatasetMeta) -> bool:
     return seen.tzinfo is not None and seen > meta.updated_at
 
 
+def _purged_since(generation: str | None, meta: _DatasetMeta) -> bool:
+    """Whether the tile cache was purged for this table after ``meta`` was read.
+
+    An unreadable ``generation`` leaves the snapshot to its TTL: forcing a
+    re-read on every request of an outage would hold each one up to
+    ``_FORCED_REREAD_INTERVAL``.
+    """
+    return generation is not None and generation != meta.purge_generation
+
+
+async def _read_purge_generation(tile_cache: Any, table_name: str) -> str | None:
+    return None if tile_cache is None else await tile_cache.generation(table_name)
+
+
 async def _read_dataset_meta(
     db: AsyncSession, table_name: str, tid: str | None
 ) -> _DatasetMeta:
@@ -2289,17 +2306,35 @@ async def _resolve_dataset_meta(
     would leave that decision on the stale row and fix nothing, so a
     ``client_state`` newer than the cached snapshot re-reads the whole row,
     as ``_cached_snapshot`` describes.
+
+    So does a tile cache purge of the table since the snapshot was read. Every
+    edit to the tile column list or the columns purges after it commits, and a
+    read records the purge generation before it reads the row, so a snapshot
+    that predates the edit never picks the tile key or the columns again,
+    wherever the tile cache is shared. That costs one tile cache read per
+    request.
     """
     # Fail before consulting even the in-memory cache: an unresolved request
     # must never reuse a single-tenant bare-key entry after a mode transition.
     tid = _require_tile_tenant_context()
     cache_key = f"{tid}:{table_name}" if tid is not None else table_name
+    tile_cache = get_tile_cache()
+    generation = await _read_purge_generation(tile_cache, table_name)
+
+    async def read() -> _DatasetMeta:
+        read_generation = await _read_purge_generation(tile_cache, table_name)
+        meta = await _read_dataset_meta(db, table_name, tid)
+        return meta._replace(purge_generation=read_generation)
+
     return await _cached_snapshot(
         _VECTOR_SNAPSHOTS,
         cache_key,
         db,
-        names_newer=lambda meta: _client_saw_newer_state(client_state, meta),
-        read=lambda: _read_dataset_meta(db, table_name, tid),
+        names_newer=lambda meta: (
+            _client_saw_newer_state(client_state, meta)
+            or _purged_since(generation, meta)
+        ),
+        read=read,
     )
 
 

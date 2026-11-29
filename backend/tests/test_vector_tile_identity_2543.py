@@ -338,7 +338,9 @@ async def test_a_warm_byte_cache_never_answers_before_authorization(
     stranger_key, _ = await mint_key(stranger_id)
     dataset = await make_tiles(owner_id)
     cache = SimpleNamespace(
-        get=AsyncMock(return_value=gzip.compress(b"warm-mvt")), set=AsyncMock()
+        get=AsyncMock(return_value=gzip.compress(b"warm-mvt")),
+        set=AsyncMock(),
+        generation=AsyncMock(return_value=""),
     )
     monkeypatch.setattr(tile_router, "get_tile_cache", lambda: cache)
 

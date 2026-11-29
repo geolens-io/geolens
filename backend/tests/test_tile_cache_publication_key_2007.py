@@ -95,6 +95,7 @@ async def _serve_with_cache(
 
     cache = AsyncMock()
     cache.get.side_effect = _get
+    cache.generation.return_value = ""
     with patch("app.processing.tiles.router.get_tile_cache", return_value=cache):
         response = await client.get(url, params=params)
     assert len(read_keys) == 1, read_keys
