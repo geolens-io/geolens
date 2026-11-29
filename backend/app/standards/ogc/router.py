@@ -843,7 +843,7 @@ async def get_collection_items(
     _require_crs84("bbox-crs", bbox_crs)
 
     bbox_parsed = None
-    if bbox:
+    if bbox is not None:
         try:
             bbox_parsed = parse_bbox(bbox)
         except ValueError as e:
@@ -1049,7 +1049,7 @@ async def get_collection_items(
 
     base_path = f"/collections/{dataset_id}/items"
     active_params: dict[str, str] = {}
-    if bbox:
+    if bbox is not None:
         active_params["bbox"] = bbox
     if datetime_param:
         active_params["datetime"] = datetime_param

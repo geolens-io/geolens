@@ -288,3 +288,60 @@ class TestStacSearchEmptyIntersects:
         assert post.status_code == 400, post.text
         get = await client.get("/stac/search", params={"bbox": ""})
         assert get.status_code == 400, get.text
+
+
+@pytest.mark.anyio
+class TestStacSearchEmptyCollections:
+    """An empty ``collections`` names no collection and is refused."""
+
+    async def test_get_empty_value_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"collections": ""})
+        assert resp.status_code == 400, resp.text
+        assert "collections" in resp.json()["detail"].lower()
+
+    async def test_post_empty_list_is_400(self, client: AsyncClient):
+        resp = await client.post("/stac/search", json={"collections": []})
+        assert resp.status_code == 400, resp.text
+        assert "collections" in resp.json()["detail"].lower()
+
+    async def test_null_absent_and_unknown_keep_their_meaning(
+        self, client: AsyncClient
+    ):
+        """``null`` and an absent key mean no filter; an unknown id matches nothing."""
+        assert (
+            await client.post("/stac/search", json={"collections": None})
+        ).status_code == 200
+        assert (await client.get("/stac/search")).status_code == 200
+        for resp in (
+            await client.get("/stac/search", params={"collections": ","}),
+            await client.post("/stac/search", json={"collections": ["unknown"]}),
+        ):
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["features"] == []
+
+
+@pytest.mark.anyio
+class TestStacSearchUnmatchedIdsValidateDatetime:
+    """Ids that match nothing still validate ``datetime`` first."""
+
+    async def test_get_invalid_datetime_is_400(self, client: AsyncClient):
+        resp = await client.get(
+            "/stac/search", params={"ids": "not-a-uuid", "datetime": "garbage"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_post_invalid_datetime_is_400(self, client: AsyncClient):
+        resp = await client.post(
+            "/stac/search", json={"ids": ["not-a-uuid"], "datetime": "garbage"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_valid_datetime_keeps_the_empty_200(self, client: AsyncClient):
+        resp = await client.get(
+            "/stac/search",
+            params={"ids": "not-a-uuid", "datetime": "2020-01-01T00:00:00Z/.."},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["features"] == []
