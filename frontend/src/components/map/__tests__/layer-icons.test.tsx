@@ -512,8 +512,8 @@ describe('layer icons in forced colors', () => {
 
   it('keeps round caps on a solid line halo', () => {
     const { container } = render(<ColorizedGeometryIcon geometryType="LINESTRING" colors={['#ff5a5f']} layerId="k" />);
-    const [underlay] = Array.from(container.querySelectorAll('svg[viewBox="0 0 14 14"] line'));
-    expect(underlay.getAttribute('stroke-linecap')).toBe('round');
+    const lines = Array.from(container.querySelectorAll('svg[viewBox="0 0 14 14"] line'));
+    expect(lines.map((l) => l.getAttribute('stroke-linecap'))).toEqual(['round', 'round', 'round']);
   });
 
   it('keeps the colours and edge of a heatmap icon', () => {

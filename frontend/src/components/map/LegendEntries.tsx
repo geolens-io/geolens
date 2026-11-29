@@ -43,7 +43,9 @@ const RADIUS_CELL_HALF = 12;
 function radiusInCell(size: number | undefined, items: LegendClasses['items']): number {
   const largest = Math.max(0, ...items.map((item) => item.size ?? 0));
   const r = size ?? 0;
-  return largest > RADIUS_CELL_HALF ? (r * RADIUS_CELL_HALF) / largest : r;
+  if (largest <= RADIUS_CELL_HALF || r <= 0) return r;
+  // Floored so an extreme ratio still draws the smaller classes.
+  return Math.max(1, (r * RADIUS_CELL_HALF) / largest);
 }
 
 /**
