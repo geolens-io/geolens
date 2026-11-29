@@ -20,9 +20,9 @@ from app.modules.catalog.datasets.domain.models import AttributeMetadata
 from app.platform.extensions.defaults import DefaultProcessingPort
 from app.platform.request_credential import ApiKeyCredential, record_api_key
 from tests.factories import create_dataset, create_user
-from tests.write_recheck_races import _demote_to_viewer, _then
+from tests.write_recheck_races import _demote_to_viewer, _then, delete_users
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
 
 port = DefaultProcessingPort()
 
@@ -49,11 +49,22 @@ async def _count(session: AsyncSession, name: str) -> int:
 
 @pytest.fixture
 async def people(client, test_db_session, admin_auth_header):
-    return {
-        "owner": await _person(client, test_db_session, admin_auth_header, "editor"),
-        "other": await _person(client, test_db_session, admin_auth_header, "editor"),
-        "viewer": await _person(client, test_db_session, admin_auth_header, "viewer"),
-    }
+    made: dict[str, User] = {}
+    ids: list[uuid.UUID] = []
+    try:
+        for key, role in (
+            ("owner", "editor"),
+            ("other", "editor"),
+            ("viewer", "viewer"),
+        ):
+            made[key] = await _person(client, test_db_session, admin_auth_header, role)
+            ids.append(made[key].id)
+        yield made
+    finally:
+        # The test's session may still hold a transaction on these users.
+        await test_db_session.rollback()
+        if ids:
+            await delete_users(*ids)
 
 
 async def test_resolve_by_id_for_the_owner(test_db_session, people):
