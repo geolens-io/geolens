@@ -1,15 +1,14 @@
 """Whether a save that moves map layers to other datasets may leave their
 dashboard widgets in front of readers of the dataset a layer moves to."""
 
-import uuid
 from collections.abc import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.catalog.authorization import datasets_beyond_audience
+from app.modules.catalog.authorization import AudienceEnd, datasets_beyond_audience
 from app.modules.catalog.maps.dashboard import can_drop_widgets
 
-Move = tuple[uuid.UUID, uuid.UUID]
+Move = tuple[AudienceEnd, AudienceEnd]
 
 STRANDED_WIDGETS = (
     "This map's dashboard holds widgets this version of GeoLens can't read, "
@@ -21,8 +20,9 @@ STRANDED_WIDGETS = (
 
 async def widening_pairs(session: AsyncSession, moves: Iterable[Move]) -> set[Move]:
     """The ``(from, to)`` dataset pairs among ``moves`` where somebody who
-    reads ``to`` may be unable to read ``from``."""
-    pairs = sorted(set(moves))
+    reads ``to`` may be unable to read ``from``. Either end may be a dataset
+    as a publish plans to leave it."""
+    pairs = list(dict.fromkeys(moves))
     if not pairs:
         return set()
     beyond = await datasets_beyond_audience(session, [(to, was) for was, to in pairs])

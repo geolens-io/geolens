@@ -1364,9 +1364,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # history event, the share link and the result's visibility, groups and
     # removed layers share the row lock the apply holds, which is also where its
     # groups are planned, its moved layers are judged or wait for their
-    # source's job, and a dry run judges a layer on a dataset the same request
-    # publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1244,
+    # source's job, and a dry run judges a layer, or a move, on a dataset the
+    # same request publishes.
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1246,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
     "backend/app/processing/ingest/manifest_schemas.py": 1046,
@@ -1547,10 +1547,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups can't read a dataset, as stored or as a publish plans
     # it, and whether one dataset's readers reach past another's, today or by
-    # its sharing rules, share the permission extension's one audience; map
-    # reads, and which groups can't read a map, share the one map guard beside
-    # it.
-    "backend/app/modules/catalog/authorization.py": 1568,
+    # its sharing rules, as stored or as a publish plans either end, share the
+    # permission extension's one audience; map reads, and which groups can't
+    # read a map, share the one map guard beside it.
+    "backend/app/modules/catalog/authorization.py": 1620,
 }
 
 

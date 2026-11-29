@@ -1111,6 +1111,32 @@ async def groups_lacking_planned_dataset(
     from app.modules.auth.models import User
     from app.modules.catalog.datasets.domain.models import DatasetGrant
 
+    planned = await planned_audience_query(
+        db,
+        dataset_id=dataset_id,
+        owner_id=owner_id,
+        visibility=visibility,
+        record_status=record_status,
+        shared_with=shared_with,
+    )
+    audience = await permission.record_audience(planned, User, grant_cls=DatasetGrant)
+    return await _groups_with_a_member_outside(db, groups, audience.users)
+
+
+async def planned_audience_query(
+    db: AsyncSession,
+    *,
+    dataset_id: uuid.UUID | None,
+    owner_id: uuid.UUID | None,
+    visibility: str,
+    record_status: str,
+    shared_with: Iterable[uuid.UUID] | None,
+) -> RecordAudienceQuery:
+    """The audience question for a dataset once a publish leaves it at
+    ``visibility`` and ``record_status``, shared with exactly the groups
+    ``shared_with`` (None keeps its groups). ``dataset_id`` None, or one that
+    no longer exists, is a dataset the publish creates, owned by
+    ``owner_id``; a stored one keeps its owner and role grants."""
     stored = await _record_audience_queries(db, [dataset_id] if dataset_id else [])
     query = RecordAudienceQuery(
         dataset_id=None,
@@ -1121,14 +1147,12 @@ async def groups_lacking_planned_dataset(
     )
     if dataset_id in stored:
         query = stored[dataset_id][0]
-    planned = replace(
+    return replace(
         query,
         visibility=visibility,
         record_status=record_status,
         group_ids=None if shared_with is None else frozenset(shared_with),
     )
-    audience = await permission.record_audience(planned, User, grant_cls=DatasetGrant)
-    return await _groups_with_a_member_outside(db, groups, audience.users)
 
 
 def dataset_audience_query(dataset: Any) -> RecordAudienceQuery:
@@ -1250,56 +1274,84 @@ def _wider_by_rule(
     if new == "private" and old in ("private", "restricted"):
         return not same_owner
     if (old, new) == ("restricted", "restricted"):
-        return not (
-            same_owner
-            and grants.get(now.dataset_id, frozenset())
-            <= grants.get(was.dataset_id, frozenset())
-        )
+        return not (same_owner and _held(now, grants) <= _held(was, grants))
     return True
 
 
+def _held(
+    query: RecordAudienceQuery,
+    grants: Mapping[uuid.UUID, frozenset[tuple[str, uuid.UUID]]],
+) -> frozenset[tuple[str, uuid.UUID]]:
+    """The grants ``query`` reads with: the dataset's stored ones, its group
+    grants replaced by the groups it states when it states them."""
+    held = grants.get(query.dataset_id, frozenset())
+    if query.group_ids is None:
+        return held
+    return frozenset(
+        {grant for grant in held if grant[0] == "role"}
+        | {("group", group_id) for group_id in query.group_ids}
+    )
+
+
+AudienceEnd = uuid.UUID | RecordAudienceQuery
+
+
 async def datasets_beyond_audience(
-    db: AsyncSession, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+    db: AsyncSession,
+    pairs: Sequence[tuple[AudienceEnd, AudienceEnd]],
 ) -> list[bool]:
-    """For each ``(dataset_id, source_id)``: may somebody who can read the
-    dataset be unable to read the source?
+    """For each ``(dataset, source)``: may somebody who can read the dataset
+    be unable to read the source? Each end is a stored dataset's id, or the
+    question for a dataset as a publish plans to leave it
+    (:func:`planned_audience_query`), judged as stated.
 
     Yes when the sharing rules allow it (:func:`_wider_by_rule`), since a
     later account or group member would read it, or when an account does
     today, judged as a mosaic against a member
     (:func:`vrt_members_beyond_audience`) except that a shared owner counts
-    like anybody else. A dataset that no longer exists, or whose visibility,
-    status or owner changed while it was read, counts. Takes no locks.
+    like anybody else. A stored dataset that no longer exists, or whose
+    visibility, status or owner changed while it was read, counts. Takes no
+    locks.
     """
-    ids = {i for pair in pairs for i in pair}
+    ids = {end for pair in pairs for end in pair if isinstance(end, uuid.UUID)}
     queries = await _record_audience_queries(db, ids)
-    grants = await _dataset_grants(db, ids)
+    grants = await _dataset_grants(
+        db,
+        ids
+        | {
+            end.dataset_id
+            for pair in pairs
+            for end in pair
+            if isinstance(end, RecordAudienceQuery) and end.dataset_id
+        },
+    )
     # Read again: a sharing change committed between the two statements
     # could pair one dataset's old visibility with its new grants.
     again = await _record_audience_queries(db, ids)
-    known = [
-        pair
-        for pair in pairs
-        if all(
-            i in queries and i in again and queries[i][0] == again[i][0] for i in pair
-        )
-    ]
+
+    def question(end: AudienceEnd) -> RecordAudienceQuery | None:
+        if isinstance(end, RecordAudienceQuery):
+            return end
+        if end in queries and end in again and queries[end][0] == again[end][0]:
+            return queries[end][0]
+        return None
+
+    asked = [(question(now), question(was)) for now, was in pairs]
+    known = [index for index, (now, was) in enumerate(asked) if now and was]
     flags = dict(
         zip(
             known,
             await _audiences_exceeded(
-                db,
-                [(queries[a][0], queries[b][0]) for a, b in known],
-                owner_exempt=False,
+                db, [asked[index] for index in known], owner_exempt=False
             ),
             strict=True,
         )
     )
     return [
-        pair not in flags
-        or flags[pair]
-        or _wider_by_rule(queries[pair[0]][0], queries[pair[1]][0], grants)
-        for pair in pairs
+        index not in flags
+        or flags[index]
+        or _wider_by_rule(asked[index][0], asked[index][1], grants)
+        for index in range(len(pairs))
     ]
 
 

@@ -749,7 +749,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
         if stored_layer is not None:
             layers.append(stored_layer)
             keys.append(layer.key)
-            targets[layer.key] = Target(dataset_id, dataset, stored_layer)
+            targets[layer.key] = Target(dataset_id, dataset, stored_layer, planned)
             _name_pending(named_pending, layer.key, dataset_id, dataset, planned)
     plan = _Plan(result={}, map_obj=map_obj, styling_applied=styling_applied)
     plan.notes = managed_notes(
@@ -805,6 +805,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                     movable,
                     map_obj.dashboard_config,
                     kept=not styling_applied,
+                    pending=request.pending_datasets,
+                    publisher_id=user.id,
                 ),
             )
             messages.extend([*moves.errors, *moves.warnings])
