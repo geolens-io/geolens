@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,44 +216,73 @@ class ManifestEntryFields:
             and current > recorded
         ):
             return
-        record = getattr(existing, "record", None)
-        is_raster = getattr(record, "record_type", None) == "raster_dataset"
-        if dry_run and is_raster:
-            message = (
-                f"The data in {dataset.title!r} was changed in GeoLens since "
-                "the last publish. Replacing discards it, and a replaced "
-                "raster can't be restored."
-            )
-            fix = "Publish as new, or Continue."
-        elif dry_run:
-            message = (
-                f"Features in {dataset.title!r} were edited in GeoLens "
-                "since the last publish. Replacing discards those "
-                "edits; the previous version stays restorable once."
-            )
-            fix = "Publish as new, or Continue."
-        elif is_raster:
-            message = (
-                f"The data in {dataset.title!r} was changed in GeoLens since "
-                "the last publish, and the queued replacement discards it. A "
-                "replaced raster can't be restored."
-            )
-            fix = "Keep a copy of the changed data if you still need it."
-        else:
-            message = (
-                f"{dataset.title!r} was changed in GeoLens since the last "
-                "publish, and the queued replacement overwrites those changes. "
-                "The previous version stays restorable once."
-            )
-            fix = "To get the changes back, restore it from Version History."
         self.messages.append(
-            ManifestMessage(
-                code=EDITED_SINCE_PUBLISH,
-                severity="warning",
-                message=message,
-                fix=fix,
-            )
+            _edits_warning(dataset, existing, "dry_run" if dry_run else "queued")
         )
+
+    def word_edits_as_held(self, dataset: ManifestDataset, existing: Any) -> None:
+        """Re-word an A053 for a held replacement: nothing is overwritten
+        until its run is accepted."""
+        self.messages = [
+            _edits_warning(dataset, existing, "held")
+            if m.code == EDITED_SINCE_PUBLISH
+            else m
+            for m in self.messages
+        ]
+
+
+def _edits_warning(
+    dataset: ManifestDataset, existing: Any, stage: Literal["dry_run", "queued", "held"]
+) -> ManifestMessage:
+    record = getattr(existing, "record", None)
+    is_raster = getattr(record, "record_type", None) == "raster_dataset"
+    title = dataset.title
+    if stage == "dry_run" and is_raster:
+        message = (
+            f"The data in {title!r} was changed in GeoLens since the last "
+            "publish. Replacing discards it, and a replaced raster can't be "
+            "restored."
+        )
+        fix = "Publish as new, or Continue."
+    elif stage == "dry_run":
+        message = (
+            f"Features in {title!r} were edited in GeoLens since the last "
+            "publish. Replacing discards those edits; the previous version "
+            "stays restorable once."
+        )
+        fix = "Publish as new, or Continue."
+    elif stage == "queued" and is_raster:
+        message = (
+            f"The data in {title!r} was changed in GeoLens since the last "
+            "publish, and the queued replacement discards it. A replaced "
+            "raster can't be restored, so the changed data can't be recovered "
+            "once the replacement runs."
+        )
+        fix = "Next time, publish as new, or run a dry run first."
+    elif stage == "queued":
+        message = (
+            f"{title!r} was changed in GeoLens since the last publish, and the "
+            "queued replacement overwrites those changes. The previous "
+            "version stays restorable once."
+        )
+        fix = "To get the changes back, restore it from Version History."
+    elif is_raster:
+        message = (
+            f"The data in {title!r} was changed in GeoLens since the last "
+            "publish. Accepting the held replacement discards it, and a "
+            "replaced raster can't be restored."
+        )
+        fix = "Don't accept the held run if the changed data is still needed."
+    else:
+        message = (
+            f"{title!r} was changed in GeoLens since the last publish. "
+            "Accepting the held replacement overwrites those changes; the "
+            "previous version stays restorable once."
+        )
+        fix = "Accept the held run to publish, or leave it to keep the changes."
+    return ManifestMessage(
+        code=EDITED_SINCE_PUBLISH, severity="warning", message=message, fix=fix
+    )
 
 
 def required_capabilities(metadata: dict, recorded: str | None) -> list[str]:

@@ -1311,6 +1311,8 @@ async def _reserve_or_settle_entry(
     if held_matches:
         if request.dry_run:
             note_more_visible(dataset, fields, existing_dataset)
+        else:
+            fields.word_edits_as_held(dataset, existing_dataset)
         answer_as_the_job_ends(fields, dry_run=request.dry_run)
         # The held replacement publishes what this apply just decided.
         held.mark_pending(fields.visibility)

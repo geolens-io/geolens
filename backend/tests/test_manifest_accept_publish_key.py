@@ -604,7 +604,8 @@ async def test_a_held_entry_reapplied_after_an_edit_carries_a053(
 
     assert (result.action, result.run_id) == ("blocked", held.run_id), result
     assert [(m.code, m.severity) for m in result.messages] == [("A053", "warning")]
-    assert "restorable once" in result.messages[0].message
+    assert "Accepting the held replacement overwrites" in result.messages[0].message
+    assert "queued replacement" not in result.messages[0].message
     task.defer_async.assert_not_awaited()
 
 
