@@ -89,6 +89,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useBuilderLayout } from '@/components/builder/hooks/use-builder-layout';
+import { builderMapWidth, useViewportWidth, BUILDER_MIN_MAP_WIDTH } from '@/components/builder/hooks/use-builder-map-width';
 import { useBuilderDialogs } from '@/components/builder/hooks/use-builder-dialogs';
 import { useBuilderEditorScene, type BuilderEditorScene } from '@/components/builder/hooks/use-builder-editor-scene';
 import { useFilteredFeatureCount } from '@/components/builder/hooks/use-filtered-feature-count';
@@ -1483,6 +1484,24 @@ export function MapBuilderPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable refs
   }, [layers.handleToggleExpand, layers.expandedLayerId]);
+
+  // The flyout and the right panel together can squeeze the map below its
+  // usable width. Whichever opened last wins; the other closes without moving focus.
+  const viewportWidth = useViewportWidth();
+  const prevRailPanelRef = useRef(railPanel);
+  const mapCramped =
+    !isEditorHidden &&
+    isEditorOpen &&
+    !!railPanel &&
+    builderMapWidth(viewportWidth, { isRail, editorOpen: true, railPanelOpen: true }) < BUILDER_MIN_MAP_WIDTH;
+  useEffect(() => {
+    const railChanged = prevRailPanelRef.current !== railPanel;
+    prevRailPanelRef.current = railPanel;
+    if (!mapCramped) return;
+    if (railChanged) layers.handleToggleExpand('');
+    else setRailPanel(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- layers.handleToggleExpand is stable
+  }, [mapCramped, railPanel, layers.expandedLayerId]);
 
   // groupId is not forwarded to the dialog yet.
   const handleAddLayerToFolderGroup = useCallback((_groupId: string) => {
