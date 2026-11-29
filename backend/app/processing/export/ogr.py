@@ -406,12 +406,12 @@ _KML_EMPTY_COLLECTION_SQL = (
     "THEN ST_Summary(l.g) LIKE '% with 0 elements%' ELSE false END)"
 )
 # KML holds no M, and ST_MakeValid drops it, so it goes first or ST_Collect
-# refuses a repaired part beside a kept one. OFFSET 0 keeps the projection from
-# being inlined into, and recomputed at, every reference to l.g.
+# refuses a repaired part beside a kept one. Each OFFSET 0 keeps a subquery from
+# being inlined, so a row is projected once.
 _KML_PROJECTED_SQL = (
-    "(SELECT CASE WHEN NOT ST_HasM(p.g) THEN p.g "
-    "WHEN ST_HasZ(p.g) THEN ST_Force3DZ(p.g) ELSE ST_Force2D(p.g) END AS g "
-    "FROM (SELECT ST_Transform(ST_CurveToLine(t.geom), 4326) AS g) AS p "
+    "(SELECT CASE ST_Zmflag(p.g) WHEN 3 THEN ST_Force3DZ(p.g) "
+    "WHEN 1 THEN ST_Force2D(p.g) ELSE p.g END AS g "
+    "FROM (SELECT ST_Transform(ST_CurveToLine(t.geom), 4326) AS g OFFSET 0) AS p "
     "OFFSET 0) AS l"
 )
 # The check reads the stored 2D WGS 84 geometry instead of projecting each row:

@@ -628,15 +628,13 @@ async def test_the_kml_geometry_is_projected_once_per_row(test_db_session):
         for child in node.get("Plans", []):
             yield from nodes(child)
 
-    # A node of its own computes the projection; every other mention of it in
-    # the plan reads that node's output.
-    computed = [
-        n
+    # Each copy of the call in the plan's outputs is one evaluation per row.
+    calls = sum(
+        out.count("st_transform(")
         for n in nodes(plan[0]["Plan"])
-        if n["Node Type"] == "Result"
-        and any("st_curvetoline" in out for out in n.get("Output", []))
-    ]
-    assert len(computed) == 1
+        for out in n.get("Output", [])
+    )
+    assert calls == 1
 
 
 # How each table is keyed. GDAL takes a one-column integer key as the feature
