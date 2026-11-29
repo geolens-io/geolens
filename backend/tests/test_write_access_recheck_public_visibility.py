@@ -24,15 +24,18 @@ from tests.factories import create_dataset, create_map_via_api, create_user
 from tests.test_public_visibility_gate import (  # noqa: F401 - fixture
     _restrict_public_visibility,
 )
-from tests.write_recheck_races import _commit, _move_to_role
+from tests.write_recheck_races import _commit, _move_to_role, delete_users
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
 
 
 @pytest.fixture
-async def owning_admin(client: AsyncClient, admin_auth_header: dict) -> tuple:
+async def owning_admin(client: AsyncClient, admin_auth_header: dict):
     headers, user_id = await create_user(client, admin_auth_header, "admin")
-    return headers, uuid.UUID(user_id)
+    try:
+        yield headers, uuid.UUID(user_id)
+    finally:
+        await delete_users(uuid.UUID(user_id))
 
 
 def _demote_after_the_gate(monkeypatch, router, user_id: uuid.UUID) -> None:
@@ -123,13 +126,16 @@ async def test_an_editor_write_that_leaves_visibility_alone_passes(
     client: AsyncClient, test_db_session: AsyncSession, admin_auth_header: dict
 ) -> None:
     headers, editor_id = await create_user(client, admin_auth_header, "editor")
-    dataset = await create_dataset(test_db_session, created_by=uuid.UUID(editor_id))
+    try:
+        dataset = await create_dataset(test_db_session, created_by=uuid.UUID(editor_id))
 
-    resp = await client.patch(
-        f"/datasets/{dataset.id}", json={"title": "Renamed"}, headers=headers
-    )
+        resp = await client.patch(
+            f"/datasets/{dataset.id}", json={"title": "Renamed"}, headers=headers
+        )
 
-    assert resp.status_code == 200, resp.text
+        assert resp.status_code == 200, resp.text
+    finally:
+        await delete_users(uuid.UUID(editor_id))
 
 
 async def test_without_the_restriction_a_demoted_owner_still_publishes(

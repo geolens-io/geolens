@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
@@ -21,16 +21,27 @@ from app.modules.catalog.maps.models import Map, MapLayer
 from tests.factories import create_dataset, create_user
 
 
+async def delete_users(*user_ids: uuid.UUID) -> None:
+    """Remove users a test created; their role rows and tokens cascade."""
+    async with db_module.async_session() as session:
+        await session.execute(delete(User).where(User.id.in_(user_ids)))
+        await session.commit()
+
+
 @pytest.fixture
-async def people(client: AsyncClient, admin_auth_header: dict) -> dict:
+async def people(client: AsyncClient, admin_auth_header: dict):
     owner_headers, owner_id = await create_user(client, admin_auth_header, "editor")
     _, target_id = await create_user(client, admin_auth_header, "editor")
     admin_headers, admin_id = await create_user(client, admin_auth_header, "admin")
-    return {
-        "owner": (owner_headers, uuid.UUID(owner_id)),
-        "target": uuid.UUID(target_id),
-        "admin": (admin_headers, uuid.UUID(admin_id)),
-    }
+    ids = [uuid.UUID(i) for i in (owner_id, target_id, admin_id)]
+    try:
+        yield {
+            "owner": (owner_headers, ids[0]),
+            "target": ids[1],
+            "admin": (admin_headers, ids[2]),
+        }
+    finally:
+        await delete_users(*ids)
 
 
 async def _commit(statement) -> None:
