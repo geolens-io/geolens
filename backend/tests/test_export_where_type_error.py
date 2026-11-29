@@ -2,6 +2,9 @@
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.exc import DBAPIError
+
+from app.processing.export.service import reject_ill_typed_filter
 
 from tests.test_export_where_single_condition import keyword_dataset  # noqa: F401
 
@@ -80,3 +83,45 @@ async def test_date_literal_that_does_not_coerce_is_refused(
             headers=admin_auth_header,
         )
         assert resp.status_code == 400, (method, resp.status_code)
+
+
+class _Refusal(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        self.sqlstate = sqlstate
+
+
+class _RefusingSession:
+    """Accepts the transaction-local setting, then refuses the plan with ``sqlstate``."""
+
+    def __init__(self, sqlstate: str) -> None:
+        self.sqlstate = sqlstate
+
+    async def execute(self, statement, *args, **kwargs):
+        if "EXPLAIN" in str(statement):
+            raise DBAPIError("EXPLAIN", None, _Refusal(self.sqlstate))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("sqlstate", ["42P01", "42501", "42703", "57014"])
+async def test_server_faults_while_planning_keep_their_handling(sqlstate):
+    with pytest.raises(DBAPIError):
+        await reject_ill_typed_filter(
+            _RefusingSession(sqlstate),
+            table_name="t",
+            schema="data",
+            where="name = 'x'",
+            safe_where="name = 'x'",
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("sqlstate", ["42804", "42883", "22P02", "22003"])
+async def test_type_refusals_while_planning_name_the_filter(sqlstate):
+    with pytest.raises(ValueError, match="name = 'x'"):
+        await reject_ill_typed_filter(
+            _RefusingSession(sqlstate),
+            table_name="t",
+            schema="data",
+            where="name = 'x'",
+            safe_where="name = 'x'",
+        )

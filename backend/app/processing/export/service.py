@@ -306,7 +306,8 @@ async def reject_ill_typed_filter(
 
     Raises:
         ValueError: PostgreSQL refuses the filter on type grounds (SQLSTATE
-            class 42 or 22, except a missing table, privilege or column). Other database errors propagate unchanged.
+            class 42 or 22, except a missing table, privilege or column).
+            Other database errors propagate unchanged.
     """
     await read_filter_strings_as_rendered(db)
     sql = f"EXPLAIN SELECT 1 FROM {_qtable(table_name, schema=schema)} t WHERE ({sql_for_text(safe_where)})"
