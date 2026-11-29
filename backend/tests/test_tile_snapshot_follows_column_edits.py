@@ -475,8 +475,45 @@ async def test_an_outdated_miss_keeps_a_snapshot_already_re_read_past_it():
 
     with tile_router._dataset_cache_lock:
         tile_router._dataset_cache[table] = (0.0, meta(5))
-    tile_router._evict_dataset_meta_older_than(table, 5)
+    tile_router._evict_outdated_dataset_meta(table, 5, None)
     assert _cached_snapshot(table) is not None
 
-    tile_router._evict_dataset_meta_older_than(table, 6)
+    tile_router._evict_outdated_dataset_meta(table, 5, "other-columns")
     assert _cached_snapshot(table) is None
+
+    with tile_router._dataset_cache_lock:
+        tile_router._dataset_cache[table] = (0.0, meta(5))
+    tile_router._evict_outdated_dataset_meta(table, 6, None)
+    assert _cached_snapshot(table) is None
+
+
+async def test_columns_changed_without_a_version_roll_reach_the_next_miss(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    layer,
+    test_db_session: AsyncSession,
+    monkeypatch,
+):
+    """A writer that changes the column facts but not the version still reaches a miss, not a 429."""
+    dataset_id, table_name = layer
+    worker_tiles = InMemoryTileCacheProvider()
+    monkeypatch.setattr(tile_router, "get_tile_cache", lambda: worker_tiles)
+    assert b"bravo_value" in await _tile(client, table_name, admin_auth_header)
+    version = _cached_snapshot(table_name).tile_cache_version
+
+    await test_db_session.execute(
+        text("UPDATE catalog.datasets SET tile_columns = '{shown}' WHERE id = :id"),
+        {"id": dataset_id},
+    )
+    await test_db_session.commit()
+
+    # The point at 10, 10 lies in tile 1/1/0, which this worker has not cached.
+    response = await client.get(
+        f"/tiles/data.{table_name}/1/1/0.pbf", headers=admin_auth_header
+    )
+    assert response.status_code == 200, response.text
+    assert b"alpha_value" in response.content
+    assert b"bravo_value" not in response.content
+    snapshot = _cached_snapshot(table_name)
+    assert snapshot.tile_cache_version == version
+    assert snapshot.tile_columns == ["shown"]

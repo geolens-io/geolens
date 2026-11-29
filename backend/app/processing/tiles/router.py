@@ -310,11 +310,16 @@ def _evict_dataset_meta(table_name: str) -> None:
 register_table_invalidation_listener(_evict_dataset_meta)
 
 
-def _evict_dataset_meta_older_than(table_name: str, version: int) -> None:
-    """Drop the table's cached meta entries read below tile cache ``version``.
+def _evict_outdated_dataset_meta(
+    table_name: str, version: int, column_fingerprint: str | None
+) -> None:
+    """Drop the table's cached meta entries the catalog row has moved past.
 
-    An entry a concurrent request re-read at ``version`` or later stays, so
-    misses racing on one outdated snapshot don't evict each other's re-read.
+    That is an entry read below tile cache ``version`` or holding other column
+    facts than ``column_fingerprint``; some writers change the columns without
+    rolling the version. An entry a concurrent request already re-read to
+    match the row stays, so misses racing on one outdated snapshot don't evict
+    each other's re-read.
     """
     suffix = f":{table_name}"
     with _dataset_cache_lock:
@@ -322,7 +327,10 @@ def _evict_dataset_meta_older_than(table_name: str, version: int) -> None:
             key
             for key, (_read_at, meta) in _dataset_cache.items()
             if (key == table_name or key.endswith(suffix))
-            and meta.tile_cache_version < version
+            and (
+                meta.tile_cache_version < version
+                or meta.column_fingerprint != column_fingerprint
+            )
         ]
         for key in stale:
             _dataset_cache.pop(key, None)
@@ -2515,7 +2523,7 @@ async def _assert_dataset_still_registered(
         if column_fingerprint == snapshot.column_fingerprint:
             return
         version = _row_tile_cache_version(version)
-        _evict_dataset_meta_older_than(table_name, version)
+        _evict_outdated_dataset_meta(table_name, version, column_fingerprint)
         raise _SnapshotOutdated(version)
 
     # Drop the entry that got us here so the next request re-resolves and 404s
@@ -2536,10 +2544,11 @@ async def _serve_on_current_snapshot(
 ) -> Response:
     """Run ``serve``, and once more on a re-read snapshot if its own was outdated.
 
-    The retry passes ``serve`` the version the catalog reported, so it reads a
-    snapshot at least that new rather than one already in flight. A snapshot
-    outdated again by another column edit during the retry answers the
-    retryable 429.
+    The probe has evicted every snapshot older than the row or holding other
+    column facts, including one whose columns changed without a version roll,
+    so the retry reads the row again. It also passes ``serve`` the version the
+    catalog reported, so a snapshot cached since must be at least that new. A
+    snapshot outdated again during the retry answers the retryable 429.
     """
     try:
         return await serve(None)
