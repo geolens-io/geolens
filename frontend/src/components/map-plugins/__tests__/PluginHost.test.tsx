@@ -158,23 +158,36 @@ class NoopResizeObserver {
   disconnect() {}
 }
 
-/** A map `mapHeight` px tall whose credits corner is `cornerHeight` px tall at its bottom edge. */
-function fakeMap(mapHeight: number, cornerHeight: number) {
+/**
+ * A map `mapHeight` px tall whose credits corner is `cornerHeight` px tall at its
+ * bottom edge and whose zoom and compass column ends `controlsBottom` px from its top.
+ */
+function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0) {
   const container = document.createElement('div');
   const corner = document.createElement('div');
   corner.className = 'maplibregl-ctrl-bottom-right';
   Object.defineProperty(corner, 'offsetHeight', { get: () => cornerHeight });
+  const controls = document.createElement('div');
+  controls.className = 'maplibregl-ctrl-top-left';
+  Object.defineProperty(controls, 'offsetHeight', { get: () => controlsBottom });
+  controls.getBoundingClientRect = () => ({ bottom: controlsBottom }) as DOMRect;
+  container.append(controls);
   Object.defineProperty(container, 'offsetHeight', { get: () => mapHeight });
   corner.getBoundingClientRect = () => ({ top: mapHeight - cornerHeight }) as DOMRect;
-  container.getBoundingClientRect = () => ({ bottom: mapHeight }) as DOMRect;
+  container.getBoundingClientRect = () => ({ top: 0, bottom: mapHeight }) as DOMRect;
   container.append(corner);
   return { getContainer: () => container } as unknown as MaplibreMap;
 }
 
 describe('PluginHost in a map of limited height', () => {
   const anchor = () => document.querySelector<HTMLElement>('[data-plugin-anchor="bottom-left"]')!;
-  const renderIn = (mapHeight: number, cornerHeight: number, topLeftSlot?: React.ReactNode) => {
-    const ctx = { ...testCtx, mapInstance: fakeMap(mapHeight, cornerHeight) };
+  const renderIn = (
+    mapHeight: number,
+    cornerHeight: number,
+    topLeftSlot?: React.ReactNode,
+    controlsBottom = 0,
+  ) => {
+    const ctx = { ...testCtx, mapInstance: fakeMap(mapHeight, cornerHeight, controlsBottom) };
     function Host() {
       const { byAnchor } = usePartitionedPlugins();
       return <PluginHost byAnchor={byAnchor} ctx={ctx} topLeftSlot={topLeftSlot} />;
@@ -231,6 +244,30 @@ describe('PluginHost in a map of limited height', () => {
 
     await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
     expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+  });
+
+  it('keeps the panel under the zoom and compass column', () => {
+    renderIn(450, 50, undefined, 129);
+    expect(anchor().style.bottom).toBe('62px');
+    expect(anchor().style.maxHeight).toBe('251px');
+  });
+
+  it('folds when the zoom and compass column leaves too little room', () => {
+    renderIn(300, 24, undefined, 129);
+    expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+    expect(screen.getByRole('button', { name: 'plugins.bottom' })).toBeInTheDocument();
+  });
+
+  it('keeps the panel under the filter chips', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: 0, bottom: this.dataset.pluginAnchor === 'top-left' ? 160 : 0 } as DOMRect;
+    });
+    try {
+      renderIn(450, 24, <button type="button">Filters</button>, 129);
+      expect(anchor().style.maxHeight).toBe('226px');
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it('leaves the filter chips in the top-left anchor unclipped', () => {

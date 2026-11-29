@@ -8,6 +8,8 @@ export interface MapCorner {
   clearance: number;
   /** The map's own height. */
   mapHeight: number;
+  /** Distance from the map's top edge to the bottom of the top-left controls (zoom, compass); 0 with none. */
+  controlsBottom: number;
 }
 
 /**
@@ -22,6 +24,7 @@ export function observeMapCorner(
   const container = map?.getContainer();
   const corner = container?.querySelector<HTMLElement>('.maplibregl-ctrl-bottom-right');
   if (!container || !corner || typeof ResizeObserver === 'undefined') return undefined;
+  const controls = container.querySelector<HTMLElement>('.maplibregl-ctrl-top-left');
   const measure = () => {
     // With no attribution control the corner is empty and sits at the map's
     // bottom edge, which a docked table would otherwise count as credits.
@@ -31,6 +34,10 @@ export function observeMapCorner(
       height: hasCredits ? Math.max(0, container.getBoundingClientRect().bottom - top) : 0,
       clearance: hasCredits ? Math.max(0, window.innerHeight - top) : 0,
       mapHeight: container.offsetHeight,
+      controlsBottom:
+        controls && controls.offsetHeight > 0
+          ? Math.max(0, controls.getBoundingClientRect().bottom - container.getBoundingClientRect().top)
+          : 0,
     });
   };
   measure();
@@ -38,6 +45,7 @@ export function observeMapCorner(
   const observer = new ResizeObserver(measure);
   observer.observe(corner);
   observer.observe(container);
+  if (controls) observer.observe(controls);
   window.addEventListener('resize', measure);
   return () => {
     observer.disconnect();
@@ -52,10 +60,37 @@ export function useMapCorner(map: MaplibreMap | null): MapCorner | null {
     () =>
       observeMapCorner(map, (next) =>
         setCorner((prev) =>
-          prev && prev.height === next.height && prev.mapHeight === next.mapHeight ? prev : next,
+          prev && prev.height === next.height &&
+          prev.mapHeight === next.mapHeight &&
+          prev.controlsBottom === next.controlsBottom
+            ? prev
+            : next,
         ),
       ),
     [map],
   );
   return corner;
+}
+
+/**
+ * Distance from the map's top edge to the bottom of `el`, an overlay laid over
+ * the map, kept current as `el` or the map resizes; 0 with no element.
+ */
+export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null): number {
+  const [bottom, setBottom] = useState(0);
+  useEffect(() => {
+    const container = map?.getContainer();
+    if (!el || !container || typeof ResizeObserver === 'undefined') {
+      setBottom(0);
+      return undefined;
+    }
+    const measure = () =>
+      setBottom(Math.max(0, el.getBoundingClientRect().bottom - container.getBoundingClientRect().top));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [el, map]);
+  return bottom;
 }

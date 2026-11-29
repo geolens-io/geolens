@@ -1,11 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { useEnabledPlugins } from '@/hooks/use-settings';
 import { getPlugins } from './registry';
 import { resolveAvailablePluginIds } from './plugin-availability';
 import { PluginPanel } from './PluginPanel';
 import { PluginErrorBoundary } from './PluginErrorBoundary';
-import { useMapCorner, type MapCorner } from './map-corner';
+import { useMapCorner, useOverlayBottom, type MapCorner } from './map-corner';
 import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 
 // Anchor offsets account for map overlay controls:
@@ -29,17 +29,29 @@ const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
 // `bottom-14` / `bottom-4` above are the floors, in px, with a 12px gap over the credits.
 const BOTTOM_FLOOR_PX = { 'bottom-left': 56, 'bottom-right': 16 } as const;
 const ATTRIBUTION_GAP_PX = 12;
-// The anchors' room stops under the toolbar band (`top-12`).
+// The anchors' room stops under the toolbar band (`top-12`) and under the
+// left column of controls the legend shares its x range with: the map's zoom
+// and compass and the top-left anchor (filter chips, measurement), plus a gap.
 const TOP_BAND_PX = 48;
+const TOP_GAP_PX = 8;
 // Least room a panel is worth showing in: its header (py-1.5 + the 24px close
 // button + borders = 39px), the body's p-2.5 (20px), the legend's title row
 // (22px) and one 24px entry, with a few px to spare.
 const MIN_PANEL_PX = 112;
 
-function bottomLayout(anchor: 'bottom-left' | 'bottom-right', corner: MapCorner | null) {
+function bottomLayout(
+  anchor: 'bottom-left' | 'bottom-right',
+  corner: MapCorner | null,
+  topAnchorBottom: number,
+) {
   if (!corner) return null;
   const bottom = Math.max(BOTTOM_FLOOR_PX[anchor], corner.height + ATTRIBUTION_GAP_PX);
-  const room = corner.mapHeight - bottom - TOP_BAND_PX;
+  // Only the left anchor shares its x range with that column.
+  const top =
+    anchor === 'bottom-left'
+      ? Math.max(TOP_BAND_PX, corner.controlsBottom + TOP_GAP_PX, topAnchorBottom + TOP_GAP_PX)
+      : TOP_BAND_PX;
+  const room = corner.mapHeight - bottom - top;
   const compact = room < MIN_PANEL_PX;
   // A folded panel opened from its toggle overlays the toolbar band rather than clip to nothing.
   const maxHeight = compact ? corner.mapHeight - bottom - 8 : room;
@@ -89,6 +101,8 @@ interface PluginHostProps {
 /** Renders floating plugins anchored to map corners */
 export function PluginHost({ byAnchor, ctx, topLeftSlot }: PluginHostProps) {
   const corner = useMapCorner(ctx.mapInstance);
+  const [topLeftEl, setTopLeftEl] = useState<HTMLElement | null>(null);
+  const topLeftBottom = useOverlayBottom(topLeftEl, ctx.mapInstance);
   return (
     <>
       {ANCHORS.map((anchor) => {
@@ -97,11 +111,12 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot }: PluginHostProps) {
         if (plugins.length === 0 && !slot) return null;
         const className = ANCHOR_POSITIONS[anchor];
         const layout =
-          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner) : null;
+          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner, topLeftBottom) : null;
         return (
           <div
             key={anchor}
             data-plugin-anchor={anchor}
+            ref={anchor === 'top-left' ? setTopLeftEl : undefined}
             className={className}
             style={layout ? { bottom: layout.bottom, maxHeight: layout.maxHeight } : undefined}
           >
