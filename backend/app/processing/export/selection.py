@@ -23,6 +23,7 @@ from app.processing.export.service import (
     export_dataset,
     export_descriptor,
     read_filter_strings_as_rendered,
+    reject_ill_typed_filter,
     sql_for_text,
     validate_where_clause,
 )
@@ -217,11 +218,17 @@ async def check_selection(
         SelectionTooLargeError: the selection is over the export cap.
     """
     if format != ExportFormat.parquet:
-        await _enforce_feature_cap(db, dataset, bbox=bbox, where=where, schema=schema)
         if where is not None:
             # The check export_dataset runs, against the same column_info,
             # early enough for HEAD to see it.
-            validate_where_clause(where, dataset.column_info)
+            await reject_ill_typed_filter(
+                db,
+                table_name=dataset.table_name,
+                schema=schema,
+                where=where,
+                safe_where=validate_where_clause(where, dataset.column_info),
+            )
+        await _enforce_feature_cap(db, dataset, bbox=bbox, where=where, schema=schema)
         return None
     # Parquet validates against the LIVE columns, not the nullable
     # dataset.column_info, and owns its own bounded count against them.
