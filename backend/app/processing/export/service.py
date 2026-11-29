@@ -19,6 +19,7 @@ from app.processing.export.ogr import (
     FORMAT_MAP,
     KML_FORMATS,
     PARQUET_MEDIA_TYPE,
+    KmlRepair,
     run_ogr2ogr_export,
 )
 from app.processing.export.where_validator import canonical_where
@@ -411,7 +412,7 @@ async def export_dataset(
     pmtiles_maxzoom: int | None = None,
     deadline: float | None = None,
     xy: bool = False,
-    kml_repair: bool = False,
+    kml_repair: KmlRepair | None = None,
 ) -> tuple[str, str, str]:
     """Export a dataset table to a file.
 
@@ -428,8 +429,8 @@ async def export_dataset(
             be answered; passed to the ogr2ogr subprocess, which reads what
             is left of it at spawn time.
         xy: CSV only; add WGS 84 ``longitude`` and ``latitude`` columns.
-        kml_repair: KML and KMZ only; a selected row's geometry needs repair
-            before LIBKML will write it.
+        kml_repair: KML and KMZ only; given when a selected row's geometry
+            needs repair before LIBKML will write it.
 
     Returns:
         Tuple of (file_path, download_filename, media_type).

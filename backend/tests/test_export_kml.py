@@ -613,23 +613,28 @@ async def test_the_kml_geometry_is_projected_once_per_row(test_db_session):
         n
         for n in nodes(plan[0]["Plan"])
         if n["Node Type"] == "Result"
-        and any("st_curvetoline" in out for out in n.get("Output", []))
+        and any("st_hasarc" in out for out in n.get("Output", []))
     ]
     assert len(computed) == 1
 
 
+# How each table is keyed. GDAL takes a one-column integer key as the feature
+# id; with no such key it takes a column named ogc_fid.
+_KEYS = {
+    "gid": "id integer, gid integer PRIMARY KEY",
+    "id": "id integer PRIMARY KEY, gid integer",
+    "composite": "id integer, gid integer, PRIMARY KEY (id, gid)",
+    "text": "id text PRIMARY KEY, gid integer",
+    "none": "id integer, gid integer",
+}
+
+
 async def _make_keyed_table(session, key: str) -> str:
-    """A table keyed on ``key`` with a 64-bit numeric and an ``ogc_fid`` column."""
+    """A table keyed as ``_KEYS[key]`` with a 64-bit numeric and an ``ogc_fid``."""
     table = f"exp_gl_{uuid.uuid4().hex[:12]}"
-    # A registered table's key can be id, with gid an ordinary column.
-    columns = (
-        "gid integer PRIMARY KEY"
-        if key == "gid"
-        else "id integer PRIMARY KEY, gid integer"
-    )
     await session.execute(
         text(
-            f"CREATE TABLE data.{table} ({columns}, name varchar, "
+            f"CREATE TABLE data.{table} ({_KEYS[key]}, name varchar, "
             "big numeric(10, 0), ogc_fid integer, geom geometry(Geometry, 3857), "
             "geom_4326 geometry(Geometry, 4326) "
             "GENERATED ALWAYS AS (ST_Transform(geom, 4326)) STORED)"
@@ -644,13 +649,13 @@ async def _make_keyed_table(session, key: str) -> str:
     ):
         await session.execute(
             text(
-                f"INSERT INTO data.{table} ({'' if key == 'gid' else 'id, '}gid, "
-                "name, big, ogc_fid, geom) VALUES "
-                f"({'' if key == 'gid' else ':id, '}:gid, :name, :big, :ogc_fid, "
-                "ST_Transform(ST_GeomFromText(:wkt, 4326), 3857))"
+                f"INSERT INTO data.{table} (id, gid, name, big, ogc_fid, geom) "
+                "VALUES (CAST(:id AS text)::"
+                f"{'text' if key == 'text' else 'integer'}, :gid, :name, :big, "
+                ":ogc_fid, ST_Transform(ST_GeomFromText(:wkt, 4326), 3857))"
             ),
             {
-                **({} if key == "gid" else {"id": 11 + n}),
+                "id": str(11 + n),
                 "gid": 101 + n,
                 "name": name,
                 "big": 3_000_000_101 + n,
@@ -695,7 +700,7 @@ def _placemarks(path) -> tuple[dict[str, str], dict[str, dict]]:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("fmt", ["kml", "kmz"])
-@pytest.mark.parametrize("key", ["gid", "id"])
+@pytest.mark.parametrize("key", list(_KEYS))
 async def test_a_repaired_export_writes_attributes_and_ids_as_a_table_read_does(
     test_db_session, monkeypatch, tmp_path, ogr_spawns, fmt, key
 ):
@@ -726,10 +731,10 @@ async def test_a_repaired_export_writes_attributes_and_ids_as_a_table_read_does(
         assert repaired[1][name] == plain[1][name], name
     alpha = repaired[1]["alpha"]
     assert alpha["data"]["big"] == "3000000101"
-    assert alpha["data"]["ogc_fid"] == "7101"
-    # The key is the feature id, never an attribute; any other column is one.
-    assert ("gid" in alpha["data"]) is (key != "gid")
-    assert "id" not in alpha["data"]
+    # The feature id column is the only one not written as an attribute.
+    fid = {"gid": "gid", "id": "id"}.get(key, "ogc_fid")
+    for column, value in (("id", "11"), ("gid", "101"), ("ogc_fid", "7101")):
+        assert alpha["data"].get(column) == (None if column == fid else value)
     assert alpha["id"] == f"data.{table}.1"
     assert set(repaired[1]) == {"alpha", "beta", "bowtie"}
 
@@ -824,18 +829,42 @@ async def test_a_column_named_like_the_copy_query_aliases_stays_an_attribute(
     assert features[0]["geometry"]["type"] == "MultiPolygon"
 
 
+# A role default the repaired read's filter must not be parsed under, the
+# filter that would read differently under it, and the rows it selects.
+_ROLE_DEFAULTS = {
+    "none": (None, None, {"bowtie", "pad", "café"}),
+    # Read with backslash escapes, this is one comparison matching no row.
+    "legacy_strings": (
+        "standard_conforming_strings = off",
+        r"name = '\' OR name <> '\'",
+        {"bowtie", "pad", "café"},
+    ),
+    # Read as LATIN1, the UTF-8 bytes of é are two other characters.
+    "latin1": (
+        "client_encoding = 'LATIN1'",
+        "name IN ('café', 'bowtie')",
+        {"bowtie", "café"},
+    ),
+}
+
+
 @pytest.mark.anyio
-async def test_a_reader_with_only_select_exports_the_repaired_copy(
-    test_db_session, monkeypatch, tmp_path
+@pytest.mark.parametrize("role_default", list(_ROLE_DEFAULTS))
+async def test_a_reader_with_only_select_exports_the_rows_the_check_read(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, role_default
 ):
     import re
 
     from app.processing.export import service as export_service
     from app.processing.ingest import ogr as ingest_ogr
 
+    setting, where, expected = _ROLE_DEFAULTS[role_default]
     monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
     table = await _make_table(
-        test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE), _EMPTY_ROW]
+        test_db_session,
+        "Geometry",
+        4326,
+        [("bowtie", _BOWTIE), _EMPTY_ROW, ("café", "POINT (1 2)")],
     )
     role = f"exp_reader_{uuid.uuid4().hex[:10]}"
     password = uuid.uuid4().hex
@@ -844,12 +873,15 @@ async def test_a_reader_with_only_select_exports_the_repaired_copy(
     ).scalar_one()
     # The test role is a superuser and ignores privileges, so ogr2ogr
     # connects as a role that can read this table and nothing else.
-    for statement in (
+    statements = [
         f"CREATE ROLE {role} LOGIN PASSWORD '{password}'",
         f'GRANT CONNECT ON DATABASE "{db_name}" TO {role}',
         f"GRANT USAGE ON SCHEMA data TO {role}",
         f"GRANT SELECT ON data.{table} TO {role}",
-    ):
+    ]
+    if setting is not None:
+        statements.append(f"ALTER ROLE {role} SET {setting}")
+    for statement in statements:
         await test_db_session.execute(text(statement))
     await test_db_session.commit()
     conn = ingest_ogr.build_pg_conn_str()
@@ -857,7 +889,13 @@ async def test_a_reader_with_only_select_exports_the_repaired_copy(
     conn = re.sub(r"password=\S+", f"password={password}", conn)
     monkeypatch.setattr(ingest_ogr, "build_pg_conn_str", lambda: conn)
     try:
-        path, _name, _media = await _export_kml(test_db_session, table, "kml")
+        path, _name, _media = await _export_kml(
+            test_db_session,
+            table,
+            "kml",
+            where=where,
+            column_info=[{"name": "name", "type": "text"}],
+        )
         features = _read_back(path, tmp_path)
     finally:
         await test_db_session.rollback()
@@ -865,7 +903,51 @@ async def test_a_reader_with_only_select_exports_the_repaired_copy(
         await test_db_session.execute(text(f"DROP ROLE {role}"))
         await test_db_session.commit()
         await _drop_table(test_db_session, table)
-    assert {f["properties"]["Name"] for f in features} == {"bowtie", "pad"}
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv)
+    assert {f["properties"]["Name"] for f in features} == expected
+
+
+# Around a UTM zone 18N box: a polygon just north of its top edge, inside the
+# envelope of the box reprojected, and a line whose envelope overlaps the box
+# but which never meets it. Neither is in the box.
+_NEAR_BOX = [
+    (
+        "corner",
+        "MULTIPOLYGON (((-77.502 41.003, -77.498 41.007, -77.498 41.003, "
+        "-77.502 41.007, -77.502 41.003)))",
+    ),
+    ("diagonal", "LINESTRING (-77.95 41.5, -78.5 40.95)"),
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+@pytest.mark.parametrize("repaired", [False, True])
+async def test_a_projected_bbox_selects_the_same_rows_with_or_without_repair(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, fmt, repaired
+):
+    rows = [("inside", "POINT (-77.5 40.5)"), *_NEAR_BOX]
+    if repaired:
+        rows.append(
+            (
+                "bowtie",
+                "POLYGON ((-77.6 40.4, -77.4 40.6, -77.4 40.4, "
+                "-77.6 40.6, -77.6 40.4))",
+            )
+        )
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        rows,
+        fmt=fmt,
+        srid=32618,
+        bbox=[-78, 40, -77, 41],
+    )
+    assert set(got) == ({"inside", "bowtie"} if repaired else {"inside"})
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv) is repaired
 
 
 async def _committed_copies(session) -> int:
@@ -875,7 +957,7 @@ async def _committed_copies(session) -> int:
         await session.execute(
             text(
                 "SELECT count(*) FROM pg_class "
-                "WHERE relname ~ '^kml_(rows|copy)_[0-9a-f]{32}'"
+                "WHERE relname ~ '^kml_(rows|repaired)_[0-9a-f]{32}'"
             )
         )
     ).scalar_one()
@@ -887,7 +969,7 @@ async def _ogr_backends(session) -> list[str]:
     rows = await session.execute(
         text(
             "SELECT state FROM pg_stat_activity WHERE datname = current_database() "
-            "AND pid <> pg_backend_pid() AND query ~ '(OGRPG|kml_rows_|kml_copy_)'"
+            "AND pid <> pg_backend_pid() AND query ~ '(OGRPG|kml_rows_|kml_repaired_)'"
         )
     )
     return list(rows.scalars())
@@ -921,6 +1003,7 @@ async def test_no_copy_outlives_a_successful_export(
 
 @pytest.mark.anyio
 async def test_no_copy_outlives_a_failed_export(test_db_session, ogr_spawns, tmp_path):
+    from app.processing.export import ogr as export_ogr
     from app.processing.export.ogr import ExportError, run_ogr2ogr_export
 
     table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
@@ -932,7 +1015,7 @@ async def test_no_copy_outlives_a_failed_export(test_db_session, ogr_spawns, tmp
                 "LIBKML",
                 schema="data",
                 format_key="kml",
-                kml_repair=True,
+                kml_repair=export_ogr.KmlRepair(fid_column="gid"),
             )
         await _until(lambda: _ogr_backends(test_db_session), lambda v: v == [])
         leftovers = await _committed_copies(test_db_session)
@@ -970,7 +1053,7 @@ async def test_a_killed_export_leaves_no_copy(
                 "LIBKML",
                 schema="data",
                 format_key="kml",
-                kml_repair=True,
+                kml_repair=export_ogr.KmlRepair(fid_column="gid"),
             )
         )
         if end == "cancel":
@@ -992,3 +1075,24 @@ async def test_a_killed_export_leaves_no_copy(
     (argv,) = ogr_spawns
     assert _reads_a_copy(argv)
     assert leftovers == 0
+
+
+@pytest.mark.anyio
+async def test_a_repair_check_that_times_out_fails_as_the_export_does(
+    test_db_session, monkeypatch, tmp_path
+):
+    from app.processing.export import selection
+    from app.processing.export.ogr import ExportError
+
+    monkeypatch.setattr(
+        selection,
+        "kml_needs_repair_sql",
+        lambda _table, _where: "SELECT pg_sleep(5) IS NULL",
+    )
+    table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
+    try:
+        await test_db_session.execute(text("SET LOCAL statement_timeout = '50ms'"))
+        with pytest.raises(ExportError, match="timed out"):
+            await _export_kml(test_db_session, table, "kml")
+    finally:
+        await _drop_table(test_db_session, table)

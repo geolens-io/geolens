@@ -7,6 +7,7 @@ import math
 import os
 import time
 import uuid
+from dataclasses import dataclass
 
 import structlog
 
@@ -404,12 +405,13 @@ _KML_EMPTY_COLLECTION_SQL = (
     "(CASE WHEN ST_GeometryType(l.g) = 'ST_GeometryCollection' "
     "THEN ST_Summary(l.g) LIKE '% with 0 elements%' ELSE false END)"
 )
-# OFFSET 0 keeps the projection from being inlined into, and recomputed at,
-# every reference to l.g.
-_KML_PROJECTED_SQL = (
-    "(SELECT ST_Transform(ST_CurveToLine(t.geom), 4326) AS g OFFSET 0) AS l"
+# geom_4326 is the WGS 84 geometry already stored for the map. OFFSET 0 keeps
+# the expression from being inlined into, and recomputed at, each use of l.g.
+_KML_LINEAR_SQL = (
+    "(SELECT CASE WHEN ST_HasArc(t.geom_4326) THEN ST_CurveToLine(t.geom_4326) "
+    "ELSE t.geom_4326 END AS g OFFSET 0) AS l"
 )
-# True exactly when the copy holds something other than l.g.
+# True exactly when the repaired geometry differs from l.g.
 _KML_NEEDS_REPAIR_SQL = (
     "(l.g IS NOT NULL AND (ST_IsEmpty(l.g) "
     f"OR {_KML_EMPTY_COLLECTION_SQL} "
@@ -425,7 +427,7 @@ _KML_GEOMETRY_SQL = (
     "FROM ST_Dump(l.g) AS d CROSS JOIN LATERAL ST_Dump("
     f"CASE WHEN {_KML_INVALID_POLYGON_SQL} THEN ST_MakeValid(d.geom) "
     "ELSE d.geom END) AS r WHERE NOT ST_IsEmpty(r.geom)) END AS g "
-    f"FROM {_KML_PROJECTED_SQL}"
+    f"FROM {_KML_LINEAR_SQL}"
 )
 
 
@@ -436,73 +438,67 @@ def kml_needs_repair_sql(table_ref: str, where: str) -> str:
     condition on its columns.
     """
     return (
-        f"SELECT EXISTS (SELECT 1 FROM (SELECT geom FROM {table_ref} "
-        f"WHERE {where}) AS t CROSS JOIN LATERAL {_KML_PROJECTED_SQL} "
+        f"SELECT EXISTS (SELECT 1 FROM (SELECT geom_4326 FROM {table_ref} "
+        f"WHERE {where}) AS t CROSS JOIN LATERAL {_KML_LINEAR_SQL} "
         f"WHERE {_KML_NEEDS_REPAIR_SQL})"
     )
 
 
-def bbox_envelope_sql(bbox: list[float], *, literal: bool = False) -> str:
-    """The rows an export's bbox selects: ``bbox_where_sql`` for a crossing box,
-    else the envelope test ``-spat`` runs, which keeps envelope false positives.
+@dataclass(frozen=True)
+class KmlRepair:
+    """A KML export reads repaired geometry; the caller found a row that needs it.
+
+    ``fid_column`` is the column GDAL takes as the feature id when it reads the
+    table: its primary key when that is one integer column, else None.
     """
-    if bbox[0] > bbox[2]:
-        return bbox_where_sql(bbox, literal=literal)
-    if literal:
-        minx, miny, maxx, maxy = (repr(float(v)) for v in bbox)
-    else:
-        minx, miny, maxx, maxy = ":minx", ":miny", ":maxx", ":maxy"
-    return f"geom_4326 && ST_MakeEnvelope({minx}, {miny}, {maxx}, {maxy}, 4326)"
+
+    fid_column: str | None
 
 
-def _kml_scratch_args(schema: str, table_name: str, where: str | None) -> list[str]:
-    """Source arguments that export a repaired copy of the selected rows.
+def _kml_repaired_args(
+    schema: str, table_name: str, where: str | None, repair: KmlRepair
+) -> list[str]:
+    """Source arguments that read the selected rows with repaired geometry.
 
-    ogr2ogr's own connection builds the copy in one transaction it rolls back
-    at the end, so the copy is a temporary table no other session can read,
-    gone when the transaction or connection ends however the export does. It
-    keeps the table's column order and types and its primary key, which GDAL
-    reads as the feature id, and only ``geom`` differs: the repaired WGS 84
-    geometry. The layer takes the table's name, so the file matches a read of
-    the table. Names are validated by the caller; ``where`` is the same
-    validated fragment ``-where`` would push down.
+    ogr2ogr's own connection reads a temporary view, created in a transaction
+    it rolls back at the end, so no other session can see it and nothing is
+    left however the export ends. The view lists the table's columns in order
+    with their types; only ``geom`` differs, holding the repaired WGS 84
+    geometry. A view has no primary key, so ``PGSQL_OGR_FID`` names the
+    column GDAL takes as the feature id when reading the table. The layer
+    takes the table's name, so the file matches a read of the table. Names
+    are validated by the caller; ``where`` is the same validated fragment
+    ``-where`` would push down.
     """
     token = uuid.uuid4().hex
-    rows, copy = f"kml_rows_{token}", f"kml_copy_{token}"
-    source = f'"{schema}"."{table_name}"'
-    selected = f"SELECT * FROM {source}" + (f" WHERE {where}" if where else "")
+    rows, repaired = f"kml_rows_{token}", f"kml_repaired_{token}"
+    selected = f'SELECT * FROM "{schema}"."{table_name}"' + (
+        f" WHERE {where}" if where else ""
+    )
     # The filter stays outside the DO body, so no caller text sits inside a
     # dollar quote. pg_temp listed first makes current_schema(), which GDAL
     # looks a layer up in, the session's temporary schema.
     build = (
-        "DO $kml$ DECLARE cols text; pk text; BEGIN "
+        "DO $kml$ DECLARE cols text; BEGIN "
         "SELECT string_agg(CASE WHEN attname = 'geom' THEN 'k.g AS geom' "
         "ELSE 't.' || quote_ident(attname) END, ', ' ORDER BY attnum) INTO cols "
         f"FROM pg_attribute WHERE attrelid = 'pg_temp.{rows}'::regclass "
         "AND attnum > 0 AND NOT attisdropped; "
-        f"EXECUTE 'CREATE TEMP TABLE {copy} ON COMMIT DROP AS SELECT ' || cols "
+        f"EXECUTE 'CREATE TEMP VIEW {repaired} AS SELECT ' || cols "
         f"|| ' FROM pg_temp.{rows} AS t CROSS JOIN LATERAL (' "
         f"|| $g${_KML_GEOMETRY_SQL}$g$ || ') AS k'; "
-        "SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY c.n) INTO pk "
-        "FROM pg_index AS i CROSS JOIN LATERAL unnest(i.indkey::int2[]) "
-        "WITH ORDINALITY AS c(attnum, n) JOIN pg_attribute AS a "
-        "ON a.attrelid = i.indrelid AND a.attnum = c.attnum "
-        f"WHERE i.indrelid = '{source}'::regclass AND i.indisprimary; "
-        "IF pk IS NOT NULL THEN "
-        f"EXECUTE 'ALTER TABLE {copy} ADD PRIMARY KEY (' || pk || ')'; END IF; "
         "PERFORM set_config('search_path', "
         "'pg_temp, ' || current_setting('search_path'), true); END $kml$"
     )
-    prelude = f"BEGIN; CREATE TEMP VIEW {rows} AS {selected}; {build}"
-    return [
+    args = [
         "-oo",
-        f"PRELUDE_STATEMENTS={prelude}",
+        f"PRELUDE_STATEMENTS=BEGIN; CREATE TEMP VIEW {rows} AS {selected}; {build}",
         "-oo",
         "CLOSING_STATEMENTS=ROLLBACK",
-        copy,
-        "-nln",
-        f"{schema}.{table_name}",
     ]
+    if repair.fid_column is not None:
+        args += ["--config", "PGSQL_OGR_FID", repair.fid_column]
+    return args + [repaired, "-nln", f"{schema}.{table_name}"]
 
 
 def _source_args(
@@ -512,22 +508,19 @@ def _source_args(
     bbox: list[float] | None,
     *,
     use_xy: bool,
-    use_copy: bool,
+    kml: bool,
+    kml_repair: KmlRepair | None,
 ) -> list[str]:
-    """How ogr2ogr reads the selected rows: the table, a SELECT or a repaired copy."""
+    """How ogr2ogr reads the selected rows: the table, a SELECT or repaired rows."""
     args: list[str] = []
     # Both -where and -sql hand the text to PostgreSQL, so only the validated
     # condition, re-rendered from its parse, goes in.
     row_filter = canonical_where(where) if where else None
-    if bbox and (bbox[0] > bbox[2] or use_xy or use_copy):
+    if bbox and (bbox[0] > bbox[2] or use_xy or kml):
         # -spat takes one rectangle, so a crossing box would become the
-        # complement band; it moves into the server-side WHERE. -spat_srs is
-        # refused alongside -sql, and the repaired copy is cut to the selection.
-        spatial_where = (
-            bbox_envelope_sql(bbox, literal=True)
-            if use_copy
-            else bbox_where_sql(bbox, literal=True)
-        )
+        # complement band, and -spat_srs is refused alongside -sql. KML reads
+        # the predicate its repair check read, whichever way it then reads.
+        spatial_where = bbox_where_sql(bbox, literal=True)
         row_filter = (
             f"{spatial_where} AND ({row_filter})" if row_filter else spatial_where
         )
@@ -536,8 +529,8 @@ def _source_args(
 
     if use_xy:
         return args + ["-sql", _xy_select_sql(schema, table_name, row_filter)]
-    if use_copy:
-        return args + _kml_scratch_args(schema, table_name, row_filter)
+    if kml and kml_repair is not None:
+        return args + _kml_repaired_args(schema, table_name, row_filter, kml_repair)
     args.append(f"{schema}.{table_name}")
     return args + (["-where", row_filter] if row_filter else [])
 
@@ -562,7 +555,7 @@ async def run_ogr2ogr_export(
     layer_name: str | None = None,
     xy: bool = False,
     tileset_name: str | None = None,
-    kml_repair: bool = False,
+    kml_repair: KmlRepair | None = None,
 ) -> None:
     """Run ogr2ogr to export a PostGIS table to a file.
 
@@ -590,9 +583,8 @@ async def run_ogr2ogr_export(
         xy: CSV only; adds WGS 84 ``longitude`` and ``latitude`` columns after
             the geometry, filled for a point or a one-point multipoint. The
             caller has checked the layer holds points and has no such columns.
-        kml_repair: KML and KMZ only; export the repaired copy
-            ``_kml_scratch_args`` builds instead of the table. The caller has
-            found a selected row that needs it.
+        kml_repair: KML and KMZ only; read the selected rows with repaired
+            geometry (``_kml_repaired_args``) instead of the table.
 
     Raises:
         ExportError: If ogr2ogr exits with non-zero code.
@@ -613,17 +605,26 @@ async def run_ogr2ogr_export(
     ]
     cmd.extend(_format_specific_args(format_key))
     use_xy = xy and format_key == "csv"
-    use_copy = kml_repair and format_key in KML_FORMATS
+    kml = format_key in KML_FORMATS
+    kml_repair = kml_repair if kml else None
 
-    if use_copy:
-        # The copy is already WGS 84, and GDAL finds no SRID in an untyped
-        # column whose selected rows are all NULL.
+    if kml_repair is not None:
+        # The repaired geometry is already WGS 84, and GDAL finds no SRID in an
+        # untyped view column whose selected rows are all NULL.
         cmd.extend(["-a_srs", "EPSG:4326"])
     elif target_srs:
         cmd.extend(["-t_srs", target_srs])
 
     cmd.extend(
-        _source_args(schema, table_name, where, bbox, use_xy=use_xy, use_copy=use_copy)
+        _source_args(
+            schema,
+            table_name,
+            where,
+            bbox,
+            use_xy=use_xy,
+            kml=kml,
+            kml_repair=kml_repair,
+        )
     )
 
     if format_key == "gpkg":
@@ -676,8 +677,14 @@ async def run_ogr2ogr_export(
     # The input is a PG connection, not a caller document, but it is clamped
     # anyway so the structural gate has no exception site.
     export_env = gdal_vector_safe_env()
-    # Milliseconds, and libpq wants an integer.
-    export_env["PGOPTIONS"] = f"-c statement_timeout={int(export_timeout * 1000)}"
+    # Milliseconds, as an integer. GDAL sets the other two only after a KML
+    # prelude, whose filter literals must be read as validated, so they are
+    # set at connect.
+    export_env["PGOPTIONS"] = (
+        f"-c statement_timeout={int(export_timeout * 1000)} "
+        "-c standard_conforming_strings=on"
+    )
+    export_env["PGCLIENTENCODING"] = "UTF8"
     env = _tenant_reader_subprocess_env(schema, base_env=export_env)
     assert env is not None  # base_env is always returned in single-tenant mode
     proc = await asyncio.create_subprocess_exec(

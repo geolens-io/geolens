@@ -7,15 +7,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.sqlstate import is_query_canceled
 from app.platform.dataset_origin import geolens_owns_table
 from app.platform.http.ranges import parse_byte_range
 from app.processing.export import artifact_cache
 from app.processing.export.artifact_cache import ExportArtifact
 from app.processing.export.ogr import (
     MAX_EXPORT_FEATURES as _MAX_EXPORT_FEATURES,
-    bbox_envelope_sql,
+    ExportError,
+    KmlRepair,
+    bbox_where_sql,
     kml_needs_repair_sql,
     pmtiles_maxzoom_for_extent,
 )
@@ -125,8 +129,12 @@ def _selection_filter(
     column_info: list[dict] | None,
     bbox: list[float] | None,
     has_geometry: bool,
+    exact_bbox: bool = False,
 ) -> tuple[str, dict]:
     """The ``text()`` condition and binds for the rows an export's filters select.
+
+    ``exact_bbox`` reads an ordinary bbox with the predicate a KML export
+    runs; otherwise it is an envelope test, a superset of what any export keeps.
 
     Raises:
         ValueError: the filter fails validation.
@@ -138,9 +146,12 @@ def _selection_filter(
         safe_where = sql_for_text(validate_where_clause(where, column_info))
         clauses.append(f"({safe_where})")
     if bbox is not None and has_geometry:
-        # The rows the export keeps: an exact ST_Intersects read would miss the
-        # envelope matches ogr2ogr -spat keeps.
-        clauses.append(bbox_envelope_sql(bbox))
+        if bbox[0] > bbox[2] or exact_bbox:
+            clauses.append(bbox_where_sql(bbox))
+        else:
+            clauses.append(
+                "geom_4326 && ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326)"
+            )
         params.update(minx=bbox[0], miny=bbox[1], maxx=bbox[2], maxy=bbox[3])
     return (" AND ".join(clauses) if clauses else "TRUE"), params
 
@@ -190,16 +201,72 @@ async def _kml_needs_repair(
         ValueError: the filter fails validation.
     """
     where_sql, params = _selection_filter(
-        where=where, column_info=source.column_info, bbox=bbox, has_geometry=True
+        where=where,
+        column_info=source.column_info,
+        bbox=bbox,
+        has_geometry=True,
+        exact_bbox=True,
     )
     if where is not None:
         await read_filter_strings_as_rendered(db)
     sql = kml_needs_repair_sql(_qtable(source.table_name, schema=schema), where_sql)
-    result = await db.execute(
-        # codeql[py/sql-injection]
-        text(sql).bindparams(**params)
-    )
+    try:
+        result = await db.execute(
+            # codeql[py/sql-injection]
+            text(sql).bindparams(**params)
+        )
+    except DBAPIError as exc:
+        if is_query_canceled(exc):
+            # A timeout of the conversion's own work, answered as one.
+            raise ExportError("KML repair check timed out") from exc
+        raise
     return bool(result.scalar_one())
+
+
+async def _gdal_fid_column(
+    db: AsyncSession, table_name: str, *, schema: str
+) -> str | None:
+    """The column GDAL takes as the feature id when it reads the table by name.
+
+    Its primary key when that is one integer column, as GDAL's PostgreSQL
+    driver decides it; otherwise None, and GDAL falls back to ``ogc_fid``.
+    """
+    rows = (
+        await db.execute(
+            text(
+                "SELECT a.attname, t.typname IN ('int2', 'int4', 'int8') "
+                "FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid "
+                "JOIN pg_index AS i ON i.indrelid = a.attrelid "
+                "WHERE a.attnum > 0 AND a.attrelid = CAST(:rel AS regclass) "
+                "AND i.indisprimary AND t.typname !~ '^geom' "
+                "AND a.attnum = ANY(i.indkey) ORDER BY a.attnum"
+            ).bindparams(rel=_qtable(table_name, schema=schema))
+        )
+    ).all()
+    if len(rows) == 1 and rows[0][1]:
+        return rows[0][0]
+    return None
+
+
+async def _kml_repair(
+    db: AsyncSession,
+    source: ExportSource,
+    *,
+    schema: str,
+    bbox: list[float] | None,
+    where: str | None,
+) -> KmlRepair | None:
+    """How a KML export reads repaired rows, or None when no selected row needs it.
+
+    Raises:
+        ValueError: the filter fails validation.
+        ExportError: the check timed out.
+    """
+    if not await _kml_needs_repair(db, source, schema=schema, bbox=bbox, where=where):
+        return None
+    return KmlRepair(
+        fid_column=await _gdal_fid_column(db, source.table_name, schema=schema)
+    )
 
 
 async def _enforce_feature_cap(
@@ -441,9 +508,9 @@ async def convert(
     # One more read of the selected rows on every KML export, so an export with
     # nothing LIBKML would refuse reads the table exactly as before.
     kml_repair = (
-        format in (ExportFormat.kml, ExportFormat.kmz)
-        and source.has_geometry
-        and await _kml_needs_repair(db, source, schema=schema, bbox=bbox, where=where)
+        await _kml_repair(db, source, schema=schema, bbox=bbox, where=where)
+        if format in (ExportFormat.kml, ExportFormat.kmz) and source.has_geometry
+        else None
     )
     return await export_dataset(
         source.table_name,
@@ -458,5 +525,5 @@ async def convert(
         pmtiles_maxzoom=pmtiles_maxzoom,
         deadline=deadline,
         **({"xy": True} if xy else {}),
-        **({"kml_repair": True} if kml_repair else {}),
+        **({"kml_repair": kml_repair} if kml_repair is not None else {}),
     )
