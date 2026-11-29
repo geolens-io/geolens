@@ -509,14 +509,15 @@ async def update_dataset_metadata(
         # lock wait is never written back over a peer's commit.
         await bump_tile_cache_version_on(db, dataset)
     await db.commit()
+    if tile_columns_changed:
+        # Before any other await: tile workers serve the old list until this.
+        tile_cache = get_tile_cache()
+        if tile_cache is not None:
+            await tile_cache.invalidate_table(dataset.table_name)
     await defer_metadata_embedding(meta, dataset.record_id, dataset_id)
     await db.refresh(dataset)
     await db.refresh(dataset.record)
     await invalidate_catalog_cache()
-    if tile_columns_changed:
-        tile_cache = get_tile_cache()
-        if tile_cache is not None:
-            await tile_cache.invalidate_table(dataset.table_name)
 
     actors_by_id = await _load_actor_identities(
         db,
@@ -576,6 +577,13 @@ async def _reap(deletions) -> None:
                 table_name=deletion.table_name,
                 prefixes=list(deletion.storage_prefixes),
             )
+
+
+async def _purge_tiles_after_delete(table_name: str) -> None:
+    """Purge again once the delete commits: its own purge runs before the commit,
+    while another tile worker can still pair the new generation with the row."""
+    if (tile_cache := get_tile_cache()) is not None:
+        await tile_cache.invalidate_table(table_name)
 
 
 async def _rollback_failed_item(db: AsyncSession, user) -> None:
@@ -664,6 +672,7 @@ async def bulk_delete_datasets_endpoint(
             # Commit per item so one item's failure cannot roll back the rows
             # of the items before it.
             await db.commit()
+            await _purge_tiles_after_delete(table_name)
             # The reap is deferred past both invalidations below;
             # awaiting object storage here would delay them per item.
             pending_reaps.append(deletion)
@@ -832,6 +841,7 @@ async def delete_dataset_endpoint(
         ),
     )
     await db.commit()
+    await _purge_tiles_after_delete(table_name)
 
     await invalidate_catalog_cache()
     # Only now is the delete visible to a concurrent tile request, so only now

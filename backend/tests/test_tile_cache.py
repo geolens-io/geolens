@@ -616,3 +616,16 @@ async def test_a_purge_rolls_the_generation_before_deleting():
     assert await provider.invalidate_table("t") is False
     mock_client.set.assert_awaited_once()
     assert mock_client.set.await_args.args[0] == "tilegen:t"
+
+
+async def test_a_purge_deletes_the_tiles_when_the_generation_write_fails(
+    tile_cache, monkeypatch
+):
+    """A refused generation write still deletes the bytes, and the purge reports failure."""
+    await tile_cache.set("target", 1, 0, 0, gzip.compress(b"tile"), ttl=60)
+    monkeypatch.setattr(
+        tile_cache._client, "set", AsyncMock(side_effect=ConnectionError("OOM"))
+    )
+
+    assert await tile_cache.invalidate_table("target") is False
+    assert await tile_cache.get("target", 1, 0, 0) is None

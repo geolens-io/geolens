@@ -25,7 +25,7 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -2312,19 +2312,22 @@ async def _resolve_dataset_meta(
     read records the purge generation before it reads the row, so a snapshot
     that predates the edit never picks the tile key or the columns again,
     wherever the tile cache is shared. That costs one tile cache read per
-    request.
+    request. A miss also checks the snapshot's tile cache version against the
+    catalog before rendering (``_assert_dataset_still_registered``), so a miss
+    never starts rendering from a column list older than the catalog's, even
+    when the generation fails.
     """
     # Fail before consulting even the in-memory cache: an unresolved request
     # must never reuse a single-tenant bare-key entry after a mode transition.
     tid = _require_tile_tenant_context()
     cache_key = f"{tid}:{table_name}" if tid is not None else table_name
-    tile_cache = get_tile_cache()
-    generation = await _read_purge_generation(tile_cache, table_name)
+    generation = await _read_purge_generation(get_tile_cache(), table_name)
 
     async def read() -> _DatasetMeta:
-        read_generation = await _read_purge_generation(tile_cache, table_name)
+        # The generation this request read is older than the row read below,
+        # which is all the comparison needs.
         meta = await _read_dataset_meta(db, table_name, tid)
-        return meta._replace(purge_generation=read_generation)
+        return meta._replace(purge_generation=generation)
 
     return await _cached_snapshot(
         _VECTOR_SNAPSHOTS,
@@ -2366,8 +2369,12 @@ async def _resolve_dataset_meta_for_serving(
     table_name: str,
     db: AsyncSession,
     user: Identity | None,
+    seen_version: str | None = None,
 ) -> _DatasetMeta:
     """Resolve tile metadata, applying the credential rule if the lookup fails.
+
+    ``seen_version``, a tile cache version the catalog has already reported,
+    takes the place of the request's ``_v``.
 
     Must run BEFORE ``_authorize_vector_tile_request`` — a tile URL carries
     a TABLE NAME, and the capability arms need the dataset id only this
@@ -2382,7 +2389,9 @@ async def _resolve_dataset_meta_for_serving(
     """
     try:
         return await _resolve_dataset_meta(
-            table_name, db, request.query_params.get(_CLIENT_STATE_PARAM)
+            table_name,
+            db,
+            seen_version or request.query_params.get(_CLIENT_STATE_PARAM),
         )
     except HTTPException as exc:
         if exc.status_code != status.HTTP_404_NOT_FOUND:
@@ -2394,12 +2403,21 @@ async def _resolve_dataset_meta_for_serving(
         capability_declined(request, user, exc)
 
 
+class _SnapshotOutdated(Exception):
+    """The catalog row is at another tile cache version than the request's snapshot."""
+
+    def __init__(self, tile_cache_version: int) -> None:
+        super().__init__(tile_cache_version)
+        self.tile_cache_version = tile_cache_version
+
+
 async def _assert_dataset_still_registered(
     db: AsyncSession,
     *,
     dataset_id: uuid.UUID,
     table_name: str,
     tid: Any,
+    tile_cache_version: int,
 ) -> None:
     """Refuse a cached authorization the catalog no longer backs.
 
@@ -2423,6 +2441,13 @@ async def _assert_dataset_still_registered(
     cache miss, since threading cache-hit state through would let a caller
     skip the check by getting that flag wrong.
 
+    The same read returns the row's tile cache version, which every edit to
+    the columns or the tile column list rolls. A row at a version other than
+    ``tile_cache_version`` raises ``_SnapshotOutdated`` after evicting the
+    snapshot: the snapshot's column list decides what the tile may carry, and
+    the purge generation that otherwise retires it can be unreadable, lost,
+    or confined to the editing worker's memory.
+
     Scope: every caller reading a ``data``-schema relation off cached
     authorization (vector and cluster, via ``_acquire_and_serve_tile``). The
     raster proxy is not covered: it resolves to an object-storage asset, with
@@ -2430,7 +2455,7 @@ async def _assert_dataset_still_registered(
     """
     from app.modules.catalog.datasets.domain.models import Dataset as DatasetORM
 
-    stmt = select(DatasetORM.id).where(
+    stmt = select(func.coalesce(DatasetORM.tile_cache_version, 1)).where(
         DatasetORM.id == dataset_id,
         DatasetORM.table_name == table_name,
     )
@@ -2439,15 +2464,18 @@ async def _assert_dataset_still_registered(
         # satisfied by another tenant's row carrying the same table_name.
         stmt = stmt.where(DatasetORM.tenant_id == tid)
 
-    registered = (await db.execute(stmt)).scalar_one_or_none()
+    registered_version = (await db.execute(stmt)).scalar_one_or_none()
 
     # Hand the API-pool connection back before returning, or every tile would
     # occupy one through its PostGIS query and gzip. Read-only, so the rollback
     # discards nothing.
     await db.rollback()
 
-    if registered is not None:
+    if registered_version == tile_cache_version:
         return
+    if registered_version is not None:
+        _evict_dataset_meta(table_name)
+        raise _SnapshotOutdated(registered_version)
 
     # Drop the entry that got us here so the next request re-resolves and 404s
     # in _resolve_dataset_meta, rather than re-paying this probe for the TTL.
@@ -2460,6 +2488,25 @@ async def _assert_dataset_still_registered(
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
     )
+
+
+async def _serve_on_current_snapshot(
+    serve: Callable[[str | None], Awaitable[Response]],
+) -> Response:
+    """Run ``serve``, and once more on a re-read snapshot if its own was outdated.
+
+    The retry passes ``serve`` the version the catalog reported, so it reads a
+    snapshot at least that new rather than one already in flight. A snapshot
+    outdated again by a later edit answers the retryable 429.
+    """
+    try:
+        return await serve(None)
+    except _SnapshotOutdated as outdated:
+        seen_version = str(outdated.tile_cache_version)
+    try:
+        return await serve(seen_version)
+    except _SnapshotOutdated:
+        raise tile_busy_error() from None
 
 
 def _demote_prewarmed_cache_scope(
@@ -2819,9 +2866,55 @@ async def cluster_tile_endpoint(
     exceeds the pool's per-command timeout answers 503 without ``Retry-After``
     and is not cached, as does any other failure serving the tile.
     """
+    # A retry runs after the session rolled back, which expires an ORM user.
+    caller = IdentitySnapshot.of(user) if user is not None else None
+    return await _serve_on_current_snapshot(
+        lambda seen_version: _serve_cluster_tile(
+            request,
+            table_path,
+            z,
+            x,
+            y,
+            sig=sig,
+            exp=exp,
+            scope=scope,
+            cols=cols,
+            cols_only=cols_only,
+            cluster_radius=cluster_radius,
+            cluster_max_zoom=cluster_max_zoom,
+            layer_filter=layer_filter,
+            db=db,
+            user=caller,
+            seen_version=seen_version,
+        )
+    )
+
+
+async def _serve_cluster_tile(
+    request: Request,
+    table_path: str,
+    z: int,
+    x: int,
+    y: int,
+    *,
+    sig: str | None,
+    exp: int | None,
+    scope: str | None,
+    cols: str | None,
+    cols_only: bool,
+    cluster_radius: int,
+    cluster_max_zoom: int,
+    layer_filter: str | None,
+    db: AsyncSession,
+    user: Identity | None,
+    seen_version: str | None,
+) -> Response:
+    """Serve ``cluster_tile_endpoint`` on one metadata snapshot."""
     table_name = _parse_vector_tile_table(table_path)
     _validate_tile_coordinates(z, x, y)
-    meta = await _resolve_dataset_meta_for_serving(request, table_name, db, user)
+    meta = await _resolve_dataset_meta_for_serving(
+        request, table_name, db, user, seen_version
+    )
     cache_scope = await _authorize_vector_tile_request(
         request,
         meta,
@@ -2899,7 +2992,11 @@ async def cluster_tile_endpoint(
         # Recheck catalog registration before cold storage or rendering acts on
         # cached authorization; byte-cache hits need no database round trip.
         await _assert_dataset_still_registered(
-            db, dataset_id=meta.dataset_id, table_name=table_name, tid=_cluster_tid
+            db,
+            dataset_id=meta.dataset_id,
+            table_name=table_name,
+            tid=_cluster_tid,
+            tile_cache_version=meta.tile_cache_version,
         )
 
         # Cold storage must be ready before querying; uses the cached status.
@@ -3035,9 +3132,49 @@ async def tile_endpoint(
     exceeds the pool's per-command timeout answers 503 without ``Retry-After``
     and is not cached, as does any other failure serving the tile.
     """
+    # A retry runs after the session rolled back, which expires an ORM user.
+    caller = IdentitySnapshot.of(user) if user is not None else None
+    return await _serve_on_current_snapshot(
+        lambda seen_version: _serve_vector_tile(
+            request,
+            table_path,
+            z,
+            x,
+            y,
+            sig=sig,
+            exp=exp,
+            scope=scope,
+            cols=cols,
+            cols_only=cols_only,
+            db=db,
+            user=caller,
+            seen_version=seen_version,
+        )
+    )
+
+
+async def _serve_vector_tile(
+    request: Request,
+    table_path: str,
+    z: int,
+    x: int,
+    y: int,
+    *,
+    sig: str | None,
+    exp: int | None,
+    scope: str | None,
+    cols: str | None,
+    cols_only: bool,
+    db: AsyncSession,
+    user: Identity | None,
+    seen_version: str | None,
+) -> Response:
+    """Serve ``tile_endpoint`` on one metadata snapshot."""
     table_name = _parse_vector_tile_table(table_path)
     _validate_tile_coordinates(z, x, y)
-    meta = await _resolve_dataset_meta_for_serving(request, table_name, db, user)
+    meta = await _resolve_dataset_meta_for_serving(
+        request, table_name, db, user, seen_version
+    )
     cache_scope = await _authorize_vector_tile_request(
         request,
         meta,
@@ -3105,7 +3242,11 @@ async def tile_endpoint(
         # Recheck catalog registration before cold storage or rendering acts on
         # cached authorization; byte-cache hits need no database round trip.
         await _assert_dataset_still_registered(
-            db, dataset_id=meta.dataset_id, table_name=table_name, tid=_tile_tid
+            db,
+            dataset_id=meta.dataset_id,
+            table_name=table_name,
+            tid=_tile_tid,
+            tile_cache_version=meta.tile_cache_version,
         )
 
         # Cold-rehydrate seam, before the tile query, on the cached

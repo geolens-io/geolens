@@ -71,11 +71,11 @@ def held_slot(serving, monkeypatch):
     rolled_back: list[asyncio.Event] = []
     resolve_meta = tiles._resolve_dataset_meta_for_serving
 
-    async def resolve(request, table_name, db, user):
+    async def resolve(request, table_name, db, user, *seen):
         reached = asyncio.Event()
         rolled_back.append(reached)
         db.rollback.side_effect = reached.set
-        return await resolve_meta(request, table_name, db, user)
+        return await resolve_meta(request, table_name, db, user, *seen)
 
     async def render(**kwargs):
         entered.set()
@@ -115,9 +115,9 @@ async def test_a_miss_waits_for_a_free_slot_without_holding_an_api_connection(
     api_connections = asyncio.Semaphore(1)
     resolve = tiles._resolve_dataset_meta_for_serving
 
-    async def resolve_holding_a_connection(request, table_name, db, user):
+    async def resolve_holding_a_connection(request, table_name, db, user, *seen):
         await api_connections.acquire()
-        meta = await resolve(request, table_name, db, user)
+        meta = await resolve(request, table_name, db, user, *seen)
         marked_reached = db.rollback.side_effect
 
         def give_back():
@@ -285,7 +285,7 @@ async def test_waiting_tenant_does_not_reserve_another_tenants_capacity(
         waiting.set()
         return await waiting_quota.acquire()
 
-    async def resolve(request, table_name, db, user):
+    async def resolve(request, table_name, db, user, *seen):
         request_tenant.set(request.headers["X-Test-Tenant"])
         await api_connections.acquire()
         released = False
@@ -297,7 +297,7 @@ async def test_waiting_tenant_does_not_reserve_another_tenants_capacity(
                 released = True
 
         db.rollback.side_effect = release_connection
-        return await resolve_meta(request, table_name, db, user)
+        return await resolve_meta(request, table_name, db, user, *seen)
 
     waiting_limiter = SimpleNamespace(
         acquire=acquire_waiting_quota, release=waiting_quota.release

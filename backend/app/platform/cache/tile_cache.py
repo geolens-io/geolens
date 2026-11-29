@@ -159,13 +159,25 @@ class TileCacheProvider:
         """Delete all cached tiles for a table; returns False on failure, never raises.
 
         A new generation token is written first, so a tile worker whose
-        dataset snapshot predates the purge sees it even if the deletes fail.
-        Uses the exact active-tenant prefix; scanning ``tile:*:{table}:*``
-        would let one tenant evict another's same-named dataset.
+        dataset snapshot predates the purge sees it even if the deletes fail,
+        and the deletes run even if the token write fails. Uses the exact
+        active-tenant prefix; scanning ``tile:*:{table}:*`` would let one
+        tenant evict another's same-named dataset.
         """
         try:
             scoped_table = _invalidation_table_segment(table)
+        except Exception:  # broad: an unresolved tenant context purges nothing rather than guessing a prefix
+            logger.warning("tile_cache_invalidate_failed", table=table, exc_info=True)
+            return False
+        rolled = True
+        try:
             await self._client.set(_generation_key(table), uuid.uuid4().hex)
+        except Exception:  # broad: redis client surfaces pool/timeout/io/OOM errors as varied types; the byte purge below still runs
+            logger.warning(
+                "tile_cache_generation_set_failed", table=table, exc_info=True
+            )
+            rolled = False
+        try:
             pattern = f"tile:{scoped_table}:*"
             cursor = 0
             while True:
@@ -176,11 +188,12 @@ class TileCacheProvider:
                     await self._client.delete(*keys)
                 if cursor == 0:
                     break
-            logger.info("tile_cache_invalidated", table=table)
         except Exception:  # broad: redis SCAN/DELETE can throw varied pool/timeout errors; invalidation is non-fatal
             logger.warning("tile_cache_invalidate_failed", table=table, exc_info=True)
             return False
-        return True
+        if rolled:
+            logger.info("tile_cache_invalidated", table=table)
+        return rolled
 
 
 # Tiles run from a few KB to several hundred KB on wide tables, so the budget

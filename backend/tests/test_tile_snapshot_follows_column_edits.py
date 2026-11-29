@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from unittest.mock import AsyncMock
 
 import fakeredis.aioredis
 import pytest
@@ -103,6 +104,21 @@ def _cached_snapshot(table_name: str):
 def _cached_tile_columns(table_name: str):
     snapshot = _cached_snapshot(table_name)
     return None if snapshot is None else snapshot.tile_columns
+
+
+async def _dump_tiles(cache) -> dict:
+    if isinstance(cache, InMemoryTileCacheProvider):
+        return dict(cache._cache)
+    keys = await cache._client.keys("tile:*")
+    return {key: await cache._client.get(key) for key in keys}
+
+
+async def _restore_tiles(cache, tiles: dict) -> None:
+    if isinstance(cache, InMemoryTileCacheProvider):
+        cache._cache.update(tiles)
+        return
+    for key, value in tiles.items():
+        await cache._client.set(key, value)
 
 
 async def _cached_tile_keys(cache) -> list[str]:
@@ -246,3 +262,154 @@ async def test_a_column_edit_reaches_the_next_tile(
     assert _cached_tile_columns(table_name) == (
         ["shown", "renamed"] if operation == "rename" else ["shown"]
     )
+
+
+@pytest.mark.parametrize("shared_tile_cache", ["redis", "memory"], indirect=True)
+async def test_a_snapshot_read_across_an_edit_is_not_served_after_it(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    layer,
+    shared_tile_cache,
+    monkeypatch,
+):
+    """A snapshot whose row was read before an edit's commit and purge is retired by them.
+
+    A render still running across the edit writes the old-list bytes back, so
+    only the snapshot's purge generation keeps the next request off them.
+    """
+    dataset_id, table_name = layer
+    assert b"bravo_value" in await _tile(client, table_name, admin_auth_header)
+    old_tiles = await _dump_tiles(shared_tile_cache)
+    tile_router._evict_dataset_meta(table_name)
+    read_row = tile_router._read_dataset_meta
+    edited: list[bool] = []
+
+    async def read_row_across_an_edit(*args, **kwargs):
+        meta = await read_row(*args, **kwargs)
+        if not edited:
+            edited.append(True)
+            await _patch_tile_columns(client, admin_auth_header, dataset_id, ["shown"])
+            await _restore_tiles(shared_tile_cache, old_tiles)
+        return meta
+
+    monkeypatch.setattr(tile_router, "_read_dataset_meta", read_row_across_an_edit)
+
+    in_flight = await client.get(
+        f"/tiles/data.{table_name}/0/0/0.pbf", headers=admin_auth_header
+    )
+    assert in_flight.status_code == 200, in_flight.text
+    assert edited
+
+    later = await _tile(client, table_name, admin_auth_header)
+    assert b"alpha_value" in later
+    assert b"bravo_value" not in later
+
+
+async def test_a_miss_checks_the_catalog_when_the_generation_is_unreadable(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    layer,
+    shared_tile_cache,
+    monkeypatch,
+):
+    """With the purge generation unreadable, a miss still renders from the new list."""
+    dataset_id, table_name = layer
+    assert b"bravo_value" in await _tile(client, table_name, admin_auth_header)
+
+    await _patch_tile_columns(client, admin_auth_header, dataset_id, ["shown"])
+    monkeypatch.setattr(shared_tile_cache, "generation", AsyncMock(return_value=None))
+
+    tile = await _tile(client, table_name, admin_auth_header)
+    assert b"alpha_value" in tile
+    assert b"bravo_value" not in tile
+    assert _cached_tile_columns(table_name) == ["shown"]
+
+
+async def test_a_miss_on_a_worker_the_purge_never_reached_uses_the_new_list(
+    client: AsyncClient, admin_auth_header: dict, layer, monkeypatch
+):
+    """Without a shared cache, a tile another worker never cached is built from the new list."""
+    dataset_id, table_name = layer
+    worker_b_tiles = InMemoryTileCacheProvider()
+    monkeypatch.setattr(tile_router, "get_tile_cache", lambda: worker_b_tiles)
+    assert b"bravo_value" in await _tile(client, table_name, admin_auth_header)
+
+    await _patch_tile_columns(client, admin_auth_header, dataset_id, ["shown"])
+    assert await worker_b_tiles.generation(table_name) == ""
+
+    # The point at 10, 10 lies in tile 1/1/0, which worker B has not cached.
+    response = await client.get(
+        f"/tiles/data.{table_name}/1/1/0.pbf", headers=admin_auth_header
+    )
+    assert response.status_code == 200, response.text
+    assert b"alpha_value" in response.content
+    assert b"bravo_value" not in response.content
+
+
+async def test_a_snapshot_outdated_twice_answers_retry():
+    """An edit landing between the re-read and its check refuses with 429, never serves."""
+    calls: list[str | None] = []
+
+    async def serve(seen_version):
+        calls.append(seen_version)
+        raise tile_router._SnapshotOutdated(len(calls) + 1)
+
+    with pytest.raises(tile_router.HTTPException) as refused:
+        await tile_router._serve_on_current_snapshot(serve)
+
+    assert refused.value.status_code == 429
+    assert calls == [None, "2"]
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_a_delete_purges_again_once_the_row_is_gone(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    layer,
+    shared_tile_cache,
+    test_db_session: AsyncSession,
+    monkeypatch,
+    bulk: bool,
+):
+    """The delete's last purge runs after its commit, when no worker can still read the row."""
+    dataset_id, table_name = layer
+    title = (
+        await test_db_session.execute(
+            text(
+                "SELECT r.title FROM catalog.records r "
+                "JOIN catalog.datasets d ON d.record_id = r.id WHERE d.id = :id"
+            ),
+            {"id": dataset_id},
+        )
+    ).scalar_one()
+    purge = shared_tile_cache.invalidate_table
+    row_seen_at_purge: list[bool] = []
+
+    async def recording_purge(table: str) -> bool:
+        await test_db_session.rollback()
+        row = await test_db_session.execute(
+            text("SELECT 1 FROM catalog.datasets WHERE id = :id"), {"id": dataset_id}
+        )
+        row_seen_at_purge.append(row.scalar_one_or_none() is not None)
+        return await purge(table)
+
+    monkeypatch.setattr(shared_tile_cache, "invalidate_table", recording_purge)
+
+    if bulk:
+        response = await client.post(
+            "/datasets/bulk-delete/",
+            json={"datasets": [{"dataset_id": dataset_id, "confirm_title": title}]},
+            headers=admin_auth_header,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["deleted"] == 1, response.text
+    else:
+        response = await client.request(
+            "DELETE",
+            f"/datasets/{dataset_id}",
+            json={"confirm_title": title},
+            headers=admin_auth_header,
+        )
+        assert response.status_code == 204, response.text
+
+    assert row_seen_at_purge and row_seen_at_purge[-1] is False
