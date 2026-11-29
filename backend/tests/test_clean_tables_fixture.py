@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
@@ -38,8 +40,12 @@ async def test_a_blocked_truncate_raises_instead_of_leaving_rows_silently(
     async with db_module.async_session() as holder:
         await holder.execute(select(Collection).with_for_update())
 
+        # The outer bound makes a dropped lock timeout fail fast, not hang.
         with pytest.raises(DBAPIError, match="lock timeout"):
-            await truncate_catalog_tables(test_db_session, lock_timeout="200ms")
+            await asyncio.wait_for(
+                truncate_catalog_tables(test_db_session, lock_timeout="200ms"),
+                timeout=10,
+            )
 
         await holder.rollback()
 
