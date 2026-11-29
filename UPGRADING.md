@@ -184,13 +184,16 @@ Upgrade the Python SDK and CLI to 1.35 before you read the status of a version
 `manifest_widening_kept` warning, and the 1.34 SDK raises on a warning kind it
 doesn't know.
 
-A finished upload for a new dataset that nothing has imported yet now waits 24
-hours, or `PENDING_JOB_TIMEOUT_SECONDS` plus an hour if that is longer, before
-the stale sweep cancels it, when its file is staged on disk. That is every
-upload unless storage is S3, which holds the file in the bucket and already
-used that cutoff. A replacement of an existing dataset that is staged on disk
-keeps the ordinary timeout. The staging directory can hold such files for that
-long. An API instance or worker still on 1.34 cancels a finished upload after
+A finished upload that nothing has claimed yet now waits 24 hours, or
+`PENDING_JOB_TIMEOUT_SECONDS` plus an hour if that is longer, before the stale
+sweep cancels it, when its file is staged on disk. That is every upload unless
+storage is S3, which holds the file in the bucket and already used that cutoff.
+It includes a file uploaded for a publish manifest that hasn't been applied
+yet, even when the manifest will replace an existing dataset, and a URL import
+that has finished downloading. On disk, a file sent to an existing dataset's own
+replace upload is held by that dataset from the start and keeps the ordinary
+timeout. The staging directory can hold unclaimed files for that long. An API
+instance or worker still on 1.34 cancels a finished upload after
 `PENDING_JOB_TIMEOUT_SECONDS` itself, an hour by default, so finish upgrading
 every instance, API and worker, before you upload a large version 2 batch.
 
