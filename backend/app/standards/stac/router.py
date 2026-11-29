@@ -1343,7 +1343,12 @@ def _build_search_filters(
     filters = []
     ids_empty = False
 
-    if ids:
+    if ids is not None:
+        if not ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="ids must name at least one item",
+            )
         id_strings = ids.split(",") if isinstance(ids, str) else ids
         parsed_ids = []
         for id_str in id_strings:
@@ -1536,6 +1541,11 @@ async def _execute_search(
     Parameters accept both string (from GET query params) and native types
     (from POST JSON body) to avoid unnecessary serialization round-trips.
     """
+    if datetime_str is not None and not datetime_str.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="datetime must not be empty",
+        )
     filters, ids_empty = _build_search_filters(
         user,
         user_roles,
