@@ -1,13 +1,16 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useParams } from 'react-router';
 import { render } from '@/test/test-utils';
 import { MapBuilderPage } from '@/pages/MapBuilderPage';
+import { storageKeys } from '@/lib/storage';
+import { builderCrampedBelow } from '@/components/builder/hooks/use-builder-map-width';
 
 // Pins MapBuilderPage closing the editor flyout or the right panel when both would leave the map too narrow.
 
 let mockMapData: Record<string, unknown>;
 let mockExpandedLayerId: string | null = null;
 const mockToggleExpand = vi.fn();
+let mockWidgets: unknown[] = [];
 
 const { mockSetHasUnsavedChanges, mockSetBasemapConfig, mockMarkDirty, mockMarkOpaqueDirty } = vi.hoisted(() => ({
   mockSetHasUnsavedChanges: vi.fn(),
@@ -125,7 +128,8 @@ vi.mock('@/components/builder/hooks/use-builder-dialogs', () => ({
 // SettingsEditorScene without driving the sidebar cog.
 vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
   useBuilderLayers: () => ({
-    dashboard: { panel: 'right', widgets: [] },
+    dashboard: { panel: 'right', widgets: mockWidgets },
+    layersMapId: 'map-1',
     localLayers: [],
     savedLayerBaseline: [],
     localName: 'Operations Map',
@@ -236,6 +240,7 @@ describe('MapBuilderPage map width budget', () => {
     mockMapData = makeMapData();
     mockExpandedLayerId = 'settings';
     mockToggleExpand.mockClear();
+    mockWidgets = [];
     localStorage.clear();
   });
 
@@ -278,5 +283,59 @@ describe('MapBuilderPage map width budget', () => {
     await waitFor(() => expect(document.querySelector('[data-rail-panel]')).not.toBeNull());
     expect(mockToggleExpand).not.toHaveBeenCalled();
     expect(screen.getByRole('radio', { name: 'Globe' })).toBeInTheDocument();
+  });
+
+  it('does not close anything when a resize alone leaves both panels too tight', async () => {
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1440 });
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    await screen.findByRole('radio', { name: 'Globe' });
+    openDashboard();
+    await waitFor(() => expect(document.querySelector('[data-rail-panel]')).not.toBeNull());
+
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1200 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    expect(document.querySelector('[data-rail-panel]')).not.toBeNull();
+    expect(mockToggleExpand).not.toHaveBeenCalled();
+  });
+
+  it('applies the rule from 1423 px and not from 1424 px', async () => {
+    expect(builderCrampedBelow(false)).toBe(1424);
+    expect(builderCrampedBelow(true)).toBe(1148);
+
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1424 });
+    const first = render(<MapBuilderPage />, { route: '/maps/map-1' });
+    await screen.findByRole('radio', { name: 'Globe' });
+    openDashboard();
+    await waitFor(() => expect(document.querySelector('[data-rail-panel]')).not.toBeNull());
+    expect(mockToggleExpand).not.toHaveBeenCalled();
+    first.unmount();
+
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1423 });
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    await screen.findByRole('radio', { name: 'Globe' });
+    openDashboard();
+    await waitFor(() => expect(mockToggleExpand).toHaveBeenCalledWith(''));
+  });
+
+  it('does not remember a layout close as the author closing the Dashboard', async () => {
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1200 });
+    mockWidgets = [{ id: 'w1' }];
+    mockExpandedLayerId = null;
+    const first = render(<MapBuilderPage />, { route: '/maps/map-1' });
+    await waitFor(() => expect(document.querySelector('[data-rail-panel]')).not.toBeNull());
+
+    mockExpandedLayerId = 'settings';
+    first.rerender(<MapBuilderPage />);
+    await waitFor(() => expect(document.querySelector('[data-rail-panel]')).toBeNull());
+    expect(localStorage.getItem(storageKeys.dashboardRailClosed('map-1'))).toBeNull();
+    first.unmount();
+
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1600 });
+    mockExpandedLayerId = null;
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    await waitFor(() => expect(document.querySelector('[data-rail-panel]')).not.toBeNull());
   });
 });

@@ -89,7 +89,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useBuilderLayout } from '@/components/builder/hooks/use-builder-layout';
-import { builderMapWidth, useViewportWidth, BUILDER_MIN_MAP_WIDTH } from '@/components/builder/hooks/use-builder-map-width';
+import { builderGridColumns, useBuilderCramped } from '@/components/builder/hooks/use-builder-map-width';
 import { useBuilderDialogs } from '@/components/builder/hooks/use-builder-dialogs';
 import { useBuilderEditorScene, type BuilderEditorScene } from '@/components/builder/hooks/use-builder-editor-scene';
 import { useFilteredFeatureCount } from '@/components/builder/hooks/use-filtered-feature-count';
@@ -168,6 +168,8 @@ export function MapBuilderPage() {
   // pluginCtx useMemo. The ref provides stable imperative access without re-renders.
   const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
   const [railPanel, setRailPanel] = useState<RailPanel>(null);
+  // Set when the layout, not the author, closes the rail panel.
+  const layoutClosedRailRef = useRef(false);
   // Chat run_analysis preview → Analysis panel handoff. The nonce remounts the
   // panel so successive handoffs re-apply the prefill.
   const [analysisPrefill, setAnalysisPrefill] = useState<
@@ -878,6 +880,7 @@ export function MapBuilderPage() {
     sheetLayout: isEditorHidden,
     railPanel,
     setRailPanel,
+    layoutClosedRef: layoutClosedRailRef,
   });
   // Only a loaded map whose layers have hydrated can take the add, so the
   // loading and error screens below leave an open toast on "View dataset".
@@ -1485,23 +1488,25 @@ export function MapBuilderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable refs
   }, [layers.handleToggleExpand, layers.expandedLayerId]);
 
-  // The flyout and the right panel together can squeeze the map below its
-  // usable width. Whichever opened last wins; the other closes without moving focus.
-  const viewportWidth = useViewportWidth();
+  // An editor and a right panel that can't both fit leave the map too narrow.
+  // Opening one closes the other; a resize alone never closes anything.
+  const crampedViewport = useBuilderCramped(isRail);
   const prevRailPanelRef = useRef(railPanel);
-  const mapCramped =
-    !isEditorHidden &&
-    isEditorOpen &&
-    !!railPanel &&
-    builderMapWidth(viewportWidth, { isRail, editorOpen: true, railPanelOpen: true }) < BUILDER_MIN_MAP_WIDTH;
+  const prevExpandedRef = useRef(layers.expandedLayerId);
   useEffect(() => {
     const railChanged = prevRailPanelRef.current !== railPanel;
+    const editorChanged = prevExpandedRef.current !== layers.expandedLayerId;
     prevRailPanelRef.current = railPanel;
-    if (!mapCramped) return;
-    if (railChanged) layers.handleToggleExpand('');
-    else setRailPanel(null);
+    prevExpandedRef.current = layers.expandedLayerId;
+    if (!crampedViewport || isEditorHidden || !isEditorOpen || !railPanel) return;
+    if (railChanged) {
+      layers.handleToggleExpand('');
+    } else if (editorChanged) {
+      layoutClosedRailRef.current = true;
+      setRailPanel(null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- layers.handleToggleExpand is stable
-  }, [mapCramped, railPanel, layers.expandedLayerId]);
+  }, [crampedViewport, railPanel, layers.expandedLayerId]);
 
   // groupId is not forwarded to the dialog yet.
   const handleAddLayerToFolderGroup = useCallback((_groupId: string) => {
@@ -1784,19 +1789,11 @@ export function MapBuilderPage() {
     );
   }
 
-  // Columns: sidebar (340px, or a 64px rail below 1100px), the 380px editor
-  // flyout (only with a layer selected and viewport >= 800px), then the map.
-  // Widths are fixed and breakpoint-driven by design: the budget keeps the map
-  // at >=50% at 1280px, and a resizable panel would break the responsive
+  // Columns: sidebar (or a rail below 1100px), the editor flyout (only with a
+  // layer selected and viewport >= 800px), then the map. Widths are fixed and
+  // breakpoint-driven by design: a resizable panel would break the responsive
   // contract the e2e suite pins.
-  const builderBodyGridClass = cn(
-    'flex-1 min-h-0 grid',
-    isRail ? 'grid-cols-[64px_1fr]' : 'grid-cols-[340px_1fr]',
-    // Also covers basemap/settings scenes, which have no editingLayer.
-    isEditorOpen && !isEditorHidden && (
-      isRail ? 'grid-cols-[64px_380px_1fr]' : 'grid-cols-[340px_380px_1fr]'
-    ),
-  );
+  const builderBodyColumns = builderGridColumns(isRail, isEditorOpen && !isEditorHidden);
 
   return (
     // Fills the flex space <main> leaves (navbar, demo banner and footer
@@ -1873,7 +1870,8 @@ export function MapBuilderPage() {
 
       {/* Three-column builder body grid */}
       <div
-        className={builderBodyGridClass}
+        className="flex-1 min-h-0 grid"
+        style={{ gridTemplateColumns: builderBodyColumns }}
         data-builder-editor-open={isEditorOpen}
       >
         {/* Column 1: sidebar (340px full or 64px rail at <1100px) */}
