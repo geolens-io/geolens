@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from app.processing.export.ogr import (
     ExportError,
     KmlRepair,
     bbox_where_sql,
+    export_subprocess_timeout_seconds,
     kml_needs_repair_sql,
     pmtiles_maxzoom_for_extent,
 )
@@ -255,18 +257,32 @@ async def _kml_repair(
     schema: str,
     bbox: list[float] | None,
     where: str | None,
+    deadline: float,
 ) -> KmlRepair | None:
     """How a KML export reads repaired rows, or None when no selected row needs it.
+
+    Bounded by what the request leaves the conversion, as ogr2ogr is, since a
+    statement timeout of 0 would let a lock hold the conversion slot.
 
     Raises:
         ValueError: the filter fails validation.
         ExportError: the check timed out.
     """
-    if not await _kml_needs_repair(db, source, schema=schema, bbox=bbox, where=where):
-        return None
-    return KmlRepair(
-        fid_column=await _gdal_fid_column(db, source.table_name, schema=schema)
-    )
+
+    async def _check() -> KmlRepair | None:
+        if not await _kml_needs_repair(
+            db, source, schema=schema, bbox=bbox, where=where
+        ):
+            return None
+        return KmlRepair(
+            fid_column=await _gdal_fid_column(db, source.table_name, schema=schema)
+        )
+
+    budget = export_subprocess_timeout_seconds(deadline)
+    try:
+        return await asyncio.wait_for(_check(), timeout=budget)
+    except asyncio.TimeoutError:
+        raise ExportError(f"KML repair check timed out after {int(budget)}s") from None
 
 
 async def _enforce_feature_cap(
@@ -505,13 +521,18 @@ async def convert(
             bounds = to_shape(source.spatial_extent).bounds
         pmtiles_maxzoom = pmtiles_maxzoom_for_extent(bounds)
 
-    # One more read of the selected rows on every KML export, so an export with
-    # nothing LIBKML would refuse reads the table exactly as before.
-    kml_repair = (
-        await _kml_repair(db, source, schema=schema, bbox=bbox, where=where)
-        if format in (ExportFormat.kml, ExportFormat.kmz) and source.has_geometry
-        else None
-    )
+    kml_repair = None
+    if format in (ExportFormat.kml, ExportFormat.kmz) and source.has_geometry:
+        # One more read of the selected rows on every KML export, so an export
+        # with nothing LIBKML would refuse reads the table exactly as before.
+        try:
+            kml_repair = await _kml_repair(
+                db, source, schema=schema, bbox=bbox, where=where, deadline=deadline
+            )
+        finally:
+            # ogr2ogr opens its own connection, so the request's goes back to
+            # the pool for the conversion, as the route left it.
+            await db.rollback()
     return await export_dataset(
         source.table_name,
         source.title,

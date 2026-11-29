@@ -1,5 +1,6 @@
 """KML and KMZ exports written by LIBKML, read back with OGR."""
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -1068,6 +1069,7 @@ async def test_a_killed_export_leaves_no_copy(
         export_ogr, "export_subprocess_timeout_seconds", lambda _d: seconds
     )
     table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
+    export = None
     try:
         export = asyncio.ensure_future(
             export_ogr.run_ogr2ogr_export(
@@ -1094,6 +1096,11 @@ async def test_a_killed_export_leaves_no_copy(
         await _until(lambda: _ogr_backends(test_db_session), lambda v: v == [])
         leftovers = await _committed_copies(test_db_session)
     finally:
+        if export is not None and not export.done():
+            # Its open read would hold the drop for the whole export timeout.
+            export.cancel()
+            with contextlib.suppress(BaseException):
+                await export
         await _drop_table(test_db_session, table)
     (argv,) = ogr_spawns
     assert _reads_a_copy(argv)
@@ -1119,3 +1126,90 @@ async def test_a_repair_check_that_times_out_fails_as_the_export_does(
             await _export_kml(test_db_session, table, "kml")
     finally:
         await _drop_table(test_db_session, table)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_a_measured_collection_with_an_invalid_polygon_is_repaired(
+    test_db_session, monkeypatch, tmp_path, fmt
+):
+    """M is dropped before repair, so the repaired and kept parts collect."""
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [
+            (
+                "zm",
+                "GEOMETRYCOLLECTION ZM (POLYGON ZM ((0 0 5 1, 1 1 5 2, 1 0 5 3, "
+                "0 1 5 4, 0 0 5 1)), LINESTRING ZM (2 2 1 1, 3 3 2 2))",
+            ),
+            (
+                "m",
+                "GEOMETRYCOLLECTION M (POLYGON M ((0 0 1, 1 1 2, 1 0 3, 0 1 4, "
+                "0 0 1)), LINESTRING M (2 2 1, 3 3 2))",
+            ),
+        ],
+        fmt=fmt,
+    )
+    zm = got["zm"]["geometry"]["geometries"]
+    assert [g["type"] for g in zm] == ["Polygon", "Polygon", "LineString"]
+    assert zm[2]["coordinates"] == [[2, 2, 1], [3, 3, 2]]
+    m = got["m"]["geometry"]["geometries"]
+    assert [g["type"] for g in m] == ["Polygon", "Polygon", "LineString"]
+    assert [p[:2] for p in m[2]["coordinates"]] == [[2, 2], [3, 3]]
+
+
+@pytest.mark.anyio
+async def test_a_repair_check_waiting_on_a_lock_stops_at_the_export_budget(
+    test_db_session, monkeypatch
+):
+    import asyncio
+
+    import app.core.db as db_module
+    from app.processing.export import selection
+    from app.processing.export.ogr import ExportError
+
+    monkeypatch.setattr(
+        selection, "export_subprocess_timeout_seconds", lambda _deadline: 0.5
+    )
+    table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
+    try:
+        async with db_module.async_session() as holder:
+            try:
+                await holder.execute(
+                    text(f"LOCK TABLE data.{table} IN ACCESS EXCLUSIVE MODE")
+                )
+                with pytest.raises(ExportError, match="timed out"):
+                    # Only a check the budget fails to stop reaches this limit.
+                    await asyncio.wait_for(
+                        _export_kml(test_db_session, table, "kml"), 60
+                    )
+            finally:
+                await holder.rollback()
+    finally:
+        await _drop_table(test_db_session, table)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("rows", [[("ok", "POINT (1 2)")], [("bowtie", _BOWTIE)]])
+async def test_the_request_connection_is_released_before_conversion(
+    test_db_session, monkeypatch, tmp_path, rows
+):
+    from app.processing.export import selection
+
+    held: list[bool] = []
+
+    async def _fake_export(*args, **kwargs):
+        held.append(test_db_session.in_transaction())
+        path = tmp_path / "export.kml"
+        path.write_bytes(b"<kml/>")
+        return str(path), "Seeds.kml", "application/vnd.google-earth.kml+xml"
+
+    monkeypatch.setattr(selection, "export_dataset", _fake_export)
+    table = await _make_table(test_db_session, "Geometry", 4326, rows)
+    try:
+        await _export_kml(test_db_session, table, "kml")
+    finally:
+        await _drop_table(test_db_session, table)
+    assert held == [False]
