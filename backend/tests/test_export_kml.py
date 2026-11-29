@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import uuid
 
 import pytest
 from sqlalchemy import text
@@ -250,3 +251,744 @@ def test_download_header_stays_small_for_a_500_character_cjk_title(fmt):
     assert len(safe_content_disposition(filename)) < 1024
     assert filename.startswith("東")
     assert filename.endswith((".geojson", ".zip", ".parquet", ".pmtiles"))
+
+
+async def _export_kml(session, table, fmt, **kwargs):
+    """Export ``data.<table>`` as KML or KMZ the way the route converts it."""
+    import time
+
+    from app.processing.export.schemas import ExportFormat
+    from app.processing.export.selection import ExportSource, convert
+
+    source = ExportSource(
+        title="Seeds",
+        table_name=table,
+        column_info=kwargs.pop("column_info", None),
+        has_geometry=True,
+        spatial_extent=None,
+    )
+    return await convert(
+        session,
+        source,
+        ExportFormat(fmt),
+        schema="data",
+        target_crs=None,
+        bbox=kwargs.pop("bbox", None),
+        where=kwargs.pop("where", None),
+        parquet_plan=None,
+        ordered=False,
+        xy=False,
+        deadline=time.monotonic() + 300,
+        **kwargs,
+    )
+
+
+@pytest.fixture
+def ogr_spawns(monkeypatch):
+    """Argv of every ogr2ogr the export spawns, less its connection string."""
+    import asyncio
+
+    from app.processing.export import ogr as export_ogr
+
+    real = asyncio.create_subprocess_exec
+    spawned: list[tuple[str, ...]] = []
+
+    async def _spy(*args, **kwargs):
+        # The connection string holds the password; keep it out of reports.
+        spawned.append(tuple(a for a in args if not a.startswith("PG:")))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(export_ogr.asyncio, "create_subprocess_exec", _spy)
+    return spawned
+
+
+def _reads_a_copy(argv: tuple[str, ...]) -> bool:
+    return any(a.startswith("PRELUDE_STATEMENTS=") for a in argv)
+
+
+_BOWTIE = "MULTIPOLYGON (((0 0, 1 1, 1 0, 0 1, 0 0)))"
+# A row that needs repair, so the export reads the repaired copy.
+_EMPTY_ROW = ("pad", "POLYGON EMPTY")
+
+
+async def _export_rows(
+    session, monkeypatch, tmp_path, rows, *, fmt="kml", srid=4326, **kwargs
+) -> dict:
+    """Export a Geometry-typed table of ``rows`` (name, WGS 84 WKT); features by name."""
+    from app.processing.export import service as export_service
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_table(session, "Geometry", srid, rows)
+    try:
+        path, _name, _media = await _export_kml(session, table, fmt, **kwargs)
+        features = _read_back(path, tmp_path)
+    finally:
+        await _drop_table(session, table)
+    return {f["properties"]["Name"]: f for f in features}
+
+
+def _vertices(geometry: dict, dims: int = 2) -> set[tuple[float, ...]]:
+    """Every coordinate in a GeoJSON geometry, cut to ``dims`` and rounded."""
+
+    def walk(node):
+        if isinstance(node[0], (int, float)):
+            yield tuple(round(v, 6) for v in node[:dims])
+        else:
+            for child in node:
+                yield from walk(child)
+
+    if geometry["type"] == "GeometryCollection":
+        return set().union(*(_vertices(g, dims) for g in geometry["geometries"]))
+    return set(walk(geometry["coordinates"]))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_invalid_polygon_does_not_fail_the_export(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, fmt
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [
+            (
+                "ok",
+                "MULTIPOLYGON (((10 10, 11 10, 11 11, 10 10)), "
+                "((20 20, 21 20, 21 21, 20 20)))",
+            ),
+            ("bowtie", _BOWTIE),
+        ],
+        fmt=fmt,
+    )
+    assert got["ok"]["geometry"]["type"] == "MultiPolygon"
+    assert _vertices(got["ok"]["geometry"]) == {
+        (10, 10),
+        (11, 10),
+        (11, 11),
+        (20, 20),
+        (21, 20),
+        (21, 21),
+    }
+    bowtie = got["bowtie"]["geometry"]
+    assert bowtie["type"] == "MultiPolygon"
+    assert len(bowtie["coordinates"]) == 2
+    assert _vertices(bowtie) == {(0, 0), (1, 1), (1, 0), (0, 1), (0.5, 0.5)}
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+@pytest.mark.parametrize("srid", [4326, 3857])
+async def test_empty_and_null_geometries_become_placemarks_without_a_location(
+    test_db_session, monkeypatch, tmp_path, fmt, srid
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [
+            ("alpha", "POINT (-74.5 41.25)"),
+            ("empty", "POINT Z EMPTY"),
+            ("epoly", "POLYGON EMPTY"),
+            ("eline", "LINESTRING EMPTY"),
+            ("nogeom", None),
+        ],
+        fmt=fmt,
+        srid=srid,
+    )
+    assert set(got) == {"alpha", "empty", "epoly", "eline", "nogeom"}
+    for name in ("empty", "epoly", "eline", "nogeom"):
+        assert got[name]["geometry"] is None, name
+    assert got["alpha"]["geometry"]["type"] == "Point"
+    assert got["alpha"]["geometry"]["coordinates"][:2] == pytest.approx(
+        [-74.5, 41.25], abs=1e-6
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_projected_selection_of_only_locationless_rows_still_exports(
+    test_db_session, monkeypatch, tmp_path, fmt
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [("alpha", "POINT (-74.5 41.25)"), ("empty", "POINT EMPTY"), ("nogeom", None)],
+        fmt=fmt,
+        srid=3857,
+        where="name IN ('empty', 'nogeom')",
+        column_info=[{"name": "name", "type": "text"}],
+    )
+    assert set(got) == {"empty", "nogeom"}
+    assert got["empty"]["geometry"] is None
+    assert got["nogeom"]["geometry"] is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_repaired_copy_keeps_projected_3d_lines_and_their_altitudes(
+    test_db_session, monkeypatch, tmp_path, fmt
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [
+            ("line", "LINESTRING Z (-74.5 41.25 12, -74 41 30)"),
+            ("vline", "LINESTRING Z (-74 41 10, -74 41 50)"),
+            _EMPTY_ROW,
+        ],
+        fmt=fmt,
+        srid=3857,
+    )
+    line = got["line"]["geometry"]
+    assert line["type"] == "LineString"
+    assert line["coordinates"] == [
+        pytest.approx([-74.5, 41.25, 12], abs=1e-6),
+        pytest.approx([-74, 41, 30], abs=1e-6),
+    ]
+    # A vertical line is invalid but written as stored.
+    vline = got["vline"]["geometry"]
+    assert vline["type"] == "LineString"
+    assert vline["coordinates"] == [
+        pytest.approx([-74, 41, 10], abs=1e-6),
+        pytest.approx([-74, 41, 50], abs=1e-6),
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_only_broken_members_are_repaired_or_dropped(
+    test_db_session, monkeypatch, tmp_path, fmt
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [
+            ("pt", "POINT (3 4)"),
+            (
+                "vline_coll",
+                "GEOMETRYCOLLECTION Z (POINT Z (1 1 1), LINESTRING Z (1 2 10, 1 2 50))",
+            ),
+            ("mls_empty", "MULTILINESTRING ((1 1, 2 2), EMPTY)"),
+            (
+                "line_bowtie",
+                "GEOMETRYCOLLECTION Z (LINESTRING Z (1 2 10, 1 2 50), "
+                "POLYGON Z ((0 0 5, 1 1 5, 1 0 5, 0 1 5, 0 0 5)))",
+            ),
+        ],
+        fmt=fmt,
+    )
+    geoms = {name: feature["geometry"] for name, feature in got.items()}
+    assert geoms["pt"]["type"] == "Point"
+    assert geoms["pt"]["coordinates"][:2] == [3, 4]
+
+    assert geoms["vline_coll"]["type"] == "GeometryCollection"
+    assert [g["type"] for g in geoms["vline_coll"]["geometries"]] == [
+        "Point",
+        "LineString",
+    ]
+    assert geoms["vline_coll"]["geometries"][1]["coordinates"] == [
+        [1, 2, 10],
+        [1, 2, 50],
+    ]
+
+    # LIBKML writes a one-member multi as the member itself.
+    assert geoms["mls_empty"]["type"] == "LineString"
+    assert [p[:2] for p in geoms["mls_empty"]["coordinates"]] == [[1, 1], [2, 2]]
+
+    members = geoms["line_bowtie"]["geometries"]
+    assert [g["type"] for g in members] == ["LineString", "Polygon", "Polygon"]
+    assert members[0]["coordinates"] == [[1, 2, 10], [1, 2, 50]]
+    polygons = {"type": "GeometryCollection", "geometries": members[1:]}
+    assert _vertices(polygons, dims=3) == {
+        (0, 0, 5),
+        (1, 1, 5),
+        (1, 0, 5),
+        (0, 1, 5),
+        (0.5, 0.5, 5),
+    }
+
+
+_CROSSED_CURVE = (
+    "CURVEPOLYGON (COMPOUNDCURVE (CIRCULARSTRING (0 0, 0.5 -0.2, 1 0), "
+    "(1 0, 0 1, 1 1, 0 0)))"
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_curved_ring_that_crosses_itself_is_repaired(
+    test_db_session, monkeypatch, tmp_path, fmt
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [("curve", _CROSSED_CURVE), ("msurf", f"MULTISURFACE ({_CROSSED_CURVE})")],
+        fmt=fmt,
+    )
+    for name in ("curve", "msurf"):
+        geometry = got[name]["geometry"]
+        assert geometry["type"] == "MultiPolygon", name
+        assert len(geometry["coordinates"]) == 2, name
+        vertices = _vertices(geometry)
+        assert {(0.5, 0.5), (0, 1), (1, 1), (0, 0), (1, 0)} <= vertices, name
+        assert all(-0.01 <= x <= 1.01 and -0.3 <= y <= 1 for x, y in vertices), name
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_an_empty_collection_member_is_left_out(
+    test_db_session, monkeypatch, tmp_path, fmt
+):
+    import re
+    import zipfile
+
+    from app.processing.export import service as export_service
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_table(
+        test_db_session,
+        "Geometry",
+        4326,
+        [
+            ("gc", "GEOMETRYCOLLECTION (POINT (4 2), MULTIPOLYGON EMPTY)"),
+            (
+                "nested",
+                "GEOMETRYCOLLECTION (GEOMETRYCOLLECTION (POINT (1 1), "
+                "GEOMETRYCOLLECTION EMPTY), LINESTRING (0 0, 1 1))",
+            ),
+        ],
+    )
+    try:
+        path, _name, _media = await _export_kml(test_db_session, table, fmt)
+        if fmt == "kmz":
+            with zipfile.ZipFile(path) as archive:
+                raw = "".join(archive.read(n).decode() for n in archive.namelist())
+        else:
+            raw = Path(path).read_text()
+        features = _read_back(path, tmp_path)
+    finally:
+        await _drop_table(test_db_session, table)
+    assert not re.search(r"<MultiGeometry\s*/>|<MultiGeometry>\s*</MultiGeometry>", raw)
+    geoms = {f["properties"]["Name"]: f["geometry"] for f in features}
+    assert geoms["gc"]["type"] == "Point"
+    assert geoms["gc"]["coordinates"][:2] == [4, 2]
+    nested = geoms["nested"]
+    assert nested["type"] == "GeometryCollection"
+    assert [g["type"] for g in nested["geometries"]] == ["Point", "LineString"]
+    assert nested["geometries"][0]["coordinates"][:2] == [1, 1]
+    assert [p[:2] for p in nested["geometries"][1]["coordinates"]] == [[0, 0], [1, 1]]
+
+
+@pytest.mark.anyio
+async def test_the_kml_geometry_is_projected_once_per_row(test_db_session):
+    from app.processing.export.ogr import _KML_GEOMETRY_SQL
+
+    table = await _make_table(test_db_session, "Point", 3857, _ROWS)
+    try:
+        sql = (
+            f"SELECT k.g FROM data.{table} AS t "
+            f"CROSS JOIN LATERAL ({_KML_GEOMETRY_SQL}) AS k"
+        )
+        plan = (
+            await test_db_session.execute(text(f"EXPLAIN (VERBOSE, FORMAT JSON) {sql}"))
+        ).scalar_one()
+    finally:
+        await _drop_table(test_db_session, table)
+
+    def nodes(node):
+        yield node
+        for child in node.get("Plans", []):
+            yield from nodes(child)
+
+    # A node of its own computes the projection; every other mention of it in
+    # the plan reads that node's output.
+    computed = [
+        n
+        for n in nodes(plan[0]["Plan"])
+        if n["Node Type"] == "Result"
+        and any("st_curvetoline" in out for out in n.get("Output", []))
+    ]
+    assert len(computed) == 1
+
+
+async def _make_keyed_table(session, key: str) -> str:
+    """A table keyed on ``key`` with a 64-bit numeric and an ``ogc_fid`` column."""
+    table = f"exp_gl_{uuid.uuid4().hex[:12]}"
+    # A registered table's key can be id, with gid an ordinary column.
+    columns = (
+        "gid integer PRIMARY KEY"
+        if key == "gid"
+        else "id integer PRIMARY KEY, gid integer"
+    )
+    await session.execute(
+        text(
+            f"CREATE TABLE data.{table} ({columns}, name varchar, "
+            "big numeric(10, 0), ogc_fid integer, geom geometry(Geometry, 3857), "
+            "geom_4326 geometry(Geometry, 4326) "
+            "GENERATED ALWAYS AS (ST_Transform(geom, 4326)) STORED)"
+        )
+    )
+    for n, (name, wkt) in enumerate(
+        (
+            ("alpha", "POINT (-74.5 41.25)"),
+            ("beta", "POINT (10 -20)"),
+            ("bowtie", _BOWTIE),
+        )
+    ):
+        await session.execute(
+            text(
+                f"INSERT INTO data.{table} ({'' if key == 'gid' else 'id, '}gid, "
+                "name, big, ogc_fid, geom) VALUES "
+                f"({'' if key == 'gid' else ':id, '}:gid, :name, :big, :ogc_fid, "
+                "ST_Transform(ST_GeomFromText(:wkt, 4326), 3857))"
+            ),
+            {
+                **({} if key == "gid" else {"id": 11 + n}),
+                "gid": 101 + n,
+                "name": name,
+                "big": 3_000_000_101 + n,
+                "ogc_fid": 7101 + n,
+                "wkt": wkt,
+            },
+        )
+    await session.commit()
+    return table
+
+
+def _placemarks(path) -> tuple[dict[str, str], dict[str, dict]]:
+    """SimpleField types, and each placemark's id and SimpleData by name."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    raw = Path(path).read_bytes()
+    if str(path).endswith(".kmz"):
+        with zipfile.ZipFile(path) as archive:
+            layer = next(
+                n
+                for n in archive.namelist()
+                if n.startswith("layers/") and n.endswith(".kml")
+            )
+            raw = archive.read(layer)
+    root = ET.fromstring(raw)
+    ns = {"k": "http://www.opengis.net/kml/2.2"}
+    types = {
+        el.get("name"): el.get("type") for el in root.findall(".//k:SimpleField", ns)
+    }
+    placemarks = {
+        pm.find("k:name", ns).text: {
+            "id": pm.get("id"),
+            "data": {
+                el.get("name"): el.text for el in pm.findall(".//k:SimpleData", ns)
+            },
+        }
+        for pm in root.findall(".//k:Placemark", ns)
+    }
+    return types, placemarks
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+@pytest.mark.parametrize("key", ["gid", "id"])
+async def test_a_repaired_export_writes_attributes_and_ids_as_a_table_read_does(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, fmt, key
+):
+    from app.processing.export import service as export_service
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_keyed_table(test_db_session, key)
+    column_info = [{"name": "name", "type": "text"}]
+    try:
+        plain_path, *_ = await _export_kml(
+            test_db_session,
+            table,
+            fmt,
+            where="name <> 'bowtie'",
+            column_info=column_info,
+        )
+        plain = _placemarks(plain_path)
+        repaired_path, *_ = await _export_kml(test_db_session, table, fmt)
+        repaired = _placemarks(repaired_path)
+    finally:
+        await _drop_table(test_db_session, table)
+
+    plain_argv, repaired_argv = ogr_spawns
+    assert not _reads_a_copy(plain_argv)
+    assert _reads_a_copy(repaired_argv)
+    assert repaired[0] == plain[0]
+    for name in ("alpha", "beta"):
+        assert repaired[1][name] == plain[1][name], name
+    alpha = repaired[1]["alpha"]
+    assert alpha["data"]["big"] == "3000000101"
+    assert alpha["data"]["ogc_fid"] == "7101"
+    # The key is the feature id, never an attribute; any other column is one.
+    assert ("gid" in alpha["data"]) is (key != "gid")
+    assert "id" not in alpha["data"]
+    assert alpha["id"] == f"data.{table}.1"
+    assert set(repaired[1]) == {"alpha", "beta", "bowtie"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["kml", "kmz"])
+async def test_an_export_with_nothing_to_repair_reads_the_table_by_name(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, fmt
+):
+    from app.processing.export import service as export_service
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_table(test_db_session, "Point", 3857, _ROWS)
+    try:
+        await _export_kml(test_db_session, table, fmt)
+        leftovers = await _committed_copies(test_db_session)
+    finally:
+        await _drop_table(test_db_session, table)
+
+    (argv,) = ogr_spawns
+    assert not _reads_a_copy(argv)
+    assert "-sql" not in argv
+    assert f"data.{table}" in argv
+    assert argv[argv.index("-t_srs") + 1] == "EPSG:4326"
+    assert leftovers == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kwargs", "expected", "repaired"),
+    [
+        (
+            {
+                "where": "name = 'ok'",
+                "column_info": [{"name": "name", "type": "text"}],
+            },
+            {"ok"},
+            False,
+        ),
+        ({"bbox": [-80, 30, -70, 50]}, {"ok"}, False),
+        ({"bbox": [100, -90, -10, 90]}, {"ok"}, False),
+        (
+            {
+                "where": "name = 'bowtie'",
+                "column_info": [{"name": "name", "type": "text"}],
+            },
+            {"bowtie"},
+            True,
+        ),
+        ({"bbox": [-1, -1, 2, 2]}, {"bowtie"}, True),
+        ({"bbox": [-1, -90, -179, 90]}, {"bowtie"}, True),
+    ],
+)
+async def test_only_a_selection_holding_a_broken_geometry_is_repaired(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, kwargs, expected, repaired
+):
+    got = await _export_rows(
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        [("ok", "POINT (-74.5 41.25)"), ("bowtie", _BOWTIE)],
+        **kwargs,
+    )
+    assert set(got) == expected
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv) is repaired
+
+
+@pytest.mark.anyio
+async def test_a_column_named_like_the_copy_query_aliases_stays_an_attribute(
+    test_db_session, monkeypatch, tmp_path
+):
+    from app.processing.export import service as export_service
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
+    aliases = ("t", "k", "g", "l", "d", "r", "cols", "pk", "Mixed Case")
+    await test_db_session.execute(
+        text(
+            f"ALTER TABLE data.{table} "
+            + ", ".join(f"ADD COLUMN \"{a}\" text DEFAULT 'v-{a}'" for a in aliases)
+        )
+    )
+    await test_db_session.commit()
+    try:
+        path, _name, _media = await _export_kml(test_db_session, table, "kml")
+        features = _read_back(path, tmp_path)
+    finally:
+        await _drop_table(test_db_session, table)
+    for alias in aliases:
+        assert features[0]["properties"][alias] == f"v-{alias}", alias
+    assert features[0]["geometry"]["type"] == "MultiPolygon"
+
+
+@pytest.mark.anyio
+async def test_a_reader_with_only_select_exports_the_repaired_copy(
+    test_db_session, monkeypatch, tmp_path
+):
+    import re
+
+    from app.processing.export import service as export_service
+    from app.processing.ingest import ogr as ingest_ogr
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_table(
+        test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE), _EMPTY_ROW]
+    )
+    role = f"exp_reader_{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    db_name = (
+        await test_db_session.execute(text("SELECT current_database()"))
+    ).scalar_one()
+    # The test role is a superuser and ignores privileges, so ogr2ogr
+    # connects as a role that can read this table and nothing else.
+    for statement in (
+        f"CREATE ROLE {role} LOGIN PASSWORD '{password}'",
+        f'GRANT CONNECT ON DATABASE "{db_name}" TO {role}',
+        f"GRANT USAGE ON SCHEMA data TO {role}",
+        f"GRANT SELECT ON data.{table} TO {role}",
+    ):
+        await test_db_session.execute(text(statement))
+    await test_db_session.commit()
+    conn = ingest_ogr.build_pg_conn_str()
+    conn = re.sub(r"user=\S+", f"user={role}", conn)
+    conn = re.sub(r"password=\S+", f"password={password}", conn)
+    monkeypatch.setattr(ingest_ogr, "build_pg_conn_str", lambda: conn)
+    try:
+        path, _name, _media = await _export_kml(test_db_session, table, "kml")
+        features = _read_back(path, tmp_path)
+    finally:
+        await test_db_session.rollback()
+        await test_db_session.execute(text(f"DROP OWNED BY {role}"))
+        await test_db_session.execute(text(f"DROP ROLE {role}"))
+        await test_db_session.commit()
+        await _drop_table(test_db_session, table)
+    assert {f["properties"]["Name"] for f in features} == {"bowtie", "pad"}
+
+
+async def _committed_copies(session) -> int:
+    """Relations named like a repaired copy that another session can see."""
+    await session.rollback()
+    return (
+        await session.execute(
+            text(
+                "SELECT count(*) FROM pg_class "
+                "WHERE relname ~ '^kml_(rows|copy)_[0-9a-f]{32}'"
+            )
+        )
+    ).scalar_one()
+
+
+async def _ogr_backends(session) -> list[str]:
+    """States of this database's other backends that ran the KML copy's reader."""
+    await session.rollback()
+    rows = await session.execute(
+        text(
+            "SELECT state FROM pg_stat_activity WHERE datname = current_database() "
+            "AND pid <> pg_backend_pid() AND query ~ '(OGRPG|kml_rows_|kml_copy_)'"
+        )
+    )
+    return list(rows.scalars())
+
+
+async def _until(probe, done, *, attempts: int = 600):
+    """Poll ``probe`` every 0.1 s until ``done`` holds for its result."""
+    import asyncio
+
+    for _ in range(attempts):
+        value = await probe()
+        if done(value):
+            return value
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"never reached: last value {value!r}")
+
+
+@pytest.mark.anyio
+async def test_no_copy_outlives_a_successful_export(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns
+):
+    got = await _export_rows(
+        test_db_session, monkeypatch, tmp_path, [("bowtie", _BOWTIE), _EMPTY_ROW]
+    )
+    assert set(got) == {"bowtie", "pad"}
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv)
+    assert await _committed_copies(test_db_session) == 0
+    await _until(lambda: _ogr_backends(test_db_session), lambda v: v == [])
+
+
+@pytest.mark.anyio
+async def test_no_copy_outlives_a_failed_export(test_db_session, ogr_spawns, tmp_path):
+    from app.processing.export.ogr import ExportError, run_ogr2ogr_export
+
+    table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
+    try:
+        with pytest.raises(ExportError):
+            await run_ogr2ogr_export(
+                table,
+                str(tmp_path / "missing" / "export.kml"),
+                "LIBKML",
+                schema="data",
+                format_key="kml",
+                kml_repair=True,
+            )
+        await _until(lambda: _ogr_backends(test_db_session), lambda v: v == [])
+        leftovers = await _committed_copies(test_db_session)
+    finally:
+        await _drop_table(test_db_session, table)
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv)
+    assert leftovers == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("end", ["timeout", "cancel"])
+async def test_a_killed_export_leaves_no_copy(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, end
+):
+    """The copy is never visible to another session, and is gone after a kill."""
+    import asyncio
+
+    from app.processing.export import ogr as export_ogr
+
+    # LIBKML opens a FIFO output only after reading every row, and blocks there
+    # with the copy still open until ogr2ogr is killed.
+    output = tmp_path / "export.kml"
+    os.mkfifo(output)
+    seconds = 3 if end == "timeout" else 300
+    monkeypatch.setattr(
+        export_ogr, "export_subprocess_timeout_seconds", lambda _d: seconds
+    )
+    table = await _make_table(test_db_session, "Geometry", 4326, [("bowtie", _BOWTIE)])
+    try:
+        export = asyncio.ensure_future(
+            export_ogr.run_ogr2ogr_export(
+                table,
+                str(output),
+                "LIBKML",
+                schema="data",
+                format_key="kml",
+                kml_repair=True,
+            )
+        )
+        if end == "cancel":
+            await _until(
+                lambda: _ogr_backends(test_db_session),
+                lambda v: v == ["idle in transaction"],
+            )
+            assert await _committed_copies(test_db_session) == 0
+            export.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await export
+        else:
+            with pytest.raises(export_ogr.ExportError, match="timed out"):
+                await export
+        await _until(lambda: _ogr_backends(test_db_session), lambda v: v == [])
+        leftovers = await _committed_copies(test_db_session)
+    finally:
+        await _drop_table(test_db_session, table)
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv)
+    assert leftovers == 0

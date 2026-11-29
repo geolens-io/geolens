@@ -411,6 +411,7 @@ async def export_dataset(
     pmtiles_maxzoom: int | None = None,
     deadline: float | None = None,
     xy: bool = False,
+    kml_repair: bool = False,
 ) -> tuple[str, str, str]:
     """Export a dataset table to a file.
 
@@ -427,6 +428,8 @@ async def export_dataset(
             be answered; passed to the ogr2ogr subprocess, which reads what
             is left of it at spawn time.
         xy: CSV only; add WGS 84 ``longitude`` and ``latitude`` columns.
+        kml_repair: KML and KMZ only; a selected row's geometry needs repair
+            before LIBKML will write it.
 
     Returns:
         Tuple of (file_path, download_filename, media_type).
@@ -508,6 +511,7 @@ async def export_dataset(
             layer_name=dataset_name,
             xy=xy,
             tileset_name=os.path.splitext(filename)[0],
+            kml_repair=kml_repair,
         )
         if format_key == "gpkg":
             # Off the event loop: a SQLite write over a file that can be

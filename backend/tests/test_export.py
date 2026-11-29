@@ -114,6 +114,12 @@ def mock_export_service(monkeypatch):
 
     monkeypatch.setattr("app.processing.export.selection.export_dataset", _fake_export)
 
+    async def _no_repair(*args, **kwargs):
+        return False
+
+    # These datasets have no physical table for the KML geometry check to read.
+    monkeypatch.setattr("app.processing.export.selection._kml_needs_repair", _no_repair)
+
     yield _fake_export
 
     # Cleanup temp dir if it still exists (BackgroundTask may have removed it)

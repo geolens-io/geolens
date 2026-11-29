@@ -17,6 +17,7 @@ and releases use semantic versioning.
 ### Fixed
 - A dataset export whose `where` filter PostgreSQL refuses on type grounds, such as a text column used alone as the condition or compared to a number, now answers 400 naming the filter, on GET and HEAD for every format. It used to answer 500, or 200 on HEAD for the formats converted by ogr2ogr.
 - A dataset export's `where` filter with text shaped like `%(name)s` in a quoted value or column name, such as `name LIKE '%(former)school%'`, no longer answers 500 or counts different rows when the export counts its selection or writes GeoParquet. Those steps now read the filter as written, as the other formats do. A GeoParquet export of a dataset with a column named that way no longer fails either.
+- KML and KMZ exports no longer fail with a server error when the selected rows hold an invalid polygon, such as a self-intersecting ring, or an empty geometry. Invalid polygons are written repaired, an empty part of a multi-part geometry is left out, and an empty geometry becomes a placemark without a location; lines, points and every attribute are written as stored.
 - A KML, KMZ, CSV, Shapefile or PMTiles export no longer asks the database for GDAL layer metadata, which none of those formats write. On a database that has GDAL's `ogr_system_tables` schema, the lookup logged a permission warning when the runtime role could not read it. GeoPackage, FlatGeobuf and GeoJSON exports still read that metadata, since they carry it into the file.
 
 ## [1.35.0] - 2026-11-28

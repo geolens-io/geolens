@@ -15,7 +15,8 @@ from app.processing.export import artifact_cache
 from app.processing.export.artifact_cache import ExportArtifact
 from app.processing.export.ogr import (
     MAX_EXPORT_FEATURES as _MAX_EXPORT_FEATURES,
-    bbox_where_sql,
+    bbox_envelope_sql,
+    kml_needs_repair_sql,
     pmtiles_maxzoom_for_extent,
 )
 from app.processing.export.schemas import ExportFormat
@@ -118,6 +119,32 @@ def artifact_selection(
     return ArtifactSelection(key=key, filename=filename, media_type=media_type)
 
 
+def _selection_filter(
+    *,
+    where: str | None,
+    column_info: list[dict] | None,
+    bbox: list[float] | None,
+    has_geometry: bool,
+) -> tuple[str, dict]:
+    """The ``text()`` condition and binds for the rows an export's filters select.
+
+    Raises:
+        ValueError: the filter fails validation.
+    """
+    clauses: list[str] = []
+    params: dict = {}
+    if where is not None:
+        # The canonical AST re-render, never the caller's raw bytes.
+        safe_where = sql_for_text(validate_where_clause(where, column_info))
+        clauses.append(f"({safe_where})")
+    if bbox is not None and has_geometry:
+        # The rows the export keeps: an exact ST_Intersects read would miss the
+        # envelope matches ogr2ogr -spat keeps.
+        clauses.append(bbox_envelope_sql(bbox))
+        params.update(minx=bbox[0], miny=bbox[1], maxx=bbox[2], maxy=bbox[3])
+    return (" AND ".join(clauses) if clauses else "TRUE"), params
+
+
 async def _count_selected_features(
     db: AsyncSession,
     *,
@@ -133,24 +160,9 @@ async def _count_selected_features(
     Raises:
         ValueError: the filter fails validation.
     """
-    clauses: list[str] = []
-    params: dict = {"limit": _MAX_EXPORT_FEATURES + 1}
-    if where is not None:
-        # The canonical AST re-render, never the caller's raw bytes.
-        safe_where = sql_for_text(validate_where_clause(where, column_info))
-        clauses.append(f"({safe_where})")
-    if bbox is not None and has_geometry:
-        # A crossing bbox counts with the predicate the export runs. An ordinary
-        # one counts with && only: ogr2ogr -spat keeps envelope false positives,
-        # so an exact ST_Intersects count could pass while the export is larger.
-        if bbox[0] > bbox[2]:
-            clauses.append(bbox_where_sql(bbox))
-        else:
-            clauses.append(
-                "geom_4326 && ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326)"
-            )
-        params.update(minx=bbox[0], miny=bbox[1], maxx=bbox[2], maxy=bbox[3])
-    where_sql = " AND ".join(clauses) if clauses else "TRUE"
+    where_sql, params = _selection_filter(
+        where=where, column_info=column_info, bbox=bbox, has_geometry=has_geometry
+    )
     sql = (
         f"SELECT COUNT(*) FROM (SELECT 1 FROM "
         f"{_qtable(table_name, schema=schema)} "
@@ -158,8 +170,36 @@ async def _count_selected_features(
     )
     if where is not None:
         await read_filter_strings_as_rendered(db)
-    result = await db.execute(text(sql).bindparams(**params))
+    result = await db.execute(
+        text(sql).bindparams(limit=_MAX_EXPORT_FEATURES + 1, **params)
+    )
     return result.scalar_one()
+
+
+async def _kml_needs_repair(
+    db: AsyncSession,
+    source: ExportSource,
+    *,
+    schema: str,
+    bbox: list[float] | None,
+    where: str | None,
+) -> bool:
+    """Whether a row the export selects holds a geometry LIBKML refuses or misdraws.
+
+    Raises:
+        ValueError: the filter fails validation.
+    """
+    where_sql, params = _selection_filter(
+        where=where, column_info=source.column_info, bbox=bbox, has_geometry=True
+    )
+    if where is not None:
+        await read_filter_strings_as_rendered(db)
+    sql = kml_needs_repair_sql(_qtable(source.table_name, schema=schema), where_sql)
+    result = await db.execute(
+        # codeql[py/sql-injection]
+        text(sql).bindparams(**params)
+    )
+    return bool(result.scalar_one())
 
 
 async def _enforce_feature_cap(
@@ -398,6 +438,13 @@ async def convert(
             bounds = to_shape(source.spatial_extent).bounds
         pmtiles_maxzoom = pmtiles_maxzoom_for_extent(bounds)
 
+    # One more read of the selected rows on every KML export, so an export with
+    # nothing LIBKML would refuse reads the table exactly as before.
+    kml_repair = (
+        format in (ExportFormat.kml, ExportFormat.kmz)
+        and source.has_geometry
+        and await _kml_needs_repair(db, source, schema=schema, bbox=bbox, where=where)
+    )
     return await export_dataset(
         source.table_name,
         source.title,
@@ -411,4 +458,5 @@ async def convert(
         pmtiles_maxzoom=pmtiles_maxzoom,
         deadline=deadline,
         **({"xy": True} if xy else {}),
+        **({"kml_repair": True} if kml_repair else {}),
     )
