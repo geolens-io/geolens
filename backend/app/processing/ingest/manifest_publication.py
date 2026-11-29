@@ -203,15 +203,13 @@ async def judge_update(
     existing: Any,
     *,
     metadata: dict,
-    dry_run: bool,
 ) -> None:
     """A version 2 update's capabilities, judged on the job ``metadata`` it
-    would queue, and a dry run's A053."""
+    would queue, and A053 when the dataset was edited since the last publish."""
     if fields is None:
         return
     await check_job_capabilities(db, user, metadata)
-    if dry_run:
-        fields.note_edits_since_publish(dataset, completed_job, existing)
+    fields.note_edits_since_publish(dataset, completed_job, existing)
 
 
 async def in_flight_job_matches(

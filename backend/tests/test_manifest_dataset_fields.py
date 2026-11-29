@@ -2092,13 +2092,7 @@ async def test_a_feature_edit_between_publishes_warns_a053_on_the_dry_run(
     assert "stays restorable once" in edited.messages[0].message
 
 
-async def test_a053_is_left_to_the_dry_run(test_db_session, clean_tables):
-    _stage_fixture()
-    user = await _admin(test_db_session)
-    key = "fields-edited-real"
-    dataset_id = await _published_by_manifest(test_db_session, user, key)
-    await _bump_tile_cache_version(test_db_session, dataset_id)
-
+async def _real_apply_update(session, user, key):
     task = MagicMock()
     task.defer_async = AsyncMock()
     port = MagicMock()
@@ -2108,14 +2102,40 @@ async def test_a053_is_left_to_the_dry_run(test_db_session, clean_tables):
         "app.processing.ingest.manifest_service.get_catalog_port", return_value=port
     ):
         response = await apply_manifest(
-            test_db_session,
+            session,
             _request(_entry(key, visibility="internal")),
             user,
             _http_request(),
         )
+    return response.results[0]
 
-    assert response.results[0].action == "update"
-    assert response.results[0].messages == []
+
+async def test_a_feature_edit_between_publishes_warns_a053_on_the_apply(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "fields-edited-real"
+    dataset_id = await _published_by_manifest(test_db_session, user, key)
+    await _bump_tile_cache_version(test_db_session, dataset_id)
+
+    result = await _real_apply_update(test_db_session, user, key)
+
+    assert result.action == "update"
+    assert [(m.code, m.severity) for m in result.messages] == [("A053", "warning")]
+
+
+async def test_an_apply_on_an_unedited_dataset_carries_no_a053(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "fields-unedited-real"
+    await _published_by_manifest(test_db_session, user, key)
+
+    result = await _real_apply_update(test_db_session, user, key)
+
+    assert (result.action, result.messages) == ("update", [])
 
 
 async def test_a_retried_queued_public_create_reports_public(
