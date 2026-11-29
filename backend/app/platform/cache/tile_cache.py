@@ -73,9 +73,14 @@ def _invalidation_table_segment(table: str) -> str:
     return f"{tenant_id.lower()}:{table}"
 
 
+# Far past the 60 s dataset snapshot, so no snapshot outlives the token it was
+# measured against, and past the admin setting's one-day tile TTL cap, so
+# volatile-ttl usually evicts tile bytes before tokens.
+_GENERATION_TTL_SECONDS = 7 * 24 * 3600
+
+
 def _generation_key(table: str) -> str:
-    # Outside the ``tile:`` namespace so a purge's SCAN never deletes it, and
-    # written without a TTL so the bundled volatile-ttl policy never evicts it.
+    # Outside the ``tile:`` namespace so a purge's SCAN never deletes it.
     return f"tilegen:{_invalidation_table_segment(table)}"
 
 
@@ -171,7 +176,9 @@ class TileCacheProvider:
             return False
         rolled = True
         try:
-            await self._client.set(_generation_key(table), uuid.uuid4().hex)
+            await self._client.set(
+                _generation_key(table), uuid.uuid4().hex, ex=_GENERATION_TTL_SECONDS
+            )
         except Exception:  # broad: redis client surfaces pool/timeout/io/OOM errors as varied types; the byte purge below still runs
             logger.warning(
                 "tile_cache_generation_set_failed", table=table, exc_info=True
@@ -222,7 +229,8 @@ class InMemoryTileCacheProvider:
         self._cache: LRUCache[str, tuple[bytes, float]] = LRUCache(
             maxsize=max_bytes, getsizeof=_tile_entry_size
         )
-        self._generations: dict[str, str] = {}
+        # Token and its expiry, reclaimed on the next purge after it lapses.
+        self._generations: dict[str, tuple[str, float]] = {}
 
     async def get(
         self,
@@ -269,8 +277,9 @@ class InMemoryTileCacheProvider:
         self._cache[key] = entry
 
     async def generation(self, table: str) -> str | None:
-        """The token the last purge of ``table`` left, or ``""`` before any."""
-        return self._generations.get(_generation_key(table), "")
+        """The token the last purge of ``table`` left, or ``""`` before any or once lapsed."""
+        token, expires_at = self._generations.get(_generation_key(table), ("", 0.0))
+        return token if time.monotonic() <= expires_at else ""
 
     async def invalidate_table(self, table: str) -> bool:
         """Delete all cached tiles for a table and roll its generation token.
@@ -279,7 +288,14 @@ class InMemoryTileCacheProvider:
         single-tenant deployments use the bare table name.
         """
         scoped_table = _invalidation_table_segment(table)
-        self._generations[_generation_key(table)] = uuid.uuid4().hex
+        now = time.monotonic()
+        lapsed = [k for k, (_, exp) in self._generations.items() if exp < now]
+        for k in lapsed:
+            del self._generations[k]
+        self._generations[_generation_key(table)] = (
+            uuid.uuid4().hex,
+            now + _GENERATION_TTL_SECONDS,
+        )
         prefix = f"tile:{scoped_table}:"
         keys = [key for key in self._cache if key.startswith(prefix)]
         for k in keys:
