@@ -269,7 +269,7 @@ describe('MapBuilderPage map width budget', () => {
   });
 
   it('keeps both panels open on a wide viewport', async () => {
-    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1600 });
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1440 });
     render(<MapBuilderPage />, { route: '/maps/map-1' });
     await screen.findByRole('radio', { name: 'Globe' });
 

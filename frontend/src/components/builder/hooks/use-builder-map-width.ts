@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-// Smallest map width that fits the centred toolbar (about 170px) between the
-// map controls on both edges, with the coordinate readout and attribution.
-export const BUILDER_MIN_MAP_WIDTH = 480;
+// Measured: below about 340px the coordinate readout runs into the zoom buttons
+// (the toolbar stays clear down to this width).
+export const BUILDER_MIN_MAP_WIDTH = 340;
 
 const SIDEBAR_WIDTH = 340;
 const SIDEBAR_RAIL_WIDTH = 64;
