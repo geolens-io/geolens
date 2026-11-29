@@ -74,8 +74,8 @@ def _invalidation_table_segment(table: str) -> str:
 
 
 # Far past the 60 s dataset snapshot, so no snapshot outlives the token it was
-# measured against, and past the tile TTL ceiling (a day), so volatile-ttl
-# evicts tile bytes before tokens.
+# measured against, and past the admin setting's one-day tile TTL cap, so
+# volatile-ttl usually evicts tile bytes before tokens.
 _GENERATION_TTL_SECONDS = 7 * 24 * 3600
 
 
