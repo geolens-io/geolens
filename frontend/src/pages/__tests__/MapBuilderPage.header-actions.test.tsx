@@ -413,7 +413,7 @@ describe('MapBuilderPage header actions', () => {
 
     // The builder body grid should include the 64px rail column class
     const builderBody = sidebar.parentElement;
-    expect(builderBody?.className).toContain('grid-cols-[64px_1fr]');
+    expect((builderBody as HTMLElement).style.gridTemplateColumns).toBe('64px 1fr');
   });
 
   it('clicking the settings cog calls handleToggleExpand with "settings"', async () => {
