@@ -545,7 +545,7 @@ class TestDp03ResolverTenant404:
 
         The resolver issues WHERE DatasetORM.tenant_id == tid=A.  The mock DB
         simulates the result where tenant B's record does not match that filter
-        (scalar_one_or_none returns None), triggering the 404.
+        (one_or_none returns None), triggering the 404.
 
         This test is the app-layer complement of the DB-privilege core test:
         both enforcement layers agree that tenant A cannot access tenant B's table.
@@ -559,7 +559,7 @@ class TestDp03ResolverTenant404:
 
         # Simulate: DB returns None for tenant_id=A filter (table belongs to B)
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None  # tenant A doesn't own it
+        mock_result.one_or_none.return_value = None  # tenant A doesn't own it
 
         mock_db = AsyncMock()
         mock_db.execute.return_value = mock_result
@@ -608,7 +608,7 @@ class TestDp03ResolverTenant404:
         mock_dataset.tile_columns = None
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_dataset
+        mock_result.one_or_none.return_value = (mock_dataset, None)
 
         mock_db = AsyncMock()
         mock_db.execute.return_value = mock_result
