@@ -1,6 +1,7 @@
 import { Toaster } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/components/theme-provider';
+import { ATTRIBUTION_GAP_PX } from '@/components/map-plugins/map-corner';
 
 export function ThemedToaster() {
   const { resolvedTheme } = useTheme();
@@ -12,8 +13,8 @@ export function ThemedToaster() {
       theme={resolvedTheme}
       richColors
       closeButton
-      offset={{ bottom: 'max(24px, calc(var(--map-attribution-clearance, 0px) + 12px))' }}
-      mobileOffset={{ bottom: 'max(16px, calc(var(--map-attribution-clearance, 0px) + 12px))' }}
+      offset={{ bottom: `max(24px, calc(var(--map-attribution-clearance, 0px) + ${ATTRIBUTION_GAP_PX}px))` }}
+      mobileOffset={{ bottom: `max(16px, calc(var(--map-attribution-clearance, 0px) + ${ATTRIBUTION_GAP_PX}px))` }}
       containerAriaLabel={t('notificationsRegion')}
     />
   );

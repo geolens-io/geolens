@@ -5,7 +5,13 @@ import { getPlugins } from './registry';
 import { resolveAvailablePluginIds } from './plugin-availability';
 import { PluginPanel } from './PluginPanel';
 import { PluginErrorBoundary } from './PluginErrorBoundary';
-import { useMapCorner, useOverlayBottom, type MapCorner } from './map-corner';
+import {
+  ATTRIBUTION_GAP_PX,
+  BOTTOM_FLOOR_PX,
+  useMapCorner,
+  useOverlayBottom,
+  type MapCorner,
+} from './map-corner';
 import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 
 // Anchor offsets account for map overlay controls:
@@ -16,19 +22,17 @@ import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 //   row), so this clearance is load-bearing in the rail layout and spare in the
 //   wide one — kept at one value rather than made responsive for a few pixels.
 // bottom-right: above NavigationControl
+// The bottom anchors' `bottom` comes from `bottomLayout`.
 const ANCHOR_POSITIONS: Record<PluginAnchor, string> = {
   'top-left': 'absolute top-12 left-3 z-10 flex flex-col gap-2',
   'top-right': 'absolute top-12 right-3 z-10 flex flex-col gap-2',
-  'bottom-left': 'absolute bottom-14 left-4 z-10 flex flex-col gap-2',
-  'bottom-right': 'absolute bottom-4 right-4 z-10 flex flex-col gap-2',
+  'bottom-left': 'absolute left-4 z-10 flex flex-col gap-2',
+  'bottom-right': 'absolute right-4 z-10 flex flex-col gap-2',
 };
 
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
 
 // Bottom anchors rise with an expanded attribution so its credits stay readable.
-// `bottom-14` / `bottom-4` above are the floors, in px, with a 12px gap over the credits.
-const BOTTOM_FLOOR_PX = { 'bottom-left': 56, 'bottom-right': 16 } as const;
-const ATTRIBUTION_GAP_PX = 12;
 // The anchors' room stops under the toolbar band (`top-12`) and under the
 // left column of controls the legend shares its x range with: the map's zoom
 // and compass and the top-left anchor (filter chips, measurement), plus a gap.
@@ -44,8 +48,8 @@ function bottomLayout(
   corner: MapCorner | null,
   topAnchorBottom: number,
 ) {
-  if (!corner) return null;
-  const bottom = Math.max(BOTTOM_FLOOR_PX[anchor], corner.height + ATTRIBUTION_GAP_PX);
+  const bottom = Math.max(BOTTOM_FLOOR_PX[anchor], (corner?.height ?? 0) + ATTRIBUTION_GAP_PX);
+  if (!corner) return { bottom, maxHeight: undefined, compact: false };
   // Only the left anchor shares its x range with that column.
   const top =
     anchor === 'bottom-left'
@@ -54,7 +58,7 @@ function bottomLayout(
   const room = corner.mapHeight - bottom - top;
   const compact = room < MIN_PANEL_PX;
   // A folded panel opened from its toggle overlays the toolbar band rather than clip to nothing.
-  const maxHeight = compact ? corner.mapHeight - bottom - 8 : room;
+  const maxHeight = Math.max(0, compact ? corner.mapHeight - bottom - 8 : room);
   return { bottom, maxHeight, compact };
 }
 

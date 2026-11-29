@@ -270,6 +270,47 @@ describe('PluginHost in a map of limited height', () => {
     }
   });
 
+  it('keeps focus on the toggle when it opens and folds the panel', async () => {
+    const user = userEvent.setup();
+    renderIn(160, 24);
+    const toggle = screen.getByRole('button', { name: 'plugins.bottom' });
+    await user.click(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('folds again after the map has been tall enough to show the panel', async () => {
+    const user = userEvent.setup();
+    const short = fakeMap(160, 24);
+    const tall = fakeMap(600, 24);
+    function Host({ map }: { map: MaplibreMap }) {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={{ ...testCtx, mapInstance: map }} />;
+    }
+    const { rerender } = render(<Host map={short} />);
+    await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
+    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+
+    rerender(<Host map={tall} />);
+    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    rerender(<Host map={short} />);
+    expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+  });
+
+  it('never gives the panel a negative height when the credits are taller than the map', () => {
+    renderIn(100, 140);
+    expect(anchor().style.maxHeight).toBe('0px');
+  });
+
+  it('rests at its floor before the map is measured', () => {
+    render(<TestPluginHost ctx={testCtx} />);
+    expect(anchor().style.bottom).toBe('56px');
+  });
+
   it('leaves the filter chips in the top-left anchor unclipped', () => {
     renderIn(160, 24, <button type="button">Filters</button>);
     const top = document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;

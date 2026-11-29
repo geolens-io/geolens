@@ -28,35 +28,33 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
     if (!compact) setOpen(false);
   }
   const label: string = t(def.labelKey);
+  const folded = compact && !open;
 
-  if (compact && !open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-expanded={false}
-        aria-label={label}
-        title={label}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border bg-background/95 text-muted-foreground shadow-lg backdrop-blur-sm transition-colors hover:text-foreground"
-      >
-        <Icon className="h-3.5 w-3.5" />
-      </button>
-    );
-  }
-
+  // The compact toggle is the same element folded and open, so focus stays on it.
   return (
-    <div className="flex min-h-0 flex-col rounded-lg border bg-background/95 backdrop-blur-sm shadow-lg min-w-48">
-      <div className="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 border-b">
+    <div
+      className={
+        folded
+          ? 'shrink-0'
+          : 'flex min-h-0 flex-col rounded-lg border bg-background/95 backdrop-blur-sm shadow-lg min-w-48'
+      }
+    >
+      <div className={folded ? undefined : 'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 border-b'}>
         {compact ? (
           <button
             type="button"
-            onClick={() => setOpen(false)}
-            aria-expanded
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            aria-label={label}
             title={label}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
+            className={
+              folded
+                ? 'flex h-8 w-8 items-center justify-center rounded-lg border bg-background/95 text-muted-foreground shadow-lg backdrop-blur-sm transition-colors hover:text-foreground'
+                : 'flex min-w-0 flex-1 items-center gap-1.5 text-start'
+            }
           >
-            <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span className="text-xs font-medium flex-1">{label}</span>
+            <Icon className={folded ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 shrink-0 text-muted-foreground'} />
+            {!folded && <span className="text-xs font-medium flex-1">{label}</span>}
           </button>
         ) : (
           <>
@@ -64,17 +62,21 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
             <span className="text-xs font-medium flex-1">{label}</span>
           </>
         )}
-        <button
-          onClick={() => usePluginStore.getState().close(def.id)}
-          className="shrink-0 rounded-sm p-1 hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors min-h-6 min-w-6 flex items-center justify-center"
-          aria-label={t('plugins.closePlugin')}
-        >
-          <X className="h-3 w-3" />
-        </button>
+        {!folded && (
+          <button
+            onClick={() => usePluginStore.getState().close(def.id)}
+            className="shrink-0 rounded-sm p-1 hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors min-h-6 min-w-6 flex items-center justify-center"
+            aria-label={t('plugins.closePlugin')}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
       </div>
-      <div className="min-h-0 overflow-auto max-h-80 p-2.5">
-        {children}
-      </div>
+      {!folded && (
+        <div className="min-h-0 overflow-auto max-h-80 p-2.5">
+          {children}
+        </div>
+      )}
     </div>
   );
 });
