@@ -37,6 +37,7 @@ from app.processing.export.ogr import (
 from app.processing.export.service import (
     export_descriptor,
     read_filter_strings_as_rendered,
+    reject_ill_typed_filter,
     sql_for_text,
     validate_where_clause,
 )
@@ -479,6 +480,13 @@ async def plan_parquet_export(
         # check (against the live columns), then interpolate the canonical
         # re-render, never the raw bytes.
         safe_where = validate_where_clause(where, live_columns)
+        await reject_ill_typed_filter(
+            db,
+            table_name=table_name,
+            schema=schema,
+            where=where,
+            safe_where=safe_where,
+        )
     else:
         safe_where = None
 

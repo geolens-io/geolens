@@ -112,6 +112,14 @@ def conversions(monkeypatch):
     # value present so a splice is detectable wherever it lands.
     counter = Conversions(root, bytes(range(256)) * 40)
     monkeypatch.setattr("app.processing.export.selection.export_dataset", counter)
+
+    async def _no_probe(*args, **kwargs):
+        # The datasets here have no table behind them to plan a filter against.
+        return None
+
+    monkeypatch.setattr(
+        "app.processing.export.selection.reject_ill_typed_filter", _no_probe
+    )
     yield counter
     shutil.rmtree(root, ignore_errors=True)
 

@@ -233,6 +233,11 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
         return count_result["value"]
 
     monkeypatch.setattr(selection, "_count_selected_features", _count)
+
+    async def _no_probe(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(selection, "reject_ill_typed_filter", _no_probe)
     common = {"format": ExportFormat.geojson, "schema": "data"}
 
     assert (

@@ -794,9 +794,17 @@ class TestExportParameters:
 
     @pytest.mark.anyio
     async def test_export_with_where(
-        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session, monkeypatch
     ):
         """Request with where=pop > 1000 returns 200."""
+
+        async def _no_probe(*args, **kwargs):
+            return None
+
+        # The dataset has no table behind it to plan the filter against.
+        monkeypatch.setattr(
+            "app.processing.export.selection.reject_ill_typed_filter", _no_probe
+        )
         admin_id = await get_user_id(test_db_session, "admin")
         ds = await _create_dataset(
             test_db_session, created_by=admin_id, name="WhereParamDS"

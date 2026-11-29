@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import structlog
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.async_io import run_in_thread_draining
@@ -21,6 +22,7 @@ from app.processing.export.ogr import (
     run_ogr2ogr_export,
 )
 from app.processing.export.where_validator import canonical_where
+from app.processing.ingest.metadata import _qtable
 from app.core.runtime.staging import ensure_staging_ready
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -291,6 +293,39 @@ def validate_where_clause(where: str, column_info: list[dict] | None) -> str:
     # Every name must resolve to one of this dataset's columns; the render
     # names each by its real column name.
     return canonical_where(where, [str(col["name"]) for col in column_info])
+
+
+async def reject_ill_typed_filter(
+    db: AsyncSession, *, table_name: str, schema: str, where: str, safe_where: str
+) -> None:
+    """Plan the canonical filter without running it; refuse one PostgreSQL types out.
+
+    Args:
+        where: the caller's filter text, named in the error.
+        safe_where: ``validate_where_clause``'s render, the only text sent.
+
+    Raises:
+        ValueError: PostgreSQL refuses the filter on type grounds (SQLSTATE
+            class 42 or 22, except a missing table, privilege or column). Other database errors propagate unchanged.
+    """
+    await read_filter_strings_as_rendered(db)
+    sql = f"EXPLAIN SELECT 1 FROM {_qtable(table_name, schema=schema)} t WHERE ({sql_for_text(safe_where)})"
+    try:
+        await db.execute(text(sql))
+    except DBAPIError as e:
+        state = getattr(e.orig, "sqlstate", None) or getattr(
+            e.orig.__cause__, "sqlstate", None
+        )
+        # A missing table, privilege or column is the server's fault, not the filter's.
+        if (
+            state
+            and state[:2] in ("42", "22")
+            and state not in ("42P01", "42501", "42703")
+        ):
+            raise ValueError(
+                f"Filter '{where}' does not fit the column types of this dataset"
+            ) from e
+        raise
 
 
 async def read_filter_strings_as_rendered(db: AsyncSession) -> None:
