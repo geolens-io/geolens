@@ -3736,6 +3736,55 @@ describe('useBuilderSave', () => {
         vi.useRealTimers();
       });
 
+      describe('open-time capture with a stored image', () => {
+        async function openWith(cached: Record<string, unknown>, hook: Partial<SaveState>) {
+          vi.useFakeTimers();
+          const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          });
+          queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+            id: 'map-1',
+            updated_at: '2026-11-25T08:00:00Z',
+            ...cached,
+          });
+          const mockMap = createMockMap({ loaded: true });
+          const state = makeSaveState({
+            localLayers: [],
+            mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+            ...hook,
+          });
+          const { result } = renderHookWithQueryClient(state, queryClient);
+          act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+          act(() => { vi.advanceTimersByTime(500); });
+          await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+          vi.useRealTimers();
+        }
+
+        it('uploads only the preview image when the map has a thumbnail and no preview', async () => {
+          await openWith(
+            { thumbnail_url: '/t.jpg', og_image_url: null },
+            { hasThumbnail: true, hasOgImage: false },
+          );
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(1);
+          expect(mockUploadThumbnail).not.toHaveBeenCalled();
+        });
+
+        it('uploads nothing when the map has both images', async () => {
+          await openWith(
+            { thumbnail_url: '/t.jpg', og_image_url: '/o.jpg' },
+            { hasThumbnail: true, hasOgImage: true },
+          );
+          expect(mockUploadOgImage).not.toHaveBeenCalled();
+          expect(mockUploadThumbnail).not.toHaveBeenCalled();
+        });
+
+        it('uploads both when the map has neither', async () => {
+          await openWith({}, { hasThumbnail: false, hasOgImage: false });
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(1);
+          expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
+        });
+      });
+
       it('skips and re-arms auto-capture if cached updated_at changes before render fires', async () => {
         vi.useFakeTimers();
 

@@ -336,6 +336,7 @@ export function MapBuilderPage() {
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
     hasThumbnail: !!mapData?.thumbnail_url,
+    hasOgImage: !!mapData?.og_image_url,
     pendingLayerAdd,
     saveBaselineSyncRef,
     remapLayerIds: layers.remapLayerIds,
