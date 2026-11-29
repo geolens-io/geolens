@@ -26,7 +26,7 @@ from tests.test_public_visibility_gate import (  # noqa: F401 - fixture
 )
 from tests.write_recheck_races import _commit, _move_to_role
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
 
 
 @pytest.fixture

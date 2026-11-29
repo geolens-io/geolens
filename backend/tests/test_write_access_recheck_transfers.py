@@ -29,7 +29,10 @@ from tests.write_recheck_races import (  # noqa: F401 - people is a fixture
     people,
 )
 
-pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("_init_tile_pool_for_tests", "clean_tables"),
+]
 
 
 async def test_map_transfer_by_a_demoted_admin_who_owns_it_is_refused(
