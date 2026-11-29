@@ -1331,10 +1331,14 @@ def _build_search_filters(
 ) -> tuple[list, bool]:
     """Build SQLAlchemy filter clauses for STAC search.
 
+    Only a literally empty ``collections`` (``""`` or ``[]``) answers 400. A
+    value such as ``","`` or ``[""]`` names IDs that match nothing, so the
+    search returns no items, as for an unknown ID.
+
     Returns:
         A tuple of ``(filter_clauses, ids_empty)``. ``ids_empty`` is true when an ids
         parameter was provided but all values were invalid UUIDs, signaling
-        that the caller should return an empty result immediately.
+        that the caller should return an empty result once ``datetime`` validates.
     """
     filters = []
     ids_empty = False
@@ -1353,7 +1357,14 @@ def _build_search_filters(
             # Keep building so a bad intersects or bbox still answers 400.
             ids_empty = True
 
-    if collections:
+    if collections is not None:
+        # The STAC README asks for "one or more" collections; refusing none
+        # is a choice, since its OpenAPI schema sets no minItems.
+        if not collections:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="collections must name at least one collection",
+            )
         coll_strings = (
             collections.split(",") if isinstance(collections, str) else collections
         )
@@ -1534,6 +1545,13 @@ async def _execute_search(
         collections=collections,
     )
 
+    stmt = _base_published_raster_query(user, user_roles)
+    for f in filters:
+        stmt = stmt.where(f)
+
+    if datetime_str:
+        stmt = _apply_datetime_filter(stmt, datetime_str)
+
     if ids_empty:
         result = StacItemCollection(
             features=[],
@@ -1550,13 +1568,6 @@ async def _execute_search(
             context={"limit": limit, "returned": 0, "matched": 0},
         )
         return _item_collection_response(result)
-
-    stmt = _base_published_raster_query(user, user_roles)
-    for f in filters:
-        stmt = stmt.where(f)
-
-    if datetime_str:
-        stmt = _apply_datetime_filter(stmt, datetime_str)
 
     count_stmt = select(func.count()).select_from(
         stmt.with_only_columns(Dataset.id).subquery()

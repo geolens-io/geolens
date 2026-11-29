@@ -116,3 +116,14 @@ async def test_stac_search_shares_the_leap_second_and_offset_rules(
     resp = await client.get("/stac/search", params={"datetime": datetime_value})
 
     assert resp.status_code == expected, resp.text
+
+
+async def test_an_empty_bbox_is_refused_and_an_absent_one_is_not(
+    client: AsyncClient, points
+) -> None:
+    url = f"/collections/{points.id}/items"
+    empty = await client.get(url, params={"bbox": ""})
+
+    assert empty.status_code == 400, empty.text
+    assert "invalid bbox" in empty.json()["detail"].lower()
+    assert (await client.get(url)).status_code == 200

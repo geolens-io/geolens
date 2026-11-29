@@ -16,6 +16,8 @@ import json
 import pytest
 from httpx import AsyncClient
 
+from tests.factories import create_raster_dataset, get_user_id
+
 # ---------------------------------------------------------------------------
 # Helper: build a synthetic GeoJSON polygon string of a target byte count
 # ---------------------------------------------------------------------------
@@ -288,3 +290,74 @@ class TestStacSearchEmptyIntersects:
         assert post.status_code == 400, post.text
         get = await client.get("/stac/search", params={"bbox": ""})
         assert get.status_code == 400, get.text
+
+
+@pytest.mark.anyio
+class TestStacSearchEmptyCollections:
+    """An empty ``collections`` names no collection and is refused."""
+
+    async def test_get_empty_value_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"collections": ""})
+        assert resp.status_code == 400, resp.text
+        assert "collections" in resp.json()["detail"].lower()
+
+    async def test_post_empty_list_is_400(self, client: AsyncClient):
+        resp = await client.post("/stac/search", json={"collections": []})
+        assert resp.status_code == 400, resp.text
+        assert "collections" in resp.json()["detail"].lower()
+
+    async def test_null_absent_and_unknown_keep_their_meaning(
+        self, client: AsyncClient, test_db_session
+    ):
+        """``null`` and absent mean no filter; ``,``, ``[""]`` and an unknown id match nothing."""
+        admin_id = await get_user_id(test_db_session, "admin")
+        raster = await create_raster_dataset(
+            test_db_session, created_by=admin_id, name="Unscoped STAC raster"
+        )
+        item = str(raster.id)
+
+        def ids(resp) -> list[str]:
+            assert resp.status_code == 200, resp.text
+            return [f["id"] for f in resp.json()["features"]]
+
+        assert ids(await client.get("/stac/search", params={"ids": item})) == [item]
+        assert ids(
+            await client.post("/stac/search", json={"ids": [item], "collections": None})
+        ) == [item]
+        for resp in (
+            await client.get("/stac/search", params={"ids": item, "collections": ","}),
+            await client.post(
+                "/stac/search", json={"ids": [item], "collections": ["unknown"]}
+            ),
+            await client.post(
+                "/stac/search", json={"ids": [item], "collections": [""]}
+            ),
+        ):
+            assert ids(resp) == []
+
+
+@pytest.mark.anyio
+class TestStacSearchUnmatchedIdsValidateDatetime:
+    """Ids that match nothing still validate ``datetime`` first."""
+
+    async def test_get_invalid_datetime_is_400(self, client: AsyncClient):
+        resp = await client.get(
+            "/stac/search", params={"ids": "not-a-uuid", "datetime": "garbage"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_post_invalid_datetime_is_400(self, client: AsyncClient):
+        resp = await client.post(
+            "/stac/search", json={"ids": ["not-a-uuid"], "datetime": "garbage"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_valid_datetime_keeps_the_empty_200(self, client: AsyncClient):
+        resp = await client.get(
+            "/stac/search",
+            params={"ids": "not-a-uuid", "datetime": "2020-01-01T00:00:00Z/.."},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["features"] == []
