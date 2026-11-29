@@ -43,9 +43,11 @@ from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 
 
 async def _invalidate_tiles(table_name: str) -> None:
-    """Column DDL changes the attribute set embedded in vector
-    tiles, so purge cached tiles post-commit — same treatment as the
-    feature-edit path (features/router.py) and the reupload swap."""
+    """Purge the table's cached tiles; call it right after the DDL commits.
+
+    Column DDL changes the attribute set embedded in vector tiles, and the
+    purge also tells other tile workers to re-read their dataset snapshot.
+    """
     tile_cache = get_tile_cache()
     if tile_cache is not None:
         await tile_cache.invalidate_table(table_name)

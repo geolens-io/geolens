@@ -141,7 +141,7 @@ class TestTileCacheKeyTenantScoped:
         token_a = current_tenant_var.set(_TENANT_A)
         try:
             mock_result_a = MagicMock()
-            mock_result_a.scalar_one_or_none.return_value = _make_mock_ds(_TENANT_A)
+            mock_result_a.one_or_none.return_value = (_make_mock_ds(_TENANT_A), None)
             mock_db_a = AsyncMock()
             mock_db_a.execute.return_value = mock_result_a
             meta_a = await _resolve_dataset_meta(_TABLE, mock_db_a)
@@ -152,7 +152,7 @@ class TestTileCacheKeyTenantScoped:
         token_b = current_tenant_var.set(_TENANT_B)
         try:
             mock_result_b = MagicMock()
-            mock_result_b.scalar_one_or_none.return_value = _make_mock_ds(_TENANT_B)
+            mock_result_b.one_or_none.return_value = (_make_mock_ds(_TENANT_B), None)
             mock_db_b = AsyncMock()
             mock_db_b.execute.return_value = mock_result_b
             meta_b = await _resolve_dataset_meta(_TABLE, mock_db_b)

@@ -370,8 +370,9 @@ class _RecordingSession:
 
     async def execute(self, _stmt):
         self._events.append("db.execute")
-        value = uuid.uuid4() if self._registered else None
-        return SimpleNamespace(scalar_one_or_none=lambda: value)
+        # The probe answers the row's version and column fingerprint, as _fake_meta holds them.
+        row = (1, None) if self._registered else None
+        return SimpleNamespace(one_or_none=lambda: row)
 
     async def rollback(self) -> None:
         self._events.append("db.rollback")
@@ -487,7 +488,7 @@ async def test_the_catalog_is_asked_before_anything_acts_on_the_cached_meta(
 
 
 async def test_both_tile_endpoints_ask_before_they_act():
-    """The check lives in two endpoints, so nothing structural funnels it.
+    """The check lives in both tile serving paths, so nothing structural funnels it.
 
     It used to sit in `_acquire_and_serve_tile`, which both endpoints reach, but
     that is below the seam and below the capacity acquisitions, and both
@@ -499,7 +500,7 @@ async def test_both_tile_endpoints_ask_before_they_act():
     import inspect
     import textwrap
 
-    for endpoint in (tile_router.tile_endpoint, tile_router.cluster_tile_endpoint):
+    for endpoint in (tile_router._serve_vector_tile, tile_router._serve_cluster_tile):
         source = textwrap.dedent(inspect.getsource(endpoint))
         calls = [
             node.func.id

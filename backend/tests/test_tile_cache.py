@@ -546,3 +546,86 @@ async def test_in_memory_invalidate_table_is_tenant_scoped(monkeypatch):
     assert await cache.get(f"{tenant_b}:target", 1, 0, 0) == b"d"
     assert await cache.get("target", 1, 0, 0) == b"a"
     assert await cache.get("other", 1, 0, 0) == b"c"
+
+
+# --- purge generation tests ---
+
+
+@pytest.fixture(params=["redis", "memory"])
+async def any_tile_cache(request, tile_cache):
+    if request.param == "redis":
+        return tile_cache
+    from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+
+    return InMemoryTileCacheProvider()
+
+
+async def test_each_purge_leaves_a_new_generation(any_tile_cache):
+    """A table reads ``""`` until purged, then a token that every later purge replaces."""
+    assert await any_tile_cache.generation("target") == ""
+
+    await any_tile_cache.invalidate_table("target")
+    first = await any_tile_cache.generation("target")
+    await any_tile_cache.invalidate_table("target")
+    second = await any_tile_cache.generation("target")
+
+    assert first and second and first != second
+    assert await any_tile_cache.generation("other") == ""
+
+
+async def test_a_purge_generation_is_tenant_scoped(any_tile_cache, monkeypatch):
+    """One tenant's purge leaves a same-named table's generation in another tenant alone."""
+    from app.core.config import settings
+    from app.core.db.tenant_session import current_tenant_var
+
+    tenant_a = "11111111-2222-3333-4444-555555555555"
+    tenant_b = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    monkeypatch.setattr(settings, "geolens_tenancy_mode", "multi_tenant")
+
+    token = current_tenant_var.set(tenant_a)
+    try:
+        await any_tile_cache.invalidate_table("target")
+        assert await any_tile_cache.generation("target") != ""
+    finally:
+        current_tenant_var.reset(token)
+
+    token = current_tenant_var.set(tenant_b)
+    try:
+        assert await any_tile_cache.generation("target") == ""
+    finally:
+        current_tenant_var.reset(token)
+
+
+async def test_an_unreadable_generation_is_none():
+    """A Redis failure reading the generation answers None, never raises."""
+    provider = TileCacheProvider.__new__(TileCacheProvider)
+    mock_client = AsyncMock()
+    mock_client.get.side_effect = ConnectionError("Redis unavailable")
+    provider._client = mock_client
+
+    assert await provider.generation("t") is None
+
+
+async def test_a_purge_rolls_the_generation_before_deleting():
+    """A purge whose deletes fail still leaves a new generation behind."""
+    provider = TileCacheProvider.__new__(TileCacheProvider)
+    mock_client = AsyncMock()
+    mock_client.scan.side_effect = ConnectionError("Redis unavailable")
+    provider._client = mock_client
+
+    assert await provider.invalidate_table("t") is False
+    mock_client.set.assert_awaited_once()
+    assert mock_client.set.await_args.args[0] == "tilegen:t"
+
+
+async def test_a_purge_deletes_the_tiles_when_the_generation_write_fails(
+    tile_cache, monkeypatch
+):
+    """A refused generation write still deletes the bytes, and the purge reports failure."""
+    await tile_cache.set("target", 1, 0, 0, gzip.compress(b"tile"), ttl=60)
+    monkeypatch.setattr(
+        tile_cache._client, "set", AsyncMock(side_effect=ConnectionError("OOM"))
+    )
+
+    assert await tile_cache.invalidate_table("target") is False
+    assert await tile_cache.get("target", 1, 0, 0) is None

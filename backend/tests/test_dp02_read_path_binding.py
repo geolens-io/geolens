@@ -420,7 +420,7 @@ class TestResolverTenantFilter:
             mock_dataset.tile_columns = None
 
             mock_result = MagicMock()
-            mock_result.scalar_one_or_none.return_value = mock_dataset
+            mock_result.one_or_none.return_value = (mock_dataset, None)
 
             mock_db = AsyncMock()
             mock_db.execute.return_value = mock_result
@@ -453,7 +453,7 @@ class TestResolverTenantFilter:
         token = current_tenant_var.set(_TENANT_B)
         try:
             mock_result = MagicMock()
-            mock_result.scalar_one_or_none.return_value = (
+            mock_result.one_or_none.return_value = (
                 None  # tenant B doesn't own this table
             )
 
@@ -499,8 +499,9 @@ class TestResolverTenantFilter:
         token_a = current_tenant_var.set(_TENANT_A)
         try:
             mock_result_a = MagicMock()
-            mock_result_a.scalar_one_or_none.return_value = _make_mock_dataset(
-                _TENANT_A
+            mock_result_a.one_or_none.return_value = (
+                _make_mock_dataset(_TENANT_A),
+                None,
             )
             mock_db_a = AsyncMock()
             mock_db_a.execute.return_value = mock_result_a
@@ -515,8 +516,9 @@ class TestResolverTenantFilter:
         token_b = current_tenant_var.set(_TENANT_B)
         try:
             mock_result_b = MagicMock()
-            mock_result_b.scalar_one_or_none.return_value = _make_mock_dataset(
-                _TENANT_B
+            mock_result_b.one_or_none.return_value = (
+                _make_mock_dataset(_TENANT_B),
+                None,
             )
             mock_db_b = AsyncMock()
             mock_db_b.execute.return_value = mock_result_b
@@ -565,7 +567,7 @@ class TestResolverTenantFilter:
         mock_dataset.tile_columns = None
 
         mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_dataset
+        mock_result.one_or_none.return_value = (mock_dataset, None)
 
         mock_db = AsyncMock()
         mock_db.execute.return_value = mock_result

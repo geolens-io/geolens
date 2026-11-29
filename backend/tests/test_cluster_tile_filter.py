@@ -306,6 +306,9 @@ class _RecordingCache:
     async def set(self, key, *args, **kwargs):
         pass
 
+    async def generation(self, table):
+        return ""
+
 
 async def test_the_route_keys_filtered_tiles_apart_from_unfiltered(
     client, cluster_table, monkeypatch

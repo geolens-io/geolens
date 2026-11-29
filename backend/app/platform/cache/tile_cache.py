@@ -23,6 +23,7 @@ dataset wrote it.
 
 import re
 import time
+import uuid
 
 import redis.asyncio as redis_async
 import structlog
@@ -70,6 +71,12 @@ def _invalidation_table_segment(table: str) -> str:
     tenant_data_schema(tenant_id)
     assert tenant_id is not None
     return f"{tenant_id.lower()}:{table}"
+
+
+def _generation_key(table: str) -> str:
+    # Outside the ``tile:`` namespace so a purge's SCAN never deletes it, and
+    # written without a TTL so the bundled volatile-ttl policy never evicts it.
+    return f"tilegen:{_invalidation_table_segment(table)}"
 
 
 class TileCacheProvider:
@@ -135,14 +142,42 @@ class TileCacheProvider:
         except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache write is non-fatal
             logger.warning("tile_cache_set_failed", key=key, exc_info=True)
 
+    async def generation(self, table: str) -> str | None:
+        """The token the last purge of ``table`` left, ``""`` before any, None if unreadable.
+
+        Scoped to the active tenant as ``invalidate_table`` is.
+        """
+        key = _generation_key(table)
+        try:
+            token = await self._client.get(key)
+            return "" if token is None else token.decode("ascii")
+        except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; an unreadable generation is reported, not raised
+            logger.warning("tile_cache_generation_get_failed", key=key, exc_info=True)
+            return None
+
     async def invalidate_table(self, table: str) -> bool:
         """Delete all cached tiles for a table; returns False on failure, never raises.
 
-        Uses the exact active-tenant prefix; scanning ``tile:*:{table}:*``
-        would let one tenant evict another's same-named dataset.
+        A new generation token is written first, so a tile worker whose
+        dataset snapshot predates the purge sees it even if the deletes fail,
+        and the deletes run even if the token write fails. Uses the exact
+        active-tenant prefix; scanning ``tile:*:{table}:*`` would let one
+        tenant evict another's same-named dataset.
         """
         try:
             scoped_table = _invalidation_table_segment(table)
+        except Exception:  # broad: an unresolved tenant context purges nothing rather than guessing a prefix
+            logger.warning("tile_cache_invalidate_failed", table=table, exc_info=True)
+            return False
+        rolled = True
+        try:
+            await self._client.set(_generation_key(table), uuid.uuid4().hex)
+        except Exception:  # broad: redis client surfaces pool/timeout/io/OOM errors as varied types; the byte purge below still runs
+            logger.warning(
+                "tile_cache_generation_set_failed", table=table, exc_info=True
+            )
+            rolled = False
+        try:
             pattern = f"tile:{scoped_table}:*"
             cursor = 0
             while True:
@@ -153,11 +188,12 @@ class TileCacheProvider:
                     await self._client.delete(*keys)
                 if cursor == 0:
                     break
-            logger.info("tile_cache_invalidated", table=table)
         except Exception:  # broad: redis SCAN/DELETE can throw varied pool/timeout errors; invalidation is non-fatal
             logger.warning("tile_cache_invalidate_failed", table=table, exc_info=True)
             return False
-        return True
+        if rolled:
+            logger.info("tile_cache_invalidated", table=table)
+        return rolled
 
 
 # Tiles run from a few KB to several hundred KB on wide tables, so the budget
@@ -186,6 +222,7 @@ class InMemoryTileCacheProvider:
         self._cache: LRUCache[str, tuple[bytes, float]] = LRUCache(
             maxsize=max_bytes, getsizeof=_tile_entry_size
         )
+        self._generations: dict[str, str] = {}
 
     async def get(
         self,
@@ -231,13 +268,18 @@ class InMemoryTileCacheProvider:
             return
         self._cache[key] = entry
 
+    async def generation(self, table: str) -> str | None:
+        """The token the last purge of ``table`` left, or ``""`` before any."""
+        return self._generations.get(_generation_key(table), "")
+
     async def invalidate_table(self, table: str) -> bool:
-        """Delete all cached tiles for a table.
+        """Delete all cached tiles for a table and roll its generation token.
 
         Hosted invalidation is restricted to the active tenant's exact prefix;
         single-tenant deployments use the bare table name.
         """
         scoped_table = _invalidation_table_segment(table)
+        self._generations[_generation_key(table)] = uuid.uuid4().hex
         prefix = f"tile:{scoped_table}:"
         keys = [key for key in self._cache if key.startswith(prefix)]
         for k in keys:
