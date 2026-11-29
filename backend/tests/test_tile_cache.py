@@ -629,3 +629,34 @@ async def test_a_purge_deletes_the_tiles_when_the_generation_write_fails(
 
     assert await tile_cache.invalidate_table("target") is False
     assert await tile_cache.get("target", 1, 0, 0) is None
+
+
+async def test_a_purge_token_expires_long_after_any_snapshot(tile_cache):
+    """The token a purge writes carries a TTL far longer than a 60 s snapshot."""
+    await tile_cache.invalidate_table("target")
+
+    ttl = await tile_cache._client.ttl("tilegen:target")
+    assert 60 * 60 < ttl <= 7 * 24 * 3600
+
+
+async def test_an_in_memory_token_lapses_and_is_reclaimed(monkeypatch):
+    """A lapsed in-memory token reads as unpurged and leaves the map at the next purge."""
+    from app.platform.cache import tile_cache as tile_cache_module
+    from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+
+    now = [1000.0]
+    monkeypatch.setattr(
+        tile_cache_module, "time", SimpleNamespace(monotonic=lambda: now[0])
+    )
+    cache = InMemoryTileCacheProvider()
+    await cache.invalidate_table("gone")
+    token = await cache.generation("gone")
+    assert token
+
+    now[0] += 3600
+    assert await cache.generation("gone") == token
+
+    now[0] += 7 * 24 * 3600
+    assert await cache.generation("gone") == ""
+    await cache.invalidate_table("other")
+    assert len(cache._generations) == 1
