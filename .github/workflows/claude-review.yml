@@ -33,8 +33,8 @@ jobs:
       contents: read
       pull-requests: write
     env:
-      # A boolean, not the key, so the steps can skip until the secret exists.
-      REVIEW_ENABLED: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      # A boolean, not the token, so the steps can skip until the secret exists.
+      REVIEW_ENABLED: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
       MODEL: ${{ vars.CLAUDE_REVIEW_MODEL || 'claude-sonnet-5-5' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -73,7 +73,7 @@ jobs:
         if: env.REVIEW_ENABLED == 'true' && steps.diff.outputs.skip != 'true'
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c  # v1.0.290
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: |
             You are an advisory reviewer for pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}.
