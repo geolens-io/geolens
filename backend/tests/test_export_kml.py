@@ -429,21 +429,38 @@ async def test_projected_selection_of_only_locationless_rows_still_exports(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("fmt", ["kml", "kmz"])
-async def test_repaired_copy_keeps_projected_3d_lines_and_their_altitudes(
-    test_db_session, monkeypatch, tmp_path, fmt
+@pytest.mark.parametrize("geom_4326", ["generated", "plain"])
+async def test_a_repaired_export_keeps_every_rows_altitudes(
+    test_db_session, monkeypatch, tmp_path, ogr_spawns, fmt, geom_4326
 ):
-    got = await _export_rows(
+    """geom_4326 is stored 2D, so the altitudes written come from geom."""
+    from app.processing.export import service as export_service
+
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = await _make_table(
         test_db_session,
-        monkeypatch,
-        tmp_path,
+        "Geometry",
+        3857,
         [
             ("line", "LINESTRING Z (-74.5 41.25 12, -74 41 30)"),
             ("vline", "LINESTRING Z (-74 41 10, -74 41 50)"),
+            ("zbowtie", "POLYGON Z ((0 0 5, 1 1 5, 1 0 5, 0 1 5, 0 0 5))"),
             _EMPTY_ROW,
         ],
-        fmt=fmt,
-        srid=3857,
     )
+    if geom_4326 == "plain":
+        # Registration and staging keep geom_4326 as a plain column.
+        await test_db_session.execute(
+            text(f"ALTER TABLE data.{table} ALTER COLUMN geom_4326 DROP EXPRESSION")
+        )
+        await test_db_session.commit()
+    try:
+        path, _name, _media = await _export_kml(test_db_session, table, fmt)
+        got = {f["properties"]["Name"]: f for f in _read_back(path, tmp_path)}
+    finally:
+        await _drop_table(test_db_session, table)
+    (argv,) = ogr_spawns
+    assert _reads_a_copy(argv)
     line = got["line"]["geometry"]
     assert line["type"] == "LineString"
     assert line["coordinates"] == [
@@ -457,6 +474,9 @@ async def test_repaired_copy_keeps_projected_3d_lines_and_their_altitudes(
         pytest.approx([-74, 41, 10], abs=1e-6),
         pytest.approx([-74, 41, 50], abs=1e-6),
     ]
+    zbowtie = got["zbowtie"]["geometry"]
+    assert zbowtie["type"] == "MultiPolygon"
+    assert {round(c[2], 6) for c in _vertices(zbowtie, dims=3)} == {5}
 
 
 @pytest.mark.anyio
@@ -613,7 +633,7 @@ async def test_the_kml_geometry_is_projected_once_per_row(test_db_session):
         n
         for n in nodes(plan[0]["Plan"])
         if n["Node Type"] == "Result"
-        and any("st_hasarc" in out for out in n.get("Output", []))
+        and any("st_curvetoline" in out for out in n.get("Output", []))
     ]
     assert len(computed) == 1
 
@@ -623,6 +643,7 @@ async def test_the_kml_geometry_is_projected_once_per_row(test_db_session):
 _KEYS = {
     "gid": "id integer, gid integer PRIMARY KEY",
     "id": "id integer PRIMARY KEY, gid integer",
+    "bigint": "id bigint PRIMARY KEY, gid integer",
     "composite": "id integer, gid integer, PRIMARY KEY (id, gid)",
     "text": "id text PRIMARY KEY, gid integer",
     "none": "id integer, gid integer",
@@ -631,13 +652,15 @@ _KEYS = {
 
 async def _make_keyed_table(session, key: str) -> str:
     """A table keyed as ``_KEYS[key]`` with a 64-bit numeric and an ``ogc_fid``."""
+    from app.processing.ingest.metadata_projection import _geom_4326_expr
+
     table = f"exp_gl_{uuid.uuid4().hex[:12]}"
     await session.execute(
         text(
             f"CREATE TABLE data.{table} ({_KEYS[key]}, name varchar, "
             "big numeric(10, 0), ogc_fid integer, geom geometry(Geometry, 3857), "
             "geom_4326 geometry(Geometry, 4326) "
-            "GENERATED ALWAYS AS (ST_Transform(geom, 4326)) STORED)"
+            f"GENERATED ALWAYS AS ({_geom_4326_expr(3857)}) STORED)"
         )
     )
     for n, (name, wkt) in enumerate(
@@ -732,7 +755,7 @@ async def test_a_repaired_export_writes_attributes_and_ids_as_a_table_read_does(
     alpha = repaired[1]["alpha"]
     assert alpha["data"]["big"] == "3000000101"
     # The feature id column is the only one not written as an attribute.
-    fid = {"gid": "gid", "id": "id"}.get(key, "ogc_fid")
+    fid = {"gid": "gid", "id": "id", "bigint": "id"}.get(key, "ogc_fid")
     for column, value in (("id", "11"), ("gid", "101"), ("ogc_fid", "7101")):
         assert alpha["data"].get(column) == (None if column == fid else value)
     assert alpha["id"] == f"data.{table}.1"

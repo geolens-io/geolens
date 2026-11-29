@@ -405,12 +405,14 @@ _KML_EMPTY_COLLECTION_SQL = (
     "(CASE WHEN ST_GeometryType(l.g) = 'ST_GeometryCollection' "
     "THEN ST_Summary(l.g) LIKE '% with 0 elements%' ELSE false END)"
 )
-# geom_4326 is the WGS 84 geometry already stored for the map. OFFSET 0 keeps
-# the expression from being inlined into, and recomputed at, each use of l.g.
-_KML_LINEAR_SQL = (
-    "(SELECT CASE WHEN ST_HasArc(t.geom_4326) THEN ST_CurveToLine(t.geom_4326) "
-    "ELSE t.geom_4326 END AS g OFFSET 0) AS l"
+# OFFSET 0 keeps the projection from being inlined into, and recomputed at,
+# every reference to l.g.
+_KML_PROJECTED_SQL = (
+    "(SELECT ST_Transform(ST_CurveToLine(t.geom), 4326) AS g OFFSET 0) AS l"
 )
+# The check reads the stored 2D WGS 84 geometry instead of projecting each row:
+# validity and emptiness are 2D, and it is linear already.
+_KML_STORED_SQL = "(SELECT t.geom_4326 AS g) AS l"
 # True exactly when the repaired geometry differs from l.g.
 _KML_NEEDS_REPAIR_SQL = (
     "(l.g IS NOT NULL AND (ST_IsEmpty(l.g) "
@@ -427,7 +429,7 @@ _KML_GEOMETRY_SQL = (
     "FROM ST_Dump(l.g) AS d CROSS JOIN LATERAL ST_Dump("
     f"CASE WHEN {_KML_INVALID_POLYGON_SQL} THEN ST_MakeValid(d.geom) "
     "ELSE d.geom END) AS r WHERE NOT ST_IsEmpty(r.geom)) END AS g "
-    f"FROM {_KML_LINEAR_SQL}"
+    f"FROM {_KML_PROJECTED_SQL}"
 )
 
 
@@ -439,7 +441,7 @@ def kml_needs_repair_sql(table_ref: str, where: str) -> str:
     """
     return (
         f"SELECT EXISTS (SELECT 1 FROM (SELECT geom_4326 FROM {table_ref} "
-        f"WHERE {where}) AS t CROSS JOIN LATERAL {_KML_LINEAR_SQL} "
+        f"WHERE {where}) AS t CROSS JOIN LATERAL {_KML_STORED_SQL} "
         f"WHERE {_KML_NEEDS_REPAIR_SQL})"
     )
 
