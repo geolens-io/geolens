@@ -75,6 +75,7 @@ async def test_a_manifest_update_records_upload(test_db_session, clean_tables) -
     assert job.user_metadata[ADMITTED_CAPABILITY_METADATA_KEY] == "upload"
 
 
+@pytest.mark.usefixtures("clean_tables", "leaves_no_users")
 async def test_a_restore_rechecks_the_capability_its_door_recorded(
     client: AsyncClient,
     test_db_session,
