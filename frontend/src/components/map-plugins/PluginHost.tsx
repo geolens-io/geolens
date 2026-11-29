@@ -5,6 +5,7 @@ import { getPlugins } from './registry';
 import { resolveAvailablePluginIds } from './plugin-availability';
 import { PluginPanel } from './PluginPanel';
 import { PluginErrorBoundary } from './PluginErrorBoundary';
+import { useMapCorner, type MapCorner } from './map-corner';
 import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 
 // Anchor offsets account for map overlay controls:
@@ -23,6 +24,27 @@ const ANCHOR_POSITIONS: Record<PluginAnchor, string> = {
 };
 
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
+
+// Bottom anchors rise with an expanded attribution so its credits stay readable.
+// `bottom-14` / `bottom-4` above are the floors, in px, with a 12px gap over the credits.
+const BOTTOM_FLOOR_PX = { 'bottom-left': 56, 'bottom-right': 16 } as const;
+const ATTRIBUTION_GAP_PX = 12;
+// The anchors' room stops under the toolbar band (`top-12`).
+const TOP_BAND_PX = 48;
+// Least room a panel is worth showing in: its header (py-1.5 + the 24px close
+// button + borders = 39px), the body's p-2.5 (20px), the legend's title row
+// (22px) and one 24px entry, with a few px to spare.
+const MIN_PANEL_PX = 112;
+
+function bottomLayout(anchor: 'bottom-left' | 'bottom-right', corner: MapCorner | null) {
+  if (!corner) return null;
+  const bottom = Math.max(BOTTOM_FLOOR_PX[anchor], corner.height + ATTRIBUTION_GAP_PX);
+  const room = corner.mapHeight - bottom - TOP_BAND_PX;
+  const compact = room < MIN_PANEL_PX;
+  // A folded panel opened from its toggle overlays the toolbar band rather than clip to nothing.
+  const maxHeight = compact ? corner.mapHeight - bottom - 8 : room;
+  return { bottom, maxHeight, compact };
+}
 
 /** Partition active+enabled plugins by placement mode. Call once in the parent. */
 export function usePartitionedPlugins() {
@@ -66,6 +88,7 @@ interface PluginHostProps {
 
 /** Renders floating plugins anchored to map corners */
 export function PluginHost({ byAnchor, ctx, topLeftSlot }: PluginHostProps) {
+  const corner = useMapCorner(ctx.mapInstance);
   return (
     <>
       {ANCHORS.map((anchor) => {
@@ -73,10 +96,17 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot }: PluginHostProps) {
         const slot = anchor === 'top-left' ? topLeftSlot : null;
         if (plugins.length === 0 && !slot) return null;
         const className = ANCHOR_POSITIONS[anchor];
+        const layout =
+          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner) : null;
         return (
-          <div key={anchor} className={className}>
+          <div
+            key={anchor}
+            data-plugin-anchor={anchor}
+            className={className}
+            style={layout ? { bottom: layout.bottom, maxHeight: layout.maxHeight } : undefined}
+          >
             {plugins.map((w) => (
-              <PluginPanel key={w.id} def={w}>
+              <PluginPanel key={w.id} def={w} compact={layout?.compact}>
                 <PluginErrorBoundary pluginId={w.id}>
                   <w.component ctx={ctx} />
                 </PluginErrorBoundary>

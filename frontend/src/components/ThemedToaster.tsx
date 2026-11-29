@@ -12,6 +12,8 @@ export function ThemedToaster() {
       theme={resolvedTheme}
       richColors
       closeButton
+      offset={{ bottom: 'max(24px, calc(var(--map-attribution-clearance, 0px) + 12px))' }}
+      mobileOffset={{ bottom: 'max(16px, calc(var(--map-attribution-clearance, 0px) + 12px))' }}
       containerAriaLabel={t('notificationsRegion')}
     />
   );
