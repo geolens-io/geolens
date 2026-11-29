@@ -88,6 +88,7 @@ async def rasters(test_db_session) -> dict[str, Dataset]:
         "open_start": await _raster(
             test_db_session, admin_id, "Open start", None, date(2020, 6, 1)
         ),
+        "undated": await _raster(test_db_session, admin_id, "Undated", None, None),
     }
 
 
@@ -138,6 +139,15 @@ async def test_records_year_zero_bare_date_reaches_only_open_start_records(
     client, rasters
 ):
     assert await _matches(client, "records", "0000-02-29", rasters) == {"open_start"}
+
+
+async def test_year_zero_bare_date_error_quotes_the_value_sent(client):
+    resp = await client.get(
+        "/collections/datasets/items", params={"datetime": "0000-02-30"}
+    )
+    assert resp.status_code == 400
+    assert "'0000-02-30'" in resp.text
+    assert "T00:00:00Z" not in resp.text
 
 
 @pytest.mark.parametrize("surface", SURFACES)

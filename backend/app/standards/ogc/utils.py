@@ -256,6 +256,7 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
     def _parse_side(part: str) -> tuple[timedelta, Decimal] | None:
         if part in ("", ".."):
             return None
+        sent = part
         if allow_date and _FULL_DATE_RE.match(part):
             # Midnight UTC keeps the start/end comparison below tz-aware.
             part += "T00:00:00Z"
@@ -285,7 +286,7 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
             return _utc_position(parsed, year_zero), tie_break
         except ValueError as e:
             # The stand-in year would name year 4 in the error.
-            reason = repr(part) if year_zero else str(e)
+            reason = repr(sent) if year_zero else str(e)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid RFC 3339 datetime: {reason}",
