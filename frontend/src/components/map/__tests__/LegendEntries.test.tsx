@@ -466,6 +466,18 @@ describe('legend swatches in forced colors', () => {
     expect(radii).toEqual([1, 12]);
   });
 
+  it('draws a finite radius for a huge authored radius', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="Point"
+        style={legendSwatch({})}
+        classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: [1e308, 1e308].map((size) => ({ color: '#ef4444', size })), breaks: [5] }]}
+      />,
+    );
+    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    expect(radii).toEqual([12, 12]);
+  });
+
   it('keeps the colours on the heatmap ramp and gives it an edge', () => {
     const { container } = render(
       <HeatmapLegend
