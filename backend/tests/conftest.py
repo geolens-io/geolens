@@ -2314,23 +2314,35 @@ async def clean_tables(test_db_session):
             ...  # after this test, tables are truncated
     """
     yield
+    await truncate_catalog_tables(test_db_session)
 
-    # Truncate mutable catalog tables in dependency order (CASCADE handles FKs)
-    tables_to_truncate = [
-        "catalog.datasets",
-        "catalog.records",
-        "catalog.collections",
-        "catalog.maps",
-        "catalog.map_share_tokens",
-        "catalog.api_keys",
-    ]
+
+_TRUNCATED_CATALOG_TABLES = [
+    "catalog.datasets",
+    "catalog.records",
+    "catalog.collections",
+    "catalog.maps",
+    "catalog.map_share_tokens",
+    "catalog.api_keys",
+]
+
+
+async def truncate_catalog_tables(session, lock_timeout: str = "10s") -> None:
+    """Empty the mutable catalog tables through ``session``.
+
+    A failed test can leave the session in an aborted transaction, so it is
+    rolled back first. A blocked or failed truncate raises: rows left behind
+    must not pass silently into later tests.
+    """
+    await session.rollback()
     try:
-        for table in tables_to_truncate:
-            await test_db_session.execute(text(f"TRUNCATE TABLE {table} CASCADE"))
-        await test_db_session.commit()
-    except Exception:
-        # Best-effort cleanup; don't mask test failures
-        await test_db_session.rollback()
+        await session.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
+        for table in _TRUNCATED_CATALOG_TABLES:
+            await session.execute(text(f"TRUNCATE TABLE {table} CASCADE"))
+        await session.commit()
+    except Exception:  # broad: roll back the session, then re-raise
+        await session.rollback()
+        raise
 
 
 @pytest.fixture(autouse=True)
