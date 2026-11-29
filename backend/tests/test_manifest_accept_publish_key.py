@@ -577,6 +577,37 @@ async def test_a_held_entry_reapplied_keeps_its_a020_warning(
     task.defer_async.assert_not_awaited()
 
 
+async def test_a_held_entry_reapplied_after_an_edit_carries_a053(
+    test_db_session, clean_tables
+):
+    held = await _held_v2(test_db_session)
+    completed = (
+        await test_db_session.execute(
+            select(IngestJob).where(
+                IngestJob.dataset_id == held.dataset_id,
+                IngestJob.status == "complete",
+            )
+        )
+    ).scalar_one()
+    completed.user_metadata = {
+        **completed.user_metadata,
+        "manifest_tile_cache_version": 1,
+    }
+    await test_db_session.execute(
+        update(Dataset)
+        .where(Dataset.id == held.dataset_id)
+        .values(tile_cache_version=2)
+    )
+    await test_db_session.commit()
+
+    result, task = await _reapply(test_db_session, held, _v2_resurveyed())
+
+    assert (result.action, result.run_id) == ("blocked", held.run_id), result
+    assert [(m.code, m.severity) for m in result.messages] == [("A053", "warning")]
+    assert "restorable once" in result.messages[0].message
+    task.defer_async.assert_not_awaited()
+
+
 async def test_an_accepted_run_with_attributes_needs_edit_metadata_when_it_publishes(
     test_db_session, clean_tables, monkeypatch
 ):

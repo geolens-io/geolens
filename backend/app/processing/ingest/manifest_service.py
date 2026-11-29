@@ -1289,6 +1289,7 @@ async def _reserve_or_settle_entry(
             metadata=_job_metadata(
                 db, dataset, prepared, fingerprint, user, fields, update_dataset_id
             ),
+            dry_run=request.dry_run,
         )
 
     await decide_publication(db, fields, dataset, existing_dataset)

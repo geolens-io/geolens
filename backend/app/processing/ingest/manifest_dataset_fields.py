@@ -192,12 +192,19 @@ class ManifestEntryFields:
         )
 
     def note_edits_since_publish(
-        self, dataset: ManifestDataset, completed_job: Any, existing: Any
+        self,
+        dataset: ManifestDataset,
+        completed_job: Any,
+        existing: Any,
+        *,
+        dry_run: bool,
     ) -> None:
         """Warn when the dataset's tile cache version moved since that publish.
 
-        A replaced raster keeps no previous version, so its warning says the
-        data it replaces can't be restored.
+        A dry run asks whether to replace; an apply has queued the replacement
+        and says where the previous version can be restored. A replaced raster
+        keeps no previous version, so its warning says the data it replaces
+        can't be restored.
         """
         recorded = (completed_job.user_metadata or {}).get(
             TILE_CACHE_VERSION_METADATA_KEY
@@ -210,24 +217,41 @@ class ManifestEntryFields:
         ):
             return
         record = getattr(existing, "record", None)
-        if getattr(record, "record_type", None) == "raster_dataset":
+        is_raster = getattr(record, "record_type", None) == "raster_dataset"
+        if dry_run and is_raster:
             message = (
                 f"The data in {dataset.title!r} was changed in GeoLens since "
                 "the last publish. Replacing discards it, and a replaced "
                 "raster can't be restored."
             )
-        else:
+            fix = "Publish as new, or Continue."
+        elif dry_run:
             message = (
                 f"Features in {dataset.title!r} were edited in GeoLens "
                 "since the last publish. Replacing discards those "
                 "edits; the previous version stays restorable once."
             )
+            fix = "Publish as new, or Continue."
+        elif is_raster:
+            message = (
+                f"The data in {dataset.title!r} was changed in GeoLens since "
+                "the last publish, and the queued replacement discards it. A "
+                "replaced raster can't be restored."
+            )
+            fix = "Keep a copy of the changed data if you still need it."
+        else:
+            message = (
+                f"{dataset.title!r} was changed in GeoLens since the last "
+                "publish, and the queued replacement overwrites those changes. "
+                "The previous version stays restorable once."
+            )
+            fix = "To get the changes back, restore it from Version History."
         self.messages.append(
             ManifestMessage(
                 code=EDITED_SINCE_PUBLISH,
                 severity="warning",
                 message=message,
-                fix="Publish as new, or Continue.",
+                fix=fix,
             )
         )
 
@@ -1244,7 +1268,7 @@ async def share_groups_for_job(
 
 
 def record_manifest_tile_cache_version(job: Any, dataset: Any) -> None:
-    """Remember the tile cache version this publish left, for the next dry run."""
+    """Remember the tile cache version this publish left, for the next publish's A053 check."""
     metadata = job.user_metadata or {}
     if "manifest_key" not in metadata:
         return

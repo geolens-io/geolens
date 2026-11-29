@@ -2123,6 +2123,8 @@ async def test_a_feature_edit_between_publishes_warns_a053_on_the_apply(
 
     assert result.action == "update"
     assert [(m.code, m.severity) for m in result.messages] == [("A053", "warning")]
+    assert "queued replacement overwrites" in result.messages[0].message
+    assert "Version History" in result.messages[0].fix
 
 
 async def test_an_apply_on_an_unedited_dataset_carries_no_a053(
