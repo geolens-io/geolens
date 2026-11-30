@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import Select, case, collate, func, literal, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,7 +27,9 @@ from app.modules.catalog.search.service_semantic import (
     _attach_updated_actor_identities,
     UNRESOLVED,
     QueryEmbedding,
+    SemanticArm,
     _run_rrf_merge,
+    resolve_query_embedding,
 )
 
 
@@ -223,12 +225,13 @@ async def _count_candidates(
     user_roles: set[str],
     filters: SearchFilters,
     embedding: QueryEmbedding | None = UNRESOLVED,
-) -> tuple[Candidates, int]:
-    """Select the candidate set and count it as ``numberMatched`` reports it.
+) -> tuple[Candidates, int, int]:
+    """Select the candidate set and count it.
 
-    Above the semantic row gate a full vector window reports one more than was
-    counted so the router keeps emitting the ``next`` link; a non-full window
-    is the exact tail.
+    Returns the candidates, how many datasets they hold, and that count as
+    ``numberMatched`` reports it: above the semantic row gate a full vector
+    window reports one more so the router keeps emitting the ``next`` link; a
+    non-full window is the exact tail.
     """
     candidates = await select_candidates(
         session,
@@ -242,11 +245,11 @@ async def _count_candidates(
         depth=filters.skip + filters.limit,
         embedding=embedding,
     )
-    total = (await session.execute(candidates.stmt)).scalar_one()
+    counted = (await session.execute(candidates.stmt)).scalar_one()
     semantic = candidates.semantic
     if semantic is not None and not semantic.exact and semantic.window_full:
-        total += 1
-    return candidates, total
+        return candidates, counted, counted + 1
+    return candidates, counted, counted
 
 
 async def count_datasets(
@@ -257,7 +260,20 @@ async def count_datasets(
     embedding: QueryEmbedding | None = UNRESOLVED,
 ) -> int:
     """Count the datasets ``search_datasets`` would match for ``filters``."""
-    return (await _count_candidates(session, user, user_roles, filters, embedding))[1]
+    return (await _count_candidates(session, user, user_roles, filters, embedding))[2]
+
+
+class DatasetPage(NamedTuple):
+    """One page of a dataset search.
+
+    ``total`` is ``numberMatched``, which carries the full-window sentinel.
+    ``counted`` leaves it out, so it is where the dataset sequence ends for a
+    caller that pages other items after the datasets.
+    """
+
+    datasets: list[Dataset]
+    total: int
+    counted: int
 
 
 async def search_datasets(
@@ -268,22 +284,68 @@ async def search_datasets(
     preferred_languages: Sequence[str] | None = None,
     embedding: QueryEmbedding | None = UNRESOLVED,
 ) -> tuple[list[Dataset], int]:
+    """Search datasets; returns (matching_datasets, total_count).
+
+    ``total_count`` is ``numberMatched``. See ``search_dataset_page``.
+    """
+    page = await search_dataset_page(
+        session, user, user_roles, filters, preferred_languages, embedding
+    )
+    return page.datasets, page.total
+
+
+async def search_dataset_page(
+    session: AsyncSession,
+    user: Identity | None,
+    user_roles: set[str],
+    filters: SearchFilters,
+    preferred_languages: Sequence[str] | None = None,
+    embedding: QueryEmbedding | None = UNRESOLVED,
+) -> DatasetPage:
     """Search datasets with combined FTS + spatial + faceted filtering.
 
     The candidate set (and so ``total``) comes from ``select_candidates``, the
     same selection /search/facets/ counts over. In semantic mode the page is
     the RRF merge of FTS ranks and the vector arm.
 
-    Returns a tuple of (matching_datasets, total_count).
+    A full approximate window that leaves the page short lost a row to vetting
+    after the cut, so the window is cut once more from the rows that pass now.
+    If rows go on dropping out, that second page is returned short.
     """
-    candidates, total = await _count_candidates(
+    if embedding is UNRESOLVED:
+        embedding = await resolve_query_embedding(session, filters)
+    page, semantic = await _dataset_page(
+        session, user, user_roles, filters, preferred_languages, embedding
+    )
+    if (
+        semantic is not None
+        and not semantic.exact
+        and semantic.window_full
+        and len(page.datasets) < filters.limit
+    ):
+        page, _ = await _dataset_page(
+            session, user, user_roles, filters, preferred_languages, embedding
+        )
+    return page
+
+
+async def _dataset_page(
+    session: AsyncSession,
+    user: Identity | None,
+    user_roles: set[str],
+    filters: SearchFilters,
+    preferred_languages: Sequence[str] | None,
+    embedding: QueryEmbedding | None,
+) -> tuple[DatasetPage, SemanticArm | None]:
+    """Count the candidates and load one page; also returns the vector arm."""
+    candidates, counted, total = await _count_candidates(
         session, user, user_roles, filters, embedding
     )
 
     has_text_search = candidates.text_clause is not None
     rank_col = None
     # Base query always joins Record with eager-loaded keywords/contacts/distributions
-    stmt = (
+    vetted = vetting_filters(
         select(Dataset)
         .join(Record, Dataset.record_id == Record.id)
         .options(
@@ -291,17 +353,23 @@ async def search_datasets(
             selectinload(Dataset.record).selectinload(Record.contacts),
             selectinload(Dataset.record).selectinload(Record.distributions),
             selectinload(Dataset.record).selectinload(Record.translations),
-        )
+        ),
+        user,
+        user_roles,
+        filters,
+        search_only=True,
     )
+    stmt = vetted
     if has_text_search:
         rank_col = _build_fts_rank_col(candidates.text_parts)
         stmt = stmt.add_columns(rank_col).where(candidates.text_clause)
-    stmt = vetting_filters(stmt, user, user_roles, filters, search_only=True)
 
-    if candidates.semantic is not None:
-        return await _run_rrf_merge(
-            session, filters, stmt, rank_col, total, candidates.semantic
+    semantic = candidates.semantic
+    if semantic is not None:
+        datasets, total = await _run_rrf_merge(
+            session, filters, stmt, vetted, rank_col, total, semantic
         )
+        return DatasetPage(datasets, total, counted), semantic
     stmt = _resolve_sort_order(
         stmt, filters, has_text_search, rank_col, preferred_languages
     )
@@ -313,4 +381,4 @@ async def search_datasets(
     else:
         datasets = list(result.unique().scalars().all())
     await _attach_updated_actor_identities(session, datasets)
-    return datasets, total
+    return DatasetPage(datasets, total, counted), None

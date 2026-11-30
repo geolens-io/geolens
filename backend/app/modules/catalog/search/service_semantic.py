@@ -13,7 +13,6 @@ import structlog
 from sqlalchemy import Uuid, any_, bindparam, func, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import Select
 
@@ -481,14 +480,17 @@ async def _run_rrf_merge(
     session: AsyncSession,
     filters: SearchFilters,
     stmt: Select,
+    page_stmt: Select,
     rank_col: Label[float],
     total: int,
     semantic: SemanticArm,
 ) -> tuple[list[Dataset], int]:
     """Merge FTS ranks with the vector arm through RRF and return one page.
 
-    ``stmt`` is the vetted FTS statement (text clause only) and ``total`` the
-    count over the shared candidate set.
+    ``stmt`` is the vetted FTS statement (text clause only), ``page_stmt`` the
+    vetted Dataset statement the page loads through, and ``total`` the count
+    over the shared candidate set. A ranked id that no longer passes vetting
+    is left off the page.
     """
     page_end = filters.skip + filters.limit
     vector_ranks = semantic.ranks(page_end)
@@ -507,16 +509,8 @@ async def _run_rrf_merge(
     page_ids = rrf_ordered[filters.skip : page_end]
 
     if page_ids:
-        fetch_stmt = (
-            select(Dataset)
-            .join(Record, Dataset.record_id == Record.id)
-            .options(
-                selectinload(Dataset.record).selectinload(Record.keywords),
-                selectinload(Dataset.record).selectinload(Record.contacts),
-                selectinload(Dataset.record).selectinload(Record.distributions),
-                selectinload(Dataset.record).selectinload(Record.translations),
-            )
-            .where(Record.id.in_([uuid_mod.UUID(rid) for rid in page_ids]))
+        fetch_stmt = page_stmt.where(
+            Record.id.in_([uuid_mod.UUID(rid) for rid in page_ids])
         )
         fetch_result = await session.execute(fetch_stmt)
         datasets_by_id = {

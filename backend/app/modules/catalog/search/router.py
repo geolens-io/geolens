@@ -93,7 +93,7 @@ from app.modules.catalog.search.service import (
     record_paired_query_claim,
     resolve_query_embedding,
     search_collections,
-    search_datasets,
+    search_dataset_page,
 )
 from app.core.persistent_config import (
     SEMANTIC_SEARCH_ENABLED,
@@ -238,7 +238,7 @@ async def _handle_search(
         await resolve_query_embedding(db, filters) if params.record_type else UNRESOLVED
     )
     try:
-        datasets, total = await search_datasets(
+        dataset_page = await search_dataset_page(
             db,
             user,
             user_roles,
@@ -251,6 +251,7 @@ async def _handle_search(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid spatial filter geometry",
         )
+    datasets, total = dataset_page.datasets, dataset_page.total
 
     (
         stac_assets_by_dataset,
@@ -335,7 +336,9 @@ async def _handle_search(
             matched_all_types += await _collection_total()
 
     if collections_paginated:
-        collection_offset = max(0, params.offset - total)
+        # Collections follow the datasets counted, not numberMatched's
+        # full-window sentinel, or they would start one position late.
+        collection_offset = max(0, params.offset - dataset_page.counted)
         collection_limit = max(
             0, min(params.limit - len(features), collection_total - collection_offset)
         )
@@ -390,6 +393,9 @@ async def _handle_search(
     ]
 
     pagination_total = total + collection_total if collections_paginated else total
+    if collections_paginated and len(datasets) < params.limit:
+        # Past the datasets the sentinel no longer stands for a further page.
+        pagination_total = dataset_page.counted + collection_total
     if params.offset + params.limit < pagination_total:
         links.append(
             OGCRecordLink(
