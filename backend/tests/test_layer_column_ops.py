@@ -641,6 +641,71 @@ async def test_conditional_metadata_save_from_before_a_rename_is_refused(
 
 
 @pytest.mark.anyio
+async def test_adding_a_column_under_a_listed_name_keeps_it_out_of_tiles(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """A new column whose name the tile allowlist already lists is not published by the add."""
+    dataset_id = await _create_layer(client, admin_auth_header, title="Tile Add")
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["name", "later"]},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.post(
+        f"/layers/{dataset_id}/columns/",
+        json={"column": {"name": "later", "type": "text"}},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 201, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.json()["tile_columns"] == ["name"]
+
+
+@pytest.mark.anyio
+async def test_column_rename_moves_the_relationship_joins_on_it(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """Joins on a renamed column, from either end, follow it to the new name and stay unbroken."""
+    renamed_id = await _create_layer(client, admin_auth_header, title="Join Renamed")
+    other_id = await _create_layer(client, admin_auth_header, title="Join Other")
+    for source, target, source_column, target_column in (
+        (renamed_id, other_id, "value", "gid"),
+        (other_id, renamed_id, "name", "value"),
+    ):
+        resp = await client.post(
+            f"/datasets/{source}/relationships/",
+            json={
+                "target_dataset_id": target,
+                "source_column": source_column,
+                "target_column": target_column,
+            },
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 201, resp.text
+
+    resp = await client.patch(
+        f"/layers/{renamed_id}/columns/value/name",
+        json={"new_name": "amount"},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    joins = []
+    for dataset_id in (renamed_id, other_id):
+        resp = await client.get(
+            f"/datasets/{dataset_id}/relationships/", headers=admin_auth_header
+        )
+        assert resp.status_code == 200, resp.text
+        joins += [
+            (r["source_column"], r["target_column"], r["broken"])
+            for r in resp.json()["relationships"]
+        ]
+    assert joins == [("amount", "gid", False), ("name", "amount", False)]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
