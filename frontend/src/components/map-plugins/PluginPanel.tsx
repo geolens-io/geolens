@@ -75,11 +75,10 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
           </button>
         )}
       </div>
-      {!folded && (
-        <div className="min-h-0 overflow-auto max-h-80 p-2.5">
-          {children}
-        </div>
-      )}
+      {/* Hidden, not unmounted, so a plugin keeps its state and listeners while folded. */}
+      <div hidden={folded} className="min-h-0 overflow-auto max-h-80 p-2.5">
+        {children}
+      </div>
     </div>
   );
 });

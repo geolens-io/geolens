@@ -2132,7 +2132,7 @@ export function MapBuilderPage() {
                     aria-pressed={railPanel === btn.id}
                     aria-busy={btn.id === 'analysis' && analysisJobRunning}
                     className={cn(
-                      'relative flex h-11 w-11 items-center justify-center rounded-md transition-colors',
+                      'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors',
                       btn.disabled
                         ? 'cursor-not-allowed text-muted-foreground/40'
                         : railPanel === btn.id

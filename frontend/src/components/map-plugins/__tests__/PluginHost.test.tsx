@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -41,7 +42,14 @@ function CrashingPlugin(): React.ReactElement {
 }
 
 function BottomPlugin() {
-  return <div data-testid="plugin-bottom">Bottom plugin</div>;
+  const [count, setCount] = useState(0);
+  return (
+    <div data-testid="plugin-bottom">
+      <button type="button" onClick={() => setCount((n) => n + 1)}>
+        Bottom count {count}
+      </button>
+    </div>
+  );
 }
 
 function SidebarPlugin() {
@@ -227,7 +235,7 @@ describe('PluginHost in a map of limited height', () => {
   it('lifts the bottom anchor above an expanded attribution', () => {
     renderIn(866, 100);
     expect(anchor().style.bottom).toBe('112px');
-    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
   });
 
   it('keeps its resting offset while the attribution is collapsed', () => {
@@ -238,17 +246,17 @@ describe('PluginHost in a map of limited height', () => {
   it('shrinks the panel to the room between the toolbar and the attribution', () => {
     renderIn(300, 24);
     expect(anchor().style.maxHeight).toBe('196px');
-    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
   });
 
   it('keeps the panel open while its header and one row still fit', () => {
     renderIn(216, 24);
-    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
   });
 
   it('folds to its toggle when its header and one row do not fit', () => {
     renderIn(215, 24);
-    expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
     expect(screen.getByRole('button', { name: 'plugins.bottom' })).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -257,12 +265,12 @@ describe('PluginHost in a map of limited height', () => {
     renderIn(160, 24);
     await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
 
-    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
     expect(anchor().style.maxHeight).toBe('96px');
     expect(screen.getByRole('button', { name: 'plugins.closePlugin' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
-    expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
   });
 
   it('keeps the panel under the zoom and compass column', () => {
@@ -273,7 +281,7 @@ describe('PluginHost in a map of limited height', () => {
 
   it('folds when the zoom and compass column leaves too little room', () => {
     renderIn(300, 24, undefined, 129);
-    expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
     expect(screen.getByRole('button', { name: 'plugins.bottom' })).toBeInTheDocument();
   });
 
@@ -345,6 +353,22 @@ describe('PluginHost in a map of limited height', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('keeps the plugin mounted, with its state, while the panel is folded', async () => {
+    const user = userEvent.setup();
+    renderIn(160, 24);
+    const toggle = screen.getByRole('button', { name: 'plugins.bottom' });
+    await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Bottom count 0' }));
+    await user.click(toggle);
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toContainElement(
+      screen.getByTestId('plugin-bottom'),
+    );
+
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: 'Bottom count 1' })).toBeVisible();
+  });
+
   it('folds again after the map has been tall enough to show the panel', async () => {
     const user = userEvent.setup();
     const short = fakeMap(160, 24);
@@ -355,12 +379,12 @@ describe('PluginHost in a map of limited height', () => {
     }
     const { rerender } = render(<Host map={short} />);
     await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
-    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
 
     rerender(<Host map={tall} />);
-    expect(screen.getByTestId('plugin-bottom')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
     rerender(<Host map={short} />);
-    expect(screen.queryByTestId('plugin-bottom')).toBeNull();
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
   });
 
   it('never gives the panel a negative height when the credits are taller than the map', () => {
