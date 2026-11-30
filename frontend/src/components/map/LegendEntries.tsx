@@ -39,12 +39,21 @@ const FIT_HALO = 'forced-colors:[transform:scale(var(--halo-fit))]';
 const HALO_STROKE = 1.5;
 const RADIUS_CELL_HALF = 12;
 
+/** A class radius scaled with its list so the largest fits the cell and the classes stay distinct. */
+function radiusInCell(size: number | undefined, items: LegendClasses['items']): number {
+  const largest = Math.max(0, ...items.map((item) => item.size ?? 0));
+  const r = size ?? 0;
+  if (largest <= RADIUS_CELL_HALF || r <= 0) return r;
+  // Floored so an extreme ratio still draws the smaller classes.
+  return Math.max(1, (r / largest) * RADIUS_CELL_HALF);
+}
+
 /**
  * One scale for a whole radius-class list, set by its largest class, so the
  * largest halo fits its 24 px cell and the classes keep their relative sizes.
  */
 function haloFit(items: LegendClasses['items'], s?: LegendSwatch | null): number {
-  const largest = Math.max(0, ...items.map((item) => Math.min(item.size ?? 0, RADIUS_CELL_HALF)));
+  const largest = Math.max(0, ...items.map((item) => radiusInCell(item.size, items)));
   if (largest <= 0) return 1;
   const outer = largest + (s?.stroke?.width ?? 0) / 2 + 1 + HALO_STROKE / 2;
   return Math.min(1, RADIUS_CELL_HALF / outer);
@@ -177,10 +186,10 @@ function RadiusClassList({ items, breaks, style: s }: ClassListProps) {
             className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG} ${FIT_HALO}`}
             style={{ ...opacityStyle, [HALO_FIT_VAR]: fit } as React.CSSProperties}
           >
-            <HaloRing cx={12} cy={12} r={Math.min(item.size ?? 0, 12)} s={s} />
+            <HaloRing cx={12} cy={12} r={radiusInCell(item.size, items)} s={s} />
             <circle
               cx="12" cy="12"
-              r={Math.min(item.size ?? 0, 12)}
+              r={radiusInCell(item.size, items)}
               fill={item.color}
               fillOpacity={s?.fillOpacity}
               {...ringProps(s)}
