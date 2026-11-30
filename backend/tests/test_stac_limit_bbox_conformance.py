@@ -323,3 +323,15 @@ async def test_collection_items_empty_bbox_is_400_and_absent_is_200(
     assert empty.status_code == 400, empty.text
     assert "invalid bbox" in empty.json()["detail"].lower()
     assert (await client.get(url)).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_collection_items_empty_datetime_is_400_and_absent_is_200(
+    client: AsyncClient, stac_raster_dataset: Dataset
+):
+    """An explicitly empty datetime is refused; omitting it keeps working."""
+    url = f"/stac/collections/{STAC_UNASSIGNED}/items"
+    empty = await client.get(url, params={"datetime": ""})
+    assert empty.status_code == 400, empty.text
+    assert "datetime" in empty.json()["detail"].lower()
+    assert (await client.get(url)).status_code == 200

@@ -141,7 +141,6 @@ async def test_empty_bbox_is_400_and_absent_is_200(client: AsyncClient, url: str
         "/collections/datasets/items",
         "/search/datasets/",
         "/search/facets/",
-        "/stac/collections/geolens-unassigned/items",
     ],
 )
 async def test_empty_datetime_is_400_and_absent_is_200(client: AsyncClient, url: str):
