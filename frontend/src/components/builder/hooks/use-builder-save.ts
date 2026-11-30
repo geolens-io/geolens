@@ -1782,13 +1782,13 @@ export function useBuilderSave(state: SaveState) {
   // Auto-capture a thumbnail on first map load if none exists, called from
   // handleMapRef when the map instance becomes available. Memoized to keep the
   // callback ref identity stable and avoid transient null ref cycles.
-  const thumbCaptured = useRef(false);
+  const thumbCaptured = useRef<string | null>(null);
   const captureSignalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
   const localLayersRef = useRef(state.localLayers);
   localLayersRef.current = state.localLayers;
 
   const maybeAutoCaptureThumbnail = useCallback((map: MaplibreMap) => {
-    if (thumbCaptured.current || (state.hasThumbnail !== false && state.hasOgImage !== false) || !state.mapId) return;
+    if (thumbCaptured.current === state.mapId || (state.hasThumbnail !== false && state.hasOgImage !== false) || !state.mapId) return;
     // The per-instance `thumbCaptured` ref doesn't survive a Vite-dev
     // StrictMode unmount/remount, so a second hook instance for the same mapId
     // can re-enter with a fresh ref. The module-level `shouldAutoCapture`
@@ -1796,10 +1796,10 @@ export function useBuilderSave(state: SaveState) {
     // keyed per user so an auth switch doesn't inherit the previous entry.
     const userId = useAuthStore.getState().user?.id ?? null;
     if (!shouldAutoCapture(state.mapId, userId)) {
-      thumbCaptured.current = true; // keep the instance ref consistent
+      thumbCaptured.current = state.mapId; // keep the instance ref consistent
       return;
     }
-    thumbCaptured.current = true;
+    thumbCaptured.current = state.mapId;
     captureSignalRef.current = { cancelled: false };
     // When a layer-add is pending (new-map + ?add_dataset), pass the live
     // localLayersRef so runCaptureNow defers until layers arrive.

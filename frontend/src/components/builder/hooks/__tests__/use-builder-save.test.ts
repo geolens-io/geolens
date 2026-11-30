@@ -272,7 +272,7 @@ function makeLayer(overrides: Partial<MapLayerResponse> = {}): MapLayerResponse 
   };
 }
 
-function renderHookWithQueryClient(state: SaveState, queryClient: QueryClient) {
+function renderHookWithQueryClient(state: SaveState | (() => SaveState), queryClient: QueryClient) {
   function Wrapper({ children }: { children: ReactNode }) {
     return createElement(
       QueryClientProvider,
@@ -285,7 +285,7 @@ function renderHookWithQueryClient(state: SaveState, queryClient: QueryClient) {
     );
   }
 
-  return baseRenderHook(() => useBuilderSave(state), { wrapper: Wrapper });
+  return baseRenderHook(() => useBuilderSave(typeof state === 'function' ? state() : state), { wrapper: Wrapper });
 }
 
 /* ── Tests ─────────────────────────────────────────── */
@@ -3776,6 +3776,47 @@ describe('useBuilderSave', () => {
           );
           expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
           expect(mockUploadOgImage).not.toHaveBeenCalled();
+        });
+
+        it('captures the next map when the route moves to another map', async () => {
+          vi.useFakeTimers();
+          const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          });
+          for (const id of ['map-1', 'map-2']) {
+            queryClient.setQueryData(queryKeys.maps.detail(id), {
+              id,
+              updated_at: '2026-11-25T08:00:00Z',
+              thumbnail_url: '/t.jpg',
+              og_image_url: null,
+            });
+          }
+          const mockMap = createMockMap({ loaded: true });
+          const stateFor = (mapId: string) =>
+            makeSaveState({
+              mapId,
+              hasThumbnail: true,
+              hasOgImage: false,
+              localLayers: [],
+              mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+            });
+          let state = stateFor('map-1');
+          const { result, rerender } = renderHookWithQueryClient(() => state, queryClient);
+          const capture = async () => {
+            act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+            act(() => { vi.advanceTimersByTime(500); });
+            await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+          };
+          await capture();
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(1);
+
+          mockMap.once.mockClear();
+          state = stateFor('map-2');
+          rerender();
+          await capture();
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(2);
+          expect(mockUploadOgImage.mock.calls[1][0]).toBe('map-2');
+          vi.useRealTimers();
         });
 
         it('uploads nothing when the map has both images', async () => {
