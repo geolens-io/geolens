@@ -439,6 +439,45 @@ describe('legend swatches in forced colors', () => {
     expect(new Set(diameters.map((d) => d.toFixed(2))).size).toBe(3);
   });
 
+  it('scales a radius list that exceeds the cell so every class keeps its own size', () => {
+    const sizes = [2, 6.5, 11, 15.5, 20];
+    const { container } = render(
+      <LegendClassesList
+        geometryType="Point"
+        style={legendSwatch({})}
+        classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: sizes.map((size) => ({ color: '#ef4444', size })), breaks: [4, 8, 12, 16] }]}
+      />,
+    );
+    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    expect(new Set(radii.map((r) => r.toFixed(2))).size).toBe(5);
+    expect(Math.max(...radii)).toBeLessThanOrEqual(12);
+    expect(radii[4]).toBeCloseTo(12, 5);
+  });
+
+  it('keeps a small radius class visible when the list ratio is extreme', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="Point"
+        style={legendSwatch({})}
+        classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: [1, 100].map((size) => ({ color: '#ef4444', size })), breaks: [50] }]}
+      />,
+    );
+    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    expect(radii).toEqual([1, 12]);
+  });
+
+  it('draws a finite radius for a huge authored radius', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="Point"
+        style={legendSwatch({})}
+        classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: [1e308, 1e308].map((size) => ({ color: '#ef4444', size })), breaks: [5] }]}
+      />,
+    );
+    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    expect(radii).toEqual([12, 12]);
+  });
+
   it('keeps the colours on the heatmap ramp and gives it an edge', () => {
     const { container } = render(
       <HeatmapLegend

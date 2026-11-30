@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { RailPanel } from '@/components/builder/BuilderRail';
 import { readStorage, removeStorage, storageKeys, writeStorage } from '@/lib/storage';
 
@@ -17,6 +17,7 @@ export function useDashboardAutoOpen({
   sheetLayout,
   railPanel,
   setRailPanel,
+  layoutClosedRef,
 }: {
   mapId: string | undefined;
   /** The map and its layers have loaded. */
@@ -25,6 +26,8 @@ export function useDashboardAutoOpen({
   sheetLayout: boolean;
   railPanel: RailPanel;
   setRailPanel: (panel: RailPanel) => void;
+  /** Raised by the caller just before the layout closes the panel; not an author's choice. */
+  layoutClosedRef?: MutableRefObject<boolean>;
 }) {
   const handledFor = useRef<string | null>(null);
   // The panel this hook last set, until the author picks another.
@@ -43,10 +46,14 @@ export function useDashboardAutoOpen({
   useEffect(() => {
     const before = previous.current;
     previous.current = { mapId, railPanel };
+    if (layoutClosedRef?.current && before.railPanel !== railPanel) {
+      layoutClosedRef.current = false;
+      return;
+    }
     // Another map's panel state carried over, or this hook's own change, is not this author's choice.
     if (!mapId || before.mapId !== mapId || before.railPanel === railPanel || autoPanel.current === railPanel) return;
     autoPanel.current = undefined;
     if (railPanel === 'dashboard') removeStorage(storageKeys.dashboardRailClosed(mapId));
     else if (before.railPanel === 'dashboard') writeStorage(storageKeys.dashboardRailClosed(mapId), '1');
-  }, [mapId, railPanel]);
+  }, [mapId, railPanel, layoutClosedRef]);
 }

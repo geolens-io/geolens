@@ -89,6 +89,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useBuilderLayout } from '@/components/builder/hooks/use-builder-layout';
+import { builderGridColumns, useBuilderCramped } from '@/components/builder/hooks/use-builder-map-width';
 import { useBuilderDialogs } from '@/components/builder/hooks/use-builder-dialogs';
 import { useBuilderEditorScene, type BuilderEditorScene } from '@/components/builder/hooks/use-builder-editor-scene';
 import { useFilteredFeatureCount } from '@/components/builder/hooks/use-filtered-feature-count';
@@ -167,6 +168,8 @@ export function MapBuilderPage() {
   // pluginCtx useMemo. The ref provides stable imperative access without re-renders.
   const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
   const [railPanel, setRailPanel] = useState<RailPanel>(null);
+  // Set when the layout, not the author, closes the rail panel.
+  const layoutClosedRailRef = useRef(false);
   // Chat run_analysis preview → Analysis panel handoff. The nonce remounts the
   // panel so successive handoffs re-apply the prefill.
   const [analysisPrefill, setAnalysisPrefill] = useState<
@@ -336,6 +339,7 @@ export function MapBuilderPage() {
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
     hasThumbnail: !!mapData?.thumbnail_url,
+    hasOgImage: !!mapData?.og_image_url,
     pendingLayerAdd,
     saveBaselineSyncRef,
     remapLayerIds: layers.remapLayerIds,
@@ -877,6 +881,7 @@ export function MapBuilderPage() {
     sheetLayout: isEditorHidden,
     railPanel,
     setRailPanel,
+    layoutClosedRef: layoutClosedRailRef,
   });
   // Only a loaded map whose layers have hydrated can take the add, so the
   // loading and error screens below leave an open toast on "View dataset".
@@ -1484,6 +1489,26 @@ export function MapBuilderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable refs
   }, [layers.handleToggleExpand, layers.expandedLayerId]);
 
+  // An editor and a right panel that can't both fit leave the map too narrow.
+  // Opening one closes the other; a resize alone never closes anything.
+  const crampedViewport = useBuilderCramped(isRail);
+  const prevRailPanelRef = useRef(railPanel);
+  const prevExpandedRef = useRef(layers.expandedLayerId);
+  useEffect(() => {
+    const railChanged = prevRailPanelRef.current !== railPanel;
+    const editorChanged = prevExpandedRef.current !== layers.expandedLayerId;
+    prevRailPanelRef.current = railPanel;
+    prevExpandedRef.current = layers.expandedLayerId;
+    if (!crampedViewport || isEditorHidden || !isEditorOpen || !railPanel) return;
+    if (railChanged) {
+      layers.handleToggleExpand('');
+    } else if (editorChanged) {
+      layoutClosedRailRef.current = true;
+      setRailPanel(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- layers.handleToggleExpand is stable
+  }, [crampedViewport, railPanel, layers.expandedLayerId]);
+
   // groupId is not forwarded to the dialog yet.
   const handleAddLayerToFolderGroup = useCallback((_groupId: string) => {
     handleAddDataClick();
@@ -1765,19 +1790,11 @@ export function MapBuilderPage() {
     );
   }
 
-  // Columns: sidebar (340px, or a 64px rail below 1100px), the 380px editor
-  // flyout (only with a layer selected and viewport >= 800px), then the map.
-  // Widths are fixed and breakpoint-driven by design: the budget keeps the map
-  // at >=50% at 1280px, and a resizable panel would break the responsive
+  // Columns: sidebar (or a rail below 1100px), the editor flyout (only with a
+  // layer selected and viewport >= 800px), then the map. Widths are fixed and
+  // breakpoint-driven by design: a resizable panel would break the responsive
   // contract the e2e suite pins.
-  const builderBodyGridClass = cn(
-    'flex-1 min-h-0 grid',
-    isRail ? 'grid-cols-[64px_1fr]' : 'grid-cols-[340px_1fr]',
-    // Also covers basemap/settings scenes, which have no editingLayer.
-    isEditorOpen && !isEditorHidden && (
-      isRail ? 'grid-cols-[64px_380px_1fr]' : 'grid-cols-[340px_380px_1fr]'
-    ),
-  );
+  const builderBodyColumns = builderGridColumns(isRail, isEditorOpen && !isEditorHidden);
 
   return (
     // Fills the flex space <main> leaves (navbar, demo banner and footer
@@ -1854,7 +1871,8 @@ export function MapBuilderPage() {
 
       {/* Three-column builder body grid */}
       <div
-        className={builderBodyGridClass}
+        className="flex-1 min-h-0 grid"
+        style={{ gridTemplateColumns: builderBodyColumns }}
         data-builder-editor-open={isEditorOpen}
       >
         {/* Column 1: sidebar (340px full or 64px rail at <1100px) */}
@@ -2100,7 +2118,9 @@ export function MapBuilderPage() {
               onShortcutsClick={() => setShowShortcuts(true)}
             />
             {isEditorHidden && (
-              <div className="absolute end-2 top-16 z-30 flex flex-col gap-1 rounded-md border bg-background/95 p-1 shadow-md backdrop-blur-sm">
+              // In phone landscape the buttons would run down over the attribution
+              // toggle, so the column stops above the credits corner and scrolls.
+              <div className="absolute end-2 top-16 z-30 flex max-h-[calc(100%-4rem-var(--map-attribution-height,1.5rem)-0.5rem)] flex-col gap-1 overflow-y-auto rounded-md border bg-background/95 p-1 shadow-md backdrop-blur-sm">
                 {mobileRailButtons.map((btn) => (
                   <button
                     key={btn.id}
@@ -2113,7 +2133,7 @@ export function MapBuilderPage() {
                     aria-pressed={railPanel === btn.id}
                     aria-busy={btn.id === 'analysis' && analysisJobRunning}
                     className={cn(
-                      'relative flex h-11 w-11 items-center justify-center rounded-md transition-colors',
+                      'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors',
                       btn.disabled
                         ? 'cursor-not-allowed text-muted-foreground/40'
                         : railPanel === btn.id

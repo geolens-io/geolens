@@ -245,4 +245,16 @@ describe('MapBuilderPage notes migration and AI rail polish', () => {
     // With reason='env_disabled' the title key is 'rail.aiDisabledTitle'.
     expect(screen.getByText('rail.aiDisabledTitle')).toBeInTheDocument();
   });
+
+  it('stops the mobile rail above the attribution corner and lets it scroll', () => {
+    mockIsEditorHidden = true;
+
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    const rail = (document.body.querySelector('button[title="dock.notes"]') as HTMLButtonElement).parentElement!;
+    expect(rail.className).toContain('max-h-[calc(100%-4rem-var(--map-attribution-height');
+    expect(rail.className).toContain('overflow-y-auto');
+    // A capped column scrolls rather than squeezing its buttons.
+    for (const button of rail.querySelectorAll('button')) expect(button).toHaveClass('shrink-0');
+  });
 });
