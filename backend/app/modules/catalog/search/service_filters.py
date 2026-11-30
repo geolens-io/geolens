@@ -357,7 +357,7 @@ def _apply_common_filters(
         stmt = stmt.where(Dataset.srid == filters.srid)
     if filters.source_organization:
         stmt = stmt.where(Record.source_organization == filters.source_organization)
-    if filters.datetime_param:
+    if filters.datetime_param is not None:
         dt_start, dt_end = parse_ogc_datetime(filters.datetime_param)
         # Fully null-temporal records compare against created_at (mirrors
         # stac/router.py's _apply_datetime_filter); a bare `.is_(None)` would

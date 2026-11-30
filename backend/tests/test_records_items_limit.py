@@ -133,3 +133,20 @@ async def test_empty_bbox_is_400_and_absent_is_200(client: AsyncClient, url: str
     assert resp.status_code == 400, resp.text
     assert "bbox" in resp.json()["detail"].lower()
     assert (await client.get(url)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/collections/datasets/items",
+        "/search/datasets/",
+        "/search/facets/",
+        "/stac/collections/geolens-unassigned/items",
+    ],
+)
+async def test_empty_datetime_is_400_and_absent_is_200(client: AsyncClient, url: str):
+    """A present-but-empty datetime is refused; absent is no filter."""
+    resp = await client.get(url, params={"datetime": ""})
+    assert resp.status_code == 400, resp.text
+    assert "datetime" in resp.json()["detail"].lower()
+    assert (await client.get(url)).status_code == 200
