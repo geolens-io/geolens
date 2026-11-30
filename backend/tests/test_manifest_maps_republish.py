@@ -2736,15 +2736,20 @@ _RESTYLED = ("A073", "warning", "parks")
 
 @pytest.mark.parametrize(
     ("left", "created", "expected"),
-    [("public", "private", [_JUDGED_LATER]), ("private", "public", [_RESTYLED])],
-    ids=["left-widened", "left-private"],
+    [
+        ("public", "internal", [_JUDGED_LATER]),
+        ("private", "private", [_JUDGED_LATER]),
+        ("private", "public", [_RESTYLED]),
+    ],
+    ids=["left-made-public", "both-private", "created-public"],
 )
 async def test_a_kept_move_between_two_datasets_the_request_publishes(
     test_db_session, clean_tables, left, created, expected
 ):
     """A move whose two ends the request both publishes is judged on both
-    plans: off a dataset made public onto a created private one doesn't
-    widen, off a private one onto a created public one does."""
+    plans, the created dataset owned by the publisher: off a stored private
+    dataset made public onto a created internal one doesn't widen, and
+    neither does one between the publisher's two private datasets."""
     admin = await _admin(test_db_session)
     first = await _dataset(test_db_session, admin.id, visibility="private")
     await _styled_map(test_db_session, admin, first)
