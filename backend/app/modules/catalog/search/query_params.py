@@ -46,7 +46,7 @@ def parse_spatial_params(
             ) from exc
 
     bbox_parsed: list[float] | None = None
-    if bbox and not geometry_geojson:
+    if bbox is not None and not geometry_geojson:
         try:
             bbox_parsed = parse_bbox(bbox)
         except ValueError as exc:

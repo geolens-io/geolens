@@ -1060,7 +1060,7 @@ async def get_collection_items(
             )
         stmt = stmt.where(_visible_bbox_filter(user, user_roles, bbox_vals))
 
-    if datetime_param:
+    if datetime_param is not None:
         stmt = _apply_datetime_filter(stmt, datetime_param)
 
     count_stmt = select(func.count()).select_from(
@@ -1331,9 +1331,9 @@ def _build_search_filters(
 ) -> tuple[list, bool]:
     """Build SQLAlchemy filter clauses for STAC search.
 
-    Only a literally empty ``collections`` (``""`` or ``[]``) answers 400. A
-    value such as ``","`` or ``[""]`` names IDs that match nothing, so the
-    search returns no items, as for an unknown ID.
+    A literally empty ``collections`` or ``ids`` (``""`` or ``[]``) answers 400.
+    A ``collections`` value such as ``","`` or ``[""]`` names IDs that match
+    nothing, so the search returns no items, as for an unknown ID.
 
     Returns:
         A tuple of ``(filter_clauses, ids_empty)``. ``ids_empty`` is true when an ids
@@ -1343,7 +1343,12 @@ def _build_search_filters(
     filters = []
     ids_empty = False
 
-    if ids:
+    if ids is not None:
+        if not ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="ids must name at least one item",
+            )
         id_strings = ids.split(",") if isinstance(ids, str) else ids
         parsed_ids = []
         for id_str in id_strings:
@@ -1549,7 +1554,7 @@ async def _execute_search(
     for f in filters:
         stmt = stmt.where(f)
 
-    if datetime_str:
+    if datetime_str is not None:
         stmt = _apply_datetime_filter(stmt, datetime_str)
 
     if ids_empty:

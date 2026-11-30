@@ -361,3 +361,28 @@ class TestStacSearchUnmatchedIdsValidateDatetime:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["features"] == []
+
+
+@pytest.mark.anyio
+class TestStacSearchEmptyIdsAndDatetime:
+    """An empty ``ids`` or ``datetime`` is refused; absent and null mean no filter."""
+
+    async def test_get_empty_ids_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"ids": ""})
+        assert resp.status_code == 400, resp.text
+        assert "ids" in resp.json()["detail"].lower()
+
+    async def test_get_empty_datetime_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"datetime": ""})
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_post_empty_ids_and_datetime_are_400(self, client: AsyncClient):
+        for body in ({"ids": []}, {"datetime": ""}):
+            resp = await client.post("/stac/search", json=body)
+            assert resp.status_code == 400, resp.text
+
+    async def test_absent_and_null_keep_meaning_no_filter(self, client: AsyncClient):
+        assert (await client.get("/stac/search")).status_code == 200
+        resp = await client.post("/stac/search", json={"ids": None, "datetime": None})
+        assert resp.status_code == 200, resp.text
