@@ -706,6 +706,102 @@ async def test_column_rename_moves_the_relationship_joins_on_it(
 
 
 @pytest.mark.anyio
+async def test_renames_on_datasets_joined_both_ways_queue_instead_of_deadlocking(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """Two renames that each move joins on the other's dataset both succeed, whatever the interleaving."""
+    import asyncio
+
+    import app.core.db as db_module
+    from sqlalchemy import select, text
+    from sqlalchemy.orm import joinedload
+
+    from app.modules.catalog.datasets.domain.models import Dataset
+    from app.modules.catalog.layers.service import rename_column
+
+    first_id = await _create_layer(client, admin_auth_header, title="Both Ways A")
+    second_id = await _create_layer(client, admin_auth_header, title="Both Ways B")
+    for source, target, source_column, target_column in (
+        (first_id, second_id, "value", "name"),
+        (second_id, first_id, "name", "value"),
+    ):
+        resp = await client.post(
+            f"/datasets/{source}/relationships/",
+            json={
+                "target_dataset_id": target,
+                "source_column": source_column,
+                "target_column": target_column,
+            },
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 201, resp.text
+
+    done = {first_id: asyncio.Event(), second_id: asyncio.Event()}
+    pids: dict[str, int] = {}
+
+    async def _other_moved_on(other: str) -> None:
+        """Wait until the other rename has run its first join statement or is
+        blocked on a row lock, so each takes its first rows before either goes on."""
+        async with db_module.async_session() as watcher:
+            for _ in range(600):
+                if done[other].is_set():
+                    return
+                waiting = other in pids and await watcher.scalar(
+                    text(
+                        "SELECT wait_event_type = 'Lock' FROM pg_stat_activity "
+                        "WHERE pid = :pid"
+                    ),
+                    {"pid": pids.get(other)},
+                )
+                if waiting:
+                    return
+                await asyncio.sleep(0.05)
+        raise AssertionError("the other rename never reached its join statements")
+
+    async def _rename(dataset_id: str, other: str, column: str, new_name: str):
+        async with db_module.async_session() as session:
+            pids[dataset_id] = await session.scalar(text("SELECT pg_backend_pid()"))
+            dataset = await session.scalar(
+                select(Dataset)
+                .options(joinedload(Dataset.record))
+                .where(Dataset.id == dataset_id)
+            )
+            execute = session.execute
+
+            async def _execute(statement, *args, **kwargs):
+                result = await execute(statement, *args, **kwargs)
+                if (
+                    "dataset_relationships" in str(statement)
+                    and not done[dataset_id].is_set()
+                ):
+                    done[dataset_id].set()
+                    await _other_moved_on(other)
+                return result
+
+            session.execute = _execute
+            await rename_column(session, dataset, column, new_name)
+            await session.commit()
+
+    results = await asyncio.gather(
+        _rename(first_id, second_id, "value", "amount"),
+        _rename(second_id, first_id, "name", "label"),
+        return_exceptions=True,
+    )
+
+    assert [r for r in results if isinstance(r, BaseException)] == []
+    joins = []
+    for dataset_id in (first_id, second_id):
+        resp = await client.get(
+            f"/datasets/{dataset_id}/relationships/", headers=admin_auth_header
+        )
+        joins += [
+            (r["source_column"], r["target_column"], r["broken"])
+            for r in resp.json()["relationships"]
+        ]
+    assert joins == [("amount", "label", False), ("label", "amount", False)]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [

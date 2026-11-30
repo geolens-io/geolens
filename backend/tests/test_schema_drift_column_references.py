@@ -152,6 +152,41 @@ async def test_a_refresh_drop_then_readd_keeps_the_column_out_of_tiles(
     assert b"returned_value" not in tile.content
 
 
+async def test_a_refresh_does_not_publish_a_listed_name_the_catalog_never_had(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, tables
+) -> None:
+    """A listed name missing from the stored columns stays off the list when a refresh finds that column."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    table = f"ds_{uuid.uuid4().hex[:12]}"
+    tables.append(table)
+    await _point_table(session, table, "name text, extra text", "'a', 'b'")
+    dataset = await create_dataset(
+        session,
+        created_by=admin_id,
+        table_name=table,
+        geometry_type="POINT",
+        feature_count=1,
+        column_info=_TWO_COLUMNS[:1],
+        source_format=None,
+        source_filename=None,
+    )
+    dataset.tile_columns = ["name", "extra"]
+    restamp(
+        dataset,
+        SourceBinding.postgis(table, schema="data"),
+        contacted_at=None,
+        refreshed_at=KEEP,
+    )
+    await session.commit()
+
+    await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+
+    refreshed = await _reload(session, dataset.id)
+    assert [c["name"] for c in refreshed.column_info] == ["name", "extra"]
+    assert refreshed.tile_columns == ["name"]
+
+
 def _fake_ogr2ogr(columns: str, values: str):
     async def _stage(file_path, staging_table, db_conn_str, **kwargs):
         import app.core.db as db_module

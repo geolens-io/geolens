@@ -7,7 +7,7 @@ ingestion post-processing pipeline, and registers the layer as a catalog dataset
 import uuid
 
 import structlog
-from sqlalchemy import exists, func, select, text, update
+from sqlalchemy import exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Executable
@@ -71,6 +71,9 @@ async def _keep_source_names(
 
 
 _TABLE_BUSY = "Another operation is using this layer's table. Try again shortly."
+_JOINS_BUSY = (
+    "Another operation is using this layer's relationships. Try again shortly."
+)
 
 
 async def _alter_data_table(session: AsyncSession, alter: Executable) -> None:
@@ -119,10 +122,25 @@ async def _follow_join_columns(
     """Point the relationship joins on this dataset's column ``old`` at ``new``.
 
     A source join the rename would make a duplicate of an existing one keeps
-    ``old``, and reads as broken.
+    ``old``, and reads as broken. The rows are locked first, in id order, so two
+    renames on datasets joined both ways queue instead of deadlocking; a wait
+    past the request budget answers 409.
     """
     other = aliased(DatasetRelationship)
     rel = DatasetRelationship
+    await bounded_row_lock(
+        session,
+        select(rel.id)
+        .where(
+            or_(
+                (rel.source_dataset_id == record_id) & (rel.source_column == old),
+                (rel.target_dataset_id == record_id) & (rel.target_column == old),
+            )
+        )
+        .order_by(rel.id)
+        .with_for_update(),
+        message=_JOINS_BUSY,
+    )
     await session.execute(
         update(rel)
         .where(

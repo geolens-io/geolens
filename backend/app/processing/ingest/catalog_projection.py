@@ -196,6 +196,9 @@ async def project(
     )
     if tile_columns != dataset.tile_columns:
         dataset.tile_columns = tile_columns
+        # Advance the metadata token on the record row the caller holds, so a
+        # conditional metadata save holding the old list is refused.
+        dataset.record.updated_at = func.now()
     extent_wkt = metadata.get("extent_wkt")
     dataset.srid = metadata.get("srid")
     dataset.geometry_type = geometry_type
