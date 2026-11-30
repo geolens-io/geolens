@@ -426,15 +426,22 @@ async def lock_if_feature_ids_unique(db: AsyncSession, table_name: str) -> bool 
         if code == WRONG_OBJECT_TYPE:
             return False
         raise
+    from app.core.db.tenant_schema import tenant_data_schema
+    from app.core.db.tenant_session import current_tenant_var
+
+    # The schema travels as `schema`, a name the tenant statement hook reads,
+    # so the lookup runs as the tenant's reader: the login has no schema USAGE.
     result = await db.execute(
         text(
-            # codeql[py/sql-injection] GID_UNUSABLE_SQL is a constant; the table is bound
+            # codeql[py/sql-injection] GID_UNUSABLE_SQL is a constant; names are bound
             f"SELECT c.relkind IN ('r', 'p') AND a.attnum IS NOT NULL "
             f"AND NOT {GID_UNUSABLE_SQL} "
             "FROM pg_class c LEFT JOIN pg_attribute a "
             "ON a.attrelid = c.oid AND a.attname = 'gid' AND NOT a.attisdropped "
-            "WHERE c.oid = to_regclass(:qualified)"
-        ).bindparams(qualified=quoted)
+            "WHERE c.oid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text)))"
+        ),
+        {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
     )
     return bool(result.scalar_one_or_none())
 

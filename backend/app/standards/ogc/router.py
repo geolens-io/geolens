@@ -802,13 +802,14 @@ async def get_collection_items(
             "Comma-separated properties to order the features by, each "
             "ascending or prefixed with `-` for descending. A leading `+` or "
             "space reads as ascending, so an unencoded `+` works. The sortable "
-            "properties are the collection's queryables other than geometry; "
-            "any other name is refused with 400. Features with equal keys are "
+            "properties are `id`, the feature id, and the collection's "
+            "queryables other than geometry; a property named `id` takes its "
+            "place. Any other name is refused with 400. Features with equal keys are "
             "ordered by id, NULLs sort last in both directions, and pages link "
             "by `offset`. A collection whose source isn't a table with a "
             "unique feature id, such as a registered view or materialized "
             "view, refuses `sortby` with 400. "
-            "Deprecated: until 2027-02-26, on a collection whose table has a "
+            "Deprecated: until 2027-03-05, on a collection whose table has a "
             "column named `sortby` this parameter still filters that column "
             "for equality and doesn't sort. Filter it with CQL2 instead: "
             "`filter=sortby = 'value'` for text, `filter=sortby = 42` for a "
@@ -966,13 +967,20 @@ async def get_collection_items(
             return _ogc_cold_result
 
     # `sortby` is judged on the live table, after the cold seam has restored it.
-    # Until 2027-02-26 a table with a stored and live `sortby` column keeps the
-    # equality filter the parameter was before it sorted; any other collection sorts.
+    # Until 2027-03-05 a table with a stored and live `sortby` column keeps the
+    # equality filter the parameter was before it sorted; any other collection
+    # sorts. A missing table can't say which, so it is the retryable 503.
     sort_keys: list[tuple[str, bool]] = []
     if sortby is not None:
-        legacy_sortby = "sortby" in (allowed_columns or ()) and (
-            "sortby" in await live_column_names(db, dataset.table_name)
-        )
+        legacy_sortby = False
+        if "sortby" in (allowed_columns or ()):
+            live_names = await live_column_names(db, dataset.table_name)
+            if not live_names:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Dataset table is temporarily unavailable",
+                )
+            legacy_sortby = "sortby" in live_names
         if not legacy_sortby:
             ogc_reserved.add("sortby")
             sort_keys = parse_feature_sortby(sortby)

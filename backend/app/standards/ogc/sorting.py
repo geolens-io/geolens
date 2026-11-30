@@ -44,13 +44,14 @@ def resolve_feature_sort(
 
     The sortable properties are the collection's queryables except geometry,
     so a caller can sort by exactly the columns every reader of the items
-    route is served. The returned names come from the live schema, not the
-    request.
+    route is served, plus ``id``, the feature id items serve as ``id``,
+    unless a property has that name. The returned names come from the live
+    schema, not the request.
     """
     sortable = feature_queryable_columns(live_columns, geometry_type)
     if geometry_type:
         sortable.pop("geometry")
-    columns = {name: name for name in sortable}
+    columns = {"id": "gid", **{name: name for name in sortable}}
     resolved: list[tuple[str, bool]] = []
     for name, descending in keys:
         column = columns.get(name)
@@ -58,8 +59,8 @@ def resolve_feature_sort(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"Unknown sortby field: {name}. Sortable fields are this "
-                    "collection's queryables other than geometry."
+                    f"Unknown sortby field: {name}. Sortable fields are id and "
+                    "this collection's queryables other than geometry."
                 ),
             )
         resolved.append((column, descending))

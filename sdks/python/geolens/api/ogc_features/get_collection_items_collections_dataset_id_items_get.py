@@ -257,14 +257,15 @@ def sync_detailed(
             `sortby`, whose pages use `offset`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
-            so an unencoded `+` works. The sortable properties are the collection's queryables other
-            than geometry; any other name is refused with 400. Features with equal keys are ordered by
-            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
-            source isn't a table with a unique feature id, such as a registered view or materialized
-            view, refuses `sortby` with 400. Deprecated: until 2027-02-26, on a collection whose table
-            has a column named `sortby` this parameter still filters that column for equality and
-            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
-            `filter=sortby = 42` for a number.
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a property named `id` takes its place. Any
+            other name is refused with 400. Features with equal keys are ordered by id, NULLs sort
+            last in both directions, and pages link by `offset`. A collection whose source isn't a
+            table with a unique feature id, such as a registered view or materialized view, refuses
+            `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column
+            named `sortby` this parameter still filters that column for equality and doesn't sort.
+            Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for
+            a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -368,14 +369,15 @@ def sync(
             `sortby`, whose pages use `offset`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
-            so an unencoded `+` works. The sortable properties are the collection's queryables other
-            than geometry; any other name is refused with 400. Features with equal keys are ordered by
-            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
-            source isn't a table with a unique feature id, such as a registered view or materialized
-            view, refuses `sortby` with 400. Deprecated: until 2027-02-26, on a collection whose table
-            has a column named `sortby` this parameter still filters that column for equality and
-            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
-            `filter=sortby = 42` for a number.
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a property named `id` takes its place. Any
+            other name is refused with 400. Features with equal keys are ordered by id, NULLs sort
+            last in both directions, and pages link by `offset`. A collection whose source isn't a
+            table with a unique feature id, such as a registered view or materialized view, refuses
+            `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column
+            named `sortby` this parameter still filters that column for equality and doesn't sort.
+            Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for
+            a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -473,14 +475,15 @@ async def asyncio_detailed(
             `sortby`, whose pages use `offset`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
-            so an unencoded `+` works. The sortable properties are the collection's queryables other
-            than geometry; any other name is refused with 400. Features with equal keys are ordered by
-            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
-            source isn't a table with a unique feature id, such as a registered view or materialized
-            view, refuses `sortby` with 400. Deprecated: until 2027-02-26, on a collection whose table
-            has a column named `sortby` this parameter still filters that column for equality and
-            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
-            `filter=sortby = 42` for a number.
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a property named `id` takes its place. Any
+            other name is refused with 400. Features with equal keys are ordered by id, NULLs sort
+            last in both directions, and pages link by `offset`. A collection whose source isn't a
+            table with a unique feature id, such as a registered view or materialized view, refuses
+            `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column
+            named `sortby` this parameter still filters that column for equality and doesn't sort.
+            Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for
+            a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -582,14 +585,15 @@ async def asyncio(
             `sortby`, whose pages use `offset`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
-            so an unencoded `+` works. The sortable properties are the collection's queryables other
-            than geometry; any other name is refused with 400. Features with equal keys are ordered by
-            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
-            source isn't a table with a unique feature id, such as a registered view or materialized
-            view, refuses `sortby` with 400. Deprecated: until 2027-02-26, on a collection whose table
-            has a column named `sortby` this parameter still filters that column for equality and
-            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
-            `filter=sortby = 42` for a number.
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a property named `id` takes its place. Any
+            other name is refused with 400. Features with equal keys are ordered by id, NULLs sort
+            last in both directions, and pages link by `offset`. A collection whose source isn't a
+            table with a unique feature id, such as a registered view or materialized view, refuses
+            `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column
+            named `sortby` this parameter still filters that column for equality and doesn't sort.
+            Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for
+            a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..

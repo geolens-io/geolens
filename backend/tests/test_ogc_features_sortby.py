@@ -1,7 +1,7 @@
 """``sortby`` on /collections/{dataset_id}/items. Requires the Docker test database.
 
-The sortable properties are the collection's queryables other than geometry;
-anything else, and any value outside the parameter's syntax, is a 400.
+The sortable properties are ``id`` and the collection's queryables other than
+geometry; anything else, and any value outside the parameter's syntax, is a 400.
 """
 
 import hashlib
@@ -74,6 +74,18 @@ async def test_sortby_orders_the_features(
 
     assert resp.status_code == 200, resp.text
     assert _names(resp) == names
+
+
+@pytest.mark.parametrize(
+    ("sortby", "ids"), [("id", [1, 2, 3, 4, 5]), ("-id", [5, 4, 3, 2, 1])]
+)
+async def test_id_sorts_by_the_feature_id(
+    client: AsyncClient, dataset: Dataset, sortby: str, ids: list[int]
+):
+    resp = await _items(client, dataset, sortby=sortby)
+
+    assert resp.status_code == 200, resp.text
+    assert [f["id"] for f in resp.json()["features"]] == ids
 
 
 @pytest.mark.parametrize("ascending", ["+", "%20"])
@@ -578,3 +590,44 @@ async def test_a_materialized_view_refuses_sortby(
 
     assert resp.status_code == 400, resp.text
     assert "unique feature id" in resp.json()["detail"]
+
+
+async def test_a_property_named_id_takes_the_place_of_the_feature_id(
+    client: AsyncClient, test_db_session
+):
+    table_name = await _table(
+        test_db_session,
+        "gid SERIAL PRIMARY KEY",
+        "(1, 'Zed'), (2, 'Yon'), (3, 'Ash')",
+        extra_ddl="ALTER TABLE data.{t} ADD COLUMN id INTEGER;UPDATE data.{t} SET id = 10 - gid",
+    )
+    try:
+        source = await _cataloged(test_db_session, table_name, _NAME, 3)
+        resp = await _items(client, source, sortby="id")
+    finally:
+        await _cleanup_table(test_db_session, table_name)
+
+    assert resp.status_code == 200, resp.text
+    assert _names(resp) == ["Ash", "Yon", "Zed"]
+
+
+@pytest.mark.parametrize("value", ["urban", "New York"])
+async def test_a_sortby_column_whose_table_is_missing_is_503(
+    client: AsyncClient, sortby_column: Dataset, value: str
+):
+    """Whether ``sortby`` filters or sorts can't be told, so no parse error is given."""
+    table = sortby_column.table_name
+    parked = f"{table}_away"
+
+    async def run(statement: str) -> None:
+        async with db_module.async_session() as other:
+            await other.execute(text(statement))
+            await other.commit()
+
+    await run(f"ALTER TABLE data.{table} RENAME TO {parked}")
+    try:
+        resp = await _items(client, sortby_column, sortby=value)
+    finally:
+        await run(f"ALTER TABLE data.{parked} RENAME TO {table}")
+
+    assert resp.status_code == 503, resp.text

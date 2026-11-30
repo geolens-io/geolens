@@ -129,6 +129,38 @@ async def test_a_replacement_takes_its_live_table_under_the_tenant_roles(monkeyp
     ]
 
 
+async def test_a_sort_check_reads_the_table_under_the_tenant_roles(monkeypatch):
+    """The lock runs as the tenant writer and the gid lookup as its reader."""
+    from app.core.db.tenant_session import current_tenant_var
+    from app.modules.catalog.features.service import lock_if_feature_ids_unique
+
+    executed: list[tuple[str, dict]] = []
+
+    class _Session:
+        def begin_nested(self):
+            return contextlib.nullcontext()
+
+        async def execute(self, statement, parameters=None):
+            executed.append((str(statement), parameters or {}))
+            return SimpleNamespace(scalar_one_or_none=lambda: True)
+
+    monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+    token = current_tenant_var.set(_TENANT_A)
+    try:
+        assert await lock_if_feature_ids_unique(_Session(), "roads") is True
+    finally:
+        current_tenant_var.reset(token)
+
+    roles = []
+    for statement, parameters in executed:
+        cursor, _context = _bind(monkeypatch, statement, parameters)
+        roles += [call.args[0] for call in cursor.execute.call_args_list]
+    assert roles == [
+        f'SET LOCAL ROLE "{_WRITER_A}"',
+        f'SET LOCAL ROLE "{_READER_A}"',
+    ]
+
+
 def test_bound_schema_parameter_triggers_reader_binding(monkeypatch):
     cursor, _context = _bind(
         monkeypatch,
