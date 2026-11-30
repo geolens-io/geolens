@@ -24,20 +24,11 @@ from app.modules.catalog.layers.schemas import (
 )
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.extensions import get_catalog_port
+from app.platform.sql_text import quote_ident_for_text
 from app.modules.catalog.features.retention import refuse_retention_column_change
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 
 logger = structlog.stdlib.get_logger(__name__)
-
-
-def _qcol(name: str) -> str:
-    """Return a double-quoted column identifier for DDL interpolation.
-
-    A reserved-word name (``desc``, ``order`` — routine ogr2ogr
-    DBF output) passes COLUMN_NAME_RE but breaks unquoted DDL. Names are
-    already regex-validated, so this is belt-and-braces, not an injection guard.
-    """
-    return '"' + name.replace('"', '""') + '"'
 
 
 async def _keep_source_names(
@@ -179,7 +170,7 @@ async def create_layer(
                 raise ValueError(f"Column {col.name!r} is defined more than once.")
             seen_columns.add(col.name)
             pg_type = ALLOWED_COLUMN_TYPES[col.type]
-            col_defs += f", {_qcol(col.name)} {pg_type}"
+            col_defs += f", {quote_ident_for_text(col.name)} {pg_type}"
 
     ddl = f"CREATE TABLE {table_ref} ({col_defs})"
     # codeql[py/sql-injection] geometry_type is allowlisted above; column names match COLUMN_NAME_RE and types come from ALLOWED_COLUMN_TYPES; table via quote_table
@@ -295,8 +286,8 @@ async def add_column(
     pg_type = ALLOWED_COLUMN_TYPES[column_type]
 
     table_ref = get_catalog_port().quote_table(dataset.table_name)
-    ddl = f"ALTER TABLE {table_ref} ADD COLUMN {_qcol(column_name)} {pg_type}"
-    # codeql[py/sql-injection] column matches COLUMN_NAME_RE, is not reserved, and is quoted by _qcol; pg_type comes from ALLOWED_COLUMN_TYPES; table via quote_table
+    ddl = f"ALTER TABLE {table_ref} ADD COLUMN {quote_ident_for_text(column_name)} {pg_type}"
+    # codeql[py/sql-injection] column matches COLUMN_NAME_RE, is not reserved, and is quoted by quote_ident_for_text; pg_type comes from ALLOWED_COLUMN_TYPES; table via quote_table
     await _alter_data_table(session, text(ddl))
     await refuse_retention_column_change(session, dataset, column_name)
 
@@ -400,8 +391,8 @@ async def rename_column(
         )
 
     table_ref = get_catalog_port().quote_table(dataset.table_name)
-    ddl = f"ALTER TABLE {table_ref} RENAME COLUMN {_qcol(column_name)} TO {_qcol(new_name)}"
-    # codeql[py/sql-injection] both names match COLUMN_NAME_RE, are not reserved, and are quoted by _qcol; the old one exists on the layer; table via quote_table
+    ddl = f"ALTER TABLE {table_ref} RENAME COLUMN {quote_ident_for_text(column_name)} TO {quote_ident_for_text(new_name)}"
+    # codeql[py/sql-injection] both names match COLUMN_NAME_RE, are not reserved, and are quoted by quote_ident_for_text; the old one exists on the layer; table via quote_table
     await _alter_data_table(session, text(ddl))
     await refuse_retention_column_change(session, dataset, column_name, new_name)
 
@@ -483,10 +474,10 @@ async def alter_column_type(
     pg_type = ALLOWED_COLUMN_TYPES[new_type]
     table_ref = get_catalog_port().quote_table(dataset.table_name)
     ddl = (
-        f"ALTER TABLE {table_ref} ALTER COLUMN {_qcol(column_name)} TYPE {pg_type} "
-        f"USING {_qcol(column_name)}::{pg_type}"
+        f"ALTER TABLE {table_ref} ALTER COLUMN {quote_ident_for_text(column_name)} TYPE {pg_type} "
+        f"USING {quote_ident_for_text(column_name)}::{pg_type}"
     )
-    # codeql[py/sql-injection] column exists on the layer and is quoted by _qcol; pg_type comes from ALLOWED_COLUMN_TYPES; table via quote_table
+    # codeql[py/sql-injection] column exists on the layer and is quoted by quote_ident_for_text; pg_type comes from ALLOWED_COLUMN_TYPES; table via quote_table
     await _alter_data_table(session, text(ddl))
     await refuse_retention_column_change(session, dataset, column_name)
 
@@ -543,8 +534,8 @@ async def drop_column(
         raise ValueError(f"Column {column_name!r} does not exist on this layer.")
 
     table_ref = get_catalog_port().quote_table(dataset.table_name)
-    ddl = f"ALTER TABLE {table_ref} DROP COLUMN {_qcol(column_name)}"
-    # codeql[py/sql-injection] column matches COLUMN_NAME_RE, is not reserved, exists on the layer, and is quoted by _qcol; table via quote_table
+    ddl = f"ALTER TABLE {table_ref} DROP COLUMN {quote_ident_for_text(column_name)}"
+    # codeql[py/sql-injection] column matches COLUMN_NAME_RE, is not reserved, exists on the layer, and is quoted by quote_ident_for_text; table via quote_table
     await _alter_data_table(session, text(ddl))
     await refuse_retention_column_change(session, dataset, column_name)
 

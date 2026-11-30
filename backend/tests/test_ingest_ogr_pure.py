@@ -10,7 +10,7 @@ import asyncio
 
 import pytest
 
-from app.processing.ingest.metadata import _sql_quote_ident
+from app.platform.sql_text import quote_ident_for_text
 from app.processing.ingest.ogr import (
     IngestionError,
     _extract_common_layer_metadata,
@@ -282,26 +282,26 @@ class TestSqlQuoteIdent:
     """SQL identifier quoting helper."""
 
     def test_plain_identifier(self):
-        assert _sql_quote_ident("foo") == '"foo"'
+        assert quote_ident_for_text("foo") == '"foo"'
 
     def test_identifier_with_spaces(self):
-        assert _sql_quote_ident("my col") == '"my col"'
+        assert quote_ident_for_text("my col") == '"my col"'
 
     def test_identifier_with_embedded_double_quote(self):
         # Embedded double quote must be doubled (PostgreSQL standard).
-        assert _sql_quote_ident('foo"bar') == '"foo""bar"'
+        assert quote_ident_for_text('foo"bar') == '"foo""bar"'
 
     def test_non_ascii_identifier_preserved(self):
         # Non-ASCII / mixed-case / CJK must round-trip without escaping.
-        assert _sql_quote_ident("nom_français") == '"nom_français"'
-        assert _sql_quote_ident("名称") == '"名称"'
+        assert quote_ident_for_text("nom_français") == '"nom_français"'
+        assert quote_ident_for_text("名称") == '"名称"'
 
     def test_empty_identifier(self):
         # Empty string is technically valid but unusual — we still quote it.
-        assert _sql_quote_ident("") == '""'
+        assert quote_ident_for_text("") == '""'
 
     def test_identifier_with_multiple_quotes(self):
-        assert _sql_quote_ident('a"b"c') == '"a""b""c"'
+        assert quote_ident_for_text('a"b"c') == '"a""b""c"'
 
 
 class TestExtractCommonLayerMetadata:

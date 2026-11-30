@@ -31,15 +31,3 @@ def _safe_table_ref(table_name: str, schema: str = "data") -> str:
     if not SAFE_TABLE_NAME_RE.match(schema):
         raise ValueError(f"Invalid schema name: {schema!r}")
     return f'"{schema}"."{table_name}"'
-
-
-def _safe_column_ref(name: str) -> str:
-    """Return a double-quoted column identifier for use inside ``text()``.
-
-    Quotes so a reserved-word column name (``desc``, ``order`` --
-    routine ogr2ogr/DBF output) doesn't break the SQL. Embedded quotes are
-    doubled; colons are backslash-escaped since SQLAlchemy ``text()`` reads
-    ``:name`` as a bind parameter even inside a quoted identifier. Not a
-    substitute for validation -- callers still filter through SAFE_*_RE first.
-    """
-    return '"' + name.replace('"', '""').replace(":", "\\:") + '"'

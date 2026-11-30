@@ -19,11 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.geo import seam_extent_wkt_for_table
 from app.platform.timestamptz_text import utc_timestamptz_text
-from app.processing.ingest.metadata_sql import (
-    _qtable,
-    _sql_quote_ident,
-    _validate_table_name,
-)
+from app.platform.sql_text import quote_ident_for_text
+from app.processing.ingest.metadata_sql import _qtable, _validate_table_name
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -490,7 +487,7 @@ async def get_sample_values(
             continue
         if col_name not in live_columns:
             continue
-        quoted = _sql_quote_ident(col_name)
+        quoted = quote_ident_for_text(col_name)
         if col_type.lower() == "timestamp with time zone":
             sample_expr = utc_timestamptz_text(quoted)
         else:
@@ -529,7 +526,7 @@ async def get_sample_values(
     )
 
     rows = await session.execute(
-        # codeql[py/sql-injection] table via _qtable, columns via _sql_quote_ident (metadata_sql.py)
+        # codeql[py/sql-injection] table via _qtable, columns via quote_ident_for_text (metadata_sql.py)
         text(query).bindparams(sample_size=sample_size, t=table_name, schema=schema)
     )
 

@@ -1221,7 +1221,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     facade_line_budgets = {
         "backend/app/modules/catalog/maps/service.py": 142,
         "backend/app/modules/catalog/search/service.py": 80,
-        "backend/app/modules/catalog/datasets/domain/service.py": 154,
+        "backend/app/modules/catalog/datasets/domain/service.py": 153,
         "backend/app/processing/ai/chat_service.py": 487,
         "backend/app/platform/extensions/defaults.py": 75,
     }
@@ -1259,7 +1259,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/maps/service_update.py": 493,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
-        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 668,
+        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 665,
         # A metadata edit judges its visibility and status change as one move, and a
         # manifest saves its per-column text beside the attribute edit it reuses;
         # the shared-map guard also judges stated grants, as a manifest job's
@@ -1268,7 +1268,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
-        "backend/app/modules/catalog/datasets/domain/service_query.py": 790,
+        "backend/app/modules/catalog/datasets/domain/service_query.py": 788,
         "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 513,
         # Chat splits retain tool execution and result-serialization workflows.
         "backend/app/processing/ai/chat_actions.py": 529,
@@ -1406,7 +1406,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/schemas.py": 1638,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
-    "backend/app/processing/ingest/metadata.py": 169,
+    "backend/app/processing/ingest/metadata.py": 167,
     # Ingest API router debt, including the commit door's token scheme check and the
     # commit doors' dataset-count check; split upload, import and registration
     # endpoints before raising further. Each upload door branches once per 3D upload
@@ -1422,7 +1422,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload table swap and catalog write, and
     # the manifest fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1519,
+    "backend/app/processing/ingest/tasks_common.py": 1520,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1495,7 +1495,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/domain/models.py": 1003,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
-    "backend/app/processing/analysis/tasks.py": 1427,
+    "backend/app/processing/analysis/tasks.py": 1426,
     # Every credential lane resolves here, with each key scope's route rule at
     # the one chokepoint that refuses it.
     "backend/app/modules/auth/dependencies.py": 1012,
@@ -1543,7 +1543,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # expressions, since it runs only PostGIS functions on geom, and only
     # when every function the expression depends on is built in or an
     # extension's.
-    "backend/app/modules/catalog/features/service.py": 1915,
+    "backend/app/modules/catalog/features/service.py": 1916,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups can't read a dataset, as stored or as a publish plans
     # it, and whether one dataset's readers reach past another's, today or by

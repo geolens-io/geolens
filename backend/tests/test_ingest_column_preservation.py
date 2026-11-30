@@ -586,7 +586,7 @@ class TestSocrataColonColumns:
 
     async def test_sampling_survives_colon_columns_in_place(self, test_db_session):
         """Pre-existing tables keep their colon columns; get_sample_values
-        must not raise (the _sql_quote_ident backslash-escape leg)."""
+        must not raise (the quote_ident_for_text backslash-escape leg)."""
         from app.processing.ingest.metadata import get_column_info, get_sample_values
 
         table = _table_id("tst_socrata_raw")

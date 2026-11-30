@@ -29,10 +29,7 @@ from app.modules.catalog.authorization import (
     visible_vrt_extents,
     visible_vrt_source_counts,
 )
-from app.modules.catalog.datasets.domain._sql_safety import (
-    SAFE_TABLE_NAME_RE,
-    _safe_column_ref,
-)
+from app.modules.catalog.datasets.domain._sql_safety import SAFE_TABLE_NAME_RE
 from app.modules.catalog.datasets.domain.service_analysis import LayerFilter, _json_safe
 from app.modules.catalog.datasets.domain.models import (
     AttributeMetadata,
@@ -42,6 +39,7 @@ from app.modules.catalog.datasets.domain.models import (
 )
 from app.platform.assets.keys import is_public_asset_key
 from app.platform.extensions import get_catalog_port
+from app.platform.sql_text import quote_ident_for_text
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -386,7 +384,7 @@ def _projected_columns(column_info: list[dict]) -> list[dict]:
 
 def _build_select_cols(column_info: list[dict]) -> list[str]:
     """Return the quoted non-geometry columns to project, `gid` always present."""
-    return [_safe_column_ref(c["name"]) for c in _projected_columns(column_info)]
+    return [quote_ident_for_text(c["name"]) for c in _projected_columns(column_info)]
 
 
 def is_sortable_column(name: str, data_type: str | None) -> bool:
@@ -514,14 +512,14 @@ def _build_where_filters(
             continue
         param_key = f"f_{col_name}"
         # Quoted, for the same reason as _build_select_cols.
-        as_text = f"CAST({_safe_column_ref(col_name)} AS text)"
+        as_text = f"CAST({quote_ident_for_text(col_name)} AS text)"
         clause = f"{as_text} ILIKE :{param_key}"
         bind_params[param_key] = f"%{search_term}%"
         if codes := label_codes.get(col_name):
             lhs, codes_ref = as_text, f"CAST(:fc_{col_name} AS text[])"
             if (col_type := column_types[col_name]) in _NUMBER_TYPES:
                 codes = [code for code in codes if _is_number_text(code, col_type)]
-                lhs = _safe_column_ref(col_name)
+                lhs = quote_ident_for_text(col_name)
                 codes_ref = f"CAST({codes_ref} AS {col_type}[])"
             clause += f" OR {lhs} = ANY({codes_ref})"
             bind_params[f"fc_{col_name}"] = codes
@@ -694,7 +692,7 @@ async def get_dataset_rows(
         name = next((c for c in sortable_columns(cols) if c == sort), None)
         if name is None:
             raise InvalidSortColumn(sort)
-        sort_col = _safe_column_ref(name)
+        sort_col = quote_ident_for_text(name)
 
     label_codes = (
         await _label_matched_codes(db, dataset_id, filters)

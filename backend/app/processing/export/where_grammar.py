@@ -28,6 +28,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.platform.sql_text import quote_ident
+
 _REFUSED = "Disallowed expression in WHERE clause: {}"
 _SINGLE = "Only a single WHERE expression is allowed"
 _SYNTAX = "Invalid WHERE syntax: {}"
@@ -226,10 +228,6 @@ def _fold(word: str) -> str:
     return "".join(c.lower() if "A" <= c <= "Z" else c for c in word)
 
 
-def _quote(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 class _Parser:
     def __init__(self, tokens: list[_Token], columns: Sequence[str] | None):
         self.tokens = tokens
@@ -376,7 +374,7 @@ class _Parser:
             sign = "-" if token.text == "-" else ""
             return sign + self.signed_number()
         if token.kind == "ident":
-            return _quote(self.resolve(token.text, quoted=True))
+            return quote_ident(self.resolve(token.text, quoted=True))
         if token.kind == "word":
             folded = _fold(token.text)
             if folded in ("true", "false", "null"):
@@ -386,7 +384,7 @@ class _Parser:
                 raise ValueError(_REFUSED.format("function call"))
             if folded in _RESERVED_WORDS:
                 raise ValueError(_REFUSED.format(token.text))
-            return _quote(self.resolve(token.text, quoted=False))
+            return quote_ident(self.resolve(token.text, quoted=False))
         raise ValueError(_SYNTAX.format(f"unexpected {token.text!r}"))
 
     def signed_number(self) -> str:

@@ -64,7 +64,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # The two ingest modules the 2026-08-11 alert batch landed in. Both build SQL
-# by interpolating identifiers that _qtable/_sql_quote_ident validate first.
+# by interpolating identifiers that _qtable/quote_ident_for_text validate first.
 GUARDED_MODULES = (
     "backend/app/processing/ingest/metadata_projection.py",
     "backend/app/processing/ingest/metadata_extent.py",
@@ -435,8 +435,20 @@ def _path_sink_lines(source: str) -> set[int]:
 
 
 def _dynamic_sql_lines(source: str) -> set[int]:
-    """1-based start line of every dynamic ``text()`` argument in a module."""
-    return set(_dynamic_text_sites(source))
+    """1-based start line of every dynamic ``text()`` or ``exec_driver_sql()`` argument."""
+    driver_sql = {
+        node.args[0].lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and node.args
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "exec_driver_sql"
+        and not (
+            isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        )
+    }
+    return set(_dynamic_text_sites(source)) | driver_sql
 
 
 def _print_call_lines(source: str) -> set[int]:
