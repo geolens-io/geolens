@@ -27598,8 +27598,10 @@ export interface operations {
                 offset?: number;
                 /** @description Alias of `offset`, the name ArcGIS clients send. When both are given, a non-zero `offset` must equal it. */
                 startindex?: number | null;
-                /** @description Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. */
+                /** @description Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`. */
                 after_gid?: number | null;
+                /** @description Comma-separated properties to order the features by, each ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending, so an unencoded `+` works. The sortable properties are the collection's queryables other than geometry; any other name is refused with 400. Features with equal keys are ordered by id, NULLs sort last in both directions, and pages link by `offset`. A collection whose source isn't a table with a unique feature id, such as a registered view or materialized view, refuses `sortby` with 400. Deprecated: until 2027-02-26, on a collection whose table has a column named `sortby` this parameter still filters that column for equality and doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for a number. */
+                sortby?: string | null;
                 /** @description Bounding box: minx,miny,maxx,maxy */
                 bbox?: string | null;
                 /** @description OGC datetime interval: instant, start/end, ../end, start/.. */

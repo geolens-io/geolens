@@ -20,6 +20,8 @@ from sqlalchemy import types as sa_types
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.feature_ids import GID_UNUSABLE_SQL
+from app.core.db.sqlstate import TABLE_ABSENT, WRONG_OBJECT_TYPE, sqlstate
 from app.core.db.pg_ranges import (
     INT8_MAX,
     INT8_MIN,
@@ -351,6 +353,11 @@ async def _table_columns(
     ]
 
 
+async def live_column_names(db: AsyncSession, table_name: str) -> set[str]:
+    """The data table's live column names, any relation kind; empty when it's missing."""
+    return {name for name, _, _ in await _table_columns(db, table_name)}
+
+
 async def unknown_property_detail(
     db: AsyncSession, error: UnknownPropertyError, table_name: str, *, registered: bool
 ) -> str:
@@ -391,6 +398,45 @@ async def feature_table_exists(db: AsyncSession, table_name: str) -> bool:
         ).bindparams(schema=schema, tn=table_name)
     )
     return bool(result.scalar_one())
+
+
+async def lock_if_feature_ids_unique(db: AsyncSession, table_name: str) -> bool | None:
+    """Lock the data table for the transaction; whether it has one row per ``gid``.
+
+    ACCESS SHARE, held to the transaction's end, blocks the DDL that could
+    change the answer (dropping the index, a rename, a rewrite). As the
+    transaction's first statement it also precedes a REPEATABLE READ
+    snapshot, so a read in that snapshot reads the table judged.
+
+    Registration's rule for a table's ``gid`` (``GID_UNUSABLE_SQL``), on a
+    plain or partitioned table; any other kind, such as a view or a
+    materialized view, is False. None when the table doesn't exist.
+    """
+    quoted = get_catalog_port().quote_table(table_name)
+    try:
+        # A savepoint takes no snapshot, so the lock still comes first.
+        async with db.begin_nested():
+            # codeql[py/sql-injection] table identifier from quote_table, which validates it
+            await db.execute(text(f"LOCK TABLE {quoted} IN ACCESS SHARE MODE"))
+    except DBAPIError as exc:
+        code = sqlstate(exc)
+        if code in TABLE_ABSENT:
+            return None
+        # LOCK TABLE refuses a materialized view or a foreign table.
+        if code == WRONG_OBJECT_TYPE:
+            return False
+        raise
+    result = await db.execute(
+        text(
+            # codeql[py/sql-injection] GID_UNUSABLE_SQL is a constant; the table is bound
+            f"SELECT c.relkind IN ('r', 'p') AND a.attnum IS NOT NULL "
+            f"AND NOT {GID_UNUSABLE_SQL} "
+            "FROM pg_class c LEFT JOIN pg_attribute a "
+            "ON a.attrelid = c.oid AND a.attname = 'gid' AND NOT a.attisdropped "
+            "WHERE c.oid = to_regclass(:qualified)"
+        ).bindparams(qualified=quoted)
+    )
+    return bool(result.scalar_one_or_none())
 
 
 async def get_feature_queryable_columns(
@@ -580,6 +626,7 @@ async def get_features(
     cql2_where: str | None = None,
     cql2_binds: Sequence | None = None,
     ids_only: bool = False,
+    sort: Sequence[tuple[str, bool]] = (),
 ) -> FeaturePage:
     """Fetch paginated features from a data table as GeoJSON-ready dicts.
 
@@ -590,9 +637,13 @@ async def get_features(
     ``feature_batches`` read with ``read_features_json``.
     ``cql2_where``/``cql2_binds`` must come from
     ``app.standards.ogc.filtering``, the only sanctioned
-    producer of typed CQL2 binds. Raises ValueError (400) on a bad property
+    producer of typed CQL2 binds. ``sort`` orders the page by (column,
+    descending) keys, NULLs last, then by ``gid``; it needs ``ids_only`` and
+    pages by ``offset``. Raises ValueError (400) on a bad property
     filter or an out-of-int8 pagination integer.
     """
+    if sort and (not ids_only or after_gid is not None):
+        raise TypeError("sort needs ids_only and offset paging")
     # Pagination integers reach the driver untyped, and FastAPI's
     # `int` has no upper bound. A value outside int8 can't be encoded at all
     # — asyncpg raises a bare DBAPIError (SQLSTATE 22000) from its encode
@@ -657,8 +708,12 @@ async def get_features(
     if ids_only:
         select_cols = "gid, size"
         size = await _estimated_row_size(db, table_name, with_geometry=with_geometry)
+        sort_cols = "".join(
+            f', {quote_ident_for_text(column)} AS "Sort{i}"'
+            for i, (column, _) in enumerate(sort)
+        )
         row_source = (
-            f"(SELECT gid, {size} AS size FROM "
+            f"(SELECT gid, {size} AS size{sort_cols} FROM "
             f"{get_catalog_port().quote_table(table_name)} t {where_sql})"
         )
     else:
@@ -666,7 +721,13 @@ async def get_features(
             db, table_name, with_geometry=with_geometry, where_sql=where_sql
         )
 
-    page_sql = f"FROM {row_source} t ORDER BY gid LIMIT :limit"
+    # gid breaks ties, so offset pages over equal sort keys neither repeat
+    # nor skip a feature.
+    order_by = "".join(
+        f'"Sort{i}" {"DESC" if descending else "ASC"} NULLS LAST, '
+        for i, (_, descending) in enumerate(sort)
+    )
+    page_sql = f"FROM {row_source} t ORDER BY {order_by}gid LIMIT :limit"
     if not use_keyset:
         page_sql += " OFFSET :offset"
         bind_values["offset"] = offset
@@ -782,8 +843,13 @@ async def read_features_json(
     *,
     has_geometry: bool = True,
     include_geometry: bool = True,
+    in_given_order: bool = False,
 ) -> list[str]:
     """The features *gids* name, in gid order, each as GeoJSON Feature text.
+
+    With ``in_given_order`` they come in the order of their gids' first place
+    in *gids*. A view can repeat a gid, so every row is kept, and rows sharing
+    a gid come together.
 
     *gids* come from the database, so they bind in the column's own type: a
     legacy table's numeric ``gid`` can lie beyond int8.
@@ -809,11 +875,20 @@ async def read_features_json(
             f"FROM {row_source} t ORDER BY gid"
         ).bindparams(gids=list(gids))
     )
-    return [
-        f'{{"type":"Feature","id":{int(gid)},'
-        f'"geometry":{geometry_json or "null"},"properties":{properties_json}}}'
+    features = [
+        (
+            gid,
+            f'{{"type":"Feature","id":{int(gid)},'
+            f'"geometry":{geometry_json or "null"},"properties":{properties_json}}}',
+        )
         for gid, geometry_json, properties_json in result.all()
     ]
+    if not in_given_order:
+        return [feature for _, feature in features]
+    by_gid: dict = {gid: [] for gid in gids}
+    for gid, feature in features:
+        by_gid[gid].append(feature)
+    return [feature for group in by_gid.values() for feature in group]
 
 
 async def get_features_geojson_z(

@@ -26,7 +26,7 @@ from sqlalchemy import case, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.sqlstate import sqlstate
+from app.core.db.sqlstate import WRONG_OBJECT_TYPE, sqlstate
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
 from app.core.record_types import capabilities
@@ -61,8 +61,6 @@ TEMPORAL_TYPES = frozenset(
 # The name is spliced into SQL, quoted, so only plain names qualify.
 _PLAIN_COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _GID_FLOOR = -(2**63)
-# LOCK TABLE on a foreign table or a materialized view.
-WRONG_OBJECT_TYPE = "42809"
 
 # What would make a delete reach past the rows a batch picked, or skip them,
 # or change rows behind the batch's count. tgtype bit 8 is DELETE.
