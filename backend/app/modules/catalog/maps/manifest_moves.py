@@ -10,7 +10,9 @@ from typing import Any, NamedTuple
 from app.core.csv_safety import NUMERIC_SQL_TYPES
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.processing_port import PendingManifestDataset
 from app.core.record_types import capabilities
+from app.modules.catalog.authorization import AudienceEnd, planned_audience_query
 from app.modules.catalog.datasets.domain.service import (
     is_aggregate_number_type,
     is_date_type,
@@ -38,6 +40,7 @@ from app.modules.catalog.maps.manifest_columns import (
     number_columns,
 )
 from app.modules.catalog.maps.manifest_layers import kept_layer
+from app.modules.catalog.maps.manifest_sharing import planned_dataset
 from app.modules.catalog.maps.manifest_messages import (
     DATASET_NOT_READY,
     MOVED_LAYER_RESTYLED,
@@ -88,12 +91,20 @@ _DEFAULT_COLORMAPS = ("", "gray")
 
 class Target(NamedTuple):
     """The dataset the manifest names for a layer key, None when it names
-    none, and that dataset as the caller reads it, None when they can't or it
-    isn't ready; and the layer as the manifest styles it."""
+    none or one the request creates, and that dataset as the caller reads
+    it, None when they can't or it isn't ready; the layer as the manifest
+    styles it; and, in a dry run, what the request's own entry for that
+    dataset publishes."""
 
     dataset_id: uuid.UUID | None
     dataset: Any
     layer: MapLayerInput
+    planned: PendingManifestDataset | None = None
+
+    @property
+    def readable(self) -> bool:
+        """The caller reads the dataset, or it is their own entry's."""
+        return self.dataset is not None or self.planned is not None
 
 
 def _geometry(dataset: Any) -> str:
@@ -293,10 +304,14 @@ class Moves(NamedTuple):
 def _repointed(
     stored: Iterable[tuple[MapLayer, Any]], targets: Mapping[str, Target]
 ) -> Iterator[tuple[MapLayer, Any, Target]]:
-    """Each matched keyed layer whose manifest names another dataset."""
+    """Each matched keyed layer whose manifest names another dataset, one
+    the request creates included."""
     for layer, was in stored:
         target = targets.get(layer.manifest_key) if layer.manifest_key else None
-        if target is not None and target.dataset_id not in (None, layer.dataset_id):
+        if target is not None and (
+            target.dataset_id not in (None, layer.dataset_id)
+            or (target.dataset_id is None and target.planned is not None)
+        ):
             yield layer, was, target
 
 
@@ -306,7 +321,7 @@ def _moving(
     """Each of those whose manifest dataset the caller can read, on a stored
     dataset the caller can read."""
     for layer, was, target in _repointed(stored, targets):
-        if was is not None and target.dataset is not None:
+        if was is not None and target.readable:
             yield layer, was, target
 
 
@@ -317,19 +332,57 @@ async def widening_moves(
     dashboard: Any,
     *,
     kept: bool,
-) -> set[tuple[uuid.UUID, uuid.UUID]]:
-    """The ``(from, to)`` dataset pairs of the layers a publish moves where
-    somebody who reads ``to`` may be unable to read ``from``: all of them for
-    a ``kept`` publish, and otherwise those the save would refuse under the
-    map's ``dashboard`` (``stranding_moves``). Only moves between datasets
-    the caller can read are judged, so one it can't read answers as one that
-    doesn't exist."""
-    pairs = [
-        (layer.dataset_id, to.dataset_id) for layer, _, to in _moving(stored, targets)
+    pending: Mapping[str | uuid.UUID, PendingManifestDataset],
+    publisher_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    """The ids of the layers a publish moves where somebody who reads the
+    dataset a layer moves to may be unable to read the one it leaves: all of
+    them for a ``kept`` publish, and otherwise those the save would refuse
+    under the map's ``dashboard`` (``stranding_moves``). Only moves between
+    datasets the caller can read are judged, so one it can't read answers
+    as one that doesn't exist. An end the request's own entry publishes, in
+    ``pending`` by dataset id or as the target's plan, is judged on what
+    that entry leaves, owned by ``publisher_id`` when the entry creates it."""
+    if not kept and can_drop_widgets(dashboard):
+        return set()
+    stated: dict[uuid.UUID, AudienceEnd] = {}
+
+    async def end(
+        dataset_id: uuid.UUID | None,
+        dataset: Any,
+        planned: PendingManifestDataset | None,
+    ) -> AudienceEnd:
+        if planned is None and dataset_id is not None:
+            return dataset_id
+        if dataset_id is not None and dataset_id in stated:
+            return stated[dataset_id]
+        shown = planned_dataset(None, dataset_id, dataset, planned)
+        query = await planned_audience_query(
+            session,
+            dataset_id=shown.dataset_id,
+            owner_id=publisher_id,
+            visibility=shown.visibility,
+            record_status=shown.record_status,
+            shared_with=shown.groups,
+        )
+        if dataset_id is not None:
+            stated[dataset_id] = query
+        return query
+
+    moves = [
+        (
+            layer.id,
+            await end(layer.dataset_id, was, pending.get(layer.dataset_id)),
+            await end(to.dataset_id, to.dataset, to.planned),
+        )
+        for layer, was, to in _moving(stored, targets)
     ]
+    pairs = [(was, now) for _, was, now in moves]
     if kept:
-        return await widening_pairs(session, pairs)
-    return await stranding_moves(session, dashboard, pairs)
+        widening = await widening_pairs(session, pairs)
+    else:
+        widening = await stranding_moves(session, dashboard, pairs)
+    return {layer_id for layer_id, was, now in moves if (was, now) in widening}
 
 
 def unsettled_sources(
@@ -375,13 +428,47 @@ def _stranded(layer: MapLayer) -> dict[str, Any]:
     )
 
 
+def _judged_once_published(
+    layer: MapLayer, dashboard: Any, widens: bool
+) -> dict[str, Any]:
+    """The warning for a layer moving to a dataset that isn't published
+    yet: it takes the manifest's styling when the move ``widens`` who reads
+    it, and its styling is judged once the dataset is published otherwise."""
+    key = short(layer.manifest_key)
+    if not widens:
+        return message(
+            DATASET_NOT_READY,
+            "warning",
+            f"Layer {key} moves to the dataset the manifest names once that "
+            "dataset is published, and its styling is judged then: where it "
+            "doesn't fit, the layer takes the manifest's styling.",
+            fix="Send the maps again once the dataset's job finishes.",
+            layer=layer.manifest_key,
+        )
+    removed = (
+        " Its dashboard widgets are removed."
+        if drop_repointed(dashboard, [layer.id]) is not dashboard
+        else ""
+    )
+    return message(
+        MOVED_LAYER_RESTYLED,
+        "warning",
+        f"Layer {key} moves to the dataset the manifest names once that "
+        "dataset is published, and takes the manifest's styling, because "
+        "some who can read it can't read the dataset the layer left, so the "
+        f"layer's earlier styling isn't carried over.{removed}",
+        fix="Check the layer's styling in GeoLens.",
+        layer=layer.manifest_key,
+    )
+
+
 def move_kept_layers(
     stored: Iterable[tuple[MapLayer, Any]],
     targets: Mapping[str, Target],
     dashboard: Any,
     *,
     kept: bool,
-    widening: Collection[tuple[uuid.UUID, uuid.UUID]],
+    widening: Collection[uuid.UUID],
 ) -> Moves:
     """When the publish ``kept`` the map's styling: each matched keyed layer
     whose manifest dataset is another one the caller can read.
@@ -391,13 +478,18 @@ def move_kept_layers(
     manifest's styling, loses its widgets as any layer moved to another
     dataset does, and gets a warning naming what didn't fit. A layer on a
     dataset the caller can't read stays as it is, since its styling can't be
-    judged without reading that dataset. ``widening`` holds the moves
-    ``widening_moves`` found widening who reads the layer; such a move is an
+    judged without reading that dataset. ``widening`` holds the layers
+    ``widening_moves`` found widening who reads them; such a move is an
     error when the map's dashboard holds widgets this server can't read,
     since it can't remove them. When the publish replaces the styling, only
     those errors apply, and a layer it moves from a dataset the caller can't
     read to one it can is one of them: the caller reads the new dataset and
     not the old, so the move widens without any audience read.
+
+    In a dry run a layer may move to a dataset the request publishes and the
+    caller can't read yet, such as one it creates: its styling is judged
+    once that dataset is published, so the move answers a warning, or A073
+    or A099 where it already widens.
     """
     moves = Moves({}, [], [], [])
     if not kept:
@@ -405,15 +497,20 @@ def move_kept_layers(
             moves.errors.extend(
                 _stranded(layer)
                 for layer, was, target in _repointed(stored, targets)
-                if target.dataset is not None
-                and (was is None or (layer.dataset_id, target.dataset_id) in widening)
+                if target.readable and (was is None or layer.id in widening)
             )
         return moves
     widgets = stored_widgets(dashboard)
     for layer, was, target in _moving(stored, targets):
         as_stored = kept_layer(layer)
         on_layer = [w for w in widgets if getattr(w, "layer_id", None) == layer.id]
-        widens = (layer.dataset_id, target.dataset_id) in widening
+        widens = layer.id in widening
+        if target.dataset is None:
+            if widens and not can_drop_widgets(dashboard):
+                moves.errors.append(_stranded(layer))
+            else:
+                moves.warnings.append(_judged_once_published(layer, dashboard, widens))
+            continue
         misfits = styling_misfits(
             as_stored, on_layer, was, target.dataset, widens=widens
         )

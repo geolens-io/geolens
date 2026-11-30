@@ -2513,36 +2513,322 @@ async def test_replace_refuses_moving_a_layer_off_a_dataset_the_caller_cant_read
     assert await _rows(test_db_session, created.map_id) == rows
 
 
-async def test_a_kept_layer_on_a_dataset_the_request_creates_isnt_judged_yet(
-    test_db_session, clean_tables
-):
-    """A dataset the request creates has no geometry or columns to judge the
-    layer's styling on until it is published."""
+async def _dry_run_over(session, user, entry, *changes, groups=None):
+    """A dry run of the map ``entry`` in a request that also publishes the
+    datasets ``changes``: each a ``(key, dataset id, visibility)``, the id
+    None for one it creates and the visibility None keeping the dataset's.
+    ``groups`` maps a key to the group ids its entry decided to share with."""
     from app.processing.ingest.manifest_maps import run_manifest_maps
     from app.processing.ingest.manifest_schemas import ManifestApplyEntryResult
     from tests.test_manifest_maps_apply import _maps_only
     from tests.test_manifest_maps_dry_run import _local_dataset_entry
 
-    admin = await _admin(test_db_session)
-    dataset_id = await _dataset(test_db_session, admin.id)
-    await _apply(test_db_session, admin, _publish(dataset_id))
     request = _maps_only(
-        _entry(
-            "qgis-map-parks",
-            _layer("parks", dataset_key="qgis-new"),
-            _layer("names", dataset_id=str(dataset_id)),
-            styling="keep",
-        ),
-        datasets=[_local_dataset_entry("qgis-new")],
+        entry,
+        datasets=[
+            {
+                **_local_dataset_entry(key),
+                **({"visibility": visibility} if visibility else {}),
+            }
+            for key, _, visibility in changes
+        ],
         dry_run=True,
     )
     results = [
-        ManifestApplyEntryResult(dataset_key="qgis-new", action="create", message="m")
+        ManifestApplyEntryResult(
+            dataset_key=key,
+            action="create" if dataset_id is None else "update",
+            message="m",
+            dataset_id=dataset_id,
+        )
+        for key, dataset_id, _ in changes
     ]
+    for result in results:
+        if result.dataset_key in (groups or {}):
+            result.decide(None, [], False, group_ids=groups[result.dataset_key])
+    [result] = await run_manifest_maps(session, request, user, results)
+    return result
 
-    [result] = await run_manifest_maps(test_db_session, request, admin, results)
 
-    assert _codes(result) == []
+async def _styled_map(session, user, dataset_id) -> uuid.UUID:
+    """A map whose parks layer on ``dataset_id`` carries a category only its
+    readers know."""
+    styled = _entry(
+        "qgis-map-parks", _layer("parks", dataset_id=str(dataset_id), **_SECRET)
+    )
+    [created] = (await _apply(session, user, styled)).maps
+    return created.map_id
+
+
+@pytest.mark.parametrize(
+    ("stored", "created", "expected"),
+    [("public", None, "A052"), ("private", "public", "A073")],
+    ids=["judged-once-published", "widens"],
+)
+async def test_a_kept_move_onto_a_dataset_the_request_creates_warns(
+    test_db_session, clean_tables, stored, created, expected
+):
+    """A dataset the request creates has no geometry or columns to judge the
+    layer's styling on until it is published, but its planned audience
+    already says whether the move widens who reads the layer."""
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id, visibility=stored)
+    await _styled_map(test_db_session, admin, dataset_id)
+    entry = _entry(
+        "qgis-map-parks", _layer("parks", dataset_key="qgis-new"), styling="keep"
+    )
+
+    result = await _dry_run_over(
+        test_db_session, admin, entry, ("qgis-new", None, created)
+    )
+
+    assert (result.action, _codes(result)) == (
+        "update",
+        [(expected, "warning", "parks")],
+    )
+    if expected == "A073":
+        assert "can't read the dataset the layer left" in result.messages[0].message
+
+
+@pytest.mark.parametrize(
+    ("stored", "planned", "widens"),
+    [
+        ("private", "public", True),
+        ("private", "private", False),
+        ("private", None, False),
+        ("public", "private", False),
+    ],
+    ids=["widened", "unchanged", "kept", "narrowed"],
+)
+async def test_a_kept_move_onto_a_dataset_the_request_replaces_is_judged_as_planned(
+    test_db_session, clean_tables, stored, planned, widens
+):
+    """The move is judged on the level the request publishes the dataset
+    at, not the level it has before the publish."""
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id, visibility="private")
+    second = await _dataset(test_db_session, admin.id, visibility=stored)
+    await _styled_map(test_db_session, admin, first)
+    entry = _entry(
+        "qgis-map-parks", _layer("parks", dataset_id=str(second)), styling="keep"
+    )
+
+    result = await _dry_run_over(
+        test_db_session, admin, entry, ("qgis-second", second, planned)
+    )
+
+    assert _warnings(result) == ([("A073", "warning", "parks")] if widens else [])
+
+
+@pytest.mark.parametrize(
+    ("stored", "planned", "widens"),
+    [("private", "public", False), ("public", "private", True)],
+    ids=["widened", "narrowed"],
+)
+async def test_a_kept_move_off_a_dataset_the_request_replaces_is_judged_as_planned(
+    test_db_session, clean_tables, stored, planned, widens
+):
+    """The dataset the layer leaves is judged at the level the request
+    publishes it at too."""
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id, visibility=stored)
+    second = await _dataset(test_db_session, admin.id, visibility="public")
+    await _styled_map(test_db_session, admin, first)
+    entry = _entry(
+        "qgis-map-parks", _layer("parks", dataset_id=str(second)), styling="keep"
+    )
+
+    result = await _dry_run_over(
+        test_db_session, admin, entry, ("qgis-first", first, planned)
+    )
+
+    assert _warnings(result) == ([("A073", "warning", "parks")] if widens else [])
+
+
+@pytest.mark.parametrize(
+    ("stored", "planned", "widens"),
+    [(("g1",), ("g1", "g2"), True), (("g1", "g2"), ("g1",), False)],
+    ids=["group-added", "group-removed"],
+)
+async def test_a_kept_move_is_judged_on_the_groups_the_request_shares_with(
+    test_db_session, clean_tables, stored, planned, widens
+):
+    """A restricted dataset the request shares with exactly the groups it
+    plans is judged on those groups, an empty one included, in place of the
+    groups it has."""
+    admin = await _admin(test_db_session)
+    groups = {"g1": await _group(test_db_session), "g2": await _group(test_db_session)}
+    first = await _dataset(test_db_session, admin.id, visibility="restricted")
+    second = await _dataset(test_db_session, admin.id, visibility="restricted")
+    await _share(test_db_session, first, groups["g1"])
+    await _share(test_db_session, second, *(groups[g] for g in stored))
+    await _styled_map(test_db_session, admin, first)
+    entry = _entry(
+        "qgis-map-parks", _layer("parks", dataset_id=str(second)), styling="keep"
+    )
+
+    result = await _dry_run_over(
+        test_db_session,
+        admin,
+        entry,
+        ("qgis-second", second, None),
+        groups={"qgis-second": [groups[g] for g in planned]},
+    )
+
+    assert _warnings(result) == ([("A073", "warning", "parks")] if widens else [])
+
+
+@pytest.mark.parametrize("styling", ["keep", "replace"])
+@pytest.mark.parametrize(
+    ("stored", "planned", "refused"),
+    [
+        ("public", "private", False),
+        ("private", "public", True),
+        (None, "private", False),
+        (None, "public", True),
+    ],
+    ids=["narrowed", "widened", "created-private", "created-public"],
+)
+async def test_a_dry_run_refuses_a_move_under_a_newer_dashboard_as_planned(
+    test_db_session, clean_tables, styling, stored, planned, refused
+):
+    """Under a dashboard whose widgets can't be removed, a move onto a
+    dataset the request publishes is refused only where the level it
+    publishes widens who reads the layer."""
+    from sqlalchemy import update
+
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id, visibility="private")
+    map_id = await _styled_map(test_db_session, admin, first)
+    [parks] = await _layers(test_db_session, map_id)
+    widget = {**_HISTOGRAM, "v": 2, "id": _WIDGET_ID, "layer_id": str(parks.id)}
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == map_id)
+        .values(dashboard_config={"version": 2, "widgets": [widget]})
+    )
+    await test_db_session.commit()
+    second = (
+        None
+        if stored is None
+        else await _dataset(test_db_session, admin.id, visibility=stored)
+    )
+    layer = (
+        _layer("parks", dataset_key="qgis-second")
+        if second is None
+        else _layer("parks", dataset_id=str(second))
+    )
+    entry = _entry("qgis-map-parks", layer, styling=styling)
+
+    result = await _dry_run_over(
+        test_db_session, admin, entry, ("qgis-second", second, planned)
+    )
+
+    refusals = [layer for code, _, layer in _codes(result) if code == "A099"]
+    assert (refusals, result.action) == (
+        (["parks"], "error") if refused else ([], "update")
+    )
+
+
+_JUDGED_LATER = ("A052", "warning", "parks")
+_RESTYLED = ("A073", "warning", "parks")
+
+
+@pytest.mark.parametrize(
+    ("left", "created", "expected"),
+    [
+        ("public", "internal", [_JUDGED_LATER]),
+        ("private", "private", [_JUDGED_LATER]),
+        ("private", "public", [_RESTYLED]),
+    ],
+    ids=["left-made-public", "both-private", "created-public"],
+)
+async def test_a_kept_move_between_two_datasets_the_request_publishes(
+    test_db_session, clean_tables, left, created, expected
+):
+    """A move whose two ends the request both publishes is judged on both
+    plans, the created dataset owned by the publisher: off a stored private
+    dataset made public onto a created internal one doesn't widen, and
+    neither does one between the publisher's two private datasets."""
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id, visibility="private")
+    await _styled_map(test_db_session, admin, first)
+    entry = _entry(
+        "qgis-map-parks", _layer("parks", dataset_key="qgis-new"), styling="keep"
+    )
+
+    result = await _dry_run_over(
+        test_db_session,
+        admin,
+        entry,
+        ("qgis-first", first, left),
+        ("qgis-new", None, created),
+    )
+
+    assert _warnings(result) == expected
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [("replaced", []), ("created", [_RESTYLED])],
+)
+async def test_a_kept_move_judges_a_created_dataset_as_the_publishers(
+    client, admin_auth_header, test_db_session, clean_tables, target, expected
+):
+    """A replaced dataset keeps its stored owner, so another owner's private
+    dataset onto that owner's dataset made private doesn't widen; a dataset
+    the request creates is the publisher's, so the same move onto it does."""
+    admin = await _admin(test_db_session)
+    other, _ = await _person(client, test_db_session, admin_auth_header)
+    first = await _dataset(test_db_session, other.id, visibility="private")
+    second = await _dataset(test_db_session, other.id, visibility="internal")
+    await _styled_map(test_db_session, admin, first)
+    if target == "created":
+        layer = _layer("parks", dataset_key="qgis-new")
+        change = ("qgis-new", None, "private")
+    else:
+        layer = _layer("parks", dataset_id=str(second))
+        change = ("qgis-second", second, "private")
+    entry = _entry("qgis-map-parks", layer, styling="keep")
+
+    result = await _dry_run_over(test_db_session, admin, entry, change)
+
+    assert _warnings(result) == expected
+
+
+async def test_a_dry_run_move_off_a_busy_dataset_onto_a_created_one_waits(
+    test_db_session, clean_tables
+):
+    """A kept layer on a dataset another job is still writing can't move to a
+    dataset the request creates yet: the dry run answers A052 as an error, as
+    it does for a move onto a stored dataset."""
+    from app.platform.jobs.models import IngestJob
+
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id, visibility="private")
+    await _styled_map(test_db_session, admin, first)
+    test_db_session.add(
+        IngestJob(
+            dataset_id=first,
+            source_filename="parks.fgb",
+            created_by=admin.id,
+            status="pending",
+            user_metadata={"manifest_key": "qgis-first"},
+        )
+    )
+    await test_db_session.commit()
+    entry = _entry(
+        "qgis-map-parks", _layer("parks", dataset_key="qgis-new"), styling="keep"
+    )
+
+    result = await _dry_run_over(
+        test_db_session, admin, entry, ("qgis-new", None, "public")
+    )
+
+    assert (result.action, _codes(result)) == (
+        "error",
+        [("A052", "error", "parks")],
+    )
 
 
 @pytest.mark.parametrize("held_by", ["this-request", "earlier-job"])
