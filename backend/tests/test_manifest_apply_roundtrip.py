@@ -279,6 +279,34 @@ class TestManifestApplyEndpointRoundTrip:
         )
         queue.assert_not_awaited()
 
+    async def test_a_version_2_refusal_names_the_upload_to_send(
+        self,
+        client: AsyncClient,
+        editor_auth_header: dict,
+        clean_tables,
+    ):
+        payload = _manifest_payload(
+            _dataset_payload(
+                key="editor-local-v2",
+                title="Editor local v2",
+                uri="parks.geojson",
+            )
+        )
+        payload["manifest_version"] = "2"
+        payload["client"] = {"id": "geolens-qgis", "version": "0.2.0"}
+        for entry in payload["datasets"]:
+            entry.pop("description", None)
+
+        response = await client.post(
+            "/ingest/manifest/apply",
+            json={**payload, "dry_run": True},
+            headers=editor_auth_header,
+        )
+
+        assert response.status_code == 200, response.text
+        message = response.json()["results"][0]["message"]
+        assert "upload:<job_id>" in message and "POST /api/ingest/upload" in message
+
     async def test_endpoint_dry_run_does_not_write_or_defer(
         self,
         client: AsyncClient,
