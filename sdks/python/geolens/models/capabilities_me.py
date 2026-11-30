@@ -24,7 +24,8 @@ class CapabilitiesMe:
     """
     Attributes:
         username (str): Signed-in account.
-        permissions (list[str]): Capabilities the account holds.
+        permissions (list[str]): Capabilities the account holds. An API key's `key.scope` can narrow what a request may
+            do, so check it as well before offering an action.
         key (CapabilitiesKey | None): Present only when the request authenticated with an API key.
         remaining_dataset_quota (int | None): Datasets the account can still create, or null when uncapped.
         database_connections (list[CapabilitiesDatabaseConnection] | Unset): Database connections the deployment

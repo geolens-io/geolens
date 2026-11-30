@@ -8515,7 +8515,7 @@ export interface components {
             username: string;
             /**
              * Permissions
-             * @description Capabilities the account holds.
+             * @description Capabilities the account holds. An API key's `key.scope` can narrow what a request may do, so check it as well before offering an action.
              */
             permissions: string[];
             /** @description Present only when the request authenticated with an API key. */

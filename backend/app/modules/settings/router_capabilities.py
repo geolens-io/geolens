@@ -85,7 +85,13 @@ class CapabilitiesDatabaseConnection(BaseModel):
 
 class CapabilitiesMe(BaseModel):
     username: str = Field(description="Signed-in account.")
-    permissions: list[str] = Field(description="Capabilities the account holds.")
+    permissions: list[str] = Field(
+        description=(
+            "Capabilities the account holds. An API key's `key.scope` can "
+            "narrow what a request may do, so check it as well before "
+            "offering an action."
+        )
+    )
     key: CapabilitiesKey | None = Field(
         description="Present only when the request authenticated with an API key."
     )

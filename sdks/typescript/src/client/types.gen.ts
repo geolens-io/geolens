@@ -2398,7 +2398,7 @@ export type CapabilitiesMe = {
     /**
      * Permissions
      *
-     * Capabilities the account holds.
+     * Capabilities the account holds. An API key's `key.scope` can narrow what a request may do, so check it as well before offering an action.
      */
     permissions: Array<string>;
     /**
