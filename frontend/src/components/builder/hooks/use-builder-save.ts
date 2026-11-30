@@ -292,6 +292,10 @@ function doCapture(
     return;
   }
   const captureExpectedUpdatedAt = expectedUpdatedAt ?? cachedMap?.updated_at;
+  // An auto capture that opens a map holding only one of the two images
+  // uploads just the missing one, so it never replaces a stored thumbnail.
+  const uploadsThumbnail = !cachedMap?.thumbnail_url;
+  const uploadsOgImage = !cachedMap?.og_image_url;
 
   const onRender = () => {
     // An edit made after the save, or another map now in the builder, must not
@@ -333,43 +337,46 @@ function doCapture(
       // an unpainted frame read as painted.
       const credits = readRenderedAttribution(map);
 
-      const thumb = cropResize(srcCanvas, 400, 250, backdrop);
-      const og = cropResize(srcCanvas, 1200, 630, backdrop);
-      drawAttributionOverlay(og, credits, OG_ATTRIBUTION);
-
-      const thumbUri = thumb.toDataURL('image/jpeg', 0.7);
-      const thumbUpload = captureExpectedUpdatedAt !== undefined
-        ? uploadThumbnail(mapId, thumbUri, captureExpectedUpdatedAt)
-        : uploadThumbnail(mapId, thumbUri);
-      thumbUpload.then(() => {
-        // Refetches nothing on the builder route, by design: maps.all is
-        // ['maps'] while the builder mounts useMap (['map', id]). The target
-        // is the MapsPage browse list (['maps', params]), whose MapCard
-        // renders thumbnail_url; it is cached but unmounted here, so marking
-        // it stale gets the new thumbnail on screen on return. The builder
-        // reads thumbnail_url only as the hasThumbnail auto-capture gate,
-        // which shouldAutoCapture's LRU has already settled.
-        queryClient.invalidateQueries({ queryKey: queryKeys.maps.all });
-      }).catch((err) => {
-        if (isStaleWriteError(err)) {
-          if (trigger === 'auto') rearmAutoCapture(mapId);
-          return;
-        }
-        // Silent failure for thumbnails
-      });
+      if (uploadsThumbnail) {
+        const thumb = cropResize(srcCanvas, 400, 250, backdrop);
+        const thumbUri = thumb.toDataURL('image/jpeg', 0.7);
+        const thumbUpload = captureExpectedUpdatedAt !== undefined
+          ? uploadThumbnail(mapId, thumbUri, captureExpectedUpdatedAt)
+          : uploadThumbnail(mapId, thumbUri);
+        thumbUpload.then(() => {
+          // Refetches nothing on the builder route, by design: maps.all is
+          // ['maps'] while the builder mounts useMap (['map', id]). The target
+          // is the MapsPage browse list (['maps', params]), whose MapCard
+          // renders thumbnail_url; it is cached but unmounted here, so marking
+          // it stale gets the new thumbnail on screen on return. The builder
+          // reads thumbnail_url only as the hasThumbnail auto-capture gate,
+          // which shouldAutoCapture's LRU has already settled.
+          queryClient.invalidateQueries({ queryKey: queryKeys.maps.all });
+        }).catch((err) => {
+          if (isStaleWriteError(err)) {
+            if (trigger === 'auto') rearmAutoCapture(mapId);
+            return;
+          }
+          // Silent failure for thumbnails
+        });
+      }
 
       // 1200×630 OG image — fire-and-forget, isolated failure
-      const ogUri = og.toDataURL('image/jpeg', 0.85);
-      const ogUpload = captureExpectedUpdatedAt !== undefined
-        ? uploadOgImage(mapId, ogUri, captureExpectedUpdatedAt)
-        : uploadOgImage(mapId, ogUri);
-      ogUpload.catch((err) => {
-        if (isStaleWriteError(err)) {
-          if (trigger === 'auto') rearmAutoCapture(mapId);
-          return;
-        }
-        if (import.meta.env.DEV) console.warn('[og-image] capture upload failed');
-      });
+      if (uploadsOgImage) {
+        const og = cropResize(srcCanvas, 1200, 630, backdrop);
+        drawAttributionOverlay(og, credits, OG_ATTRIBUTION);
+        const ogUri = og.toDataURL('image/jpeg', 0.85);
+        const ogUpload = captureExpectedUpdatedAt !== undefined
+          ? uploadOgImage(mapId, ogUri, captureExpectedUpdatedAt)
+          : uploadOgImage(mapId, ogUri);
+        ogUpload.catch((err) => {
+          if (isStaleWriteError(err)) {
+            if (trigger === 'auto') rearmAutoCapture(mapId);
+            return;
+          }
+          if (import.meta.env.DEV) console.warn('[og-image] capture upload failed');
+        });
+      }
     } catch (err) {
       if (import.meta.env.DEV) console.warn('[thumbnail] capture failed:', err);
     }
@@ -1102,6 +1109,8 @@ interface SaveState {
   /** Unsaved changes other than a camera-only move; these ask before leaving. */
   hasUnsavedEdits: boolean;
   hasThumbnail?: boolean;
+  /** False when the map has no share preview image; with a thumbnail, the open-time capture uploads only the preview. */
+  hasOgImage?: boolean;
   /** Callback ref populated by useBuilderSave and invoked by useBuilderLayers'
    *  layer-create paths (handleAddDataset / handleDuplicateRendering) so the
    *  server-created layer is registered into the save-diff baseline when
@@ -1773,13 +1782,13 @@ export function useBuilderSave(state: SaveState) {
   // Auto-capture a thumbnail on first map load if none exists, called from
   // handleMapRef when the map instance becomes available. Memoized to keep the
   // callback ref identity stable and avoid transient null ref cycles.
-  const thumbCaptured = useRef(false);
+  const thumbCaptured = useRef<string | null>(null);
   const captureSignalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
   const localLayersRef = useRef(state.localLayers);
   localLayersRef.current = state.localLayers;
 
   const maybeAutoCaptureThumbnail = useCallback((map: MaplibreMap) => {
-    if (thumbCaptured.current || state.hasThumbnail !== false || !state.mapId) return;
+    if (thumbCaptured.current === state.mapId || (state.hasThumbnail !== false && state.hasOgImage !== false) || !state.mapId) return;
     // The per-instance `thumbCaptured` ref doesn't survive a Vite-dev
     // StrictMode unmount/remount, so a second hook instance for the same mapId
     // can re-enter with a fresh ref. The module-level `shouldAutoCapture`
@@ -1787,16 +1796,16 @@ export function useBuilderSave(state: SaveState) {
     // keyed per user so an auth switch doesn't inherit the previous entry.
     const userId = useAuthStore.getState().user?.id ?? null;
     if (!shouldAutoCapture(state.mapId, userId)) {
-      thumbCaptured.current = true; // keep the instance ref consistent
+      thumbCaptured.current = state.mapId; // keep the instance ref consistent
       return;
     }
-    thumbCaptured.current = true;
+    thumbCaptured.current = state.mapId;
     captureSignalRef.current = { cancelled: false };
     // When a layer-add is pending (new-map + ?add_dataset), pass the live
     // localLayersRef so runCaptureNow defers until layers arrive.
     const layersRef = state.pendingLayerAdd ? localLayersRef : undefined;
     captureThumbnail(map, state.mapId, queryClient, localLayersRef.current, captureSignalRef.current, layersRef, 'auto', captureIsStale);
-  }, [state.hasThumbnail, state.mapId, state.pendingLayerAdd, queryClient, captureIsStale]);
+  }, [state.hasThumbnail, state.hasOgImage, state.mapId, state.pendingLayerAdd, queryClient, captureIsStale]);
 
   // Cancel in-flight polling on unmount
   useEffect(() => {
