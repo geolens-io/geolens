@@ -60,6 +60,10 @@
         "required": false,
         "type": "null|string:uuid"
       },
+      "job_pending": {
+        "required": false,
+        "type": "boolean"
+      },
       "links": {
         "required": false,
         "type": "ManifestDatasetLinks|null"

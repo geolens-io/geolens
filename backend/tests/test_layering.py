@@ -1369,7 +1369,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/manifest_apply.py": 1246,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1046,
+    "backend/app/processing/ingest/manifest_schemas.py": 1054,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,

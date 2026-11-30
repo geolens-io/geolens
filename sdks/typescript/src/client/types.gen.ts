@@ -7992,6 +7992,12 @@ export type ManifestApplyEntryResult = {
      * Names of the groups the dataset is shared with once the entry's job finishes. Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry failed or the caller can't see the dataset's groups. Left out in manifest version 1.
      */
     groups?: Array<string> | null;
+    /**
+     * Job Pending
+     *
+     * True when the entry matched a job that hasn't finished: queued, running or held for review. Poll `job_id` before sending maps that use the dataset. Left out in manifest version 1.
+     */
+    job_pending?: boolean;
 };
 
 /**

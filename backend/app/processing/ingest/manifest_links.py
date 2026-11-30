@@ -159,6 +159,7 @@ async def describe_results(
     port = get_processing_port()
     for result in results:
         result.visibility = result.links = result.groups = None
+        result.job_pending = result.pending
         if result.action == "error":
             continue
         planned = _pending_visibility(entries, result)

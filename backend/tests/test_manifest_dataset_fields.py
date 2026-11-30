@@ -2014,7 +2014,26 @@ async def test_an_in_flight_job_deciding_the_same_is_reported_as_a_skip(
     response, queue = await _apply(test_db_session, user, _request(entry))
 
     assert response.results[0].action == "skip", response.results[0]
+    assert response.results[0].job_pending is True
     queue.assert_not_awaited()
+
+
+async def test_a_skip_of_a_completed_apply_is_not_job_pending(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    """A skip that matches the last completed apply answers job_pending false."""
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    replay = await _replayed_public_entry(
+        client, test_db_session, admin_auth_header, user, "audience-done-skip"
+    )
+
+    with _publish_key(test_db_session):
+        result, _ = await _queue_update(test_db_session, user, replay["entry"])
+
+    assert result.action == "skip", result
+    assert result.job_pending is False
+    assert result.model_dump()["job_pending"] is False
 
 
 async def test_a_publish_key_cannot_retry_a_manifest_job(

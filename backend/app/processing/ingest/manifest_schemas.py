@@ -861,6 +861,14 @@ class ManifestApplyEntryResult(BaseModel):
             "in manifest version 1."
         ),
     )
+    job_pending: bool = Field(
+        default=False,
+        description=(
+            "True when the entry matched a job that hasn't finished: queued, "
+            "running or held for review. Poll `job_id` before sending maps "
+            "that use the dataset. Left out in manifest version 1."
+        ),
+    )
 
     # Set when the entry matched a job still queued or running, or a held
     # replacement, whose publication this entry answers for. Not part of the
@@ -933,7 +941,7 @@ class ManifestApplyEntryResult(BaseModel):
         data = handler(self)
         if self.messages is None:
             data.pop("messages", None)
-        for name in ("visibility", "links", "groups"):
+        for name in ("visibility", "links", "groups", "job_pending"):
             if name not in self.model_fields_set:
                 data.pop(name, None)
         return data
