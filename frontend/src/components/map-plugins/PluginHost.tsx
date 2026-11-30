@@ -1,10 +1,17 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { useEnabledPlugins } from '@/hooks/use-settings';
 import { getPlugins } from './registry';
 import { resolveAvailablePluginIds } from './plugin-availability';
 import { PluginPanel } from './PluginPanel';
 import { PluginErrorBoundary } from './PluginErrorBoundary';
+import {
+  ATTRIBUTION_GAP_PX,
+  BOTTOM_FLOOR_PX,
+  useMapCorner,
+  useOverlayBottom,
+  type MapCorner,
+} from './map-corner';
 import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 
 // Anchor offsets account for map overlay controls:
@@ -15,14 +22,45 @@ import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 //   row), so this clearance is load-bearing in the rail layout and spare in the
 //   wide one — kept at one value rather than made responsive for a few pixels.
 // bottom-right: above NavigationControl
+// The bottom anchors' `bottom` comes from `bottomLayout`.
 const ANCHOR_POSITIONS: Record<PluginAnchor, string> = {
   'top-left': 'absolute top-12 left-3 z-10 flex flex-col gap-2',
   'top-right': 'absolute top-12 right-3 z-10 flex flex-col gap-2',
-  'bottom-left': 'absolute bottom-14 left-4 z-10 flex flex-col gap-2',
-  'bottom-right': 'absolute bottom-4 right-4 z-10 flex flex-col gap-2',
+  'bottom-left': 'absolute left-4 z-10 flex flex-col gap-2',
+  'bottom-right': 'absolute right-4 z-10 flex flex-col gap-2',
 };
 
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
+
+// Bottom anchors rise with an expanded attribution so its credits stay readable.
+// The anchors' room stops under the toolbar band (`top-12`) and under the
+// left column of controls the legend shares its x range with: the map's zoom
+// and compass and the top-left anchor (filter chips, measurement), plus a gap.
+const TOP_BAND_PX = 48;
+const TOP_GAP_PX = 8;
+// Least room a panel is worth showing in: its header (py-1.5 + the 24px close
+// button + borders = 39px), the body's p-2.5 (20px), the legend's title row
+// (22px) and one 24px entry, with a few px to spare.
+const MIN_PANEL_PX = 112;
+
+function bottomLayout(
+  anchor: 'bottom-left' | 'bottom-right',
+  corner: MapCorner | null,
+  topAnchorBottom: number,
+) {
+  const bottom = Math.max(BOTTOM_FLOOR_PX[anchor], (corner?.height ?? 0) + ATTRIBUTION_GAP_PX);
+  if (!corner) return { bottom, maxHeight: undefined, compact: false };
+  // Only the left anchor shares its x range with that column.
+  const top =
+    anchor === 'bottom-left'
+      ? Math.max(TOP_BAND_PX, corner.controlsBottom + TOP_GAP_PX, topAnchorBottom + TOP_GAP_PX)
+      : TOP_BAND_PX;
+  const room = corner.mapHeight - bottom - top;
+  const compact = room < MIN_PANEL_PX;
+  // A folded panel opened from its toggle overlays the toolbar band rather than clip to nothing.
+  const maxHeight = Math.max(0, compact ? corner.mapHeight - bottom - 8 : room);
+  return { bottom, maxHeight, compact };
+}
 
 /** Partition active+enabled plugins by placement mode. Call once in the parent. */
 export function usePartitionedPlugins() {
@@ -66,6 +104,9 @@ interface PluginHostProps {
 
 /** Renders floating plugins anchored to map corners */
 export function PluginHost({ byAnchor, ctx, topLeftSlot }: PluginHostProps) {
+  const corner = useMapCorner(ctx.mapInstance);
+  const [topLeftEl, setTopLeftEl] = useState<HTMLElement | null>(null);
+  const topLeftBottom = useOverlayBottom(topLeftEl, ctx.mapInstance);
   return (
     <>
       {ANCHORS.map((anchor) => {
@@ -73,10 +114,18 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot }: PluginHostProps) {
         const slot = anchor === 'top-left' ? topLeftSlot : null;
         if (plugins.length === 0 && !slot) return null;
         const className = ANCHOR_POSITIONS[anchor];
+        const layout =
+          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner, topLeftBottom) : null;
         return (
-          <div key={anchor} className={className}>
+          <div
+            key={anchor}
+            data-plugin-anchor={anchor}
+            ref={anchor === 'top-left' ? setTopLeftEl : undefined}
+            className={className}
+            style={layout ? { bottom: layout.bottom, maxHeight: layout.maxHeight } : undefined}
+          >
             {plugins.map((w) => (
-              <PluginPanel key={w.id} def={w}>
+              <PluginPanel key={w.id} def={w} compact={layout?.compact}>
                 <PluginErrorBoundary pluginId={w.id}>
                   <w.component ctx={ctx} />
                 </PluginErrorBoundary>

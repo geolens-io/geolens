@@ -108,6 +108,7 @@ const mapState = vi.hoisted(() => {
     }),
     setTransformRequest: vi.fn(),
     isStyleLoaded: vi.fn(() => true),
+    getContainer: vi.fn(() => document.createElement('div')),
     getCanvas: vi.fn(() => canvas),
     setTerrain: vi.fn(),
     setMissingStyleImageResolver: vi.fn(),

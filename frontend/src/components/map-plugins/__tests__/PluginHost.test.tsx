@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import type React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { Map as MaplibreMap } from 'maplibre-gl';
 import { LayoutGrid } from 'lucide-react';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { registerPlugin, getPlugins } from '../registry';
@@ -24,6 +27,7 @@ const PLUGIN_A_ID = '_test-host-a';
 const PLUGIN_B_ID = '_test-host-b';
 const PLUGIN_CRASH_ID = '_test-host-crash';
 const PLUGIN_SIDEBAR_ID = '_test-host-sidebar';
+const PLUGIN_BOTTOM_ID = '_test-host-bottom';
 
 function PluginA({ ctx }: { ctx: PluginContext }) {
   return <div data-testid="plugin-a">A: {ctx.layers.length} layers</div>;
@@ -37,6 +41,17 @@ function CrashingPlugin(): React.ReactElement {
   throw new Error('Plugin crashed!');
 }
 
+function BottomPlugin() {
+  const [count, setCount] = useState(0);
+  return (
+    <div data-testid="plugin-bottom">
+      <button type="button" onClick={() => setCount((n) => n + 1)}>
+        Bottom count {count}
+      </button>
+    </div>
+  );
+}
+
 function SidebarPlugin() {
   return <div data-testid="plugin-sidebar">Sidebar plugin</div>;
 }
@@ -46,6 +61,7 @@ if (!getPlugins().find((w) => w.id === PLUGIN_A_ID)) {
   registerPlugin({ id: PLUGIN_A_ID, labelKey: 'plugins.a', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'top-left' }, component: PluginA });
   registerPlugin({ id: PLUGIN_B_ID, labelKey: 'plugins.b', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'top-right' }, component: PluginB });
   registerPlugin({ id: PLUGIN_CRASH_ID, labelKey: 'plugins.crash', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'bottom-left' }, component: CrashingPlugin });
+  registerPlugin({ id: PLUGIN_BOTTOM_ID, labelKey: 'plugins.bottom', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'bottom-left' }, component: BottomPlugin });
   registerPlugin({ id: PLUGIN_SIDEBAR_ID, labelKey: 'plugins.sidebar', icon: LayoutGrid, placement: { mode: 'sidebar' }, component: SidebarPlugin });
 }
 
@@ -142,5 +158,250 @@ describe('PluginHost', () => {
       expect.anything(),
     );
     spy.mockRestore();
+  });
+});
+
+// Notifies only elements that were observed, like the real one.
+const observers = new Set<RecordingResizeObserver>();
+class RecordingResizeObserver {
+  targets = new Set<Element>();
+  private cb: () => void;
+  constructor(cb: () => void) {
+    this.cb = cb;
+    observers.add(this);
+  }
+  observe(el: Element) {
+    this.targets.add(el);
+  }
+  disconnect() {
+    this.targets.clear();
+    observers.delete(this);
+  }
+  fire(el: Element) {
+    if (this.targets.has(el)) this.cb();
+  }
+}
+const resized = (el: Element) => act(() => observers.forEach((o) => o.fire(el)));
+
+/**
+ * A map `mapHeight` px tall whose credits corner is `cornerHeight` px tall at its
+ * bottom edge and whose zoom and compass column ends `controlsBottom` px from its top.
+ */
+function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0) {
+  const container = document.createElement('div');
+  const corner = document.createElement('div');
+  corner.className = 'maplibregl-ctrl-bottom-right';
+  Object.defineProperty(corner, 'offsetHeight', { get: () => cornerHeight });
+  const controls = document.createElement('div');
+  controls.className = 'maplibregl-ctrl-top-left';
+  controls.dataset.bottom = String(controlsBottom);
+  Object.defineProperty(controls, 'offsetHeight', { get: () => Number(controls.dataset.bottom) });
+  controls.getBoundingClientRect = () => ({ bottom: Number(controls.dataset.bottom) }) as DOMRect;
+  container.append(controls);
+  Object.defineProperty(container, 'offsetHeight', { get: () => mapHeight });
+  corner.getBoundingClientRect = () => ({ top: mapHeight - cornerHeight }) as DOMRect;
+  container.getBoundingClientRect = () => ({ top: 0, bottom: mapHeight }) as DOMRect;
+  container.append(corner);
+  return { getContainer: () => container } as unknown as MaplibreMap;
+}
+
+describe('PluginHost in a map of limited height', () => {
+  const anchor = () => document.querySelector<HTMLElement>('[data-plugin-anchor="bottom-left"]')!;
+  const renderIn = (
+    mapHeight: number,
+    cornerHeight: number,
+    topLeftSlot?: React.ReactNode,
+    controlsBottom = 0,
+  ) => {
+    const ctx = { ...testCtx, mapInstance: fakeMap(mapHeight, cornerHeight, controlsBottom) };
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={ctx} topLeftSlot={topLeftSlot} />;
+    }
+    return render(<Host />);
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', RecordingResizeObserver);
+    usePluginStore.setState(initialState, true);
+    mockEnabledPlugins = undefined;
+    usePluginStore.getState().open(PLUGIN_BOTTOM_ID);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    observers.clear();
+  });
+
+  it('lifts the bottom anchor above an expanded attribution', () => {
+    renderIn(866, 100);
+    expect(anchor().style.bottom).toBe('112px');
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
+  });
+
+  it('keeps its resting offset while the attribution is collapsed', () => {
+    renderIn(866, 24);
+    expect(anchor().style.bottom).toBe('56px');
+  });
+
+  it('shrinks the panel to the room between the toolbar and the attribution', () => {
+    renderIn(300, 24);
+    expect(anchor().style.maxHeight).toBe('196px');
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
+  });
+
+  it('keeps the panel open while its header and one row still fit', () => {
+    renderIn(216, 24);
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
+  });
+
+  it('folds to its toggle when its header and one row do not fit', () => {
+    renderIn(215, 24);
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
+    expect(screen.getByRole('button', { name: 'plugins.bottom' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opens a folded panel over the map from its toggle and folds it again', async () => {
+    const user = userEvent.setup();
+    renderIn(160, 24);
+    await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
+
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
+    expect(anchor().style.maxHeight).toBe('96px');
+    expect(screen.getByRole('button', { name: 'plugins.closePlugin' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
+  });
+
+  it('keeps the panel under the zoom and compass column', () => {
+    renderIn(450, 50, undefined, 129);
+    expect(anchor().style.bottom).toBe('62px');
+    expect(anchor().style.maxHeight).toBe('251px');
+  });
+
+  it('folds when the zoom and compass column leaves too little room', () => {
+    renderIn(300, 24, undefined, 129);
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
+    expect(screen.getByRole('button', { name: 'plugins.bottom' })).toBeInTheDocument();
+  });
+
+  it('follows the zoom and compass column as it grows', () => {
+    const map = fakeMap(450, 24, 0);
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={{ ...testCtx, mapInstance: map }} />;
+    }
+    render(<Host />);
+    expect(anchor().style.maxHeight).toBe('346px');
+
+    const controls = map.getContainer().querySelector<HTMLElement>('.maplibregl-ctrl-top-left')!;
+    controls.dataset.bottom = '129';
+    resized(controls);
+    expect(anchor().style.maxHeight).toBe('257px');
+  });
+
+  it('gives the room back when the filter chips go away', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: 0, bottom: this.dataset.pluginAnchor === 'top-left' ? 160 : 0 } as DOMRect;
+    });
+    try {
+      const map = fakeMap(450, 24, 129);
+      function Host({ chips }: { chips: boolean }) {
+        const { byAnchor } = usePartitionedPlugins();
+        return (
+          <PluginHost
+            byAnchor={byAnchor}
+            ctx={{ ...testCtx, mapInstance: map }}
+            topLeftSlot={chips ? <button type="button">Filters</button> : undefined}
+          />
+        );
+      }
+      const { rerender } = render(<Host chips />);
+      expect(anchor().style.maxHeight).toBe('226px');
+      rerender(<Host chips={false} />);
+      expect(anchor().style.maxHeight).toBe('257px');
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('keeps the panel under the filter chips', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: 0, bottom: this.dataset.pluginAnchor === 'top-left' ? 160 : 0 } as DOMRect;
+    });
+    try {
+      renderIn(450, 24, <button type="button">Filters</button>, 129);
+      expect(anchor().style.maxHeight).toBe('226px');
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('keeps focus on the toggle when it opens and folds the panel', async () => {
+    const user = userEvent.setup();
+    renderIn(160, 24);
+    const toggle = screen.getByRole('button', { name: 'plugins.bottom' });
+    await user.click(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toContainElement(
+      screen.getByTestId('plugin-bottom'),
+    );
+
+    await user.click(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps the plugin mounted, with its state, while the panel is folded', async () => {
+    const user = userEvent.setup();
+    renderIn(160, 24);
+    const toggle = screen.getByRole('button', { name: 'plugins.bottom' });
+    await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Bottom count 0' }));
+    await user.click(toggle);
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toContainElement(
+      screen.getByTestId('plugin-bottom'),
+    );
+
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: 'Bottom count 1' })).toBeVisible();
+  });
+
+  it('folds again after the map has been tall enough to show the panel', async () => {
+    const user = userEvent.setup();
+    const short = fakeMap(160, 24);
+    const tall = fakeMap(600, 24);
+    function Host({ map }: { map: MaplibreMap }) {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={{ ...testCtx, mapInstance: map }} />;
+    }
+    const { rerender } = render(<Host map={short} />);
+    await user.click(screen.getByRole('button', { name: 'plugins.bottom' }));
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
+
+    rerender(<Host map={tall} />);
+    expect(screen.getByTestId('plugin-bottom')).toBeVisible();
+    rerender(<Host map={short} />);
+    expect(screen.getByTestId('plugin-bottom')).not.toBeVisible();
+  });
+
+  it('never gives the panel a negative height when the credits are taller than the map', () => {
+    renderIn(100, 140);
+    expect(anchor().style.maxHeight).toBe('0px');
+  });
+
+  it('rests at its floor before the map is measured', () => {
+    render(<TestPluginHost ctx={testCtx} />);
+    expect(anchor().style.bottom).toBe('56px');
+  });
+
+  it('leaves the filter chips in the top-left anchor unclipped', () => {
+    renderIn(160, 24, <button type="button">Filters</button>);
+    const top = document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;
+    expect(top).toContainElement(screen.getByRole('button', { name: 'Filters' }));
+    expect(top.style.maxHeight).toBe('');
+    expect(top.className).not.toMatch(/overflow|max-h/);
   });
 });

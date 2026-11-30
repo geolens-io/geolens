@@ -2117,7 +2117,9 @@ export function MapBuilderPage() {
               onShortcutsClick={() => setShowShortcuts(true)}
             />
             {isEditorHidden && (
-              <div className="absolute end-2 top-16 z-30 flex flex-col gap-1 rounded-md border bg-background/95 p-1 shadow-md backdrop-blur-sm">
+              // In phone landscape the buttons would run down over the attribution
+              // toggle, so the column stops above the credits corner and scrolls.
+              <div className="absolute end-2 top-16 z-30 flex max-h-[calc(100%-4rem-var(--map-attribution-height,1.5rem)-0.5rem)] flex-col gap-1 overflow-y-auto rounded-md border bg-background/95 p-1 shadow-md backdrop-blur-sm">
                 {mobileRailButtons.map((btn) => (
                   <button
                     key={btn.id}
@@ -2130,7 +2132,7 @@ export function MapBuilderPage() {
                     aria-pressed={railPanel === btn.id}
                     aria-busy={btn.id === 'analysis' && analysisJobRunning}
                     className={cn(
-                      'relative flex h-11 w-11 items-center justify-center rounded-md transition-colors',
+                      'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors',
                       btn.disabled
                         ? 'cursor-not-allowed text-muted-foreground/40'
                         : railPanel === btn.id
