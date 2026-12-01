@@ -343,7 +343,6 @@ describe('useAuth', () => {
       queryClient.setQueryData(queryKeys.auth.me, mockUser({ must_change_password: true }));
       mockGetMe.mockReset();
       mockGetMe
-        .mockRejectedValueOnce(new ApiError('offline', 503))
         .mockResolvedValueOnce(mockUser({ must_change_password: false }))
         .mockRejectedValue(new ApiError('offline', 503));
       mockLogin.mockResolvedValueOnce({
@@ -358,9 +357,35 @@ describe('useAuth', () => {
         await result.current.login('testuser', 'new-password');
       });
 
-      await waitFor(() => expect(mockGetMe).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mockGetMe).toHaveBeenCalled());
       expect(useAuthStore.getState().user?.must_change_password).toBe(false);
       expect(result.current.user?.must_change_password).toBe(false);
+    });
+
+    it('reports the profile as failed, not the pre-sign-in copy, when every profile request fails', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const before = mockUser({ must_change_password: true });
+      useAuthStore.setState({ token: 'old-token', user: before });
+      queryClient.setQueryData(queryKeys.auth.me, before);
+      mockGetMe.mockReset();
+      mockGetMe.mockRejectedValue(new ApiError('offline', 503));
+      mockLogin.mockResolvedValueOnce({
+        access_token: 'new-token',
+        refresh_token: 'new-refresh',
+        token_type: 'bearer',
+        expires_in: 900,
+      });
+
+      const { result } = renderWithQueryClient(queryClient);
+      await act(async () => {
+        await result.current.login('testuser', 'new-password');
+      });
+
+      await waitFor(() => expect(result.current.profileFailed).toBe(true));
+      expect(result.current.user).toBeNull();
+      expect(useAuthStore.getState().token).toBe('new-token');
     });
 
     it('reports a profile that failed to load and loads it on retry', async () => {

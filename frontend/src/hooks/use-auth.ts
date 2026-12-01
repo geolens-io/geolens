@@ -59,16 +59,14 @@ export function useAuth() {
       const tokenResponse = await apiLogin(username, password);
       await completeSignIn(
         tokenResponse,
-        async () => {
-          // Runs once the new token is installed, so a new login never shows
-          // the previous user's cached identity.
-          await queryClient.invalidateQueries({ queryKey: queryKeys.auth.me });
-          // Remove (not invalidate) the previous user's cached permissions so
-          // capability gates fail closed until the new user's are fetched.
+        () => {
+          // Runs once the new token is installed. Removed, not invalidated: a
+          // failed refetch keeps the old profile, and the sync effect would
+          // copy it back over this sign-in. Permissions likewise fail closed.
+          queryClient.removeQueries({ queryKey: queryKeys.auth.me });
           queryClient.removeQueries({ queryKey: queryKeys.auth.permissions });
         },
-        // A failed refetch above keeps the old profile cached, and the sync
-        // effect would put it back over the one this sign-in just loaded.
+        // The profile this sign-in loaded becomes the cached one.
         (profile) => queryClient.setQueryData(queryKeys.auth.me, profile),
       );
     },
