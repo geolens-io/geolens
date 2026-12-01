@@ -20,6 +20,9 @@ from sqlalchemy.exc import DBAPIError
 # probe the schema; see `schema_exists()` and `get_dataset_rows()`.
 TABLE_ABSENT = frozenset({"42P01"})  # undefined_table
 
+# LOCK TABLE on a materialized view or a foreign table.
+WRONG_OBJECT_TYPE = "42809"
+
 # The caller sent something the table cannot answer — a bad filter column or an
 # unparseable literal. These are 4xx, not 5xx.
 BAD_QUERY_INPUT = frozenset(

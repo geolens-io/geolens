@@ -1535,7 +1535,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # inserts reuse the single-insert validation, batch deletes the prior-envelope
     # capture, and the create dry run checks the table's kind, insert triggers
     # and rules, and the shapes that run user code on insert, with the same
-    # catalog probes. A streamed page is read in byte-bounded batches. Writes
+    # catalog probes. A streamed page is read in byte-bounded batches, in the
+    # order its sort chose, from a table locked while its gid is judged. Writes
     # also probe whether geom_4326 is a stored generated column, so the
     # insert/update pair writes geom only and lets it derive itself, and
     # name the table when that column is missing outright. The dry-run
@@ -1543,7 +1544,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # expressions, since it runs only PostGIS functions on geom, and only
     # when every function the expression depends on is built in or an
     # extension's.
-    "backend/app/modules/catalog/features/service.py": 1916,
+    "backend/app/modules/catalog/features/service.py": 1998,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups can't read a dataset, as stored or as a publish plans
     # it, and whether one dataset's readers reach past another's, today or by

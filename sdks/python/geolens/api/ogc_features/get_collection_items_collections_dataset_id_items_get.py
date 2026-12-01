@@ -26,6 +26,7 @@ def _get_kwargs(
     offset: int | Unset = 0,
     startindex: int | None | Unset = UNSET,
     after_gid: int | None | Unset = UNSET,
+    sortby: None | str | Unset = UNSET,
     bbox: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     f: None | str | Unset = UNSET,
@@ -56,6 +57,13 @@ def _get_kwargs(
     else:
         json_after_gid = after_gid
     params["after_gid"] = json_after_gid
+
+    json_sortby: None | str | Unset
+    if isinstance(sortby, Unset):
+        json_sortby = UNSET
+    else:
+        json_sortby = sortby
+    params["sortby"] = json_sortby
 
     json_bbox: None | str | Unset
     if isinstance(bbox, Unset):
@@ -206,6 +214,7 @@ def sync_detailed(
     offset: int | Unset = 0,
     startindex: int | None | Unset = UNSET,
     after_gid: int | None | Unset = UNSET,
+    sortby: None | str | Unset = UNSET,
     bbox: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     f: None | str | Unset = UNSET,
@@ -244,7 +253,20 @@ def sync_detailed(
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
         after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages.
+            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
+            `sortby`, whose pages use `offset`.
+        sortby (None | str | Unset): Comma-separated properties to order the features by, each
+            ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a queryable named `id` takes its place, while
+            an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the
+            feature id. Any other name is refused with 400. Features with equal keys are ordered by
+            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
+            source isn't a table with a unique feature id, such as a registered view or materialized
+            view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table
+            has a column named `sortby` this parameter still filters that column for equality and
+            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
+            `filter=sortby = 42` for a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -277,6 +299,7 @@ def sync_detailed(
         offset=offset,
         startindex=startindex,
         after_gid=after_gid,
+        sortby=sortby,
         bbox=bbox,
         datetime_=datetime_,
         f=f,
@@ -303,6 +326,7 @@ def sync(
     offset: int | Unset = 0,
     startindex: int | None | Unset = UNSET,
     after_gid: int | None | Unset = UNSET,
+    sortby: None | str | Unset = UNSET,
     bbox: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     f: None | str | Unset = UNSET,
@@ -342,7 +366,20 @@ def sync(
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
         after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages.
+            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
+            `sortby`, whose pages use `offset`.
+        sortby (None | str | Unset): Comma-separated properties to order the features by, each
+            ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a queryable named `id` takes its place, while
+            an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the
+            feature id. Any other name is refused with 400. Features with equal keys are ordered by
+            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
+            source isn't a table with a unique feature id, such as a registered view or materialized
+            view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table
+            has a column named `sortby` this parameter still filters that column for equality and
+            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
+            `filter=sortby = 42` for a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -376,6 +413,7 @@ def sync(
         offset=offset,
         startindex=startindex,
         after_gid=after_gid,
+        sortby=sortby,
         bbox=bbox,
         datetime_=datetime_,
         f=f,
@@ -396,6 +434,7 @@ async def asyncio_detailed(
     offset: int | Unset = 0,
     startindex: int | None | Unset = UNSET,
     after_gid: int | None | Unset = UNSET,
+    sortby: None | str | Unset = UNSET,
     bbox: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     f: None | str | Unset = UNSET,
@@ -434,7 +473,20 @@ async def asyncio_detailed(
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
         after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages.
+            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
+            `sortby`, whose pages use `offset`.
+        sortby (None | str | Unset): Comma-separated properties to order the features by, each
+            ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a queryable named `id` takes its place, while
+            an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the
+            feature id. Any other name is refused with 400. Features with equal keys are ordered by
+            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
+            source isn't a table with a unique feature id, such as a registered view or materialized
+            view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table
+            has a column named `sortby` this parameter still filters that column for equality and
+            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
+            `filter=sortby = 42` for a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -467,6 +519,7 @@ async def asyncio_detailed(
         offset=offset,
         startindex=startindex,
         after_gid=after_gid,
+        sortby=sortby,
         bbox=bbox,
         datetime_=datetime_,
         f=f,
@@ -491,6 +544,7 @@ async def asyncio(
     offset: int | Unset = 0,
     startindex: int | None | Unset = UNSET,
     after_gid: int | None | Unset = UNSET,
+    sortby: None | str | Unset = UNSET,
     bbox: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     f: None | str | Unset = UNSET,
@@ -530,7 +584,20 @@ async def asyncio(
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
         after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages.
+            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
+            `sortby`, whose pages use `offset`.
+        sortby (None | str | Unset): Comma-separated properties to order the features by, each
+            ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
+            so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
+            collection's queryables other than geometry; a queryable named `id` takes its place, while
+            an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the
+            feature id. Any other name is refused with 400. Features with equal keys are ordered by
+            id, NULLs sort last in both directions, and pages link by `offset`. A collection whose
+            source isn't a table with a unique feature id, such as a registered view or materialized
+            view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table
+            has a column named `sortby` this parameter still filters that column for equality and
+            doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text,
+            `filter=sortby = 42` for a number.
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -565,6 +632,7 @@ async def asyncio(
             offset=offset,
             startindex=startindex,
             after_gid=after_gid,
+            sortby=sortby,
             bbox=bbox,
             datetime_=datetime_,
             f=f,

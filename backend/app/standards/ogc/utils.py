@@ -181,6 +181,7 @@ def items_validator_headers(
     offset: int,
     after_gid: int | None,
     carries_credentials: bool,
+    sorted_page: bool = False,
 ) -> dict[str, str]:
     """ETag, Cache-Control and Vary for an OGC items page.
 
@@ -189,7 +190,9 @@ def items_validator_headers(
     page window, every other query parameter and the base URL of the links. The
     body does not vary by caller once access is granted, so no identity enters
     the tag; ``Vary`` keeps a shared cache from replaying one credential's
-    response to another.
+    response to another. A ``sorted_page`` adds a marker, because before
+    ``sortby`` was honoured the same parameters named a page in id order;
+    unsorted tags stay as they were.
     """
     # Original order, so repeated parameters whose last value wins never
     # collide two different pages.
@@ -213,6 +216,7 @@ def items_validator_headers(
             offset,
             after_gid,
             params,
+            *(["sorted"] if sorted_page else []),
         ],
         separators=(",", ":"),
     )
