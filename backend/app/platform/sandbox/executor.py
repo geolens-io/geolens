@@ -22,6 +22,7 @@ from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
 from app.core.tenancy import is_multi_tenant
 from app.platform.sandbox.schemas import SandboxError, SandboxResult
+from app.platform.sql_text import quote_ident
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -128,7 +129,7 @@ def _rewrite_logical_data_schema(sql: str, physical_schema: str) -> str:
         ):
             spans.add(_logical_data_span(identifier, sql))
 
-    replacement = '"' + physical_schema.replace('"', '""') + '"'
+    replacement = quote_ident(physical_schema)
     tail = len(sql)
     for start, end in sorted(spans, reverse=True):
         if end >= tail:
@@ -219,7 +220,10 @@ def _decoded_objects_sql(column: str) -> str:
 
 
 async def _column_weights(
-    conn: AsyncConnection, sql: str, binds: Sequence[BindParameter]
+    conn: AsyncConnection,
+    sql: str,
+    binds: Sequence[BindParameter],
+    as_written: bool,
 ) -> dict[int, str] | None:
     """Map result columns that decode to many Python objects to their weighting.
 
@@ -228,8 +232,11 @@ async def _column_weights(
     parsed and described, never planned or run. Returns None when describing
     fails, leaving the statement itself to report the error.
     """
-    # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output or server-built SQL, and this only describes it inside execute_safe's READ ONLY transaction
-    statement = text(sql).bindparams(*binds).compile(dialect=conn.dialect).string
+    if as_written:
+        statement = sql
+    else:
+        # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output or server-built SQL, and this only describes it inside execute_safe's READ ONLY transaction
+        statement = text(sql).bindparams(*binds).compile(dialect=conn.dialect).string
     try:
         async with conn.begin_nested():
             driver = (await conn.get_raw_connection()).driver_connection
@@ -262,19 +269,27 @@ async def _execute_limited(
     max_result_bytes: int | None,
     token: str,
     binds: Sequence[BindParameter],
+    as_written: bool,
 ):
     """Run ``sql`` under the row cap and, when given, the weighted byte cap."""
     weights: dict[int, str] | None = {}
     if max_result_bytes is not None:
         weights = await _column_weights(
-            conn, _limited_sql(sql, fetch_limit, None, token), binds
+            conn, _limited_sql(sql, fetch_limit, None, token), binds, as_written
         )
-    result = await conn.execute(
-        text(
-            # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output or server-built SQL, run in a READ ONLY transaction under statement_timeout
-            _limited_sql(sql, fetch_limit, max_result_bytes, token, weights)
-        ).bindparams(*binds)
-    )
+    if as_written:
+        # The wrapper adds no binds, so the driver gets the caller's text as is.
+        result = await conn.exec_driver_sql(
+            # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output, run in a READ ONLY transaction under statement_timeout
+            _limited_sql(sql, fetch_limit, max_result_bytes, token, weights=weights)
+        )
+    else:
+        result = await conn.execute(
+            text(
+                # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output or server-built SQL, run in a READ ONLY transaction under statement_timeout
+                _limited_sql(sql, fetch_limit, max_result_bytes, token, weights)
+            ).bindparams(*binds)
+        )
     if weights is None:
         # The statement ran although it could not be described, so its
         # nested columns went unweighted; refuse rather than return them.
@@ -292,6 +307,7 @@ async def execute_safe(
     require_reader_role: bool = False,
     max_result_bytes: int | None = None,
     binds: Sequence[BindParameter] = (),
+    as_written: bool = False,
 ) -> SandboxResult:
     """Execute validated SQL inside a READ ONLY transaction with timeout and row cap.
 
@@ -315,6 +331,9 @@ async def execute_safe(
             first row that alone exceeds it raises ``result_too_large``.
         binds: bind parameters ``sql`` names, for server-compiled values
             such as a layer filter's literals.
+        as_written: run ``sql`` exactly as written, for caller-written SQL.
+            Otherwise ``sql`` is ``text()`` source, which reads ``:name`` and
+            ``%(name)s`` even inside quotes. Takes no ``binds``.
 
     Returns:
         SandboxResult with rows, columns, row_count, and truncated flag.
@@ -323,6 +342,8 @@ async def execute_safe(
         SandboxError: On timeout, read-only violation, oversized result, or any
             DB error.
     """
+    if as_written and binds:
+        raise ValueError("SQL run as written takes no binds")
     multi_tenant = is_multi_tenant()
     tenant_id = current_tenant_var.get() if multi_tenant else None
     if multi_tenant:
@@ -411,7 +432,7 @@ async def execute_safe(
                     text(f"SET LOCAL statement_timeout = '{timeout_ms}'")
                 )
                 result = await _execute_limited(
-                    conn, sql, fetch_limit, max_result_bytes, token, binds
+                    conn, sql, fetch_limit, max_result_bytes, token, binds, as_written
                 )
                 columns = list(result.keys())
                 all_rows = result.fetchall()

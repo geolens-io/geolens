@@ -34,7 +34,7 @@ from app.core.upload_errors import CodedRefusal
 from app.modules.audit.service import AuditEvent, audit_emit_required
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.datasets.domain.schemas import DatasetRetention
-from app.modules.catalog.datasets.domain.service import _safe_column_ref, get_dataset
+from app.modules.catalog.datasets.domain.service import get_dataset
 from app.modules.catalog.features.idempotency import current_table_oid, held_table_oid
 from app.modules.catalog.features.service import refresh_dataset_metadata
 from app.platform.catalog_locks import (
@@ -46,6 +46,7 @@ from app.platform.catalog_locks import (
     worker_lock_budget,
 )
 from app.platform.extensions import get_catalog_port
+from app.platform.sql_text import quote_ident_for_text
 
 logger = structlog.get_logger(__name__)
 
@@ -323,10 +324,8 @@ async def count_rows_past(
 ) -> int:
     """Rows whose ``column`` is older than ``cutoff``. The caller checked ``column``."""
     quoted = get_catalog_port().quote_table(table_name)
-    sql = (
-        f"SELECT count(*) FROM ONLY {quoted} WHERE {_safe_column_ref(column)} < :cutoff"
-    )
-    # codeql[py/sql-injection] column matched _PLAIN_COLUMN, exists in the table and is quoted by _safe_column_ref; table via quote_table; cutoff is bound
+    sql = f"SELECT count(*) FROM ONLY {quoted} WHERE {quote_ident_for_text(column)} < :cutoff"
+    # codeql[py/sql-injection] column matched _PLAIN_COLUMN, exists in the table and is quoted by quote_ident_for_text; table via quote_table; cutoff is bound
     return await session.scalar(text(sql), {"cutoff": cutoff})
 
 
@@ -395,7 +394,7 @@ async def _delete_batch(
     session: AsyncSession, window: _Window, after: int, limit: int
 ) -> list[int]:
     quoted = get_catalog_port().quote_table(window.table_name)
-    column = _safe_column_ref(window.column)
+    column = quote_ident_for_text(window.column)
     # MATERIALIZED picks the batch once; an IN subquery a nested loop rescans
     # would lock and delete a fresh batch per outer row. The delete matches the
     # locked rows themselves by ctid, since a registered table can hold one gid
@@ -411,7 +410,7 @@ async def _delete_batch(
     )
     params = {"cutoff": window.cutoff, "after": after, "limit": limit}
     async with worker_lock_budget(session):
-        # codeql[py/sql-injection] column matched _PLAIN_COLUMN, exists in the table and is quoted by _safe_column_ref; table via quote_table; values are bound
+        # codeql[py/sql-injection] column matched _PLAIN_COLUMN, exists in the table and is quoted by quote_ident_for_text; table via quote_table; values are bound
         result = await session.execute(text(sql), params)
     # One gid per deleted row, repeats and NULLs included. The caller pages
     # from the largest gid inclusively, so expired rows sharing it are picked

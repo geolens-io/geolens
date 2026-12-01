@@ -28,7 +28,6 @@ from app.core.geo import extent_to_span_bbox
 from app.modules.catalog.datasets.domain.column_stats import (
     _NUMERIC_TYPES,
     _json_number,
-    _sql_quote_ident,
     value_expr,
 )
 from app.modules.catalog.datasets.domain.aggregate_rows import (
@@ -77,6 +76,7 @@ from app.platform.cache import (
 from app.platform.extensions import get_catalog_port
 from app.platform.sandbox.executor import execute_safe, raise_if_unavailable
 from app.platform.sandbox.schemas import SandboxError
+from app.platform.sql_text import quote_ident_for_text
 from app.platform.timestamptz_text import utc_timestamptz_text
 
 # A 500k-row view took 0.4-0.7 s per aggregate on a 2M-row point table in a
@@ -167,7 +167,7 @@ def _number_sql(column: str, data_type: str) -> str:
     digits of one. money needs numeric to aggregate at all.
     """
     cast = "float8" if data_type in _FLOAT_TYPES else "numeric"
-    return f"{_sql_quote_ident(column)}::{cast}"
+    return f"{quote_ident_for_text(column)}::{cast}"
 
 
 def _view_predicates(bbox: Sequence[float] | None, *, covered: bool) -> list[str]:
@@ -197,7 +197,7 @@ def _key_sql(
     groups a date column by its UTC day, week, month or year. With
     ``blank_as_null``, a text column's empty strings group with its NULLs.
     """
-    quoted = _sql_quote_ident(column)
+    quoted = quote_ident_for_text(column)
     if bucket is not None:
         if data_type not in DATE_TYPES:
             raise AggregateError(
@@ -230,7 +230,7 @@ def _stat_sql(stat: str, column: str | None, columns: dict) -> str:
         return "count(*)"
     data_type = _column_type(columns, column, numeric=stat != "count")
     if stat == "count":
-        return f"count({_sql_quote_ident(column)})"
+        return f"count({quote_ident_for_text(column)})"
     return f"{stat}({_number_sql(column, data_type)})"
 
 
@@ -290,7 +290,7 @@ def build_aggregate_sql(
     if request.op == "histogram":
         data_type = _column_type(columns, request.column, numeric=True)
         number = _number_sql(request.column, data_type)
-        quoted = _sql_quote_ident(request.column)
+        quoted = quote_ident_for_text(request.column)
         bins = request.bins
         if data_type in _INTEGER_TYPES:
             # [a, a + w) holds a .. a + w - 1, by integer division on numeric
@@ -419,7 +419,7 @@ def _rows_sql(
     geometry: bool,
 ) -> str:
     def ref(name: str) -> str:
-        return f"_t.{_sql_quote_ident(name)}"
+        return f"_t.{quote_ident_for_text(name)}"
 
     values = []
     for name in request.columns:

@@ -31,9 +31,9 @@ from app.processing.export.service import (
     export_descriptor,
     read_filter_strings_as_rendered,
     reject_ill_typed_filter,
-    sql_for_text,
     validate_where_clause,
 )
+from app.platform.sql_text import sql_for_text
 from app.processing.ingest.metadata import _qtable
 
 if TYPE_CHECKING:

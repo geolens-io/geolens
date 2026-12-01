@@ -31,6 +31,7 @@ from app.modules.catalog.features.idempotency import (  # noqa: F401 - façade f
     current_table_oid,
 )
 from app.platform.extensions import get_catalog_port
+from app.platform.sql_text import quote_ident_for_text
 from app.platform.timestamptz_text import utc_timestamptz_text
 
 if TYPE_CHECKING:
@@ -297,9 +298,9 @@ async def live_property_columns(
     `to_jsonb` serializes EVERY column first, and the
     geometry→jsonb cast raises on curved input in `geom` — projecting here
     keeps the cast from ever seeing it. Queries live schema, not
-    `Dataset.column_info`, which can drift on re-upload. Colons
-    are backslash-escaped too (`text()` parses `:name` as a bind param even
-    quoted; Socrata ships columns named `:id`). Valid only inside `text()`.
+    `Dataset.column_info`, which can drift on re-upload. Names are
+    quoted with `quote_ident_for_text`, so the list is valid only inside
+    `text()`.
     ``only`` keeps just the named columns; an empty list keeps none. A
     timestamptz column is projected under its own name as the UTC text vector
     tiles carry, so a value reads the same on every route whatever the
@@ -312,7 +313,7 @@ async def live_property_columns(
             allowed is not None and name not in allowed
         ):
             continue
-        quoted = '"' + name.replace('"', '""').replace(":", "\\:") + '"'
+        quoted = quote_ident_for_text(name)
         columns.append(
             f"{utc_timestamptz_text(quoted)} AS {quoted}" if is_timestamptz else quoted
         )
@@ -737,7 +738,7 @@ async def _estimated_row_size(
     for name, _, text_sized in await _table_columns(db, table_name):
         if name in ("gid", "geom", "geom_4326"):
             continue
-        quoted = '"' + name.replace('"', '""').replace(":", "\\:") + '"'
+        quoted = quote_ident_for_text(name)
         as_text = f"octet_length({quoted}::text)"
         size = (
             f"COALESCE({as_text}, 0)"

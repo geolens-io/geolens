@@ -38,9 +38,9 @@ from app.processing.export.service import (
     export_descriptor,
     read_filter_strings_as_rendered,
     reject_ill_typed_filter,
-    sql_for_text,
     validate_where_clause,
 )
+from app.platform.sql_text import quote_ident_for_text, sql_for_text
 from app.processing.ingest.metadata import _qtable, get_column_info, probe_geom_4326
 
 # Rows, or approximate bytes of Python values, held before a batch is encoded
@@ -665,7 +665,7 @@ async def export_parquet(
     # positionally, so a user column sharing the WKB alias can't shadow it.
     select_parts = []
     for name in attr_names:
-        ident = sql_for_text('"' + name.replace('"', '""') + '"')
+        ident = quote_ident_for_text(name)
         select_parts.append(
             f"to_json({ident})::text" if name in json_columns else ident
         )

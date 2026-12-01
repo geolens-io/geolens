@@ -187,6 +187,7 @@ async def validate_and_execute(
                 concurrency_key=concurrency_key,
                 require_reader_role=require_reader_role,
                 max_result_bytes=max_result_bytes,
+                as_written=True,
             )
 
     except SandboxError:

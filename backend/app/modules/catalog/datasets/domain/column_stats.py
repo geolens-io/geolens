@@ -7,6 +7,7 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.platform.sql_text import quote_ident_for_text
 from app.platform.timestamptz_text import utc_timestamptz_text
 
 _IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_]*$", re.IGNORECASE)
@@ -80,16 +81,6 @@ def _qtable(table_name: str, *, schema: str | None = None) -> str:
     return f'"{resolved_schema}"."{table_name}"'
 
 
-def _sql_quote_ident(name: str) -> str:
-    """Return a safely double-quoted SQL identifier for use inside text().
-
-    Colons are backslash-escaped because SQLAlchemy ``text()``
-    parses ``:name`` as a bind parameter even inside double-quoted
-    identifiers. Only valid inside ``text()``.
-    """
-    return '"' + name.replace('"', '""').replace(":", "\\:") + '"'
-
-
 def _json_number(value):
     """Decimal as a float, or as text when a float can't carry it (NaN, 1e309)."""
     if isinstance(value, Decimal):
@@ -141,7 +132,7 @@ async def get_distinct_values(
     table_ref = _qtable(table_name)
     # Quote so a reserved-word column name (desc, order,
     # user) doesn't 500 the query.
-    col_q = _sql_quote_ident(column_name)
+    col_q = quote_ident_for_text(column_name)
 
     type_result = await session.execute(
         text(
@@ -205,7 +196,7 @@ async def get_column_null_cardinality(
             _validate_identifier(col, "column name")
         except ValueError:
             continue
-        candidates.append((col, _sql_quote_ident(col)))
+        candidates.append((col, quote_ident_for_text(col)))
         if len(candidates) >= max_columns:
             break
 
@@ -294,13 +285,13 @@ async def get_column_stats(
     if data_type is None:
         raise ValueError(f"Column not found: {column_name!r}")
 
-    col_q = _sql_quote_ident(column_name)
+    col_q = quote_ident_for_text(column_name)
     tbl_q = _qtable(table_name, schema=schema)
 
     if data_type not in _NUMERIC_TYPES:
         # Non-numeric: return a categorical summary instead of casting.
         cat_sql = text(
-            # codeql[py/sql-injection] column passed _validate_identifier and is quoted by _sql_quote_ident; table via _qtable
+            # codeql[py/sql-injection] column passed _validate_identifier and is quoted by quote_ident_for_text; table via _qtable
             f"SELECT COUNT({col_q}), COUNT(DISTINCT {col_q}) "
             f"FROM {tbl_q} "
             f"WHERE {col_q} IS NOT NULL"
@@ -321,7 +312,7 @@ async def get_column_stats(
     fractions_str = ", ".join(str(f) for f in fractions)
 
     combined_sql = text(
-        # codeql[py/sql-injection] column passed _validate_identifier and is quoted by _sql_quote_ident; table via _qtable; fractions are computed from an int
+        # codeql[py/sql-injection] column passed _validate_identifier and is quoted by quote_ident_for_text; table via _qtable; fractions are computed from an int
         f"SELECT MIN({col_q}::numeric), MAX({col_q}::numeric), "
         f"COUNT({col_q}), AVG({col_q}::numeric), "
         f"percentile_cont(ARRAY[{fractions_str}]) "

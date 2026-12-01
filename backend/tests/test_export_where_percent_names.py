@@ -199,7 +199,7 @@ async def test_the_geoparquet_stream_reads_the_filter_without_conforming_strings
     ],
 )
 def test_no_text_the_compiler_rewrites_is_left_in_a_quoted_run(quoted):
-    from app.processing.export.service import sql_for_text
+    from app.platform.sql_text import sql_for_text
 
     out = sql_for_text(quoted)
     assert "%(" not in out

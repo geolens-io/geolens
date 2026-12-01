@@ -9,7 +9,8 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.processing.ingest.metadata_sql import _qtable, _sql_quote_ident
+from app.platform.sql_text import quote_ident_for_text
+from app.processing.ingest.metadata_sql import _qtable
 
 logger = structlog.get_logger()
 
@@ -61,7 +62,7 @@ async def apply_arcgis_column_casts(
         if column not in present:
             continue
         pg_type, expr = _CASTS[esri_type]
-        quoted = _sql_quote_ident(column)
+        quoted = quote_ident_for_text(column)
         try:
             async with session.begin_nested():
                 await session.execute(
