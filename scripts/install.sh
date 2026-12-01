@@ -364,20 +364,24 @@ ensure_admin_credentials() {
       admin_password="$(generate_password)"
       generated_admin_pw=true
     fi
+    # The marker goes first: a run stopped between the two writes, then rerun,
+    # keeps the credentials and never reaches this branch again.
+    if [ "$generated_admin_pw" = "true" ] && [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
+      # The admin created from it must choose a new password at first sign-in.
+      # `make dev-init` skips this: smoke and e2e sign-ins use the .env password.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
+    elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
+      # A value left from an earlier generated password no longer describes this one.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false
+    fi
     update_env_value GEOLENS_ADMIN_USERNAME "$admin_user"
     update_env_value GEOLENS_ADMIN_PASSWORD "$admin_password"
     if [ "$generated_admin_pw" = "true" ]; then
       # Do not echo the secret to stdout/logs; it is stored in .env.
       say "Generated a strong admin password — retrieve it with: grep '^GEOLENS_ADMIN_PASSWORD=' .env"
-    fi
-    if [ "$generated_admin_pw" = "true" ] && [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
-      # The admin created from it must choose a new password at first sign-in.
-      # `make dev-init` skips this: smoke and e2e sign-ins use the .env password.
-      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
-      say "The first sign-in will ask for a new password."
-    elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
-      # A value left from an earlier generated password no longer describes this one.
-      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false
+      if [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
+        say "The first sign-in will ask for a new password."
+      fi
     fi
   else
     say ".env already has admin credentials; leaving unchanged."

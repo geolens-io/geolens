@@ -187,6 +187,14 @@ write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD=\nGEOLENS_ADMIN_PASSW
 run_admin 'Operator-Chosen-1'
 [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = false ] \
   || { echo "FAIL: a stale generated marker survived an operator's password"; exit 1; }
+# A run stopped right after the credentials are written, then rerun, still
+# leaves the generated password marked.
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
+( say() { case "$1" in Generated*) exit 1 ;; esac; }
+  run_admin ) || true
+run_admin
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
+  || { echo "FAIL: an install stopped after the credentials left the generated password unmarked"; exit 1; }
 write_env 'GEOLENS_ADMIN_USERNAME=admin\nGEOLENS_ADMIN_PASSWORD=kept'
 run_admin
 unchanged || { echo "FAIL: existing admin credentials were changed"; exit 1; }
