@@ -46,6 +46,10 @@ class ManifestApplyEntryResult:
         groups (list[str] | None | Unset): Names of the groups the dataset is shared with once the entry's job finishes.
             Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry
             failed or the caller can't see the dataset's groups. Left out in manifest version 1.
+        job_pending (bool | None | Unset): True when the entry matched an earlier apply's job that is still queued or
+            running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client
+            polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out
+            in manifest version 1.
     """
 
     dataset_key: str
@@ -60,6 +64,7 @@ class ManifestApplyEntryResult:
     visibility: None | str | Unset = UNSET
     links: ManifestDatasetLinks | None | Unset = UNSET
     groups: list[str] | None | Unset = UNSET
+    job_pending: bool | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -138,6 +143,12 @@ class ManifestApplyEntryResult:
         else:
             groups = self.groups
 
+        job_pending: bool | None | Unset
+        if isinstance(self.job_pending, Unset):
+            job_pending = UNSET
+        else:
+            job_pending = self.job_pending
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -165,6 +176,8 @@ class ManifestApplyEntryResult:
             field_dict["links"] = links
         if groups is not UNSET:
             field_dict["groups"] = groups
+        if job_pending is not UNSET:
+            field_dict["job_pending"] = job_pending
 
         return field_dict
 
@@ -302,6 +315,15 @@ class ManifestApplyEntryResult:
 
         groups = _parse_groups(d.pop("groups", UNSET))
 
+        def _parse_job_pending(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        job_pending = _parse_job_pending(d.pop("job_pending", UNSET))
+
         manifest_apply_entry_result = cls(
             dataset_key=dataset_key,
             action=action,
@@ -315,6 +337,7 @@ class ManifestApplyEntryResult:
             visibility=visibility,
             links=links,
             groups=groups,
+            job_pending=job_pending,
         )
 
         manifest_apply_entry_result.additional_properties = d

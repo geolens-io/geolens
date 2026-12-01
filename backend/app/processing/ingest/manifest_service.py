@@ -197,6 +197,8 @@ async def _authorize_prepared_source(
     db: AsyncSession,
     prepared: ManifestPreparedSource,
     user: Identity,
+    *,
+    names_upload: bool = False,
 ) -> None:
     """Restrict unowned raw seed paths to administrators.
 
@@ -222,11 +224,17 @@ async def _authorize_prepared_source(
     from app.modules.catalog.authorization import get_user_roles
 
     if "admin" not in await get_user_roles(db, user):
+        # Only version 2 manifests accept an ``upload:`` source.
+        instead = (
+            "Send the file through POST /api/ingest/upload and use the source "
+            "`upload:<job_id>` with its `checksum`, or use an HTTPS source."
+            if names_upload
+            else "Use an HTTPS source or upload the file through the standard "
+            "upload workflow."
+        )
         raise ManifestSourceError(
             "Local staging and same-bucket manifest sources are admin-only "
-            "operator seed inputs because they have no ownership metadata. "
-            "Use an HTTPS source or upload the file through the standard "
-            "upload workflow."
+            "operator seed inputs because they have no ownership metadata. " + instead
         )
 
 
@@ -639,7 +647,9 @@ async def _classify_dataset(
         fields.may_set_public = False
     prepared = await prepare_manifest_source(db, dataset, user)
     await _validate_prepared_source(db, prepared)
-    await _authorize_prepared_source(db, prepared, user)
+    await _authorize_prepared_source(
+        db, prepared, user, names_upload=fields is not None
+    )
 
     # From here to the reservation commit is one locked critical section on
     # this key, and nothing inside it may touch the network. The SSRF

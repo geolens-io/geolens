@@ -861,6 +861,17 @@ class ManifestApplyEntryResult(BaseModel):
             "in manifest version 1."
         ),
     )
+    job_pending: bool | None = Field(
+        default=None,
+        description=(
+            "True when the entry matched an earlier apply's job that is "
+            "still queued or running, so `job_id` is not finished. False "
+            "otherwise: a `create` or `update` queues a new job, which a "
+            "client polls by `job_id` all the same, and a `blocked` entry's "
+            "job has ended, so accept its `run_id` instead. Left out in "
+            "manifest version 1."
+        ),
+    )
 
     # Set when the entry matched a job still queued or running, or a held
     # replacement, whose publication this entry answers for. Not part of the
@@ -933,7 +944,7 @@ class ManifestApplyEntryResult(BaseModel):
         data = handler(self)
         if self.messages is None:
             data.pop("messages", None)
-        for name in ("visibility", "links", "groups"):
+        for name in ("visibility", "links", "groups", "job_pending"):
             if name not in self.model_fields_set:
                 data.pop(name, None)
         return data

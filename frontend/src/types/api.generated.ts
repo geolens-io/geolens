@@ -8515,7 +8515,7 @@ export interface components {
             username: string;
             /**
              * Permissions
-             * @description Capabilities the account holds.
+             * @description Capabilities the account holds. An API key's `key.scope` can narrow what a request may do, so check it as well before offering an action.
              */
             permissions: string[];
             /** @description Present only when the request authenticated with an API key. */
@@ -12758,6 +12758,11 @@ export interface components {
              * @description Names of the groups the dataset is shared with once the entry's job finishes. Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry failed or the caller can't see the dataset's groups. Left out in manifest version 1.
              */
             groups?: string[] | null;
+            /**
+             * Job Pending
+             * @description True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.
+             */
+            job_pending?: boolean | null;
         };
         /** ManifestApplyRequest */
         ManifestApplyRequest: {
