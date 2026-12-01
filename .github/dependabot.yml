@@ -41,6 +41,10 @@ updates:
       # when the pytest pin in pyproject.toml is lifted (#3918).
       - dependency-name: "pytest"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # procrastinate 3.12 changes the job queue schema, so its upgrade ships with
+      # a migration. Remove this entry with the pin in pyproject.toml (#4262).
+      - dependency-name: "procrastinate"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # --- Frontend React app (npm) ---
   - package-ecosystem: "npm"
