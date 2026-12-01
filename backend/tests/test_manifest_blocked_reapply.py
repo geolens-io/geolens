@@ -270,3 +270,4 @@ async def test_a_held_replacement_reports_the_visibility_it_would_publish(
 
     [result] = response.results
     assert (result.action, result.visibility) == ("blocked", "public")
+    assert result.job_pending is False

@@ -12760,10 +12760,9 @@ export interface components {
             groups?: string[] | null;
             /**
              * Job Pending
-             * @description True when the entry matched a job that hasn't finished: queued, running or held for review. Poll `job_id` before sending maps that use the dataset. Left out in manifest version 1.
-             * @default false
+             * @description True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.
              */
-            job_pending: boolean;
+            job_pending?: boolean | null;
         };
         /** ManifestApplyRequest */
         ManifestApplyRequest: {

@@ -216,6 +216,7 @@ def test_a_version_1_result_has_no_messages_key():
 
     result = ManifestApplyEntryResult(dataset_key="k", action="skip", message="m")
     assert "messages" not in result.model_dump(mode="json")
+    assert "job_pending" not in result.model_dump(mode="json")
     result.messages = []
     assert result.model_dump(mode="json")["messages"] == []
 

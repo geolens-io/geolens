@@ -62,7 +62,7 @@
       },
       "job_pending": {
         "required": false,
-        "type": "boolean"
+        "type": "boolean|null"
       },
       "links": {
         "required": false,

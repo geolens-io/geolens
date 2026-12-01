@@ -861,12 +861,15 @@ class ManifestApplyEntryResult(BaseModel):
             "in manifest version 1."
         ),
     )
-    job_pending: bool = Field(
-        default=False,
+    job_pending: bool | None = Field(
+        default=None,
         description=(
-            "True when the entry matched a job that hasn't finished: queued, "
-            "running or held for review. Poll `job_id` before sending maps "
-            "that use the dataset. Left out in manifest version 1."
+            "True when the entry matched an earlier apply's job that is "
+            "still queued or running, so `job_id` is not finished. False "
+            "otherwise: a `create` or `update` queues a new job, which a "
+            "client polls by `job_id` all the same, and a `blocked` entry's "
+            "job has ended, so accept its `run_id` instead. Left out in "
+            "manifest version 1."
         ),
     )
 
