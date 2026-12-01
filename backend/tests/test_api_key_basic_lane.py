@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.core.public_urls import desktop_entry_serves
 from app.modules.auth.dependencies import _basic_password
 from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.modules.catalog.search import cache as search_cache
 from tests.factories import create_raster_dataset, create_user
 
 pytestmark = pytest.mark.anyio
@@ -664,30 +665,14 @@ async def test_the_api_root_answers_anonymous_callers_as_before(
         f"/collections/{public.id}/items",
     ]
 
-    mine = {"datasets", *(str(dataset.id) for dataset in datasets)}
-
     def stable(body):
-        body = {**body, "timeStamp": None}
-        if "collections" in body:
-            # The test database is shared: other workers' datasets come and go,
-            # the catalog entry's extent and summaries aggregate all of them, and
-            # past 50 visible datasets the list gains a next link. This test's
-            # own datasets stay in, so a private one leaking into the list shows.
-            body["links"] = [
-                link for link in body["links"] if link["rel"] in ("self", "root")
-            ]
-            body["collections"] = [
-                {
-                    name: value
-                    for name, value in entry.items()
-                    if entry["id"] != "datasets" or name not in ("extent", "summaries")
-                }
-                for entry in body["collections"]
-                if entry["id"] in mine
-            ]
-        return body
+        return {**body, "timeStamp": None}
 
     async def read_all():
+        # Anonymous collection metadata is cached per process for a minute, so
+        # without this a read can return an earlier test's catalog, or the copy
+        # the first read cached, instead of what this test's calls left behind.
+        search_cache._COLLECTION_META_CACHE.clear()
         bodies = []
         for path in paths:
             resp = await client.get(path)
@@ -702,6 +687,8 @@ async def test_the_api_root_answers_anonymous_callers_as_before(
 
     assert [stable(body) for body in before] == [stable(body) for body in after]
     assert not any("/desktop" in link["href"] for link in _links(after))
+    listed = {entry["id"] for entry in after[2]["collections"]}
+    assert not listed & {str(dataset.id) for dataset in datasets[:2]}
     assert (await client.get(f"/collections/{private.id}")).status_code == 404
 
 
