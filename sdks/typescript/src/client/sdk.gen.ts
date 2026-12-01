@@ -1110,6 +1110,9 @@ export const revokeMyApiKeyAuthApiKeysKeyIdDelete = <ThrowOnError extends boolea
  * Change your password
  *
  * Change the current user's password (requires current password).
+ *
+ * The new password must differ from the current one. A successful change
+ * lifts the first-sign-in password change requirement.
  */
 export const changePasswordAuthChangePasswordPost = <ThrowOnError extends boolean = false>(options: Options<ChangePasswordAuthChangePasswordPostData, ThrowOnError>): RequestResult<ChangePasswordAuthChangePasswordPostResponses, ChangePasswordAuthChangePasswordPostErrors, ThrowOnError> => (options.client ?? client).post<ChangePasswordAuthChangePasswordPostResponses, ChangePasswordAuthChangePasswordPostErrors, ThrowOnError>({
     security: [
@@ -1761,11 +1764,12 @@ export const getDatasetCollectionCollectionsDatasetIdGet = <ThrowOnError extends
  *
  * OGC API Features items endpoint -- returns GeoJSON FeatureCollection for a dataset.
  *
- * Note: ``datetime`` is accepted per OGC API Features Core but acts as a
- * no-op for per-dataset feature queries.  Per-dataset feature tables contain
- * user-uploaded data with no standard temporal column, so the spec provision
- * "if the collection does not include temporal information, the datetime
- * parameter SHALL be ignored" applies (OGC 17-069r4 §7.15.5).
+ * Note: a well-formed ``datetime`` is accepted per OGC API Features Core but
+ * acts as a no-op for per-dataset feature queries.  Per-dataset feature
+ * tables contain user-uploaded data with no standard temporal column, so the
+ * spec provision "if the collection does not include temporal information,
+ * the datetime parameter SHALL be ignored" applies (OGC 17-069r4 §7.15.5).
+ * A malformed ``datetime`` is refused with 400.
  */
 export const getCollectionItemsCollectionsDatasetIdItemsGet = <ThrowOnError extends boolean = false>(options: Options<GetCollectionItemsCollectionsDatasetIdItemsGetData, ThrowOnError>): RequestResult<GetCollectionItemsCollectionsDatasetIdItemsGetResponses, GetCollectionItemsCollectionsDatasetIdItemsGetErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionItemsCollectionsDatasetIdItemsGetResponses, GetCollectionItemsCollectionsDatasetIdItemsGetErrors, ThrowOnError>({
     security: [
@@ -3834,7 +3838,8 @@ export const healthHealthGet = <ThrowOnError extends boolean = false>(options?: 
  *
  * Returns HTTP 202 with per-layer outcomes. Partial success is possible:
  * each layer result carries status='queued' or status='failed' with a
- * user-safe error message.
+ * user-safe error message. An account at its dataset-count cap gets a 422
+ * and nothing is queued.
  *
  * Permission: same as POST /ingest/commit/{job_id} — 'upload' capability.
  */
@@ -3864,7 +3869,8 @@ export const commitFanOutIngestCommitFanOutJobIdPost = <ThrowOnError extends boo
  * Stores user metadata on the job and queues the ingest task.
  * Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
  * size and a point cloud's size are checked against the storage quota again
- * here.
+ * here. The dataset-count cap is checked here, not at upload: an account at
+ * its cap gets a 422 and the job stays pending.
  */
 export const commitImportIngestCommitJobIdPost = <ThrowOnError extends boolean = false>(options: Options<CommitImportIngestCommitJobIdPostData, ThrowOnError>): RequestResult<CommitImportIngestCommitJobIdPostResponses, CommitImportIngestCommitJobIdPostErrors, ThrowOnError> => (options.client ?? client).post<CommitImportIngestCommitJobIdPostResponses, CommitImportIngestCommitJobIdPostErrors, ThrowOnError>({
     security: [
@@ -4371,7 +4377,9 @@ export const cancelJobJobsJobIdCancelPost = <ThrowOnError extends boolean = fals
  * Retry a failed ingestion job by re-queuing.
  *
  * Only callable on jobs with status 'failed'. The staging file must
- * still exist (preserved on failure for retry).
+ * still exist (preserved on failure for retry). A retry imports a new
+ * dataset, so an account at its dataset-count cap gets a 422 and the job
+ * stays failed.
  */
 export const retryJobJobsJobIdRetryPost = <ThrowOnError extends boolean = false>(options: Options<RetryJobJobsJobIdRetryPostData, ThrowOnError>): RequestResult<RetryJobJobsJobIdRetryPostResponses, RetryJobJobsJobIdRetryPostErrors, ThrowOnError> => (options.client ?? client).post<RetryJobJobsJobIdRetryPostResponses, RetryJobJobsJobIdRetryPostErrors, ThrowOnError>({
     security: [
@@ -7067,7 +7075,7 @@ export const clusterTileEndpointTilesClustersTablePathZXYPbfGet = <ThrowOnError 
  * default is used in place of the value sent.
  *
  * Responds 204 when the tile falls outside the raster, 400 for an
- * unsupported format, 401 when a request that no capability authorized
+ * unsupported format or an out-of-range tile coordinate, 401 when a request that no capability authorized
  * carried a credential which did not resolve, 403 when the embed token is
  * invalid or expired or a multi-tenant request arrives with no tenant
  * context, 422 for an out-of-range stretch parameter, 429 with

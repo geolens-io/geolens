@@ -661,12 +661,37 @@ def test_no_external_imports_of_dataset_domain_submodules() -> None:
 
 
 @pytest.mark.architecture
+def test_maps_reach_the_dataset_domain_through_its_facade() -> None:
+    """Map code reads the dataset domain through the service facade, its
+    models and its helpers, never another of its modules or a private name."""
+    allowed = {
+        f"app.modules.catalog.datasets.domain.{name}"
+        for name in ("service", "models", "helpers")
+    }
+    offenders = []
+    for path in sorted((BACKEND_ROOT / "app/modules/catalog/maps").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            module = _resolve_relative_import(path, node) or ""
+            if not module.startswith("app.modules.catalog.datasets.domain"):
+                continue
+            offenders += [
+                f"{_repo_style_rel(path)}:{node.lineno} imports {module}.{alias.name}"
+                for alias in node.names
+                if module not in allowed or alias.name.startswith("_")
+            ]
+    assert not offenders, "\n".join(offenders)
+
+
+@pytest.mark.architecture
 def test_no_external_imports_of_maps_private_service_modules() -> None:
     """Map callers use the public service facade; split implementation modules remain private."""
     private_modules = {
         "service_shared",
         "service_crud",
         "service_diff",
+        "service_images",
         "service_layers",
         "service_public",
     }
@@ -1194,9 +1219,9 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 132,
+        "backend/app/modules/catalog/maps/service.py": 142,
         "backend/app/modules/catalog/search/service.py": 80,
-        "backend/app/modules/catalog/datasets/domain/service.py": 138,
+        "backend/app/modules/catalog/datasets/domain/service.py": 153,
         "backend/app/processing/ai/chat_service.py": 487,
         "backend/app/platform/extensions/defaults.py": 75,
     }
@@ -1206,17 +1231,21 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Preview operations share one sandbox concurrency and serialization boundary.
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset lifecycle.
-        "backend/app/modules/catalog/maps/service_crud.py": 850,
-        # Page search and its counts share one candidate and semantic-window selection.
-        "backend/app/modules/catalog/search/service_datasets.py": 316,
+        "backend/app/modules/catalog/maps/service_crud.py": 854,
+        # A dataset's group share and the manifest's stated-grant check of it
+        # read one level rule, which reads role grants only where they decide.
+        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
+        # Page search, its counts and the window refill share one candidate and semantic-window selection.
+        "backend/app/modules/catalog/search/service_datasets.py": 384,
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
-        # share-link lifecycle they gate.
-        "backend/app/modules/catalog/maps/service_public.py": 1171,
+        # share-link lifecycle they gate; a planned group change is judged as
+        # stated grants, without writing them.
+        "backend/app/modules/catalog/maps/service_public.py": 1190,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 662,
         # Embedding resolution, the vector arm and the RRF merge share one semantic-mode decision.
-        "backend/app/modules/catalog/search/service_semantic.py": 521,
+        "backend/app/modules/catalog/search/service_semantic.py": 524,
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
@@ -1224,19 +1253,22 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A layer write takes the map row, then the datasets it adds layers on, before any layer row.
         "backend/app/modules/catalog/maps/service_layers.py": 379,
         # Map creates and updates hold the route policy a publish manifest
-        # reuses, with its layer keys and the rows it keeps, and record which
-        # view fields a save moved beyond the builder's rounding.
-        "backend/app/modules/catalog/maps/service_update.py": 486,
+        # reuses, with its layer keys, the rows it keeps and the moved layers
+        # whose widgets it keeps, and record which view fields a save moved
+        # beyond the builder's rounding.
+        "backend/app/modules/catalog/maps/service_update.py": 493,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
-        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 668,
+        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 665,
         # A metadata edit judges its visibility and status change as one move, and a
-        # manifest saves its per-column text beside the attribute edit it reuses.
-        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 685,
+        # manifest saves its per-column text beside the attribute edit it reuses;
+        # the shared-map guard also judges stated grants, as a manifest job's
+        # publication will meet it.
+        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 736,
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
-        "backend/app/modules/catalog/datasets/domain/service_query.py": 790,
+        "backend/app/modules/catalog/datasets/domain/service_query.py": 788,
         "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 513,
         # Chat splits retain tool execution and result-serialization workflows.
         "backend/app/processing/ai/chat_actions.py": 529,
@@ -1246,9 +1278,9 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/platform/extensions/defaults_ai_anthropic.py": 372,
         "backend/app/platform/extensions/defaults_catalog_port.py": 579,
         # ProcessingPort signatures remain explicit across the catalog boundary.
-        "backend/app/platform/extensions/defaults_processing_port.py": 639,
-        "backend/app/platform/extensions/defaults_extensions.py": 436,
-        "backend/app/modules/catalog/search/service_filters.py": 376,
+        "backend/app/platform/extensions/defaults_processing_port.py": 766,
+        "backend/app/platform/extensions/defaults_extensions.py": 443,
+        "backend/app/modules/catalog/search/service_filters.py": 415,
     }
 
     files_to_check = list(facade_line_budgets)
@@ -1305,7 +1337,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
     "backend/app/modules/catalog/maps/router_assets.py": 190,
     "backend/app/modules/catalog/maps/router_sharing.py": 510,
-    "backend/app/modules/catalog/search/query_params.py": 205,
+    "backend/app/modules/catalog/search/query_params.py": 206,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     "backend/app/modules/admin/router_operations.py": 348,
     "backend/app/modules/settings/router_public.py": 189,
@@ -1318,14 +1350,26 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Manifest reservation, staging, run admission and fenced settlement share one
     # apply workflow, including the settlement of a contended or refused admission,
     # the records of an admin's raw seed source, restricted public intent and a
-    # publish key, where a version 2 entry's publication is decided and a held or
-    # in-flight job is reused, the updates a publish key may not make, and the
-    # maps section's results beside the datasets'.
-    "backend/app/processing/ingest/manifest_service.py": 1379,
+    # publish key, where a version 2 entry's publication and groups are decided and
+    # a held or in-flight job is reused, the updates a publish key may not make,
+    # the maps section's results beside the datasets', and quota admission that
+    # credits a replacement with the bytes it supersedes.
+    "backend/app/processing/ingest/manifest_service.py": 1450,
+    # A version 2 entry's fields as an apply decides them and as its job's
+    # publish applies them, side by side: an apply or dry run of a replacement
+    # predicts its job's share, held-back groups and refusal through the
+    # worker's own helpers and guards, fresh, queued or held.
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1307,
     # One map's check, plan and write: the styling decision, layer matching, the
     # history event, the share link and the result's visibility, groups and
-    # removed layers share the row lock the apply holds.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1036,
+    # removed layers share the row lock the apply holds, which is also where its
+    # groups are planned, its moved layers are judged or wait for their
+    # source's job, and a dry run judges a layer, or a move, on a dataset the
+    # same request publishes.
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1246,
+    # The publish manifest's request and response models in one place, which
+    # the vendored wire schema, the contract snapshot and both SDKs are held to.
+    "backend/app/processing/ingest/manifest_schemas.py": 1057,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1349,24 +1393,25 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/db/tenant_adoption.py": 1256,
     # CQL2 parsing, feature-filter validation, record-filter literal handling and
     # the requester's spatial extent share one pygeofilter walk.
-    "backend/app/standards/ogc/filtering.py": 1111,
+    "backend/app/standards/ogc/filtering.py": 1343,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
-    "backend/app/modules/auth/router.py": 1541,
+    "backend/app/modules/auth/router.py": 1555,
     # The app object, its middleware and exception handlers, route registration
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
-    "backend/app/api/main.py": 1296,
+    "backend/app/api/main.py": 1298,
     # Map request validation and published response contracts share this module,
     # including the visibility a client that hasn't opted in reads.
-    "backend/app/modules/catalog/maps/schemas.py": 1622,
+    "backend/app/modules/catalog/maps/schemas.py": 1638,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
-    "backend/app/processing/ingest/metadata.py": 169,
-    # Ingest API router debt, including the commit door's token scheme check; split
-    # upload, import and registration endpoints before raising further. Each upload
-    # door branches once per 3D upload kind: a 3D Tiles tileset and a COPC point cloud.
-    "backend/app/processing/ingest/router.py": 1690,
+    "backend/app/processing/ingest/metadata.py": 167,
+    # Ingest API router debt, including the commit door's token scheme check and the
+    # commit doors' dataset-count check; split upload, import and registration
+    # endpoints before raising further. Each upload door branches once per 3D upload
+    # kind: a 3D Tiles tileset and a COPC point cloud.
+    "backend/app/processing/ingest/router.py": 1698,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1377,7 +1422,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload table swap and catalog write, and
     # the manifest fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1488,
+    "backend/app/processing/ingest/tasks_common.py": 1520,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1394,14 +1439,15 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # rebuild an applied width needs share one import workflow.
     "backend/app/platform/config_ops/service.py": 1465,
     # One settlement pass, its precheck and its reapers serve startup recovery, the
-    # lifespan sweep, admin cleanup, the job status poll and manifest expiry.
-    "backend/app/platform/jobs/sweep.py": 1818,
+    # lifespan sweep, admin cleanup, the job status poll and manifest expiry. The
+    # pass and a manifest's upload claim share its rule for an unclaimed upload.
+    "backend/app/platform/jobs/sweep.py": 1922,
     # Refresh admission, claim fencing, terminal transitions and the job-scoped
     # abandoned-run sweep stay domain-neutral.
     "backend/app/platform/refresh/service.py": 1201,
     # Central settings and boot-validation debt, including the service-credential
     # http allowlist; split by configuration domain before raising further.
-    "backend/app/core/config.py": 1550,
+    "backend/app/core/config.py": 1551,
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
@@ -1411,7 +1457,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/embeddings/backfill.py": 909,
     # Reupload preview, compatibility, the file and service review, and staged
     # commit share an endpoint lifecycle and the capability its jobs record.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1759,
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1758,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
@@ -1436,11 +1482,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # live and kept-version storage.
     "backend/app/modules/admin/service.py": 1090,
     # Ingest admission, staging, job settlement and table registration share one
-    # orchestration boundary.
-    "backend/app/processing/ingest/service.py": 1597,
+    # orchestration boundary. Registration creates geom_4326 as a stored
+    # generated column rather than filling it with a full-table UPDATE.
+    "backend/app/processing/ingest/service.py": 1607,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes.
-    "backend/app/processing/ingest/tasks_postgis_refresh.py": 700,
+    "backend/app/processing/ingest/tasks_postgis_refresh.py": 704,
     # Dataset request and verification response families share this public contract.
     "backend/app/modules/catalog/datasets/domain/schemas.py": 2033,
     # Records, datasets and their grant, translation and attribute children map
@@ -1448,25 +1495,25 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/domain/models.py": 1003,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
-    "backend/app/processing/analysis/tasks.py": 1427,
-    # Every credential lane resolves here, with each key scope's route rule at
-    # the one chokepoint that refuses it.
-    "backend/app/modules/auth/dependencies.py": 1008,
+    "backend/app/processing/analysis/tasks.py": 1426,
+    # Every credential lane resolves here, with each key scope's route rule and
+    # the pending password change refused at the one chokepoint.
+    "backend/app/modules/auth/dependencies.py": 1060,
     # Map endpoints share response assembly, visibility and ownership checks,
     # and the map_author key's limits on the routes it may write.
-    "backend/app/modules/catalog/maps/router.py": 1326,
+    "backend/app/modules/catalog/maps/router.py": 1340,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
     "backend/app/modules/catalog/features/router.py": 1766,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1476,
+    "backend/app/modules/catalog/search/router.py": 1492,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules.
-    "backend/app/standards/stac/router.py": 1942,
+    "backend/app/standards/stac/router.py": 1924,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3012,
+    "backend/app/processing/tiles/router.py": 3360,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1766,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
@@ -1476,7 +1523,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/records/service.py": 871,
     # Export formats and catalog feeds share visibility, lineage, raster-asset
     # presence and private-artifact authorization.
-    "backend/app/modules/catalog/datasets/api/router_export.py": 1638,
+    "backend/app/modules/catalog/datasets/api/router_export.py": 1642,
     # Artifact selection, atomic publication, range reads and eviction share one cache
     # protocol.
     "backend/app/processing/export/artifact_cache.py": 620,
@@ -1488,13 +1535,23 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # inserts reuse the single-insert validation, batch deletes the prior-envelope
     # capture, and the create dry run checks the table's kind, insert triggers
     # and rules, and the shapes that run user code on insert, with the same
-    # catalog probes. A streamed page is read in byte-bounded batches.
-    "backend/app/modules/catalog/features/service.py": 1811,
-    # Dataset visibility, and the VRT member counts and extents each requester
-    # may see, and which groups can't read a dataset, share the permission
-    # extension's one audience; map reads, and which groups can't read a map,
-    # share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1400,
+    # catalog probes. A streamed page is read in byte-bounded batches, in the
+    # order its sort chose, from a table locked while its gid is judged. Writes
+    # also probe whether geom_4326 is a stored generated column, so the
+    # insert/update pair writes geom only and lets it derive itself, and
+    # name the table when that column is missing outright. The dry-run
+    # probe exempts a geom_4326 generated with one of registration's two
+    # expressions, since it runs only PostGIS functions on geom, and only
+    # when every function the expression depends on is built in or an
+    # extension's.
+    "backend/app/modules/catalog/features/service.py": 1998,
+    # Dataset visibility, the VRT member counts and extents each requester may
+    # see, which groups can't read a dataset, as stored or as a publish plans
+    # it, and whether one dataset's readers reach past another's, today or by
+    # its sharing rules, as stored or as a publish plans either end, share the
+    # permission extension's one audience; map reads, and which groups can't
+    # read a map, share the one map guard beside it.
+    "backend/app/modules/catalog/authorization.py": 1620,
 }
 
 
@@ -2833,6 +2890,7 @@ _STANDARDS_MODULE_IMPORT_SURFACE: dict[str, set[str]] = {
         "app.modules.catalog.datasets.domain.models",
         "app.modules.catalog.features.schemas",
         "app.modules.catalog.features.service",
+        "app.modules.catalog.search.service",
     },
     "ogc/schemas.py": {
         "app.modules.catalog.features.schemas",

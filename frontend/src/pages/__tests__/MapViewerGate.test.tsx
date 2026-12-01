@@ -35,6 +35,7 @@ function mockUser(overrides?: Partial<UserResponse>): UserResponse {
     status: 'active',
     last_login_at: null,
     can_reset_password: true,
+    must_change_password: false,
     created_at: '2026-01-01T00:00:00Z',
     roles: ['viewer'],
     ...overrides,
@@ -195,6 +196,7 @@ describe('MapViewerGate', () => {
     renderRoute();
 
     expect(screen.getByRole('heading', { name: /map not found/i })).toBeInTheDocument();
+    expect(document.title).toBe('Map not found - GeoLens');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByTestId('builder-page')).not.toBeInTheDocument();
     expect(screen.queryByTestId('public-map-page')).not.toBeInTheDocument();

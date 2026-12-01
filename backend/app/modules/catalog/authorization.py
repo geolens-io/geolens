@@ -9,7 +9,7 @@ apply_map_visibility_filter().
 import enum
 import uuid
 from dataclasses import replace
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 import structlog
@@ -907,23 +907,26 @@ _AUDIENCE_PAIRS_PER_STATEMENT = 500
 
 
 async def _audiences_exceeded(
-    db: AsyncSession, pairs: Sequence[tuple[Any, Any]]
+    db: AsyncSession, pairs: Sequence[tuple[Any, Any]], *, owner_exempt: bool = True
 ) -> list[bool]:
     """For each ``(vrt, member)`` RecordAudienceQuery pair: may somebody who
     can read the VRT be unable to read the member?
 
-    A member the VRT's owner also owns and can read never counts: publishing
-    a mosaic of one's own data is the owner's choice, as exporting it would
-    be. An account the authority leaves unclassified (NULL) counts as unable,
-    as in the shared-map guard. An authority that can't answer
-    (:func:`answers_audience_questions`) gets every pair counted.
+    With ``owner_exempt``, a member the VRT's owner also owns and can read
+    never counts: publishing a mosaic of one's own data is the owner's
+    choice, as exporting it would be. An account the authority leaves
+    unclassified (NULL) counts as unable, as in the shared-map guard. An
+    authority that can't answer (:func:`answers_audience_questions`) gets
+    every pair counted.
     """
     if len(pairs) > _AUDIENCE_PAIRS_PER_STATEMENT:
         step = _AUDIENCE_PAIRS_PER_STATEMENT
         return [
             flag
             for start in range(0, len(pairs), step)
-            for flag in await _audiences_exceeded(db, pairs[start : start + step])
+            for flag in await _audiences_exceeded(
+                db, pairs[start : start + step], owner_exempt=owner_exempt
+            )
         ]
 
     from app.modules.auth.models import User
@@ -956,7 +959,9 @@ async def _audiences_exceeded(
         for index, (outer, inner) in enumerate(audiences)
     ]
     shared = [
-        index for index, (vrt, member) in enumerate(pairs) if _shares_owner(vrt, member)
+        index
+        for index, (vrt, member) in enumerate(pairs)
+        if owner_exempt and _shares_owner(vrt, member)
     ]
     arms += [
         select(literal(index), literal("o")).where(
@@ -1045,24 +1050,109 @@ async def groups_lacking_datasets(
     if not answers_audience_questions(permission):
         return {dataset_id: set(groups) for dataset_id in queries}
 
-    from app.modules.auth.models import GroupMember, User
+    from app.modules.auth.models import User
     from app.modules.catalog.datasets.domain.models import DatasetGrant
 
     lacking = {}
     for dataset_id, (query, _) in queries.items():
         audience = await permission.record_audience(query, User, grant_cls=DatasetGrant)
-        lacking[dataset_id] = set(
-            await db.scalars(
-                select(GroupMember.group_id)
-                .distinct()
-                .join(User, User.id == GroupMember.user_id)
-                .where(GroupMember.group_id.in_(groups))
-                .where(User.is_active.is_(True))
-                .where(User.status == "active")
-                .where(audience.users.is_not(True))
-            )
+        lacking[dataset_id] = await _groups_with_a_member_outside(
+            db, groups, audience.users
         )
     return lacking
+
+
+async def _groups_with_a_member_outside(
+    db: AsyncSession, groups: set[uuid.UUID], reads: Any
+) -> set[uuid.UUID]:
+    """The groups with an active member the audience predicate ``reads``
+    doesn't admit. An account it leaves unclassified (NULL) isn't admitted."""
+    from app.modules.auth.models import GroupMember, User
+
+    return set(
+        await db.scalars(
+            select(GroupMember.group_id)
+            .distinct()
+            .join(User, User.id == GroupMember.user_id)
+            .where(GroupMember.group_id.in_(groups))
+            .where(User.is_active.is_(True))
+            .where(User.status == "active")
+            .where(reads.is_not(True))
+        )
+    )
+
+
+async def groups_lacking_planned_dataset(
+    db: AsyncSession,
+    group_ids: Iterable[uuid.UUID],
+    *,
+    dataset_id: uuid.UUID | None,
+    owner_id: uuid.UUID | None,
+    visibility: str,
+    record_status: str,
+    shared_with: Iterable[uuid.UUID] | None,
+) -> set[uuid.UUID]:
+    """The groups of ``group_ids`` with an active member who couldn't read a
+    dataset once a publish leaves it at ``visibility`` and ``record_status``,
+    shared with exactly the groups ``shared_with`` (None keeps its groups).
+
+    ``dataset_id`` None is a dataset the publish creates, owned by
+    ``owner_id``; a stored one keeps its owner and role grants. Asked of the
+    permission authority as :func:`groups_lacking_datasets` asks it, with the
+    plan stated in the question, so the authority alone decides who reads.
+    """
+    groups = set(group_ids)
+    if not groups:
+        return set()
+    permission = get_permission_extension()
+    if not answers_audience_questions(permission):
+        return groups
+
+    from app.modules.auth.models import User
+    from app.modules.catalog.datasets.domain.models import DatasetGrant
+
+    planned = await planned_audience_query(
+        db,
+        dataset_id=dataset_id,
+        owner_id=owner_id,
+        visibility=visibility,
+        record_status=record_status,
+        shared_with=shared_with,
+    )
+    audience = await permission.record_audience(planned, User, grant_cls=DatasetGrant)
+    return await _groups_with_a_member_outside(db, groups, audience.users)
+
+
+async def planned_audience_query(
+    db: AsyncSession,
+    *,
+    dataset_id: uuid.UUID | None,
+    owner_id: uuid.UUID | None,
+    visibility: str,
+    record_status: str,
+    shared_with: Iterable[uuid.UUID] | None,
+) -> RecordAudienceQuery:
+    """The audience question for a dataset once a publish leaves it at
+    ``visibility`` and ``record_status``, shared with exactly the groups
+    ``shared_with`` (None keeps its groups). ``dataset_id`` None, or one that
+    no longer exists, is a dataset the publish creates, owned by
+    ``owner_id``; a stored one keeps its owner and role grants."""
+    stored = await _record_audience_queries(db, [dataset_id] if dataset_id else [])
+    query = RecordAudienceQuery(
+        dataset_id=None,
+        record_id=None,
+        owner_id=owner_id,
+        visibility=visibility,
+        record_status=record_status,
+    )
+    if dataset_id in stored:
+        query = stored[dataset_id][0]
+    return replace(
+        query,
+        visibility=visibility,
+        record_status=record_status,
+        group_ids=None if shared_with is None else frozenset(shared_with),
+    )
 
 
 def dataset_audience_query(dataset: Any) -> RecordAudienceQuery:
@@ -1133,6 +1223,136 @@ async def vrts_beyond_member_audience(
     for (index, _, _), flag in zip(pairs, flags, strict=True):
         beyond[index] = beyond[index] or flag
     return beyond
+
+
+async def _dataset_grants(
+    db: AsyncSession, dataset_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, frozenset[tuple[str, uuid.UUID]]]:
+    """Each dataset's role and group grants, as ``("role" | "group", id)``."""
+    from app.modules.catalog.datasets.domain.models import (
+        DatasetGrant,
+        DatasetGroupGrant,
+    )
+
+    wanted = bindparam("wanted", list(set(dataset_ids)), type_=ARRAY(Uuid))
+    rows = await db.execute(
+        union_all(
+            select(
+                DatasetGrant.dataset_id, literal("role"), DatasetGrant.role_id
+            ).where(DatasetGrant.dataset_id == any_(wanted)),
+            select(
+                DatasetGroupGrant.dataset_id,
+                literal("group"),
+                DatasetGroupGrant.group_id,
+            ).where(DatasetGroupGrant.dataset_id == any_(wanted)),
+        )
+    )
+    grants: dict[uuid.UUID, set[tuple[str, uuid.UUID]]] = {}
+    for dataset_id, kind, grantee in rows.all():
+        grants.setdefault(dataset_id, set()).add((kind, grantee))
+    return {dataset_id: frozenset(held) for dataset_id, held in grants.items()}
+
+
+def _wider_by_rule(
+    now: RecordAudienceQuery,
+    was: RecordAudienceQuery,
+    grants: Mapping[uuid.UUID, frozenset[tuple[str, uuid.UUID]]],
+) -> bool:
+    """Whether the sharing rules let somebody read ``now`` who can't read
+    ``was``, whoever holds an account today. An unpublished record reads
+    like a private one: only its owner and admins see it."""
+
+    def kind(query: RecordAudienceQuery) -> str:
+        return query.visibility if query.record_status == "published" else "private"
+
+    old, new = kind(was), kind(now)
+    same_owner = now.owner_id == was.owner_id
+    if old == "public":
+        return False
+    if old == "internal":
+        return new == "public"
+    if new == "private" and old in ("private", "restricted"):
+        return not same_owner
+    if (old, new) == ("restricted", "restricted"):
+        return not (same_owner and _held(now, grants) <= _held(was, grants))
+    return True
+
+
+def _held(
+    query: RecordAudienceQuery,
+    grants: Mapping[uuid.UUID, frozenset[tuple[str, uuid.UUID]]],
+) -> frozenset[tuple[str, uuid.UUID]]:
+    """The grants ``query`` reads with: the dataset's stored ones, its group
+    grants replaced by the groups it states when it states them."""
+    held = grants.get(query.dataset_id, frozenset())
+    if query.group_ids is None:
+        return held
+    return frozenset(
+        {grant for grant in held if grant[0] == "role"}
+        | {("group", group_id) for group_id in query.group_ids}
+    )
+
+
+AudienceEnd = uuid.UUID | RecordAudienceQuery
+
+
+async def datasets_beyond_audience(
+    db: AsyncSession,
+    pairs: Sequence[tuple[AudienceEnd, AudienceEnd]],
+) -> list[bool]:
+    """For each ``(dataset, source)``: may somebody who can read the dataset
+    be unable to read the source? Each end is a stored dataset's id, or the
+    question for a dataset as a publish plans to leave it
+    (:func:`planned_audience_query`), judged as stated.
+
+    Yes when the sharing rules allow it (:func:`_wider_by_rule`), since a
+    later account or group member would read it, or when an account does
+    today, judged as a mosaic against a member
+    (:func:`vrt_members_beyond_audience`) except that a shared owner counts
+    like anybody else. A stored dataset that no longer exists, or whose
+    visibility, status or owner changed while it was read, counts. Takes no
+    locks.
+    """
+    ids = {end for pair in pairs for end in pair if isinstance(end, uuid.UUID)}
+    queries = await _record_audience_queries(db, ids)
+    grants = await _dataset_grants(
+        db,
+        ids
+        | {
+            end.dataset_id
+            for pair in pairs
+            for end in pair
+            if isinstance(end, RecordAudienceQuery) and end.dataset_id
+        },
+    )
+    # Read again: a sharing change committed between the two statements
+    # could pair one dataset's old visibility with its new grants.
+    again = await _record_audience_queries(db, ids)
+
+    def question(end: AudienceEnd) -> RecordAudienceQuery | None:
+        if isinstance(end, RecordAudienceQuery):
+            return end
+        if end in queries and end in again and queries[end][0] == again[end][0]:
+            return queries[end][0]
+        return None
+
+    asked = [(question(now), question(was)) for now, was in pairs]
+    known = [index for index, (now, was) in enumerate(asked) if now and was]
+    flags = dict(
+        zip(
+            known,
+            await _audiences_exceeded(
+                db, [asked[index] for index in known], owner_exempt=False
+            ),
+            strict=True,
+        )
+    )
+    return [
+        index not in flags
+        or flags[index]
+        or _wider_by_rule(asked[index][0], asked[index][1], grants)
+        for index in range(len(pairs))
+    ]
 
 
 async def vrt_links_beyond_audience(

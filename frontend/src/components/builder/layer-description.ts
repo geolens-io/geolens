@@ -19,7 +19,7 @@ import { getCompanionLayerIds } from './companion-ids';
 import { getClusterSourceOptions } from './layer-adapters/cluster-adapter';
 import { resolveHeightColumn } from './layer-adapters/fill-adapter';
 import { buildColormapTileUrl } from './layer-adapters/raster-adapter';
-import { FULL_ZOOM_RANGE } from './layer-adapters/builder-defaults';
+import { FULL_ZOOM_RANGE, rasterSourceMinzoom } from './layer-adapters/builder-defaults';
 import { getAdapter } from './layer-adapters/registry';
 import { convertFilter } from '@maplibre/maplibre-gl-style-spec';
 import { filterSpec, getBuilderStyleConfig, normalizeRasterBounds, resolveAdapterType } from './layer-adapters/shared';
@@ -405,10 +405,14 @@ function rasterSource(
   const url = hillshade ? template.tile_url : buildColormapTileUrl(template.tile_url, layer.paint ?? {});
   const bounds = normalizeRasterBounds(template.bounds);
   const attribution = nonBlank(layer.attribution);
+  // A source draws nothing below its minzoom, and pitched terrain and globe
+  // views pick tiles below the camera zoom, so a layer with a saved zoom range
+  // gets no source floor; the layer's own range decides where it shows.
+  const savedZoom = zoomRange(layer.layout ?? {});
   const spec = {
     tiles: [url.startsWith('http') ? url : `${ctx.origin}${url}`],
     tileSize: template.tile_size ?? 256,
-    minzoom: template.minzoom ?? 0,
+    minzoom: savedZoom ? 0 : rasterSourceMinzoom(template.minzoom ?? 0),
     maxzoom: template.maxzoom ?? 18,
     ...(bounds ? { bounds } : {}),
     ...(attribution ? { attribution } : {}),
@@ -461,10 +465,21 @@ function vectorSource(
     return fitsTileRequestLine(tileUrl(probe, tileCols, only))
       && !(routed && 'omitted' in routed && routed.omitted === 'too-large');
   };
-  // Past the request line the tile falls back to the default projection, with only the columns the map reads.
-  const fallback = !fits(cols, leanAllowed);
-  const colsOnly = leanAllowed && !fallback;
-  const tileCols = fallback ? required : cols;
+  // Past the request line the tile falls back to the default projection with only the columns the
+  // map reads, and past that again to the default projection alone.
+  let tileCols = cols;
+  let colsOnly = leanAllowed;
+  if (!fits(cols, leanAllowed)) {
+    colsOnly = false;
+    if (fitsTileRequestLine(tileUrl(probe, required, false))) {
+      tileCols = required;
+    } else {
+      tileCols = [];
+      console.warn(
+        `Tile URL for table ${layer.dataset_table_name} leaves out its column list, which would not fit a request line; its layers lose data-driven styling below zoom 10`,
+      );
+    }
+  }
   const bounds = normalizeRasterBounds(layer.bounds);
   return {
     type: 'vector',

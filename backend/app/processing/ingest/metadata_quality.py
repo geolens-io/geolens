@@ -13,11 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.record_types import is_table_or_raster_backed
-from app.processing.ingest.metadata_sql import (
-    _qtable,
-    _sql_quote_ident,
-    _validate_table_name,
-)
+from app.platform.sql_text import quote_ident_for_text
+from app.processing.ingest.metadata_sql import _qtable, _validate_table_name
 
 if TYPE_CHECKING:
     from app.core.processing_port import Dataset, Record
@@ -101,7 +98,7 @@ async def _score_attribute_completeness(
     if not non_geom_cols:
         return 100.0
     col_exprs = ", ".join(
-        f"COUNT({_sql_quote_ident(col['name'])}) "
+        f"COUNT({quote_ident_for_text(col['name'])}) "
         f'* 100.0 / NULLIF(COUNT(*), 0) AS "s_{i}"'
         for i, col in enumerate(non_geom_cols)
     )

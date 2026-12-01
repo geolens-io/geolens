@@ -35,6 +35,12 @@ const fsAllow = Array.from(new Set([
 ]))
 
 function manualChunks(id: string) {
+  // Left to the bundler, Vite's __vitePreload helper can land in map-vendor,
+  // and the entry then imports map-vendor statically to reach it, so every
+  // first visit downloads MapLibre. app-vendor is already a static import of
+  // the entry.
+  if (id.includes('vite/preload-helper')) return 'app-vendor'
+
   if (id.includes('/src/i18n/locales/')) {
     if (id.includes('/locales/de/')) return 'i18n-de'
     if (id.includes('/locales/es/')) return 'i18n-es'

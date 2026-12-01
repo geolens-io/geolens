@@ -663,6 +663,40 @@ async def test_the_diff_compares_stored_columns_with_the_measured_ones(
         await _drop(session, dataset.table_name)
 
 
+async def test_a_changed_tile_column_list_advances_the_metadata_token(
+    test_db_session,
+) -> None:
+    """A projection that takes a dropped column off a non-spatial table's tile list advances its record's updated_at."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dataset = await create_dataset(
+        session,
+        created_by=admin_id,
+        name="Token table",
+        visibility="private",
+        geometry_type=None,
+        record_type="table",
+        feature_count=0,
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "gone", "type": "text"},
+        ],
+    )
+    dataset.tile_columns = ["name", "gone"]
+    await session.commit()
+    dataset = await _reload(session, dataset.id)
+    token = dataset.record.updated_at
+    await _table(session, dataset.table_name, geometry=None)
+    try:
+        await _measure_and_project(session, dataset, dataset.table_name)
+
+        projected = await _reload(session, dataset.id)
+        assert projected.tile_columns == ["name"]
+        assert projected.record.updated_at > token
+    finally:
+        await _drop(session, dataset.table_name)
+
+
 async def test_the_diff_reads_the_stored_values_under_the_lock(test_db_session) -> None:
     """A count committed after the dataset was loaded is the diff's old count."""
     session = test_db_session

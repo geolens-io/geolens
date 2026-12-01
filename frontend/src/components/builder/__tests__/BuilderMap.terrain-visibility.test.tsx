@@ -91,6 +91,7 @@ type FakeMap = {
   once: ReturnType<typeof vi.fn>;
   setTransformRequest: ReturnType<typeof vi.fn>;
   isStyleLoaded: ReturnType<typeof vi.fn>;
+  getContainer: ReturnType<typeof vi.fn>;
   getCanvas: ReturnType<typeof vi.fn>;
   setTerrain: ReturnType<typeof vi.fn>;
   setMissingStyleImageResolver: ReturnType<typeof vi.fn>;
@@ -135,6 +136,7 @@ const mapState = vi.hoisted(() => {
     }),
     setTransformRequest: vi.fn(),
     isStyleLoaded: vi.fn(() => true),
+    getContainer: vi.fn(() => document.createElement('div')),
     getCanvas: vi.fn(() => ({ style: { cursor: '' }, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
     setTerrain: vi.fn(),
     setMissingStyleImageResolver: vi.fn(),

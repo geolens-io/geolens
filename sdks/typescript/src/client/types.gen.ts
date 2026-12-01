@@ -2398,7 +2398,7 @@ export type CapabilitiesMe = {
     /**
      * Permissions
      *
-     * Capabilities the account holds.
+     * Capabilities the account holds. An API key's `key.scope` can narrow what a request may do, so check it as well before offering an action.
      */
     permissions: Array<string>;
     /**
@@ -2417,6 +2417,12 @@ export type CapabilitiesMe = {
      * Database connections the deployment configures, listed only for an account that can create datasets.
      */
     database_connections?: Array<CapabilitiesDatabaseConnection>;
+    /**
+     * Groups
+     *
+     * The sharing groups the account may share with, by name: the ones it belongs to, or every group for an admin. A publish key shares as its owner without the admin role. The ids go in a publish manifest's `groups`.
+     */
+    groups?: Array<GroupRef>;
 };
 
 /**
@@ -7475,7 +7481,7 @@ export type JobStatusBatchEntry = {
     /**
      * Warnings
      */
-    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning>;
+    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning | ManifestGroupsLeftOffWarning | ManifestWideningKeptWarning>;
     /**
      * Can Retry
      */
@@ -7553,7 +7559,7 @@ export type JobStatusResponse = {
     /**
      * Warnings
      */
-    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning>;
+    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning | ManifestGroupsLeftOffWarning | ManifestWideningKeptWarning>;
     /**
      * Progress
      */
@@ -7980,6 +7986,18 @@ export type ManifestApplyEntryResult = {
      * Links to the dataset. Null when there is no dataset yet or the caller can't read it. Left out in manifest version 1.
      */
     links?: ManifestDatasetLinks | null;
+    /**
+     * Groups
+     *
+     * Names of the groups the dataset is shared with once the entry's job finishes. Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry failed or the caller can't see the dataset's groups. Left out in manifest version 1.
+     */
+    groups?: Array<string> | null;
+    /**
+     * Job Pending
+     *
+     * True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.
+     */
+    job_pending?: boolean | null;
 };
 
 /**
@@ -8242,6 +8260,12 @@ export type ManifestDataset = {
      * Per-column title, description and units, by column name in the uploaded file. Version 2 only. A null field keeps the stored text; a name matching no column is warning A092.
      */
     attributes?: Array<ManifestAttribute> | null;
+    /**
+     * Groups
+     *
+     * Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056.
+     */
+    groups?: Array<string> | null;
 };
 
 /**
@@ -8268,6 +8292,37 @@ export type ManifestDatasetLinks = {
      * The vector tile URL template, with {z}, {x} and {y}. Null for a dataset with no vector tiles, and while a job is still writing the dataset (queued, running or held): read the template again once it completes. A private dataset's tiles need the caller's API key header.
      */
     tiles?: string | null;
+};
+
+/**
+ * ManifestGroupsLeftOffDetail
+ */
+export type ManifestGroupsLeftOffDetail = {
+    /**
+     * Group Ids
+     *
+     * The groups the dataset wasn't shared with.
+     */
+    group_ids: Array<string>;
+    /**
+     * Reason
+     *
+     * left_off: the groups no longer exist, or the submitter may not share with them. held_back: sharing with them would let more people read the dataset than before this publish, by a publish key or after the dataset was narrowed since the apply, so it kept the groups it had. refused: the share was refused or held up, and the dataset kept the groups it had.
+     */
+    reason: 'left_off' | 'held_back' | 'refused';
+};
+
+/**
+ * ManifestGroupsLeftOffWarning
+ *
+ * Publish manifest code A058: the dataset wasn't shared with some groups.
+ */
+export type ManifestGroupsLeftOffWarning = {
+    /**
+     * Kind
+     */
+    kind: 'manifest_groups_left_off';
+    details: ManifestGroupsLeftOffDetail;
 };
 
 /**
@@ -8332,13 +8387,13 @@ export type ManifestMap = {
     /**
      * Styling
      *
-     * Whether a republish replaces the map's styling: its view, basemap, bookmarks and its keyed layers' paint, layout, style, labels, popup, filter, opacity, visible flag and name. `replace` always does. `keep` never does, and keeps keyed layers the manifest no longer lists. `replace_if_unedited` does unless styling it would write was edited in GeoLens since the last publish that replaced it, and answers info A070 when it keeps it. A view or basemap edit counts only when the manifest sends a `view` or `basemap_style` that would overwrite it, and a bookmarks edit only when it sends `bookmarks`. A kept layer keeps its dataset too, with warning A073 when the manifest names another. Name, description, notes, visibility and new layers are applied in every mode, and a new map takes the manifest's styling.
+     * Whether a republish replaces the map's styling: its view, basemap, bookmarks and its keyed layers' paint, layout, style, labels, popup, filter, opacity, visible flag and name. `replace` always does. `keep` never does, and keeps keyed layers the manifest no longer lists. `replace_if_unedited` does unless styling it would write was edited in GeoLens since the last publish that replaced it, and answers info A070 when it keeps it. A view or basemap edit counts only when the manifest sends a `view` or `basemap_style` that would overwrite it, and a bookmarks edit only when it sends `bookmarks`. A kept layer the manifest points at another dataset moves to it and keeps its styling when that fits there: by the datasets' sharing rules, everyone who can read the new dataset can read the old one, the same geometry type (for a raster, the same DEM kind and one band under a colormap), and every column its styling and dashboard widgets read, in the type family it had and of the type each use needs. A move clears the map's thumbnail and social card image. Otherwise it takes the manifest's styling, with warning A073 naming what didn't fit. Name, description, notes, visibility and new layers are applied in every mode, and a new map takes the manifest's styling.
      */
     styling?: 'replace_if_unedited' | 'replace' | 'keep';
     /**
      * Thumbnail
      *
-     * A PNG or JPEG data URI, stored as the map's thumbnail once the map is written, with the thumbnail upload's checks, when the manifest's styling is applied. A publish that keeps the styling leaves the map's thumbnail as it is. One the storage step refuses or can't store is warning A072, and the map stays published.
+     * A PNG or JPEG data URI, stored as the map's thumbnail once the map is written, with the thumbnail upload's checks, when the manifest's styling is applied. A publish that keeps the styling leaves the map's thumbnail as it is unless it moves a layer to another dataset, which clears it. One the storage step refuses or can't store is warning A072, and the map stays published.
      */
     thumbnail?: string | null;
     /**
@@ -8361,6 +8416,12 @@ export type ManifestMap = {
      * Named areas, in display order (max 100). Part of the map's styling: a republish that applies styling replaces the map's bookmarks with these, and an empty list removes them. Left out, the map's bookmarks are kept.
      */
     bookmarks?: Array<MapBookmark> | null;
+    /**
+     * Groups
+     *
+     * Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056.
+     */
+    groups?: Array<string> | null;
 };
 
 /**
@@ -8727,6 +8788,32 @@ export type ManifestSource = {
      * Checksum
      */
     checksum?: string | null;
+};
+
+/**
+ * ManifestWideningKeptDetail
+ */
+export type ManifestWideningKeptDetail = {
+    /**
+     * Visibility
+     *
+     * The wider level the entry asked for.
+     */
+    visibility: string;
+};
+
+/**
+ * ManifestWideningKeptWarning
+ *
+ * Publish manifest code A056: a publish key can't widen the dataset, so
+ * it kept its level.
+ */
+export type ManifestWideningKeptWarning = {
+    /**
+     * Kind
+     */
+    kind: 'manifest_widening_kept';
+    details: ManifestWideningKeptDetail;
 };
 
 /**
@@ -11118,6 +11205,12 @@ export type OgImageUploadRequest = {
      * Data Uri
      */
     data_uri: string;
+    /**
+     * Expected Updated At
+     *
+     * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_updated_at?: string | null;
 };
 
 /**
@@ -15589,6 +15682,12 @@ export type ThumbnailUploadRequest = {
      * Data Uri
      */
     data_uri: string;
+    /**
+     * Expected Updated At
+     *
+     * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_updated_at?: string | null;
 };
 
 /**
@@ -15896,7 +15995,7 @@ export type UploadConfigResponse = {
     /**
      * Remaining Dataset Quota
      *
-     * Datasets the caller may still create before hitting the per-user count cap, or null when no count cap is configured (unlimited). Advisory UX hint only — the cap is enforced server-side at upload.
+     * Datasets the caller may still create before hitting the per-user count cap, or null when no count cap is configured (unlimited). Advisory UX hint only — the cap is enforced server-side when a dataset is created.
      */
     remaining_dataset_quota?: number | null;
 };
@@ -16084,6 +16183,12 @@ export type UserResponse = {
      * Whether an administrator can set a local password for this account. True for local accounts even when an identity provider is also linked.
      */
     can_reset_password: boolean;
+    /**
+     * Must Change Password
+     *
+     * Whether the user must change their password before anything else. Until they do, every other authenticated request answers 403 with code password_change_required.
+     */
+    must_change_password?: boolean;
     /**
      * Per-user storage quota usage. Populated only on admin list responses; None when the caller did not load usage (e.g. /auth/me, single-user GET).
      */
@@ -21769,9 +21874,15 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetData = {
         /**
          * After Gid
          *
-         * Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages.
+         * Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.
          */
         after_gid?: number | null;
+        /**
+         * Sortby
+         *
+         * Comma-separated properties to order the features by, each ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending, so an unencoded `+` works. The sortable properties are `id`, the feature id, and the collection's queryables other than geometry; a queryable named `id` takes its place, while an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the feature id. Any other name is refused with 400. Features with equal keys are ordered by id, NULLs sort last in both directions, and pages link by `offset`. A collection whose source isn't a table with a unique feature id, such as a registered view or materialized view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column named `sortby` this parameter still filters that column for equality and doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for a number.
+         */
+        sortby?: string | null;
         /**
          * Bbox
          *

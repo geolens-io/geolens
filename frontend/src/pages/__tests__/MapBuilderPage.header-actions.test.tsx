@@ -7,6 +7,7 @@ import { MapBuilderPage } from '@/pages/MapBuilderPage';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { useJobStatus } from '@/components/import/hooks/use-ingest';
 import { ApiError } from '@/api/client';
+import { useDocumentTitle } from '@/hooks/use-document-title';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { useDatasetRows } from '@/components/dataset/hooks/use-dataset';
 import { useUpdateFeature } from '@/hooks/use-features';
@@ -61,6 +62,7 @@ let mockPageMap: FakeMap | null = null;
 let mockBuilderMapThrows = false;
 
 const builderMapMounts = vi.hoisted(() => ({ count: 0 }));
+const saveStateSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('@/components/builder/BuilderMap', async () => {
   const { useEffect } = await import('react');
@@ -286,7 +288,9 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
 }));
 
 vi.mock('@/components/builder/hooks/use-builder-save', () => ({
-  useBuilderSave: () => ({
+  useBuilderSave: (state: unknown) => {
+    saveStateSpy(state);
+    return {
     handleSave: vi.fn(),
     isSaving: false,
     handleExportPNG: vi.fn(),
@@ -296,7 +300,8 @@ vi.mock('@/components/builder/hooks/use-builder-save', () => ({
     isSaveRetryable: false,
     maybeAutoCaptureThumbnail: vi.fn(),
     blocker: { state: 'unblocked', reset: vi.fn(), proceed: vi.fn() },
-  }),
+    };
+  },
 }));
 
 vi.mock('sonner', async (importOriginal) => ({
@@ -345,6 +350,27 @@ describe('MapBuilderPage header actions', () => {
     mockUseParams.mockReturnValue({ id: 'map-2' });
     rerender(<MapBuilderPage />);
     await waitFor(() => expect(builderMapMounts.count).toBeGreaterThan(mountsOnOpen));
+  });
+
+  it('tells the save hook which of the thumbnail and preview image the map has', () => {
+    mockMapQuery = {
+      ...loadedMapQuery,
+      data: { ...loadedMapQuery.data, thumbnail_url: '/t.jpg', og_image_url: null },
+    };
+
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    expect(saveStateSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasThumbnail: true, hasOgImage: false }),
+    );
+  });
+
+  it('titles a map-detail 404 as not found even when the map is cached', () => {
+    mockMapQuery = { ...loadedMapQuery, error: new ApiError('Not Found', 404) };
+
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    expect(vi.mocked(useDocumentTitle)).toHaveBeenLastCalledWith('common:pageTitle.mapNotFound');
   });
 
   it('surfaces share as a primary desktop action for existing maps', async () => {
@@ -404,7 +430,7 @@ describe('MapBuilderPage header actions', () => {
 
     // The builder body grid should include the 64px rail column class
     const builderBody = sidebar.parentElement;
-    expect(builderBody?.className).toContain('grid-cols-[64px_1fr]');
+    expect((builderBody as HTMLElement).style.gridTemplateColumns).toBe('64px 1fr');
   });
 
   it('clicking the settings cog calls handleToggleExpand with "settings"', async () => {

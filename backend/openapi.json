@@ -3926,7 +3926,7 @@
             "type": "string"
           },
           "permissions": {
-            "description": "Capabilities the account holds.",
+            "description": "Capabilities the account holds. An API key's `key.scope` can narrow what a request may do, so check it as well before offering an action.",
             "items": {
               "type": "string"
             },
@@ -3962,6 +3962,14 @@
               "$ref": "#/components/schemas/CapabilitiesDatabaseConnection"
             },
             "title": "Database Connections",
+            "type": "array"
+          },
+          "groups": {
+            "description": "The sharing groups the account may share with, by name: the ones it belongs to, or every group for an admin. A publish key shares as its owner without the admin role. The ids go in a publish manifest's `groups`.",
+            "items": {
+              "$ref": "#/components/schemas/GroupRef"
+            },
+            "title": "Groups",
             "type": "array"
           }
         },
@@ -12706,7 +12714,9 @@
                   "dbf_truncation_collision": "#/components/schemas/DbfTruncationCollisionWarning",
                   "manifest_attribute_unmatched": "#/components/schemas/ManifestAttributeUnmatchedWarning",
                   "manifest_collection_refused": "#/components/schemas/ManifestCollectionRefusedWarning",
+                  "manifest_groups_left_off": "#/components/schemas/ManifestGroupsLeftOffWarning",
                   "manifest_public_fallback": "#/components/schemas/ManifestPublicFallbackWarning",
+                  "manifest_widening_kept": "#/components/schemas/ManifestWideningKeptWarning",
                   "mercator_clip": "#/components/schemas/MercatorClipWarning",
                   "reserved_rename": "#/components/schemas/ReservedRenameWarning",
                   "zm_dropped": "#/components/schemas/ZmDroppedWarning"
@@ -12734,6 +12744,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/ManifestPublicFallbackWarning"
+                },
+                {
+                  "$ref": "#/components/schemas/ManifestGroupsLeftOffWarning"
+                },
+                {
+                  "$ref": "#/components/schemas/ManifestWideningKeptWarning"
                 }
               ]
             },
@@ -12898,7 +12914,9 @@
                   "dbf_truncation_collision": "#/components/schemas/DbfTruncationCollisionWarning",
                   "manifest_attribute_unmatched": "#/components/schemas/ManifestAttributeUnmatchedWarning",
                   "manifest_collection_refused": "#/components/schemas/ManifestCollectionRefusedWarning",
+                  "manifest_groups_left_off": "#/components/schemas/ManifestGroupsLeftOffWarning",
                   "manifest_public_fallback": "#/components/schemas/ManifestPublicFallbackWarning",
+                  "manifest_widening_kept": "#/components/schemas/ManifestWideningKeptWarning",
                   "mercator_clip": "#/components/schemas/MercatorClipWarning",
                   "reserved_rename": "#/components/schemas/ReservedRenameWarning",
                   "zm_dropped": "#/components/schemas/ZmDroppedWarning"
@@ -12926,6 +12944,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/ManifestPublicFallbackWarning"
+                },
+                {
+                  "$ref": "#/components/schemas/ManifestGroupsLeftOffWarning"
+                },
+                {
+                  "$ref": "#/components/schemas/ManifestWideningKeptWarning"
                 }
               ]
             },
@@ -13679,6 +13703,33 @@
               }
             ],
             "description": "Links to the dataset. Null when there is no dataset yet or the caller can't read it. Left out in manifest version 1."
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Names of the groups the dataset is shared with once the entry's job finishes. Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry failed or the caller can't see the dataset's groups. Left out in manifest version 1.",
+            "title": "Groups"
+          },
+          "job_pending": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.",
+            "title": "Job Pending"
           }
         },
         "required": [
@@ -14217,6 +14268,23 @@
             ],
             "description": "Per-column title, description and units, by column name in the uploaded file. Version 2 only. A null field keeps the stored text; a name matching no column is warning A092.",
             "title": "Attributes"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056.",
+            "title": "Groups"
           }
         },
         "required": [
@@ -14265,6 +14333,55 @@
           "page"
         ],
         "title": "ManifestDatasetLinks",
+        "type": "object"
+      },
+      "ManifestGroupsLeftOffDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "group_ids": {
+            "description": "The groups the dataset wasn't shared with.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "reason": {
+            "description": "left_off: the groups no longer exist, or the submitter may not share with them. held_back: sharing with them would let more people read the dataset than before this publish, by a publish key or after the dataset was narrowed since the apply, so it kept the groups it had. refused: the share was refused or held up, and the dataset kept the groups it had.",
+            "enum": [
+              "left_off",
+              "held_back",
+              "refused"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_ids",
+          "reason"
+        ],
+        "title": "ManifestGroupsLeftOffDetail",
+        "type": "object"
+      },
+      "ManifestGroupsLeftOffWarning": {
+        "additionalProperties": false,
+        "description": "Publish manifest code A058: the dataset wasn't shared with some groups.",
+        "properties": {
+          "kind": {
+            "const": "manifest_groups_left_off",
+            "title": "Kind",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/ManifestGroupsLeftOffDetail"
+          }
+        },
+        "required": [
+          "kind",
+          "details"
+        ],
+        "title": "ManifestGroupsLeftOffWarning",
         "type": "object"
       },
       "ManifestLossItem": {
@@ -14376,7 +14493,7 @@
           },
           "styling": {
             "default": "replace_if_unedited",
-            "description": "Whether a republish replaces the map's styling: its view, basemap, bookmarks and its keyed layers' paint, layout, style, labels, popup, filter, opacity, visible flag and name. `replace` always does. `keep` never does, and keeps keyed layers the manifest no longer lists. `replace_if_unedited` does unless styling it would write was edited in GeoLens since the last publish that replaced it, and answers info A070 when it keeps it. A view or basemap edit counts only when the manifest sends a `view` or `basemap_style` that would overwrite it, and a bookmarks edit only when it sends `bookmarks`. A kept layer keeps its dataset too, with warning A073 when the manifest names another. Name, description, notes, visibility and new layers are applied in every mode, and a new map takes the manifest's styling.",
+            "description": "Whether a republish replaces the map's styling: its view, basemap, bookmarks and its keyed layers' paint, layout, style, labels, popup, filter, opacity, visible flag and name. `replace` always does. `keep` never does, and keeps keyed layers the manifest no longer lists. `replace_if_unedited` does unless styling it would write was edited in GeoLens since the last publish that replaced it, and answers info A070 when it keeps it. A view or basemap edit counts only when the manifest sends a `view` or `basemap_style` that would overwrite it, and a bookmarks edit only when it sends `bookmarks`. A kept layer the manifest points at another dataset moves to it and keeps its styling when that fits there: by the datasets' sharing rules, everyone who can read the new dataset can read the old one, the same geometry type (for a raster, the same DEM kind and one band under a colormap), and every column its styling and dashboard widgets read, in the type family it had and of the type each use needs. A move clears the map's thumbnail and social card image. Otherwise it takes the manifest's styling, with warning A073 naming what didn't fit. Name, description, notes, visibility and new layers are applied in every mode, and a new map takes the manifest's styling.",
             "enum": [
               "replace_if_unedited",
               "replace",
@@ -14397,7 +14514,7 @@
                 "type": "null"
               }
             ],
-            "description": "A PNG or JPEG data URI, stored as the map's thumbnail once the map is written, with the thumbnail upload's checks, when the manifest's styling is applied. A publish that keeps the styling leaves the map's thumbnail as it is. One the storage step refuses or can't store is warning A072, and the map stays published.",
+            "description": "A PNG or JPEG data URI, stored as the map's thumbnail once the map is written, with the thumbnail upload's checks, when the manifest's styling is applied. A publish that keeps the styling leaves the map's thumbnail as it is unless it moves a layer to another dataset, which clears it. One the storage step refuses or can't store is warning A072, and the map stays published.",
             "title": "Thumbnail"
           },
           "loss_report": {
@@ -14452,6 +14569,23 @@
             ],
             "description": "Named areas, in display order (max 100). Part of the map's styling: a republish that applies styling replaces the map's bookmarks with these, and an empty list removes them. Left out, the map's bookmarks are kept.",
             "title": "Bookmarks"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056.",
+            "title": "Groups"
           }
         },
         "required": [
@@ -15168,6 +15302,41 @@
           "uri"
         ],
         "title": "ManifestSource",
+        "type": "object"
+      },
+      "ManifestWideningKeptDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "visibility": {
+            "description": "The wider level the entry asked for.",
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visibility"
+        ],
+        "title": "ManifestWideningKeptDetail",
+        "type": "object"
+      },
+      "ManifestWideningKeptWarning": {
+        "additionalProperties": false,
+        "description": "Publish manifest code A056: a publish key can't widen the dataset, so\nit kept its level.",
+        "properties": {
+          "kind": {
+            "const": "manifest_widening_kept",
+            "title": "Kind",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/ManifestWideningKeptDetail"
+          }
+        },
+        "required": [
+          "kind",
+          "details"
+        ],
+        "title": "ManifestWideningKeptWarning",
         "type": "object"
       },
       "MapAccessResponse": {
@@ -19418,6 +19587,19 @@
             "minLength": 22,
             "title": "Data Uri",
             "type": "string"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "title": "Expected Updated At"
           }
         },
         "required": [
@@ -25197,6 +25379,7 @@
           "offset": {
             "default": 0,
             "description": "Number of items to skip for pagination.",
+            "maximum": 9.223372036854776e+18,
             "minimum": 0.0,
             "title": "Offset",
             "type": "integer"
@@ -27069,6 +27252,19 @@
             "minLength": 22,
             "title": "Data Uri",
             "type": "string"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "title": "Expected Updated At"
           }
         },
         "required": [
@@ -27558,7 +27754,7 @@
                 "type": "null"
               }
             ],
-            "description": "Datasets the caller may still create before hitting the per-user count cap, or null when no count cap is configured (unlimited). Advisory UX hint only \u2014 the cap is enforced server-side at upload.",
+            "description": "Datasets the caller may still create before hitting the per-user count cap, or null when no count cap is configured (unlimited). Advisory UX hint only \u2014 the cap is enforced server-side when a dataset is created.",
             "title": "Remaining Dataset Quota"
           }
         },
@@ -27820,6 +28016,12 @@
           "can_reset_password": {
             "description": "Whether an administrator can set a local password for this account. True for local accounts even when an identity provider is also linked.",
             "title": "Can Reset Password",
+            "type": "boolean"
+          },
+          "must_change_password": {
+            "default": false,
+            "description": "Whether the user must change their password before anything else. Until they do, every other authenticated request answers 403 with code password_change_required.",
+            "title": "Must Change Password",
             "type": "boolean"
           },
           "quota_usage": {
@@ -28796,7 +28998,7 @@
     "summary": "PostGIS-native geospatial data catalog with OGC API Features and Records support",
     "termsOfService": "https://github.com/geolens-io/geolens/blob/main/LICENSE",
     "title": "GeoLens API",
-    "version": "1.34.0"
+    "version": "1.35.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -36352,7 +36554,7 @@
     },
     "/auth/change-password/": {
       "post": {
-        "description": "Change the current user's password (requires current password).",
+        "description": "Change the current user's password (requires current password).\n\nThe new password must differ from the current one. A successful change\nlifts the first-sign-in password change requirement.",
         "operationId": "change_password_auth_change_password__post",
         "requestBody": {
           "content": {
@@ -39878,6 +40080,7 @@
             "schema": {
               "default": 0,
               "description": "Pagination offset for per-dataset collections",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -40388,6 +40591,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -41119,7 +41323,7 @@
     },
     "/collections/{dataset_id}/items": {
       "get": {
-        "description": "OGC API Features items endpoint -- returns GeoJSON FeatureCollection for a dataset.\n\nNote: ``datetime`` is accepted per OGC API Features Core but acts as a\nno-op for per-dataset feature queries.  Per-dataset feature tables contain\nuser-uploaded data with no standard temporal column, so the spec provision\n\"if the collection does not include temporal information, the datetime\nparameter SHALL be ignored\" applies (OGC 17-069r4 \u00a77.15.5).",
+        "description": "OGC API Features items endpoint -- returns GeoJSON FeatureCollection for a dataset.\n\nNote: a well-formed ``datetime`` is accepted per OGC API Features Core but\nacts as a no-op for per-dataset feature queries.  Per-dataset feature\ntables contain user-uploaded data with no standard temporal column, so the\nspec provision \"if the collection does not include temporal information,\nthe datetime parameter SHALL be ignored\" applies (OGC 17-069r4 \u00a77.15.5).\nA malformed ``datetime`` is refused with 400.",
         "operationId": "get_collection_items_collections__dataset_id__items_get",
         "parameters": [
           {
@@ -41178,7 +41382,7 @@
             }
           },
           {
-            "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages.",
+            "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.",
             "in": "query",
             "name": "after_gid",
             "required": false,
@@ -41192,8 +41396,26 @@
                   "type": "null"
                 }
               ],
-              "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages.",
+              "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.",
               "title": "After Gid"
+            }
+          },
+          {
+            "description": "Comma-separated properties to order the features by, each ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending, so an unencoded `+` works. The sortable properties are `id`, the feature id, and the collection's queryables other than geometry; a queryable named `id` takes its place, while an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the feature id. Any other name is refused with 400. Features with equal keys are ordered by id, NULLs sort last in both directions, and pages link by `offset`. A collection whose source isn't a table with a unique feature id, such as a registered view or materialized view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column named `sortby` this parameter still filters that column for equality and doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for a number.",
+            "in": "query",
+            "name": "sortby",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated properties to order the features by, each ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending, so an unencoded `+` works. The sortable properties are `id`, the feature id, and the collection's queryables other than geometry; a queryable named `id` takes its place, while an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the feature id. Any other name is refused with 400. Features with equal keys are ordered by id, NULLs sort last in both directions, and pages link by `offset`. A collection whose source isn't a table with a unique feature id, such as a registered view or materialized view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column named `sortby` this parameter still filters that column for equality and doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for a number.",
+              "title": "Sortby"
             }
           },
           {
@@ -43136,6 +43358,7 @@
             "schema": {
               "default": 0,
               "description": "Datasets to skip \u2014 page a catalog larger than one page.",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -43367,6 +43590,7 @@
             "schema": {
               "default": 0,
               "description": "Datasets to skip \u2014 page a catalog larger than one page.",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -43598,6 +43822,7 @@
             "schema": {
               "default": 0,
               "description": "Datasets to skip \u2014 page a catalog larger than one page.",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -55849,7 +56074,7 @@
     },
     "/ingest/commit-fan-out/{job_id}": {
       "post": {
-        "description": "Convert a single pending IngestJob into N independent per-layer ingest tasks.\n\nFor multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint\nfans out the original upload into one Procrastinate task per requested\nlayer, each becoming a separate dataset. The original job is marked\n'fanned_out' (a terminal state).\n\nRequired: original job must be in status='pending'. Each layer_name in\nthe request body must appear in job.user_metadata['all_layers']. Unknown\nlayer names return HTTP 422 with the list of unrecognized names.\n\nReturns HTTP 202 with per-layer outcomes. Partial success is possible:\neach layer result carries status='queued' or status='failed' with a\nuser-safe error message.\n\nPermission: same as POST /ingest/commit/{job_id} \u2014 'upload' capability.",
+        "description": "Convert a single pending IngestJob into N independent per-layer ingest tasks.\n\nFor multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint\nfans out the original upload into one Procrastinate task per requested\nlayer, each becoming a separate dataset. The original job is marked\n'fanned_out' (a terminal state).\n\nRequired: original job must be in status='pending'. Each layer_name in\nthe request body must appear in job.user_metadata['all_layers']. Unknown\nlayer names return HTTP 422 with the list of unrecognized names.\n\nReturns HTTP 202 with per-layer outcomes. Partial success is possible:\neach layer result carries status='queued' or status='failed' with a\nuser-safe error message. An account at its dataset-count cap gets a 422\nand nothing is queued.\n\nPermission: same as POST /ingest/commit/{job_id} \u2014 'upload' capability.",
         "operationId": "commit_fan_out_ingest_commit_fan_out__job_id__post",
         "parameters": [
           {
@@ -56003,7 +56228,7 @@
     },
     "/ingest/commit/{job_id}": {
       "post": {
-        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere.",
+        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending.",
         "operationId": "commit_import_ingest_commit__job_id__post",
         "parameters": [
           {
@@ -58823,7 +59048,7 @@
     },
     "/jobs/{job_id}/retry": {
       "post": {
-        "description": "Retry a failed ingestion job by re-queuing.\n\nOnly callable on jobs with status 'failed'. The staging file must\nstill exist (preserved on failure for retry).",
+        "description": "Retry a failed ingestion job by re-queuing.\n\nOnly callable on jobs with status 'failed'. The staging file must\nstill exist (preserved on failure for retry). A retry imports a new\ndataset, so an account at its dataset-count cap gets a 422 and the job\nstays failed.",
         "operationId": "retry_job_jobs__job_id__retry_post",
         "parameters": [
           {
@@ -68214,6 +68439,7 @@
             "schema": {
               "default": 0,
               "description": "Pagination offset",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -73579,6 +73805,7 @@
             "schema": {
               "default": 0,
               "description": "Legacy offset-based pagination. The page size is capped at 200; the rel=next link advances one page at a time, and a high offset is costly to serve.",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -74101,6 +74328,7 @@
             "schema": {
               "default": 0,
               "description": "Legacy offset-based pagination. The page size is capped at 200; a high offset is costly to serve.",
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -76775,7 +77003,7 @@
     },
     "/tiles/raster-proxy/{dataset_id}/{z}/{x}/{y}.{fmt}": {
       "get": {
-        "description": "Render one raster tile and return the image.\n\nReturns the image itself rather than a redirect: the dataset is\nauthorized, then the rendered tile comes back in the response body. Used by\nthe development proxy and by deployments that run without nginx in front.\n\n``colormap_name`` applies a colormap to a single-band raster. Passing\n``gray`` leaves the rendering unchanged, and a digital elevation model\nignores the parameter, because its terrain encoding cannot be recoloured.\n\n``stretch`` chooses how pixel values map to the output range. ``minmax``\nkeeps the range the dataset already implies: the recorded per-band minimum\nand maximum for a raster imported from a remote source that published\nstatistics, the data range read from band statistics for floating-point and\nsingle-band signed integer data, a range derived from the data type for\nother integer data, and no rescale parameter for 8-bit data, which needs\nnone. ``percentile`` and\n``stddev`` instead derive a range from band statistics read at request\ntime, for up to three bands. A digital elevation model ignores the\nparameter, and so does a request whose band statistics cannot be read,\nwhich falls back to ``minmax`` rather than failing.\n\n``pmin`` and ``pmax`` (2 and 98 by default) are read when ``stretch`` is\n``percentile``, and ``sigma`` (2.0 by default) when it is ``stddev``. A\nparameter that does not apply to the selected stretch is ignored, and its\ndefault is used in place of the value sent.\n\nResponds 204 when the tile falls outside the raster, 400 for an\nunsupported format, 401 when a request that no capability authorized\ncarried a credential which did not resolve, 403 when the embed token is\ninvalid or expired or a multi-tenant request arrives with no tenant\ncontext, 422 for an out-of-range stretch parameter, 429 with\n``Retry-After`` when the per-process capacity for uncached raster renders\nstays full for a short wait, and 503 when the renderer cannot be reached. A\ndifferent failure from the renderer is passed through with its own status.\n\n404 covers more than a missing dataset. A dataset that is unknown, is not a\nraster or has no image answers 404. Where no capability authorized the\nrequest, so does a dataset the caller may not read: a non-public raster\nasked for anonymously or by a caller without access, and an unpublished\nraster asked for by a caller who is neither its owner nor an admin. An\nanonymous request whose signature parameters did not authorize gets 403\ninstead, for a missing dataset as for one it cannot see. Either way a\nrefusal never discloses that the dataset exists.",
+        "description": "Render one raster tile and return the image.\n\nReturns the image itself rather than a redirect: the dataset is\nauthorized, then the rendered tile comes back in the response body. Used by\nthe development proxy and by deployments that run without nginx in front.\n\n``colormap_name`` applies a colormap to a single-band raster. Passing\n``gray`` leaves the rendering unchanged, and a digital elevation model\nignores the parameter, because its terrain encoding cannot be recoloured.\n\n``stretch`` chooses how pixel values map to the output range. ``minmax``\nkeeps the range the dataset already implies: the recorded per-band minimum\nand maximum for a raster imported from a remote source that published\nstatistics, the data range read from band statistics for floating-point and\nsingle-band signed integer data, a range derived from the data type for\nother integer data, and no rescale parameter for 8-bit data, which needs\nnone. ``percentile`` and\n``stddev`` instead derive a range from band statistics read at request\ntime, for up to three bands. A digital elevation model ignores the\nparameter, and so does a request whose band statistics cannot be read,\nwhich falls back to ``minmax`` rather than failing.\n\n``pmin`` and ``pmax`` (2 and 98 by default) are read when ``stretch`` is\n``percentile``, and ``sigma`` (2.0 by default) when it is ``stddev``. A\nparameter that does not apply to the selected stretch is ignored, and its\ndefault is used in place of the value sent.\n\nResponds 204 when the tile falls outside the raster, 400 for an\nunsupported format or an out-of-range tile coordinate, 401 when a request that no capability authorized\ncarried a credential which did not resolve, 403 when the embed token is\ninvalid or expired or a multi-tenant request arrives with no tenant\ncontext, 422 for an out-of-range stretch parameter, 429 with\n``Retry-After`` when the per-process capacity for uncached raster renders\nstays full for a short wait, and 503 when the renderer cannot be reached. A\ndifferent failure from the renderer is passed through with its own status.\n\n404 covers more than a missing dataset. A dataset that is unknown, is not a\nraster or has no image answers 404. Where no capability authorized the\nrequest, so does a dataset the caller may not read: a non-public raster\nasked for anonymously or by a caller without access, and an unpublished\nraster asked for by a caller who is neither its owner nor an admin. An\nanonymous request whose signature parameters did not authorize gets 403\ninstead, for a missing dataset as for one it cannot see. Either way a\nrefusal never discloses that the dataset exists.",
         "operationId": "raster_tile_proxy_tiles_raster_proxy__dataset_id___z___x___y___fmt__get",
         "parameters": [
           {

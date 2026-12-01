@@ -28,13 +28,3 @@ def _qtable(table_name: str, schema: str = "data") -> str:
     _validate_table_name(table_name)
     _validate_table_name(schema)
     return f'"{schema}"."{table_name}"'
-
-
-def _sql_quote_ident(name: str) -> str:
-    """Return a double-quoted SQL identifier for use inside ``text()`` only.
-
-    Colons are backslash-escaped because ``text()`` parses ``:name`` as a bind
-    parameter even inside quoted identifiers, and unescapes ``\\:`` at compile
-    time; ``exec_driver_sql`` and raw driver APIs would keep the backslash.
-    """
-    return '"' + name.replace('"', '""').replace(":", "\\:") + '"'

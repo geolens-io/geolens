@@ -28,7 +28,7 @@ from tests.write_recheck_races import (  # noqa: F401 - people is a fixture
     people,
 )
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
 
 
 def _transfer_collection(collection_id: uuid.UUID, owner_id: uuid.UUID):

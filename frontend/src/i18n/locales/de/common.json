@@ -428,6 +428,7 @@
     "storyVisibilityUnsupported": "Storys können mit dieser Sichtbarkeit noch nicht veröffentlicht werden.",
     "dashboardTooNew": "Dieses Dashboard wurde mit einer neueren GeoLens-Version gespeichert und kann hier nicht geändert werden.",
     "dashboardTooManyWidgets": "Ein Dashboard enthält höchstens 50 Widgets. Entfernen Sie vor dem Speichern einige.",
+    "dashboardLayerMoveRefused": "Das Dashboard dieser Karte enthält Widgets, die diese GeoLens-Version nicht lesen kann. Daher kann dieser Layer nicht zu einem Datensatz wechseln, der breiter geteilt ist als der aktuelle. Entfernen Sie die Widgets des Layers in der GeoLens-Version, die sie hinzugefügt hat, oder belassen Sie den Layer bei seinem Datensatz.",
     "dashboardWidgetsRefused": "Einige Dashboard-Widgets nutzen Layer, die nicht auf dieser Karte liegen oder die Sie nicht lesen können. Entfernen Sie sie oder wählen Sie andere Layer.",
     "dashboardWidgetFilterRefused": "Der Filter eines Dashboard-Widgets lässt sich auf seinen Layer nicht anwenden: Der Server hat eine seiner Bedingungen abgelehnt, oder er ist zusammen mit dem Filter des Layers zu groß. Prüfen Sie ihn im Bereich Dashboard.",
     "storyImageUnreadable": "Die Datei ist kein lesbares Bild.",
@@ -439,7 +440,11 @@
     "storyAssetOwnerLimit": "Ihre Storys enthalten bereits so viel Bildspeicher, wie ein Admin erlaubt. Entfernen Sie Bilder aus Ihren Storys oder bitten Sie einen Admin, das Limit zu erhöhen.",
     "storyAssetsNotFound": "Einige Bilder dieser Story wurden nicht gefunden. Entfernen Sie diese Bildblöcke und speichern Sie erneut.",
     "storyFrameHostNotAllowed": "Einige Einbettungen oder Videos verwenden eine Website, die kein Admin freigegeben hat. Korrigieren oder entfernen Sie sie und versuchen Sie es erneut.",
-    "databaseConnectionMissing": "Die Datenbankverbindung {{connection}} ist nicht mehr konfiguriert. Bitten Sie eine Administration, sie wiederherzustellen."
+    "databaseConnectionMissing": "Die Datenbankverbindung {{connection}} ist nicht mehr konfiguriert. Bitten Sie eine Administration, sie wiederherzustellen.",
+    "passwordChangeRequired": "Wählen Sie ein neues Passwort, bevor Sie fortfahren.",
+    "passwordChangeThrottled": "Zu viele falsche aktuelle Passwörter für dieses Konto. Warten Sie eine Weile und versuchen Sie es dann erneut.",
+    "currentPasswordIncorrect": "Das aktuelle Passwort ist falsch.",
+    "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet."
   },
   "settings": {
     "apiKeys": {
@@ -811,11 +816,13 @@
     "maps": "Karten",
     "collections": "Sammlungen",
     "dataset": "Datensatz",
+    "datasetNotFound": "Datensatz nicht gefunden",
     "collection": "Sammlung",
     "mapBuilder": "Karten-Editor",
     "notFound": "Seite nicht gefunden",
     "sharedMap": "Geteilte Karte",
     "map": "Karte",
+    "mapNotFound": "Karte nicht gefunden",
     "adminOverview": "Admin-Übersicht",
     "adminUsers": "Admin-Benutzer",
     "adminJobs": "Admin-Aufträge",
@@ -826,7 +833,8 @@
     "verifyEmail": "E-Mail bestätigen",
     "signingIn": "Anmeldung läuft",
     "trustBrowser": "Diesen Browser merken",
-    "adminGroups": "Admin-Gruppen"
+    "adminGroups": "Admin-Gruppen",
+    "changePassword": "Neues Passwort wählen"
   },
   "sidebar": {
     "title": "Seitenleiste",
@@ -907,6 +915,9 @@
     "zoomOut": "Verkleinern",
     "terrainEnable": "3D-Gelände aktivieren",
     "terrainDisable": "3D-Gelände deaktivieren",
+    "cooperativeGesturesWindows": "Mit Strg + Scrollen zoomen Sie die Karte",
+    "cooperativeGesturesMac": "Mit ⌘ + Scrollen zoomen Sie die Karte",
+    "cooperativeGesturesMobile": "Mit zwei Fingern verschieben Sie die Karte",
     "title": "Karte"
   }
 }

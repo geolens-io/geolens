@@ -328,36 +328,8 @@ def test_multi_tenant_tile_pool_accepts_distinct_login(monkeypatch):
     pool_module._validate_tile_database_isolation()
 
 
-async def test_setup_tile_connection_issues_set_role():
-    """_setup_tile_connection runs ``SET ROLE geolens_reader`` on every fresh
-    pool checkout so tile-path queries cannot mutate or drop tables."""
-    from app.processing.tiles.pool import _setup_tile_connection
-
-    conn = AsyncMock()
-    await _setup_tile_connection(conn)
-
-    conn.execute.assert_awaited_once_with("SET ROLE geolens_reader")
-
-
-async def test_setup_tile_connection_logs_and_continues_on_postgres_error(monkeypatch):
-    """If geolens_reader doesn't exist (e.g. legacy upgrade pre-v6.0), the
-    setup callback logs a warning and lets the connection serve requests
-    rather than crashing the pool."""
-    import asyncpg
-
-    from app.processing.tiles.pool import _setup_tile_connection
-
-    conn = AsyncMock()
-    conn.execute.side_effect = asyncpg.PostgresError("role does not exist")
-
-    # Should not raise — the warning path is the contract.
-    await _setup_tile_connection(conn)
-    conn.execute.assert_awaited_once_with("SET ROLE geolens_reader")
-
-
-async def test_init_tile_pool_passes_setup_callback(monkeypatch):
-    """init_tile_pool wires ``setup=_setup_tile_connection`` into
-    asyncpg.create_pool so every fresh connection drops privileges."""
+async def test_init_tile_pool_sets_no_session_state_on_acquire(monkeypatch):
+    """init_tile_pool validates new connections but sets no per-acquire session state."""
     from app.processing.tiles import pool as pool_module
 
     captured_kwargs: dict = {}
@@ -376,7 +348,7 @@ async def test_init_tile_pool_passes_setup_callback(monkeypatch):
         # Ensure module-level state is reset so other tests don't see a fake.
         pool_module._tile_pool = None
 
-    assert captured_kwargs.get("setup") is pool_module._setup_tile_connection
+    assert "setup" not in captured_kwargs
     assert captured_kwargs.get("init") is pool_module._init_tile_connection
 
 
@@ -574,3 +546,117 @@ async def test_in_memory_invalidate_table_is_tenant_scoped(monkeypatch):
     assert await cache.get(f"{tenant_b}:target", 1, 0, 0) == b"d"
     assert await cache.get("target", 1, 0, 0) == b"a"
     assert await cache.get("other", 1, 0, 0) == b"c"
+
+
+# --- purge generation tests ---
+
+
+@pytest.fixture(params=["redis", "memory"])
+async def any_tile_cache(request, tile_cache):
+    if request.param == "redis":
+        return tile_cache
+    from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+
+    return InMemoryTileCacheProvider()
+
+
+async def test_each_purge_leaves_a_new_generation(any_tile_cache):
+    """A table reads ``""`` until purged, then a token that every later purge replaces."""
+    assert await any_tile_cache.generation("target") == ""
+
+    await any_tile_cache.invalidate_table("target")
+    first = await any_tile_cache.generation("target")
+    await any_tile_cache.invalidate_table("target")
+    second = await any_tile_cache.generation("target")
+
+    assert first and second and first != second
+    assert await any_tile_cache.generation("other") == ""
+
+
+async def test_a_purge_generation_is_tenant_scoped(any_tile_cache, monkeypatch):
+    """One tenant's purge leaves a same-named table's generation in another tenant alone."""
+    from app.core.config import settings
+    from app.core.db.tenant_session import current_tenant_var
+
+    tenant_a = "11111111-2222-3333-4444-555555555555"
+    tenant_b = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    monkeypatch.setattr(settings, "geolens_tenancy_mode", "multi_tenant")
+
+    token = current_tenant_var.set(tenant_a)
+    try:
+        await any_tile_cache.invalidate_table("target")
+        assert await any_tile_cache.generation("target") != ""
+    finally:
+        current_tenant_var.reset(token)
+
+    token = current_tenant_var.set(tenant_b)
+    try:
+        assert await any_tile_cache.generation("target") == ""
+    finally:
+        current_tenant_var.reset(token)
+
+
+async def test_an_unreadable_generation_is_none():
+    """A Redis failure reading the generation answers None, never raises."""
+    provider = TileCacheProvider.__new__(TileCacheProvider)
+    mock_client = AsyncMock()
+    mock_client.get.side_effect = ConnectionError("Redis unavailable")
+    provider._client = mock_client
+
+    assert await provider.generation("t") is None
+
+
+async def test_a_purge_rolls_the_generation_before_deleting():
+    """A purge whose deletes fail still leaves a new generation behind."""
+    provider = TileCacheProvider.__new__(TileCacheProvider)
+    mock_client = AsyncMock()
+    mock_client.scan.side_effect = ConnectionError("Redis unavailable")
+    provider._client = mock_client
+
+    assert await provider.invalidate_table("t") is False
+    mock_client.set.assert_awaited_once()
+    assert mock_client.set.await_args.args[0] == "tilegen:t"
+
+
+async def test_a_purge_deletes_the_tiles_when_the_generation_write_fails(
+    tile_cache, monkeypatch
+):
+    """A refused generation write still deletes the bytes, and the purge reports failure."""
+    await tile_cache.set("target", 1, 0, 0, gzip.compress(b"tile"), ttl=60)
+    monkeypatch.setattr(
+        tile_cache._client, "set", AsyncMock(side_effect=ConnectionError("OOM"))
+    )
+
+    assert await tile_cache.invalidate_table("target") is False
+    assert await tile_cache.get("target", 1, 0, 0) is None
+
+
+async def test_a_purge_token_expires_long_after_any_snapshot(tile_cache):
+    """The token a purge writes carries a TTL far longer than a 60 s snapshot."""
+    await tile_cache.invalidate_table("target")
+
+    ttl = await tile_cache._client.ttl("tilegen:target")
+    assert 60 * 60 < ttl <= 7 * 24 * 3600
+
+
+async def test_an_in_memory_token_lapses_and_is_reclaimed(monkeypatch):
+    """A lapsed in-memory token reads as unpurged and leaves the map at the next purge."""
+    from app.platform.cache import tile_cache as tile_cache_module
+    from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+
+    now = [1000.0]
+    monkeypatch.setattr(
+        tile_cache_module, "time", SimpleNamespace(monotonic=lambda: now[0])
+    )
+    cache = InMemoryTileCacheProvider()
+    await cache.invalidate_table("gone")
+    token = await cache.generation("gone")
+    assert token
+
+    now[0] += 3600
+    assert await cache.generation("gone") == token
+
+    now[0] += 7 * 24 * 3600
+    assert await cache.generation("gone") == ""
+    await cache.invalidate_table("other")
+    assert len(cache._generations) == 1

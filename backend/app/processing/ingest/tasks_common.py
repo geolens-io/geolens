@@ -69,7 +69,8 @@ async def rename_pkey_to_match_table(session: "AsyncSession", table_name: str) -
     """
     from sqlalchemy import text
 
-    from app.processing.ingest.metadata import _qtable, _sql_quote_ident
+    from app.platform.sql_text import quote_ident_for_text
+    from app.processing.ingest.metadata import _qtable
 
     schema = _current_tenant_schema()
     desired = f"{table_name[:58]}_pkey"
@@ -90,8 +91,8 @@ async def rename_pkey_to_match_table(session: "AsyncSession", table_name: str) -
                 await session.execute(
                     text(
                         f"ALTER TABLE {_qtable(table_name, schema=schema)} "
-                        f"RENAME CONSTRAINT {_sql_quote_ident(current)} "
-                        f"TO {_sql_quote_ident(desired)}"
+                        f"RENAME CONSTRAINT {quote_ident_for_text(current)} "
+                        f"TO {quote_ident_for_text(desired)}"
                     )
                 )
     except Exception:  # broad: cosmetic rename must never fail the publish
@@ -521,21 +522,52 @@ async def apply_manifest_replacement(
     """Bring a replaced dataset's record to the manifest job that replaced it.
 
     Its credit line, then its title, summary and publication judged again as
-    a version 2 job's must be, then its collection and attribute text. Runs
-    in the publish transaction holding the catalog rows; a refusal fails the
-    replacement, and a job no manifest created changes nothing.
+    a version 2 job's must be, then its collection and attribute text. Last,
+    the dataset's groups are held to the ones its entry named, since the
+    replacement's data would reach any other. Runs in the publish transaction
+    holding the catalog rows; a refusal fails the replacement, and a job no
+    manifest created changes nothing.
     """
-    from app.processing.ingest.manifest_dataset_fields import apply_fields_for_job
+    from app.processing.ingest.manifest_dataset_fields import (
+        apply_fields_for_job,
+        hold_to_entry_groups,
+        publication_after_share,
+        share_groups_for_job,
+        shares_first,
+    )
     from app.processing.ingest.manifest_publication import settle_stored_publication
 
     await apply_manifest_record_metadata(session, dataset.record, user_metadata)
     publication = await settle_stored_publication(
         session, uuid.UUID(job_id), dataset.record, user_metadata
     )
+    # Who read the dataset before this publish, which its groups are judged
+    # against.
+    before = dataset.record.visibility
+    groups_first = shares_first(publication, user_metadata)
+    first = None
+    if groups_first:
+        first = await share_groups_for_job(
+            session, uuid.UUID(job_id), dataset, user_metadata, audience_before=before
+        )
+        publication = publication_after_share(publication, first)
     await apply_manifest_publication(
         session, dataset, publication, actor_id=uuid.UUID(user_id)
     )
-    await apply_fields_for_job(session, uuid.UUID(job_id), dataset, user_metadata)
+    share = await apply_fields_for_job(
+        session,
+        uuid.UUID(job_id),
+        dataset,
+        user_metadata,
+        audience_before=before,
+        share_groups=not groups_first,
+    )
+    await hold_to_entry_groups(
+        session,
+        dataset.id,
+        user_metadata,
+        because=(first or share).kept_because,
+    )
 
 
 @asynccontextmanager

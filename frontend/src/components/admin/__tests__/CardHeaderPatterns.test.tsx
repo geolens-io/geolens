@@ -244,6 +244,7 @@ describe('admin card header patterns', () => {
       created_at: '2026-01-01T00:00:00Z',
       roles: ['admin'],
       can_reset_password: true,
+      must_change_password: false,
       quota_usage: null,
     };
     useAuthStore.setState({ user: self });
@@ -277,6 +278,7 @@ describe('admin card header patterns', () => {
       roles: ['viewer'],
       quota_usage: null,
       can_reset_password: true,
+      must_change_password: false,
     };
     const ssoUser = {
       ...localUser,
@@ -284,6 +286,7 @@ describe('admin card header patterns', () => {
       username: 'sso-user',
       email: 'sso@example.com',
       can_reset_password: false,
+      must_change_password: false,
     };
     mockUseUserList.mockReturnValue({
       data: { users: [localUser, ssoUser], total: 2 },

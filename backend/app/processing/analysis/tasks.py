@@ -51,6 +51,7 @@ from app.processing.analysis.layer_filter import narrow_analysis_inputs
 from app.processing.analysis.provenance import apply_analysis_provenance
 from app.core.failure_reason import FixedReason
 from app.platform.jobs import ledger
+from app.platform.sql_text import quote_ident_for_text
 from app.platform.jobs.heartbeat import (
     StaleIngestAttempt,
     maintain_ingest_job_heartbeat,
@@ -58,7 +59,6 @@ from app.platform.jobs.heartbeat import (
     stop_ingest_job_heartbeat,
     write_job_failure_for_attempt,
 )
-from app.processing.ingest.metadata import _sql_quote_ident
 from app.processing.ingest.publish_followups import (
     owed_followups,
     run_publish_followups,
@@ -929,9 +929,8 @@ async def _list_carry_columns(
 
     Every name is carried — GDAL launders only case/`-`/`#`, so ingested
     tables legitimately hold columns like ``Área`` or ``2020_pop``. Rendering
-    quotes via ``_sql_quote_ident``, whose colon escape also keeps
-    Socrata-style ``:id`` columns from being parsed as bind parameters by
-    ``text()``.
+    quotes via ``quote_ident_for_text``, so ``text()`` reads a Socrata-style
+    ``:id`` or a ``%(name)s`` column as written.
     """
     rows = await session.execute(
         text(
@@ -980,13 +979,13 @@ def _build_materialize_select(
         return render_intersect_pairs(
             src_ref,
             mask_table_ref,
-            src_columns=[_sql_quote_ident(c) for c in carry_cols],
-            mask_columns=[_sql_quote_ident(c) for c in (mask_carry_cols or [])],
+            src_columns=[quote_ident_for_text(c) for c in carry_cols],
+            mask_columns=[quote_ident_for_text(c) for c in (mask_carry_cols or [])],
         )
     if operation == "measure":
         # The preview's renderer, so a saved measurement equals the approved one.
         measure_cols, measure_join = render_measure_columns(src="_src")
-        cols = "".join(f"_src.{_sql_quote_ident(c)}, " for c in carry_cols)
+        cols = "".join(f"_src.{quote_ident_for_text(c)}, " for c in carry_cols)
         return _wrap_not_empty(
             f"SELECT _src.gid, {cols}_src.geom_4326 AS geom,"
             f" {measure_cols}"
@@ -999,7 +998,7 @@ def _build_materialize_select(
         join_cols, joins = render_spatial_join(
             join_table_ref, src="_src", join_fields=join_fields
         )
-        cols = "".join(f"_src.{_sql_quote_ident(c)}, " for c in carry_cols)
+        cols = "".join(f"_src.{quote_ident_for_text(c)}, " for c in carry_cols)
         return _wrap_not_empty(
             f"SELECT _src.gid, {cols}_src.geom_4326 AS geom,"
             f" {join_cols}"
@@ -1011,7 +1010,7 @@ def _build_materialize_select(
         # GEOMETRYCOLLECTION, which the MVT tile path can't render.
         union_expr = "ST_Multi(ST_CollectionExtract(ST_Union(ST_MakeValid(geom_4326))))"
         if by_field:
-            col = _sql_quote_ident(by_field)
+            col = quote_ident_for_text(by_field)
             return _wrap_not_empty(
                 f"SELECT (row_number() OVER ())::integer AS gid, {col}, "
                 f"COUNT(*)::integer AS source_count, "
@@ -1026,7 +1025,7 @@ def _build_materialize_select(
         # Whole source rows, filtered, so _wrap_not_empty applies to the source
         # geometry directly. A drawn mask needs no branch here.
         where = render_select_by_location_where(mask_table_ref, src="_src")
-        cols = "".join(f"_src.{_sql_quote_ident(c)}, " for c in carry_cols)
+        cols = "".join(f"_src.{quote_ident_for_text(c)}, " for c in carry_cols)
         return _wrap_not_empty(
             f"SELECT _src.gid, {cols}_src.geom_4326 AS geom"
             f" FROM {src_ref} AS _src{where}"
@@ -1036,7 +1035,7 @@ def _build_materialize_select(
         # here so _enforce_output_size doesn't measure bounding-box overlaps
         # that yield NULL.
         cte, lateral, where = render_clip_layer_join(mask_table_ref, src="_src")
-        cols = "".join(f"_src.{_sql_quote_ident(c)}, " for c in carry_cols)
+        cols = "".join(f"_src.{quote_ident_for_text(c)}, " for c in carry_cols)
         return (
             f"{cte} SELECT _src.gid, {cols}_op.geom_out AS geom"
             f" FROM {src_ref} AS _src"
@@ -1048,7 +1047,7 @@ def _build_materialize_select(
         distance_meters=distance_meters,
         mask=mask,
     )
-    cols = "".join(f"{_sql_quote_ident(c)}, " for c in carry_cols)
+    cols = "".join(f"{quote_ident_for_text(c)}, " for c in carry_cols)
     return _wrap_not_empty(
         f"SELECT gid, {cols}{expr} AS geom FROM {src_ref} AS _src{where}"
     )

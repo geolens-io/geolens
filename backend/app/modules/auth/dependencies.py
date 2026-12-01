@@ -166,6 +166,8 @@ _PUBLISH_KEY_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/records/{record_id}/keywords"),
         ("POST", "/catalog/collections/{collection_id}/datasets/"),
         ("POST", "/catalog/collections/{collection_id}/datasets"),
+        ("PUT", "/datasets/{dataset_id}/groups"),
+        ("PUT", "/datasets/{dataset_id}/groups/"),
         ("POST", "/datasets/{dataset_id}/refresh"),
         ("POST", "/datasets/{dataset_id}/previous-version/restore"),
         ("POST", "/datasets/{dataset_id}/reupload"),
@@ -176,6 +178,8 @@ _PUBLISH_KEY_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/maps/"),
         ("POST", "/maps"),
         ("POST", "/maps/import"),
+        ("PUT", "/maps/{map_id}/groups/"),
+        ("PUT", "/maps/{map_id}/groups"),
         ("PUT", "/maps/{map_id}/thumbnail/"),
         ("PUT", "/maps/{map_id}/thumbnail"),
         ("PUT", "/maps/{map_id}/og-image/"),
@@ -228,6 +232,42 @@ def _route_template(request: Request) -> str:
     if not isinstance(route_template, str) or not route_template.startswith("/"):
         return "<unmatched-route>"
     return route_template
+
+
+PASSWORD_CHANGE_REQUIRED = "password_change_required"
+
+# What a user who must change their password may still call, as exact (METHOD,
+# route template) pairs. Refresh and single-session sign-out authenticate with
+# their own credential and never resolve an identity here.
+_PASSWORD_CHANGE_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/auth/me"),
+        ("GET", "/auth/me/"),
+        ("POST", "/auth/change-password"),
+        ("POST", "/auth/change-password/"),
+        ("POST", "/auth/logout"),
+        ("POST", "/auth/logout/"),
+    }
+)
+
+
+def refuse_pending_password_change(request: Request, user: Identity | None) -> None:
+    """403 ``password_change_required`` while ``user`` must change their password.
+
+    Applies to every credential that resolves to the user, API keys included,
+    on every route outside ``_PASSWORD_CHANGE_ROUTES``.
+    """
+    if user is None or not getattr(user, "must_change_password", False):
+        return
+    if (request.method, _route_template(request)) in _PASSWORD_CHANGE_ROUTES:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": PASSWORD_CHANGE_REQUIRED,
+            "message": "Change your password before you continue",
+        },
+    )
 
 
 def _read_only_key_may_call(
@@ -736,6 +776,7 @@ async def get_optional_user(
     """
     user = await _resolve_optional_identity(request, token, db)
     reject_unresolvable_credentials(request, user)
+    refuse_pending_password_change(request, user)
     if user is None:
         await hold_if_anonymous_reads_bound(request, db)
     return user
@@ -770,7 +811,9 @@ async def get_optional_user_fail_open(
     ``tests/test_optional_auth_failure_mode_1518.py`` with its category; that
     test walks the route table and fails on an unlisted one.
     """
-    return await _resolve_optional_identity(request, token, db)
+    user = await _resolve_optional_identity(request, token, db)
+    refuse_pending_password_change(request, user)
+    return user
 
 
 async def get_optional_user_no_security_schema(
@@ -802,10 +845,19 @@ async def get_current_user(
 ) -> Identity:
     """Decode a JWT Bearer token (or API key) and return the corresponding User.
 
-    Raises 401 if credentials are invalid, expired, or the user does not exist.
+    Raises 401 if credentials are invalid, expired, or the user does not exist,
+    and 403 while the user must change their password.
     Uses oauth2_scheme_optional so that X-Api-Key requests without a Bearer
     token are not rejected before the function body runs.
     """
+    user = await _resolve_required_identity(request, token, db)
+    refuse_pending_password_change(request, user)
+    return user
+
+
+async def _resolve_required_identity(
+    request: Request, token: str | None, db: AsyncSession
+) -> Identity:
     user = await _resolve_api_key(request, db)
     if user is not None:
         return user

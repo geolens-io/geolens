@@ -17,6 +17,7 @@ import { HistoryPanel } from '@/components/builder/HistoryPanel';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useSettingsAdmin } from '@/hooks/use-settings-admin';
 import { Textarea } from '@/components/ui/textarea';
+import { BUILDER_RIGHT_RAIL_WIDTH, BUILDER_RIGHT_PANEL_WIDTH } from '@/components/builder/hooks/use-builder-map-width';
 import type { DashboardDraft } from '@/components/builder/dashboard-draft';
 
 const ChatPanel = lazy(() => import('@/components/builder/ChatPanel').then(m => ({ default: m.ChatPanel })));
@@ -292,7 +293,8 @@ export function BuilderRail({
         // "complementary".
         <aside
           aria-label={t('rail.toolsLabel', { defaultValue: 'Builder tools' })}
-          className="w-11 bg-background border-s flex flex-col items-center pt-2.5 gap-1 shrink-0"
+          className="bg-background border-s flex flex-col items-center pt-2.5 gap-1 shrink-0"
+          style={{ width: BUILDER_RIGHT_RAIL_WIDTH }}
         >
           {railButtons.map((btn) => {
             const presence = railButtonPresence(btn.id, btn.label, { notes, widgetCount, bookmarkCount }, t);
@@ -348,8 +350,9 @@ export function BuilderRail({
           tabIndex={-1}
           className={cn(
             'bg-background border-s flex h-full min-h-0 flex-col shrink-0 overflow-hidden focus:outline-none',
-            showRail ? 'w-80' : 'w-full border-s-0',
+            !showRail && 'w-full border-s-0',
           )}
+          style={showRail ? { width: BUILDER_RIGHT_PANEL_WIDTH } : undefined}
           onKeyDown={(e) => {
             // Escape closes the expanded rail panel, in parity with the editor
             // flyout (non-modal; fires only when focus is inside the panel).

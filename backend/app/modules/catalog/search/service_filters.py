@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid as uuid_mod
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from enum import Enum
 from typing import Literal, TypedDict
 
 from fastapi import HTTPException, status
@@ -27,6 +28,7 @@ from app.modules.catalog.datasets.domain.models import (
     RecordKeyword,
     RecordTranslation,
 )
+from app.standards.ogc.utils import validate_rfc3339_datetime
 
 
 class FacetCounts(TypedDict):
@@ -238,13 +240,47 @@ def utc_midnight(day: date, days: int = 0) -> datetime:
     return datetime.combine(shifted, time.min, tzinfo=timezone.utc)
 
 
-def parse_ogc_datetime(datetime_str: str) -> tuple[date | None, date | None]:
+class YearZero(Enum):
+    """A bound in year 0000, before every date Python or PostgreSQL holds here."""
+
+    BOUND = "0000"
+
+
+YEAR_ZERO = YearZero.BOUND
+
+
+def _parse_year_zero(datetime_str: str) -> tuple[date | None, date | YearZero | None]:
+    sides = validate_rfc3339_datetime(datetime_str, allow_date=True).split("/")
+    start, end = sides[0], sides[-1]
+    dt_start = (
+        None
+        if start == ".." or start.startswith("0000")
+        else date.fromisoformat(start[:10])
+    )
+    if end == "..":
+        return dt_start, None
+    if end.startswith("0000"):
+        return dt_start, YEAR_ZERO
+    return dt_start, date.fromisoformat(end[:10])
+
+
+def open_start_temporal():
+    """Records whose temporal extent is open at the start: the only ones a
+    year-0000 end or instant reaches."""
+    return Record.temporal_start.is_(None) & Record.temporal_end.isnot(None)
+
+
+def parse_ogc_datetime(datetime_str: str) -> tuple[date | None, date | YearZero | None]:
     """Parse an OGC datetime interval string into (start, end) dates.
 
     Supports an instant, a bounded interval, or ``../end``/``start/..``.
+    A value with a year-0000 bound must be strict RFC 3339 throughout. Such a
+    start reads as open; such an end or instant reads as ``YEAR_ZERO``.
     Raises HTTP 400 on a malformed value; the single chokepoint for
     collection_items, search_datasets, and facets.
     """
+    if any(side.startswith("0000") for side in datetime_str.split("/", 1)):
+        return _parse_year_zero(datetime_str)
     try:
         if "/" in datetime_str:
             left, right = datetime_str.split("/", 1)
@@ -321,7 +357,7 @@ def _apply_common_filters(
         stmt = stmt.where(Dataset.srid == filters.srid)
     if filters.source_organization:
         stmt = stmt.where(Record.source_organization == filters.source_organization)
-    if filters.datetime_param:
+    if filters.datetime_param is not None:
         dt_start, dt_end = parse_ogc_datetime(filters.datetime_param)
         # Fully null-temporal records compare against created_at (mirrors
         # stac/router.py's _apply_datetime_filter); a bare `.is_(None)` would
@@ -329,6 +365,9 @@ def _apply_common_filters(
         # One-bound-set records keep the open-ended reading on the other
         # bound.
         null_temporal = Record.temporal_start.is_(None) & Record.temporal_end.is_(None)
+        if dt_end is YEAR_ZERO:
+            stmt = stmt.where(open_start_temporal())
+            dt_end = None
         if dt_start is not None:
             stmt = stmt.where(
                 or_(

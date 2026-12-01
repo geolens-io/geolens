@@ -202,7 +202,6 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ matrix.image }}:scan-amd64
-          cache-from: type=gha,scope=${{ matrix.image }}
 
       - name: Trivy vulnerability scan (amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
@@ -223,7 +222,6 @@ jobs:
           platforms: linux/arm64
           load: true
           tags: ${{ matrix.image }}:scan-arm64
-          cache-from: type=gha,scope=${{ matrix.image }}
 
       - name: Trivy vulnerability scan (arm64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
@@ -257,13 +255,11 @@ jobs:
             GEOLENS_BUILD_SHA=${{ github.sha }}
           provenance: false
           sbom: false
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
       # Generate SBOM from pushed image (only when we actually pushed)
       - name: Generate SBOM
         if: ${{ github.event_name == 'push' || github.event.inputs.push_images == 'true' }}
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
           image: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}:${{ steps.meta.outputs.version }}
           output-file: sbom-${{ matrix.image }}.spdx.json

@@ -272,7 +272,7 @@ function makeLayer(overrides: Partial<MapLayerResponse> = {}): MapLayerResponse 
   };
 }
 
-function renderHookWithQueryClient(state: SaveState, queryClient: QueryClient) {
+function renderHookWithQueryClient(state: SaveState | (() => SaveState), queryClient: QueryClient) {
   function Wrapper({ children }: { children: ReactNode }) {
     return createElement(
       QueryClientProvider,
@@ -285,7 +285,7 @@ function renderHookWithQueryClient(state: SaveState, queryClient: QueryClient) {
     );
   }
 
-  return baseRenderHook(() => useBuilderSave(state), { wrapper: Wrapper });
+  return baseRenderHook(() => useBuilderSave(typeof state === 'function' ? state() : state), { wrapper: Wrapper });
 }
 
 /* ── Tests ─────────────────────────────────────────── */
@@ -1518,6 +1518,11 @@ describe('useBuilderSave', () => {
       ['refused widgets', 422, { message: "Some dashboard widgets can't be saved on this map", widget_ids: ['x'] }],
       ['too many widgets', 422, 'A dashboard holds at most 50 widgets'],
       ['a dashboard from a newer GeoLens', 409, "This dashboard was saved by a newer version of GeoLens and can't be changed here."],
+      [
+        'a layer move its newer dashboard can\'t follow',
+        409,
+        "This map's dashboard holds widgets this version of GeoLens can't read, so a layer can't move to a dataset that people who can't read its current dataset can read. Remove the layer's widgets in the GeoLens that added them, or keep the layer on its dataset.",
+      ],
     ])('says why the server refused %s', async (_label, status, detail) => {
       const { toast } = await import('sonner');
       mockUpdateMapMutateAsync.mockRejectedValueOnce(new ApiError('Localized reason', status, detail));
@@ -2512,6 +2517,265 @@ describe('useBuilderSave', () => {
       vi.useRealTimers();
     });
 
+    it('sends saved updated_at with thumbnail and OG uploads and skips 409 stale_write until next save', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      const savedUpdatedAt1 = '2026-11-25T08:00:00Z';
+      const savedUpdatedAt2 = '2026-11-25T08:01:00Z';
+
+      mockUpdateMapMutateAsync.mockResolvedValueOnce({ id: 'map-1', updated_at: savedUpdatedAt1 });
+      mockUploadThumbnail.mockRejectedValueOnce(
+        new ApiError('Conflict', 409, { code: 'stale_write', message: 'Map was modified' }),
+      );
+      mockUploadOgImage.mockRejectedValueOnce(
+        new ApiError('Conflict', 409, { code: 'stale_write', message: 'Map was modified' }),
+      );
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+      const state = makeSaveState({
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHookWithQueryClient(state, queryClient);
+
+      await act(async () => { await result.current.handleSave(); });
+      act(() => { vi.advanceTimersByTime(500); });
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+
+      expect(mockUploadThumbnail).toHaveBeenCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        savedUpdatedAt1,
+      );
+      expect(mockUploadOgImage).toHaveBeenCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        savedUpdatedAt1,
+      );
+      // 409 stale_write skips this capture without invalidating maps.all
+      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['maps'] });
+
+      // Next save captures again with the newer updated_at
+      mockMap.once.mockClear();
+      mockUpdateMapMutateAsync.mockResolvedValueOnce({ id: 'map-1', updated_at: savedUpdatedAt2 });
+      mockUploadThumbnail.mockResolvedValueOnce(undefined);
+      mockUploadOgImage.mockResolvedValueOnce(undefined);
+
+      await act(async () => { await result.current.handleSave(); });
+      act(() => { vi.advanceTimersByTime(500); });
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+
+      expect(mockUploadThumbnail).toHaveBeenLastCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        savedUpdatedAt2,
+      );
+      expect(mockUploadOgImage).toHaveBeenLastCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        savedUpdatedAt2,
+      );
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['maps'] });
+      invalidateSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it('skips thumbnail capture after empty-diff metadata save when server layers differ from localLayers', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      mockMap.getSource.mockImplementation((sourceId: string) =>
+        sourceId === 'source-data-layer_1' ? { loaded: () => true } : undefined,
+      );
+      const localLayer = makeLayer({ id: 'layer-1', dataset_id: 'ds-1' });
+      const remoteLayer = makeLayer({ id: 'layer-2', dataset_id: 'ds-2' });
+
+      mockUpdateMapMutateAsync.mockResolvedValueOnce({
+        id: 'map-1',
+        updated_at: '2026-11-25T08:05:00Z',
+        layers: [remoteLayer],
+      });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const state = makeSaveState({
+        localLayers: [localLayer],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHookWithQueryClient(state, queryClient);
+
+      await act(async () => { await result.current.handleSave(); });
+      act(() => { vi.advanceTimersByTime(500); });
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+
+      expect(mockUploadThumbnail).not.toHaveBeenCalled();
+      expect(mockUploadOgImage).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('uploads thumbnail after save when server layers match localLayers (including grouped maps)', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      mockMap.getSource.mockImplementation((sourceId: string) =>
+        sourceId === 'source-data-layer_1' ? { loaded: () => true } : undefined,
+      );
+      const groupRow = {
+        ...makeLayer({ id: 'group-1', dataset_id: 'ds-1' }),
+        layer_type: 'group:folder' as unknown as MapLayerResponse['layer_type'],
+      };
+      const childLayer = makeLayer({ id: 'layer-1', dataset_id: 'ds-1' });
+
+      mockUpdateMapMutateAsync.mockResolvedValueOnce({
+        id: 'map-1',
+        updated_at: '2026-11-25T08:05:00Z',
+        layers: [childLayer],
+      });
+      mockUploadThumbnail.mockResolvedValueOnce(undefined);
+      mockUploadOgImage.mockResolvedValueOnce(undefined);
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const state = makeSaveState({
+        hasThumbnail: false,
+        localLayers: [groupRow, childLayer],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHookWithQueryClient(state, queryClient);
+
+      await act(async () => { await result.current.handleSave(); });
+      act(() => { vi.advanceTimersByTime(500); });
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+
+      expect(mockUploadThumbnail).toHaveBeenCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        '2026-11-25T08:05:00Z',
+      );
+      vi.useRealTimers();
+    });
+
+    it('auto-capture skips when cached map layers differ from appliedLayers', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      mockMap.getSource.mockImplementation((sourceId: string) =>
+        sourceId === 'source-data-layer_1' ? { loaded: () => true } : undefined,
+      );
+      const childLayer = makeLayer({ id: 'layer-1', dataset_id: 'ds-1' });
+      const remoteLayer = makeLayer({ id: 'layer-2', dataset_id: 'ds-2' });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+        id: 'map-1',
+        updated_at: '2026-11-25T08:05:00Z',
+        layers: [remoteLayer],
+      });
+
+      const state = makeSaveState({
+        hasThumbnail: false,
+        localLayers: [childLayer],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHookWithQueryClient(state, queryClient);
+
+      act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+      await act(async () => { vi.advanceTimersByTime(500); await Promise.resolve(); });
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+      expect(mockUploadThumbnail).not.toHaveBeenCalled();
+      // The cache never catches up, so the capture gives up and re-arms.
+      act(() => { vi.advanceTimersByTime(5100); });
+      expect(mockMap.once).not.toHaveBeenCalledWith('render', expect.any(Function));
+      expect(shouldAutoCapture('map-1', null)).toBe(true);
+      vi.useRealTimers();
+    });
+
+    it('auto-capture waits for the map-detail refetch that follows a layer add', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      mockMap.getSource.mockImplementation((sourceId: string) =>
+        sourceId === 'source-data-layer_1' ? { loaded: () => true } : undefined,
+      );
+      const addedLayer = makeLayer({ id: 'layer-1', dataset_id: 'ds-1' });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+        id: 'map-1',
+        updated_at: '2026-11-25T08:00:00Z',
+        layers: [],
+      });
+
+      const state = makeSaveState({
+        hasThumbnail: false,
+        localLayers: [addedLayer],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHookWithQueryClient(state, queryClient);
+
+      act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+      act(() => { vi.advanceTimersByTime(500); });
+      queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+        id: 'map-1',
+        updated_at: '2026-11-25T08:00:05Z',
+        layers: [addedLayer],
+      });
+      act(() => { vi.advanceTimersByTime(100); });
+
+      vi.useRealTimers();
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+      expect(mockUploadThumbnail).toHaveBeenCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        '2026-11-25T08:00:05Z',
+      );
+    });
+
+    it('auto-capture uploads for grouped maps when persisted layers match', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      mockMap.getSource.mockImplementation((sourceId: string) =>
+        sourceId === 'source-data-layer_1' ? { loaded: () => true } : undefined,
+      );
+      const groupRow = {
+        ...makeLayer({ id: 'group-1', dataset_id: 'ds-1' }),
+        layer_type: 'group:folder' as unknown as MapLayerResponse['layer_type'],
+      };
+      const childLayer = makeLayer({ id: 'layer-1', dataset_id: 'ds-1' });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+        id: 'map-1',
+        updated_at: '2026-11-25T08:06:00Z',
+        layers: [childLayer],
+      });
+      mockUploadThumbnail.mockResolvedValueOnce(undefined);
+      mockUploadOgImage.mockResolvedValueOnce(undefined);
+
+      const state = makeSaveState({
+        hasThumbnail: false,
+        localLayers: [groupRow, childLayer],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHookWithQueryClient(state, queryClient);
+
+      act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+      await act(async () => { vi.advanceTimersByTime(500); await Promise.resolve(); });
+      await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+      expect(mockUploadThumbnail).toHaveBeenCalledWith(
+        'map-1',
+        expect.stringContaining('data:image/jpeg'),
+        '2026-11-25T08:06:00Z',
+      );
+      vi.useRealTimers();
+    });
+
     it('backs thumbnail and OG crops with the globe space color', async () => {
       // The WebGL canvas is transparent where a ray missed the planet, so a
       // crop with nothing under it hands the encoder alpha and the sphere
@@ -3334,6 +3598,326 @@ describe('useBuilderSave', () => {
         vi.useRealTimers();
         await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
         expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
+      });
+
+      it('reads cached map updated_at at capture time after pendingLayerAdd settles', async () => {
+        vi.useFakeTimers();
+
+        const sources = new Map<string, object>();
+        const mockMap = createMockMap({ loaded: true });
+        mockMap.getSource.mockImplementation((sourceId: string) => sources.get(sourceId));
+
+        const queryClient = new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+          id: 'map-1',
+          updated_at: '2026-11-25T08:00:00Z',
+        });
+
+        const initialState = makeSaveState({
+          hasThumbnail: false,
+          localLayers: [],
+          pendingLayerAdd: true,
+          mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+        });
+
+        const Wrapper = ({ children }: { children: ReactNode }) =>
+          createElement(
+            QueryClientProvider,
+            { client: queryClient },
+            createElement(
+              TooltipProvider,
+              null,
+              createElement(MemoryRouter, null, children),
+            ),
+          );
+
+        const { result, rerender } = baseRenderHook(
+          (s: SaveState) => useBuilderSave(s),
+          { initialProps: initialState, wrapper: Wrapper },
+        );
+
+        act(() => {
+          result.current.maybeAutoCaptureThumbnail(mockMap as never);
+        });
+        act(() => { vi.advanceTimersByTime(500); });
+
+        // Layer POST lands and invalidates/updates the map detail cache before
+        // the deferred capture renders.
+        queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+          id: 'map-1',
+          updated_at: '2026-11-25T08:00:05Z',
+        });
+        rerender(
+          makeSaveState({
+            hasThumbnail: false,
+            localLayers: [makeLayer()],
+            pendingLayerAdd: true,
+            mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+          }),
+        );
+
+        act(() => {
+          sources.set('source-data-layer_1', { type: 'vector' });
+          vi.advanceTimersByTime(100);
+        });
+
+        vi.useRealTimers();
+        await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+
+        expect(mockUploadThumbnail).toHaveBeenCalledWith(
+          'map-1',
+          expect.stringContaining('data:image/jpeg'),
+          '2026-11-25T08:00:05Z',
+        );
+        expect(mockUploadOgImage).toHaveBeenCalledWith(
+          'map-1',
+          expect.stringContaining('data:image/jpeg'),
+          '2026-11-25T08:00:05Z',
+        );
+      });
+
+      it('re-arms auto-capture on 409 stale_write from thumbnail or OG upload, not on other errors', async () => {
+        vi.useFakeTimers();
+
+        const queryClient = new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+          id: 'map-1',
+          updated_at: '2026-11-25T08:00:00Z',
+        });
+
+        // 1. Thumbnail 409 stale_write re-arms auto-capture
+        const mockMap1 = createMockMap({ loaded: true });
+        mockUploadThumbnail.mockRejectedValueOnce(
+          new ApiError('Conflict', 409, { code: 'stale_write', message: 'stale' }),
+        );
+        const state1 = makeSaveState({
+          hasThumbnail: false,
+          localLayers: [],
+          mapInstanceRef: { current: mockMap1 } as unknown as SaveState['mapInstanceRef'],
+        });
+        const hook1 = renderHookWithQueryClient(state1, queryClient);
+        act(() => { hook1.result.current.maybeAutoCaptureThumbnail(mockMap1 as never); });
+        act(() => { vi.advanceTimersByTime(500); });
+        await act(async () => { fireRenderCallback(mockMap1); await Promise.resolve(); await Promise.resolve(); });
+        expect(shouldAutoCapture('map-1', null)).toBe(true);
+
+        // 2. OG 409 stale_write also re-arms auto-capture
+        __resetThumbnailDebounceForTests();
+        const mockMap2 = createMockMap({ loaded: true });
+        mockUploadThumbnail.mockResolvedValueOnce(undefined);
+        mockUploadOgImage.mockRejectedValueOnce(
+          new ApiError('Conflict', 409, { code: 'stale_write', message: 'stale' }),
+        );
+        const hook2 = renderHookWithQueryClient(state1, queryClient);
+        act(() => { hook2.result.current.maybeAutoCaptureThumbnail(mockMap2 as never); });
+        act(() => { vi.advanceTimersByTime(500); });
+        await act(async () => { fireRenderCallback(mockMap2); await Promise.resolve(); await Promise.resolve(); });
+        expect(shouldAutoCapture('map-1', null)).toBe(true);
+
+        // 3. Non-stale_write 500 error does not re-arm auto-capture
+        __resetThumbnailDebounceForTests();
+        const mockMap3 = createMockMap({ loaded: true });
+        mockUploadThumbnail.mockRejectedValueOnce(
+          new ApiError('Server Error', 500, { message: 'boom' }),
+        );
+        mockUploadOgImage.mockRejectedValueOnce(
+          new ApiError('Server Error', 500, { message: 'boom' }),
+        );
+        const hook3 = renderHookWithQueryClient(state1, queryClient);
+        act(() => { hook3.result.current.maybeAutoCaptureThumbnail(mockMap3 as never); });
+        act(() => { vi.advanceTimersByTime(500); });
+        await act(async () => { fireRenderCallback(mockMap3); await Promise.resolve(); await Promise.resolve(); });
+        expect(shouldAutoCapture('map-1', null)).toBe(false);
+
+        vi.useRealTimers();
+      });
+
+      describe('open-time capture with a stored image', () => {
+        async function openWith(cached: Record<string, unknown>, hook: Partial<SaveState>) {
+          vi.useFakeTimers();
+          const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          });
+          queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+            id: 'map-1',
+            updated_at: '2026-11-25T08:00:00Z',
+            ...cached,
+          });
+          const mockMap = createMockMap({ loaded: true });
+          const state = makeSaveState({
+            localLayers: [],
+            mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+            ...hook,
+          });
+          const { result } = renderHookWithQueryClient(state, queryClient);
+          act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+          act(() => { vi.advanceTimersByTime(500); });
+          await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+          vi.useRealTimers();
+        }
+
+        it('uploads only the preview image when the map has a thumbnail and no preview', async () => {
+          await openWith(
+            { thumbnail_url: '/t.jpg', og_image_url: null },
+            { hasThumbnail: true, hasOgImage: false },
+          );
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(1);
+          expect(mockUploadThumbnail).not.toHaveBeenCalled();
+        });
+
+        it('uploads only the thumbnail when the map has a preview and no thumbnail', async () => {
+          await openWith(
+            { thumbnail_url: null, og_image_url: '/o.jpg' },
+            { hasThumbnail: false, hasOgImage: true },
+          );
+          expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
+          expect(mockUploadOgImage).not.toHaveBeenCalled();
+        });
+
+        it('captures the next map when the route moves to another map', async () => {
+          vi.useFakeTimers();
+          const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          });
+          for (const id of ['map-1', 'map-2']) {
+            queryClient.setQueryData(queryKeys.maps.detail(id), {
+              id,
+              updated_at: '2026-11-25T08:00:00Z',
+              thumbnail_url: '/t.jpg',
+              og_image_url: null,
+            });
+          }
+          const mockMap = createMockMap({ loaded: true });
+          const stateFor = (mapId: string) =>
+            makeSaveState({
+              mapId,
+              hasThumbnail: true,
+              hasOgImage: false,
+              localLayers: [],
+              mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+            });
+          let state = stateFor('map-1');
+          const { result, rerender } = renderHookWithQueryClient(() => state, queryClient);
+          const capture = async () => {
+            act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+            act(() => { vi.advanceTimersByTime(500); });
+            await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); await Promise.resolve(); });
+          };
+          await capture();
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(1);
+
+          mockMap.once.mockClear();
+          state = stateFor('map-2');
+          rerender();
+          await capture();
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(2);
+          expect(mockUploadOgImage.mock.calls[1][0]).toBe('map-2');
+          vi.useRealTimers();
+        });
+
+        it('uploads nothing when the map has both images', async () => {
+          await openWith(
+            { thumbnail_url: '/t.jpg', og_image_url: '/o.jpg' },
+            { hasThumbnail: true, hasOgImage: true },
+          );
+          expect(mockUploadOgImage).not.toHaveBeenCalled();
+          expect(mockUploadThumbnail).not.toHaveBeenCalled();
+        });
+
+        it('uploads both when the map has neither', async () => {
+          await openWith({}, { hasThumbnail: false, hasOgImage: false });
+          expect(mockUploadOgImage).toHaveBeenCalledTimes(1);
+          expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      it('skips and re-arms auto-capture if cached updated_at changes before render fires', async () => {
+        vi.useFakeTimers();
+
+        const queryClient = new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+          id: 'map-1',
+          updated_at: '2026-11-25T08:00:00Z',
+        });
+
+        const mockMap = createMockMap({ loaded: true });
+        const state = makeSaveState({
+          hasThumbnail: false,
+          localLayers: [],
+          mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+        });
+        const { result } = renderHookWithQueryClient(state, queryClient);
+
+        act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+        act(() => { vi.advanceTimersByTime(500); });
+
+        // Cache updates after doCapture armed once('render') but before render fires
+        queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+          id: 'map-1',
+          updated_at: '2026-11-25T08:00:10Z',
+        });
+
+        vi.useRealTimers();
+        await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+
+        expect(mockUploadThumbnail).not.toHaveBeenCalled();
+        expect(mockUploadOgImage).not.toHaveBeenCalled();
+        expect(shouldAutoCapture('map-1', null)).toBe(true);
+      });
+
+      it('never pairs a save\'s updated_at with an auto capture of the pre-save layers', async () => {
+        vi.useFakeTimers();
+        const savedUpdatedAt = '2026-11-25T08:05:00Z';
+        const sources = new Map<string, object>();
+        const mockMap = createMockMap({ loaded: true });
+        mockMap.getSource.mockImplementation((sourceId: string) => sources.get(sourceId));
+        const localLayer = makeLayer({ id: 'layer-1', dataset_id: 'ds-1' });
+        const remoteLayer = makeLayer({ id: 'layer-2', dataset_id: 'ds-2' });
+
+        const queryClient = new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        queryClient.setQueryData(queryKeys.maps.detail('map-1'), {
+          id: 'map-1',
+          updated_at: '2026-11-25T08:00:00Z',
+          layers: [localLayer],
+        });
+        // Another session replaced the layer, so this metadata save returns a
+        // layer set the canvas never drew.
+        mockUpdateMapMutateAsync.mockResolvedValueOnce({
+          id: 'map-1',
+          updated_at: savedUpdatedAt,
+          layers: [remoteLayer],
+        });
+
+        const state = makeSaveState({
+          hasThumbnail: false,
+          localLayers: [localLayer],
+          mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+        });
+        const { result } = renderHookWithQueryClient(state, queryClient);
+
+        // The auto capture waits for the layer's source while the save runs.
+        act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+        act(() => { vi.advanceTimersByTime(500); });
+        await act(async () => { await result.current.handleSave(); });
+
+        act(() => {
+          sources.set('source-data-layer_1', { type: 'vector' });
+          vi.advanceTimersByTime(100);
+        });
+        vi.useRealTimers();
+        await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+
+        for (const upload of [mockUploadThumbnail, mockUploadOgImage]) {
+          expect(upload).not.toHaveBeenCalledWith('map-1', expect.anything(), savedUpdatedAt);
+        }
       });
     });
   });

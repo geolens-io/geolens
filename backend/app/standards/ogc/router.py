@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.temporal import temporal_interval
 from app.core.config import settings
 from app.core.record_types import capabilities
 from app.core.db.tenant_session import current_tenant_var
@@ -36,10 +37,13 @@ from app.modules.catalog.authorization import (
 )
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
 from app.modules.catalog.features.schemas import inline_json_schema
+from app.modules.catalog.search.service import parse_ogc_datetime
 from app.modules.catalog.features.service import (
     feature_table_exists,
     get_feature_by_id,
     get_feature_queryable_columns,
+    live_column_names,
+    lock_if_feature_ids_unique,
     get_features,
     STREAM_BATCH_BYTES,
     feature_batches,
@@ -66,6 +70,7 @@ from app.standards.ogc.filtering import (
     feature_queryable_columns,
     parse_feature_cql2,
 )
+from app.standards.ogc.sorting import parse_feature_sortby, resolve_feature_sort
 from app.standards.ogc.schemas import (
     ConformanceResponse,
     LandingPage,
@@ -80,6 +85,7 @@ from app.standards.ogc.utils import (
     build_url,
     items_validator_headers,
     link_header_value,
+    validate_rfc3339_datetime,
 )
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -419,16 +425,9 @@ async def get_dataset_collection(
         or dataset.record.temporal_end is not None
     ):
         extent["temporal"] = {
-            "interval": [
-                [
-                    dataset.record.temporal_start.isoformat()
-                    if dataset.record.temporal_start
-                    else "..",
-                    dataset.record.temporal_end.isoformat()
-                    if dataset.record.temporal_end
-                    else "..",
-                ]
-            ]
+            "interval": temporal_interval(
+                dataset.record.temporal_start, dataset.record.temporal_end
+            )
         }
 
     # Raster/VRT datasets have no backing feature table, so they expose no
@@ -672,6 +671,51 @@ FILTER_BAD_REQUEST_RESPONSE = {
 }
 
 
+async def _live_feature_columns(db: AsyncSession, table_name: str) -> list[dict]:
+    """The data table's live columns, or a 503 when the table is missing.
+
+    The introspection queries carry no caller input, so any database error
+    here is operational, classified like the feature query's 503.
+    """
+    try:
+        if not await feature_table_exists(db, table_name):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Dataset table is temporarily unavailable",
+            )
+        return await get_feature_queryable_columns(db, table_name)
+    except (ProgrammingError, OperationalError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Dataset table is temporarily unavailable",
+        )
+
+
+async def _require_sortable_source(db: AsyncSession, table_name: str) -> None:
+    """Lock the data table for the transaction, or refuse to sort it.
+
+    Sorted pages are read back by feature id, so only a table with one row
+    per id pages stably: any other source is a 400, a missing table a 503.
+    """
+    try:
+        unique = await lock_if_feature_ids_unique(db, table_name)
+    except (ProgrammingError, OperationalError):
+        unique = None
+    if unique is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Dataset table is temporarily unavailable",
+        )
+    if not unique:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "This collection can't be sorted: its source isn't a table "
+                "with a unique feature id"
+            ),
+        )
+
+
 @ogc_features_router.get(
     "/collections/{dataset_id}/items/",
     response_class=JSONResponse,
@@ -748,7 +792,30 @@ async def get_collection_items(
         ge=0,
         description=(
             "Keyset cursor: returns features with gid > after_gid. The preferred "
-            "pagination path; use the rel=next link for follow-up pages."
+            "pagination path; use the rel=next link for follow-up pages. Not "
+            "accepted with `sortby`, whose pages use `offset`."
+        ),
+    ),
+    sortby: str | None = Query(
+        None,
+        description=(
+            "Comma-separated properties to order the features by, each "
+            "ascending or prefixed with `-` for descending. A leading `+` or "
+            "space reads as ascending, so an unencoded `+` works. The sortable "
+            "properties are `id`, the feature id, and the collection's "
+            "queryables other than geometry; a queryable named `id` takes its "
+            "place, while an `id` property that isn't queryable, such as a "
+            "JSON column, leaves `id` sorting by the feature id. Any other "
+            "name is refused with 400. Features with equal keys are "
+            "ordered by id, NULLs sort last in both directions, and pages link "
+            "by `offset`. A collection whose source isn't a table with a "
+            "unique feature id, such as a registered view or materialized "
+            "view, refuses `sortby` with 400. "
+            "Deprecated: until 2027-03-05, on a collection whose table has a "
+            "column named `sortby` this parameter still filters that column "
+            "for equality and doesn't sort. Filter it with CQL2 instead: "
+            "`filter=sortby = 'value'` for text, `filter=sortby = 42` for a "
+            "number."
         ),
     ),
     bbox: str | None = Query(None, description="Bounding box: minx,miny,maxx,maxy"),
@@ -802,11 +869,12 @@ async def get_collection_items(
 ) -> Response:
     """OGC API Features items endpoint -- returns GeoJSON FeatureCollection for a dataset.
 
-    Note: ``datetime`` is accepted per OGC API Features Core but acts as a
-    no-op for per-dataset feature queries.  Per-dataset feature tables contain
-    user-uploaded data with no standard temporal column, so the spec provision
-    "if the collection does not include temporal information, the datetime
-    parameter SHALL be ignored" applies (OGC 17-069r4 §7.15.5).
+    Note: a well-formed ``datetime`` is accepted per OGC API Features Core but
+    acts as a no-op for per-dataset feature queries.  Per-dataset feature
+    tables contain user-uploaded data with no standard temporal column, so the
+    spec provision "if the collection does not include temporal information,
+    the datetime parameter SHALL be ignored" applies (OGC 17-069r4 §7.15.5).
+    A malformed ``datetime`` is refused with 400.
     """
     _validate_f_param(f)
     if startindex is not None:
@@ -846,13 +914,18 @@ async def get_collection_items(
     _require_crs84("bbox-crs", bbox_crs)
 
     bbox_parsed = None
-    if bbox:
+    if bbox is not None:
         try:
             bbox_parsed = parse_bbox(bbox)
         except ValueError as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid bbox: {e}"
             )
+
+    if datetime_param is not None:
+        parse_ogc_datetime(
+            validate_rfc3339_datetime(datetime_param.strip(), allow_date=True)
+        )
 
     has_geometry = dataset.geometry_type is not None
 
@@ -875,9 +948,6 @@ async def get_collection_items(
         "filter-lang",
         "filter-crs",
     }
-    property_filters = {
-        k: v for k, v in request.query_params.items() if k not in ogc_reserved
-    } or None
 
     allowed_columns = None
     if dataset.column_info:
@@ -898,6 +968,33 @@ async def get_collection_items(
         if _ogc_cold_result is not None:
             return _ogc_cold_result
 
+    # `sortby` is judged on the live table, after the cold seam has restored it.
+    # Until 2027-03-05 a table with a stored and live `sortby` column keeps the
+    # equality filter the parameter was before it sorted; any other collection
+    # sorts. A missing table can't say which, so it is the retryable 503.
+    sort_keys: list[tuple[str, bool]] = []
+    if sortby is not None:
+        legacy_sortby = False
+        if "sortby" in (allowed_columns or ()):
+            live_names = await live_column_names(db, dataset.table_name)
+            if not live_names:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Dataset table is temporarily unavailable",
+                )
+            legacy_sortby = "sortby" in live_names
+        if not legacy_sortby:
+            ogc_reserved.add("sortby")
+            sort_keys = parse_feature_sortby(sortby)
+            if after_gid is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="after_gid can't be combined with sortby; page with offset",
+                )
+    property_filters = {
+        k: v for k, v in request.query_params.items() if k not in ogc_reserved
+    } or None
+
     # Pass the cached feature_count so the pagination COUNT(*) is a
     # constant-time lookup, and honor include_geometry so clients that don't need
     # geometry avoid the ST_AsGeoJSON cost. With after_gid the service uses keyset
@@ -908,37 +1005,37 @@ async def get_collection_items(
     # still raises here; mirror list_features and return 503, not an unhandled
     # 500 that holds a DB connection.
     #
-    # The CQL2 filter compiles against the live table schema, the same authority
-    # the queryables document publishes, after the cold-rehydrate seam so a cold
-    # table warms (202) instead of misreporting its columns as unknown queryables.
+    # The CQL2 filter and the sort keys resolve against the live table schema,
+    # the same authority the queryables document publishes, after the
+    # cold-rehydrate seam so a cold table warms (202) instead of misreporting
+    # its columns as unknown queryables.
     cql2_where: str | None = None
     cql2_binds: list = []
-    if filter_expr is not None:
+    sort: list[tuple[str, bool]] = []
+    if filter_expr is not None or sort_keys:
         # Ordering is deliberate: a parse failure is the caller's bug (a 400
         # before the table and schema queries); a missing table yields an empty
         # live schema, and compiling against it would 400 every attribute filter
         # as an unknown property, so table availability stays the retryable 503;
         # schema-dependent validation runs last.
-        filter_ast = parse_feature_cql2(filter_expr, filter_lang)
-        # The schema-introspection queries carry no caller input, so any database
-        # error here is operational: classify it like the feature query's 503.
-        try:
-            if not await feature_table_exists(db, dataset.table_name):
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Dataset table is temporarily unavailable",
-                )
-            live_columns = await get_feature_queryable_columns(db, dataset.table_name)
-        except (ProgrammingError, OperationalError):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Dataset table is temporarily unavailable",
-            )
-        queryables = feature_queryable_columns(
-            live_columns,
-            dataset.geometry_type,
+        filter_ast = (
+            parse_feature_cql2(filter_expr, filter_lang)
+            if filter_expr is not None
+            else None
         )
-        cql2_where, cql2_binds = compile_feature_cql2_ast(filter_ast, queryables)
+        if sort_keys:
+            # A source that can't sort is refused before its columns are read:
+            # a materialized view's don't reach the queryables.
+            await _require_sortable_source(db, dataset.table_name)
+        live_columns = await _live_feature_columns(db, dataset.table_name)
+        if sort_keys:
+            sort = resolve_feature_sort(sort_keys, live_columns, dataset.geometry_type)
+        if filter_ast is not None:
+            queryables = feature_queryable_columns(
+                live_columns,
+                dataset.geometry_type,
+            )
+            cql2_where, cql2_binds = compile_feature_cql2_ast(filter_ast, queryables)
 
     # Every 4xx the request can earn has been decided by here, and the
     # visibility check ran first. A registered table is written directly by its
@@ -956,6 +1053,7 @@ async def get_collection_items(
             offset=offset,
             after_gid=after_gid,
             carries_credentials=request_carries_credentials(request),
+            sorted_page=bool(sort),
         )
         # A tag that matches came from an earlier 200 for these parameters, so
         # they were valid; `*` carries no such proof and 304s at the end.
@@ -985,6 +1083,10 @@ async def get_collection_items(
     await db.rollback()
     await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     try:
+        # Sorted pages read their features back by id, so the table must keep
+        # one row per id until the page is read; the check locks it first.
+        if sort:
+            await _require_sortable_source(db, table_name)
         # The page's ids come first, so the links are known before the body is
         # streamed; has_more comes from over-fetching, so a full final page does
         # not advertise a next link to an empty page.
@@ -1003,6 +1105,7 @@ async def get_collection_items(
             cql2_where=cql2_where,
             cql2_binds=cql2_binds,
             ids_only=True,
+            sort=sort,
         )
         gids = [row["gid"] for row in page.rows]
         if validators and star:
@@ -1016,6 +1119,7 @@ async def get_collection_items(
             table_name,
             has_geometry=has_geometry,
             include_geometry=include_geometry,
+            in_given_order=bool(sort),
         )
         first_batch = await read_batch(batches[0] if batches else [])
     except ValueError as exc:
@@ -1047,7 +1151,7 @@ async def get_collection_items(
 
     base_path = f"/collections/{dataset_id}/items"
     active_params: dict[str, str] = {}
-    if bbox:
+    if bbox is not None:
         active_params["bbox"] = bbox
     if datetime_param:
         active_params["datetime"] = datetime_param
@@ -1055,6 +1159,8 @@ async def get_collection_items(
     # from property_filters because it controls the response shape.
     if not include_geometry:
         active_params["include_geometry"] = "false"
+    if sortby is not None:
+        active_params["sortby"] = sortby
     if filter_expr is not None:
         active_params["filter"] = filter_expr
         if filter_lang != "cql2-text":
@@ -1100,8 +1206,9 @@ async def get_collection_items(
     ]
     # Emit a keyset `next` link when more rows exist — primary path.
     # Fall back to offset-based `next`/`prev` for legacy clients only when
-    # the request itself used offset.
-    if gids and page.has_more:
+    # the request itself used offset. A sorted page's position is not a gid
+    # cursor, so it pages by offset too.
+    if gids and page.has_more and not sort:
         next_after_gid = gids[-1]
         links.append(
             OGCLink(

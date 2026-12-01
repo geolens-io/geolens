@@ -8,6 +8,9 @@ import zipfile
 from urllib.parse import quote
 
 import structlog
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
@@ -16,12 +19,12 @@ from app.processing.export.ogr import (
     FORMAT_MAP,
     KML_FORMATS,
     PARQUET_MEDIA_TYPE,
+    KmlRepair,
     run_ogr2ogr_export,
 )
-from app.processing.export.where_validator import (
-    mask_quoted_literals,
-    validate_where_ast,
-)
+from app.processing.export.where_validator import canonical_where
+from app.processing.ingest.metadata import _qtable
+from app.platform.sql_text import sql_for_text
 from app.core.runtime.staging import ensure_staging_ready
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -263,43 +266,16 @@ def file_response_content_disposition(filename: str) -> str:
     return f'attachment; filename="{filename}"'
 
 
-# SQL keywords to ignore during where-clause column validation
-_SQL_KEYWORDS = frozenset(
-    {
-        "AND",
-        "OR",
-        "NOT",
-        "IS",
-        "NULL",
-        "LIKE",
-        "IN",
-        "BETWEEN",
-        "TRUE",
-        "FALSE",
-        "ASC",
-        "DESC",
-        "SELECT",
-        "FROM",
-        "WHERE",
-    }
-)
-
-# Regex to extract identifiers from a WHERE clause
-_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-# Regex to detect numeric literals (integers and decimals)
-_NUMERIC_RE = re.compile(r"^\d+(\.\d+)?$")
-
-
 def validate_where_clause(where: str, column_info: list[dict] | None) -> str:
-    """Validate that a WHERE clause only references known columns.
+    """Validate a WHERE condition and return the text to run in its place.
 
     Args:
         where: SQL WHERE expression string.
         column_info: List of column dicts, each with a "name" key.
 
     Returns:
-        The where string unchanged if valid.
+        ``canonical_where(where, columns)``: the server's render of the
+        validated condition. Callers run this, never ``where`` itself.
 
     Raises:
         ValueError: If column_info is missing or an unknown column is referenced.
@@ -307,44 +283,66 @@ def validate_where_clause(where: str, column_info: list[dict] | None) -> str:
     if not column_info:
         raise ValueError("Cannot filter: no column info available")
 
-    # Pre-parse rejection of meta-SQL tokens. validate_where_ast catches most
-    # via its AST allowlist, but string-level rejection gives a clearer error
-    # and defends against a sqlglot parser bug tolerating a terminator or
-    # comment.
+    # Refused anywhere in the text, inside a quoted value or name too, with
+    # a clearer error than the parser's.
     if ";" in where:
         raise ValueError("WHERE clause must not contain statement terminator ';'")
     if "--" in where:
         raise ValueError("WHERE clause must not contain SQL line comment '--'")
     if "/*" in where or "*/" in where:
         raise ValueError("WHERE clause must not contain SQL block comment '/* */'")
-    # Unbalanced single-quote check — count unescaped quotes; legal usage is
-    # always even (open + close). SQL '' is the escape sequence so we collapse
-    # those first.
-    quote_count = where.replace("''", "").count("'")
-    if quote_count % 2 != 0:
-        raise ValueError("WHERE clause has unbalanced single-quotes")
 
-    # AST gate: rejects UNION, subqueries, DDL and function calls that the
-    # identifier-only regex below cannot detect.
-    validate_where_ast(where)
+    # Every name must resolve to one of this dataset's columns; the render
+    # names each by its real column name.
+    return canonical_where(where, [str(col["name"]) for col in column_info])
 
-    # Defense in depth: rejects column names that aren't in this dataset's
-    # column_info, even if they parse cleanly.
-    valid_names = {col["name"].lower() for col in column_info}
 
-    # A quoted literal is never a column reference, so masking it cannot admit
-    # an unknown column before, after or between literals.
-    identifiers = _IDENTIFIER_RE.findall(mask_quoted_literals(where))
-    for ident in identifiers:
-        upper = ident.upper()
-        if upper in _SQL_KEYWORDS:
-            continue
-        if _NUMERIC_RE.match(ident):
-            continue
-        if ident.lower() not in valid_names:
-            raise ValueError(f"Unknown column: {ident}")
+async def reject_ill_typed_filter(
+    db: AsyncSession, *, table_name: str, schema: str, where: str, safe_where: str
+) -> None:
+    """Plan the canonical filter without running it; refuse one PostgreSQL types out.
 
-    return where
+    Args:
+        where: the caller's filter text, named in the error.
+        safe_where: ``validate_where_clause``'s render, the only text sent.
+
+    Raises:
+        ValueError: PostgreSQL refuses the filter on type grounds (SQLSTATE
+            class 42 or 22, except a missing table, privilege or column).
+            Other database errors propagate unchanged.
+    """
+    await read_filter_strings_as_rendered(db)
+    sql = f"EXPLAIN SELECT 1 FROM {_qtable(table_name, schema=schema)} t WHERE ({sql_for_text(safe_where)})"
+    try:
+        await db.execute(text(sql))
+    except DBAPIError as e:
+        state = getattr(e.orig, "sqlstate", None) or getattr(
+            e.orig.__cause__, "sqlstate", None
+        )
+        # A missing table, privilege or column is the server's fault, not the filter's.
+        if (
+            state
+            and state[:2] in ("42", "22")
+            and state not in ("42P01", "42501", "42703")
+        ):
+            raise ValueError(
+                f"Filter '{where}' does not fit the column types of this dataset"
+            ) from e
+        raise
+
+
+async def read_filter_strings_as_rendered(db: AsyncSession) -> None:
+    """Read string literals without backslash escapes for this transaction.
+
+    A validated filter writes a backslash in a string as itself, which is how
+    ogr2ogr's connection reads it. A role or database that defaults
+    ``standard_conforming_strings`` to off would read it as an escape, and so
+    run a different condition from the one validated.
+    """
+    await db.execute(text("SET LOCAL standard_conforming_strings = on"))
+
+
+_DOWNLOAD_STEM_MAX_BYTES = 150
 
 
 def export_descriptor(dataset_name: str, format_key: str) -> tuple[str, str]:
@@ -357,6 +355,9 @@ def export_descriptor(dataset_name: str, format_key: str) -> tuple[str, str]:
         ValueError: If format_key is not a supported export format.
     """
     safe_name = re.sub(r"[^\w\-.]", "_", dataset_name)
+    # A long title would otherwise grow the percent-encoded Content-Disposition
+    # past the proxy's response-header buffer. Cut on a character boundary.
+    safe_name = safe_name.encode()[:_DOWNLOAD_STEM_MAX_BYTES].decode(errors="ignore")
 
     if format_key == "parquet":
         return f"{safe_name}.parquet", PARQUET_MEDIA_TYPE
@@ -385,6 +386,7 @@ async def export_dataset(
     pmtiles_maxzoom: int | None = None,
     deadline: float | None = None,
     xy: bool = False,
+    kml_repair: KmlRepair | None = None,
 ) -> tuple[str, str, str]:
     """Export a dataset table to a file.
 
@@ -401,6 +403,8 @@ async def export_dataset(
             be answered; passed to the ogr2ogr subprocess, which reads what
             is left of it at spawn time.
         xy: CSV only; add WGS 84 ``longitude`` and ``latitude`` columns.
+        kml_repair: KML and KMZ only; given when a selected row's geometry
+            needs repair before LIBKML will write it.
 
     Returns:
         Tuple of (file_path, download_filename, media_type).
@@ -413,7 +417,7 @@ async def export_dataset(
         raise ValueError(f"Unsupported export format: {format_key}")
 
     if where is not None:
-        validate_where_clause(where, column_info)
+        where = validate_where_clause(where, column_info)
 
     fmt = FORMAT_MAP[format_key]
     driver = fmt["driver"]
@@ -453,13 +457,15 @@ async def export_dataset(
             # event loop, drained on cancellation so the `except BaseException`
             # rmtree below can't delete temp_dir while the zip thread still
             # writes into it.
-            zip_path = os.path.join(temp_dir, filename)
+            zip_path = os.path.join(temp_dir, "archive.zip")
             await run_in_thread_draining(_zip_export_files, temp_dir, zip_path)
 
             return zip_path, filename, media_type
 
         # Single-file formats
-        output_path = os.path.join(temp_dir, filename)
+        # The title can exceed the filesystem name limit, so it only names the
+        # download, never the file on disk.
+        output_path = os.path.join(temp_dir, f"export{ext}")
         await run_ogr2ogr_export(
             table_name,
             output_path,
@@ -479,6 +485,8 @@ async def export_dataset(
             numeric_columns=numeric_column_names(column_info),
             layer_name=dataset_name,
             xy=xy,
+            tileset_name=os.path.splitext(filename)[0],
+            kml_repair=kml_repair,
         )
         if format_key == "gpkg":
             # Off the event loop: a SQLite write over a file that can be

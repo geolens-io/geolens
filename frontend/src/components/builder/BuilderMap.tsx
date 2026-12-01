@@ -15,6 +15,8 @@ import {
 import { buildTileTransformRequest, featureGid, isMvtSourceLayerConfigReady, refreshRasterTileSources } from '@/lib/tile-utils';
 import { useMapSelectionStore } from '@/stores/map-selection-store';
 import { toMapLibreAttribution } from '@/lib/attribution-safety';
+import { useAttributionClearance } from './useAttributionClearance';
+import { useCollapsedAttribution } from './useCollapsedAttribution';
 import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
 import { isRasterTileAuthError, isRefreshableRasterAuthError, logUnhandledMapError } from '@/lib/map-error-log';
 import { useTileTokens, useInvalidateTileTokens } from '@/hooks/use-tile-token';
@@ -237,6 +239,8 @@ export const BuilderMap = memo(function BuilderMap({
   // State mirror of mapRef.current so MapCoordReadout consumes the map via
   // state rather than reading a ref during render.
   const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
+  useCollapsedAttribution(mapInstance);
+  useAttributionClearance(mapInstance);
   const [tilesLoading, setTilesLoading] = useState(false);
   const [basemapNotice, setBasemapNotice] = useState<'style' | 'tiles' | null>(null);
   // `tilesIdle` drives the `data-tiles-loaded` attribute on the outer
@@ -473,7 +477,6 @@ export const BuilderMap = memo(function BuilderMap({
 
     ensureRasterDemTerrainSource(map, token.tile_url, {
       tileSize: token.tile_size,
-      minzoom: token.minzoom,
       maxzoom: token.maxzoom,
       bounds: token.bounds,
       // A terrain-mode DEM has no visible layer, so the attributed source its

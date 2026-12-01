@@ -586,6 +586,7 @@
     "storyVisibilityUnsupported": "Stories can't be published with this visibility yet.",
     "dashboardTooNew": "This dashboard was saved by a newer version of GeoLens and can't be changed here.",
     "dashboardTooManyWidgets": "A dashboard holds at most 50 widgets. Remove some before saving.",
+    "dashboardLayerMoveRefused": "This map's dashboard has widgets this version of GeoLens can't read, so this layer can't move to a dataset that's shared more widely than its current one. Remove the layer's widgets in the GeoLens version that added them, or keep the layer on its dataset.",
     "dashboardWidgetsRefused": "Some dashboard widgets name layers that aren't on this map or that you can't read. Remove them or pick other layers.",
     "dashboardWidgetFilterRefused": "A dashboard widget's filter can't be used on its layer: the server refused one of its conditions, or it is too large together with the layer's filter. Check it in the Dashboard panel.",
     "storyImageUnreadable": "The file isn't a readable image.",
@@ -597,7 +598,11 @@
     "storyAssetOwnerLimit": "Your stories already hold the most image storage an admin allows. Remove images from your stories, or ask an admin to raise the limit.",
     "storyAssetsNotFound": "Some images in this story weren't found. Remove those image blocks and save again.",
     "storyFrameHostNotAllowed": "Some embeds or videos use a site an admin hasn't approved. Fix or remove them, then try again.",
-    "databaseConnectionMissing": "The database connection {{connection}} is no longer configured. Ask an administrator to restore it."
+    "databaseConnectionMissing": "The database connection {{connection}} is no longer configured. Ask an administrator to restore it.",
+    "passwordChangeRequired": "Choose a new password before you continue.",
+    "passwordChangeThrottled": "Too many wrong current passwords for this account. Wait a while, then try again.",
+    "currentPasswordIncorrect": "The current password is incorrect.",
+    "passwordUnchanged": "Choose a new password that differs from the current one."
   },
   "settings": {
     "apiKeys": {
@@ -836,11 +841,13 @@
     "maps": "Maps",
     "collections": "Collections",
     "dataset": "Dataset",
+    "datasetNotFound": "Dataset not found",
     "collection": "Collection",
     "mapBuilder": "Map Builder",
     "notFound": "Page not found",
     "sharedMap": "Shared Map",
     "map": "Map",
+    "mapNotFound": "Map not found",
     "adminOverview": "Admin Overview",
     "adminUsers": "Admin Users",
     "adminJobs": "Admin Jobs",
@@ -851,7 +858,8 @@
     "verifyEmail": "Verify email",
     "signingIn": "Signing in",
     "trustBrowser": "Remember this browser",
-    "adminGroups": "Admin Groups"
+    "adminGroups": "Admin Groups",
+    "changePassword": "Choose a new password"
   },
   "sidebar": {
     "title": "Sidebar",
@@ -907,6 +915,9 @@
     "zoomOut": "Zoom out",
     "terrainEnable": "Enable 3D terrain",
     "terrainDisable": "Disable 3D terrain",
+    "cooperativeGesturesWindows": "Use Ctrl + scroll to zoom the map",
+    "cooperativeGesturesMac": "Use ⌘ + scroll to zoom the map",
+    "cooperativeGesturesMobile": "Use two fingers to move the map",
     "title": "Map"
   }
 }

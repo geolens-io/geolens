@@ -63,6 +63,7 @@ const adminUser = {
   status: 'active' as const,
   last_login_at: null,
   can_reset_password: true,
+  must_change_password: false,
   created_at: '',
 };
 
@@ -198,6 +199,7 @@ describe('useAIAvailability — CONSOLE-01 gating', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '',
       },
     });
@@ -231,6 +233,7 @@ describe('useAIAvailability — CONSOLE-01 gating', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '',
       },
     });
@@ -261,6 +264,7 @@ describe('useAIAvailability — CONSOLE-01 gating', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '',
       },
     });
@@ -289,6 +293,7 @@ describe('useAIAvailability — CONSOLE-01 gating', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '',
       },
     });
@@ -534,6 +539,7 @@ describe('useAIAvailability — mode-aware status gate (fix #815)', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '',
       },
     });
@@ -566,6 +572,7 @@ describe('useAIAvailability — mode-aware status gate (fix #815)', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '',
       },
     });

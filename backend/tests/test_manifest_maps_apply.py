@@ -541,7 +541,11 @@ async def test_a_public_map_over_a_private_dataset_is_a020_in_both_runs(
         assert (result.action, _codes(result)) == ("error", [("A020", "error", None)])
         assert "datasets that aren't public" in result.messages[0].message
     assert (fell_back.action, fell_back.visibility) == ("create", "internal")
-    assert _codes(fell_back) == [("A020", "warning", None)]
+    # The organization reads the map, and not the private layer's dataset.
+    assert _codes(fell_back) == [
+        ("A020", "warning", None),
+        ("A056", "warning", "parks"),
+    ]
     assert (await _map_row(test_db_session, fell_back.map_id)).visibility == "internal"
     assert await _count(test_db_session, Map, "qgis-map-open") == 1
 
@@ -646,7 +650,10 @@ async def test_a_publish_key_never_makes_a_map_public_or_wider(
     assert (fell_back.action, fell_back.visibility) == ("create", "internal")
     assert _codes(fell_back) == [("A020", "warning", None)]
     assert (private.action, private.visibility) == ("create", "private")
-    assert (widened.action, _codes(widened)) == ("error", [("A099", "error", None)])
+    # The widening is left out and the map is still published, at its level.
+    assert (widened.action, widened.visibility) == ("update", "private")
+    assert _codes(widened) == [("A056", "warning", None)]
+    assert "can't share the map" in widened.messages[0].message
     assert (await _map_row(test_db_session, private.map_id)).visibility == "private"
 
 
@@ -1291,6 +1298,35 @@ async def test_a_layer_past_the_size_cap_once_renamed_is_refused(
     assert await _count(test_db_session, Map, "qgis-map-big") == 0
 
 
+async def test_a_popup_title_past_its_limit_once_renamed_is_refused(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset = await create_dataset(
+        test_db_session,
+        created_by=admin.id,
+        column_info=[{"name": "src_geom", "type": "text", "source_name": "geom"}],
+    )
+    await test_db_session.commit()
+    # 480 characters as sent, 800 with the stored name; the limit is 500.
+    popup = {"enabled": True, "expression": "{geom}" * 80}
+
+    [result] = (
+        await _apply(
+            test_db_session,
+            admin,
+            _map(
+                "qgis-map-popup",
+                _layer(dataset_id=str(dataset.id), popup_config=popup),
+            ),
+        )
+    ).maps
+
+    assert (result.action, _codes(result)) == ("error", [("A099", "error", "parks")])
+    assert "popup_config" in result.messages[0].message
+    assert await _count(test_db_session, Map, "qgis-map-popup") == 0
+
+
 async def test_a_reupload_in_flight_holds_a_layer_named_by_id(
     test_db_session, clean_tables
 ):
@@ -1490,7 +1526,10 @@ async def test_a_kept_layer_is_judged_on_what_the_request_publishes(
 
     [result] = await run_manifest_maps(test_db_session, request, admin, results)
 
-    assert _codes(result) == ([("A020", "error", None)] if refused else [])
+    # The private map the dry run opens to everyone says so.
+    assert _codes(result) == (
+        [("A020", "error", None)] if refused else [("A057", "warning", None)]
+    )
 
 
 async def test_a_kept_layer_survives_its_dataset_becoming_readable_mid_apply(

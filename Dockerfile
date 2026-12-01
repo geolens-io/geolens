@@ -253,11 +253,15 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
 # backup-entrypoint.sh sources nothing, so no further script needs to move.
 COPY scripts/backup-entrypoint.sh scripts/restore.sh /scripts/
 COPY scripts/lib/common.sh /scripts/lib/common.sh
-RUN chmod +x /scripts/backup-entrypoint.sh /scripts/restore.sh
+# The managed-database bootstrap runs from this image too, since it already has
+# psql: init-db.sh finds the role reconciler at lib/configure-runtime-db-role.sh.
+COPY scripts/init-db.sh /scripts/init-db.sh
+COPY scripts/lib/configure-runtime-db-role.sh /scripts/lib/configure-runtime-db-role.sh
+RUN chmod +x /scripts/backup-entrypoint.sh /scripts/restore.sh /scripts/init-db.sh
 
 ENTRYPOINT ["/scripts/backup-entrypoint.sh"]
 
-FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS frontend-build
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-build
 
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./

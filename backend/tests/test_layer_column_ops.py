@@ -519,3 +519,347 @@ async def test_column_edits_keep_the_source_names_of_imported_columns(
     )
     assert dropped.status_code == 200, dropped.text
     assert await source_names() == {"name": "Name", "amount": "VALUE 1"}
+
+
+@pytest.mark.anyio
+async def test_column_rename_and_drop_follow_the_tile_allowlist(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """A rename moves the tile allowlist entry to the new name; a drop removes it."""
+    dataset_id = await _create_layer(client, admin_auth_header, title="Tile Allowlist")
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["value", "name"]},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.patch(
+        f"/layers/{dataset_id}/columns/value/name",
+        json={"new_name": "amount"},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["tile_columns"] == ["amount", "name"]
+
+    resp = await client.delete(
+        f"/layers/{dataset_id}/columns/amount", headers=admin_auth_header
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await client.post(
+        f"/layers/{dataset_id}/columns/",
+        json={"column": {"name": "value", "type": "text"}},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 201, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["tile_columns"] == ["name"]
+
+
+@pytest.mark.anyio
+async def test_column_rename_onto_a_listed_name_keeps_the_column_out_of_tiles(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """A column outside the tile allowlist stays outside it when renamed to a listed name."""
+    dataset_id = await _create_layer(
+        client, admin_auth_header, title="Tile Listed Name"
+    )
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["name", "amount"]},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.patch(
+        f"/layers/{dataset_id}/columns/value/name",
+        json={"new_name": "amount"},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["tile_columns"] == ["name"]
+
+
+@pytest.mark.anyio
+async def test_dropping_the_last_listed_column_leaves_an_empty_tile_allowlist(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """Dropping the only listed column leaves ``[]``, which publishes no columns, not None."""
+    dataset_id = await _create_layer(
+        client, admin_auth_header, title="Tile Last Column"
+    )
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["value"]},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.delete(
+        f"/layers/{dataset_id}/columns/value", headers=admin_auth_header
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["tile_columns"] == []
+
+
+@pytest.mark.anyio
+async def test_conditional_metadata_save_from_before_a_rename_is_refused(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """A rename that moves a tile allowlist entry advances the dataset's updated_at token."""
+    dataset_id = await _create_layer(client, admin_auth_header, title="Tile Token")
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["value", "name"]},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["updated_at"]
+
+    resp = await client.patch(
+        f"/layers/{dataset_id}/columns/value/name",
+        json={"new_name": "amount"},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["value", "name"], "expected_updated_at": token},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 409, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.json()["tile_columns"] == ["amount", "name"]
+
+
+@pytest.mark.anyio
+async def test_adding_a_column_under_a_listed_name_keeps_it_out_of_tiles(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """A new column whose name the tile allowlist already lists is not published by the add."""
+    dataset_id = await _create_layer(client, admin_auth_header, title="Tile Add")
+    resp = await client.patch(
+        f"/datasets/{dataset_id}",
+        json={"tile_columns": ["name", "later"]},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.post(
+        f"/layers/{dataset_id}/columns/",
+        json={"column": {"name": "later", "type": "text"}},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 201, resp.text
+    resp = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert resp.json()["tile_columns"] == ["name"]
+
+
+@pytest.mark.anyio
+async def test_column_rename_moves_the_relationship_joins_on_it(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """Joins on a renamed column, from either end, follow it to the new name and stay unbroken."""
+    renamed_id = await _create_layer(client, admin_auth_header, title="Join Renamed")
+    other_id = await _create_layer(client, admin_auth_header, title="Join Other")
+    for source, target, source_column, target_column in (
+        (renamed_id, other_id, "value", "gid"),
+        (other_id, renamed_id, "name", "value"),
+    ):
+        resp = await client.post(
+            f"/datasets/{source}/relationships/",
+            json={
+                "target_dataset_id": target,
+                "source_column": source_column,
+                "target_column": target_column,
+            },
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 201, resp.text
+
+    resp = await client.patch(
+        f"/layers/{renamed_id}/columns/value/name",
+        json={"new_name": "amount"},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+
+    joins = []
+    for dataset_id in (renamed_id, other_id):
+        resp = await client.get(
+            f"/datasets/{dataset_id}/relationships/", headers=admin_auth_header
+        )
+        assert resp.status_code == 200, resp.text
+        joins += [
+            (r["source_column"], r["target_column"], r["broken"])
+            for r in resp.json()["relationships"]
+        ]
+    assert joins == [("amount", "gid", False), ("name", "amount", False)]
+
+
+@pytest.mark.anyio
+async def test_renames_on_datasets_joined_both_ways_queue_instead_of_deadlocking(
+    client: AsyncClient, admin_auth_header: dict, monkeypatch
+):
+    """Two renames that each move joins on the other's dataset both succeed, whatever the interleaving."""
+    import asyncio
+
+    import app.core.db as db_module
+    from sqlalchemy import select, text
+    from sqlalchemy.orm import joinedload
+
+    from app.modules.catalog.datasets.domain.models import Dataset
+    from app.modules.catalog.layers import service as layer_service
+    from app.modules.catalog.layers.service import rename_column
+
+    bounded = layer_service.bounded_row_lock
+
+    async def _unbounded(session, stmt, **kwargs):
+        # The follower waits however long the leader takes; a deadlock still
+        # ends one of them, since Postgres detects it whatever lock_timeout is.
+        return await bounded(session, stmt, **{**kwargs, "lock_timeout": "0"})
+
+    monkeypatch.setattr(layer_service, "bounded_row_lock", _unbounded)
+
+    first_id = await _create_layer(client, admin_auth_header, title="Both Ways A")
+    second_id = await _create_layer(client, admin_auth_header, title="Both Ways B")
+    for source, target, source_column, target_column in (
+        (first_id, second_id, "value", "name"),
+        (second_id, first_id, "name", "value"),
+    ):
+        resp = await client.post(
+            f"/datasets/{source}/relationships/",
+            json={
+                "target_dataset_id": target,
+                "source_column": source_column,
+                "target_column": target_column,
+            },
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 201, resp.text
+
+    done = {first_id: asyncio.Event(), second_id: asyncio.Event()}
+    pids: dict[str, int] = {}
+
+    async def _other_moved_on(other: str) -> None:
+        """Wait until the other rename has run its first join statement or is
+        blocked on a row lock, so each takes its first rows before either goes on."""
+        async with db_module.async_session() as watcher:
+            for _ in range(600):
+                if done[other].is_set():
+                    return
+                waiting = other in pids and await watcher.scalar(
+                    text(
+                        "SELECT wait_event_type = 'Lock' FROM pg_stat_activity "
+                        "WHERE pid = :pid"
+                    ),
+                    {"pid": pids.get(other)},
+                )
+                if waiting:
+                    return
+                await asyncio.sleep(0.05)
+        raise AssertionError("the other rename never reached its join statements")
+
+    async def _rename(dataset_id: str, other: str, column: str, new_name: str):
+        async with db_module.async_session() as session:
+            pids[dataset_id] = await session.scalar(text("SELECT pg_backend_pid()"))
+            dataset = await session.scalar(
+                select(Dataset)
+                .options(joinedload(Dataset.record))
+                .where(Dataset.id == dataset_id)
+            )
+            execute = session.execute
+
+            async def _execute(statement, *args, **kwargs):
+                result = await execute(statement, *args, **kwargs)
+                if (
+                    "dataset_relationships" in str(statement)
+                    and not done[dataset_id].is_set()
+                ):
+                    done[dataset_id].set()
+                    await _other_moved_on(other)
+                return result
+
+            session.execute = _execute
+            await rename_column(session, dataset, column, new_name)
+            await session.commit()
+
+    results = await asyncio.gather(
+        _rename(first_id, second_id, "value", "amount"),
+        _rename(second_id, first_id, "name", "label"),
+        return_exceptions=True,
+    )
+
+    assert [r for r in results if isinstance(r, BaseException)] == []
+    joins = []
+    for dataset_id in (first_id, second_id):
+        resp = await client.get(
+            f"/datasets/{dataset_id}/relationships/", headers=admin_auth_header
+        )
+        joins += [
+            (r["source_column"], r["target_column"], r["broken"])
+            for r in resp.json()["relationships"]
+        ]
+    assert joins == [("amount", "label", False), ("label", "amount", False)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "columns/", {"column": {"name": "extra", "type": "text"}}),
+        ("PATCH", "columns/value/name", {"new_name": "amount"}),
+        ("PATCH", "columns/value/type", {"new_type": "integer"}),
+        ("DELETE", "columns/value", None),
+    ],
+)
+async def test_column_ddl_gives_up_behind_a_reader(
+    client: AsyncClient, admin_auth_header: dict, method: str, path: str, body
+):
+    """Column DDL behind an open reader answers 409 and leaves the reader and table as they were."""
+    import app.core.db as db_module
+    from sqlalchemy import select, text
+
+    from app.modules.catalog.datasets.domain.models import Dataset
+    from app.platform.extensions import get_catalog_port
+
+    dataset_id = await _create_layer(client, admin_auth_header, title="DDL Lock Wait")
+    before = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert before.status_code == 200, before.text
+
+    async with db_module.async_session() as holder:
+        table_name = await holder.scalar(
+            select(Dataset.table_name).where(Dataset.id == dataset_id)
+        )
+        # Ends the holder if the DDL waits it out, so a missing bound shows as a
+        # change that went through rather than a hung test.
+        await holder.execute(
+            text("SET LOCAL idle_in_transaction_session_timeout = '60s'")
+        )
+        read_sql = f"SELECT 1 FROM {get_catalog_port().quote_table(table_name)} LIMIT 1"
+        # codeql[py/sql-injection] table name from the catalog row, quoted by quote_table
+        await holder.execute(text(read_sql))
+        try:
+            resp = await client.request(
+                method,
+                f"/layers/{dataset_id}/{path}",
+                json=body,
+                headers=admin_auth_header,
+            )
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["code"] == "catalog_lock_conflict"
+            assert (await holder.scalar(text("SELECT 1"))) == 1
+        finally:
+            await holder.rollback()
+
+    after = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    assert after.status_code == 200, after.text
+    assert after.json()["column_info"] == before.json()["column_info"]

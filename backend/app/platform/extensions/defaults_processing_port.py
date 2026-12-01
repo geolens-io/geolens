@@ -7,6 +7,28 @@ this sub-module.
 
 from __future__ import annotations
 
+from typing import Any
+
+from app.core.processing_port import ManifestGroupsPlan
+
+
+def _groups_plan(
+    plan: Any, role_granted: bool = False, refused: str | None = None
+) -> ManifestGroupsPlan:
+    """A catalog ``SharePlan`` as the port answers it."""
+    return ManifestGroupsPlan(
+        group_ids=plan.group_ids,
+        names=[group.name for group in plan.groups],
+        left_off=list(plan.left_off),
+        held_back=[group.name for group in plan.held_back],
+        held_back_ids=[group.id for group in plan.held_back],
+        granted=sorted(plan.granted, key=str),
+        added=bool(plan.added),
+        unchanged=plan.unchanged,
+        role_granted=role_granted,
+        refused=refused,
+    )
+
 
 class DefaultProcessingPort:
     """Community-edition default: delegates every call to app.modules.catalog.*
@@ -597,6 +619,111 @@ class DefaultProcessingPort:
         return await add_dataset_to_manifest_collection(
             session, collection_id, dataset_id, user
         )
+
+    async def plan_manifest_groups(  # type: ignore[no-untyped-def]
+        self,
+        session,
+        dataset_id,
+        group_ids,
+        user,
+        *,
+        level,
+        planned_from=None,
+        granted_at_plan=None,
+        record_status=None,
+    ):
+        from app.modules.catalog.datasets.domain.service import (
+            dataset_share_refusal,
+            get_dataset,
+            plan_manifest_dataset_groups,
+        )
+
+        dataset = None
+        if dataset_id is not None:
+            dataset = await get_dataset(session, dataset_id)
+        plan, role_granted = await plan_manifest_dataset_groups(
+            session,
+            dataset,
+            group_ids,
+            user,
+            level=level,
+            planned_from=planned_from,
+            granted_at_plan=granted_at_plan,
+        )
+        refused = None
+        if dataset is not None and granted_at_plan is not None and not plan.unchanged:
+            refused = await dataset_share_refusal(
+                session,
+                dataset,
+                plan.group_ids,
+                level=level,
+                record_status=record_status,
+            )
+        return _groups_plan(plan, role_granted, refused)
+
+    async def apply_manifest_groups(  # type: ignore[no-untyped-def]
+        self,
+        session,
+        dataset_id,
+        group_ids,
+        user,
+        *,
+        audience_before,
+        planned_from,
+        granted_at_plan,
+    ):
+        from app.modules.catalog.datasets.domain.service import (
+            apply_manifest_dataset_groups,
+            get_dataset,
+        )
+
+        dataset = await get_dataset(session, dataset_id)
+        if dataset is None:
+            return ManifestGroupsPlan([], [], [], [], False), "The dataset is gone"
+        plan, refused = await apply_manifest_dataset_groups(
+            session,
+            dataset,
+            group_ids,
+            user,
+            audience_before=audience_before,
+            planned_from=planned_from,
+            granted_at_plan=granted_at_plan,
+        )
+        if plan is None:
+            return ManifestGroupsPlan([], [], [], [], False), refused
+        return _groups_plan(plan), refused
+
+    async def manifest_publication_refusal(  # type: ignore[no-untyped-def]
+        self, session, dataset_id, *, visibility, record_status, group_ids
+    ):
+        from app.modules.catalog.datasets.domain.service import (
+            dataset_publication_refusal,
+            get_dataset,
+        )
+
+        dataset = await get_dataset(session, dataset_id)
+        if dataset is None:
+            return None
+        return await dataset_publication_refusal(
+            session,
+            dataset,
+            visibility=visibility,
+            record_status=record_status,
+            group_ids=group_ids,
+        )
+
+    async def manifest_dataset_group_names(  # type: ignore[no-untyped-def]
+        self, session, dataset_id, user
+    ):
+        from app.modules.catalog.datasets.domain.service import (
+            get_dataset,
+            manifest_dataset_group_names,
+        )
+
+        dataset = await get_dataset(session, dataset_id)
+        if dataset is None:
+            return None
+        return await manifest_dataset_group_names(session, dataset, user)
 
     async def apply_manifest_attributes(  # type: ignore[no-untyped-def]
         self, session, dataset_id, attributes, *, actor_id

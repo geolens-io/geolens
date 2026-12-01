@@ -6,6 +6,8 @@ import csv
 import math
 import os
 import time
+import uuid
+from dataclasses import dataclass
 
 import structlog
 
@@ -13,6 +15,7 @@ from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
 from app.processing.raster.vrt import gdal_vector_safe_env
 from app.core.csv_safety import escape_csv_formula
+from app.processing.export.where_validator import canonical_where
 
 # build_pg_conn_str is imported at call scope: a module-scope import snapshots
 # it past the test fixture's patch, which would send a test export at the dev
@@ -109,6 +112,11 @@ PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet"
 # enforces the same bound itself.
 MAX_EXPORT_FEATURES = 5_000_000
 
+# Formats whose output is the same with or without the source layer's GDAL
+# metadata. GeoPackage and FlatGeobuf copy its items and GeoJSON replays stored
+# native data, so those keep the lookup.
+_NO_LAYER_METADATA_FORMATS = frozenset({"csv", "kml", "kmz", "pmtiles", "shp"})
+
 FORMAT_MAP: dict[str, dict[str, str]] = {
     "gpkg": {
         "driver": "GPKG",
@@ -184,12 +192,18 @@ _KML_NO_SUCH_FIELD = "x" * 64
 
 
 def _format_specific_args(format_key: str) -> list[str]:
-    """Extra ogr2ogr arguments a format needs; empty for most."""
+    """Extra ogr2ogr arguments a format needs; empty for some."""
+    args: list[str] = []
+    if format_key in _NO_LAYER_METADATA_FORMATS:
+        # GDAL's PostgreSQL driver reads layer metadata from ogr_system_tables
+        # when that schema exists, and warns when the runtime role has no
+        # USAGE on it. These formats write none of it, so the lookup is off.
+        args += ["--config", "OGR_PG_ENABLE_METADATA", "NO"]
     if format_key not in KML_FORMATS:
-        return []
+        return args
     options = [f"LIBKML_{name}_FIELD" for name in _KML_CONTROL_OPTIONS]
     options += [f"LIBKML_IMAGEPYRAMID_{name}" for name in _KML_IMAGEPYRAMID_OPTIONS]
-    args = [a for key in options for a in ("--config", key, _KML_NO_SUCH_FIELD)]
+    args += [a for key in options for a in ("--config", key, _KML_NO_SUCH_FIELD)]
     # An array written as an int SimpleField reads back as 0; a string field
     # keeps its text.
     return args + [
@@ -371,12 +385,160 @@ def _xy_select_sql(schema: str, table_name: str, where: str | None) -> str:
     """The SELECT behind a CSV export with longitude and latitude columns.
 
     Both names were validated by the caller. ``where`` is the same fragment
-    ``-where`` would push down, already checked by ``validate_where_clause``.
+    ``-where`` would push down: a validated condition's re-render and the bbox.
     """
     lon = _XY_AXIS_SQL.format(axis="X")
     lat = _XY_AXIS_SQL.format(axis="Y")
     sql = f'SELECT {lon} AS longitude, {lat} AS latitude, t.* FROM "{schema}"."{table_name}" AS t'
     return f"{sql} WHERE {where}" if where else sql
+
+
+# LIBKML fails a whole file on an invalid polygon or an empty geometry, so
+# invalid polygon members are repaired and empty ones dropped. Repairing lines
+# would collapse a vertical 3D line to a point; curves are linearized first.
+_KML_INVALID_POLYGON_SQL = (
+    "(ST_GeometryType(d.geom) = 'ST_Polygon' AND NOT (ST_IsValidDetail(d.geom)).valid)"
+)
+# ST_Dump yields no row for an empty collection inside a GeometryCollection, so
+# that case is read from the structure summary, and only for a collection.
+_KML_EMPTY_COLLECTION_SQL = (
+    "(CASE WHEN ST_GeometryType(l.g) = 'ST_GeometryCollection' "
+    "THEN ST_Summary(l.g) LIKE '% with 0 elements%' ELSE false END)"
+)
+# KML holds no M, and ST_MakeValid drops it, so it goes first or ST_Collect
+# refuses a repaired part beside a kept one. Each OFFSET 0 keeps a subquery from
+# being inlined, so a row is projected once.
+_KML_PROJECTED_SQL = (
+    "(SELECT CASE ST_Zmflag(p.g) WHEN 3 THEN ST_Force3DZ(p.g) "
+    "WHEN 1 THEN ST_Force2D(p.g) ELSE p.g END AS g "
+    "FROM (SELECT ST_Transform(ST_CurveToLine(t.geom), 4326) AS g OFFSET 0) AS p "
+    "OFFSET 0) AS l"
+)
+# The check reads the stored 2D WGS 84 geometry instead of projecting each row:
+# validity and emptiness are 2D, and it is linear already.
+_KML_STORED_SQL = "(SELECT t.geom_4326 AS g) AS l"
+# True exactly when the repaired geometry differs from l.g.
+_KML_NEEDS_REPAIR_SQL = (
+    "(l.g IS NOT NULL AND (ST_IsEmpty(l.g) "
+    f"OR {_KML_EMPTY_COLLECTION_SQL} "
+    "OR EXISTS (SELECT 1 FROM ST_Dump(l.g) AS d "
+    f"WHERE ST_IsEmpty(d.geom) OR {_KML_INVALID_POLYGON_SQL})))"
+)
+# A geometry with nothing to repair passes through; all empty becomes NULL, a
+# placemark without a location.
+_KML_GEOMETRY_SQL = (
+    f"SELECT CASE WHEN NOT {_KML_NEEDS_REPAIR_SQL} THEN l.g "
+    "WHEN ST_IsEmpty(l.g) THEN NULL "
+    "ELSE (SELECT ST_Collect(r.geom ORDER BY d.path, r.path) "
+    "FROM ST_Dump(l.g) AS d CROSS JOIN LATERAL ST_Dump("
+    f"CASE WHEN {_KML_INVALID_POLYGON_SQL} THEN ST_MakeValid(d.geom) "
+    "ELSE d.geom END) AS r WHERE NOT ST_IsEmpty(r.geom)) END AS g "
+    f"FROM {_KML_PROJECTED_SQL}"
+)
+
+
+def kml_needs_repair_sql(table_ref: str, where: str) -> str:
+    """``SELECT EXISTS``: does any row ``where`` selects need the KML repair?
+
+    ``table_ref`` is a validated, quoted table and ``where`` a validated
+    condition on its columns.
+    """
+    return (
+        f"SELECT EXISTS (SELECT 1 FROM (SELECT geom_4326 FROM {table_ref} "
+        f"WHERE {where}) AS t CROSS JOIN LATERAL {_KML_STORED_SQL} "
+        f"WHERE {_KML_NEEDS_REPAIR_SQL})"
+    )
+
+
+@dataclass(frozen=True)
+class KmlRepair:
+    """A KML export reads repaired geometry; the caller found a row that needs it.
+
+    ``fid_column`` is the column GDAL takes as the feature id when it reads the
+    table: its primary key when that is one integer column, else None.
+    """
+
+    fid_column: str | None
+
+
+def _kml_repaired_args(
+    schema: str, table_name: str, where: str | None, repair: KmlRepair
+) -> list[str]:
+    """Source arguments that read the selected rows with repaired geometry.
+
+    ogr2ogr's own connection reads a temporary view, created in a transaction
+    it rolls back at the end, so no other session can see it and nothing is
+    left however the export ends. The view lists the table's columns in order
+    with their types; only ``geom`` differs, holding the repaired WGS 84
+    geometry. A view has no primary key, so ``PGSQL_OGR_FID`` names the
+    column GDAL takes as the feature id when reading the table. The layer
+    takes the table's name, so the file matches a read of the table. Names
+    are validated by the caller; ``where`` is the same validated fragment
+    ``-where`` would push down.
+    """
+    token = uuid.uuid4().hex
+    rows, repaired = f"kml_rows_{token}", f"kml_repaired_{token}"
+    selected = f'SELECT * FROM "{schema}"."{table_name}"' + (
+        f" WHERE {where}" if where else ""
+    )
+    # The filter stays outside the DO body, so no caller text sits inside a
+    # dollar quote. pg_temp listed first makes current_schema(), which GDAL
+    # looks a layer up in, the session's temporary schema.
+    build = (
+        "DO $kml$ DECLARE cols text; BEGIN "
+        "SELECT string_agg(CASE WHEN attname = 'geom' THEN 'k.g AS geom' "
+        "ELSE 't.' || quote_ident(attname) END, ', ' ORDER BY attnum) INTO cols "
+        f"FROM pg_attribute WHERE attrelid = 'pg_temp.{rows}'::regclass "
+        "AND attnum > 0 AND NOT attisdropped; "
+        f"EXECUTE 'CREATE TEMP VIEW {repaired} AS SELECT ' || cols "
+        f"|| ' FROM pg_temp.{rows} AS t CROSS JOIN LATERAL (' "
+        f"|| $g${_KML_GEOMETRY_SQL}$g$ || ') AS k'; "
+        "PERFORM set_config('search_path', "
+        "'pg_temp, ' || current_setting('search_path'), true); END $kml$"
+    )
+    args = [
+        "-oo",
+        f"PRELUDE_STATEMENTS=BEGIN; CREATE TEMP VIEW {rows} AS {selected}; {build}",
+        "-oo",
+        "CLOSING_STATEMENTS=ROLLBACK",
+    ]
+    if repair.fid_column is not None:
+        args += ["--config", "PGSQL_OGR_FID", repair.fid_column]
+    return args + [repaired, "-nln", f"{schema}.{table_name}"]
+
+
+def _source_args(
+    schema: str,
+    table_name: str,
+    where: str | None,
+    bbox: list[float] | None,
+    *,
+    use_xy: bool,
+    kml: bool,
+    kml_repair: KmlRepair | None,
+) -> list[str]:
+    """How ogr2ogr reads the selected rows: the table, a SELECT or repaired rows."""
+    args: list[str] = []
+    # Both -where and -sql hand the text to PostgreSQL, so only the validated
+    # condition, re-rendered from its parse, goes in.
+    row_filter = canonical_where(where) if where else None
+    if bbox and (bbox[0] > bbox[2] or use_xy or kml):
+        # -spat takes one rectangle, so a crossing box would become the
+        # complement band, and -spat_srs is refused alongside -sql. KML reads
+        # the predicate its repair check read, whichever way it then reads.
+        spatial_where = bbox_where_sql(bbox, literal=True)
+        row_filter = (
+            f"{spatial_where} AND ({row_filter})" if row_filter else spatial_where
+        )
+    elif bbox:
+        args += ["-spat", *(str(v) for v in bbox[:4]), "-spat_srs", "EPSG:4326"]
+
+    if use_xy:
+        return args + ["-sql", _xy_select_sql(schema, table_name, row_filter)]
+    if kml and kml_repair is not None:
+        return args + _kml_repaired_args(schema, table_name, row_filter, kml_repair)
+    args.append(f"{schema}.{table_name}")
+    return args + (["-where", row_filter] if row_filter else [])
 
 
 _FGB_NULL_GEOMETRY_REFUSAL = "NULL geometry not supported with spatial index"
@@ -398,6 +560,8 @@ async def run_ogr2ogr_export(
     spatial_index: bool = True,
     layer_name: str | None = None,
     xy: bool = False,
+    tileset_name: str | None = None,
+    kml_repair: KmlRepair | None = None,
 ) -> None:
     """Run ogr2ogr to export a PostGIS table to a file.
 
@@ -419,11 +583,14 @@ async def run_ogr2ogr_export(
         spatial_index: FlatGeobuf only. GDAL refuses null or empty geometries
             while writing the packed index; on that refusal the export reruns
             once with False so those rows are kept.
+        tileset_name: PMTiles only; the tileset's embedded ``name``.
         layer_name: GeoJSON only; the collection's top-level ``name``, which
             GDAL reads as the layer name.
         xy: CSV only; adds WGS 84 ``longitude`` and ``latitude`` columns after
             the geometry, filled for a point or a one-point multipoint. The
             caller has checked the layer holds points and has no such columns.
+        kml_repair: KML and KMZ only; read the selected rows with repaired
+            geometry (``_kml_repaired_args``) instead of the table.
 
     Raises:
         ExportError: If ogr2ogr exits with non-zero code.
@@ -444,36 +611,27 @@ async def run_ogr2ogr_export(
     ]
     cmd.extend(_format_specific_args(format_key))
     use_xy = xy and format_key == "csv"
+    kml = format_key in KML_FORMATS
+    kml_repair = kml_repair if kml else None
 
-    if target_srs:
+    if kml_repair is not None:
+        # The repaired geometry is already WGS 84, and GDAL finds no SRID in an
+        # untyped view column whose selected rows are all NULL.
+        cmd.extend(["-a_srs", "EPSG:4326"])
+    elif target_srs:
         cmd.extend(["-t_srs", target_srs])
 
-    if bbox and (bbox[0] > bbox[2] or use_xy):
-        # -spat takes one rectangle, so an antimeridian-crossing box would
-        # become the complement band and drop every feature. Split into the
-        # server-side WHERE instead, in one pass. The coordinate-column
-        # SELECT takes the same route: -spat_srs is refused alongside -sql.
-        spatial_where = bbox_where_sql(bbox, literal=True)
-        where = f"{spatial_where} AND ({where})" if where else spatial_where
-    elif bbox:
-        cmd.extend(
-            [
-                "-spat",
-                str(bbox[0]),
-                str(bbox[1]),
-                str(bbox[2]),
-                str(bbox[3]),
-                "-spat_srs",
-                "EPSG:4326",
-            ]
+    cmd.extend(
+        _source_args(
+            schema,
+            table_name,
+            where,
+            bbox,
+            use_xy=use_xy,
+            kml=kml,
+            kml_repair=kml_repair,
         )
-
-    if use_xy:
-        cmd.extend(["-sql", _xy_select_sql(schema, table_name, where)])
-    else:
-        cmd.append(f"{schema}.{table_name}")
-        if where:
-            cmd.extend(["-where", where])
+    )
 
     if format_key == "gpkg":
         # GeoPackage reserves the "gpkg" prefix and SQLite "sqlite_", so such a
@@ -512,6 +670,9 @@ async def run_ogr2ogr_export(
                 f"MAXZOOM={min(max(maxzoom, 0), _PMTILES_MAXZOOM_CEILING)}",
             ]
         )
+        # The driver names the tileset after the output file, which carries a
+        # fixed name rather than the dataset's.
+        cmd.extend(["-dsco", f"NAME={tileset_name}"] if tileset_name else [])
 
     # Kill-on-timeout bounds the subprocess wall-clock; libpq statement_timeout
     # caps the query so it stops when the child is killed. The bound is the
@@ -522,8 +683,14 @@ async def run_ogr2ogr_export(
     # The input is a PG connection, not a caller document, but it is clamped
     # anyway so the structural gate has no exception site.
     export_env = gdal_vector_safe_env()
-    # Milliseconds, and libpq wants an integer.
-    export_env["PGOPTIONS"] = f"-c statement_timeout={int(export_timeout * 1000)}"
+    # Milliseconds, as an integer. GDAL sets the other two only after a KML
+    # prelude, whose filter literals must be read as validated, so they are
+    # set at connect.
+    export_env["PGOPTIONS"] = (
+        f"-c statement_timeout={int(export_timeout * 1000)} "
+        "-c standard_conforming_strings=on"
+    )
+    export_env["PGCLIENTENCODING"] = "UTF8"
     env = _tenant_reader_subprocess_env(schema, base_env=export_env)
     assert env is not None  # base_env is always returned in single-tenant mode
     proc = await asyncio.create_subprocess_exec(

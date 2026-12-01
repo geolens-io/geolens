@@ -2,29 +2,38 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.sqlstate import is_query_canceled
 from app.platform.dataset_origin import geolens_owns_table
 from app.platform.http.ranges import parse_byte_range
 from app.processing.export import artifact_cache
 from app.processing.export.artifact_cache import ExportArtifact
 from app.processing.export.ogr import (
     MAX_EXPORT_FEATURES as _MAX_EXPORT_FEATURES,
+    ExportError,
+    KmlRepair,
     bbox_where_sql,
+    export_subprocess_timeout_seconds,
+    kml_needs_repair_sql,
     pmtiles_maxzoom_for_extent,
 )
 from app.processing.export.schemas import ExportFormat
 from app.processing.export.service import (
     export_dataset,
     export_descriptor,
+    read_filter_strings_as_rendered,
+    reject_ill_typed_filter,
     validate_where_clause,
 )
-from app.processing.export.where_validator import canonical_where
+from app.platform.sql_text import sql_for_text
 from app.processing.ingest.metadata import _qtable
 
 if TYPE_CHECKING:
@@ -116,6 +125,39 @@ def artifact_selection(
     return ArtifactSelection(key=key, filename=filename, media_type=media_type)
 
 
+def _selection_filter(
+    *,
+    where: str | None,
+    column_info: list[dict] | None,
+    bbox: list[float] | None,
+    has_geometry: bool,
+    exact_bbox: bool = False,
+) -> tuple[str, dict]:
+    """The ``text()`` condition and binds for the rows an export's filters select.
+
+    ``exact_bbox`` reads an ordinary bbox with the predicate a KML export
+    runs; otherwise it is an envelope test, a superset of what any export keeps.
+
+    Raises:
+        ValueError: the filter fails validation.
+    """
+    clauses: list[str] = []
+    params: dict = {}
+    if where is not None:
+        # The canonical AST re-render, never the caller's raw bytes.
+        safe_where = sql_for_text(validate_where_clause(where, column_info))
+        clauses.append(f"({safe_where})")
+    if bbox is not None and has_geometry:
+        if bbox[0] > bbox[2] or exact_bbox:
+            clauses.append(bbox_where_sql(bbox))
+        else:
+            clauses.append(
+                "geom_4326 && ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326)"
+            )
+        params.update(minx=bbox[0], miny=bbox[1], maxx=bbox[2], maxy=bbox[3])
+    return (" AND ".join(clauses) if clauses else "TRUE"), params
+
+
 async def _count_selected_features(
     db: AsyncSession,
     *,
@@ -131,34 +173,116 @@ async def _count_selected_features(
     Raises:
         ValueError: the filter fails validation.
     """
-    clauses: list[str] = []
-    params: dict = {"limit": _MAX_EXPORT_FEATURES + 1}
-    if where is not None:
-        validate_where_clause(where, column_info)
-        # The canonical AST re-render, never the caller's raw bytes. text()
-        # reads ":name" as a bind, so a colon in a validated literal (an ISO
-        # timestamp) is escaped to \: as parquet.py does.
-        safe_where = canonical_where(where).replace(":", "\\:")
-        clauses.append(f"({safe_where})")
-    if bbox is not None and has_geometry:
-        # A crossing bbox counts with the predicate the export runs. An ordinary
-        # one counts with && only: ogr2ogr -spat keeps envelope false positives,
-        # so an exact ST_Intersects count could pass while the export is larger.
-        if bbox[0] > bbox[2]:
-            clauses.append(bbox_where_sql(bbox))
-        else:
-            clauses.append(
-                "geom_4326 && ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326)"
-            )
-        params.update(minx=bbox[0], miny=bbox[1], maxx=bbox[2], maxy=bbox[3])
-    where_sql = " AND ".join(clauses) if clauses else "TRUE"
+    where_sql, params = _selection_filter(
+        where=where, column_info=column_info, bbox=bbox, has_geometry=has_geometry
+    )
     sql = (
         f"SELECT COUNT(*) FROM (SELECT 1 FROM "
         f"{_qtable(table_name, schema=schema)} "
         f"WHERE {where_sql} LIMIT :limit) sub"
     )
-    result = await db.execute(text(sql).bindparams(**params))
+    if where is not None:
+        await read_filter_strings_as_rendered(db)
+    result = await db.execute(
+        text(sql).bindparams(limit=_MAX_EXPORT_FEATURES + 1, **params)
+    )
     return result.scalar_one()
+
+
+async def _kml_needs_repair(
+    db: AsyncSession,
+    source: ExportSource,
+    *,
+    schema: str,
+    bbox: list[float] | None,
+    where: str | None,
+) -> bool:
+    """Whether a row the export selects holds a geometry LIBKML refuses or misdraws.
+
+    Raises:
+        ValueError: the filter fails validation.
+    """
+    where_sql, params = _selection_filter(
+        where=where,
+        column_info=source.column_info,
+        bbox=bbox,
+        has_geometry=True,
+        exact_bbox=True,
+    )
+    if where is not None:
+        await read_filter_strings_as_rendered(db)
+    sql = kml_needs_repair_sql(_qtable(source.table_name, schema=schema), where_sql)
+    try:
+        result = await db.execute(
+            # codeql[py/sql-injection]
+            text(sql).bindparams(**params)
+        )
+    except DBAPIError as exc:
+        if is_query_canceled(exc):
+            # A timeout of the conversion's own work, answered as one.
+            raise ExportError("KML repair check timed out") from exc
+        raise
+    return bool(result.scalar_one())
+
+
+async def _gdal_fid_column(
+    db: AsyncSession, table_name: str, *, schema: str
+) -> str | None:
+    """The column GDAL takes as the feature id when it reads the table by name.
+
+    Its primary key when that is one integer column, as GDAL's PostgreSQL
+    driver decides it; otherwise None, and GDAL falls back to ``ogc_fid``.
+    """
+    rows = (
+        await db.execute(
+            text(
+                "SELECT a.attname, t.typname IN ('int2', 'int4', 'int8') "
+                "FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid "
+                "JOIN pg_index AS i ON i.indrelid = a.attrelid "
+                "WHERE a.attnum > 0 AND a.attrelid = CAST(:rel AS regclass) "
+                "AND i.indisprimary AND t.typname !~ '^geom' "
+                "AND a.attnum = ANY(i.indkey) ORDER BY a.attnum"
+            ).bindparams(rel=_qtable(table_name, schema=schema))
+        )
+    ).all()
+    if len(rows) == 1 and rows[0][1]:
+        return rows[0][0]
+    return None
+
+
+async def _kml_repair(
+    db: AsyncSession,
+    source: ExportSource,
+    *,
+    schema: str,
+    bbox: list[float] | None,
+    where: str | None,
+    deadline: float,
+) -> KmlRepair | None:
+    """How a KML export reads repaired rows, or None when no selected row needs it.
+
+    Bounded by what the request leaves the conversion, as ogr2ogr is, since a
+    statement timeout of 0 would let a lock hold the conversion slot.
+
+    Raises:
+        ValueError: the filter fails validation.
+        ExportError: the check timed out.
+    """
+
+    async def _check() -> KmlRepair | None:
+        if not await _kml_needs_repair(
+            db, source, schema=schema, bbox=bbox, where=where
+        ):
+            return None
+        return KmlRepair(
+            fid_column=await _gdal_fid_column(db, source.table_name, schema=schema)
+        )
+
+    budget = export_subprocess_timeout_seconds(deadline)
+    try:
+        return await asyncio.wait_for(_check(), timeout=budget)
+    except asyncio.TimeoutError:
+        raise ExportError(f"KML repair check timed out after {int(budget)}s") from None
 
 
 async def _enforce_feature_cap(
@@ -217,11 +341,17 @@ async def check_selection(
         SelectionTooLargeError: the selection is over the export cap.
     """
     if format != ExportFormat.parquet:
-        await _enforce_feature_cap(db, dataset, bbox=bbox, where=where, schema=schema)
         if where is not None:
             # The check export_dataset runs, against the same column_info,
             # early enough for HEAD to see it.
-            validate_where_clause(where, dataset.column_info)
+            await reject_ill_typed_filter(
+                db,
+                table_name=dataset.table_name,
+                schema=schema,
+                where=where,
+                safe_where=validate_where_clause(where, dataset.column_info),
+            )
+        await _enforce_feature_cap(db, dataset, bbox=bbox, where=where, schema=schema)
         return None
     # Parquet validates against the LIVE columns, not the nullable
     # dataset.column_info, and owns its own bounded count against them.
@@ -391,6 +521,18 @@ async def convert(
             bounds = to_shape(source.spatial_extent).bounds
         pmtiles_maxzoom = pmtiles_maxzoom_for_extent(bounds)
 
+    kml_repair = None
+    if format in (ExportFormat.kml, ExportFormat.kmz) and source.has_geometry:
+        # One more read of the selected rows on every KML export, so an export
+        # with nothing LIBKML would refuse reads the table exactly as before.
+        try:
+            kml_repair = await _kml_repair(
+                db, source, schema=schema, bbox=bbox, where=where, deadline=deadline
+            )
+        finally:
+            # ogr2ogr opens its own connection, so the request's goes back to
+            # the pool for the conversion, as the route left it.
+            await db.rollback()
     return await export_dataset(
         source.table_name,
         source.title,
@@ -404,4 +546,5 @@ async def convert(
         pmtiles_maxzoom=pmtiles_maxzoom,
         deadline=deadline,
         **({"xy": True} if xy else {}),
+        **({"kml_repair": kml_repair} if kml_repair is not None else {}),
     )

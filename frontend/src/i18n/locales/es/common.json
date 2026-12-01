@@ -428,6 +428,7 @@
     "storyVisibilityUnsupported": "Las historias aún no se pueden publicar con esta visibilidad.",
     "dashboardTooNew": "Este panel se guardó con una versión más reciente de GeoLens y no se puede cambiar aquí.",
     "dashboardTooManyWidgets": "Un panel admite como máximo 50 widgets. Quita algunos antes de guardar.",
+    "dashboardLayerMoveRefused": "El panel de este mapa tiene widgets que esta versión de GeoLens no puede leer, así que esta capa no puede pasar a un conjunto de datos compartido más ampliamente que el actual. Quita los widgets de la capa en la versión de GeoLens que los añadió o mantén la capa en su conjunto de datos.",
     "dashboardWidgetsRefused": "Algunos widgets del panel usan capas que no están en este mapa o que no puedes leer. Quítalos o elige otras capas.",
     "dashboardWidgetFilterRefused": "No se puede usar el filtro de un widget del panel en su capa: el servidor rechazó una de sus condiciones, o es demasiado grande junto con el filtro de la capa. Revísalo en Panel.",
     "storyImageUnreadable": "El archivo no es una imagen legible.",
@@ -439,7 +440,11 @@
     "storyAssetOwnerLimit": "Tus historias ya ocupan todo el almacenamiento de imágenes que permite un administrador. Quita imágenes de tus historias o pide a un administrador que aumente el límite.",
     "storyAssetsNotFound": "No se encontraron algunas imágenes de esta historia. Quita esos bloques de imagen y vuelve a guardar.",
     "storyFrameHostNotAllowed": "Algunas páginas incrustadas o vídeos usan un sitio que ningún administrador ha aprobado. Corrígelos o quítalos y vuelve a intentarlo.",
-    "databaseConnectionMissing": "La conexión de base de datos {{connection}} ya no está configurada. Pida a un administrador que la restaure."
+    "databaseConnectionMissing": "La conexión de base de datos {{connection}} ya no está configurada. Pida a un administrador que la restaure.",
+    "passwordChangeRequired": "Elija una contraseña nueva antes de continuar.",
+    "passwordChangeThrottled": "Demasiadas contraseñas actuales incorrectas para esta cuenta. Espere un tiempo y vuelva a intentarlo.",
+    "currentPasswordIncorrect": "La contraseña actual es incorrecta.",
+    "passwordUnchanged": "Elija una contraseña nueva distinta de la actual."
   },
   "settings": {
     "apiKeys": {
@@ -811,11 +816,13 @@
     "maps": "Mapas",
     "collections": "Colecciones",
     "dataset": "Conjunto de datos",
+    "datasetNotFound": "Conjunto de datos no encontrado",
     "collection": "Colección",
     "mapBuilder": "Editor de mapas",
     "notFound": "Página no encontrada",
     "sharedMap": "Mapa compartido",
     "map": "Mapa",
+    "mapNotFound": "Mapa no encontrado",
     "adminOverview": "Resumen admin",
     "adminUsers": "Usuarios admin",
     "adminJobs": "Tareas admin",
@@ -826,7 +833,8 @@
     "verifyEmail": "Verificar correo",
     "signingIn": "Iniciando sesión",
     "trustBrowser": "Recordar este navegador",
-    "adminGroups": "Grupos admin"
+    "adminGroups": "Grupos admin",
+    "changePassword": "Elija una contraseña nueva"
   },
   "sidebar": {
     "title": "Barra lateral",
@@ -907,6 +915,9 @@
     "zoomOut": "Alejar",
     "terrainEnable": "Activar el terreno 3D",
     "terrainDisable": "Desactivar el terreno 3D",
+    "cooperativeGesturesWindows": "Usa Ctrl + desplazamiento para hacer zoom en el mapa",
+    "cooperativeGesturesMac": "Usa ⌘ + desplazamiento para hacer zoom en el mapa",
+    "cooperativeGesturesMobile": "Usa dos dedos para mover el mapa",
     "title": "Mapa"
   }
 }

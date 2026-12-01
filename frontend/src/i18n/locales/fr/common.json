@@ -428,6 +428,7 @@
     "storyVisibilityUnsupported": "Les récits ne peuvent pas encore être publiés avec cette visibilité.",
     "dashboardTooNew": "Ce tableau de bord a été enregistré par une version plus récente de GeoLens et ne peut pas être modifié ici.",
     "dashboardTooManyWidgets": "Un tableau de bord contient au plus 50 widgets. Supprimez-en avant d'enregistrer.",
+    "dashboardLayerMoveRefused": "Le tableau de bord de cette carte contient des widgets que cette version de GeoLens ne peut pas lire : cette couche ne peut donc pas passer à un jeu de données partagé plus largement que l'actuel. Supprimez les widgets de la couche dans la version de GeoLens qui les a ajoutés, ou laissez la couche sur son jeu de données.",
     "dashboardWidgetsRefused": "Certains widgets du tableau de bord utilisent des couches absentes de cette carte ou que vous ne pouvez pas lire. Supprimez-les ou choisissez d'autres couches.",
     "dashboardWidgetFilterRefused": "Le filtre d'un widget du tableau de bord ne peut pas s'appliquer à sa couche : le serveur a refusé l'une de ses conditions, ou il est trop volumineux avec le filtre de la couche. Vérifiez-le dans le panneau Tableau de bord.",
     "storyImageUnreadable": "Le fichier n’est pas une image lisible.",
@@ -439,7 +440,11 @@
     "storyAssetOwnerLimit": "Vos histoires occupent déjà tout l’espace d’images qu’un administrateur autorise. Retirez des images de vos histoires ou demandez à un administrateur d’augmenter la limite.",
     "storyAssetsNotFound": "Certaines images de cette histoire sont introuvables. Retirez ces blocs d’image et enregistrez de nouveau.",
     "storyFrameHostNotAllowed": "Certaines intégrations ou vidéos utilisent un site qu’aucun administrateur n’a approuvé. Corrigez-les ou retirez-les, puis réessayez.",
-    "databaseConnectionMissing": "La connexion à la base de données {{connection}} n'est plus configurée. Demandez à un administrateur de la rétablir."
+    "databaseConnectionMissing": "La connexion à la base de données {{connection}} n'est plus configurée. Demandez à un administrateur de la rétablir.",
+    "passwordChangeRequired": "Choisissez un nouveau mot de passe avant de continuer.",
+    "passwordChangeThrottled": "Trop de mots de passe actuels erronés pour ce compte. Patientez un moment, puis réessayez.",
+    "currentPasswordIncorrect": "Le mot de passe actuel est incorrect.",
+    "passwordUnchanged": "Choisissez un nouveau mot de passe différent de l'actuel."
   },
   "settings": {
     "apiKeys": {
@@ -811,11 +816,13 @@
     "maps": "Cartes",
     "collections": "Collections",
     "dataset": "Jeu de données",
+    "datasetNotFound": "Jeu de données introuvable",
     "collection": "Collection",
     "mapBuilder": "Éditeur de carte",
     "notFound": "Page introuvable",
     "sharedMap": "Carte partagée",
     "map": "Carte",
+    "mapNotFound": "Carte introuvable",
     "adminOverview": "Aperçu admin",
     "adminUsers": "Utilisateurs admin",
     "adminJobs": "Tâches admin",
@@ -826,7 +833,8 @@
     "verifyEmail": "Vérifier l'e-mail",
     "signingIn": "Connexion en cours",
     "trustBrowser": "Mémoriser ce navigateur",
-    "adminGroups": "Groupes admin"
+    "adminGroups": "Groupes admin",
+    "changePassword": "Choisissez un nouveau mot de passe"
   },
   "sidebar": {
     "title": "Barre latérale",
@@ -907,6 +915,9 @@
     "zoomOut": "Zoom arrière",
     "terrainEnable": "Activer le terrain 3D",
     "terrainDisable": "Désactiver le terrain 3D",
+    "cooperativeGesturesWindows": "Utilisez Ctrl + molette pour zoomer sur la carte",
+    "cooperativeGesturesMac": "Utilisez ⌘ + molette pour zoomer sur la carte",
+    "cooperativeGesturesMobile": "Utilisez deux doigts pour déplacer la carte",
     "title": "Carte"
   }
 }

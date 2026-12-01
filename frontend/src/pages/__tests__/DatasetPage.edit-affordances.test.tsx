@@ -182,6 +182,7 @@ const EDITOR_USER: UserResponse = {
   status: 'active',
   last_login_at: null,
   can_reset_password: true,
+  must_change_password: false,
   created_at: '2026-03-01T00:00:00Z',
   roles: ['editor'],
 };
@@ -315,6 +316,8 @@ describe('DatasetPage editable affordance integration', () => {
     await user.click(await screen.findByText('Original summary', undefined, { timeout: 10_000 }));
 
     const summaryInput = screen.getByDisplayValue('Original summary');
+
+    expect(summaryInput).toHaveFocus();
     await user.clear(summaryInput);
     await user.type(summaryInput, 'Updated summary pending save');
     await user.keyboard('{Control>}{Enter}{/Control}');
@@ -338,6 +341,8 @@ describe('DatasetPage editable affordance integration', () => {
     await user.click(await screen.findByText('Original summary'));
 
     const secondEditInput = screen.getByDisplayValue('Original summary');
+
+    expect(secondEditInput).toHaveFocus();
     await user.clear(secondEditInput);
     await user.type(secondEditInput, 'Summary that will be canceled');
     await user.keyboard('{Control>}{Enter}{/Control}');

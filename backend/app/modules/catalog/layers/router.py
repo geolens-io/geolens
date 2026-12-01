@@ -43,9 +43,11 @@ from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 
 
 async def _invalidate_tiles(table_name: str) -> None:
-    """Column DDL changes the attribute set embedded in vector
-    tiles, so purge cached tiles post-commit — same treatment as the
-    feature-edit path (features/router.py) and the reupload swap."""
+    """Purge the table's cached tiles; call it right after the DDL commits.
+
+    Column DDL changes the attribute set embedded in vector tiles, and the
+    purge also tells other tile workers to re-read their dataset snapshot.
+    """
     tile_cache = get_tile_cache()
     if tile_cache is not None:
         await tile_cache.invalidate_table(table_name)
@@ -314,9 +316,9 @@ async def alter_column_type_endpoint(
             detail=str(exc),
         )
     except DBAPIError as exc:
-        # Route through the shared classifier like add/rename/
-        # drop, so a lock timeout or connection failure during ALTER TYPE is a
-        # 503, while cast failures ("abc" → integer) stay 400 with the message.
+        # The shared classifier, as for add/rename/drop: a connection failure
+        # during ALTER TYPE is a 503 and a failed cast ("abc" → integer) a 400.
+        # A held table never gets here; the bounded lock answers 409.
         await _raise_ddl_db_error(db, exc, "Type change")
 
     logger.info(

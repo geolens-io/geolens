@@ -98,7 +98,6 @@ from app.processing.ingest.metadata_quality import (
 from app.processing.ingest.metadata_sql import (
     _TABLE_NAME_RE,  # noqa: F401
     _qtable,  # noqa: F401
-    _sql_quote_ident,  # noqa: F401
     _validate_table_name,  # noqa: F401
 )
 
@@ -133,7 +132,6 @@ __all__ = [
     "_score_metadata_completeness",
     "_seam_crossing_extent_wkt",
     "_shift_zero_to_360_longitudes",
-    "_sql_quote_ident",
     "_table_has_geometry",
     "_validate_table_name",
     "add_4326_column",

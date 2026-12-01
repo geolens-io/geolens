@@ -270,6 +270,14 @@ export async function revokeMyApiKey(keyId: string): Promise<void> {
   await apiFetch(`/auth/api-keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' });
 }
 
+/** Change the signed-in user's password. The server then ends every session of theirs. */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await apiFetch('/auth/change-password/', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
 export async function getMyPermissions(): Promise<{ permissions: Record<string, boolean> }> {
   return apiFetch('/auth/me/permissions/');
 }

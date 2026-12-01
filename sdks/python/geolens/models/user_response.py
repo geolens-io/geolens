@@ -36,6 +36,8 @@ class UserResponse:
         roles (list[str]): Assigned role names, e.g. ['admin', 'editor']
         can_reset_password (bool): Whether an administrator can set a local password for this account. True for local
             accounts even when an identity provider is also linked.
+        must_change_password (bool | Unset): Whether the user must change their password before anything else. Until
+            they do, every other authenticated request answers 403 with code password_change_required. Default: False.
         quota_usage (None | Unset | UserQuotaUsage): Per-user storage quota usage. Populated only on admin list
             responses; None when the caller did not load usage (e.g. /auth/me, single-user GET).
     """
@@ -49,6 +51,7 @@ class UserResponse:
     created_at: datetime.datetime
     roles: list[str]
     can_reset_password: bool
+    must_change_password: bool | Unset = False
     quota_usage: None | Unset | UserQuotaUsage = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -78,6 +81,8 @@ class UserResponse:
 
         can_reset_password = self.can_reset_password
 
+        must_change_password = self.must_change_password
+
         quota_usage: dict[str, Any] | None | Unset
         if isinstance(self.quota_usage, Unset):
             quota_usage = UNSET
@@ -101,6 +106,8 @@ class UserResponse:
                 "can_reset_password": can_reset_password,
             }
         )
+        if must_change_password is not UNSET:
+            field_dict["must_change_password"] = must_change_password
         if quota_usage is not UNSET:
             field_dict["quota_usage"] = quota_usage
 
@@ -147,6 +154,8 @@ class UserResponse:
 
         can_reset_password = d.pop("can_reset_password")
 
+        must_change_password = d.pop("must_change_password", UNSET)
+
         def _parse_quota_usage(data: object) -> None | Unset | UserQuotaUsage:
             if data is None:
                 return data
@@ -174,6 +183,7 @@ class UserResponse:
             created_at=created_at,
             roles=roles,
             can_reset_password=can_reset_password,
+            must_change_password=must_change_password,
             quota_usage=quota_usage,
         )
 

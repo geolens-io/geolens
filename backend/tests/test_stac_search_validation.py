@@ -16,6 +16,8 @@ import json
 import pytest
 from httpx import AsyncClient
 
+from tests.factories import create_raster_dataset, get_user_id
+
 # ---------------------------------------------------------------------------
 # Helper: build a synthetic GeoJSON polygon string of a target byte count
 # ---------------------------------------------------------------------------
@@ -207,3 +209,180 @@ class TestStacSearchListCounts:
         assert get.status_code == 200, get.text
         post = await client.post("/stac/search", json={param: values})
         assert post.status_code == 200, post.text
+
+
+@pytest.mark.anyio
+class TestStacSearchEmptyIntersects:
+    """A present but empty ``intersects`` is refused, not read as no filter."""
+
+    BBOX = [-74.1, 40.7, -73.9, 40.8]
+
+    async def test_post_empty_object_is_400(self, client: AsyncClient):
+        """POST ``{"intersects": {}}`` answers 400, not an unfiltered 200."""
+        resp = await client.post("/stac/search", json={"intersects": {}})
+        assert resp.status_code == 400, resp.text
+        assert "invalid intersects geometry" in resp.json()["detail"].lower()
+
+    @pytest.mark.parametrize("value", [[], ""])
+    async def test_post_non_object_is_rejected(self, client: AsyncClient, value):
+        """POST ``[]`` and ``""`` answer 400."""
+        resp = await client.post("/stac/search", json={"intersects": value})
+        assert resp.status_code == 400, resp.text
+
+    async def test_post_empty_object_with_bbox_is_400(self, client: AsyncClient):
+        """The bbox/intersects pair is refused when intersects is ``{}``."""
+        resp = await client.post(
+            "/stac/search", json={"intersects": {}, "bbox": self.BBOX}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "only one of bbox and intersects" in resp.json()["detail"].lower()
+
+    async def test_post_null_and_absent_mean_no_filter(self, client: AsyncClient):
+        """JSON ``null`` and an absent key both answer 200."""
+        assert (
+            await client.post("/stac/search", json={"intersects": None})
+        ).status_code == 200
+        assert (await client.post("/stac/search", json={})).status_code == 200
+
+    async def test_get_empty_value_is_400(self, client: AsyncClient):
+        """GET ``intersects=`` answers 400; omitting it answers 200."""
+        resp = await client.get("/stac/search", params={"intersects": ""})
+        assert resp.status_code == 400, resp.text
+        assert (await client.get("/stac/search")).status_code == 200
+
+    async def test_unparseable_ids_do_not_mask_empty_intersects(
+        self, client: AsyncClient
+    ):
+        """Ids that match nothing still validate intersects first."""
+        post = await client.post(
+            "/stac/search", json={"ids": ["scene-1"], "intersects": {}}
+        )
+        assert post.status_code == 400, post.text
+        get = await client.get(
+            "/stac/search", params={"ids": "scene-1", "intersects": ""}
+        )
+        assert get.status_code == 400, get.text
+
+    async def test_ids_only_search_with_no_matching_ids_is_empty_200(
+        self, client: AsyncClient
+    ):
+        """An ids-only search that matches nothing keeps its empty 200."""
+        resp = await client.get("/stac/search", params={"ids": "scene-1"})
+        assert resp.status_code == 200
+        assert resp.json()["features"] == []
+
+    async def test_empty_bbox_with_intersects_is_400(self, client: AsyncClient):
+        """A valid point plus an empty bbox is a both-specified 400."""
+        point = {"type": "Point", "coordinates": [0, 0]}
+        post = await client.post("/stac/search", json={"intersects": point, "bbox": []})
+        assert post.status_code == 400, post.text
+        assert "only one of bbox and intersects" in post.json()["detail"].lower()
+        get = await client.get(
+            "/stac/search",
+            params={"intersects": json.dumps(point), "bbox": ""},
+        )
+        assert get.status_code == 400, get.text
+        assert "only one of bbox and intersects" in get.json()["detail"].lower()
+
+    async def test_empty_bbox_alone_is_400(self, client: AsyncClient):
+        """An empty bbox is refused rather than read as no filter."""
+        post = await client.post("/stac/search", json={"bbox": []})
+        assert post.status_code == 400, post.text
+        get = await client.get("/stac/search", params={"bbox": ""})
+        assert get.status_code == 400, get.text
+
+
+@pytest.mark.anyio
+class TestStacSearchEmptyCollections:
+    """An empty ``collections`` names no collection and is refused."""
+
+    async def test_get_empty_value_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"collections": ""})
+        assert resp.status_code == 400, resp.text
+        assert "collections" in resp.json()["detail"].lower()
+
+    async def test_post_empty_list_is_400(self, client: AsyncClient):
+        resp = await client.post("/stac/search", json={"collections": []})
+        assert resp.status_code == 400, resp.text
+        assert "collections" in resp.json()["detail"].lower()
+
+    async def test_null_absent_and_unknown_keep_their_meaning(
+        self, client: AsyncClient, test_db_session
+    ):
+        """``null`` and absent mean no filter; ``,``, ``[""]`` and an unknown id match nothing."""
+        admin_id = await get_user_id(test_db_session, "admin")
+        raster = await create_raster_dataset(
+            test_db_session, created_by=admin_id, name="Unscoped STAC raster"
+        )
+        item = str(raster.id)
+
+        def ids(resp) -> list[str]:
+            assert resp.status_code == 200, resp.text
+            return [f["id"] for f in resp.json()["features"]]
+
+        assert ids(await client.get("/stac/search", params={"ids": item})) == [item]
+        assert ids(
+            await client.post("/stac/search", json={"ids": [item], "collections": None})
+        ) == [item]
+        for resp in (
+            await client.get("/stac/search", params={"ids": item, "collections": ","}),
+            await client.post(
+                "/stac/search", json={"ids": [item], "collections": ["unknown"]}
+            ),
+            await client.post(
+                "/stac/search", json={"ids": [item], "collections": [""]}
+            ),
+        ):
+            assert ids(resp) == []
+
+
+@pytest.mark.anyio
+class TestStacSearchUnmatchedIdsValidateDatetime:
+    """Ids that match nothing still validate ``datetime`` first."""
+
+    async def test_get_invalid_datetime_is_400(self, client: AsyncClient):
+        resp = await client.get(
+            "/stac/search", params={"ids": "not-a-uuid", "datetime": "garbage"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_post_invalid_datetime_is_400(self, client: AsyncClient):
+        resp = await client.post(
+            "/stac/search", json={"ids": ["not-a-uuid"], "datetime": "garbage"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_valid_datetime_keeps_the_empty_200(self, client: AsyncClient):
+        resp = await client.get(
+            "/stac/search",
+            params={"ids": "not-a-uuid", "datetime": "2020-01-01T00:00:00Z/.."},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["features"] == []
+
+
+@pytest.mark.anyio
+class TestStacSearchEmptyIdsAndDatetime:
+    """An empty ``ids`` or ``datetime`` is refused; absent and null mean no filter."""
+
+    async def test_get_empty_ids_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"ids": ""})
+        assert resp.status_code == 400, resp.text
+        assert "ids" in resp.json()["detail"].lower()
+
+    async def test_get_empty_datetime_is_400(self, client: AsyncClient):
+        resp = await client.get("/stac/search", params={"datetime": ""})
+        assert resp.status_code == 400, resp.text
+        assert "datetime" in resp.json()["detail"].lower()
+
+    async def test_post_empty_ids_and_datetime_are_400(self, client: AsyncClient):
+        for body in ({"ids": []}, {"datetime": ""}):
+            resp = await client.post("/stac/search", json=body)
+            assert resp.status_code == 400, resp.text
+
+    async def test_absent_and_null_keep_meaning_no_filter(self, client: AsyncClient):
+        assert (await client.get("/stac/search")).status_code == 200
+        resp = await client.post("/stac/search", json={"ids": None, "datetime": None})
+        assert resp.status_code == 200, resp.text

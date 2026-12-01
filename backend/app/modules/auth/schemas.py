@@ -206,6 +206,14 @@ class UserResponse(BaseModel):
             "True for local accounts even when an identity provider is also linked."
         )
     )
+    must_change_password: bool = Field(
+        default=False,
+        description=(
+            "Whether the user must change their password before anything else. "
+            "Until they do, every other authenticated request answers 403 with "
+            "code password_change_required."
+        ),
+    )
     quota_usage: UserQuotaUsage | None = Field(
         default=None,
         description=(

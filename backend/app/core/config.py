@@ -361,6 +361,7 @@ class Settings(
     password_require_classes: int = Field(default=3, ge=1, le=4)
     geolens_admin_username: str
     geolens_admin_password: SecretStr
+    geolens_admin_password_generated: bool = False
     # When True the root route redirects anonymous visitors to the login page.
     landing_first: bool = False
     # With ENV_ONLY_CONFIG=true the admin UI cannot store

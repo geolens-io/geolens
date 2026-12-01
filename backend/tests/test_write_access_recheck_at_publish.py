@@ -32,6 +32,7 @@ from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.service import create_pending_run
 from app.processing.ingest.publication import WriteAccessRevoked
 from tests.factories import create_dataset, create_user, get_user_id
+from tests.write_recheck_races import leaves_no_users  # noqa: F401 - fixture
 from tests.test_settle_replacement import (  # noqa: F401 - fixtures
     _Fake,
     _settle,
@@ -42,7 +43,10 @@ from tests.test_settle_replacement import (  # noqa: F401 - fixtures
     seed,
 )
 
-pytestmark = pytest.mark.anyio
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("clean_tables", "leaves_no_users"),
+]
 
 
 async def _commit(statement) -> None:

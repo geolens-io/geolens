@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,10 +16,17 @@ from app.modules.catalog.datasets.domain.models import (
     AttributeMetadata,
     Dataset,
     DatasetRelationship,
+    Record,
 )
 from app.modules.catalog.features.service import feature_table_exists
-from app.platform.catalog_locks import REQUEST_LOCK_TIMEOUT, CatalogLockConflict
+from app.platform.cache.provider import get_tile_cache
+from app.platform.catalog_locks import (
+    REQUEST_LOCK_TIMEOUT,
+    CatalogLockConflict,
+    bump_tile_cache_version_atomic,
+)
 from app.platform.extensions import get_catalog_port
+from app.platform.tile_columns import followed_tile_columns
 
 
 # Columns every feature table has but column_info never lists.
@@ -142,14 +149,37 @@ async def refresh_dropped_join_column(
         return error
     # Only the confirmed-missing column leaves the stored list; other drift is
     # left to the paths that reconcile attribute metadata with the schema.
-    stored = await session.scalar(
-        select(Dataset.column_info).where(Dataset.id == dataset_id)
-    )
-    if stored is not None:
+    stored, tile_columns = (
         await session.execute(
-            update(Dataset)
-            .where(Dataset.id == dataset_id)
-            .values(column_info=[c for c in stored if c["name"] != join_column])
+            select(Dataset.column_info, Dataset.tile_columns).where(
+                Dataset.id == dataset_id
+            )
+        )
+    ).one()
+    kept = None if stored is None else [c for c in stored if c["name"] != join_column]
+    columns_changed = kept is not None and len(kept) != len(stored)
+    if kept is not None:
+        values: dict = {"column_info": kept}
+        followed = followed_tile_columns(
+            tile_columns,
+            before=[c["name"] for c in stored],
+            after=[c["name"] for c in kept],
+        )
+        if followed != tile_columns:
+            values["tile_columns"] = followed
+            await session.execute(
+                update(Record)
+                .where(Record.id == dataset.record_id)
+                .values(updated_at=func.now())
+            )
+        await session.execute(
+            update(Dataset).where(Dataset.id == dataset_id).values(**values)
+        )
+    if columns_changed:
+        # Tiles cached under the current version carry the dropped column. The
+        # row is already locked above, so the roll adds no lock.
+        await bump_tile_cache_version_atomic(
+            session, dataset_cls=Dataset, dataset_id=dataset_id
         )
     await session.execute(
         update(AttributeMetadata)
@@ -161,4 +191,6 @@ async def refresh_dropped_join_column(
         .values(is_current=False)
     )
     await session.commit()
+    if columns_changed and (tile_cache := get_tile_cache()) is not None:
+        await tile_cache.invalidate_table(table_name)
     return error

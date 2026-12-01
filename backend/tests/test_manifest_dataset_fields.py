@@ -216,6 +216,7 @@ def test_a_version_1_result_has_no_messages_key():
 
     result = ManifestApplyEntryResult(dataset_key="k", action="skip", message="m")
     assert "messages" not in result.model_dump(mode="json")
+    assert "job_pending" not in result.model_dump(mode="json")
     result.messages = []
     assert result.model_dump(mode="json")["messages"] == []
 
@@ -1246,7 +1247,7 @@ async def test_a_publish_key_narrows_a_public_draft_as_it_publishes_it(
     assert await _record(test_db_session, dataset_id) == ("private", "published")
 
 
-async def test_a_publish_key_cannot_widen_through_a_manifest(
+async def test_a_publish_keys_widening_keeps_the_level_with_a056(
     client, test_db_session, admin_auth_header, clean_tables
 ):
     _stage_fixture()
@@ -1266,10 +1267,12 @@ async def test_a_publish_key_cannot_widen_through_a_manifest(
                 publication={"intent": "draft"},
             ),
         )
+    assert result.action == "update", result
+    assert [(m.code, m.severity) for m in result.messages] == [("A056", "warning")]
+    assert "everyone in your organization" in result.messages[0].message
+    job = await _run_update(test_db_session, result, task)
 
-    assert result.action == "error", result
-    assert result.errors == ["A publish key can't widen a dataset's visibility"]
-    task.defer_async.assert_not_awaited()
+    assert (job.status, job.error_message) == ("complete", None)
     assert await _record(test_db_session, dataset_id) == ("private", "draft")
 
 
@@ -1356,10 +1359,12 @@ async def test_public_fallback_never_widens_a_publish_keys_private_dataset(
             public_fallback="internal",
         )
 
-    assert result.action == "error", result
-    assert result.errors == ["A publish key can't widen a dataset's visibility"]
-    task.defer_async.assert_not_awaited()
-    assert await _record(test_db_session, dataset_id) == ("private", "draft")
+    assert result.action == "update", result
+    assert [(m.code, m.severity) for m in result.messages] == [("A056", "warning")]
+    job = await _run_update(test_db_session, result, task)
+
+    assert (job.status, job.error_message) == ("complete", None)
+    assert await _record(test_db_session, dataset_id) == ("private", "published")
 
 
 @pytest.mark.usefixtures("_restricted_public")
@@ -1507,24 +1512,32 @@ async def test_attributes_need_both_capabilities_still_held_when_published(
 ):
     """Lost after queueing, either fails the replacement whole, as every
     door's recorded capability does: half a publish would replace the data
-    and drop the edits the entry asked for."""
+    and drop the edits the entry asked for. The entry sent again meanwhile
+    is refused for it, not answered for the queued job."""
     _stage_fixture()
     headers, editor = await _editor(client, test_db_session, admin_auth_header)
     key = f"attributes-revoked-{revoked.replace('_', '-')}"
     dataset_id = await _manifest_dataset(
-        test_db_session, editor, key, "private", "draft"
+        test_db_session, editor, key, "public", "published"
     )
-    entry = await _uploaded(client, headers, key, attributes=_ATTRIBUTES)
+    entry = await _uploaded(
+        client, headers, key, attributes=_ATTRIBUTES, visibility="private"
+    )
     result, task = await _queue_update(test_db_session, editor, entry)
     assert result.action == "update", result
 
     _editors_without(monkeypatch, revoked)
+    retried, _ = await _queue_update(test_db_session, editor, entry, dry_run=True)
+    assert (retried.action, retried.errors) == (
+        "error",
+        [f"Missing permission: {revoked}"],
+    ), retried
     job = await _run_update(test_db_session, result, task)
 
     assert job.user_metadata["admitted_capability"] == "upload"
     assert job.status == "failed"
     assert "can no longer modify this dataset" in job.error_message
-    assert await _record(test_db_session, dataset_id) == ("private", "draft")
+    assert await _record(test_db_session, dataset_id) == ("public", "published")
 
 
 async def test_the_publish_falls_back_when_a_key_would_open_a_dataset_made_public(
@@ -2002,7 +2015,26 @@ async def test_an_in_flight_job_deciding_the_same_is_reported_as_a_skip(
     response, queue = await _apply(test_db_session, user, _request(entry))
 
     assert response.results[0].action == "skip", response.results[0]
+    assert response.results[0].job_pending is True
     queue.assert_not_awaited()
+
+
+async def test_a_skip_of_a_completed_apply_is_not_job_pending(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    """A skip that matches the last completed apply answers job_pending false."""
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    replay = await _replayed_public_entry(
+        client, test_db_session, admin_auth_header, user, "audience-done-skip"
+    )
+
+    with _publish_key(test_db_session):
+        result, _ = await _queue_update(test_db_session, user, replay["entry"])
+
+    assert result.action == "skip", result
+    assert result.job_pending is False
+    assert result.model_dump()["job_pending"] is False
 
 
 async def test_a_publish_key_cannot_retry_a_manifest_job(
@@ -2080,13 +2112,7 @@ async def test_a_feature_edit_between_publishes_warns_a053_on_the_dry_run(
     assert "stays restorable once" in edited.messages[0].message
 
 
-async def test_a053_is_left_to_the_dry_run(test_db_session, clean_tables):
-    _stage_fixture()
-    user = await _admin(test_db_session)
-    key = "fields-edited-real"
-    dataset_id = await _published_by_manifest(test_db_session, user, key)
-    await _bump_tile_cache_version(test_db_session, dataset_id)
-
+async def _real_apply_update(session, user, key):
     task = MagicMock()
     task.defer_async = AsyncMock()
     port = MagicMock()
@@ -2096,14 +2122,42 @@ async def test_a053_is_left_to_the_dry_run(test_db_session, clean_tables):
         "app.processing.ingest.manifest_service.get_catalog_port", return_value=port
     ):
         response = await apply_manifest(
-            test_db_session,
+            session,
             _request(_entry(key, visibility="internal")),
             user,
             _http_request(),
         )
+    return response.results[0]
 
-    assert response.results[0].action == "update"
-    assert response.results[0].messages == []
+
+async def test_a_feature_edit_between_publishes_warns_a053_on_the_apply(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "fields-edited-real"
+    dataset_id = await _published_by_manifest(test_db_session, user, key)
+    await _bump_tile_cache_version(test_db_session, dataset_id)
+
+    result = await _real_apply_update(test_db_session, user, key)
+
+    assert result.action == "update"
+    assert [(m.code, m.severity) for m in result.messages] == [("A053", "warning")]
+    assert "queued replacement overwrites" in result.messages[0].message
+    assert "Version History" in result.messages[0].fix
+
+
+async def test_an_apply_on_an_unedited_dataset_carries_no_a053(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "fields-unedited-real"
+    await _published_by_manifest(test_db_session, user, key)
+
+    result = await _real_apply_update(test_db_session, user, key)
+
+    assert (result.action, result.messages) == ("update", [])
 
 
 async def test_a_retried_queued_public_create_reports_public(

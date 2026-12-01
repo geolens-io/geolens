@@ -82,6 +82,7 @@ from app.modules.catalog.collections.service import (
     stamp_collections_after_member_delete,
 )
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
+from app.modules.catalog.maps.service import clear_images_after_dataset_delete
 from app.modules.catalog.write_recheck import refuse_stale_write
 from app.modules.catalog.ownership import (
     require_transfer_admin,
@@ -508,14 +509,15 @@ async def update_dataset_metadata(
         # lock wait is never written back over a peer's commit.
         await bump_tile_cache_version_on(db, dataset)
     await db.commit()
+    if tile_columns_changed:
+        # Before any other await: tile workers serve the old list until this.
+        tile_cache = get_tile_cache()
+        if tile_cache is not None:
+            await tile_cache.invalidate_table(dataset.table_name)
     await defer_metadata_embedding(meta, dataset.record_id, dataset_id)
     await db.refresh(dataset)
     await db.refresh(dataset.record)
     await invalidate_catalog_cache()
-    if tile_columns_changed:
-        tile_cache = get_tile_cache()
-        if tile_cache is not None:
-            await tile_cache.invalidate_table(dataset.table_name)
 
     actors_by_id = await _load_actor_identities(
         db,
@@ -575,6 +577,13 @@ async def _reap(deletions) -> None:
                 table_name=deletion.table_name,
                 prefixes=list(deletion.storage_prefixes),
             )
+
+
+async def _purge_tiles_after_delete(table_name: str) -> None:
+    """Purge again once the delete commits: its own purge runs before the commit,
+    while another tile worker can still pair the new generation with the row."""
+    if (tile_cache := get_tile_cache()) is not None:
+        await tile_cache.invalidate_table(table_name)
 
 
 async def _rollback_failed_item(db: AsyncSession, user) -> None:
@@ -663,6 +672,7 @@ async def bulk_delete_datasets_endpoint(
             # Commit per item so one item's failure cannot roll back the rows
             # of the items before it.
             await db.commit()
+            await _purge_tiles_after_delete(table_name)
             # The reap is deferred past both invalidations below;
             # awaiting object storage here would delay them per item.
             pending_reaps.append(deletion)
@@ -736,9 +746,14 @@ async def bulk_delete_datasets_endpoint(
     if deleted > 0:
         await invalidate_catalog_cache()
 
-    # Last, so no storage round trip can delay or skip the
-    # invalidations above for any item in the batch.
-    await _reap_after_commit(*pending_reaps)
+    try:
+        await clear_images_after_dataset_delete(
+            db, {m for d in pending_reaps for m in d.map_ids}
+        )
+    finally:
+        # Last, so no storage round trip can delay or skip the invalidations
+        # above for any item in the batch; a cancelled clear still reaps.
+        await _reap_after_commit(*pending_reaps)
     # Again once stamped: a read since the first invalidation may have cached
     # the collections' old times.
     if await stamp_collections_after_member_delete(
@@ -826,6 +841,7 @@ async def delete_dataset_endpoint(
         ),
     )
     await db.commit()
+    await _purge_tiles_after_delete(table_name)
 
     await invalidate_catalog_cache()
     # Only now is the delete visible to a concurrent tile request, so only now
@@ -833,11 +849,16 @@ async def delete_dataset_endpoint(
     # deleted row. That map decides visibility; a stale entry would authorize a
     # successor under the deleted dataset's rules.
     notify_table_invalidated(table_name)
-
-    # After both invalidations: the reap awaits object storage, so a slow
-    # backend or cancellation would delay or skip them and leave search and the
-    # tile map serving a deleted dataset until TTL.
-    await _reap_after_commit(deletion)
+    try:
+        # The images may show the deleted dataset, while their readers are now
+        # authorized against the layers left.
+        await clear_images_after_dataset_delete(db, deletion.map_ids)
+    finally:
+        # After both invalidations and the image clear: the reap awaits object
+        # storage, so a slow backend or cancellation would delay or skip them
+        # and leave search and the tile map serving a deleted dataset until
+        # TTL. A cancelled clear still reaps.
+        await _reap_after_commit(deletion)
     # Again once stamped: a read since the first invalidation may have cached
     # the collections' old times.
     if await stamp_collections_after_member_delete(db, deletion.collection_ids):

@@ -103,6 +103,9 @@ def sync_detailed(
 
      Change the current user's password (requires current password).
 
+    The new password must differ from the current one. A successful change
+    lifts the first-sign-in password change requirement.
+
     Args:
         body (ChangePasswordRequest):
 
@@ -134,6 +137,9 @@ def sync(
 
      Change the current user's password (requires current password).
 
+    The new password must differ from the current one. A successful change
+    lifts the first-sign-in password change requirement.
+
     Args:
         body (ChangePasswordRequest):
 
@@ -159,6 +165,9 @@ async def asyncio_detailed(
     """Change your password
 
      Change the current user's password (requires current password).
+
+    The new password must differ from the current one. A successful change
+    lifts the first-sign-in password change requirement.
 
     Args:
         body (ChangePasswordRequest):
@@ -188,6 +197,9 @@ async def asyncio(
     """Change your password
 
      Change the current user's password (requires current password).
+
+    The new password must differ from the current one. A successful change
+    lifts the first-sign-in password change requirement.
 
     Args:
         body (ChangePasswordRequest):

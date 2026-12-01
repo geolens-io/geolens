@@ -131,3 +131,13 @@ async def test_rate_limits_come_from_the_stored_configuration(
     monkeypatch.setattr(router_capabilities.LOGIN_RATE_LIMIT, "get", _login)
     limits = (await client.get("/capabilities/")).json()["rate_limits"]
     assert limits == {"global_per_second": 17, "login_per_minute": 3}
+
+
+def test_me_permissions_description_says_key_scope_can_narrow_them():
+    """The published description tells a client to check key.scope too."""
+    from app.modules.settings.router_capabilities import CapabilitiesMe
+
+    description = CapabilitiesMe.model_json_schema()["properties"]["permissions"][
+        "description"
+    ]
+    assert "account" in description and "key.scope" in description

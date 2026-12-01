@@ -22,11 +22,8 @@ from app.platform.column_names import (
     free_name,
     reserved_rename_base,
 )
-from app.processing.ingest.metadata_sql import (
-    _qtable,
-    _sql_quote_ident,
-    _validate_table_name,
-)
+from app.platform.sql_text import quote_ident_for_text
+from app.processing.ingest.metadata_sql import _qtable, _validate_table_name
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -92,8 +89,8 @@ async def construct_point_geometry(
     _validate_column_name(y_column)
 
     tref = _qtable(table_name, schema=schema)
-    x_col = _sql_quote_ident(x_column)
-    y_col = _sql_quote_ident(y_column)
+    x_col = quote_ident_for_text(x_column)
+    y_col = quote_ident_for_text(y_column)
     finite_floor = "-1.7976931348623157e308"
     finite_ceiling = "1.7976931348623157e308"
     x_is_float8 = _float8_predicate(f"{x_col}::text")
@@ -196,7 +193,7 @@ async def construct_wkt_geometry(
     _validate_column_name(wkt_column)
 
     tref = _qtable(table_name, schema=schema)
-    wkt_col = _sql_quote_ident(wkt_column)
+    wkt_col = quote_ident_for_text(wkt_column)
     parsed_geom = f"ST_GeomFromText({wkt_col}, {srid})"
     invalid_conditions = [
         f"lower({wkt_col}) ~ '(nan|inf)'",
@@ -293,7 +290,7 @@ async def ensure_geom_column(
     await session.execute(
         text(
             f"ALTER TABLE {_qtable(table_name, schema=schema)} "
-            f"RENAME COLUMN {_sql_quote_ident(geom_col)} TO geom"
+            f"RENAME COLUMN {quote_ident_for_text(geom_col)} TO geom"
         )
     )
     # No internal commit: the caller (_finalize_ingest) owns the phase-2
@@ -385,8 +382,8 @@ async def rename_reserved_columns(
 
                 target = free_name(base, all_column_names)
 
-                q_orig = _sql_quote_ident(col_name)
-                q_target = _sql_quote_ident(target)
+                q_orig = quote_ident_for_text(col_name)
+                q_target = quote_ident_for_text(target)
                 await session.execute(
                     text(
                         f'ALTER TABLE "{schema}"."{table_name}" '
