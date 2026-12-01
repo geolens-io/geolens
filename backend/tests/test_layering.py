@@ -1235,8 +1235,8 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
-        # Page search and its counts share one candidate and semantic-window selection.
-        "backend/app/modules/catalog/search/service_datasets.py": 316,
+        # Page search, its counts and the window refill share one candidate and semantic-window selection.
+        "backend/app/modules/catalog/search/service_datasets.py": 384,
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
@@ -1245,7 +1245,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 662,
         # Embedding resolution, the vector arm and the RRF merge share one semantic-mode decision.
-        "backend/app/modules/catalog/search/service_semantic.py": 530,
+        "backend/app/modules/catalog/search/service_semantic.py": 524,
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
@@ -1508,7 +1508,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1766,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1486,
+    "backend/app/modules/catalog/search/router.py": 1492,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules.
     "backend/app/standards/stac/router.py": 1924,
     # Authorization, acquisition order and cache rehydration share this route boundary;

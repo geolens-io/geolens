@@ -2125,7 +2125,11 @@ def test_delegated_guards_still_enforce_access() -> None:
         "restricted grants would stop resolving"
     )
 
-    from app.modules.catalog.search import service_candidates, service_datasets
+    from app.modules.catalog.search import (
+        service_candidates,
+        service_datasets,
+        service_semantic,
+    )
 
     # The shared candidate selection is credited as a guard only
     # while it still routes every base statement through apply_visibility_filter.
@@ -2134,8 +2138,19 @@ def test_delegated_guards_still_enforce_access() -> None:
     )
     # The results PAGE statement is vetted by its own direct call, which the
     # count's credited select_candidates call does not cover.
-    assert "vetting_filters" in _calls_in(service_datasets.search_datasets), (
-        "search search_datasets no longer vets its page statement"
+    assert "vetting_filters" in _calls_in(service_datasets._dataset_page), (
+        "search _dataset_page no longer vets its page statement"
+    )
+    assert "_dataset_page" in _calls_in(service_datasets.search_dataset_page), (
+        "search search_dataset_page no longer pages through _dataset_page"
+    )
+    assert _calls_in(service_datasets.search_datasets) == {"search_dataset_page"}, (
+        "search search_datasets no longer pages through search_dataset_page"
+    )
+    # The semantic page loads its ranked ids through the vetted statement it is
+    # handed, so an id that stopped passing visibility stays off the page.
+    assert "select" not in _calls_in(service_semantic._run_rrf_merge), (
+        "search _run_rrf_merge builds its own page statement instead of the vetted one"
     )
     vetting_calls = _calls_in(service_candidates.vetting_filters)
     assert "apply_visibility_filter" in vetting_calls, (

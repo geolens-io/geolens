@@ -12,14 +12,18 @@ Requirements:
   - Alembic migrations must be applied (including pgvector extension)
 """
 
+import dataclasses
 import uuid
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
+from app.modules.catalog.collections.models import Collection
 from app.modules.catalog.datasets.domain.models import Dataset, Record, RecordKeyword
+from app.modules.catalog.search import service_semantic
 from app.processing.embeddings.models import RecordEmbedding
 from app.core.db.models import AppSetting
 
@@ -913,6 +917,250 @@ async def test_semantic_approximate_count_keeps_next_link(
     assert matched3 == 5, (
         f"non-full window should report the exact tail, got {matched3}"
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("collection_count", [3, 4])
+async def test_records_collections_follow_a_short_full_window_page(
+    client: AsyncClient,
+    test_db_session,
+    collection_count: int,
+):
+    """Past the exact-count gate, Records pages collections after the datasets
+    counted, not after numberMatched's full-window sentinel.
+
+    The window holds ids that vetting no longer passes (rows removed after the
+    window was cut), so a full window leaves a dataset page short. Walking the
+    next links must show every matching collection once and end on the last
+    of them, not on an empty page.
+    """
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dim = await _get_embedding_dim(session)
+    await _set_semantic_search(session, True)
+
+    token = f"zghostwindow{uuid.uuid4().hex[:8]}"
+    # Committed vectors outlive a test, so each case takes its own band.
+    band = 100 + 10 * collection_count
+    ds = await _create_search_dataset(
+        session, created_by=admin_id, name="Vanished Window Layer"
+    )
+    session.add(
+        RecordEmbedding(
+            record_id=ds.record_id,
+            embedding=_make_vector_band(0.99, dim=dim, lo=band),
+            model_name="text-embedding-3-small",
+            content_hash="vanished_window_0",
+        )
+    )
+    collection_ids = []
+    for i in range(collection_count):
+        coll = Collection(name=f"{token} collection {i}", created_by=admin_id)
+        session.add(coll)
+        await session.flush()
+        collection_ids.append(str(coll.id))
+    await session.commit()
+
+    vanished = tuple(str(uuid.UUID(int=i)) for i in range(1, 5))
+    resolve = service_semantic.resolve_semantic_arm
+
+    async def _arm_with_vanished_ids(*args, **kwargs):
+        arm = await resolve(*args, **kwargs)
+        assert arm is not None
+        ids = (arm.ordered_ids + vanished)[: arm.window]
+        return dataclasses.replace(arm, ordered_ids=ids)
+
+    async def _page(offset: int) -> dict:
+        with (
+            patch(
+                "app.modules.catalog.search.service_semantic.generate_embedding",
+                new_callable=AsyncMock,
+                return_value=_make_vector_band(1.0, dim=dim, lo=band),
+            ),
+            patch(
+                "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
+                0,
+            ),
+            patch(
+                "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
+                0,
+            ),
+            patch(
+                "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
+                _arm_with_vanished_ids,
+            ),
+        ):
+            r = await client.get(
+                "/collections/datasets/items",
+                params={"q": token, "limit": 2, "offset": offset},
+            )
+        assert r.status_code == 200
+        return r.json()
+
+    pages = [await _page(0)]
+    while nxt := next(
+        (x["href"] for x in pages[-1]["links"] if x["rel"] == "next"), None
+    ):
+        assert len(pages) < 10, "next links did not terminate"
+        pages.append(await _page(int(parse_qs(urlsplit(nxt).query)["offset"][0])))
+
+    assert all(page["features"] for page in pages), "a next link led to an empty page"
+    # Page 2's window is full yet holds no dataset, so it is all collections.
+    ids = [f["id"] for page in pages for f in page["features"]]
+    assert ids.count(str(ds.id)) == 1
+    assert sorted(i for i in ids if i in collection_ids) == sorted(collection_ids)
+
+
+@pytest.mark.anyio
+async def test_semantic_page_leaves_out_a_record_made_private_after_selection(
+    client: AsyncClient,
+    test_db_session,
+):
+    """A ranked id that stops passing visibility before the page loads stays
+    off an anonymous page, as it stays out of numberMatched."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dim = await _get_embedding_dim(session)
+    await _set_semantic_search(session, True)
+
+    token = f"zprivatedrift{uuid.uuid4().hex[:8]}"
+    datasets = []
+    for i, base in enumerate((0.99, 0.95)):
+        ds = await _create_search_dataset(
+            session, created_by=admin_id, name=f"Drift Layer {i}"
+        )
+        session.add(
+            RecordEmbedding(
+                record_id=ds.record_id,
+                embedding=_make_vector_band(base, dim=dim, lo=150),
+                model_name="text-embedding-3-small",
+                content_hash=f"private_drift_{i}",
+            )
+        )
+        datasets.append(ds)
+    await session.commit()
+    hidden, shown = datasets
+
+    resolve = service_semantic.resolve_semantic_arm
+
+    async def _arm_then_hide(request_session, *args, **kwargs):
+        arm = await resolve(request_session, *args, **kwargs)
+        assert arm is not None and str(hidden.record_id) in arm.ordered_ids
+        await request_session.execute(
+            update(Record)
+            .where(Record.id == hidden.record_id)
+            .values(visibility="private")
+        )
+        return arm
+
+    with (
+        patch(
+            "app.modules.catalog.search.service_semantic.generate_embedding",
+            new_callable=AsyncMock,
+            return_value=_make_vector_band(1.0, dim=dim, lo=150),
+        ),
+        patch(
+            "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
+            _arm_then_hide,
+        ),
+    ):
+        r = await client.get("/search/datasets/", params={"q": token, "limit": 10})
+    assert r.status_code == 200
+    ids = [f["id"] for f in r.json()["features"]]
+    assert str(shown.id) in ids
+    assert str(hidden.id) not in ids
+
+
+@pytest.mark.anyio
+async def test_records_refills_a_full_window_that_loses_a_row(
+    client: AsyncClient,
+    test_db_session,
+):
+    """A full approximate window that loses a row to vetting mid-request is cut
+    again, so Records shows every remaining match and the collection once."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dim = await _get_embedding_dim(session)
+    await _set_semantic_search(session, True)
+
+    token = f"zrefillwindow{uuid.uuid4().hex[:8]}"
+    datasets = []
+    for i, base in enumerate((0.99, 0.97, 0.95, 0.93)):
+        ds = await _create_search_dataset(
+            session, created_by=admin_id, name=f"Refill Window Layer {i}"
+        )
+        session.add(
+            RecordEmbedding(
+                record_id=ds.record_id,
+                embedding=_make_vector_band(base, dim=dim, lo=170),
+                model_name="text-embedding-3-small",
+                content_hash=f"refill_window_{i}",
+            )
+        )
+        datasets.append(ds)
+    collection = Collection(name=f"{token} collection", created_by=admin_id)
+    session.add(collection)
+    await session.commit()
+    hidden = datasets[1]
+
+    resolve = service_semantic.resolve_semantic_arm
+    cuts = 0
+
+    async def _arm_then_hide_once(request_session, *args, **kwargs):
+        nonlocal cuts
+        arm = await resolve(request_session, *args, **kwargs)
+        cuts += 1
+        if cuts == 1:
+            assert arm is not None and arm.window_full
+            assert str(hidden.record_id) in arm.ordered_ids
+            await request_session.execute(
+                update(Record)
+                .where(Record.id == hidden.record_id)
+                .values(visibility="private")
+            )
+        return arm
+
+    async def _page(offset: int) -> dict:
+        with (
+            patch(
+                "app.modules.catalog.search.service_semantic.generate_embedding",
+                new_callable=AsyncMock,
+                return_value=_make_vector_band(1.0, dim=dim, lo=170),
+            ),
+            patch(
+                "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
+                0,
+            ),
+            patch(
+                "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
+                0,
+            ),
+            patch(
+                "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
+                _arm_then_hide_once,
+            ),
+        ):
+            r = await client.get(
+                "/collections/datasets/items",
+                params={"q": token, "limit": 3, "offset": offset},
+            )
+        assert r.status_code == 200
+        return r.json()
+
+    first = await _page(0)
+    # The removal the first request saw mid-flight has committed by the next one.
+    await session.execute(
+        update(Record).where(Record.id == hidden.record_id).values(visibility="private")
+    )
+    await session.commit()
+    nxt = next((x["href"] for x in first["links"] if x["rel"] == "next"), None)
+    assert nxt is not None, "the first page lost its next link"
+    second = await _page(int(parse_qs(urlsplit(nxt).query)["offset"][0]))
+
+    shown = [str(d.id) for d in (datasets[0], datasets[2], datasets[3])]
+    assert [f["id"] for f in first["features"]] == shown
+    assert [f["id"] for f in second["features"]] == [str(collection.id)]
+    assert not any(x["rel"] == "next" for x in second["links"])
 
 
 @pytest.mark.anyio
