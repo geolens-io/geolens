@@ -111,6 +111,20 @@ describe('ChangePasswordPage', () => {
     expect(useAuthStore.getState().token).toBe('other-tab');
   });
 
+  it('keeps a session another tab started while the automatic sign-in failed', async () => {
+    mockedChange.mockResolvedValue(undefined);
+    auth.login.mockImplementation(async () => {
+      useAuthStore.setState((state) => ({ token: 'other-tab', sessionEpoch: state.sessionEpoch + 1 }));
+      throw new ApiError('offline', 503);
+    });
+    renderAt();
+
+    await fill('generated-secret', 'My-New-Password-1');
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Password changed. Sign in with your new password.'));
+    expect(useAuthStore.getState().token).toBe('other-tab');
+  });
+
   it('offers a retry and sign-out when the profile fails to load', async () => {
     auth.user = null;
     auth.profileFailed = true;

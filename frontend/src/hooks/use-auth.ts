@@ -57,18 +57,13 @@ export function useAuth() {
   const login = useCallback(
     async (username: string, password: string) => {
       const tokenResponse = await apiLogin(username, password);
-      await completeSignIn(
-        tokenResponse,
-        () => {
-          // Runs once the new token is installed. Removed, not invalidated: a
-          // failed refetch keeps the old profile, and the sync effect would
-          // copy it back over this sign-in. Permissions likewise fail closed.
-          queryClient.removeQueries({ queryKey: queryKeys.auth.me });
-          queryClient.removeQueries({ queryKey: queryKeys.auth.permissions });
-        },
-        // The profile this sign-in loaded becomes the cached one.
-        (profile) => queryClient.setQueryData(queryKeys.auth.me, profile),
-      );
+      await completeSignIn(tokenResponse, () => {
+        // Runs once the new token is installed. Removed, not invalidated: a
+        // failed refetch keeps the old profile, and the sync effect would
+        // copy it back over this sign-in. Permissions likewise fail closed.
+        queryClient.removeQueries({ queryKey: queryKeys.auth.me });
+        queryClient.removeQueries({ queryKey: queryKeys.auth.permissions });
+      });
     },
     [queryClient],
   );
@@ -94,8 +89,8 @@ export function useAuth() {
     navigate('/login');
   }, [storeLogout, navigate, queryClient]);
 
-  // Signed in, but the profile couldn't be loaded and no earlier copy is cached.
-  const profileFailed = !!token && meQuery.isError && meQuery.data === undefined;
+  // Signed in, but no profile has loaded: neither the sign-in's nor the query's.
+  const profileFailed = !!token && !user && meQuery.isError;
   const { refetch: refetchProfile } = meQuery;
   const retryProfile = useCallback(() => {
     void refetchProfile();

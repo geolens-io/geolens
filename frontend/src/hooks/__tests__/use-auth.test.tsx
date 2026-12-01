@@ -388,6 +388,21 @@ describe('useAuth', () => {
       expect(useAuthStore.getState().token).toBe('new-token');
     });
 
+    it('does not report a failed profile load once a profile is signed in', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useAuthStore.setState({ token: 'live-token', user: mockUser() });
+      mockGetMe.mockReset();
+      mockGetMe.mockRejectedValue(new ApiError('offline', 503));
+
+      const { result } = renderWithQueryClient(queryClient);
+      await waitFor(() => expect(queryClient.getQueryState(queryKeys.auth.me)?.status).toBe('error'));
+
+      expect(result.current.profileFailed).toBe(false);
+      expect(result.current.user?.id).toBe('1');
+    });
+
     it('reports a profile that failed to load and loads it on retry', async () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
