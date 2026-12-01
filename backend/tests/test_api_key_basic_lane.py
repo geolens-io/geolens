@@ -664,26 +664,43 @@ async def test_the_api_root_answers_anonymous_callers_as_before(
         f"/collections/{public.id}/items",
     ]
 
-    def stable(resp):
-        assert resp.status_code == 200, resp.text
-        body = {**resp.json(), "timeStamp": None}
+    mine = {"datasets", *(str(dataset.id) for dataset in datasets)}
+
+    def stable(body):
+        body = {**body, "timeStamp": None}
         if "collections" in body:
-            # The test database is shared: other datasets come and go, and the
-            # catalog collection's summaries aggregate all of them. The private
-            # dataset stays in the filter so a leak into the list still shows.
+            # The test database is shared: other workers' datasets come and go,
+            # the catalog entry's extent and summaries aggregate all of them, and
+            # past 50 visible datasets the list gains a next link. This test's
+            # own datasets stay in, so a private one leaking into the list shows.
+            body["links"] = [
+                link for link in body["links"] if link["rel"] in ("self", "root")
+            ]
             body["collections"] = [
-                {key: value for key, value in entry.items() if key != "summaries"}
+                {
+                    name: value
+                    for name, value in entry.items()
+                    if entry["id"] != "datasets" or name not in ("extent", "summaries")
+                }
                 for entry in body["collections"]
-                if entry["id"] in ("datasets", str(public.id), str(private.id))
+                if entry["id"] in mine
             ]
         return body
 
-    before = [stable(await client.get(path)) for path in paths]
+    async def read_all():
+        bodies = []
+        for path in paths:
+            resp = await client.get(path)
+            assert resp.status_code == 200, resp.text
+            bodies.append(resp.json())
+        return bodies
+
+    before = await read_all()
     for path in _entry_paths(private, public):
         await client.get(path, headers=_basic(key))
-    after = [stable(await client.get(path)) for path in paths]
+    after = await read_all()
 
-    assert before == after
+    assert [stable(body) for body in before] == [stable(body) for body in after]
     assert not any("/desktop" in link["href"] for link in _links(after))
     assert (await client.get(f"/collections/{private.id}")).status_code == 404
 
