@@ -176,6 +176,10 @@ run_admin
 [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
   || { echo "FAIL: a generated admin password was not marked generated"; exit 1; }
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
+( export GEOLENS_DEV_INSTALL=1; run_admin )
+[ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
+  || { echo "FAIL: make dev-init's generated admin password was marked generated"; exit 1; }
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 run_admin 'Operator-Chosen-1'
 [ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ] \
   || { echo "FAIL: an operator's admin password was marked generated"; exit 1; }

@@ -24,7 +24,7 @@ dev: preflight
 # admin password (`grep '^GEOLENS_ADMIN_PASSWORD=' .env`) rather than echoing the
 # secret itself.
 dev-init: ## One-shot contributor bootstrap (.env + secrets + start stack)
-	@bash scripts/install.sh
+	@GEOLENS_DEV_INSTALL=1 bash scripts/install.sh
 
 # Friendly per-service health view + URL crib sheet.
 status:
