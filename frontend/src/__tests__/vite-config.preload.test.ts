@@ -1,20 +1,33 @@
 /**
- * Regression lock: the catalog home page must not download the map-vendor
- * chunk before any map shows. Vite preloads the entry chunk's transitive
- * dynamic imports in index.html, so the config excludes map-vendor from the
- * HTML preload list and strips its stylesheet link; map code still loads on
- * demand when a map surface mounts. These checks load the real config and
- * invoke its resolveDependencies and HTML hook, so a filter that keeps the
- * wrong dependencies fails them instead of passing on source text. A
- * production build is the real proof that index.html carries no
- * map-vendor preload.
+ * Regression lock (PERF-07): the catalog home page must not download the
+ * map-vendor chunk before any map shows.
+ *
+ * Why the entry chunk pulled it in: Vite inlines its __vitePreload helper
+ * into the entry chunk, and that helper statically imports every lazy
+ * chunk, so the entry transitively imported map-vendor and index.html
+ * carried its preload links. The fix is one line in manualChunks: the
+ * preload helper goes to app-vendor (already a static import of the
+ * entry), so the entry no longer pulls map-vendor in. Filtering the
+ * preload list or stripping the stylesheet link cannot fix this — the
+ * helper would add the stylesheet back at runtime — so neither mechanism
+ * exists in the config anymore.
+ *
+ * The config-function checks below lock that routing in place, but they
+ * pass either way for a wrong fix, so the built-output checks are the
+ * real proof: they run a production build and assert index.html carries
+ * no map-vendor link, the entry chunk has no static import of
+ * map-vendor, and the map code is still emitted and reachable from a map
+ * chunk (a dataset page still loads it on demand).
  */
+import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect, beforeAll } from "vitest";
-import { loadConfigFromFile } from "vite";
-import type { Plugin, UserConfig } from "vite";
+import { loadConfigFromFile, build } from "vite";
+import type { UserConfig } from "vite";
 
-const configPath = path.resolve(__dirname, "../../vite.config.ts");
+const frontendDir = path.resolve(__dirname, "../..");
+const configPath = path.join(frontendDir, "vite.config.ts");
+const distDir = path.join(frontendDir, "dist");
 
 let config: UserConfig;
 
@@ -27,100 +40,111 @@ beforeAll(async () => {
     throw new Error(`Could not load the Vite config from ${configPath}`);
   }
   config = loaded.config;
-});
+}, 60_000);
 
-function resolveDependencies(
-  deps: string[],
-  hostType: "html" | "js",
-): string[] {
-  const modulePreload = config.build?.modulePreload;
-  const resolve =
-    modulePreload && typeof modulePreload === "object"
-      ? modulePreload.resolveDependencies
-      : undefined;
-  if (!resolve) {
-    throw new Error(
-      "The Vite config has no build.modulePreload.resolveDependencies",
-    );
+function manualChunks(id: string): string | undefined {
+  const output = config.build?.rollupOptions?.output;
+  const fn = Array.isArray(output) ? undefined : output?.manualChunks;
+  if (typeof fn !== "function") {
+    throw new Error("The Vite config has no rollupOptions.output.manualChunks");
   }
-  return resolve("index.html", deps, { hostId: "index.html", hostType });
+  return (fn as (id: string) => string | undefined)(id);
 }
 
-function findPlugin(name: string): Plugin | undefined {
-  // Plugins may nest (react() returns an array) and may be falsy; flatten
-  // as plain values first so the typed PluginOption union does not make
-  // flat() recurse the type.
+function pluginNames(): string[] {
   const plugins = ((config.plugins ?? []) as unknown[]).flat(
     Infinity,
   ) as unknown[];
-  return plugins.find(
-    (plugin): plugin is Plugin =>
-      typeof plugin === "object" &&
-      plugin !== null &&
-      "name" in plugin &&
-      (plugin as Plugin).name === name,
-  );
+  return plugins
+    .filter(
+      (plugin): plugin is { name: string } =>
+        typeof plugin === "object" &&
+        plugin !== null &&
+        "name" in plugin &&
+        typeof (plugin as { name: unknown }).name === "string",
+    )
+    .map((plugin) => plugin.name);
 }
 
-function transformIndexHtml(html: string): string {
-  const plugin = findPlugin("geolens-no-map-vendor-preload-css");
-  if (!plugin) {
-    throw new Error(
-      "The stylesheet-strip plugin is not registered in the Vite config",
+describe("PERF-07: manualChunks routes the preload helper away from the entry", () => {
+  it("sends Vite's preload helper to app-vendor", () => {
+    // The helper is a virtual module; this is the id Rollup sees.
+    expect(manualChunks("\0vite/preload-helper.js")).toBe("app-vendor");
+  });
+
+  it("still isolates MapLibre in map-vendor", () => {
+    expect(
+      manualChunks(
+        "/app/node_modules/maplibre-gl/dist/maplibre-gl.js",
+      ),
+    ).toBe("map-vendor");
+    expect(
+      manualChunks(
+        "/app/node_modules/@vis.gl/react-maplibre/dist/index.js",
+      ),
+    ).toBe("map-vendor");
+  });
+
+  it("leaves the rest of the chunk routing unchanged", () => {
+    expect(
+      manualChunks("/app/node_modules/react-dom/index.js"),
+    ).toBe("app-vendor");
+    expect(
+      manualChunks("/app/node_modules/lodash-es/lodash.js"),
+    ).toBeUndefined();
+  });
+
+  it("does not filter the preload list or strip stylesheet links", () => {
+    expect(config.build?.modulePreload).toBeUndefined();
+    expect(pluginNames()).not.toContain("geolens-no-map-vendor-preload-css");
+  });
+});
+
+describe("PERF-07: built output carries no map-vendor on first visit", () => {
+  let indexHtml: string;
+  let entryFile: string;
+  let entrySource: string;
+  let assetFiles: string[];
+
+  beforeAll(async () => {
+    await build({ configFile: configPath, logLevel: "silent" });
+    indexHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf-8");
+    const scriptMatch = indexHtml.match(
+      /<script type="module"[^>]*src="\/assets\/(index-[^"]+\.js)"/,
     );
-  }
-  const hook = plugin.transformIndexHtml;
-  const handler = typeof hook === "function" ? hook : hook?.handler;
-  if (!handler) {
-    throw new Error(
-      "The stylesheet-strip plugin has no transformIndexHtml hook",
+    if (!scriptMatch) {
+      throw new Error("dist/index.html has no entry <script> tag");
+    }
+    entryFile = scriptMatch[1];
+    entrySource = fs.readFileSync(
+      path.join(distDir, "assets", entryFile),
+      "utf-8",
     );
-  }
-  const result = (handler as (html: string) => string | { html: string }).call(
-    plugin,
-    html,
-  );
-  return typeof result === "string" ? result : result.html;
-}
+    assetFiles = fs.readdirSync(path.join(distDir, "assets"));
+  }, 300_000);
 
-describe("PERF-07: map-vendor is not preloaded on first visit", () => {
-  it("resolveDependencies drops map-vendor deps from the HTML preload list", () => {
-    const deps = [
-      "/assets/index-abc123.js",
-      "/assets/map-vendor-def456.js",
-      "/assets/draw-vendor-ghi789.js",
-    ];
-    expect(resolveDependencies(deps, "html")).toEqual([
-      "/assets/index-abc123.js",
-      "/assets/draw-vendor-ghi789.js",
-    ]);
+  it("dist/index.html has no map-vendor link", () => {
+    expect(indexHtml).not.toContain("map-vendor");
   });
 
-  it("resolveDependencies keeps map-vendor deps for runtime preloads", () => {
-    const deps = ["/assets/index-abc123.js", "/assets/map-vendor-def456.js"];
-    expect(resolveDependencies(deps, "js")).toEqual(deps);
+  it("the entry chunk has no static import of map-vendor", () => {
+    // Lazy routes still import map-vendor dynamically (import('./...')),
+    // and the preload manifest lists its filename; only a static import
+    // downloads it on first visit, so that is what this asserts.
+    expect(entrySource).not.toMatch(/from\s*["']\.\/map-vendor[^"']*\.js["']/);
   });
 
-  it("registers the stylesheet-strip plugin in the plugin list", () => {
-    expect(findPlugin("geolens-no-map-vendor-preload-css")).toBeDefined();
-  });
-
-  it("transformIndexHtml strips only the map-vendor stylesheet link", () => {
-    const html = [
-      '<link rel="stylesheet" crossorigin href="/assets/index-abc123.css">',
-      '<link rel="stylesheet" crossorigin href="/assets/map-vendor-def456.css">',
-      '<link rel="modulepreload" crossorigin href="/assets/map-vendor-def456.js">',
-    ].join("\n");
-    const result = transformIndexHtml(html);
-    expect(result).not.toContain("map-vendor-def456.css");
-    expect(result).toContain("/assets/index-abc123.css");
-    expect(result).toContain("/assets/map-vendor-def456.js");
-  });
-
-  it("transformIndexHtml leaves HTML without a map-vendor stylesheet link unchanged", () => {
-    const html =
-      '<link rel="stylesheet" crossorigin href="/assets/index-abc123.css">\n' +
-      '<link rel="modulepreload" crossorigin href="/assets/map-vendor-def456.js">';
-    expect(transformIndexHtml(html)).toBe(html);
+  it("map-vendor is still emitted and reachable from a map chunk", () => {
+    const mapVendorJs = assetFiles.find((f) => /^map-vendor-.*\.js$/.test(f));
+    expect(mapVendorJs).toBeDefined();
+    expect(assetFiles.some((f) => /^map-vendor-.*\.css$/.test(f))).toBe(true);
+    const referrers = assetFiles
+      .filter((f) => f !== entryFile && f !== mapVendorJs && f.endsWith(".js"))
+      .filter((f) =>
+        fs
+          .readFileSync(path.join(distDir, "assets", f), "utf-8")
+          .includes(mapVendorJs as string),
+      );
+    expect(referrers.length).toBeGreaterThan(0);
   });
 });
