@@ -582,18 +582,16 @@ def test_a_negative_scale_with_points_inside_the_bounds_passes(tmp_path) -> None
     assert inspect_pointcloud(write(tmp_path, data)).point_count == 100
 
 
+class PanicException(BaseException):
+    """Stands in for pyo3's PanicException, which a Rust panic inside lazrs raises.
+
+    It is no ``Exception``, and the decoder recognises it by name. lazrs 0.9 checks
+    the inputs that used to panic and raises ``LazrsError`` for them instead.
+    """
+
+
 def _lazrs_panic() -> BaseException:
-    """The exception a Rust panic inside lazrs raises, caught from a real one."""
-    with pytest.raises(BaseException) as panic:
-        lazrs.decompress_points_with_chunk_table(
-            b"\1" * 64,
-            b"\3\0" + bytes(32),
-            bytearray(30),
-            [(1, 64)],
-            lazrs.DecompressionSelection(lazrs.SELECTIVE_DECOMPRESS_ALL),
-        )
-    assert not isinstance(panic.value, Exception), "lazrs no longer panics here"
-    return panic.value
+    return PanicException("lazrs panicked")
 
 
 def _lazrs_raising(
