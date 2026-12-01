@@ -666,7 +666,17 @@ async def test_the_api_root_answers_anonymous_callers_as_before(
 
     def stable(resp):
         assert resp.status_code == 200, resp.text
-        return {**resp.json(), "timeStamp": None}
+        body = {**resp.json(), "timeStamp": None}
+        if "collections" in body:
+            # The test database is shared: other datasets come and go, and the
+            # catalog collection's summaries aggregate all of them. The private
+            # dataset stays in the filter so a leak into the list still shows.
+            body["collections"] = [
+                {key: value for key, value in entry.items() if key != "summaries"}
+                for entry in body["collections"]
+                if entry["id"] in ("datasets", str(public.id), str(private.id))
+            ]
+        return body
 
     before = [stable(await client.get(path)) for path in paths]
     for path in _entry_paths(private, public):
