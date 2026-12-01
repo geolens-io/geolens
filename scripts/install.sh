@@ -380,7 +380,7 @@ ensure_admin_credentials() {
       # Do not echo the secret to stdout/logs; it is stored in .env.
       say "Generated a strong admin password — retrieve it with: grep '^GEOLENS_ADMIN_PASSWORD=' .env"
       if [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
-        say "The first sign-in will ask for a new password."
+        say "If startup creates a new admin account, its first sign-in will ask for a new password."
       fi
     fi
   else
@@ -401,7 +401,7 @@ say_generated_admin_login() {
       say "  grep '^GEOLENS_ADMIN_PASSWORD=' .env"
     fi
     if [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
-      say "The first sign-in will ask you to choose a new password."
+      say "If startup created a new admin account, its first sign-in asks you to choose a new password."
     fi
   fi
 }
