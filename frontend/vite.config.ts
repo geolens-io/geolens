@@ -35,6 +35,13 @@ const fsAllow = Array.from(new Set([
 ]))
 
 function manualChunks(id: string) {
+  // Vite inlines its __vitePreload helper into the entry chunk, and that
+  // helper statically imports every lazy chunk — including map-vendor — so
+  // the catalog home page downloads MapLibre before any map shows. Moving
+  // the helper into app-vendor (already a static import of the entry) keeps
+  // it out of the entry chunk, so the entry no longer pulls map-vendor in.
+  if (id.includes('vite/preload-helper')) return 'app-vendor'
+
   if (id.includes('/src/i18n/locales/')) {
     if (id.includes('/locales/de/')) return 'i18n-de'
     if (id.includes('/locales/es/')) return 'i18n-es'
@@ -181,23 +188,8 @@ const thirdPartyLicenses: Plugin = {
   },
 }
 
-// Vite's HTML plugin adds a stylesheet link for every CSS file the entry
-// chunk (transitively) imports, and resolveDependencies cannot filter those,
-// so map-vendor CSS would still download on first visit even with the JS
-// preload removed above. Strip only that link from index.html; __vitePreload
-// still loads the same CSS when a map chunk is actually imported.
-const noMapVendorPreloadCss: Plugin = {
-  name: 'geolens-no-map-vendor-preload-css',
-  transformIndexHtml(html) {
-    return html.replace(
-      /[ \t]*<link[^>]+href="[^"]*map-vendor[^"]*\.css"[^>]*>\n?/g,
-      '',
-    )
-  },
-}
-
 export default defineConfig({
-  plugins: [react(), tailwindcss(), fontsCors, thirdPartyLicenses, noMapVendorPreloadCss],
+  plugins: [react(), tailwindcss(), fontsCors, thirdPartyLicenses],
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
   },
@@ -296,21 +288,6 @@ export default defineConfig({
     // warning above the current GIS engine chunk so build output only warns when
     // that explicit budget grows materially.
     chunkSizeWarningLimit: 1300,
-    // Vite preloads the entry chunk's transitive dynamic imports in
-    // index.html, which pulls map-vendor (and its CSS) onto every first
-    // visit even though no map shows on the catalog home page — the map
-    // surfaces are already dynamically imported and only mount when
-    // opened. Keep map-vendor out of the HTML preload list so it
-    // downloads only when a map is actually used; runtime __vitePreload
-    // for real map navigation is untouched. The map-vendor stylesheet
-    // link is stripped separately by noMapVendorPreloadCss below, since
-    // resolveDependencies cannot filter stylesheet links.
-    modulePreload: {
-      resolveDependencies: (_filename, deps, { hostType }) =>
-        hostType === 'html'
-          ? deps.filter((dep) => !dep.includes('map-vendor'))
-          : deps,
-    },
     // Minification strips the license headers that MIT and BSD notices require.
     license: { fileName: licenseJson },
     rollupOptions: {
