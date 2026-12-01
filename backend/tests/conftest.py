@@ -646,6 +646,20 @@ def _restore_global_logging_config():
 
 
 @pytest.fixture(autouse=True)
+def _restore_tile_cache():
+    """Put the tile cache singleton back after each test.
+
+    ``bootstrap()`` installs one, and a cache left in the worker makes a later
+    test's dataset delete roll purge generations that test never set up.
+    """
+    from app.platform.cache import provider
+
+    before = provider._tile_cache
+    yield
+    provider._tile_cache = before
+
+
+@pytest.fixture(autouse=True)
 def _reset_credential_registry():
     """Start and end every test with an empty credential-secret registry.
 
