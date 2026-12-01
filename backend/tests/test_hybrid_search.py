@@ -940,8 +940,9 @@ async def test_records_collections_follow_a_short_full_window_page(
     await _set_semantic_search(session, True)
 
     token = f"zghostwindow{uuid.uuid4().hex[:8]}"
-    # Committed vectors outlive a test, so each case takes its own band.
-    band = 100 + 10 * collection_count
+    # Committed vectors outlive a test, so each case takes its own band, clear of
+    # the bands other search suites own (test_search_facets.py has 130).
+    band = 200 + 10 * collection_count
     ds = await _create_search_dataset(
         session, created_by=admin_id, name="Vanished Window Layer"
     )
