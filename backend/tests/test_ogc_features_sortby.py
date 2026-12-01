@@ -631,3 +631,56 @@ async def test_a_sortby_column_whose_table_is_missing_is_503(
         await run(f"ALTER TABLE data.{parked} RENAME TO {table}")
 
     assert resp.status_code == 503, resp.text
+
+
+_PERCENT = "%(label)s"
+_COLON = "a:b"
+
+
+@pytest.fixture
+async def percent_named(client: AsyncClient, test_db_session):
+    """Sortable ``rank`` beside columns named ``%(label)s`` and ``a:b``."""
+    table_name = f"test_sortby_{uuid.uuid4().hex[:8]}"
+    connection = await test_db_session.connection()
+    # text() would rewrite the names this fixture creates.
+    await connection.exec_driver_sql(
+        f"CREATE TABLE data.{table_name} (gid SERIAL PRIMARY KEY, rank INTEGER, "
+        f'"{_PERCENT}" TEXT, "{_COLON}" TEXT, geom geometry(Point, 4326), '
+        "geom_4326 geometry(Point, 4326))"
+    )
+    await connection.exec_driver_sql(
+        f'INSERT INTO data.{table_name} (rank, "{_PERCENT}", "{_COLON}", geom, '  # noqa: S608
+        f"geom_4326) SELECT 4 - i, 'p' || i, 'c' || i, {_POINT}, {_POINT} "
+        "FROM generate_series(1, 3) AS i"
+    )
+    column_info = [
+        {"name": "rank", "type": "integer"},
+        {"name": _PERCENT, "type": "text"},
+        {"name": _COLON, "type": "text"},
+    ]
+    yield await _cataloged(test_db_session, table_name, column_info, 3)
+    await _cleanup_table(test_db_session, table_name)
+
+
+async def test_a_table_with_percent_and_colon_names_sorts(
+    client: AsyncClient, percent_named: Dataset
+):
+    resp = await _items(client, percent_named, sortby="rank", limit=2)
+
+    assert resp.status_code == 200, resp.text
+    props = [f["properties"] for f in resp.json()["features"]]
+    assert [(p["rank"], p[_PERCENT], p[_COLON]) for p in props] == [
+        (1, "p3", "c3"),
+        (2, "p2", "c2"),
+    ]
+
+
+@pytest.mark.parametrize("name", [_PERCENT, _COLON])
+async def test_a_percent_or_colon_name_is_not_sortable(
+    client: AsyncClient, percent_named: Dataset, name: str
+):
+    """Such names aren't queryables, so they are refused rather than sorted."""
+    resp = await _items(client, percent_named, sortby=f"-{name}")
+
+    assert resp.status_code == 400, resp.text
+    assert "Unknown sortby field" in resp.json()["detail"]
