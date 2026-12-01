@@ -2,6 +2,7 @@ import { renderHook, act, waitFor } from '@/test/test-utils';
 import { useAuth } from '@/hooks/use-auth';
 import { SIGNED_OUT, useAuthStore } from '@/stores/auth-store';
 import { takeSignInOrder } from '@/lib/auth-transport';
+import { writeStorage } from '@/lib/storage';
 import { ApiError } from '@/api/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
@@ -201,6 +202,16 @@ describe('useAuth', () => {
 
       await expect(finish(mine)).resolves.toBe('superseded');
       expect(useAuthStore.getState().sessionId).toBe('session-b');
+      expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
+    });
+
+    it('revokes it when another tab recorded a later sign-in in storage', async () => {
+      const finish = pendingLogin();
+      const mine = takeSignInOrder();
+      writeStorage('geolens-auth-order', String(mine + 1));
+      adoptOtherTab();
+
+      await expect(finish(mine)).resolves.toBe('superseded');
       expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
     });
 
