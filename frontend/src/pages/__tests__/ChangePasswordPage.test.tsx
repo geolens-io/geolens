@@ -60,13 +60,13 @@ describe('ChangePasswordPage', () => {
 
   it('changes the password, then signs back in with the new one', async () => {
     mockedChange.mockResolvedValue(undefined);
-    auth.login.mockResolvedValue(undefined);
+    auth.login.mockResolvedValue('current');
     renderAt();
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Choose a new password' })).toBeInTheDocument();
     await fill('generated-secret', 'My-New-Password-1');
 
-    await waitFor(() => expect(auth.login).toHaveBeenCalledWith('admin', 'My-New-Password-1'));
+    await waitFor(() => expect(auth.login).toHaveBeenCalledWith('admin', 'My-New-Password-1', expect.any(Number)));
     expect(mockedChange).toHaveBeenCalledWith('generated-secret', 'My-New-Password-1');
   });
 
@@ -109,6 +109,17 @@ describe('ChangePasswordPage', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Password changed. Sign in with your new password.'));
     expect(auth.login).not.toHaveBeenCalled();
     expect(useAuthStore.getState().token).toBe('other-tab');
+  });
+
+  it('asks for a new sign-in when another tab overtook the automatic one', async () => {
+    mockedChange.mockResolvedValue(undefined);
+    auth.login.mockResolvedValue('superseded');
+    renderAt();
+
+    await fill('generated-secret', 'My-New-Password-1');
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Password changed. Sign in with your new password.'));
+    expect(toast.success).not.toHaveBeenCalledWith('Password changed.');
   });
 
   it('keeps a session another tab started while the automatic sign-in failed', async () => {

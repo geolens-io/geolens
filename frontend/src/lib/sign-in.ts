@@ -6,6 +6,8 @@ import type { TokenResponse } from '@/types/api';
 type IssuedSession = Pick<TokenResponse, 'access_token' | 'refresh_token' | 'expires_in'> & {
   /** The cookie write's number from takeSignInOrder. */
   order?: number;
+  /** The session epoch the sign-in started under. */
+  expectedEpoch?: number;
 };
 
 /**
@@ -17,8 +19,9 @@ export type SignInOutcome = 'current' | 'superseded';
 /**
  * Install a just-issued session and load its profile.
  *
- * A session another logout or sign-in replaced before the profile arrived is
- * revoked by its own credential and never written back. Only a rejected
+ * A session another logout or sign-in replaced before the profile arrived, or
+ * before it was installed when `expectedEpoch` is given, is revoked by its own
+ * credential and never written back. Only a rejected
  * credential ends the session (and the returned promise rejects); a profile
  * that failed for any other reason leaves the valid session signed in, and
  * the app's profile query loads it later.
@@ -31,6 +34,13 @@ export async function completeSignIn(
   onInstalled?: () => Promise<void> | void,
 ): Promise<SignInOutcome> {
   const accessToken = issued.access_token;
+  const discard = () => {
+    void revokeCurrentSession(accessToken).catch(() => {});
+  };
+  if (issued.expectedEpoch !== undefined && useAuthStore.getState().sessionEpoch !== issued.expectedEpoch) {
+    discard();
+    return 'superseded';
+  }
   // A refresh of the replaced session landing now would revoke its family on
   // the epoch check, or overwrite the issued session's cookie.
   abortInflightRefresh();
@@ -39,9 +49,6 @@ export async function completeSignIn(
     .setAuth(accessToken, issued.refresh_token ?? null, issued.expires_in, null, issued.order);
   const epoch = useAuthStore.getState().sessionEpoch;
   const isCurrent = () => useAuthStore.getState().sessionEpoch === epoch;
-  const discard = () => {
-    void revokeCurrentSession(accessToken).catch(() => {});
-  };
 
   try {
     await onInstalled?.();

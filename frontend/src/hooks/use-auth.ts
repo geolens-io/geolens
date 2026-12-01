@@ -55,9 +55,9 @@ export function useAuth() {
   }, [token, expiresAt]);
 
   const login = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string, expectedEpoch?: number) => {
       const tokenResponse = await apiLogin(username, password);
-      await completeSignIn(tokenResponse, () => {
+      return completeSignIn({ ...tokenResponse, expectedEpoch }, () => {
         // Runs once the new token is installed. Removed, not invalidated: a
         // failed refetch keeps the old profile, and the sync effect would
         // copy it back over this sign-in. Permissions likewise fail closed.

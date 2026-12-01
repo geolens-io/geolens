@@ -93,8 +93,12 @@ export function ChangePasswordPage() {
     }
     try {
       // A signed-in session with the requirement lifted renders the redirect above.
-      await login(username, next);
-      toast.success(t('changePassword.success'));
+      // Passing the epoch makes a sign-in that another tab overtook revoke itself.
+      if ((await login(username, next, epoch)) === 'current') {
+        toast.success(t('changePassword.success'));
+      } else {
+        toast.success(t('changePassword.signInAgain'));
+      }
     } catch {
       if (!sessionMoved()) useAuthStore.getState().logout();
       toast.success(t('changePassword.signInAgain'));
