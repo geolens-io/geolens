@@ -388,6 +388,24 @@ ensure_admin_credentials() {
   fi
 }
 
+# Repeat the generated-password hint in the final banner: the one-time note
+# printed mid-install scrolls away, and a piped `curl | sh` first-timer
+# otherwise dead-ends at the login screen.
+say_generated_admin_login() {
+  if [ "${generated_admin_pw:-false}" = "true" ]; then
+    say ""
+    say "Log in as '${admin_user:-admin}' — the generated admin password is stored in .env:"
+    if [ -n "${PROJECT_HINT:-}" ]; then
+      say "  grep '^GEOLENS_ADMIN_PASSWORD=' $PROJECT_HINT/.env"
+    else
+      say "  grep '^GEOLENS_ADMIN_PASSWORD=' .env"
+    fi
+    if [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
+      say "The first sign-in will ask you to choose a new password."
+    fi
+  fi
+}
+
 # Wait up to 300s for the stack to become healthy. The migrate one-shot must
 # exit 0; every healthcheck-having service must report (healthy). A migrate
 # failure is a real failure (return 1, with its log tail). A timeout is not
@@ -793,19 +811,7 @@ main() {
     say "  docker compose ps"
   fi
 
-  # Repeat the generated-password hint in the final banner — the
-  # one-time note printed mid-install scrolls away, and a piped `curl | sh`
-  # first-timer otherwise dead-ends at the login screen.
-  if [ "${generated_admin_pw:-false}" = "true" ]; then
-    say ""
-    say "Log in as '${admin_user:-admin}' — the generated admin password is stored in .env:"
-    if [ -n "$PROJECT_HINT" ]; then
-      say "  grep '^GEOLENS_ADMIN_PASSWORD=' $PROJECT_HINT/.env"
-    else
-      say "  grep '^GEOLENS_ADMIN_PASSWORD=' .env"
-    fi
-    say "The first sign-in will ask you to choose a new password."
-  fi
+  say_generated_admin_login
 
   # Backups are DEFAULT-ON. A plain `docker compose up`
   # runs the backup container (no --profile flag needed). Surface the active

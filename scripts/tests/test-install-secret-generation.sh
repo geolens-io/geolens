@@ -48,7 +48,7 @@ grep -q 'generated_admin_pw=true' "$INSTALL_SH" \
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pgfns="$work/pgfns.sh"
-for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value ensure_admin_credentials; do
+for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value ensure_admin_credentials say_generated_admin_login; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" {f=1} f{print} f&&/^}/{exit}' "$INSTALL_SH" >>"$pgfns"
 done
 say() { :; }
@@ -187,6 +187,15 @@ write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD=\nGEOLENS_ADMIN_PASSW
 run_admin 'Operator-Chosen-1'
 [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = false ] \
   || { echo "FAIL: a stale generated marker survived an operator's password"; exit 1; }
+# The closing banner promises a password change only where the marker is written.
+# say_generated_admin_login reads generated_admin_pw from the caller.
+# shellcheck disable=SC2034
+banner="$( say() { printf '%s\n' "$*"; }; generated_admin_pw=true; say_generated_admin_login )"
+case "$banner" in *"choose a new password"*) ;; *) echo "FAIL: the banner left out the first sign-in password change"; exit 1 ;; esac
+# shellcheck disable=SC2034
+banner="$( say() { printf '%s\n' "$*"; }; generated_admin_pw=true; GEOLENS_DEV_INSTALL=1; say_generated_admin_login )"
+case "$banner" in *"new password"*) echo "FAIL: make dev-init's banner promised a password change"; exit 1 ;; esac
+
 # A run stopped right after the credentials are written, then rerun, still
 # leaves the generated password marked.
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
