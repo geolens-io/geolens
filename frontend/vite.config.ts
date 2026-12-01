@@ -35,11 +35,10 @@ const fsAllow = Array.from(new Set([
 ]))
 
 function manualChunks(id: string) {
-  // Vite inlines its __vitePreload helper into the entry chunk, and that
-  // helper statically imports every lazy chunk — including map-vendor — so
-  // the catalog home page downloads MapLibre before any map shows. Moving
-  // the helper into app-vendor (already a static import of the entry) keeps
-  // it out of the entry chunk, so the entry no longer pulls map-vendor in.
+  // Left to the bundler, Vite's __vitePreload helper can land in map-vendor,
+  // and the entry then imports map-vendor statically to reach it, so every
+  // first visit downloads MapLibre. app-vendor is already a static import of
+  // the entry.
   if (id.includes('vite/preload-helper')) return 'app-vendor'
 
   if (id.includes('/src/i18n/locales/')) {
