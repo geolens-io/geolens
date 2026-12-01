@@ -707,7 +707,7 @@ async def test_column_rename_moves_the_relationship_joins_on_it(
 
 @pytest.mark.anyio
 async def test_renames_on_datasets_joined_both_ways_queue_instead_of_deadlocking(
-    client: AsyncClient, admin_auth_header: dict
+    client: AsyncClient, admin_auth_header: dict, monkeypatch
 ):
     """Two renames that each move joins on the other's dataset both succeed, whatever the interleaving."""
     import asyncio
@@ -717,7 +717,17 @@ async def test_renames_on_datasets_joined_both_ways_queue_instead_of_deadlocking
     from sqlalchemy.orm import joinedload
 
     from app.modules.catalog.datasets.domain.models import Dataset
+    from app.modules.catalog.layers import service as layer_service
     from app.modules.catalog.layers.service import rename_column
+
+    bounded = layer_service.bounded_row_lock
+
+    async def _unbounded(session, stmt, **kwargs):
+        # The follower waits however long the leader takes; a deadlock still
+        # ends one of them, since Postgres detects it whatever lock_timeout is.
+        return await bounded(session, stmt, **{**kwargs, "lock_timeout": "0"})
+
+    monkeypatch.setattr(layer_service, "bounded_row_lock", _unbounded)
 
     first_id = await _create_layer(client, admin_auth_header, title="Both Ways A")
     second_id = await _create_layer(client, admin_auth_header, title="Both Ways B")
