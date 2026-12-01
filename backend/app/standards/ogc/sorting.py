@@ -45,7 +45,7 @@ def resolve_feature_sort(
     The sortable properties are the collection's queryables except geometry,
     so a caller can sort by exactly the columns every reader of the items
     route is served, plus ``id``, the feature id items serve as ``id``,
-    unless a property has that name. The returned names come from the live
+    unless a queryable has that name. The returned names come from the live
     schema, not the request.
     """
     sortable = feature_queryable_columns(live_columns, geometry_type)
