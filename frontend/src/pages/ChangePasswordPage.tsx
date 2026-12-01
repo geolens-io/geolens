@@ -28,7 +28,7 @@ export function ChangePasswordPage() {
   const from = (location.state as { from?: string } | null)?.from;
   const token = useAuthStore((s) => s.token);
   const restoring = useSessionRestore((s) => s.restoring);
-  const { user, login, logout } = useAuth();
+  const { user, login, logout, profileFailed, retryProfile } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
@@ -36,7 +36,31 @@ export function ChangePasswordPage() {
     if (restoring) return <LoadingState />;
     return <Navigate to="/login" replace />;
   }
-  if (!user) return <LoadingState />;
+  if (!user) {
+    if (!profileFailed) return <LoadingState />;
+    // The session stays: a profile that failed to load says nothing about it.
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-4 py-8">
+        <GeoLensLogo size="lg" className="justify-center" />
+        <Card className="w-full max-w-sm">
+          <CardHeader className="items-center text-center">
+            <CardTitle level={1} className="text-xl">
+              {t('changePassword.title')}
+            </CardTitle>
+            <CardDescription role="alert">{t('changePassword.profileFailed')}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3.5">
+            <Button type="button" onClick={retryProfile} className="h-10 w-full font-semibold">
+              {t('changePassword.retry')}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => void logout()}>
+              {t('changePassword.signOut')}
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
   if (!user.must_change_password) return <Navigate to={postSignInPath(from)} replace />;
   const username = user.username;
 

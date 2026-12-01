@@ -1,7 +1,7 @@
 import { getMe, revokeCurrentSession } from '@/api/auth';
 import { abortInflightRefresh, isCredentialRejected } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
-import type { TokenResponse } from '@/types/api';
+import type { TokenResponse, UserResponse } from '@/types/api';
 
 type IssuedSession = Pick<TokenResponse, 'access_token' | 'refresh_token' | 'expires_in'> & {
   /** The cookie write's number from takeSignInOrder. */
@@ -24,11 +24,12 @@ export type SignInOutcome = 'current' | 'superseded';
  * the app's profile query loads it later.
  *
  * `onInstalled` runs after the token is installed and before the profile is
- * requested.
+ * requested; `onProfile` gets the loaded profile just before it is stored.
  */
 export async function completeSignIn(
   issued: IssuedSession,
   onInstalled?: () => Promise<void> | void,
+  onProfile?: (user: UserResponse) => void,
 ): Promise<SignInOutcome> {
   const accessToken = issued.access_token;
   // A refresh of the replaced session landing now would revoke its family on
@@ -50,6 +51,7 @@ export async function completeSignIn(
       discard();
       return 'superseded';
     }
+    onProfile?.(user);
     useAuthStore.setState({ user });
     return 'current';
   } catch (err) {

@@ -335,6 +335,51 @@ describe('useAuth', () => {
       expect(useAuthStore.getState().user?.id).toBe('B');
     });
 
+    it('keeps the profile a sign-in loaded when the cached profile fails to refetch', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useAuthStore.setState({ token: 'old-token', user: mockUser({ must_change_password: true }) });
+      queryClient.setQueryData(queryKeys.auth.me, mockUser({ must_change_password: true }));
+      mockGetMe.mockReset();
+      mockGetMe
+        .mockRejectedValueOnce(new ApiError('offline', 503))
+        .mockResolvedValueOnce(mockUser({ must_change_password: false }))
+        .mockRejectedValue(new ApiError('offline', 503));
+      mockLogin.mockResolvedValueOnce({
+        access_token: 'new-token',
+        refresh_token: 'new-refresh',
+        token_type: 'bearer',
+        expires_in: 900,
+      });
+
+      const { result } = renderWithQueryClient(queryClient);
+      await act(async () => {
+        await result.current.login('testuser', 'new-password');
+      });
+
+      await waitFor(() => expect(mockGetMe).toHaveBeenCalledTimes(2));
+      expect(useAuthStore.getState().user?.must_change_password).toBe(false);
+      expect(result.current.user?.must_change_password).toBe(false);
+    });
+
+    it('reports a profile that failed to load and loads it on retry', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useAuthStore.setState({ token: 'live-token', user: null });
+      mockGetMe.mockReset();
+      mockGetMe.mockRejectedValueOnce(new ApiError('offline', 503)).mockResolvedValue(mockUser());
+
+      const { result } = renderWithQueryClient(queryClient);
+      await waitFor(() => expect(result.current.profileFailed).toBe(true));
+      expect(useAuthStore.getState().token).toBe('live-token');
+
+      act(() => result.current.retryProfile());
+      await waitFor(() => expect(result.current.user?.id).toBe('1'));
+      expect(result.current.profileFailed).toBe(false);
+    });
+
     it('removes [auth,me] from cache on logout', async () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false, gcTime: 0 } },

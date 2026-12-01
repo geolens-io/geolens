@@ -16,6 +16,8 @@ const auth = vi.hoisted(() => ({
   user: null as null | { username: string; must_change_password: boolean },
   login: vi.fn(),
   logout: vi.fn(),
+  profileFailed: false,
+  retryProfile: vi.fn(),
 }));
 vi.mock('@/hooks/use-auth', () => ({ useAuth: () => auth }));
 
@@ -50,6 +52,7 @@ describe('ChangePasswordPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     auth.user = { username: 'admin', must_change_password: true };
+    auth.profileFailed = false;
     useAuthStore.setState({ token: 'token' });
   });
   afterEach(() => useAuthStore.setState({ token: null }));
@@ -92,6 +95,19 @@ describe('ChangePasswordPage', () => {
     renderAt('/maps');
 
     expect(await screen.findByText('MAPS PAGE')).toBeInTheDocument();
+  });
+
+  it('offers a retry and sign-out when the profile fails to load', async () => {
+    auth.user = null;
+    auth.profileFailed = true;
+    renderAt();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Your account details couldn't be loaded.");
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(auth.retryProfile).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().token).toBe('token');
   });
 
   it('sends a signed-out visitor to sign in', async () => {

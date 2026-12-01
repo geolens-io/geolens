@@ -57,14 +57,20 @@ export function useAuth() {
   const login = useCallback(
     async (username: string, password: string) => {
       const tokenResponse = await apiLogin(username, password);
-      await completeSignIn(tokenResponse, async () => {
-        // Runs once the new token is installed, so a new login never shows
-        // the previous user's cached identity.
-        await queryClient.invalidateQueries({ queryKey: queryKeys.auth.me });
-        // Remove (not invalidate) the previous user's cached permissions so
-        // capability gates fail closed until the new user's are fetched.
-        queryClient.removeQueries({ queryKey: queryKeys.auth.permissions });
-      });
+      await completeSignIn(
+        tokenResponse,
+        async () => {
+          // Runs once the new token is installed, so a new login never shows
+          // the previous user's cached identity.
+          await queryClient.invalidateQueries({ queryKey: queryKeys.auth.me });
+          // Remove (not invalidate) the previous user's cached permissions so
+          // capability gates fail closed until the new user's are fetched.
+          queryClient.removeQueries({ queryKey: queryKeys.auth.permissions });
+        },
+        // A failed refetch above keeps the old profile cached, and the sync
+        // effect would put it back over the one this sign-in just loaded.
+        (profile) => queryClient.setQueryData(queryKeys.auth.me, profile),
+      );
     },
     [queryClient],
   );
@@ -90,5 +96,12 @@ export function useAuth() {
     navigate('/login');
   }, [storeLogout, navigate, queryClient]);
 
-  return { token, user, isAdmin, isEditor, login, logout };
+  // Signed in, but the profile couldn't be loaded and no earlier copy is cached.
+  const profileFailed = !!token && meQuery.isError && meQuery.data === undefined;
+  const { refetch: refetchProfile } = meQuery;
+  const retryProfile = useCallback(() => {
+    void refetchProfile();
+  }, [refetchProfile]);
+
+  return { token, user, isAdmin, isEditor, login, logout, profileFailed, retryProfile };
 }
