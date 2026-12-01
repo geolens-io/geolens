@@ -134,23 +134,46 @@ async def test_flagged_user_can_sign_out(
 async def test_sso_user_is_never_asked(
     client: AsyncClient, test_db_session, monkeypatch
 ):
+    from unittest.mock import AsyncMock
+
     from app.core.config import settings
+    from app.modules.auth.oauth import service as oauth_service
+    from app.modules.auth.oauth.schemas import OAuthProviderCreate
 
     monkeypatch.setattr(settings, "geolens_admin_password_generated", True)
-    username = f"sso_{uuid.uuid4().hex[:8]}"
-    # Created the way the OAuth sign-in creates an account.
-    user = User(
-        username=username,
-        email=f"{username}@example.com",
-        password_hash=None,
-        auth_provider="oauth",
-        status="active",
-        is_active=True,
+    monkeypatch.setattr(
+        oauth_service.REGISTRATION_ENABLED,
+        "get_uncached",
+        AsyncMock(return_value=True),
     )
-    test_db_session.add(user)
+    suffix = uuid.uuid4().hex[:8]
+    provider = await oauth_service.create_provider(
+        test_db_session,
+        OAuthProviderCreate(
+            slug=f"sso-{suffix}",
+            display_name="SSO",
+            provider_type="oidc",
+            client_id=f"client-{suffix}",
+            client_secret="test-secret",
+            enabled=True,
+            default_role="viewer",
+        ),
+    )
+    await test_db_session.commit()
+    user = await oauth_service.find_or_create_oauth_user(
+        test_db_session,
+        provider,
+        {
+            "sub": f"sso-sub-{suffix}",
+            "email": f"sso-{suffix}@example.com",
+            "email_verified": True,
+            "name": "SSO User",
+        },
+        {},
+    )
     await test_db_session.commit()
     token = await AuthService(test_db_session).create_access_token(
-        AuthenticatedIdentity(user_id=user.id, username=username)
+        AuthenticatedIdentity(user_id=user.id, username=user.username)
     )
     headers = {"Authorization": f"Bearer {token}"}
 
