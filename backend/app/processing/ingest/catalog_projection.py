@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, text, update
 
 from app.core.record_types import capabilities
+from app.platform.tile_columns import followed_tile_columns
 
 if TYPE_CHECKING:
     import uuid
@@ -160,7 +161,8 @@ async def project(
     the source publishes for the columns now (empty when it publishes none),
     and unedited code labels follow it; None leaves them as they are. A record type without a
     feature table, or an unscored measurement, is refused before anything is
-    written.
+    written. The tile column list loses every column the table no longer has,
+    and a column that returns under a dropped name stays off it.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -175,13 +177,28 @@ async def project(
     from app.processing.ingest.metadata import refresh_attribute_metadata
     from app.processing.ingest.source_value_labels import refresh_source_value_labels
 
-    await session.refresh(dataset, ["column_info", "feature_count", "geometry_type"])
+    await session.refresh(
+        dataset, ["column_info", "feature_count", "geometry_type", "tile_columns"]
+    )
     diff = schema_diff(dataset, measurement)
     was_spatial = dataset.geometry_type is not None
 
     metadata = measurement.metadata
     geometry_type = measurement.geometry_type
     column_info = metadata.get("column_info") or []
+    after = [c["name"] for c in column_info]
+    tile_columns = followed_tile_columns(
+        dataset.tile_columns,
+        before=after
+        if dataset.column_info is None
+        else [c["name"] for c in dataset.column_info],
+        after=after,
+    )
+    if tile_columns != dataset.tile_columns:
+        dataset.tile_columns = tile_columns
+        # Advance the metadata token on the record row the caller holds, so a
+        # conditional metadata save holding the old list is refused.
+        dataset.record.updated_at = func.now()
     extent_wkt = metadata.get("extent_wkt")
     dataset.srid = metadata.get("srid")
     dataset.geometry_type = geometry_type

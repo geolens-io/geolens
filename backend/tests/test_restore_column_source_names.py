@@ -81,6 +81,7 @@ async def test_restore_uses_the_kept_versions_source_names(
         feature_count=1,
         origin_ref={"kind": "upload"},
         column_info=[{"name": "name", "type": "text", "source_name": "NAME"}],
+        tile_columns=None,
     )
     strategy = _RestorePreviousVersion(user_id=str(uuid.uuid4()))
     strategy.expected = 1

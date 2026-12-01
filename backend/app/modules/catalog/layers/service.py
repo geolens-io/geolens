@@ -7,14 +7,19 @@ ingestion post-processing pipeline, and registers the layer as a catalog dataset
 import uuid
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Executable
 
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
 from app.modules.catalog.collections.models import DatasetVersion
-from app.modules.catalog.datasets.domain.models import AttributeMetadata, Dataset
+from app.modules.catalog.datasets.domain.models import (
+    AttributeMetadata,
+    Dataset,
+    DatasetRelationship,
+)
 from app.modules.catalog.datasets.domain.service import create_dataset
 from app.modules.catalog.layers.schemas import (
     ALLOWED_COLUMN_TYPES,
@@ -25,6 +30,7 @@ from app.modules.catalog.layers.schemas import (
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.extensions import get_catalog_port
 from app.platform.sql_text import quote_ident_for_text
+from app.platform.tile_columns import followed_tile_columns
 from app.modules.catalog.features.retention import refuse_retention_column_change
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 
@@ -65,6 +71,9 @@ async def _keep_source_names(
 
 
 _TABLE_BUSY = "Another operation is using this layer's table. Try again shortly."
+_JOINS_BUSY = (
+    "Another operation is using this layer's relationships. Try again shortly."
+)
 
 
 async def _alter_data_table(session: AsyncSession, alter: Executable) -> None:
@@ -78,31 +87,78 @@ async def _alter_data_table(session: AsyncSession, alter: Executable) -> None:
     await bounded_row_lock(session, alter, message=_TABLE_BUSY)
 
 
-async def _follow_tile_columns(
-    session: AsyncSession, dataset: Dataset, column_name: str, new_name: str | None
+async def _follow_column_change(
+    session: AsyncSession,
+    dataset: Dataset,
+    column_info: list[dict],
+    old: str | None,
+    new: str | None,
 ) -> bool:
-    """Carry the column's place in the tile allowlist to ``new_name``, or drop it.
+    """Keep the tile allowlist and relationship joins on the column ``old`` became.
 
-    ``new_name`` None removes ``column_name``. A listed ``new_name`` the column
-    was not listed under is removed, so a rename never publishes a column.
-    Called with the catalog rows held; returns whether the list changed. A stale
-    entry would drop the column from tiles and embed reads, and would publish a
-    later column created under the old name that nobody chose.
+    ``old`` None is an add and ``new`` None a drop. A rename moves the column's
+    allowlist entry and joins to ``new``; a drop removes the entry, and a join
+    on it then reads as broken. Called with the catalog rows held; returns
+    whether the allowlist changed.
     """
+    after = {c["name"] for c in column_info}
+    before = (after - {new}) | ({old} if old is not None else set())
+    renamed = {old: new} if old is not None and new is not None else None
     await session.refresh(dataset, ["tile_columns"])
-    if dataset.tile_columns is None:
-        return False
-    kept: list[str] = []
-    for name in dataset.tile_columns:
-        if name == column_name:
-            if new_name is not None:
-                kept.append(new_name)
-        elif name != new_name:
-            kept.append(name)
+    kept = followed_tile_columns(
+        dataset.tile_columns, before=before, after=after, renamed=renamed
+    )
+    if renamed:
+        await _follow_join_columns(session, dataset.record_id, old, new)
     if kept == dataset.tile_columns:
         return False
     dataset.tile_columns = kept
     return True
+
+
+async def _follow_join_columns(
+    session: AsyncSession, record_id: uuid.UUID, old: str, new: str
+) -> None:
+    """Point the relationship joins on this dataset's column ``old`` at ``new``.
+
+    A source join the rename would make a duplicate of an existing one keeps
+    ``old``, and reads as broken. The rows are locked first, in id order, so two
+    renames on datasets joined both ways queue instead of deadlocking; a wait
+    past the request budget answers 409.
+    """
+    other = aliased(DatasetRelationship)
+    rel = DatasetRelationship
+    await bounded_row_lock(
+        session,
+        select(rel.id)
+        .where(
+            or_(
+                (rel.source_dataset_id == record_id) & (rel.source_column == old),
+                (rel.target_dataset_id == record_id) & (rel.target_column == old),
+            )
+        )
+        .order_by(rel.id)
+        .with_for_update(),
+        message=_JOINS_BUSY,
+    )
+    await session.execute(
+        update(rel)
+        .where(
+            rel.source_dataset_id == record_id,
+            rel.source_column == old,
+            ~exists().where(
+                other.source_dataset_id == record_id,
+                other.target_dataset_id == rel.target_dataset_id,
+                other.source_column == new,
+            ),
+        )
+        .values(source_column=new)
+    )
+    await session.execute(
+        update(rel)
+        .where(rel.target_dataset_id == record_id, rel.target_column == old)
+        .values(target_column=new)
+    )
 
 
 async def _compute_quality_detail(
@@ -300,6 +356,10 @@ async def add_column(
     column_info = await _keep_source_names(session, dataset, column_info)
     dataset.column_info = column_info
     dataset.quality_detail = quality_detail
+    if await _follow_column_change(session, dataset, column_info, None, column_name):
+        # Advance the metadata token even for the record's last editor, so a
+        # conditional metadata save holding the old list is refused.
+        dataset.record.updated_at = func.now()
 
     # (dataset_id, field_name) is unique, so re-adding a
     # previously dropped name must revive the historical is_current=False row
@@ -404,7 +464,9 @@ async def rename_column(
         session, dataset, column_info, {column_name: new_name}
     )
     dataset.column_info = column_info
-    if await _follow_tile_columns(session, dataset, column_name, new_name):
+    if await _follow_column_change(
+        session, dataset, column_info, column_name, new_name
+    ):
         # Advance the metadata token even for the record's last editor, so a
         # conditional metadata save holding the old list is refused.
         dataset.record.updated_at = func.now()
@@ -548,7 +610,7 @@ async def drop_column(
     column_info = await _keep_source_names(session, dataset, column_info)
     dataset.column_info = column_info
     dataset.quality_detail = quality_detail
-    if await _follow_tile_columns(session, dataset, column_name, None):
+    if await _follow_column_change(session, dataset, column_info, column_name, None):
         # Advance the metadata token even for the record's last editor, so a
         # conditional metadata save holding the old list is refused.
         dataset.record.updated_at = func.now()
