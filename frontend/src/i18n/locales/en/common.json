@@ -598,7 +598,11 @@
     "storyAssetOwnerLimit": "Your stories already hold the most image storage an admin allows. Remove images from your stories, or ask an admin to raise the limit.",
     "storyAssetsNotFound": "Some images in this story weren't found. Remove those image blocks and save again.",
     "storyFrameHostNotAllowed": "Some embeds or videos use a site an admin hasn't approved. Fix or remove them, then try again.",
-    "databaseConnectionMissing": "The database connection {{connection}} is no longer configured. Ask an administrator to restore it."
+    "databaseConnectionMissing": "The database connection {{connection}} is no longer configured. Ask an administrator to restore it.",
+    "passwordChangeRequired": "Choose a new password before you continue.",
+    "passwordChangeThrottled": "Too many wrong current passwords for this account. Wait a while, then try again.",
+    "currentPasswordIncorrect": "The current password is incorrect.",
+    "passwordUnchanged": "Choose a new password that differs from the current one."
   },
   "settings": {
     "apiKeys": {
@@ -854,7 +858,8 @@
     "verifyEmail": "Verify email",
     "signingIn": "Signing in",
     "trustBrowser": "Remember this browser",
-    "adminGroups": "Admin Groups"
+    "adminGroups": "Admin Groups",
+    "changePassword": "Choose a new password"
   },
   "sidebar": {
     "title": "Sidebar",

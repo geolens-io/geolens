@@ -1255,6 +1255,7 @@ async def me(
         created_at=current_user.created_at,
         roles=sorted(roles),
         can_reset_password=current_user.auth_provider == "local",
+        must_change_password=current_user.must_change_password,
     )
 
 
@@ -1471,7 +1472,11 @@ async def change_password(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Change the current user's password (requires current password)."""
+    """Change the current user's password (requires current password).
+
+    The new password must differ from the current one. A successful change
+    lifts the first-sign-in password change requirement.
+    """
     from app.modules.audit.service import (
         AuditEvent,
         audit_emit,
@@ -1511,7 +1516,16 @@ async def change_password(
             detail="Current password is incorrect",
         )
 
+    if body.new_password == body.current_password:
+        await settle_login_success(db, throttle)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Choose a new password that differs from the current one",
+        )
+
     current_user.password_hash = await hash_password_async(body.new_password)
+    current_user.must_change_password = False
     await settle_login_success(db, throttle)
 
     # Bump token_version so all outstanding access JWTs for this user are

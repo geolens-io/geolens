@@ -942,6 +942,9 @@ export interface paths {
         /**
          * Change your password
          * @description Change the current user's password (requires current password).
+         *
+         *     The new password must differ from the current one. A successful change
+         *     lifts the first-sign-in password change requirement.
          */
         post: operations["change_password_auth_change_password__post"];
         delete?: never;
@@ -18969,6 +18972,12 @@ export interface components {
              * @description Whether an administrator can set a local password for this account. True for local accounts even when an identity provider is also linked.
              */
             can_reset_password: boolean;
+            /**
+             * Must Change Password
+             * @description Whether the user must change their password before anything else. Until they do, every other authenticated request answers 403 with code password_change_required.
+             * @default false
+             */
+            must_change_password: boolean;
             /** @description Per-user storage quota usage. Populated only on admin list responses; None when the caller did not load usage (e.g. /auth/me, single-user GET). */
             quota_usage?: components["schemas"]["UserQuotaUsage"] | null;
         };

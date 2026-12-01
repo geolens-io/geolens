@@ -137,6 +137,7 @@ function setAuthenticatedUser() {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: '2026-04-01T00:00:00Z',
         roles: ['editor'],
       },

@@ -1110,6 +1110,9 @@ export const revokeMyApiKeyAuthApiKeysKeyIdDelete = <ThrowOnError extends boolea
  * Change your password
  *
  * Change the current user's password (requires current password).
+ *
+ * The new password must differ from the current one. A successful change
+ * lifts the first-sign-in password change requirement.
  */
 export const changePasswordAuthChangePasswordPost = <ThrowOnError extends boolean = false>(options: Options<ChangePasswordAuthChangePasswordPostData, ThrowOnError>): RequestResult<ChangePasswordAuthChangePasswordPostResponses, ChangePasswordAuthChangePasswordPostErrors, ThrowOnError> => (options.client ?? client).post<ChangePasswordAuthChangePasswordPostResponses, ChangePasswordAuthChangePasswordPostErrors, ThrowOnError>({
     security: [

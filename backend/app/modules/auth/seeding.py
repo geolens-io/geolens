@@ -50,7 +50,10 @@ async def seed_roles() -> None:
 async def seed_initial_admin() -> None:
     """Create an initial admin user if none exist.
 
-    Uses GEOLENS_ADMIN_USERNAME/_PASSWORD from settings. Concurrency-safe via
+    Uses GEOLENS_ADMIN_USERNAME/_PASSWORD from settings. The admin must
+    change that password at first sign-in when
+    GEOLENS_ADMIN_PASSWORD_GENERATED says the installer generated it; an
+    existing admin is never touched. Concurrency-safe via
     the xact-scoped advisory lock: without it, concurrent uvicorn workers on
     a fresh DB would race the INSERT and the loser's UniqueViolationError
     would leave admin login 401 on every fresh install.
@@ -71,6 +74,7 @@ async def seed_initial_admin() -> None:
                     settings.geolens_admin_password.get_secret_value()
                 ),
                 is_active=True,
+                must_change_password=settings.geolens_admin_password_generated,
             )
             session.add(admin_user)
             await session.flush()

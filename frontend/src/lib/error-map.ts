@@ -22,6 +22,8 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   "This story was saved by a newer version of GeoLens and can't be changed here.":
     'errors.storyNewerVersion',
   'Incorrect username or password': 'errors.incorrectCredentials',
+  'Current password is incorrect': 'errors.currentPasswordIncorrect',
+  'Choose a new password that differs from the current one': 'errors.passwordUnchanged',
   'Your account is awaiting approval': 'errors.awaitingApproval',
   'Account not active': 'errors.accountNotActive',
   'Insufficient permissions': 'errors.insufficientPermissions',
@@ -645,6 +647,12 @@ export function classifyApiError(detail: unknown, status = 0): ApiErrorDescripto
     // the paste-a-token path.
     if (value.code === 'login_throttled') {
       return { key: 'errors.loginThrottled' };
+    }
+    if (value.code === 'password_change_required') {
+      return { key: 'errors.passwordChangeRequired' };
+    }
+    if (value.code === 'password_change_throttled') {
+      return { key: 'errors.passwordChangeThrottled' };
     }
     if (value.code === 'device_trust_link_invalid') {
       return { key: 'errors.deviceTrustLinkInvalid' };

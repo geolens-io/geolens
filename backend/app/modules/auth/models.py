@@ -141,6 +141,12 @@ class User(Base):
     auth_provider: Mapped[str] = mapped_column(
         String(20), server_default="local", nullable=False
     )
+    # Set only on the first admin when the installer generated its password;
+    # while set, the session may only read the profile, change the password
+    # and sign out.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     last_login_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

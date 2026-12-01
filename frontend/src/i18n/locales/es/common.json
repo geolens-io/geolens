@@ -440,7 +440,11 @@
     "storyAssetOwnerLimit": "Tus historias ya ocupan todo el almacenamiento de imágenes que permite un administrador. Quita imágenes de tus historias o pide a un administrador que aumente el límite.",
     "storyAssetsNotFound": "No se encontraron algunas imágenes de esta historia. Quita esos bloques de imagen y vuelve a guardar.",
     "storyFrameHostNotAllowed": "Algunas páginas incrustadas o vídeos usan un sitio que ningún administrador ha aprobado. Corrígelos o quítalos y vuelve a intentarlo.",
-    "databaseConnectionMissing": "La conexión de base de datos {{connection}} ya no está configurada. Pida a un administrador que la restaure."
+    "databaseConnectionMissing": "La conexión de base de datos {{connection}} ya no está configurada. Pida a un administrador que la restaure.",
+    "passwordChangeRequired": "Elija una contraseña nueva antes de continuar.",
+    "passwordChangeThrottled": "Demasiadas contraseñas actuales incorrectas para esta cuenta. Espere un tiempo y vuelva a intentarlo.",
+    "currentPasswordIncorrect": "La contraseña actual es incorrecta.",
+    "passwordUnchanged": "Elija una contraseña nueva distinta de la actual."
   },
   "settings": {
     "apiKeys": {
@@ -829,7 +833,8 @@
     "verifyEmail": "Verificar correo",
     "signingIn": "Iniciando sesión",
     "trustBrowser": "Recordar este navegador",
-    "adminGroups": "Grupos admin"
+    "adminGroups": "Grupos admin",
+    "changePassword": "Elija una contraseña nueva"
   },
   "sidebar": {
     "title": "Barra lateral",

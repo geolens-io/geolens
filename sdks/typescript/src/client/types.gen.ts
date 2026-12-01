@@ -16184,6 +16184,12 @@ export type UserResponse = {
      */
     can_reset_password: boolean;
     /**
+     * Must Change Password
+     *
+     * Whether the user must change their password before anything else. Until they do, every other authenticated request answers 403 with code password_change_required.
+     */
+    must_change_password?: boolean;
+    /**
      * Per-user storage quota usage. Populated only on admin list responses; None when the caller did not load usage (e.g. /auth/me, single-user GET).
      */
     quota_usage?: UserQuotaUsage | null;

@@ -61,6 +61,12 @@ python scripts/seed-showcase.py \
 
 Run `python scripts/seed-showcase.py --help` for the flags and their defaults.
 
+On an install where `install.sh` generated the admin password, the admin account is
+refused (403 `password_change_required`) until it chooses a new password. Sign
+in to the web app once and change it, then pass the new password here; `.env`
+keeps the generated one, so update `GEOLENS_ADMIN_PASSWORD` there too if you
+read it from `.env`.
+
 Requires internet access to the upstream open-data sources (NYC Open Data, MTA
 via data.ny.gov, USDA ERS, USGS, NOAA NHC/NCEI, NASA, Natural Earth,
 OpenStreetMap, swisstopo, Element84 Earth Search). Maps are skipped if they

@@ -35,7 +35,7 @@ if [ ! -f "$ENV_FILE" ]; then
 Pre-flight: .env not found at $ENV_FILE
 
 Run the installer to bootstrap one:
-    bash scripts/install.sh
+    make dev-init
 
 It copies .env.example, generates JWT_SECRET_KEY, and prompts for admin
 credentials. Re-running is idempotent.
@@ -115,7 +115,7 @@ Pre-flight: the following required vars are empty:
 $(printf '  - %s\n' "${MISSING[@]}")
 
 The API container will fail to boot. To fix:
-    bash scripts/install.sh        # generates secrets and prompts for admin creds
+    make dev-init                  # generates secrets and prompts for admin creds
 
 A name exported in your shell overrides its .env line; unset it to use .env.
 

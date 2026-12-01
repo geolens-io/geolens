@@ -343,6 +343,69 @@ prompt_value() {
   printf '%s\n' "$default"
 }
 
+# Admin credentials: set only if either is empty. Honors GEOLENS_ADMIN_USERNAME /
+# GEOLENS_ADMIN_PASSWORD env vars for non-interactive installs. Sets admin_user and
+# generated_admin_pw for the closing banner.
+ensure_admin_credentials() {
+  existing_admin_user="$(get_env_value GEOLENS_ADMIN_USERNAME)"
+  existing_admin_pass="$(get_env_value GEOLENS_ADMIN_PASSWORD)"
+  generated_admin_pw=false
+  if [ -z "$existing_admin_user" ] || [ -z "$existing_admin_pass" ]; then
+    admin_user="$(prompt_value 'Admin username' 'admin' false GEOLENS_ADMIN_USERNAME)"
+    # Password: honor an explicitly-provided GEOLENS_ADMIN_PASSWORD;
+    # interactively let the operator type one (blank = generate). Otherwise
+    # GENERATE a strong password — never silently default to 'admin', which a
+    # headless `curl | sh` install would otherwise do for an internet-facing app.
+    admin_password="${GEOLENS_ADMIN_PASSWORD:-}"
+    if [ -z "$admin_password" ] && [ "$HAS_TTY" = "true" ]; then
+      admin_password="$(prompt_value 'Admin password (blank = generate a strong one)' '' true)"
+    fi
+    if [ -z "$admin_password" ]; then
+      admin_password="$(generate_password)"
+      generated_admin_pw=true
+    fi
+    # The marker goes first: a run stopped between the two writes, then rerun,
+    # keeps the credentials and never reaches this branch again.
+    if [ "$generated_admin_pw" = "true" ] && [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
+      # The admin created from it must choose a new password at first sign-in.
+      # `make dev-init` skips this: smoke and e2e sign-ins use the .env password.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
+    elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
+      # A value left from an earlier generated password no longer describes this one.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false
+    fi
+    update_env_value GEOLENS_ADMIN_USERNAME "$admin_user"
+    update_env_value GEOLENS_ADMIN_PASSWORD "$admin_password"
+    if [ "$generated_admin_pw" = "true" ]; then
+      # Do not echo the secret to stdout/logs; it is stored in .env.
+      say "Generated a strong admin password — retrieve it with: grep '^GEOLENS_ADMIN_PASSWORD=' .env"
+      if [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
+        say "If startup creates a new admin account, its first sign-in will ask for a new password."
+      fi
+    fi
+  else
+    say ".env already has admin credentials; leaving unchanged."
+  fi
+}
+
+# Repeat the generated-password hint in the final banner: the one-time note
+# printed mid-install scrolls away, and a piped `curl | sh` first-timer
+# otherwise dead-ends at the login screen.
+say_generated_admin_login() {
+  if [ "${generated_admin_pw:-false}" = "true" ]; then
+    say ""
+    say "Log in as '${admin_user:-admin}' — the generated admin password is stored in .env:"
+    if [ -n "${PROJECT_HINT:-}" ]; then
+      say "  grep '^GEOLENS_ADMIN_PASSWORD=' $PROJECT_HINT/.env"
+    else
+      say "  grep '^GEOLENS_ADMIN_PASSWORD=' .env"
+    fi
+    if [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
+      say "If startup created a new admin account, its first sign-in asks you to choose a new password."
+    fi
+  fi
+}
+
 # Wait up to 300s for the stack to become healthy. The migrate one-shot must
 # exit 0; every healthcheck-having service must report (healthy). A migrate
 # failure is a real failure (return 1, with its log tail). A timeout is not
@@ -574,34 +637,7 @@ main() {
 
   ensure_postgres_password
 
-  # Admin credentials: set only if either is empty. Honors GEOLENS_ADMIN_USERNAME /
-  # GEOLENS_ADMIN_PASSWORD env vars for non-interactive installs.
-  existing_admin_user="$(get_env_value GEOLENS_ADMIN_USERNAME)"
-  existing_admin_pass="$(get_env_value GEOLENS_ADMIN_PASSWORD)"
-  generated_admin_pw=false
-  if [ -z "$existing_admin_user" ] || [ -z "$existing_admin_pass" ]; then
-    admin_user="$(prompt_value 'Admin username' 'admin' false GEOLENS_ADMIN_USERNAME)"
-    # Password: honor an explicitly-provided GEOLENS_ADMIN_PASSWORD;
-    # interactively let the operator type one (blank = generate). Otherwise
-    # GENERATE a strong password — never silently default to 'admin', which a
-    # headless `curl | sh` install would otherwise do for an internet-facing app.
-    admin_password="${GEOLENS_ADMIN_PASSWORD:-}"
-    if [ -z "$admin_password" ] && [ "$HAS_TTY" = "true" ]; then
-      admin_password="$(prompt_value 'Admin password (blank = generate a strong one)' '' true)"
-    fi
-    if [ -z "$admin_password" ]; then
-      admin_password="$(generate_password)"
-      generated_admin_pw=true
-    fi
-    update_env_value GEOLENS_ADMIN_USERNAME "$admin_user"
-    update_env_value GEOLENS_ADMIN_PASSWORD "$admin_password"
-    if [ "$generated_admin_pw" = "true" ]; then
-      # Do not echo the secret to stdout/logs; it is stored in .env.
-      say "Generated a strong admin password — retrieve it with: grep '^GEOLENS_ADMIN_PASSWORD=' .env"
-    fi
-  else
-    say ".env already has admin credentials; leaving unchanged."
-  fi
+  ensure_admin_credentials
 
   # Docker Compose interpolates required MinIO variables even when the cloud-dev
   # profile is inactive, so populate generated values unless the operator already
@@ -775,18 +811,7 @@ main() {
     say "  docker compose ps"
   fi
 
-  # Repeat the generated-password hint in the final banner — the
-  # one-time note printed mid-install scrolls away, and a piped `curl | sh`
-  # first-timer otherwise dead-ends at the login screen.
-  if [ "${generated_admin_pw:-false}" = "true" ]; then
-    say ""
-    say "Log in as '${admin_user:-admin}' — the generated admin password is stored in .env:"
-    if [ -n "$PROJECT_HINT" ]; then
-      say "  grep '^GEOLENS_ADMIN_PASSWORD=' $PROJECT_HINT/.env"
-    else
-      say "  grep '^GEOLENS_ADMIN_PASSWORD=' .env"
-    fi
-  fi
+  say_generated_admin_login
 
   # Backups are DEFAULT-ON. A plain `docker compose up`
   # runs the backup container (no --profile flag needed). Surface the active

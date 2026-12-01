@@ -28,12 +28,14 @@ export function useAuth() {
 
   const userRoleKey = user?.roles.join('\0') ?? '';
   const meRoleKey = meQuery.data?.roles.join('\0') ?? '';
+  const userMustChange = user?.must_change_password === true;
+  const meMustChange = meQuery.data?.must_change_password === true;
 
   useEffect(() => {
     if (!token || !meQuery.data) return;
-    if (user?.id === meQuery.data.id && userRoleKey === meRoleKey) return;
+    if (user?.id === meQuery.data.id && userRoleKey === meRoleKey && userMustChange === meMustChange) return;
     useAuthStore.setState({ user: meQuery.data });
-  }, [token, meQuery.data, user?.id, userRoleKey, meRoleKey]);
+  }, [token, meQuery.data, user?.id, userRoleKey, meRoleKey, userMustChange, meMustChange]);
 
   // Refresh 60 seconds before expiry, through the shared tryRefresh() mutex so
   // a concurrent 401-driven refresh collapses to a single /auth/refresh/ POST.
@@ -53,14 +55,13 @@ export function useAuth() {
   }, [token, expiresAt]);
 
   const login = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string, expectedEpoch?: number) => {
       const tokenResponse = await apiLogin(username, password);
-      await completeSignIn(tokenResponse, async () => {
-        // Runs once the new token is installed, so a new login never shows
-        // the previous user's cached identity.
-        await queryClient.invalidateQueries({ queryKey: queryKeys.auth.me });
-        // Remove (not invalidate) the previous user's cached permissions so
-        // capability gates fail closed until the new user's are fetched.
+      return completeSignIn({ ...tokenResponse, expectedEpoch }, () => {
+        // Runs once the new token is installed. Removed, not invalidated: a
+        // failed refetch keeps the old profile, and the sync effect would
+        // copy it back over this sign-in. Permissions likewise fail closed.
+        queryClient.removeQueries({ queryKey: queryKeys.auth.me });
         queryClient.removeQueries({ queryKey: queryKeys.auth.permissions });
       });
     },
@@ -88,5 +89,12 @@ export function useAuth() {
     navigate('/login');
   }, [storeLogout, navigate, queryClient]);
 
-  return { token, user, isAdmin, isEditor, login, logout };
+  // Signed in, but no profile has loaded: neither the sign-in's nor the query's.
+  const profileFailed = !!token && !user && meQuery.isError;
+  const { refetch: refetchProfile } = meQuery;
+  const retryProfile = useCallback(() => {
+    void refetchProfile();
+  }, [refetchProfile]);
+
+  return { token, user, isAdmin, isEditor, login, logout, profileFailed, retryProfile };
 }

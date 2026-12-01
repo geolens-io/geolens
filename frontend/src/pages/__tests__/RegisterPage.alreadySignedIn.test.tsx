@@ -83,6 +83,7 @@ describe('RegisterPage — authenticated user redirect (ROUTE-03)', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: new Date().toISOString(),
       },
     });
@@ -138,6 +139,7 @@ describe('RegisterPage — authenticated user redirect (ROUTE-03)', () => {
         status: 'active',
         last_login_at: null,
         can_reset_password: true,
+        must_change_password: false,
         created_at: new Date().toISOString(),
       },
     });

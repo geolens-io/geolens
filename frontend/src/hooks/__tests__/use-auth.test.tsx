@@ -1,6 +1,8 @@
 import { renderHook, act, waitFor } from '@/test/test-utils';
 import { useAuth } from '@/hooks/use-auth';
-import { useAuthStore } from '@/stores/auth-store';
+import { SIGNED_OUT, useAuthStore } from '@/stores/auth-store';
+import { takeSignInOrder } from '@/lib/auth-transport';
+import { writeStorage } from '@/lib/storage';
 import { ApiError } from '@/api/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
@@ -41,6 +43,7 @@ function mockUser(overrides?: Partial<UserResponse>): UserResponse {
     status: 'active',
     last_login_at: null,
     can_reset_password: true,
+    must_change_password: false,
     created_at: '2025-01-01T00:00:00Z',
     roles: ['viewer'],
     ...overrides,
@@ -142,7 +145,7 @@ describe('useAuth', () => {
 
     const { result } = renderHook(() => useAuth());
 
-    let pending!: Promise<void>;
+    let pending!: Promise<unknown>;
     act(() => {
       pending = result.current.login('user', 'pass');
     });
@@ -157,6 +160,69 @@ describe('useAuth', () => {
     expect(useAuthStore.getState().token).toBeNull();
     expect(useAuthStore.getState().user).toBeNull();
     expect(mockRevokeCurrentSession).toHaveBeenCalledExactlyOnceWith('issued-a');
+  });
+
+  describe('a sign-in another tab moved the session under', () => {
+    function pendingLogin() {
+      useAuthStore.setState({ token: 'this-tab', sessionId: 'session-a', user: null });
+      const startedUnder = useAuthStore.getState().sessionEpoch;
+      let issue!: (value: TokenResponse & { order?: number }) => void;
+      mockLogin.mockReturnValueOnce(new Promise<TokenResponse>((resolve) => { issue = resolve; }));
+      const { result } = renderHook(() => useAuth());
+      let outcome!: Promise<unknown>;
+      act(() => {
+        outcome = result.current.login('testuser', 'new-password', startedUnder);
+      });
+      const finish = async (order?: number) => {
+        await act(async () => {
+          issue({ access_token: 'issued-token', refresh_token: null, token_type: 'bearer', expires_in: 900, order });
+          await outcome.catch(() => {});
+        });
+        return outcome;
+      };
+      return finish;
+    }
+    const adoptOtherTab = () =>
+      useAuthStore.setState((state) => ({ token: null, sessionId: 'session-b', sessionEpoch: state.sessionEpoch + 1 }));
+
+    it('revokes it when the other tab signed out', async () => {
+      const finish = pendingLogin();
+      useAuthStore.setState((state) => ({ ...SIGNED_OUT, sessionEpoch: state.sessionEpoch + 1 }));
+
+      await expect(finish(takeSignInOrder())).resolves.toBe('superseded');
+      expect(useAuthStore.getState().token).toBeNull();
+      expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
+    });
+
+    it('revokes it when the other tab signed in after it', async () => {
+      const finish = pendingLogin();
+      const mine = takeSignInOrder();
+      takeSignInOrder();
+      adoptOtherTab();
+
+      await expect(finish(mine)).resolves.toBe('superseded');
+      expect(useAuthStore.getState().sessionId).toBe('session-b');
+      expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
+    });
+
+    it('revokes it when another tab recorded a later sign-in in storage', async () => {
+      const finish = pendingLogin();
+      const mine = takeSignInOrder();
+      writeStorage('geolens-auth-order', String(mine + 1));
+      adoptOtherTab();
+
+      await expect(finish(mine)).resolves.toBe('superseded');
+      expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
+    });
+
+    it('installs it when the other tab signed in before it, since it holds the cookie', async () => {
+      const finish = pendingLogin();
+      adoptOtherTab();
+
+      await expect(finish(takeSignInOrder())).resolves.toBe('current');
+      expect(useAuthStore.getState().token).toBe('issued-token');
+      expect(mockRevokeCurrentSession).not.toHaveBeenCalled();
+    });
   });
 
   // Login installs the refresh cookie before getMe() runs, so a
@@ -332,6 +398,91 @@ describe('useAuth', () => {
       }
       // Auth store must reflect user B
       expect(useAuthStore.getState().user?.id).toBe('B');
+    });
+
+    it('keeps the profile a sign-in loaded when the cached profile fails to refetch', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useAuthStore.setState({ token: 'old-token', user: mockUser({ must_change_password: true }) });
+      queryClient.setQueryData(queryKeys.auth.me, mockUser({ must_change_password: true }));
+      mockGetMe.mockReset();
+      mockGetMe
+        .mockResolvedValueOnce(mockUser({ must_change_password: false }))
+        .mockRejectedValue(new ApiError('offline', 503));
+      mockLogin.mockResolvedValueOnce({
+        access_token: 'new-token',
+        refresh_token: 'new-refresh',
+        token_type: 'bearer',
+        expires_in: 900,
+      });
+
+      const { result } = renderWithQueryClient(queryClient);
+      await act(async () => {
+        await result.current.login('testuser', 'new-password');
+      });
+
+      await waitFor(() => expect(mockGetMe).toHaveBeenCalled());
+      expect(useAuthStore.getState().user?.must_change_password).toBe(false);
+      expect(result.current.user?.must_change_password).toBe(false);
+    });
+
+    it('reports the profile as failed, not the pre-sign-in copy, when every profile request fails', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const before = mockUser({ must_change_password: true });
+      useAuthStore.setState({ token: 'old-token', user: before });
+      queryClient.setQueryData(queryKeys.auth.me, before);
+      mockGetMe.mockReset();
+      mockGetMe.mockRejectedValue(new ApiError('offline', 503));
+      mockLogin.mockResolvedValueOnce({
+        access_token: 'new-token',
+        refresh_token: 'new-refresh',
+        token_type: 'bearer',
+        expires_in: 900,
+      });
+
+      const { result } = renderWithQueryClient(queryClient);
+      await act(async () => {
+        await result.current.login('testuser', 'new-password');
+      });
+
+      await waitFor(() => expect(result.current.profileFailed).toBe(true));
+      expect(result.current.user).toBeNull();
+      expect(useAuthStore.getState().token).toBe('new-token');
+    });
+
+    it('does not report a failed profile load once a profile is signed in', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useAuthStore.setState({ token: 'live-token', user: mockUser() });
+      mockGetMe.mockReset();
+      mockGetMe.mockRejectedValue(new ApiError('offline', 503));
+
+      const { result } = renderWithQueryClient(queryClient);
+      await waitFor(() => expect(queryClient.getQueryState(queryKeys.auth.me)?.status).toBe('error'));
+
+      expect(result.current.profileFailed).toBe(false);
+      expect(result.current.user?.id).toBe('1');
+    });
+
+    it('reports a profile that failed to load and loads it on retry', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useAuthStore.setState({ token: 'live-token', user: null });
+      mockGetMe.mockReset();
+      mockGetMe.mockRejectedValueOnce(new ApiError('offline', 503)).mockResolvedValue(mockUser());
+
+      const { result } = renderWithQueryClient(queryClient);
+      await waitFor(() => expect(result.current.profileFailed).toBe(true));
+      expect(useAuthStore.getState().token).toBe('live-token');
+
+      act(() => result.current.retryProfile());
+      await waitFor(() => expect(result.current.user?.id).toBe('1'));
+      expect(result.current.profileFailed).toBe(false);
     });
 
     it('removes [auth,me] from cache on logout', async () => {
