@@ -1,23 +1,15 @@
 /**
- * Regression lock (PERF-07): the catalog home page must not download the
- * map-vendor chunk before any map shows.
+ * The catalog home page must not download the map-vendor chunk before any map
+ * shows.
  *
- * Why the entry chunk pulled it in: Vite inlines its __vitePreload helper
- * into the entry chunk, and that helper statically imports every lazy
- * chunk, so the entry transitively imported map-vendor and index.html
- * carried its preload links. The fix is one line in manualChunks: the
- * preload helper goes to app-vendor (already a static import of the
- * entry), so the entry no longer pulls map-vendor in. Filtering the
- * preload list or stripping the stylesheet link cannot fix this — the
- * helper would add the stylesheet back at runtime — so neither mechanism
- * exists in the config anymore.
- *
- * The config-function checks below lock that routing in place, but they
- * pass either way for a wrong fix, so the built-output checks are the
- * real proof: they run a production build and assert index.html carries
- * no map-vendor link, the entry chunk has no static import of
- * map-vendor, and the map code is still emitted and reachable from a map
- * chunk (a dataset page still loads it on demand).
+ * Left to the bundler, Vite's __vitePreload helper can land in map-vendor, and
+ * the entry then imports map-vendor statically to reach it; manualChunks sends
+ * the helper to app-vendor instead. Filtering the preload list or stripping the
+ * stylesheet link doesn't help, since the helper adds the stylesheet back at
+ * runtime. The config checks pass for a wrong fix too, so the built-output
+ * checks are the proof: a production build's index.html has no map-vendor
+ * link, its entry chunk has no static import of map-vendor, and a map chunk
+ * still reaches it.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -66,7 +58,7 @@ function pluginNames(): string[] {
     .map((plugin) => plugin.name);
 }
 
-describe("PERF-07: manualChunks routes the preload helper away from the entry", () => {
+describe("manualChunks routes the preload helper away from the entry", () => {
   it("sends Vite's preload helper to app-vendor", () => {
     // The helper is a virtual module; this is the id Rollup sees.
     expect(manualChunks("\0vite/preload-helper.js")).toBe("app-vendor");
@@ -100,14 +92,23 @@ describe("PERF-07: manualChunks routes the preload helper away from the entry", 
   });
 });
 
-describe("PERF-07: built output carries no map-vendor on first visit", () => {
+describe("The built output carries no map-vendor on first visit", () => {
   let indexHtml: string;
   let entryFile: string;
   let entrySource: string;
   let assetFiles: string[];
 
   beforeAll(async () => {
-    await build({ configFile: configPath, logLevel: "silent" });
+    // Vitest runs with NODE_ENV=test, which Vite keeps, and would build a
+    // development graph rather than what `npm run build` ships.
+    const nodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await build({ configFile: configPath, logLevel: "silent" });
+    } finally {
+      if (nodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = nodeEnv;
+    }
     indexHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf-8");
     const scriptMatch = indexHtml.match(
       /<script type="module"[^>]*src="\/assets\/(index-[^"]+\.js)"/,
