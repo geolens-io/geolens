@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.core.public_urls import desktop_entry_serves
 from app.modules.auth.dependencies import _basic_password
 from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.modules.catalog.search import cache as search_cache
 from tests.factories import create_raster_dataset, create_user
 
 pytestmark = pytest.mark.anyio
@@ -664,17 +665,30 @@ async def test_the_api_root_answers_anonymous_callers_as_before(
         f"/collections/{public.id}/items",
     ]
 
-    def stable(resp):
-        assert resp.status_code == 200, resp.text
-        return {**resp.json(), "timeStamp": None}
+    def stable(body):
+        return {**body, "timeStamp": None}
 
-    before = [stable(await client.get(path)) for path in paths]
+    async def read_all():
+        # Anonymous collection metadata is cached per process for a minute, so
+        # without this a read can return an earlier test's catalog, or the copy
+        # the first read cached, instead of what this test's calls left behind.
+        search_cache._COLLECTION_META_CACHE.clear()
+        bodies = []
+        for path in paths:
+            resp = await client.get(path)
+            assert resp.status_code == 200, resp.text
+            bodies.append(resp.json())
+        return bodies
+
+    before = await read_all()
     for path in _entry_paths(private, public):
         await client.get(path, headers=_basic(key))
-    after = [stable(await client.get(path)) for path in paths]
+    after = await read_all()
 
-    assert before == after
+    assert [stable(body) for body in before] == [stable(body) for body in after]
     assert not any("/desktop" in link["href"] for link in _links(after))
+    listed = {entry["id"] for entry in after[2]["collections"]}
+    assert not listed & {str(dataset.id) for dataset in datasets[:2]}
     assert (await client.get(f"/collections/{private.id}")).status_code == 404
 
 
