@@ -2070,6 +2070,11 @@ jobs:
         # Test files count as consumers, so this is knip's default mode; see knip.jsonc.
         run: npm run knip
 
+      - name: Production build
+        # Only a production build writes the third-party notices, and it fails on
+        # a bundled package with no license text; the image build runs only at release.
+        run: npm run build:app
+
   frontend-test:
     name: Frontend Tests
     needs: changes
