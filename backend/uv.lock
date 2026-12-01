@@ -897,7 +897,7 @@ requires-dist = [
     { name = "openai", specifier = ">=3.29.0,<4" },
     { name = "pgvector", specifier = ">=0.5.0" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "procrastinate", specifier = ">=3.9.0" },
+    { name = "procrastinate", specifier = ">=3.9.0,<3.12" },
     { name = "prometheus-fastapi-instrumentator", specifier = ">=8.1.0" },
     { name = "psycopg", specifier = ">=3.3.4" },
     { name = "puremagic", specifier = ">=2.2.0" },
