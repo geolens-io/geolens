@@ -1,6 +1,7 @@
 import { renderHook, act, waitFor } from '@/test/test-utils';
 import { useAuth } from '@/hooks/use-auth';
-import { useAuthStore } from '@/stores/auth-store';
+import { SIGNED_OUT, useAuthStore } from '@/stores/auth-store';
+import { takeSignInOrder } from '@/lib/auth-transport';
 import { ApiError } from '@/api/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
@@ -160,29 +161,61 @@ describe('useAuth', () => {
     expect(mockRevokeCurrentSession).toHaveBeenCalledExactlyOnceWith('issued-a');
   });
 
-  // Login installs the refresh cookie before getMe() runs, so a
-  // rejected credential must be revoked — a store reset cannot reach it.
-  it('revokes a sign-in that another tab overtook before it was installed', async () => {
-    useAuthStore.setState({ token: 'other-tab', user: null });
-    const startedUnder = useAuthStore.getState().sessionEpoch;
-    let issue!: (value: TokenResponse) => void;
-    mockLogin.mockReturnValueOnce(new Promise<TokenResponse>((resolve) => { issue = resolve; }));
-    const { result } = renderHook(() => useAuth());
+  describe('a sign-in another tab moved the session under', () => {
+    function pendingLogin() {
+      useAuthStore.setState({ token: 'this-tab', sessionId: 'session-a', user: null });
+      const startedUnder = useAuthStore.getState().sessionEpoch;
+      let issue!: (value: TokenResponse & { order?: number }) => void;
+      mockLogin.mockReturnValueOnce(new Promise<TokenResponse>((resolve) => { issue = resolve; }));
+      const { result } = renderHook(() => useAuth());
+      let outcome!: Promise<unknown>;
+      act(() => {
+        outcome = result.current.login('testuser', 'new-password', startedUnder);
+      });
+      const finish = async (order?: number) => {
+        await act(async () => {
+          issue({ access_token: 'issued-token', refresh_token: null, token_type: 'bearer', expires_in: 900, order });
+          await outcome.catch(() => {});
+        });
+        return outcome;
+      };
+      return finish;
+    }
+    const adoptOtherTab = () =>
+      useAuthStore.setState((state) => ({ token: null, sessionId: 'session-b', sessionEpoch: state.sessionEpoch + 1 }));
 
-    let outcome: Promise<unknown>;
-    act(() => {
-      outcome = result.current.login('testuser', 'new-password', startedUnder);
-    });
-    useAuthStore.setState((state) => ({ token: 'newer-tab', sessionEpoch: state.sessionEpoch + 1 }));
-    await act(async () => {
-      issue({ access_token: 'issued-token', refresh_token: null, token_type: 'bearer', expires_in: 900 });
-      await expect(outcome).resolves.toBe('superseded');
+    it('revokes it when the other tab signed out', async () => {
+      const finish = pendingLogin();
+      useAuthStore.setState((state) => ({ ...SIGNED_OUT, sessionEpoch: state.sessionEpoch + 1 }));
+
+      await expect(finish(takeSignInOrder())).resolves.toBe('superseded');
+      expect(useAuthStore.getState().token).toBeNull();
+      expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
     });
 
-    expect(useAuthStore.getState().token).toBe('newer-tab');
-    expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
+    it('revokes it when the other tab signed in after it', async () => {
+      const finish = pendingLogin();
+      const mine = takeSignInOrder();
+      takeSignInOrder();
+      adoptOtherTab();
+
+      await expect(finish(mine)).resolves.toBe('superseded');
+      expect(useAuthStore.getState().sessionId).toBe('session-b');
+      expect(mockRevokeCurrentSession).toHaveBeenCalledWith('issued-token');
+    });
+
+    it('installs it when the other tab signed in before it, since it holds the cookie', async () => {
+      const finish = pendingLogin();
+      adoptOtherTab();
+
+      await expect(finish(takeSignInOrder())).resolves.toBe('current');
+      expect(useAuthStore.getState().token).toBe('issued-token');
+      expect(mockRevokeCurrentSession).not.toHaveBeenCalled();
+    });
   });
 
+  // Login installs the refresh cookie before getMe() runs, so a
+  // rejected credential must be revoked — a store reset cannot reach it.
   it('revokes the session when getMe rejects the credential after a login', async () => {
     mockLogin.mockResolvedValueOnce({
       access_token: 'abc',

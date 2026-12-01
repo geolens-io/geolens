@@ -103,6 +103,11 @@ export function takeSignInOrder(): number {
   return latestSignInOrder;
 }
 
+/** Whether any tab has numbered a sign-in after the one numbered `order`. */
+export function newerSignInRecorded(order: number): boolean {
+  return Math.max(storedSignInOrder(), latestSignInOrder) > order;
+}
+
 /**
  * Place another tab's sign-in numbered `order` against the latest one this
  * tab knows of, recording it when it is newer. Notices arrive after the
