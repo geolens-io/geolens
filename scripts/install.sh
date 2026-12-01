@@ -383,17 +383,19 @@ ensure_admin_credentials() {
       admin_password="$(generate_password)"
       generated_admin_pw=true
     fi
-    # The marker goes first: a run stopped between the two writes, then rerun,
-    # keeps the credentials and never reaches this branch again.
+    # Record what the marker refers to first, so a run stopped between the
+    # two writes leaves the marker unset: the interrupted state never claims
+    # a generated password it cannot describe. A rerun regenerates the
+    # password and records both values together.
     if [ "$generated_admin_pw" = "true" ] && [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
       # The admin created from it must choose a new password at first sign-in.
       # `make dev-init` skips this: smoke and e2e sign-ins use the .env password.
-      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
       # Record what the marker refers to, so seeding only trusts it while the
       # password still hashes to this value: a password the operator replaced
       # afterwards, or an old one left by a run stopped before the password
       # write below, is never forced to change.
       update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH "$(printf '%s' "$admin_password" | sha256_hex)"
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
     elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
       # A value left from an earlier generated password no longer describes this one.
       update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false

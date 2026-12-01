@@ -231,7 +231,7 @@ async def _seed(
     generated: bool,
     user_count: int,
     password: str = "Seeded-Admin-1",
-    password_hash: str | None = None,
+    password_hash: str = "",
 ) -> list:
     import app.core.db as db_module
     from app.core.config import settings
@@ -241,15 +241,15 @@ async def _seed(
     monkeypatch.setattr(db_module, "async_session", lambda: session)
     monkeypatch.setattr(settings, "geolens_admin_password_generated", generated)
     monkeypatch.setattr(settings, "geolens_admin_password", SecretStr(password))
-    if password_hash is not None:
-        monkeypatch.setattr(
-            settings, "geolens_admin_password_generated_hash", password_hash
-        )
+    monkeypatch.setattr(
+        settings, "geolens_admin_password_generated_hash", password_hash
+    )
     await seeding.seed_initial_admin()
     return [value for value in session.added if isinstance(value, User)]
 
 
 def _sha256(value: str) -> str:
+    # codeql[py/weak-sensitive-data-hashing] test-only digest: compares a recorded fingerprint, not password storage
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
