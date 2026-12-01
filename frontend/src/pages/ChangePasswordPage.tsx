@@ -76,10 +76,18 @@ export function ChangePasswordPage() {
     }
     setError(null);
     setWorking(true);
+    const epoch = useAuthStore.getState().sessionEpoch;
+    const sessionMoved = () => useAuthStore.getState().sessionEpoch !== epoch;
     try {
       await changePassword(current, next);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('changePassword.failed'));
+      setWorking(false);
+      return;
+    }
+    if (sessionMoved()) {
+      // Another tab signed in or out meanwhile; signing in here would replace it.
+      toast.success(t('changePassword.signInAgain'));
       setWorking(false);
       return;
     }
@@ -88,7 +96,7 @@ export function ChangePasswordPage() {
       await login(username, next);
       toast.success(t('changePassword.success'));
     } catch {
-      useAuthStore.getState().logout();
+      if (!sessionMoved()) useAuthStore.getState().logout();
       toast.success(t('changePassword.signInAgain'));
     } finally {
       setWorking(false);

@@ -22,6 +22,7 @@ const auth = vi.hoisted(() => ({
 vi.mock('@/hooks/use-auth', () => ({ useAuth: () => auth }));
 
 import { changePassword } from '@/api/auth';
+import { toast } from 'sonner';
 import { ChangePasswordPage } from '../ChangePasswordPage';
 
 const mockedChange = vi.mocked(changePassword);
@@ -95,6 +96,19 @@ describe('ChangePasswordPage', () => {
     renderAt('/maps');
 
     expect(await screen.findByText('MAPS PAGE')).toBeInTheDocument();
+  });
+
+  it('leaves a session another tab started during the change alone', async () => {
+    mockedChange.mockImplementation(async () => {
+      useAuthStore.setState((state) => ({ token: 'other-tab', sessionEpoch: state.sessionEpoch + 1 }));
+    });
+    renderAt();
+
+    await fill('generated-secret', 'My-New-Password-1');
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Password changed. Sign in with your new password.'));
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().token).toBe('other-tab');
   });
 
   it('offers a retry and sign-out when the profile fails to load', async () => {
