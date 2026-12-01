@@ -17,7 +17,8 @@ from app.processing.embeddings.models import RecordEmbedding
 
 from tests.factories import get_user_id
 
-# Vector band this file owns; the other search suites use 40, 70, 90 and 800+.
+# Vector band this file owns; committed vectors outlive a test, so another
+# test's vector in this band would join these results.
 _BAND_LO = 130
 _SEMANTIC_ONLY_QUERY = "zzznolexicalfacetsxyz"
 
