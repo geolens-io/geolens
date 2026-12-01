@@ -1,5 +1,8 @@
 """Boot-time seeding of the default roles and the first admin account."""
 
+import hashlib
+import hmac
+
 import structlog
 from sqlalchemy import func, select, text
 
@@ -47,13 +50,39 @@ async def seed_roles() -> None:
         await session.commit()
 
 
+def _admin_password_is_generated() -> bool:
+    """Whether the admin password in settings is the one the installer generated.
+
+    The marker alone cannot say that: an operator may replace the generated
+    password in .env before the first start, and a run stopped between the
+    installer's marker write and its password write leaves the old password
+    under the marker. The installer records the SHA-256 of the password it
+    generated beside the marker, so when a hash is present the password has
+    to match it. A missing hash means the install predates the recording, so
+    the marker is trusted as before; a hash that is not a SHA-256 digest
+    cannot be matched either, so the marker is trusted too rather than
+    silently dropping a first sign-in password change.
+    """
+    if not settings.geolens_admin_password_generated:
+        return False
+    recorded = settings.geolens_admin_password_generated_hash.strip().lower()
+    if not recorded:
+        return True
+    if len(recorded) != 64 or not all(c in "0123456789abcdef" for c in recorded):
+        return True
+    digest = hashlib.sha256(
+        settings.geolens_admin_password.get_secret_value().encode("utf-8")
+    ).hexdigest()
+    return hmac.compare_digest(recorded, digest)
+
+
 async def seed_initial_admin() -> None:
     """Create an initial admin user if none exist.
 
     Uses GEOLENS_ADMIN_USERNAME/_PASSWORD from settings. The admin must
-    change that password at first sign-in when
-    GEOLENS_ADMIN_PASSWORD_GENERATED says the installer generated it; an
-    existing admin is never touched. Concurrency-safe via
+    change that password at first sign-in when the installer generated it,
+    judged by _admin_password_is_generated(); an existing admin is never
+    touched. Concurrency-safe via
     the xact-scoped advisory lock: without it, concurrent uvicorn workers on
     a fresh DB would race the INSERT and the loser's UniqueViolationError
     would leave admin login 401 on every fresh install.
@@ -74,7 +103,7 @@ async def seed_initial_admin() -> None:
                     settings.geolens_admin_password.get_secret_value()
                 ),
                 is_active=True,
-                must_change_password=settings.geolens_admin_password_generated,
+                must_change_password=_admin_password_is_generated(),
             )
             session.add(admin_user)
             await session.flush()

@@ -48,7 +48,7 @@ grep -q 'generated_admin_pw=true' "$INSTALL_SH" \
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pgfns="$work/pgfns.sh"
-for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value ensure_admin_credentials say_generated_admin_login; do
+for fn in generate_jwt_secret generate_password sha256_hex get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value ensure_admin_credentials say_generated_admin_login; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" {f=1} f{print} f&&/^}/{exit}' "$INSTALL_SH" >>"$pgfns"
 done
 say() { :; }
@@ -175,18 +175,31 @@ write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 run_admin
 [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
   || { echo "FAIL: a generated admin password was not marked generated"; exit 1; }
+# The marker records what it refers to: the hash of the generated password.
+generated_pw="$(get_env_value GEOLENS_ADMIN_PASSWORD)"
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH)" = "$(printf '%s' "$generated_pw" | sha256_hex)" ] \
+  || { echo "FAIL: the generated admin password's hash was not recorded"; exit 1; }
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 ( export GEOLENS_DEV_INSTALL=1; run_admin )
 [ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
   || { echo "FAIL: make dev-init's generated admin password was marked generated"; exit 1; }
+[ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH)" ] \
+  || { echo "FAIL: make dev-init's generated admin password recorded a hash"; exit 1; }
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 run_admin 'Operator-Chosen-1'
 [ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ] \
   || { echo "FAIL: an operator's admin password was marked generated"; exit 1; }
+stale_hash="$(printf '%s' 'Old-Generated-1' | sha256_hex)"
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD=\nGEOLENS_ADMIN_PASSWORD_GENERATED=true'
 run_admin 'Operator-Chosen-1'
 [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = false ] \
   || { echo "FAIL: a stale generated marker survived an operator's password"; exit 1; }
+write_env "GEOLENS_ADMIN_USERNAME=\\nGEOLENS_ADMIN_PASSWORD=\\nGEOLENS_ADMIN_PASSWORD_GENERATED=true\\nGEOLENS_ADMIN_PASSWORD_GENERATED_HASH=$stale_hash"
+run_admin 'Operator-Chosen-1'
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = false ] \
+  || { echo "FAIL: a stale generated marker survived an operator's password"; exit 1; }
+[ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH)" ] \
+  || { echo "FAIL: a stale generated hash survived an operator's password"; exit 1; }
 # The closing banner promises a password change only where the marker is written.
 # say_generated_admin_login reads generated_admin_pw from the caller.
 # shellcheck disable=SC2034
@@ -204,6 +217,23 @@ write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 run_admin
 [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
   || { echo "FAIL: an install stopped after the credentials left the generated password unmarked"; exit 1; }
+# A run stopped after the marker and hash writes but before the password
+# write leaves the old password under the marker. The recorded hash still
+# describes the generated password, not the password left in .env, so first
+# startup can tell them apart; a rerun leaves the interrupted state alone.
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD=Old-Password-1'
+run_admin
+generated_pw="$(get_env_value GEOLENS_ADMIN_PASSWORD)"
+update_env_value GEOLENS_ADMIN_PASSWORD Old-Password-1
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] \
+  || { echo "FAIL: an interrupted install lost the generated marker"; exit 1; }
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH)" = "$(printf '%s' "$generated_pw" | sha256_hex)" ] \
+  || { echo "FAIL: the recorded hash no longer describes the generated password"; exit 1; }
+[ "$(printf '%s' 'Old-Password-1' | sha256_hex)" != "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH)" ] \
+  || { echo "FAIL: the old password hashes to the recorded value"; exit 1; }
+cp -p .env "$work/before"
+run_admin
+unchanged || { echo "FAIL: a rerun rewrote the interrupted install's credentials"; exit 1; }
 write_env 'GEOLENS_ADMIN_USERNAME=admin\nGEOLENS_ADMIN_PASSWORD=kept'
 run_admin
 unchanged || { echo "FAIL: existing admin credentials were changed"; exit 1; }

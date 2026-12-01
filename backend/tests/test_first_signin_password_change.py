@@ -1,9 +1,11 @@
 """A user who must change their password can only read their profile, change it and sign out."""
 
+import hashlib
 import uuid
 
 import pytest
 from httpx import AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import update
 
 from app.modules.auth.models import User
@@ -223,7 +225,14 @@ class _SeedSession:
         return None
 
 
-async def _seed(monkeypatch, *, generated: bool, user_count: int) -> list:
+async def _seed(
+    monkeypatch,
+    *,
+    generated: bool,
+    user_count: int,
+    password: str = "Seeded-Admin-1",
+    password_hash: str | None = None,
+) -> list:
     import app.core.db as db_module
     from app.core.config import settings
     from app.modules.auth import seeding
@@ -231,8 +240,17 @@ async def _seed(monkeypatch, *, generated: bool, user_count: int) -> list:
     session = _SeedSession(user_count)
     monkeypatch.setattr(db_module, "async_session", lambda: session)
     monkeypatch.setattr(settings, "geolens_admin_password_generated", generated)
+    monkeypatch.setattr(settings, "geolens_admin_password", SecretStr(password))
+    if password_hash is not None:
+        monkeypatch.setattr(
+            settings, "geolens_admin_password_generated_hash", password_hash
+        )
     await seeding.seed_initial_admin()
     return [value for value in session.added if isinstance(value, User)]
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 @pytest.mark.parametrize("generated", [True, False])
@@ -242,6 +260,58 @@ async def test_seeded_admin_must_change_only_a_generated_password(
     (admin,) = await _seed(monkeypatch, generated=generated, user_count=0)
 
     assert admin.must_change_password is generated
+
+
+@pytest.mark.parametrize(
+    "recorded_hash, expected",
+    [
+        ("match", True),
+        ("match-upper", True),
+        ("mismatch", False),
+        ("missing", True),
+        ("malformed", True),
+    ],
+)
+async def test_seeded_admin_marker_checked_against_recorded_hash(
+    monkeypatch, recorded_hash, expected
+):
+    password = "Seeded-Admin-1"
+    if recorded_hash == "match":
+        recorded = _sha256(password)
+    elif recorded_hash == "match-upper":
+        recorded = _sha256(password).upper()
+    elif recorded_hash == "mismatch":
+        # The operator replaced the generated password, or an interrupted
+        # install left the old password under the marker: either way the
+        # marker no longer describes this password.
+        recorded = _sha256("Some-Other-Password-2")
+    elif recorded_hash == "malformed":
+        recorded = "not-a-sha256-digest"
+    else:
+        # Installs that predate the recorded hash trust the marker as before.
+        recorded = ""
+    (admin,) = await _seed(
+        monkeypatch,
+        generated=True,
+        user_count=0,
+        password=password,
+        password_hash=recorded,
+    )
+
+    assert admin.must_change_password is expected
+
+
+async def test_seeded_admin_marker_still_gates_a_matching_hash(monkeypatch):
+    password = "Seeded-Admin-1"
+    (admin,) = await _seed(
+        monkeypatch,
+        generated=False,
+        user_count=0,
+        password=password,
+        password_hash=_sha256(password),
+    )
+
+    assert admin.must_change_password is False
 
 
 async def test_restart_never_flags_an_existing_admin(monkeypatch):

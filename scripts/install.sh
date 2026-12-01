@@ -96,6 +96,25 @@ generate_password() {
   printf 'Aa%s_1\n' "$(generate_jwt_secret)"
 }
 
+# SHA-256 hex of stdin, with no trailing newline added. The installer records
+# it beside GEOLENS_ADMIN_PASSWORD_GENERATED so first startup can tell whether
+# the password in .env is still the generated one.
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+    return
+  fi
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+    return
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 | awk '{print $NF}'
+    return
+  fi
+  fail "cannot hash the generated admin password: install openssl, or run on a host with sha256sum or shasum."
+}
+
 # get_env_value with the matching quotes stripped, as Compose reads .env.
 get_env_value_decoded() {
   get_env_value "$1" | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
@@ -370,9 +389,17 @@ ensure_admin_credentials() {
       # The admin created from it must choose a new password at first sign-in.
       # `make dev-init` skips this: smoke and e2e sign-ins use the .env password.
       update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
+      # Record what the marker refers to, so seeding only trusts it while the
+      # password still hashes to this value: a password the operator replaced
+      # afterwards, or an old one left by a run stopped before the password
+      # write below, is never forced to change.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH "$(printf '%s' "$admin_password" | sha256_hex)"
     elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
       # A value left from an earlier generated password no longer describes this one.
       update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false
+      if [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH)" ]; then
+        update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED_HASH ""
+      fi
     fi
     update_env_value GEOLENS_ADMIN_USERNAME "$admin_user"
     update_env_value GEOLENS_ADMIN_PASSWORD "$admin_password"

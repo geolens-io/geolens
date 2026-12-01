@@ -362,6 +362,11 @@ class Settings(
     geolens_admin_username: str
     geolens_admin_password: SecretStr
     geolens_admin_password_generated: bool = False
+    # SHA-256 hex of the password install.sh generated, recorded beside
+    # geolens_admin_password_generated so seeding can tell whether the
+    # password in .env is still the generated one. Empty on installs that
+    # predate the hash, where the marker alone is trusted as before.
+    geolens_admin_password_generated_hash: str = ""
     # When True the root route redirects anonymous visitors to the login page.
     landing_first: bool = False
     # With ENV_ONLY_CONFIG=true the admin UI cannot store
