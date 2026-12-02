@@ -128,8 +128,7 @@ async def create_embed_token_endpoint(
             detail=str(e),
         )
 
-    # Before the scope read, so the token freezes the layers the map has now,
-    # and before the revocation's cache denials, which no rollback undoes.
+    # Before the scope read, so the token freezes the layers the map has now.
     await lock_map_layers(db, map_id)
     # Waits out a change to the layers' datasets, so the scope leaves out a
     # dataset deleted meanwhile.
@@ -311,7 +310,6 @@ async def revoke_embed_token_endpoint(
         )
     await check_map_ownership(map_obj, user, db)
 
-    # Before the revocation's cache denial, which no rollback undoes.
     await lock_map_layers(db, map_id)
     token = await revoke_embed_token(db, token_id, map_id)
     if token is None:

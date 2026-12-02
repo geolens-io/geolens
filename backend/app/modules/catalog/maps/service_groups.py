@@ -320,6 +320,6 @@ async def set_map_groups(
         await touch_map(session, map_obj.id)
     map_obj.visibility = visibility
     await session.flush()
-    # Last: an embed token's revocation is cached outside this transaction.
+    # Last, so a refused write has revoked nothing.
     await retire_map_links(session, map_obj.id, previous, visibility)
     return result

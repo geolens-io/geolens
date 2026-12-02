@@ -1,5 +1,5 @@
 """The admin token revocations re-check the admin under the maps' row locks,
-before any token or cache-denial write.
+before any token write.
 
 Each test lets the request's manage_users check pass, commits a change to
 the admin's standing from a second session, and lets the request run on.

@@ -114,8 +114,7 @@ async def bulk_revoke(
     filter_tenant_id = (
         uuid.UUID(request_tenant) if is_multi_tenant() and request_tenant else None
     )
-    # Lock the maps' rows (which re-checks the admin) before any token or
-    # cache-denial write.
+    # Lock the maps' rows (which re-checks the admin) before any token write.
     maps = select(EmbedToken.map_id).where(
         EmbedToken.id.in_(body.token_ids), EmbedToken.is_active.is_(True)
     )

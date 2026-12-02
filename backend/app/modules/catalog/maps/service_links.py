@@ -1,7 +1,7 @@
 """Revoking a map's share and embed links when a write narrows it.
 
-An embed token's revocation writes a cache denial that a rollback leaves in
-place, so a write revokes only once nothing can refuse it.
+A write revokes only once nothing can refuse it, so a refused write has revoked
+nothing, whether or not its caller rolls back.
 """
 
 from __future__ import annotations

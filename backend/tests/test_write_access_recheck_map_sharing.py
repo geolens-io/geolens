@@ -1,5 +1,5 @@
 """Map share, embed token and layer-removal writes re-check the caller under
-the map row lock, before any cache denial no rollback can undo.
+the map row lock, before their first write.
 
 Each test lets the handler's guard pass, commits a change to the caller's
 standing from a second session straight after it, and lets the request run on.

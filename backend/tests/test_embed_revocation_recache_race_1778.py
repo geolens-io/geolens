@@ -1,26 +1,20 @@
-"""A request that races a revoke must not re-cache the token.
+"""A request that races a revoke must not put the token's acceptance back.
 
-Embed-token revocation invalidates the Redis positive cache BEFORE the
-caller's commit, so a concurrent request can re-cache the still-active token
-and keep it serving for 300s.
-
-The interleaving, in full:
+A revocation stamps a DENIAL under the token's cache key when it commits, and
+the validator publishes an acceptance with set_if_absent. The interleaving
+that needs both:
 
   1. A tile request for embed token T misses the validation cache.
   2. It SELECTs T's row. In READ COMMITTED a plain select does not block on the
      revoking transaction's lock, so the row still reads is_active = True.
-  3. The revoke flushes is_active = False and invalidates the cache entry. Its
-     caller has not committed yet (a share revoke commits 17 lines further down
-     router_sharing.py).
-  4. The tile request publishes its positive entry, TTL up to 300 seconds.
-  5. The revoke commits.
+  3. The revoke commits and stamps its denial.
+  4. The tile request publishes its acceptance, TTL up to 300 seconds.
 
-Every later request is served from step 4's entry, because the cache-hit path
-re-checks only expires_at, never is_active. Deleting the key at step 3
-cannot help: step 4 writes after it.
-
-So the revoke stamps a DENIAL under the key and the validator publishes with
-set_if_absent. Whichever lands first, the denial survives.
+A plain set at step 4 would replace the denial, and a delete at step 3 would
+leave set_if_absent nothing to yield to. As written, the denial stays whichever
+write lands first. The acceptance carries the generation read before the
+commit, which a validation that reads the generation after it refuses anyway;
+the denial spares that validation the row read.
 
 The tests below reproduce step 4 exactly: the cache double answers the FIRST
 get with a miss while the store already holds the revocation's denial, which is
@@ -228,7 +222,7 @@ class TestDenialReachesEveryStore:
     Redis error then served the revoked token again.
 
     Counterfactual: change ``set_authoritative`` back to ``set`` in
-    ``_deny_revoked_embed_tokens`` and the test below reads the stale positive
+    ``_write_embed_token_denials`` and the test below reads the stale positive
     back out of the fallback.
     """
 
@@ -258,18 +252,13 @@ class TestDenialReachesEveryStore:
         provider = self._layered_provider()
         monkeypatch.setattr(embed_service, "get_cache", lambda: provider)
 
-        token_hash = "a" * 64
-        key = embed_service._embed_token_cache_key(token_hash)
-        # The revoke advances the generation; a scalar-answering session is all
-        # _deny_revoked_embed_tokens needs from the database here.
-        db = AsyncMock()
-        db.scalar = AsyncMock(return_value=_TEST_GENERATION)
+        key = embed_service._embed_token_cache_key("a" * 64)
 
         # 1. Redis was down; the validation result landed in the fallback.
         await provider._fallback.set(key, {"is_valid": True}, 300)
 
-        # 2. Redis has recovered and the token is revoked.
-        await embed_service._deny_revoked_embed_tokens(db, token_hash)
+        # 2. Redis has recovered and the token's revocation commits.
+        await embed_service._write_embed_token_denials([key])
         assert await provider.get(key) == {"is_valid": False}
 
         # 3. Redis blips again inside the entry's TTL.

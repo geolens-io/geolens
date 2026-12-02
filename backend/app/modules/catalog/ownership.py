@@ -251,7 +251,6 @@ async def transfer_map_owner(
     new_owner = await _vet_new_owner(db, owner_id, EDIT_METADATA)
     await _refuse_hidden_datasets(db, map_obj.id, new_owner)
     map_obj.created_by = new_owner.id
-    # After every refusal: the revocation's cache denials outlive a rollback.
     revoked = await revoke_embed_tokens_by_map(db, map_obj.id)
     await audit_emit(
         db,
