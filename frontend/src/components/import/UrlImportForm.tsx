@@ -506,6 +506,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
         <ImportMetadataForm
           defaultName={previewData.source_filename ?? fp?.layer_name ?? ''}
           detectedCrs={raster ? previewData.crs_epsg : (fp?.crs ?? null)}
+          crsHelpText={fp?.crs_unresolved ? t('metadata.crsUnresolved') : undefined}
           onCommit={handleCommit}
           isCommitting={commitInFlight}
           isRaster={raster}

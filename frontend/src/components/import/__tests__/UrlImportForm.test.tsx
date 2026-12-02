@@ -47,12 +47,17 @@ vi.mock('../ImportPreview', () => ({
 vi.mock('../ImportMetadataForm', () => ({
   ImportMetadataForm: ({
     onCommit,
+    crsHelpText,
   }: {
     onCommit: (m: CommitImportRequest) => void;
+    crsHelpText?: string;
   }) => (
-    <button type="button" onClick={() => onCommit({ title: 'My Dataset' })}>
-      commit-stub
-    </button>
+    <>
+      <button type="button" onClick={() => onCommit({ title: 'My Dataset' })}>
+        commit-stub
+      </button>
+      {crsHelpText && <p>{crsHelpText}</p>}
+    </>
   ),
 }));
 
@@ -155,6 +160,27 @@ describe('UrlImportForm', () => {
     await waitFor(() => expect(peekUrlImport()).toBeNull());
     expect(screen.getByLabelText('urlImport.label')).toBeEnabled();
     expect(screen.queryByText('Cancelled by user')).not.toBeInTheDocument();
+  });
+
+  test('a file whose CRS reference could not be read gets the line that says so', async () => {
+    mockUploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockResolvedValue({ ...VECTOR_PREVIEW, crs: null, crs_unresolved: true });
+
+    render(<UrlImportForm />);
+    await fetchUrl('https://files.example.test/parcels.geojson');
+
+    expect(await screen.findByText('metadata.crsUnresolved')).toBeInTheDocument();
+  });
+
+  test('a file with a detected CRS gets no such line', async () => {
+    mockUploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockResolvedValue({ ...VECTOR_PREVIEW, crs_unresolved: false });
+
+    render(<UrlImportForm />);
+    await fetchUrl('https://files.example.test/roads.geojson');
+
+    await screen.findByRole('button', { name: 'commit-stub' });
+    expect(screen.queryByText('metadata.crsUnresolved')).not.toBeInTheDocument();
   });
 
   test('happy path: fetch → preview → review → commit → tracking', async () => {
