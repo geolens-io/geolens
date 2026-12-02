@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { useNavigate } from 'react-router';
+import { existingDatasetOf, toastDuplicateSource } from './duplicate-source';
 import { Globe, Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatDateTimeSmart, formatNumber } from '@/lib/format';
@@ -76,6 +78,7 @@ function msUntilExpiry(isoTime: string): number {
 
 export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
   const { t } = useTranslation('import');
+  const navigate = useNavigate();
   const [step, setStep] = useState<ServiceStep>('idle');
   const [url, setUrl] = useState(initialUrl);
   const [token, setToken] = useState('');
@@ -448,25 +451,18 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
         setStep('review');
       } catch (err) {
         if (!mountedRef.current) return;
-        if (err instanceof ApiError && err.status === 409) {
-          const body = err.body as { code?: string; existing_dataset_id?: string; existing_title?: string } | undefined;
-          if (body?.code === 'duplicate_source' && body.existing_dataset_id) {
-            const title = body.existing_title ?? t('serviceUrl.unknownDataset');
-            const msg = t('serviceUrl.alreadyRegistered', { title });
-            setError(msg);
-            // `probeResult` exists only when THIS mount started the preview; a
-            // mount adopting a session that failed while unmounted never probed,
-            // so there is no layer list to go back to. Fall back to idle rather
-            // than render a layer-select with no layers.
-            setStep(probeResult ? 'layer-select' : 'idle');
-            toast.error(msg, {
-              action: {
-                label: t('serviceUrl.viewExisting'),
-                onClick: () => { window.location.href = `/datasets/${body.existing_dataset_id}`; },
-              },
-            });
-            return;
-          }
+        const existing = existingDatasetOf(err);
+        if (existing) {
+          const title = existing.title ?? t('serviceUrl.unknownDataset');
+          const msg = t('serviceUrl.alreadyRegistered', { title });
+          setError(msg);
+          // `probeResult` exists only when THIS mount started the preview; a
+          // mount adopting a session that failed while unmounted never probed,
+          // so there is no layer list to go back to. Fall back to idle rather
+          // than render a layer-select with no layers.
+          setStep(probeResult ? 'layer-select' : 'idle');
+          toastDuplicateSource(msg, existing.id, navigate, t('serviceUrl.viewExisting'));
+          return;
         }
         const msg = err instanceof ApiError ? err.message : t('serviceUrl.previewFailed');
         setError(msg);
@@ -474,7 +470,7 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
         toast.error(msg);
       }
     },
-    [t, probeResult],
+    [t, probeResult, navigate],
   );
 
   const handleLayerSelect = async (layer: LayerInfo) => {

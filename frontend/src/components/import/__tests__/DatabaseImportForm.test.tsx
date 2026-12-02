@@ -24,6 +24,12 @@ vi.mock('@/api/ingest', async (importOriginal) => ({
   getJobStatus: (...args: unknown[]) => mockJobStatus(...args),
 }));
 
+const mockNavigate = vi.fn();
+vi.mock('react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useNavigate: () => mockNavigate,
+}));
+
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../JobProgress', () => ({
@@ -167,6 +173,29 @@ describe('DatabaseImportForm', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Already imported: "Parcels"');
     expect(screen.queryByText(/Tracking/)).not.toBeInTheDocument();
+  });
+
+  it('opens the existing dataset in the app from the toast action', async () => {
+    mockListTables.mockResolvedValue(listing([table()]));
+    mockStartImport.mockRejectedValue(
+      new ApiError('duplicate', 409, {
+        code: 'duplicate_source',
+        existing_dataset_id: 'ds/1?x',
+        existing_title: 'Parcels',
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DatabaseImportForm />);
+
+    await openReview(user, 'gis.parcels');
+    await user.click(screen.getByRole('button', { name: /import/i }));
+    await screen.findByRole('alert');
+
+    const options = vi.mocked(toast.error).mock.calls.at(-1)?.[1] as unknown as {
+      action: { onClick: () => void };
+    };
+    options.action.onClick();
+    expect(mockNavigate).toHaveBeenCalledWith('/datasets/ds%2F1%3Fx');
   });
 
   it('reports a duplicate still being imported without a link to a dataset', async () => {
