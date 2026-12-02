@@ -84,13 +84,14 @@ from app.modules.catalog.maps.service import (
     remove_layer,
 )
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.sharing import current_image_fingerprint
 from app.modules.catalog.maps.service import remove_layers_bulk
 from app.modules.catalog.maps.service_update import (
     apply_map_create,
     apply_map_update,
 )
 from app.modules.embed_tokens.service import revoke_embed_tokens_for_dropped_datasets
-from app.modules.catalog.write_recheck import refuse_stale_write
+from app.modules.catalog.write_recheck import refuse_stale_write, stale_write_error
 from app.platform.request_credential import api_key_audit_details, refuse_publish_key
 from app.platform.binary_response import binary_response
 from app.platform.storage.titiler_url import (
@@ -846,6 +847,7 @@ async def store_map_image(
 
     With ``expected_updated_at``, a map written since that value, read under
     the asset lock, is refused with 409 ``stale_write`` and nothing is stored.
+    So is an upload whose map changed the datasets it draws meanwhile.
 
     Shared by the thumbnail and social-card uploads: data-URI parse, base64,
     image verification, storage write and publication all behave the same;
@@ -910,8 +912,12 @@ async def store_map_image(
     ext = _MAP_IMAGE_EXTENSIONS.get(
         image_format or "", "jpg" if "jpeg" in header else "png"
     )
-    # A fresh key per write, never one of two names per map.
-    storage_key = new_map_asset_key(spec.storage_prefix, map_id, ext)
+    # A fresh key per write, never one of two names per map. It records the
+    # datasets the map draws now; the read gate withholds it once they change.
+    fingerprint = await current_image_fingerprint(db, map_id)
+    storage_key = new_map_asset_key(
+        spec.storage_prefix, map_id, ext, fingerprint=fingerprint
+    )
 
     storage = get_storage()
     # Object and row publish together: a failure in the update/commit would
@@ -937,6 +943,8 @@ async def store_map_image(
         # the PUT would let a stalled backend block every other writer.
         locked = await lock_map_for_asset_write(db, map_id)
         refuse_stale_write(locked.updated_at, expected_updated_at)
+        if await current_image_fingerprint(db, map_id) != fingerprint:
+            raise stale_write_error()
         previous_key = getattr(locked, spec.uri_field)
         if previous_key:
             refuse_publish_key(

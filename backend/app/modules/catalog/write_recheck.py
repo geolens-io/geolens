@@ -292,13 +292,18 @@ def refuse_stale_write(updated_at: datetime, expected: datetime | None) -> None:
     """409 ``stale_write`` when *updated_at*, read under the row lock, isn't
     the *expected* value the caller read; nothing when *expected* is None."""
     if expected is not None and updated_at != expected:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": "stale_write",
-                "message": (
-                    "This changed after it was read, so nothing was written. "
-                    "Read it again and retry."
-                ),
-            },
-        )
+        raise stale_write_error()
+
+
+def stale_write_error() -> HTTPException:
+    """The 409 ``stale_write`` refusal for a write whose subject changed."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": "stale_write",
+            "message": (
+                "This changed after it was read, so nothing was written. "
+                "Read it again and retry."
+            ),
+        },
+    )

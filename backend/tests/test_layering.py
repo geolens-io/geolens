@@ -1230,8 +1230,9 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Domain splits retain operation orchestration that spans their narrower helpers.
         # Preview operations share one sandbox concurrency and serialization boundary.
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
-        # Database commits and object publication/rollback form one asset lifecycle.
-        "backend/app/modules/catalog/maps/service_crud.py": 860,
+        # Database commits and object publication/rollback form one asset
+        # lifecycle, and the asset key carries the image's dataset stamp.
+        "backend/app/modules/catalog/maps/service_crud.py": 864,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
@@ -1500,8 +1501,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the pending password change refused at the one chokepoint.
     "backend/app/modules/auth/dependencies.py": 1060,
     # Map endpoints share response assembly, visibility and ownership checks,
-    # and the map_author key's limits on the routes it may write.
-    "backend/app/modules/catalog/maps/router.py": 1340,
+    # the map_author key's limits on the routes it may write, and the image
+    # upload's recheck that the layers it was stamped with still stand.
+    "backend/app/modules/catalog/maps/router.py": 1348,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.

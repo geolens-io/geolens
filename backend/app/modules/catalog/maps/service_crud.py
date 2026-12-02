@@ -69,7 +69,9 @@ _UNSET = object()
 _ASSETS_BUSY = "Another write to this map's assets is in progress. Retry shortly."
 
 
-def new_map_asset_key(prefix: str, map_id: uuid.UUID, ext: str) -> str:
+def new_map_asset_key(
+    prefix: str, map_id: uuid.UUID, ext: str, *, fingerprint: str | None = None
+) -> str:
     """A storage key for one map image that no later upload can reuse.
 
     A reused key (``{prefix}/{map_id}.{ext}``) lets a race outlive the row
@@ -80,9 +82,11 @@ def new_map_asset_key(prefix: str, map_id: uuid.UUID, ext: str) -> str:
 
     The extension stays last: ``get_thumbnail``/``get_og_image`` pick the
     media type with ``endswith(".jpg")``. Unversioned keys already stored keep
-    working since the row holds the key verbatim.
+    working since the row holds the key verbatim. A ``fingerprint`` of the
+    datasets the image shows goes between the random part and the extension.
     """
-    return f"{prefix}/{map_id}-{uuid.uuid4().hex}.{ext}"
+    stamp = f"-{fingerprint}" if fingerprint else ""
+    return f"{prefix}/{map_id}-{uuid.uuid4().hex}{stamp}.{ext}"
 
 
 async def lock_map_for_asset_write(

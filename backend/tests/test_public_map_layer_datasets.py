@@ -156,6 +156,10 @@ async def test_stored_images_go_only_to_callers_who_can_read_every_dataset(
         MapLayer(map_id=uuid.UUID(map_id), dataset_id=private_ds.id, sort_order=1)
     )
     await test_db_session.commit()
+    # The stored images predate that layer, so even the owner waits for new ones.
+    owner = await client.get(f"/maps/{map_id}/thumbnail/", headers=admin_auth_header)
+    assert owner.status_code == 404
+    await _store_images(client, admin_auth_header, map_id)
 
     for path in ("thumbnail", "og-image"):
         assert (await client.get(f"/maps/{map_id}/{path}/")).status_code == 404

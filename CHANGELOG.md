@@ -64,6 +64,7 @@ and releases use semantic versioning.
 
 ### Security
 - Images in feature popups no longer send this site's address to the host they load from.
+- After the datasets a map draws change, its thumbnail and share image are withheld until the map builder captures new ones. That covers removing a layer by any route, a builder save that drops one, turning terrain off or changing its dataset, and deleting a dataset the map drew; adding a layer withholds them too. Withheld images answer 404, map responses and lists show no thumbnail, and a shared link shows the site card. A stored image used to stay readable by anyone who could read the map's remaining layers, so a picture of a removed private layer outlived it. Opening the map in the builder as its owner or an admin captures new images. Images stored before this release keep being served until their next capture. An image upload now answers 409 `stale_write` when the map's layers change while it is stored.
 
 ## [1.35.0] - 2026-11-28
 

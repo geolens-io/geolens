@@ -7,8 +7,10 @@ prevents a maps-sharing/embed-token import cycle.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import any_, func, literal, or_, select
@@ -44,37 +46,95 @@ class MapEmbedScope(NamedTuple):
     tenant_id: uuid.UUID | None
 
 
-async def can_read_every_map_dataset(
+# The stamp a stored image's key carries: its map's dataset set at upload.
+_FINGERPRINT_LENGTH = 16
+_KEY_FINGERPRINT = re.compile(
+    rf"-[0-9a-f]{{32}}-([0-9a-f]{{{_FINGERPRINT_LENGTH}}})\.[a-z]+$"
+)
+
+
+def image_fingerprint(dataset_ids: Iterable[uuid.UUID]) -> str:
+    """A short, order-independent digest of a map's dataset set."""
+    joined = ",".join(sorted(str(dataset_id) for dataset_id in dataset_ids))
+    return hashlib.sha256(joined.encode()).hexdigest()[:_FINGERPRINT_LENGTH]
+
+
+def captured_fingerprint(storage_key: str) -> str | None:
+    """The fingerprint a stored image key carries; None for a key written
+    before images were stamped."""
+    match = _KEY_FINGERPRINT.search(storage_key)
+    return match.group(1) if match else None
+
+
+async def _datasets_drawn(
+    session: AsyncSession, terrain_by_map: dict[uuid.UUID, object]
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Each map's layer datasets plus its enabled terrain DEM, keyed by map id."""
+    drawn: dict[uuid.UUID, set[uuid.UUID]] = {
+        map_id: set() for map_id in terrain_by_map
+    }
+    layer_rows = await session.execute(
+        select(MapLayer.map_id, MapLayer.dataset_id).where(MapLayer.map_id.in_(drawn))
+    )
+    for map_id, dataset_id in layer_rows.all():
+        drawn[map_id].add(dataset_id)
+    for map_id, terrain in terrain_by_map.items():
+        terrain = terrain if isinstance(terrain, dict) else {}
+        if terrain.get("enabled") and terrain.get("source_dataset_id"):
+            drawn[map_id].add(uuid.UUID(str(terrain["source_dataset_id"])))
+    return drawn
+
+
+async def current_image_fingerprint(session: AsyncSession, map_id: uuid.UUID) -> str:
+    """The fingerprint of the dataset set ``map_id`` draws now.
+
+    Reads terrain as a column, so an instance loaded earlier in the session
+    can't stand in for the row.
+    """
+    terrain = await session.scalar(select(Map.terrain_config).where(Map.id == map_id))
+    drawn = await _datasets_drawn(session, {map_id: terrain})
+    return image_fingerprint(drawn[map_id])
+
+
+def _images_match(map_obj: Map, dataset_ids: set[uuid.UUID]) -> bool:
+    """Whether every stamped image key names the map's current dataset set."""
+    current = image_fingerprint(dataset_ids)
+    for key in (map_obj.thumbnail_uri, map_obj.og_image_uri):
+        stamped = captured_fingerprint(key) if key else None
+        # A key stored before images were stamped keeps being served.
+        if stamped is not None and stamped != current:
+            return False
+    return True
+
+
+async def can_read_stored_map_images(
     session: AsyncSession, map_obj: Map, user: Identity | None
 ) -> bool:
-    """Whether ``user`` can read every dataset the map draws, terrain included."""
-    return map_obj.id in await maps_with_every_dataset_readable(
+    """Whether ``user`` may fetch the map's stored thumbnail and social card."""
+    return map_obj.id in await maps_with_readable_stored_images(
         session, [map_obj], user
     )
 
 
-async def maps_with_every_dataset_readable(
+async def maps_with_readable_stored_images(
     session: AsyncSession, maps: Sequence[Map], user: Identity | None
 ) -> set[uuid.UUID]:
-    """Ids of the ``maps`` whose every dataset, terrain included, ``user`` can read.
+    """Ids of the ``maps`` whose stored images ``user`` may fetch.
 
-    A map's stored images go only to such a reader. A fixed number of queries
-    answers a whole page of maps.
+    An image shows the datasets its map drew at upload, so it is served only
+    while the map draws that same set, terrain included, and ``user`` can read
+    every dataset in it. A fixed number of queries answers a whole page of maps.
     """
     if not maps:
         return set()
-    needed: dict[uuid.UUID, set[uuid.UUID]] = {map_obj.id: set() for map_obj in maps}
-    layer_rows = await session.execute(
-        select(MapLayer.map_id, MapLayer.dataset_id).where(MapLayer.map_id.in_(needed))
+    drawn = await _datasets_drawn(
+        session, {map_obj.id: map_obj.terrain_config for map_obj in maps}
     )
-    for map_id, dataset_id in layer_rows.all():
-        needed[map_id].add(dataset_id)
-    for map_obj in maps:
-        terrain = (
-            map_obj.terrain_config if isinstance(map_obj.terrain_config, dict) else {}
-        )
-        if terrain.get("enabled") and terrain.get("source_dataset_id"):
-            needed[map_obj.id].add(uuid.UUID(str(terrain["source_dataset_id"])))
+    needed = {
+        map_obj.id: drawn[map_obj.id]
+        for map_obj in maps
+        if _images_match(map_obj, drawn[map_obj.id])
+    }
     dataset_ids = set().union(*needed.values())
     if not dataset_ids:
         return set(needed)
@@ -94,7 +154,7 @@ async def readable_thumbnail_urls(
 ) -> dict[uuid.UUID, str]:
     """Thumbnail URLs, by map id, for the ``maps`` whose thumbnail ``user`` can fetch."""
     with_thumbnail = [map_obj for map_obj in maps if map_obj.thumbnail_uri]
-    readable = await maps_with_every_dataset_readable(session, with_thumbnail, user)
+    readable = await maps_with_readable_stored_images(session, with_thumbnail, user)
     return {map_id: f"/maps/{map_id}/thumbnail/" for map_id in readable}
 
 
@@ -110,7 +170,7 @@ async def get_share_card_image_url(
     card: it carries no basemap credit, and a card has no text beside it.
     """
     if map_obj.og_image_uri and (
-        await can_read_every_map_dataset(session, map_obj, None)
+        await can_read_stored_map_images(session, map_obj, None)
     ):
         api_base = await get_public_api_url(session, request=request)
         return join_public_url(api_base, f"/maps/{map_obj.id}/og-image/")

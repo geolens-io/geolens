@@ -37,7 +37,7 @@ from app.modules.catalog.maps.service import (
     validate_public_visibility,
     with_attribute_display,
 )
-from app.modules.catalog.maps.sharing import can_read_every_map_dataset
+from app.modules.catalog.maps.sharing import can_read_stored_map_images
 from app.modules.catalog.maps.dashboard import render_dashboard
 from app.modules.catalog.maps.style_json import project_terrain_config
 from app.platform.extensions import get_permission_extension
@@ -272,14 +272,15 @@ async def _stored_image_cache_control(
     """Cache-Control for a map's stored thumbnail or OG image; None withholds it.
 
     A stored image can't leave out a layer the way live map responses do, so
-    it goes only to a caller who can read every dataset the map draws. It is
-    publicly cacheable only when an anonymous caller could read them all too,
-    and every use is revalidated, since narrowing a dataset withholds it.
+    it goes only to a caller who can read every dataset the map draws, and
+    only while the map draws the set it was captured from. It is publicly
+    cacheable only when an anonymous caller could read it too, and every use
+    is revalidated, since narrowing a dataset or changing layers withholds it.
     """
-    if not await can_read_every_map_dataset(db, map_obj, user):
+    if not await can_read_stored_map_images(db, map_obj, user):
         return None
     if map_obj.visibility in ANONYMOUS_MAP_VISIBILITIES and (
-        user is None or await can_read_every_map_dataset(db, map_obj, None)
+        user is None or await can_read_stored_map_images(db, map_obj, None)
     ):
         return "public, no-cache"
     return "private, no-cache"
@@ -291,7 +292,7 @@ async def _stored_images_readable(
     """Whether the image routes would serve ``user`` the map's stored images."""
     if not (map_obj.thumbnail_uri or map_obj.og_image_uri):
         return False
-    return await can_read_every_map_dataset(db, map_obj, user)
+    return await can_read_stored_map_images(db, map_obj, user)
 
 
 async def _stored_image_response(
