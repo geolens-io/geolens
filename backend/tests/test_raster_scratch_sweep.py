@@ -27,6 +27,7 @@ _RASTER_WRITERS = (
     "processing/ingest/tasks_raster_replace.py",
     "processing/ingest/tasks_vrt.py",
 )
+_DIRECTORY_CREATORS = {"mkdtemp", "TemporaryDirectory"}
 _TEMPFILE_CREATORS = {"mkdtemp", "mkstemp", "NamedTemporaryFile", "TemporaryDirectory"}
 
 
@@ -61,8 +62,8 @@ def staging(tmp_path) -> Path:
     return root
 
 
-def test_every_raster_tempfile_carries_a_swept_prefix() -> None:
-    """Each tempfile the raster paths create is named with a prefix the sweep knows."""
+def test_every_raster_tempfile_carries_the_prefix_its_sweep_matches() -> None:
+    """Directories carry the scratch prefix and files the copy prefix."""
     app_root = Path(cog_module.__file__).resolve().parents[2]
     unnamed: list[str] = []
     found = 0
@@ -81,7 +82,12 @@ def test_every_raster_tempfile_carries_a_swept_prefix() -> None:
                 for kw in node.keywords
                 if kw.arg == "prefix" and isinstance(kw.value, ast.Name)
             ]
-            if prefixes not in (["RASTER_SCRATCH_PREFIX"], ["RASTER_COPY_PREFIX"]):
+            expected = (
+                "RASTER_SCRATCH_PREFIX"
+                if node.func.attr in _DIRECTORY_CREATORS
+                else "RASTER_COPY_PREFIX"
+            )
+            if prefixes != [expected]:
                 unnamed.append(f"{rel}:{node.lineno}")
 
     assert found == 5
@@ -122,7 +128,7 @@ def test_a_nested_fresh_file_keeps_its_working_directory(staging) -> None:
     assert (nested / "block.bin").exists()
 
 
-@pytest.mark.parametrize("suffix", [".tif", ".TIFF", ".img", ""])
+@pytest.mark.parametrize("suffix", [".tif", ".TIFF", ".img", "", "."])
 def test_an_abandoned_overview_copy_goes_with_its_sidecar(
     staging, monkeypatch, suffix
 ) -> None:
@@ -205,6 +211,9 @@ def test_a_directory_that_is_not_raster_scratch_is_kept(staging, name) -> None:
         "geolens_raster_scratch_abcd1234",
         "tmpabcd1234.tif",
         "tmpabcd1234.tif.ovr",
+        "geolens_raster_copy_abcd1234.tif.backup",
+        "geolens_raster_copy_abcd1234.tif.ovr.bak",
+        "geolens_raster_copy_abcd1234.tif.aux.xml",
     ],
 )
 def test_a_file_that_is_not_raster_scratch_is_kept(staging, name) -> None:
@@ -215,6 +224,58 @@ def test_a_file_that_is_not_raster_scratch_is_kept(staging, name) -> None:
 
     assert sweep_orphaned_write_scratch(staging) == 0
     assert path.exists()
+
+
+def test_a_directory_that_cannot_be_removed_is_not_counted(
+    staging, monkeypatch
+) -> None:
+    stuck = _scratch_dir_with_output(staging)
+    _age(stuck / "source.cog.tif")
+    _age(stuck)
+    real_rmtree = shutil.rmtree
+
+    def _refuse(path, ignore_errors=False, **kwargs):
+        if Path(path) == stuck:
+            if ignore_errors:
+                return
+            raise PermissionError(errno.EACCES, "Permission denied")
+        real_rmtree(path, ignore_errors=ignore_errors, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", _refuse)
+
+    assert sweep_orphaned_write_scratch(staging) == 0
+    assert stuck.exists()
+
+
+def test_the_removable_part_of_a_stubborn_directory_still_goes(
+    staging, monkeypatch
+) -> None:
+    """One child that won't delete leaves the directory uncounted, not its siblings.
+
+    The first child the removal reaches is the one refused, whichever that is,
+    so a removal that stopped at its first error would leave both."""
+    stubborn = _scratch_dir_with_output(staging)
+    (stubborn / "other.bin").write_bytes(b"x")
+    children = {"source.cog.tif", "other.bin"}
+    for path in (*(stubborn / name for name in children), stubborn):
+        _age(path)
+    real_unlink = os.unlink
+    refused: list[str] = []
+
+    def _unlink(path, *args, **kwargs):
+        name = os.path.basename(os.fspath(path))
+        if name in children and (not refused or refused == [name]):
+            refused[:] = [name]
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", _unlink)
+
+    assert sweep_orphaned_write_scratch(staging) == 0
+    (kept,) = refused
+    (gone,) = children - {kept}
+    assert (stubborn / kept).exists()
+    assert not (stubborn / gone).exists()
 
 
 def test_raster_scratch_names_below_the_root_are_kept(staging) -> None:
