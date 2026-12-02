@@ -138,14 +138,15 @@ def entry_job_metadata(
 
 def replaced_dataset_gone_message(dataset: ManifestDataset) -> ManifestMessage:
     """Error A099 for an entry whose queued or running job replaces a dataset
-    deleted since: that job fails, and the key is free once it has."""
+    deleted since: that job ends without publishing, and the key is free once
+    it has."""
     return ManifestMessage(
         code=OTHER_REFUSAL,
         severity="error",
         message=(
             f"The publish of {dataset.title!r} already queued or running "
-            "replaces a dataset that has since been deleted, so it will fail "
-            "and publish nothing."
+            "replaces a dataset that has since been deleted, so it will "
+            "publish nothing."
         ),
         fix="Wait for that publish to end, then publish again to create the dataset.",
     )
