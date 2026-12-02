@@ -11558,6 +11558,12 @@ export type PreviewResponse = {
      */
     crs: number | null;
     /**
+     * Crs Unresolved
+     *
+     * True when the file declares its CRS as a link that was not followed. crs is then null, and the import needs srid_override.
+     */
+    crs_unresolved?: boolean;
+    /**
      * Geometry Type
      *
      * Detected geometry type (Point, LineString, Polygon, MultiPolygon, etc.), or null for non-spatial data.

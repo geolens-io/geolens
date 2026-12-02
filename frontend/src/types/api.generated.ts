@@ -15428,6 +15428,12 @@ export interface components {
              */
             crs: number | null;
             /**
+             * Crs Unresolved
+             * @description True when the file declares its CRS as a link that was not followed. crs is then null, and the import needs srid_override.
+             * @default false
+             */
+            crs_unresolved: boolean;
+            /**
              * Geometry Type
              * @description Detected geometry type (Point, LineString, Polygon, MultiPolygon, etc.), or null for non-spatial data.
              */
