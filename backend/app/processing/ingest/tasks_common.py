@@ -691,12 +691,17 @@ def check_missing_crs(
     has_geometry: bool,
     detected_srid: int | None,
     srid_override: int | None,
+    crs_unresolved: bool = False,
 ) -> str | None:
     """Missing-CRS gate: the error message when a spatial source declares no
-    CRS and the user gave no override, or None when ingest may proceed."""
+    CRS and the user gave no override, or None when ingest may proceed.
+
+    ``crs_unresolved`` is ogrinfo's flag for a declared CRS that could not be
+    read. Such a file is not assumed to be EPSG:4326, whatever its suffix.
+    """
     if not has_geometry or detected_srid is not None or srid_override is not None:
         return None
-    if file_path.lower().endswith(ASSUMES_4326_SUFFIXES):
+    if file_path.lower().endswith(ASSUMES_4326_SUFFIXES) and not crs_unresolved:
         return None
     return (
         "Missing CRS: no coordinate system detected. "

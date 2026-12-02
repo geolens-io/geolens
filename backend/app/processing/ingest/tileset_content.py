@@ -25,7 +25,7 @@ from app.processing.ingest.tileset import (
     check_uri,
     check_uris,
 )
-from app.processing.ingest.validation import _member_read_errors
+from app.processing.ingest.validation import member_read_errors
 
 # What the scan reads in all, across every file: the JSON it parses, and the
 # tile and GLB chunk headers it walks to find that JSON.
@@ -371,7 +371,7 @@ def scan_tileset_archive(path: str, layout: TilesetLayout) -> TilesetContents:
     scan = _Scan(json_bytes=MAX_SCANNED_JSON_BYTES, headers=MAX_CONTENT_HEADERS)
     with zipfile.ZipFile(path) as archive:
         for info, key in layout.files:
-            with _member_read_errors(key), archive.open(info) as handle:
+            with member_read_errors(key), archive.open(info) as handle:
                 _check_file(_Member(handle, key, info.file_size, scan))
     return TilesetContents(
         content_types=tuple(sorted(scan.content_types)),

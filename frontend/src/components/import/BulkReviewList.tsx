@@ -213,6 +213,7 @@ function ReviewFormBlock({
   onCommitSingle: (entryId: string, request: CommitImportRequest) => void;
   onGeometryDraftChange: (entryId: string, draft: GeometryDraft) => void;
 }) {
+  const { t } = useTranslation('import');
   const preview = entry.previewData;
   if (!preview) return null;
 
@@ -240,6 +241,7 @@ function ReviewFormBlock({
       <ImportMetadataForm
         defaultName={preview.source_filename ?? entry.fileName}
         detectedCrs={raster ? preview.crs_epsg : fp?.crs ?? null}
+        crsHelpText={fp?.crs_unresolved ? t('metadata.crsUnresolved') : undefined}
         onCommit={(req) => onCommitSingle(entry.id, req)}
         isCommitting={isCommitting}
         initialRequest={entry.commitRequest}

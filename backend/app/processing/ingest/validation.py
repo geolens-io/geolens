@@ -453,7 +453,7 @@ _CORRUPT_MEMBER_ERRORS = (
 
 
 @contextmanager
-def _member_read_errors(entry: str):
+def member_read_errors(entry: str):
     """Turn a damaged member into the same refusal shape every door maps."""
     try:
         yield
@@ -466,7 +466,7 @@ def _member_read_errors(entry: str):
         ) from exc
 
 
-class _ScanBudget:
+class ScanBudget:
     """Decompressed bytes the archive scan may spend, in total.
 
     A per-member bound is not a bound: ten thousand members each just under
@@ -492,10 +492,10 @@ class _ScanBudget:
 
 
 def _member_head(
-    archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: _ScanBudget
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: ScanBudget
 ) -> bytes:
     """The leading bytes GDAL would identify this member by."""
-    with _member_read_errors(info.filename):
+    with member_read_errors(info.filename):
         with archive.open(info) as member:
             head = member.read(MEMBER_SNIFF_BYTES)
     budget.spend(len(head), info.filename)
@@ -523,10 +523,10 @@ def _copy_member_bounded(
     archive: zipfile.ZipFile,
     info: zipfile.ZipInfo,
     destination: str,
-    budget: _ScanBudget,
+    budget: ScanBudget,
 ) -> None:
     """Copy one archive member out, against the shared scan budget."""
-    with _member_read_errors(info.filename):
+    with member_read_errors(info.filename):
         with archive.open(info) as member, open(destination, "wb") as out:
             while True:
                 chunk = member.read(1024 * 1024)
@@ -561,7 +561,7 @@ def _scan_archive_members(file_path: str, filename: str | None) -> None:
         # could raise as a plain ValueError.
         raise UnsafeUploadError(str(exc), code="unsafe_upload_content") from exc
 
-    budget = _ScanBudget(MAX_DECOMPRESSED_BYTES)
+    budget = ScanBudget(MAX_DECOMPRESSED_BYTES)
     try:
         archive = zipfile.ZipFile(file_path, "r")
     except zipfile.BadZipFile as exc:

@@ -897,6 +897,7 @@ async def preview_file(
         source_filename=job.source_filename,
         columns=info["columns"],
         crs=info["srid"],
+        crs_unresolved=bool(info.get("crs_unresolved")),
         geometry_type=info["geometry_type"],
         feature_count=info["feature_count"],
         sample_rows=info["sample_rows"],

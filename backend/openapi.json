@@ -20138,6 +20138,12 @@
             "description": "Detected coordinate reference system EPSG code, or null if undetermined.",
             "title": "Crs"
           },
+          "crs_unresolved": {
+            "default": false,
+            "description": "True when the file declares its CRS as a link that was not followed. crs is then null, and the import needs srid_override.",
+            "title": "Crs Unresolved",
+            "type": "boolean"
+          },
           "geometry_type": {
             "anyOf": [
               {

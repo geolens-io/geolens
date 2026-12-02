@@ -490,6 +490,7 @@
     "crsPlaceholderDetected": "Leave blank to use detected CRS ({{crs}})",
     "crsPlaceholderEmpty": "EPSG code",
     "crsHelpText": "Override the detected CRS (EPSG code). Leave empty to use detected value.",
+    "crsUnresolved": "This file's CRS reference couldn't be read. Enter the EPSG code its coordinates use; the import fails without one.",
     "temporalStartLabel": "Start Date",
     "temporalEndLabel": "End Date",
     "temporalHelpText": "Date range for this dataset. Used for temporal search.",

@@ -67,6 +67,7 @@ from app.processing.ingest.arcgis_errors import (
     fetch_arcgis_error_detail,
 )
 from app.processing.ingest.gdal_drivers import local_input_driver_args
+from app.processing.ingest.geojson_crs import flag_unresolved_crs
 from app.core.async_io import run_in_thread_draining
 from app.processing.ingest.validation import validate_content_directives
 from app.processing.raster.vrt import gdal_service_safe_env, gdal_vector_safe_env
@@ -464,6 +465,7 @@ class OgrinfoResult(TypedDict, total=False):
     all_layers: list[dict] | None
     attachments_omitted: bool
     driver: str | None
+    crs_unresolved: bool
 
 
 class IngestionError(Exception):
@@ -913,7 +915,8 @@ async def run_ogrinfo(
     """Run ogrinfo to detect CRS and layer metadata.
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count, all_layers,
-    attachments_omitted.
+    attachments_omitted, and crs_unresolved (True, with srid None, for a GeoJSON
+    file whose CRS is a link GDAL was not allowed to fetch).
     When multiple layers exist and no layer_name is specified, all_layers lists them.
     Tries JSON output first (GDAL 3.7+), falls back to text parsing.
 
@@ -963,7 +966,7 @@ async def run_ogrinfo(
         try:
             data = json.loads(stdout.decode(errors="replace"))
             _, metadata = _extract_common_layer_metadata(data, layer_name)
-            return metadata
+            return await flag_unresolved_crs(file_path, metadata)
         except KeyError:
             # No layers in JSON output but command succeeded — return empty shell.
             return {
@@ -1001,7 +1004,7 @@ async def run_ogrinfo(
 
     result = _parse_text_ogrinfo(stdout.decode(errors="replace"))
     result["all_layers"] = None
-    return result
+    return await flag_unresolved_crs(file_path, result)
 
 
 async def run_ogrinfo_preview(
@@ -1014,8 +1017,9 @@ async def run_ogrinfo_preview(
     fallback lists no other layers when one is named.
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count,
-    columns, sample_rows, all_layers. With ``layer_name`` the keys describe that
-    layer, and all_layers still lists every layer of a multi-layer source.
+    columns, sample_rows, all_layers, and crs_unresolved as ``run_ogrinfo``
+    sets it. With ``layer_name`` the keys describe that layer, and all_layers
+    still lists every layer of a multi-layer source.
     """
     if layer_name:
         validate_layer_name_argv(layer_name)
@@ -1060,7 +1064,7 @@ async def run_ogrinfo_preview(
                     feat.get("properties", {})
                     for feat in target_layer.get("features", [])
                 ]
-                return metadata
+                return await flag_unresolved_crs(file_path, metadata)
         except KeyError:
             if not layer_name:
                 # No layers in JSON output but command succeeded — return empty shell.

@@ -45,7 +45,7 @@ from app.processing.ingest.validation import (
     MAX_CENTRAL_DIRECTORY_BYTES,
     MAX_COMPRESSION_RATIO,
     _end_record_index,
-    _member_read_errors,
+    member_read_errors,
     _validate_zip_directory_cardinality,
     _zip_directory_metadata,
     compression_refusal,
@@ -597,7 +597,7 @@ def _read_tileset_json(
             "this server reads.",
             reason="tileset_json_size",
         )
-    with _member_read_errors(name):
+    with member_read_errors(name):
         with archive.open(info) as handle:
             return parse_tileset_json(handle.read(MAX_TILESET_JSON_BYTES + 1), name)
 

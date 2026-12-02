@@ -549,11 +549,13 @@ async def ingest_file(
             geometry_type = info.get("geometry_type")
             has_geometry = geometry_type is not None
 
-            # CSV and GeoJSON default to EPSG:4326; non-spatial files need no
-            # CRS.
+            # CSV and GeoJSON default to EPSG:4326, unless the file declares a
+            # CRS that could not be read; non-spatial files need no CRS.
             from app.processing.ingest.tasks_common import ASSUMES_4326_SUFFIXES
 
-            assumes_4326 = file_path.lower().endswith(ASSUMES_4326_SUFFIXES)
+            assumes_4326 = file_path.lower().endswith(
+                ASSUMES_4326_SUFFIXES
+            ) and not info.get("crs_unresolved")
             if (
                 has_geometry
                 and srid is None

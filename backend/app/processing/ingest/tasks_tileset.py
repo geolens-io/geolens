@@ -59,7 +59,7 @@ from app.processing.ingest.tasks_staging import (
 )
 from app.processing.ingest.tileset import Tileset, inspect_tileset
 from app.processing.ingest.tileset_content import scan_tileset_archive
-from app.processing.ingest.validation import _member_read_errors
+from app.processing.ingest.validation import member_read_errors
 
 _TASK = "ingest_tileset"
 
@@ -77,7 +77,7 @@ class _MemberReader:
         self._name = name
 
     def read(self, size: int = -1) -> bytes:
-        with _member_read_errors(self._name):
+        with member_read_errors(self._name):
             return self._member.read(size)
 
 
@@ -93,7 +93,7 @@ async def unpack_tileset(path: str, tileset: Tileset, attempt_prefix: str) -> No
     with zipfile.ZipFile(path) as archive:
         for info, relative in tileset.layout.files:
             key = resolve_current_storage_key(f"{attempt_prefix}{relative}")
-            with _member_read_errors(relative):
+            with member_read_errors(relative):
                 member = archive.open(info)
             with member:
                 await storage.put(key, _MemberReader(member, relative))
