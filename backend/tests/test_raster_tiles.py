@@ -816,6 +816,96 @@ class TestPaletteRasterAuthCheck:
         assert "x-geolens-palette" not in headers
 
 
+_B1 = {"min": 10, "max": 200, "mean": 90}
+_B2 = {"min": 20, "max": 300, "mean": 95}
+_B3 = {"min": 30, "max": 400, "mean": 99}
+_B4 = {"min": 40, "max": 500, "mean": 99}
+_NO_RANGE = {"mean": 99}
+_UINT16_X3 = "rescale=0,65535&rescale=0,65535&rescale=0,65535"
+
+
+class TestRemoteStatisticsRescaleAuthCheck:
+    """A remote raster with statistics draws the bands a local one would, each
+    rescaled to its own data range, or all of them to the dtype range."""
+
+    async def _render_params(self, client, session, band_info):
+        admin_id = await _get_admin_id(session)
+        _, dataset, _ = await _create_raster_dataset(
+            session,
+            created_by=admin_id,
+            storage_backend="remote",
+            dtype="uint16",
+            band_count=len(band_info),
+            band_info=band_info,
+        )
+        resp = await client.get(
+            "/tiles/raster-auth-check/", params={"dataset_id": str(dataset.id)}
+        )
+        assert resp.status_code == 200
+        return resp.headers["x-geolens-render-params"]
+
+    @pytest.mark.parametrize(
+        ("band_info", "expected"),
+        [
+            ([_B1], "rescale=10,200"),
+            ([_B1, _B2], "bidx=1&rescale=10,200"),
+            (
+                [_B1, _B2, _B3],
+                "bidx=1&bidx=2&bidx=3&rescale=10,200&rescale=20,300&rescale=30,400",
+            ),
+            (
+                [_B1, _B2, _B3, _B4],
+                "bidx=1&bidx=2&bidx=3&rescale=10,200&rescale=20,300&rescale=30,400",
+            ),
+        ],
+        ids=["one-band", "two-bands", "three-bands", "four-bands"],
+    )
+    async def test_drawn_bands_are_selected_and_rescaled_to_their_ranges(
+        self, client: AsyncClient, test_db_session, band_info, expected
+    ):
+        """Two bands draw the first alone; the second would be read as alpha."""
+        assert await self._render_params(client, test_db_session, band_info) == expected
+
+    @pytest.mark.parametrize(
+        ("band_info", "expected"),
+        [
+            ([_NO_RANGE], "rescale=0,65535"),
+            ([_NO_RANGE, _B2], "bidx=1&rescale=0,65535"),
+            ([_B1, _NO_RANGE, _B3], f"bidx=1&bidx=2&bidx=3&{_UINT16_X3}"),
+            ([_B1, _B2, {"min": 30}], f"bidx=1&bidx=2&bidx=3&{_UINT16_X3}"),
+            ([_B1, _B2, {"max": 400}, _B4], f"bidx=1&bidx=2&bidx=3&{_UINT16_X3}"),
+        ],
+        ids=[
+            "one-band-no-min",
+            "two-bands-first-no-min",
+            "three-bands-second-no-min",
+            "three-bands-third-no-max",
+            "four-bands-third-no-min",
+        ],
+    )
+    async def test_a_drawn_band_without_a_range_keeps_the_dtype_rescale_for_all(
+        self, client: AsyncClient, test_db_session, band_info, expected
+    ):
+        """A rescale list shorter than the bands drawn stretches them all to the first."""
+        assert await self._render_params(client, test_db_session, band_info) == expected
+
+    @pytest.mark.parametrize(
+        ("band_info", "expected"),
+        [
+            ([_B1, _NO_RANGE], "bidx=1&rescale=10,200"),
+            (
+                [_B1, _B2, _B3, _NO_RANGE],
+                "bidx=1&bidx=2&bidx=3&rescale=10,200&rescale=20,300&rescale=30,400",
+            ),
+        ],
+        ids=["two-bands-second-no-min", "four-bands-fourth-no-min"],
+    )
+    async def test_a_band_that_is_not_drawn_needs_no_range(
+        self, client: AsyncClient, test_db_session, band_info, expected
+    ):
+        assert await self._render_params(client, test_db_session, band_info) == expected
+
+
 # ---------------------------------------------------------------------------
 # RBAC regression: inline raster auth vs check_dataset_access
 # ---------------------------------------------------------------------------

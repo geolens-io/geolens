@@ -1234,20 +1234,17 @@ async def raster_auth_check(
         nodata_param = _dem_nodata_param(meta.nodata)
         if nodata_param is not None:
             render_params = f"{render_params}&nodata={nodata_param}"
-    elif storage_backend == "remote" and any(
-        band.get("min") is not None for band in meta.band_info or []
+    elif storage_backend == "remote" and (
+        stats_rescale := _data_range_rescale(
+            meta.band_info or [], 3 if (meta.band_count or 1) >= 3 else 1
+        )
     ):
-        # A remote STAC import with statistics rescales to the actual data
-        # min/max instead of the fixed dtype max.
-        bi = meta.band_info
-        bc = meta.band_count or 1
-        parts: list[str] = []
-        if bc >= 3:
-            parts.extend(["bidx=1", "bidx=2", "bidx=3"])
-        for i in range(min(bc, 3) if bc >= 3 else max(bc, 1)):
-            if i < len(bi) and bi[i].get("min") is not None:
-                parts.append(f"rescale={bi[i]['min']},{bi[i]['max']}")
-        render_params = "&".join(parts)
+        # A remote STAC import rescales to the actual data min/max instead of
+        # the fixed dtype max, when every band it draws has a range. "uint8"
+        # asks the helper for the band selection alone.
+        render_params = _apply_stretch_rescale(
+            _titiler_render_params(meta.band_count, "uint8"), stats_rescale
+        )
     else:
         render_params = _titiler_render_params(meta.band_count, meta.dtype)
         dtype = (meta.dtype or "").lower()
