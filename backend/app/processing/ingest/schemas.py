@@ -101,6 +101,10 @@ class PreviewResponse(BaseModel):
     crs: int | None = Field(
         description="Detected coordinate reference system EPSG code, or null if undetermined."
     )
+    crs_unresolved: bool = Field(
+        default=False,
+        description="True when the file declares its CRS as a link that was not followed. crs is then null, and the import needs srid_override.",
+    )
     geometry_type: str | None = Field(
         description="Detected geometry type (Point, LineString, Polygon, MultiPolygon, etc.), or null for non-spatial data."
     )
