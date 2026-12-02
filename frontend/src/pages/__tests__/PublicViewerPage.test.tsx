@@ -539,16 +539,27 @@ describe('PublicViewerPage', () => {
         renderPage('/m/bad-token?embed=true');
         for (const name of [/browse catalog/i, /sign in/i]) {
           const link = screen.getByRole('link', { name });
+          expect(link).toHaveAttribute('data-slot', 'button');
           expect(link).toHaveAttribute('target', '_blank');
           expect(link).toHaveAttribute('rel', 'noopener noreferrer');
           expect(link).toHaveAccessibleName(/opens in a new tab/i);
         }
       });
 
+      it('opens both actions in a new tab for a framed share link without embed=true', () => {
+        framedMock.framed = true;
+        renderPage('/m/bad-token');
+        for (const name of [/browse catalog/i, /sign in/i]) {
+          expect(screen.getByRole('link', { name })).toHaveAttribute('target', '_blank');
+        }
+      });
+
       it('keeps them in-app outside a frame', () => {
         renderPage('/m/bad-token?embed=true');
         for (const name of [/browse catalog/i, /sign in/i]) {
-          expect(screen.getByRole('link', { name })).not.toHaveAttribute('target');
+          const link = screen.getByRole('link', { name });
+          expect(link).toHaveAttribute('data-slot', 'button');
+          expect(link).not.toHaveAttribute('target');
         }
       });
     });

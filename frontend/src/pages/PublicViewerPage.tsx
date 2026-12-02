@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ComponentProps } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useSharedMap } from '@/hooks/use-maps';
 import { useViewerLayers } from '@/components/viewer/hooks/use-viewer-layers';
@@ -41,19 +41,23 @@ function parseZoom(raw: string | null): number | null {
   return z;
 }
 
+// Button asChild merges its class and data attributes into this element, so they pass through.
 function ErrorCardLink({
   to,
   outsideFrame,
   children,
-}: {
-  to: string;
-  outsideFrame: boolean;
-  children: ReactNode;
-}) {
+  ...props
+}: Omit<ComponentProps<'a'>, 'href'> & { to: string; outsideFrame: boolean }) {
   const { t } = useTranslation('common');
-  if (!outsideFrame) return <Link to={to}>{children}</Link>;
+  if (!outsideFrame) {
+    return (
+      <Link to={to} {...props}>
+        {children}
+      </Link>
+    );
+  }
   return (
-    <a href={to} target="_blank" rel="noopener noreferrer">
+    <a href={to} target="_blank" rel="noopener noreferrer" {...props}>
       {children}
       <span className="sr-only"> {t('viewer.opensInNewTab')}</span>
     </a>
@@ -131,8 +135,9 @@ function PublicViewer() {
 
   if (isError || !data) {
     const isExpired = error instanceof ApiError && error.status === 410;
-    // The app refuses to render in a frame, so these leave it for a new tab.
-    const outsideFrame = isEmbed && isFramed();
+    // Only /m/ and story embed pages may be framed; any other route is refused by the
+    // server, so a link followed in the frame would load the full app in the host page.
+    const outsideFrame = isFramed();
     return (
       // An h-dvh column like the other branches; SiteBanner + min-h-screen
       // would overflow the viewport by the banner's height.
