@@ -946,8 +946,8 @@ async def _resolve_raster_meta(
 async def _reread_raster_meta(db: AsyncSession, dataset_id: uuid.UUID) -> bool:
     """Replace the cached raster snapshot with a fresh read; False if the read failed.
 
-    It decides nothing about access: the caller authorizes again through the
-    snapshot it leaves behind.
+    It decides nothing about access: on True the caller authorizes again
+    through the new snapshot. A read that finds the dataset gone leaves none.
     """
     try:
         await _resolve_raster_meta(db, dataset_id, reread=True)
@@ -2248,9 +2248,9 @@ async def _lead_reread(
 ) -> _Snapshot:
     """Run a claimed read on the claimant's session and publish the result.
 
-    A failed read hands every waiting request the same error. A cancelled one
-    publishes ``None``, so a waiting request takes the read over instead of
-    inheriting the cancellation.
+    A failed read hands every waiting request the same error, and a 404 also
+    drops the cached entry. A cancelled one publishes ``None``, so a waiting
+    request takes the read over instead of inheriting the cancellation.
     """
     try:
         snapshot = await read()
@@ -2258,6 +2258,13 @@ async def _lead_reread(
         with snapshots.lock:
             if snapshots.in_flight.get(key) is reread:
                 del snapshots.in_flight[key]
+            if (
+                isinstance(exc, HTTPException)
+                and exc.status_code == status.HTTP_404_NOT_FOUND
+            ):
+                # The entry describes a row that is gone. Kept, it would hold
+                # each later request to the interval before the same 404.
+                snapshots.entries.pop(key, None)
         if isinstance(exc, Exception):
             reread.set_exception(exc)
             # The claimant raises it too, so a future nobody waited on must
