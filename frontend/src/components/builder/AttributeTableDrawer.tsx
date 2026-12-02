@@ -158,6 +158,7 @@ export function AttributeTableDrawer({
         side="bottom"
         overlay={false}
         showCloseButton={false}
+        data-escape-to-map=""
         onEscapeKeyDown={(event) => event.preventDefault()}
         className="w-full gap-0 overflow-hidden border-t p-0"
         style={{ height, maxHeight }}

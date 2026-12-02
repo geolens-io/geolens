@@ -50,9 +50,15 @@ export function aggregateResult<Op extends keyof AggregateResults>(
   return (data as { result: AggregateResults[Op] }).result;
 }
 
-/** Decimals worth printing: none once a value reaches 1,000, two below that. */
+/**
+ * Decimals worth printing: none once a value reaches 1,000, two from 1 up, and
+ * enough below 1 to show two significant digits, so 0.004 doesn't read "0".
+ */
 export function aggregateFractionDigits(value: number): number {
-  return Math.abs(value) >= 1000 ? 0 : 2;
+  const magnitude = Math.abs(value);
+  if (magnitude >= 1000) return 0;
+  if (magnitude >= 1 || magnitude === 0 || !Number.isFinite(magnitude)) return 2;
+  return Math.min(Math.max(2, Math.ceil(-Math.log10(magnitude)) + 1), 20);
 }
 
 /**

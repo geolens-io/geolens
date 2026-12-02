@@ -203,7 +203,7 @@ describe('MapBuilderPage notes migration and AI rail polish', () => {
     localStorage.clear();
   });
 
-  it('does not resurrect migrated local notes when server notes are null', async () => {
+  it('shows empty notes when server notes are null, ignoring a leftover local key', async () => {
     const user = userEvent.setup();
     localStorage.setItem('geolens-map-notes-map-1', 'stale migrated note');
     mockMapData = makeMapData({ notes: null });
@@ -213,10 +213,9 @@ describe('MapBuilderPage notes migration and AI rail polish', () => {
     await user.click(document.body.querySelector('button[title="dock.notes"]') as HTMLButtonElement);
 
     expect(screen.getByPlaceholderText('dock.notesPlaceholder')).toHaveValue('');
-    expect(localStorage.getItem('geolens-map-notes-map-1')).toBeNull();
   });
 
-  it('still migrates local notes when the server response has no notes field', async () => {
+  it('ignores a local notes key when the response has no notes field', async () => {
     const user = userEvent.setup();
     localStorage.setItem('geolens-map-notes-map-1', 'legacy local note');
     const { notes: _notes, ...legacyMapData } = makeMapData();
@@ -226,7 +225,7 @@ describe('MapBuilderPage notes migration and AI rail polish', () => {
 
     await user.click(document.body.querySelector('button[title="dock.notes"]') as HTMLButtonElement);
 
-    expect(screen.getByPlaceholderText('dock.notesPlaceholder')).toHaveValue('legacy local note');
+    expect(screen.getByPlaceholderText('dock.notesPlaceholder')).toHaveValue('');
   });
 
   it('opens the AI unavailable message from the mobile rail button', async () => {

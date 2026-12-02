@@ -64,4 +64,69 @@ describe('MeasurementPlugin', () => {
     act(() => fire('click', { lngLat: { lng: 1, lat: 1 } }));
     expect(source?.data.features.filter((f) => f.geometry.type === 'Point')).toHaveLength(3);
   });
+
+  describe('Escape', () => {
+    function measured() {
+      const stub = fakeMap();
+      render(
+        <MeasurementPlugin ctx={{ mapInstance: stub.map as unknown as MaplibreMap, layers: [], mapId: 'm' }} />,
+      );
+      act(() => stub.fire('click', { lngLat: { lng: 0, lat: 0 } }));
+      act(() => stub.fire('click', { lngLat: { lng: 0, lat: 1 } }));
+      const features = () => [...stub.sources.values()][0]?.data.features.length ?? 0;
+      return { features };
+    }
+    const press = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+
+    it('clears the measurement when focus is on the page or the map', () => {
+      const { features } = measured();
+      expect(features()).toBe(3);
+      press(document.body);
+      expect(features()).toBe(0);
+    });
+
+    it('leaves the measurement alone for Escape inside an input', () => {
+      const { features } = measured();
+      const input = document.body.appendChild(document.createElement('input'));
+      press(input);
+      input.remove();
+      expect(features()).toBe(3);
+    });
+
+    it('leaves the measurement alone for Escape inside a dialog', () => {
+      const { features } = measured();
+      const dialog = document.body.appendChild(document.createElement('div'));
+      dialog.setAttribute('role', 'dialog');
+      const button = dialog.appendChild(document.createElement('button'));
+      press(button);
+      dialog.remove();
+      expect(features()).toBe(3);
+    });
+
+    it('clears the measurement for Escape inside a surface that hands Escape to the map', () => {
+      const { features } = measured();
+      const sheet = document.body.appendChild(document.createElement('div'));
+      sheet.setAttribute('role', 'dialog');
+      sheet.setAttribute('data-escape-to-map', '');
+      const button = sheet.appendChild(document.createElement('button'));
+      const keep = (e: Event) => e.preventDefault();
+      document.addEventListener('keydown', keep, true);
+      press(button);
+      document.removeEventListener('keydown', keep, true);
+      sheet.remove();
+      expect(features()).toBe(0);
+    });
+
+    it('leaves the measurement alone once another handler prevented the Escape', () => {
+      const { features } = measured();
+      const claim = (e: Event) => e.preventDefault();
+      document.body.addEventListener('keydown', claim);
+      press(document.body);
+      document.body.removeEventListener('keydown', claim);
+      expect(features()).toBe(3);
+    });
+  });
 });

@@ -7,13 +7,20 @@ import type { ParsedWidget } from './registry';
 
 /** Shows the widget's fallback when its renderer fails to load or crashes. */
 class WidgetErrorBoundary extends Component<
-  { type: string; fallback: ReactNode; children: ReactNode },
+  { type: string; config: unknown; data: unknown; fallback: ReactNode; children: ReactNode },
   { hasError: boolean }
 > {
   state = { hasError: false };
 
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+
+  componentDidUpdate(prev: { config: unknown; data: unknown }) {
+    // New input may render fine where the old one crashed.
+    if (this.state.hasError && (prev.config !== this.props.config || prev.data !== this.props.data)) {
+      this.setState({ hasError: false });
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -97,7 +104,7 @@ export function WidgetView({
     />
   );
   return (
-    <WidgetErrorBoundary type={definition.type} fallback={fallback}>
+    <WidgetErrorBoundary type={definition.type} config={instance.config} data={data} fallback={fallback}>
       <Suspense fallback={loadingFallback ?? fallback}>
         <definition.Renderer
           config={instance.config}
