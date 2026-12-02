@@ -14,10 +14,12 @@ import io
 import json
 import math
 import shutil
+import threading
 import time
 import uuid
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -564,29 +566,38 @@ class TestAgainstRealGdal:
 _SCANNED = {"driver": "GeoJSON", "geometry_type": "Point", "srid": 4326}
 
 
-@pytest.fixture
-def scans(monkeypatch):
+class _Scans:
     """Scans that start, wait to be released and end on the event loop, with
     the order they did so. Stands in for the thread a real scan runs in."""
-    order: list[tuple[str, str]] = []
-    release: dict[str, asyncio.Event] = {}
 
-    async def _scan(fn, file_path, deadline):
-        order.append(("start", file_path))
-        await release.setdefault(file_path, asyncio.Event()).wait()
-        order.append(("end", file_path))
+    def __init__(self) -> None:
+        self.order: list[tuple[str, str]] = []
+        self.release: dict[str, asyncio.Event] = {}
+        self.deadlines: dict[str, float] = {}
+
+    async def run(self, fn, file_path: str, deadline: float) -> bool:
+        self.order.append(("start", file_path))
+        self.deadlines[file_path] = deadline
+        await self.release.setdefault(file_path, asyncio.Event()).wait()
+        self.order.append(("end", file_path))
         return False
 
-    monkeypatch.setattr(geojson_crs, "run_in_thread_draining", _scan)
-    monkeypatch.setattr(geojson_crs, "_scan_turn", None)
-
-    def _start(file_path: str) -> asyncio.Task:
-        release.setdefault(file_path, asyncio.Event())
+    def start(self, file_path: str, *, held: bool = True) -> asyncio.Task:
+        """Scan ``file_path``; ``held`` until its release event is set."""
+        event = self.release.setdefault(file_path, asyncio.Event())
+        if not held:
+            event.set()
         return asyncio.ensure_future(
             geojson_crs.flag_unresolved_crs(file_path, dict(_SCANNED))
         )
 
-    return order, release, _start
+
+@pytest.fixture
+def scans(monkeypatch) -> _Scans:
+    stub = _Scans()
+    monkeypatch.setattr(geojson_crs, "run_in_thread_draining", stub.run)
+    monkeypatch.setattr(geojson_crs, "_scan_turn", None)
+    return stub
 
 
 async def _until_queued_tasks_have_run() -> None:
@@ -602,66 +613,129 @@ async def _until_queued_tasks_have_run() -> None:
 @pytest.mark.anyio
 class TestOneScanAtATime:
     async def test_two_files_are_scanned_one_after_the_other(self, scans):
-        order, release, start = scans
-        first, second = start("a"), start("b")
-        release["b"].set()
+        first, second = scans.start("a"), scans.start("b", held=False)
         await _until_queued_tasks_have_run()
-        assert order == [("start", "a")]
+        assert scans.order == [("start", "a")]
 
-        release["a"].set()
+        scans.release["a"].set()
         await asyncio.gather(first, second)
 
-        assert order == [("start", "a"), ("end", "a"), ("start", "b"), ("end", "b")]
+        assert scans.order == [
+            ("start", "a"),
+            ("end", "a"),
+            ("start", "b"),
+            ("end", "b"),
+        ]
+
+    async def test_the_wait_for_a_turn_counts_against_the_deadline(
+        self, scans, monkeypatch
+    ):
+        """The deadline a scan is handed is fixed when its caller starts to
+        wait, so time spent behind another file is not given back."""
+        now = [1000.0]
+        monkeypatch.setattr(
+            geojson_crs, "time", SimpleNamespace(monotonic=lambda: now[0])
+        )
+        bound = geojson_crs.CRS_SCAN_TIMEOUT_SECONDS
+        first, second = scans.start("a"), scans.start("b", held=False)
+        await _until_queued_tasks_have_run()
+
+        now[0] += 50
+        scans.release["a"].set()
+        await asyncio.gather(first, second)
+
+        assert scans.deadlines == {"a": 1000 + bound, "b": 1000 + bound}
 
     async def test_a_file_whose_turn_does_not_come_in_time_fails_as_a_timeout(
         self, scans, monkeypatch
     ):
-        order, release, start = scans
-        first = start("a")
+        first = scans.start("a")
         await _until_queued_tasks_have_run()
-        monkeypatch.setattr(geojson_crs, "CRS_SCAN_TIMEOUT_SECONDS", 0)
-        # The holder is let go only once the second call is waiting, so a
-        # wait with no deadline would get its turn and fail the check below.
-        asyncio.get_running_loop().call_soon(release["a"].set)
-        release["b"] = asyncio.Event()
-        release["b"].set()
+        monkeypatch.setattr(geojson_crs, "CRS_SCAN_TIMEOUT_SECONDS", 0.01)
+        waiting = scans.start("b", held=False)
+        await _until_queued_tasks_have_run()
+        # Set after the waiter's own timer, so it can only fire second. A wait
+        # with no deadline then gets its turn and fails the check below,
+        # where it would otherwise hang.
+        backstop = asyncio.get_running_loop().call_later(1, scans.release["a"].set)
 
-        with pytest.raises(ogr.IngestionError, match="timed out after 0s"):
-            await geojson_crs.flag_unresolved_crs("b", dict(_SCANNED))
+        with pytest.raises(ogr.IngestionError, match="waiting for another file"):
+            await waiting
 
+        backstop.cancel()
+        scans.release["a"].set()
         await first
-        assert order == [("start", "a"), ("end", "a")]
+        assert scans.order == [("start", "a"), ("end", "a")]
 
     async def test_a_cancelled_wait_leaves_the_turn_with_its_holder(self, scans):
-        order, release, start = scans
-        first, waiting = start("a"), start("b")
+        first, waiting = scans.start("a"), scans.start("b")
         await _until_queued_tasks_have_run()
         waiting.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiting
 
-        third = start("c")
-        release["c"].set()
+        third = scans.start("c", held=False)
         await _until_queued_tasks_have_run()
-        assert order == [("start", "a")]
+        assert scans.order == [("start", "a")]
 
-        release["a"].set()
+        scans.release["a"].set()
         await asyncio.gather(first, third)
-        assert order == [("start", "a"), ("end", "a"), ("start", "c"), ("end", "c")]
+        assert scans.order == [
+            ("start", "a"),
+            ("end", "a"),
+            ("start", "c"),
+            ("end", "c"),
+        ]
 
     async def test_a_cancelled_scan_gives_up_its_turn(self, scans):
-        order, release, start = scans
-        first = start("a")
+        first = scans.start("a")
         await _until_queued_tasks_have_run()
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
 
         assert not geojson_crs._scan_turn[1].locked()
-        second = start("b")
-        release["b"].set()
+        await scans.start("b", held=False)
+        assert scans.order == [("start", "a"), ("start", "b"), ("end", "b")]
+
+    async def test_a_cancelled_scan_keeps_its_turn_until_its_thread_is_done(
+        self, monkeypatch
+    ):
+        """With a real thread: the caller is cancelled while its scan runs,
+        and the next file is not read until that thread has returned."""
+        loop = asyncio.get_running_loop()
+        order: list[tuple[str, str]] = []
+        running, let_go = asyncio.Event(), threading.Event()
+
+        def _scan(file_path: str, deadline: float) -> bool:
+            order.append(("start", file_path))
+            if file_path == "a":
+                loop.call_soon_threadsafe(running.set)
+                let_go.wait()
+            order.append(("end", file_path))
+            return False
+
+        monkeypatch.setattr(geojson_crs, "declares_reference_crs", _scan)
+        monkeypatch.setattr(geojson_crs, "_scan_turn", None)
+        first = asyncio.ensure_future(
+            geojson_crs.flag_unresolved_crs("a", dict(_SCANNED))
+        )
+        try:
+            await running.wait()
+            first.cancel()
+            second = asyncio.ensure_future(
+                geojson_crs.flag_unresolved_crs("b", dict(_SCANNED))
+            )
+            await _until_queued_tasks_have_run()
+            assert not first.done()
+            assert order == [("start", "a")]
+        finally:
+            let_go.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await first
         await second
-        assert order == [("start", "a"), ("start", "b"), ("end", "b")]
+        assert order == [("start", "a"), ("end", "a"), ("start", "b"), ("end", "b")]
 
 
 async def _pending_job(

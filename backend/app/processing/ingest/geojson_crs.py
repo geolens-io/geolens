@@ -103,6 +103,10 @@ class CrsScanTimedOut(Exception):
     """The scan ran past its deadline."""
 
 
+class CrsScanTurnTimedOut(CrsScanTimedOut):
+    """The deadline passed while the file waited for its turn, unread."""
+
+
 class _Unreadable(Exception):
     """The document could not be followed as far as its last ``crs`` name."""
 
@@ -414,7 +418,7 @@ async def _scan_in_turn(file_path: str) -> bool:
     try:
         await asyncio.wait_for(turn.acquire(), CRS_SCAN_TIMEOUT_SECONDS)
     except TimeoutError as exc:
-        raise CrsScanTimedOut from exc
+        raise CrsScanTurnTimedOut from exc
     try:
         return await run_in_thread_draining(declares_reference_crs, file_path, deadline)
     finally:
@@ -432,7 +436,7 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
     Raises:
         IngestionError: when the file's turn and its scan together take
             longer than ``CRS_SCAN_TIMEOUT_SECONDS``, as an ogrinfo timeout
-            does.
+            does. Its message says which of the two ran out.
     """
     if (
         info.get("driver") != "GeoJSON"
@@ -446,6 +450,12 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
         # Imported here because that module imports this one.
         from app.processing.ingest.ogr import IngestionError
 
+        if isinstance(exc, CrsScanTurnTimedOut):
+            # This file was never opened, so the message is about the wait.
+            raise IngestionError(
+                f"Timed out after {CRS_SCAN_TIMEOUT_SECONDS}s waiting for another "
+                "file's CRS to be read; the server was busy, try again"
+            ) from exc
         raise IngestionError(
             f"Reading the file's CRS timed out after {CRS_SCAN_TIMEOUT_SECONDS}s; "
             "the file is too slow to read"
