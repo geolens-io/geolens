@@ -20,6 +20,7 @@ from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.refresh import verification as refresh_policy
 from app.platform.retention_column import retention_column_loss
 from app.platform.storage.local import LocalStorageProvider
+from app.processing.ingest.catalog_projection import project
 from app.processing.ingest.tasks_reupload import reupload_file
 from tests.factories import create_dataset, get_user_id
 from tests.test_postgis_refresh_1265 import _dispatch, _execute, _reload
@@ -587,6 +588,45 @@ async def test_a_retention_column_that_returns_after_a_refresh_dropped_it_delete
 
     refreshed = await _reload(session, dataset.id)
     assert [c["name"] for c in refreshed.column_info] == ["name", "extra", "seen_at"]
+    await session.commit()
+    assert dataset.id not in await retention.prune_expired_rows()
+    assert await _row_count(session, table) == 1
+    assert await _retention(session, dataset.id) == (None, None)
+    assert await _retention_clears(session, dataset.id) == [_CLEARED_FOR_MISSING]
+
+
+async def test_a_retention_column_gone_at_the_measurement_and_back_by_the_write_is_turned_off(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, tables
+) -> None:
+    """A refresh that measured the retention column gone clears retention although a column is back under the name when it writes, and the next run keeps the expired row."""
+    import app.core.db as db_module
+
+    session = test_db_session
+    dataset = await _registered_with_retention(session, tables)
+    table = dataset.table_name
+    await session.execute(text(f'ALTER TABLE "data"."{table}" DROP COLUMN seen_at'))
+    await session.commit()
+
+    async def _readd_then_project(*args, **kwargs):
+        async with db_module.async_session() as ddl:
+            await ddl.execute(text("SET LOCAL lock_timeout = '5s'"))
+            # The default dates the existing row far past the window.
+            await ddl.execute(
+                text(
+                    f'ALTER TABLE "data"."{table}" ADD COLUMN seen_at timestamptz '
+                    "DEFAULT '2001-01-01 00:00+00'"
+                )
+            )
+            await ddl.commit()
+        return await project(*args, **kwargs)
+
+    with patch(
+        "app.processing.ingest.tasks_postgis_refresh.project", new=_readd_then_project
+    ):
+        await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+
+    refreshed = await _reload(session, dataset.id)
+    assert [c["name"] for c in refreshed.column_info] == ["name", "extra"]
     await session.commit()
     assert dataset.id not in await retention.prune_expired_rows()
     assert await _row_count(session, table) == 1

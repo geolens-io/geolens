@@ -166,10 +166,11 @@ async def project(
     feature table, or an unscored measurement, is refused before anything is
     written. The tile column list loses every column the table no longer has,
     and a column that returns under a dropped name stays off it. Retention is
-    turned off, with an audit row saying why, when the dataset's live table no
-    longer has its column as a date or timestamp, so a column that returns
-    under that name deletes nothing until someone sets retention again. The
-    caller has already installed the table this publication leaves live.
+    turned off, with an audit row saying why, when the measurement found its
+    column gone or the dataset's live table no longer has it as a date or
+    timestamp, so a column that returns under that name deletes nothing until
+    someone sets retention again. The caller has already installed the table
+    this publication leaves live.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -195,10 +196,10 @@ async def project(
             "retention_days",
         ],
     )
+    diff = schema_diff(dataset, measurement)
     # Read before the assignments below: a query after them would flush the
     # dataset row early and split its one UPDATE in two.
-    retention_lost = await _lost_retention(session, dataset)
-    diff = schema_diff(dataset, measurement)
+    retention_lost = await _lost_retention(session, dataset, diff)
     was_spatial = dataset.geometry_type is not None
 
     metadata = measurement.metadata
@@ -278,22 +279,30 @@ async def project(
     return diff
 
 
-async def _lost_retention(session: AsyncSession, dataset: Any) -> dict | None:
-    """The retention setting the dataset's live table can no longer carry and why, else None.
+async def _lost_retention(
+    session: AsyncSession, dataset: Any, diff: dict
+) -> dict | None:
+    """The retention setting this projection can no longer carry and why, else None.
 
-    Judged on the live column's base type, as a retention save and the
-    retention run judge it, and only read when the dataset has retention.
+    Lost when ``diff`` lists its column as removed, whatever the live table
+    holds: a table measured before the write can have a column back under
+    that name by now. Otherwise judged on the live column's base type, as a
+    retention save and the retention run judge it. None without retention.
     """
     column = dataset.retention_column
     if column is None:
         return None
-    type_name = await column_base_type(
-        session,
-        schema=tenant_data_schema(current_tenant_var.get()),
-        table=dataset.table_name,
-        column=column,
-    )
-    reason = retention_column_loss(type_name)
+    if any(gone["name"] == column for gone in diff.get("columns_removed") or ()):
+        reason = "retention_column_missing"
+    else:
+        reason = retention_column_loss(
+            await column_base_type(
+                session,
+                schema=tenant_data_schema(current_tenant_var.get()),
+                table=dataset.table_name,
+                column=column,
+            )
+        )
     if reason is None:
         return None
     return {"column": column, "days": dataset.retention_days, "reason": reason}
