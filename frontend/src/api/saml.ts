@@ -15,6 +15,7 @@
  */
 
 import { apiFetch } from './client';
+import { API_BASE } from '@/lib/constants';
 import { translateApiErrorDetail } from '@/lib/error-map';
 import type { OAuthProviderConfig } from './settings';
 
@@ -111,7 +112,7 @@ export async function deleteSamlProvider(id: string): Promise<void> {
  * string for download/inspection.
  */
 export async function fetchSamlMetadata(slug: string): Promise<string> {
-  const response = await fetch(`/api/auth/saml/${encodeURIComponent(slug)}/metadata`);
+  const response = await fetch(`${API_BASE}/auth/saml/${encodeURIComponent(slug)}/metadata`);
   if (!response.ok) {
     let detail: unknown;
     try {
