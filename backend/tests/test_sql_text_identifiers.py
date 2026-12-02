@@ -125,9 +125,10 @@ def test_hand_quoted_values_match_the_allowlist_exactly():
         if _hand_quoted(node)
     )
     assert dict(found) == HAND_QUOTED_ALLOWLIST, (
-        "A value wrapped in double quotes by hand. Quote a column or table name "
-        "with app.platform.sql_text.quote_ident_for_text; for a value that is "
-        "not a free-form name, set its allowlist count to what is found.\n"
+        "A value wrapped in double quotes by hand. Allowlist counts may only go "
+        "down: lower an entry when a site moves to the helper. A new quoted "
+        "identifier belongs in app/platform/sql_text.py "
+        "(quote_ident_for_text inside text(), quote_ident for SQL run as written).\n"
         f"found: {dict(sorted(found.items()))}"
     )
 

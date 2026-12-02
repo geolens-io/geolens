@@ -1516,34 +1516,45 @@ async def test_execution_error_is_sanitized(
 
 
 class TestReaderRoleBinding:
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_missing_role_fails_closed_when_required(
-        self, client, test_db_session, monkeypatch
+        self, client, test_db_session, monkeypatch, as_written
     ):
         from app.platform.sandbox import executor
 
         monkeypatch.setattr(executor, "_SINGLE_TENANT_READER_ROLE", "w565_no_such_role")
         with pytest.raises(SandboxError) as exc_info:
             await execute_safe(
-                test_db_session, "SELECT 1 AS n", require_reader_role=True
+                test_db_session,
+                "SELECT 1 AS n",
+                require_reader_role=True,
+                as_written=as_written,
             )
         assert exc_info.value.category == "query_failed"
         assert exc_info.value.user_message == "Query failed"
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_missing_role_falls_back_when_not_required(
-        self, client, test_db_session, monkeypatch
+        self, client, test_db_session, monkeypatch, as_written
     ):
         """Chat's legacy compatibility fallback is pinned unchanged."""
         from app.platform.sandbox import executor
 
         monkeypatch.setattr(executor, "_SINGLE_TENANT_READER_ROLE", "w565_no_such_role")
-        result = await execute_safe(test_db_session, "SELECT 1 AS n")
+        result = await execute_safe(
+            test_db_session, "SELECT 1 AS n", as_written=as_written
+        )
         assert result.rows == [[1]]
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_present_role_executes_under_requirement(
-        self, client, test_db_session
+        self, client, test_db_session, as_written
     ):
         result = await execute_safe(
-            test_db_session, "SELECT 1 AS n", require_reader_role=True
+            test_db_session,
+            "SELECT 1 AS n",
+            require_reader_role=True,
+            as_written=as_written,
         )
         assert result.rows == [[1]]
 
