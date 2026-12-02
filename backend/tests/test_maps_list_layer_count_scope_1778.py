@@ -102,3 +102,17 @@ async def test_an_empty_page_skips_the_layer_count_query_1778():
 
     assert (maps, total) == ([], 0)
     assert len(session.sql) == 2
+
+
+@pytest.mark.anyio
+async def test_page_statement_leaves_out_the_large_card_columns():
+    """The gallery card never shows notes, bookmarks, basemap or plugin JSON."""
+    session = _RecordingSession([], [], 0)
+
+    await list_maps(session, skip=0, limit=50)
+
+    select_list = session.sql[1].split(" from ")[0]
+    for column in ("notes", "bookmarks", "basemap_config", "plugins"):
+        assert f"maps.{column}" not in select_list, select_list
+    assert "maps.dashboard_config" in select_list
+    assert "maps.terrain_config" in select_list
