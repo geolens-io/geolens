@@ -195,7 +195,7 @@ def _python_mode_details_dumps(tree: ast.AST) -> list[int]:
 
     Scope is every ``details=`` keyword argument, not just the ones passed
     straight to ``AuditEvent``/``log_action``: forwarding helpers
-    (``_propagate_record_write``, ``record_map_history_event``) take the same
+    (``_audit_record_write``, ``record_map_history_event``) take the same
     kwarg and hand it to the same columns, and a rule that only matched the
     direct calls would miss them.
 

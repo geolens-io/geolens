@@ -108,7 +108,7 @@ async def _touch_record(db: AsyncSession, record: Record, user: Identity) -> Non
 
 
 async def _audit_record_write(
-    db: AsyncSession, record_id: uuid.UUID, user: Identity, details: dict
+    db: AsyncSession, record_id: uuid.UUID, user: Identity, *, details: dict
 ) -> None:
     """Stage a ``metadata.edit`` audit event for the record's dataset.
 
@@ -302,7 +302,7 @@ async def upsert_translation_endpoint(
         db,
         record_id,
         user,
-        {
+        details={
             "resource": "translation",
             "op": "upsert",
             "language": normalized_language,
@@ -334,7 +334,7 @@ async def delete_translation_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "translation",
                 "op": "delete",
                 "language": normalize_language_tag(language),
@@ -407,7 +407,7 @@ async def create_contact_endpoint(
             db,
             record_id,
             user,
-            {"resource": "contact", "op": "create", "role": body.role},
+            details={"resource": "contact", "op": "create", "role": body.role},
         )
         await db.commit()
         await db.refresh(contact)
@@ -451,7 +451,7 @@ async def update_contact_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "contact",
                 "op": "update",
                 "fields": sorted(body.model_fields_set),
@@ -493,7 +493,7 @@ async def delete_contact_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "contact",
                 "op": "delete",
                 "contact_id": str(contact_id),
@@ -630,7 +630,7 @@ async def create_keyword_endpoint(
             db,
             record_id,
             user,
-            {"resource": "keyword", "op": "create", "keyword": body.keyword},
+            details={"resource": "keyword", "op": "create", "keyword": body.keyword},
         )
         await db.commit()
         await db.refresh(kw)
@@ -668,7 +668,7 @@ async def delete_keyword_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "keyword",
                 "op": "delete",
                 "keyword_id": str(keyword_id),
@@ -767,7 +767,7 @@ async def create_distribution_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "distribution",
                 "op": "create",
                 "distribution_type": body.distribution_type,
@@ -813,7 +813,7 @@ async def update_distribution_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "distribution",
                 "op": "update",
                 "fields": sorted(body.model_fields_set),
@@ -860,7 +860,7 @@ async def delete_distribution_endpoint(
             db,
             record_id,
             user,
-            {
+            details={
                 "resource": "distribution",
                 "op": "delete",
                 "distribution_id": str(distribution_id),

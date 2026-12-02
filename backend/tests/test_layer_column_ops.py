@@ -900,8 +900,13 @@ async def test_column_references_counts_dashboard_widgets(
     map_obj.dashboard_config = {
         "version": 2,
         "widgets": [
-            {"id": str(_uuid.uuid4()), "type": "stat", "layer_id": str(layer.id)}
-            | {"field": "value"}
+            {
+                "id": str(_uuid.uuid4()),
+                "type": "indicator",
+                "v": 1,
+                "layer_id": str(layer.id),
+                "config": {"stat": "sum", "column": "value"},
+            }
         ],
     }
     other_map.dashboard_config = {
@@ -909,9 +914,10 @@ async def test_column_references_counts_dashboard_widgets(
         "widgets": [
             {
                 "id": str(_uuid.uuid4()),
-                "type": "stat",
+                "type": "indicator",
+                "v": 1,
                 "layer_id": str(_uuid.uuid4()),
-                "field": "value",
+                "config": {"stat": "sum", "column": "value"},
             }
         ],
     }
