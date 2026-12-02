@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useSharedMap } from '@/hooks/use-maps';
 import { useViewerLayers } from '@/components/viewer/hooks/use-viewer-layers';
@@ -39,6 +39,25 @@ function parseZoom(raw: string | null): number | null {
   const z = parseFloat(raw);
   if (isNaN(z) || z < 0 || z > 24) return null;
   return z;
+}
+
+function ErrorCardLink({
+  to,
+  outsideFrame,
+  children,
+}: {
+  to: string;
+  outsideFrame: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('common');
+  if (!outsideFrame) return <Link to={to}>{children}</Link>;
+  return (
+    <a href={to} target="_blank" rel="noopener noreferrer">
+      {children}
+      <span className="sr-only"> {t('viewer.opensInNewTab')}</span>
+    </a>
+  );
 }
 
 // Keyed by share token so the basemap choice and drawn layers start fresh
@@ -112,6 +131,8 @@ function PublicViewer() {
 
   if (isError || !data) {
     const isExpired = error instanceof ApiError && error.status === 410;
+    // The app refuses to render in a frame, so these leave it for a new tab.
+    const outsideFrame = isEmbed && isFramed();
     return (
       // An h-dvh column like the other branches; SiteBanner + min-h-screen
       // would overflow the viewport by the banner's height.
@@ -155,14 +176,14 @@ function PublicViewer() {
           )}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button asChild>
-              <Link to="/">
+              <ErrorCardLink to="/" outsideFrame={outsideFrame}>
                 {t('viewer.browseCatalog', { defaultValue: 'Browse catalog' })}
-              </Link>
+              </ErrorCardLink>
             </Button>
             <Button variant="outline" asChild>
-              <Link to="/login">
+              <ErrorCardLink to="/login" outsideFrame={outsideFrame}>
                 {t('viewer.signIn', { defaultValue: 'Sign in' })}
-              </Link>
+              </ErrorCardLink>
             </Button>
           </div>
         </div>

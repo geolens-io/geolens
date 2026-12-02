@@ -249,6 +249,7 @@
     "linkRecovery": "Ask the map owner for a fresh share link if you still need access.",
     "mapError": "Map tile error — some layers may not display correctly.",
     "openMaps": "Open maps",
+    "opensInNewTab": "(opens in a new tab)",
     "signIn": "Sign in",
     "tokenError": "Failed to load map layer tokens — some layers may not display.",
     "ai": {

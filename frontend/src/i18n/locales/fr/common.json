@@ -588,6 +588,7 @@
     "linkRecovery": "Demandez au propriétaire de la carte un nouveau lien de partage si vous avez encore besoin d'accès.",
     "mapError": "Erreur de tuile — certains calques pourraient ne pas s'afficher correctement.",
     "openMaps": "Ouvrir les cartes",
+    "opensInNewTab": "(s'ouvre dans un nouvel onglet)",
     "signIn": "Se connecter",
     "tokenError": "Impossible de charger les jetons de calque — certains calques pourraient ne pas s'afficher.",
     "ai": {
