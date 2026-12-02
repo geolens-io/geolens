@@ -201,14 +201,20 @@ export function MeasurementPlugin({ ctx }: { ctx: PluginContext }) {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape') return;
       // Escape inside a field or dialog belongs to that control, not the measurement.
+      // A surface marked data-escape-to-map hands its Escape to the map, even though
+      // it prevents the default to stay open.
       const target = e.target;
-      if (
-        target instanceof Element &&
-        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="listbox"], [role="menu"]')
-      ) {
-        return;
+      const handedToMap = target instanceof Element && target.closest('[data-escape-to-map]') !== null;
+      if (!handedToMap) {
+        if (e.defaultPrevented) return;
+        if (
+          target instanceof Element &&
+          target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="listbox"], [role="menu"]')
+        ) {
+          return;
+        }
       }
       e.preventDefault();
       if (pointsRef.current.length > 0) {

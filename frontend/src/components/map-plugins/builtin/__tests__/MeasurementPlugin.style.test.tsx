@@ -106,6 +106,20 @@ describe('MeasurementPlugin', () => {
       expect(features()).toBe(3);
     });
 
+    it('clears the measurement for Escape inside a surface that hands Escape to the map', () => {
+      const { features } = measured();
+      const sheet = document.body.appendChild(document.createElement('div'));
+      sheet.setAttribute('role', 'dialog');
+      sheet.setAttribute('data-escape-to-map', '');
+      const button = sheet.appendChild(document.createElement('button'));
+      const keep = (e: Event) => e.preventDefault();
+      document.addEventListener('keydown', keep, true);
+      press(button);
+      document.removeEventListener('keydown', keep, true);
+      sheet.remove();
+      expect(features()).toBe(0);
+    });
+
     it('leaves the measurement alone once another handler prevented the Escape', () => {
       const { features } = measured();
       const claim = (e: Event) => e.preventDefault();
