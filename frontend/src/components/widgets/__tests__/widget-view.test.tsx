@@ -39,4 +39,27 @@ describe('WidgetView', () => {
     expect(await screen.findByText('text fallback')).toBeInTheDocument();
     expect(screen.queryByText('skeleton')).not.toBeInTheDocument();
   });
+
+  it('renders the widget again once its data changes after a crash', () => {
+    const Renderer = ({ data }: { data?: unknown }) => {
+      if (data === 'bad') throw new Error('bad data');
+      return <p>rendered {String(data)}</p>;
+    };
+    const definition = {
+      type: 'probe',
+      Fallback: () => <p>text fallback</p>,
+      Renderer,
+      loadRenderer: async () => ({ default: Renderer }),
+    } as unknown as AnyWidgetDefinition;
+    const parsed = {
+      ok: true,
+      definition,
+      instance: { id: 'w', type: 'probe', v: 1, config: {} },
+    } as unknown as ParsedWidget;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rerender } = render(<WidgetView parsed={parsed} data="bad" />);
+    expect(screen.getByText('text fallback')).toBeInTheDocument();
+    rerender(<WidgetView parsed={parsed} data="good" />);
+    expect(screen.getByText('rendered good')).toBeInTheDocument();
+  });
 });
