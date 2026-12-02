@@ -5,25 +5,30 @@ GDAL would have to fetch. Uploads are read with no outbound connections, so
 the fetch fails and GDAL falls back to WGS 84 without saying so. ogrinfo's
 report cannot tell that fallback from a real WGS 84 file; the file can.
 
-The document is read as a stream, in one pass and in constant memory, and
-the link is never followed. The reading of the ``crs`` member mirrors GDAL's:
-member names match without regard to ASCII case, a repeated name keeps its
-first position and its last value, and the first match is the one used.
+The file is read as a stream, at most twice, and the link is never followed.
+The first read looks for text that could spell a ``crs`` member name; a file
+with none is answered there. Otherwise the second read follows the document
+as far as the last such text and keeps the root object's ``crs`` members,
+read as GDAL reads them: names match without regard to ASCII case and end at
+an escaped NUL, a repeated name keeps its first position and its last value,
+and the first match is the one used. Text GDAL would take as a comment is not
+followed; such a document counts as unresolved.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 import zipfile
-from collections.abc import Callable
-from typing import IO, TYPE_CHECKING
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
 
 from app.core.async_io import run_in_thread_draining
 from app.processing.ingest.validation import (
     MAX_DECOMPRESSED_BYTES,
-    _member_read_errors,
-    _ScanBudget,
+    ScanBudget,
+    member_read_errors,
     validate_zip_safety,
 )
 
@@ -35,9 +40,6 @@ if TYPE_CHECKING:
 GEOJSON_FALLBACK_SRIDS = (None, 4326, 4979)
 
 _CHUNK_BYTES = 1024 * 1024
-# The longest spelling of a three-letter member name: each letter as a
-# \uXXXX escape, plus the quotes.
-_KEY_MAX_BYTES = 20
 # A CRS member is a few hundred bytes. One past this cannot be read here and
 # counts as unresolved rather than as absent.
 _CRS_MEMBER_MAX_BYTES = 64 * 1024
@@ -57,27 +59,45 @@ _STRING = re.compile(
     re.S,
 )
 # A run of whole strings with the punctuation, numbers and literals between
-# them, the quote of a string the chunk cuts short, a brace, or a run of
-# array brackets with the numbers between them. Runs keep the token count
-# near the number of objects, not the number of values.
+# them, the quote of a string the chunk cuts short, a slash, a brace, or a
+# run of array brackets with the numbers between them. Runs keep the token
+# count near the number of objects, and are possessive so that a long one
+# holds no backtracking state.
 _TOKEN = re.compile(
     b"|".join(
         [
-            rb"(?:(?:" + _STRING.pattern + rb")[\s:,.0-9a-zE+\-]*)+",
-            rb"[\"']",
+            rb"(?:(?>" + _STRING.pattern + rb")[\s:,.0-9a-zE+\-]*+)++",
+            rb"[\"'/]",
             rb"[{}]",
-            rb"[\[\]][\[\]\s,.0-9eE+\-]*",
+            rb"[\[\]][\[\]\s,.0-9eE+\-]*+",
         ]
     ),
     re.S,
 )
+# The opening of a string that is a ``crs`` member name to GDAL: the three
+# letters in either case, each plain or as a \u escape, then the closing
+# quote or an escaped NUL, where GDAL's C strings end.
+_CRS_NAME = re.compile(
+    rb"([\"'])((?:[cC]|\\u00[46]3)(?:[rR]|\\u00[57]2)(?:[sS]|\\u00[57]3))"
+    rb"(?:\1|\\u0000)"
+)
+_CRS_NAME_MAX_BYTES = 25
 _MEMBER_VALUE = re.compile(rb"\s*(:)?\s*(\S)?")
 _BOM = b"\xef\xbb\xbf"
+# The wrappers GDAL strips from around a GeoJSON object.
+_PROLOGS = (b"loadGeoJSON(", b"jsonp(")
 _REFERENCE_TYPES = (b"link", b"url")
+
+# A document as chunks, from its start each time it is called.
+Chunks = Callable[[], Iterator[bytes]]
+
+
+class CrsScanTimedOut(Exception):
+    """The scan ran past its deadline."""
 
 
 class _Unreadable(Exception):
-    """The document could not be followed to the end of its root object."""
+    """The document could not be followed as far as its last ``crs`` name."""
 
 
 def _ascii_lower(value: str) -> bytes:
@@ -91,24 +111,15 @@ def _is_reference(raw: bytes) -> bool:
         pairs = json.loads(raw, object_pairs_hook=list)
     except (ValueError, RecursionError) as exc:
         raise _Unreadable from exc
-    for name, value in dict(pairs).items():
+    members = {}
+    for name, value in pairs:
+        members[name.split("\x00", 1)[0]] = value
+    for name, value in members.items():
         if _ascii_lower(name) == b"type":
             return isinstance(value, str) and _ascii_lower(value).startswith(
                 _REFERENCE_TYPES
             )
     return False
-
-
-def _crs_key(raw: bytes) -> str | None:
-    """The member name as written when it spells ``crs``, else None."""
-    body = raw[1:-1]
-    if len(raw) > _KEY_MAX_BYTES or b'"' in body:
-        return None
-    try:
-        name = json.loads(b'"' + body + b'"')
-    except ValueError:
-        return None
-    return name if _ascii_lower(name) == b"crs" else None
 
 
 def _string_end(data: bytes, pos: int, quote: int) -> int:
@@ -119,16 +130,23 @@ def _string_end(data: bytes, pos: int, quote: int) -> int:
 
 
 class _RootScan:
-    """One pass over a JSON document, keeping only its root ``crs`` members."""
+    """One pass over a JSON document, keeping only its root ``crs`` members.
 
-    def __init__(self) -> None:
+    ``stop`` is the offset past which no ``crs`` name can start. The pass is
+    done when it gets there with no member half read, or when the root object
+    closes first.
+    """
+
+    def __init__(self, stop: int) -> None:
+        self.stop = stop
+        self.offset = 0
         self.depth = 0
         self.done = False
         self.open_quote = 0
         self.carry = b""
-        # Member name as written -> whether its value is a reference CRS.
-        self.declared: dict[str, bool] = {}
-        self.capture_key: str | None = None
+        # Member name as GDAL holds it -> whether its value is a reference CRS.
+        self.declared: dict[bytes, bool] = {}
+        self.capture_key: bytes | None = None
         self.capture = bytearray()
         self.capture_from = 0
 
@@ -139,6 +157,9 @@ class _RootScan:
             self.capture += data[self.capture_from : consumed]
             self.capture_from = 0
         self.carry = data[consumed:]
+        self.offset += consumed
+        if self.offset >= self.stop and self.capture_key is None:
+            self.done = True
         if max(len(self.capture), len(self.carry)) > _CRS_MEMBER_MAX_BYTES:
             raise _Unreadable
 
@@ -155,8 +176,12 @@ class _RootScan:
             pos = self._open_root(data)
             if self.depth == 0:
                 return pos
+        stop = self.stop - self.offset
         for match in _TOKEN.finditer(data, pos):
             start, end = match.span()
+            if start >= stop and self.capture_key is None:
+                self.done = True
+                break
             first = data[start]
             if first in _QUOTES:
                 resume = self._strings(data, start, end)
@@ -168,6 +193,10 @@ class _RootScan:
                 self._close_object(data, end)
                 if self.done:
                     break
+            elif first == 0x2F:
+                # JSON has no slash outside a string. GDAL starts a comment
+                # at one, and a comment's text can't be told from structure.
+                raise _Unreadable
             else:
                 self.depth += data.count(b"[", start, end)
                 self.depth -= data.count(b"]", start, end)
@@ -179,7 +208,7 @@ class _RootScan:
         """Take a string token; return an offset when more bytes are needed."""
         if end - start == 1:
             return self._cut_string(data, start)
-        if self.depth == 1:
+        if self.depth == 1 and _CRS_NAME.search(data, start, end):
             for string in _STRING.finditer(data, start, end):
                 resume = self._root_string(data, *string.span())
                 if resume is not None:
@@ -204,31 +233,45 @@ class _RootScan:
         if len(data) < len(_BOM) and _BOM.startswith(data):
             return 0
         text = data.removeprefix(_BOM).lstrip()
-        if text[:1] == b"{":
+        held = len(data) - len(text)
+        body = text
+        for prolog in _PROLOGS:
+            if text.startswith(prolog):
+                body = text[len(prolog) :]
+            elif prolog.startswith(text):
+                return held
+        if body[:1] == b"{":
             self.depth = 1
-            return len(data) - len(text) + 1
-        if text:
-            # GDAL reads a CRS only from a document that is one JSON object.
-            self.done = True
+            return len(data) - len(body) + 1
+        if not body:
+            return held
+        # GDAL opens a JSON object, bare or in one of the wrappers, and
+        # nothing else, so there is no CRS member to find.
+        self.done = True
         return len(data)
 
     def _cut_string(self, data: bytes, start: int) -> int:
-        if self.depth == 1 and len(data) - start <= _KEY_MAX_BYTES:
+        if self.depth == 1 and (
+            len(data) - start < _CRS_NAME_MAX_BYTES or _CRS_NAME.match(data, start)
+        ):
             return start
-        # Too long to be the member name looked for, so only its end matters.
+        # Not the member name looked for, so only its end matters.
         self.open_quote = data[start]
         return _string_end(data, start + 1, self.open_quote)
 
     def _root_string(self, data: bytes, start: int, end: int) -> int | None:
         """Note a root ``crs`` member; return an offset when more bytes are needed."""
-        key = _crs_key(data[start:end])
-        if key is None:
+        name = _CRS_NAME.match(data, start, end)
+        if name is None:
             return None
+        if end - start > _CRS_MEMBER_MAX_BYTES:
+            raise _Unreadable
         follows = _MEMBER_VALUE.match(data, end)
         if follows is None or follows.group(2) is None:
             return start
         if follows.group(1) is None:
             return None
+        key = json.loads(b'"' + name.group(2) + b'"').encode()
         if follows.group(2) == b"{":
             self.capture_key = key
             self.capture_from = follows.start(2)
@@ -236,55 +279,106 @@ class _RootScan:
             self.declared[key] = False
         return None
 
-    def result(self) -> bool:
-        if not self.done:
-            raise _Unreadable
+    def answer(self) -> bool:
         return next(iter(self.declared.values()), False)
 
 
-def _stream_declares_reference(
-    stream: IO[bytes], spend: Callable[[int], None] | None = None
-) -> bool:
-    scan = _RootScan()
+def _check(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise CrsScanTimedOut
+
+
+def _last_crs_name_end(chunks: Iterator[bytes], deadline: float) -> int:
+    """The offset just past the last text that could be a ``crs`` member
+    name, or 0 when the document holds none."""
+    last = offset = 0
+    tail = b""
+    for chunk in chunks:
+        _check(deadline)
+        data = tail + chunk
+        lowered = data.lower()
+        # Every spelling holds the three letters together or a \u00 escape,
+        # so most chunks are cleared without running the pattern.
+        if b"crs" in lowered or b"\\u00" in lowered:
+            for match in _CRS_NAME.finditer(data):
+                last = offset + match.end()
+        tail = data[1 - _CRS_NAME_MAX_BYTES :]
+        offset += len(data) - len(tail)
+    return last
+
+
+def _declares_reference(read: Chunks, deadline: float) -> bool:
+    """Whether the document ``read`` yields has a reference CRS at its root.
+
+    ``read`` is called at most twice and must yield the same bytes each time.
+    """
+    last = _last_crs_name_end(read(), deadline)
+    if not last:
+        return False
+    scan = _RootScan(last)
     try:
-        while not scan.done:
-            chunk = stream.read(_CHUNK_BYTES)
-            if not chunk:
-                break
-            if spend is not None:
-                spend(len(chunk))
+        for chunk in read():
+            _check(deadline)
             scan.feed(chunk)
-        return scan.result()
+            if scan.done:
+                return scan.answer()
+        raise _Unreadable
     except _Unreadable:
         # GDAL opened this file, so a document that cannot be followed here
         # is one whose CRS member cannot be ruled out.
         return True
 
 
-def declares_reference_crs(file_path: str) -> bool:
+def _file_chunks(file_path: str) -> Iterator[bytes]:
+    with open(file_path, "rb") as stream:
+        while chunk := stream.read(_CHUNK_BYTES):
+            yield chunk
+
+
+def _member_chunks(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: ScanBudget | None
+) -> Iterator[bytes]:
+    with member_read_errors(info.filename), archive.open(info) as member:
+        while chunk := member.read(_CHUNK_BYTES):
+            if budget is not None:
+                budget.spend(len(chunk), info.filename)
+            yield chunk
+
+
+def _member_reader(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: ScanBudget
+) -> Chunks:
+    """The member's chunks, charged to ``budget`` on the first read only."""
+    budgets = iter((budget,))
+    return lambda: _member_chunks(archive, info, next(budgets, None))
+
+
+def declares_reference_crs(file_path: str, deadline: float) -> bool:
     """Whether a GeoJSON upload's root ``crs`` member is a ``link`` or ``url``.
 
     For a file GDAL has opened as GeoJSON, top level or in a zip. A zip is
-    held to ``validate_zip_safety`` first and its members are read against
-    one decompression budget; any member with such a CRS answers for the
-    archive. A document that cannot be followed to the end of its root object
-    answers True, so an unreadable declaration is never taken as WGS 84.
+    held to ``validate_zip_safety`` first. Each member's first read is charged
+    to one decompression budget for the archive, and its second read stops
+    within the bytes the first one covered. Any member with such a CRS answers
+    for the archive. A document that cannot be followed as far as its last
+    ``crs`` name answers True, so an unreadable declaration is never taken as
+    WGS 84.
+
+    Raises:
+        CrsScanTimedOut: when ``deadline``, a ``time.monotonic()`` value,
+            passes before the answer is known.
     """
     if not file_path.lower().endswith(".zip"):
-        with open(file_path, "rb") as stream:
-            return _stream_declares_reference(stream)
+        return _declares_reference(lambda: _file_chunks(file_path), deadline)
 
     validate_zip_safety(file_path)
-    budget = _ScanBudget(MAX_DECOMPRESSED_BYTES)
+    budget = ScanBudget(MAX_DECOMPRESSED_BYTES)
     found = False
     with zipfile.ZipFile(file_path, "r") as archive:
         for info in archive.infolist():
-            if info.is_dir():
-                continue
-            entry = info.filename
-            with _member_read_errors(entry), archive.open(info) as member:
-                found |= _stream_declares_reference(
-                    member, lambda count, entry=entry: budget.spend(count, entry)
+            if not info.is_dir():
+                found |= _declares_reference(
+                    _member_reader(archive, info, budget), deadline
                 )
     return found
 
@@ -296,13 +390,31 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
     uploads are read with no outbound connections. Such a layer gets ``srid``
     None and ``crs_unresolved`` True, so no caller takes the fallback for the
     file's CRS. ``info`` is ogrinfo's reading of ``file_path``.
+
+    Raises:
+        IngestionError: when reading the file takes longer than ogrinfo is
+            allowed, as ogrinfo's own timeout does.
     """
     if (
-        info.get("driver") == "GeoJSON"
-        and info.get("geometry_type") is not None
-        and info.get("srid") in GEOJSON_FALLBACK_SRIDS
-        and await run_in_thread_draining(declares_reference_crs, file_path)
+        info.get("driver") != "GeoJSON"
+        or info.get("geometry_type") is None
+        or info.get("srid") not in GEOJSON_FALLBACK_SRIDS
     ):
+        return info
+    # Imported here because that module imports this one.
+    from app.processing.ingest.ogr import OGRINFO_TIMEOUT_SECONDS, IngestionError
+
+    deadline = time.monotonic() + OGRINFO_TIMEOUT_SECONDS
+    try:
+        unresolved = await run_in_thread_draining(
+            declares_reference_crs, file_path, deadline
+        )
+    except CrsScanTimedOut as exc:
+        raise IngestionError(
+            f"Reading the file's CRS timed out after {OGRINFO_TIMEOUT_SECONDS}s; "
+            "the file is too slow to read"
+        ) from exc
+    if unresolved:
         info["srid"] = None
         info["crs_unresolved"] = True
     return info

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import shutil
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -28,7 +30,6 @@ from app.modules.auth.models import User
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.platform.jobs.models import IngestJob
 from app.processing.ingest import geojson_crs, ogr
-from app.processing.ingest.geojson_crs import declares_reference_crs
 from app.processing.ingest.manifest_schemas import ManifestApplyRequest
 from app.processing.ingest.manifest_service import apply_manifest
 from app.processing.ingest.tasks import (
@@ -90,7 +91,19 @@ _READ_PLACEMENTS = {
     "feature-root": lambda crs: _FEATURE.replace(
         '"properties"', f'"crs":{crs},"properties"'
     ).encode(),
+    # GDAL holds a name as a C string, so it ends at an escaped NUL.
+    "name-ending-at-a-nul": lambda crs: _collection(before=f'"crs\\u0000x":{crs},'),
+    "type-ending-at-a-nul": lambda crs: _collection(
+        before='"crs":%s,' % crs.replace('"type"', '"type\\u0000x"', 1)
+    ),
+    "jsonp-wrapper": lambda crs: b"jsonp(%s)" % _collection(before=f'"crs":{crs},'),
+    "loadGeoJSON-wrapper": lambda crs: (
+        b"\xef\xbb\xbfloadGeoJSON(%s)" % _collection(after=f',"crs":{crs}')
+    ),
 }
+# GDAL skips a comment in a document with a Feature at its root. The quote in
+# this one would put the scan inside a string, so the scan stops at the slash.
+_COMMENTED = _FEATURE.replace('"properties"', '/* " */"crs":%s,/* " */"properties"')
 # Members of the same name that are not the layer's CRS.
 _UNREAD_PLACEMENTS = {
     "in-a-feature": lambda crs: _collection(
@@ -114,7 +127,15 @@ _REPEATED = {
 
 
 def _scan(document: bytes) -> bool:
-    return geojson_crs._stream_declares_reference(io.BytesIO(document))
+    size = geojson_crs._CHUNK_BYTES
+    return geojson_crs._declares_reference(
+        lambda: (document[at : at + size] for at in range(0, len(document), size)),
+        math.inf,
+    )
+
+
+def _declares(path: Path) -> bool:
+    return geojson_crs.declares_reference_crs(str(path), math.inf)
 
 
 @pytest.fixture(params=[1024 * 1024, 7, 1], ids=["whole", "7-byte", "1-byte"])
@@ -203,18 +224,31 @@ class TestTheScan:
         assert _scan(_collection(feature=features, after=f',"crs":{_LINK}')) is True
         assert _scan(_collection(feature=features, after=f',"crs":{_NAME}')) is False
 
-    def test_the_file_is_read_in_bounded_chunks(self):
-        class _Counting(io.BytesIO):
-            largest = 0
+    def test_the_file_is_read_in_bounded_chunks_at_most_twice(
+        self, tmp_path, monkeypatch
+    ):
+        opened: list[io.BytesIO] = []
 
+        class _Counting(io.BytesIO):
             def read(self, size=-1):
-                assert size is not None and size > 0, "an unbounded read"
-                self.largest = max(self.largest, size)
+                assert size == geojson_crs._CHUNK_BYTES, "an unbounded read"
                 return super().read(size)
 
-        stream = _Counting(_collection(feature=",".join([_FEATURE] * 50_000)))
-        assert geojson_crs._stream_declares_reference(stream) is False
-        assert stream.largest == geojson_crs._CHUNK_BYTES
+        def _open(path, mode):
+            opened.append(_Counting(Path(path).read_bytes()))
+            return opened[-1]
+
+        monkeypatch.setattr(geojson_crs, "open", _open, raising=False)
+        features = ",".join([_FEATURE] * 50_000)
+        plain = _geojson(tmp_path, _collection(feature=features))
+        linked = _geojson(
+            tmp_path, _collection(feature=features, after=f',"crs":{_LINK}')
+        )
+
+        assert _declares(plain) is False
+        assert len(opened) == 1
+        assert _declares(linked) is True
+        assert len(opened) == 3
 
     def test_a_long_string_is_passed_over_without_being_held(self, monkeypatch):
         monkeypatch.setattr(geojson_crs, "_CHUNK_BYTES", 4096)
@@ -225,10 +259,9 @@ class TestTheScan:
     @pytest.mark.parametrize(
         "document",
         [
-            # Cut off before the root object closes.
-            _collection(before=f'"crs":{_NAME},')[:-1],
-            _collection()[:40],
-            b"",
+            # Cut off inside the CRS member, and right after its name.
+            _collection(before=f'"crs":{_NAME},')[:60],
+            b'{"type":"FeatureCollection","crs"',
             # A CRS member too large to be read.
             _collection(
                 before='"crs":{"type":"name","pad":"%s"},'
@@ -236,16 +269,91 @@ class TestTheScan:
             ),
             # A CRS member that is not JSON as the standard library reads it.
             _collection(before="\"crs\":{'type':'name'},"),
+            # A comment ahead of the CRS member, which GDAL would skip.
+            (_COMMENTED % _NAME).encode(),
+            # A name whose string runs past what the scan holds.
+            _collection(
+                before='"crs\\u0000%s":%s,'
+                % ("x" * geojson_crs._CRS_MEMBER_MAX_BYTES, _NAME)
+            ),
         ],
-        ids=["truncated", "truncated-early", "empty", "oversized-crs", "unparsed-crs"],
+        ids=[
+            "cut-in-the-member",
+            "cut-after-the-name",
+            "oversized-crs",
+            "unparsed-crs",
+            "comment",
+            "oversized-name",
+        ],
     )
-    def test_a_document_that_cannot_be_followed_is_unresolved(self, document):
-        """The rule for anything the scan cannot read to the end of the root
-        object: the CRS is unresolved, never assumed to be WGS 84."""
+    def test_a_document_that_cannot_be_followed_is_unresolved(
+        self, document, chunk_bytes
+    ):
+        """The rule for a document the scan cannot follow as far as its last
+        ``crs`` name: the CRS is unresolved, never assumed to be WGS 84."""
         assert _scan(document) is True
 
-    def test_a_document_that_is_not_an_object_has_no_crs(self, chunk_bytes):
-        assert _scan(b'[{"crs":%s}]' % _LINK.encode()) is False
+    @pytest.mark.parametrize(
+        ("document", "expected"),
+        [
+            (_collection()[:40], False),
+            (b"", False),
+            (_collection(feature=_FEATURE + " /* note */"), False),
+            (_collection(before=f'"crs":{_NAME},')[:-1], False),
+            (_collection(before=f'"crs":{_LINK},')[:-1], True),
+            (_collection(before=f'"crs":{_LINK},', feature="/* note */"), True),
+        ],
+        ids=[
+            "no-crs-cut-short",
+            "empty",
+            "no-crs-comment",
+            "name-then-cut-short",
+            "link-then-cut-short",
+            "link-then-comment",
+        ],
+    )
+    def test_a_document_is_followed_only_as_far_as_its_last_crs_name(
+        self, document, expected, chunk_bytes
+    ):
+        """Nothing after the last text that could name a CRS member can change
+        the answer, so what follows it is not read for structure."""
+        assert _scan(document) is expected
+
+    @pytest.mark.parametrize(
+        "name",
+        ['"crs"', '"CRS"', "'cRs'", '"\\u0063\\u0052\\u0073"', '"crs\\u0000"'],
+    )
+    def test_a_crs_name_split_across_reads_is_still_seen(self, name):
+        """The first read looks for the name with a pattern, which must not
+        lose a spelling that straddles two chunks, wherever the cut falls."""
+        document = _collection(after=",%s:%s" % (name, _LINK))
+        at = document.index(name.encode())
+        for cut in range(at, at + len(name) + 1):
+            parts = [document[:cut], document[cut:]]
+            assert (
+                geojson_crs._declares_reference(lambda: iter(parts), math.inf) is True
+            )
+
+    def test_a_scan_past_its_deadline_stops(self, tmp_path):
+        expired = time.monotonic() - 1
+        for path in (
+            _geojson(tmp_path, _collection()),
+            _zip(tmp_path, _collection(before=f'"crs":{_LINK},')),
+        ):
+            with pytest.raises(geojson_crs.CrsScanTimedOut):
+                geojson_crs.declares_reference_crs(str(path), expired)
+
+    @pytest.mark.parametrize(
+        "document",
+        [
+            b'[{"crs":%s}]' % _LINK.encode(),
+            b"callback(%s)" % _collection(before=f'"crs":{_LINK},'),
+            b"JSONP(%s)" % _collection(before=f'"crs":{_LINK},'),
+        ],
+        ids=["array", "other-wrapper", "upper-case-wrapper"],
+    )
+    def test_a_document_gdal_would_not_open_has_no_crs(self, document, chunk_bytes):
+        assert _scan(document) is False
 
 
 def _zip(tmp_path: Path, document: bytes, member: str = "parcels.geojson") -> Path:
@@ -268,8 +376,8 @@ class TestAZipMember:
     def test_a_member_with_a_link_crs_answers_for_the_archive(self, tmp_path):
         linked = _zip(tmp_path, _collection(before=f'"crs":{_LINK},'))
         named = _zip(tmp_path, _collection(before=f'"crs":{_NAME},'))
-        assert declares_reference_crs(str(linked)) is True
-        assert declares_reference_crs(str(named)) is False
+        assert _declares(linked) is True
+        assert _declares(named) is False
 
     def test_the_archive_checks_run_before_a_member_is_read(
         self, tmp_path, monkeypatch
@@ -289,7 +397,7 @@ class TestAZipMember:
             lambda self, *a, **k: opened.append("member") or real_open(self, *a, **k),
         )
         with pytest.raises(UnsafeUploadError, match="refused first"):
-            declares_reference_crs(str(path))
+            _declares(path)
         assert opened == []
 
     def test_member_reads_are_held_to_the_decompression_budget(
@@ -298,8 +406,17 @@ class TestAZipMember:
         path = _zip(tmp_path, _collection(feature=",".join([_FEATURE] * 100)))
         monkeypatch.setattr(geojson_crs, "MAX_DECOMPRESSED_BYTES", 1024)
         with pytest.raises(UnsafeUploadError) as refused:
-            declares_reference_crs(str(path))
+            _declares(path)
         assert refused.value.code == "zip_bomb_unpacked_size"
+
+    def test_the_second_read_of_a_member_is_not_charged_again(
+        self, tmp_path, monkeypatch
+    ):
+        document = _collection(
+            feature=",".join([_FEATURE] * 100), after=f',"crs":{_LINK}'
+        )
+        monkeypatch.setattr(geojson_crs, "MAX_DECOMPRESSED_BYTES", len(document))
+        assert _declares(_zip(tmp_path, document)) is True
 
 
 def test_the_missing_crs_gate_does_not_assume_wgs84_for_an_unresolved_crs():
@@ -319,7 +436,7 @@ def test_the_missing_crs_gate_does_not_assume_wgs84_for_an_unresolved_crs():
 
 async def _gdal_srid(path: Path) -> int | None:
     """What GDAL itself reports, with the scan switched off."""
-    with patch.object(geojson_crs, "declares_reference_crs", lambda file_path: False):
+    with patch.object(geojson_crs, "declares_reference_crs", lambda *args: False):
         return (await ogr.run_ogrinfo(str(path))).get("srid")
 
 
@@ -355,7 +472,7 @@ class TestAgainstRealGdal:
 
         assert await _gdal_srid(named) == 27700
         assert await _gdal_srid(linked) == 4326
-        assert declares_reference_crs(str(linked)) is True
+        assert _declares(linked) is True
 
     @pytest.mark.parametrize("placement", _UNREAD_PLACEMENTS)
     async def test_gdal_ignores_the_member_where_the_scan_ignores_it(
@@ -364,7 +481,7 @@ class TestAgainstRealGdal:
         named = _geojson(tmp_path, _UNREAD_PLACEMENTS[placement](_NAME))
 
         assert await _gdal_srid(named) == 4326
-        assert declares_reference_crs(str(named)) is False
+        assert _declares(named) is False
         info = await ogr.run_ogrinfo(
             str(_geojson(tmp_path, _UNREAD_PLACEMENTS[placement](_LINK)))
         )
@@ -378,7 +495,7 @@ class TestAgainstRealGdal:
         path = _geojson(tmp_path, document)
 
         assert await _gdal_srid(path) == (4326 if link_is_used else 27700)
-        assert declares_reference_crs(str(path)) is link_is_used
+        assert _declares(path) is link_is_used
 
     @pytest.mark.parametrize("container", _CONTAINERS)
     async def test_a_link_crs_is_reported_as_unresolved(self, tmp_path, container):
@@ -553,6 +670,45 @@ class TestTheDoors:
         assert stored[:3] == (27700, _EASTING, _NORTHING)
         # Central London, which is where the easting and northing point.
         assert stored[3:] == pytest.approx((-0.128, 51.504), abs=0.01)
+
+    async def test_a_scan_past_its_deadline_fails_as_an_ogrinfo_timeout_does(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        monkeypatch,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+    ):
+        """Neither answer is given: the preview is refused and the import
+        fails, through the error ogrinfo's own timeout raises."""
+
+        def _timed_out(file_path, deadline):
+            assert deadline <= time.monotonic() + ogr.OGRINFO_TIMEOUT_SECONDS
+            raise geojson_crs.CrsScanTimedOut
+
+        monkeypatch.setattr(geojson_crs, "declares_reference_crs", _timed_out)
+        path = _geojson(tmp_path, _collection(before=f'"crs":{_LINK},'))
+        with pytest.raises(ogr.IngestionError, match="timed out after 300s"):
+            await ogr.run_ogrinfo(str(path))
+
+        job = await _pending_job(test_db_session, path)
+        job_ids.append(job.id)
+        response = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["code"] == "preview_failed"
+
+        job_id = job.id
+        with pytest.raises(ogr.IngestionError, match="timed out"):
+            await _import(test_db_session, job)
+        test_db_session.expire_all()
+        finished = await test_db_session.get(IngestJob, job_id)
+        assert finished.status == "failed"
+        assert finished.error_code != "missing_crs"
+        assert finished.dataset_id is None
 
     async def test_a_manifest_source_is_held_to_the_same_gate(
         self,
