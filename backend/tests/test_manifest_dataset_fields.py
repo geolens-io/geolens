@@ -2236,14 +2236,31 @@ async def test_a_retried_queued_create_with_a_refused_public_reports_internal(
     assert (result.action, result.visibility) == ("skip", "internal")
 
 
-async def _queued_replacement(session, user, key: str) -> tuple[dict, uuid.UUID]:
+async def _queued_replacement(
+    session, user, key: str, *, version: str = "2"
+) -> tuple[dict, uuid.UUID]:
     """An entry whose replacement of the dataset an earlier apply of ``key``
-    created is queued, and that dataset's id."""
+    created is queued by a ``version`` apply, and that dataset's id. The
+    version 1 entry has no version 2 field, so either version sends it."""
     dataset_id = await _published_by_manifest(session, user, key)
-    entry = _entry(key, visibility="internal")
-    result, _ = await _queue_update(session, user, entry)
+    changed = {"visibility": "internal"} if version == "2" else {"title": "New roads"}
+    entry = _entry(key, **changed)
+    result, _ = await _queue_update(session, user, entry, version=version)
     assert (result.action, result.dataset_id) == ("update", dataset_id), result
     return entry, dataset_id
+
+
+async def _pending_job(session, key: str) -> IngestJob:
+    """The key's queued job as the database holds it now; the session still
+    has the row as the apply queued it."""
+    job = await session.scalar(
+        select(IngestJob).where(
+            IngestJob.user_metadata["manifest_key"].astext == key,
+            IngestJob.status == "pending",
+        )
+    )
+    await session.refresh(job)
+    return job
 
 
 def _map_on(key: str) -> dict:
@@ -2277,15 +2294,7 @@ async def test_a_retry_of_a_queued_replacement_is_refused_once_its_dataset_is_de
     key = f"retry-deleted-before-{'dry' if dry_run else 'apply'}"
     entry, dataset_id = await _queued_replacement(test_db_session, user, key)
     await _commit(delete(Dataset).where(Dataset.id == dataset_id))
-    job = await test_db_session.scalar(
-        select(IngestJob).where(
-            IngestJob.user_metadata["manifest_key"].astext == key,
-            IngestJob.status == "pending",
-        )
-    )
-    # The session still holds the job as the apply queued it.
-    await test_db_session.refresh(job)
-    assert job.dataset_id is None
+    assert (await _pending_job(test_db_session, key)).dataset_id is None
     jobs_before = await _jobs_for(test_db_session, key)
 
     response, queue = await _apply(
@@ -2297,6 +2306,31 @@ async def test_a_retry_of_a_queued_replacement_is_refused_once_its_dataset_is_de
     [map_result] = response.maps
     assert map_result.action == "error", map_result
     assert [(m.code, m.layer) for m in map_result.messages] == [("A052", "roads")]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_retry_over_a_version_1_replacement_is_refused_once_its_dataset_is_deleted(
+    test_db_session, clean_tables, dry_run
+):
+    """A version 2 entry sent over the version 1 job of the same entry, which
+    answers dataset_busy while that job's dataset is still there."""
+    from tests.write_recheck_races import _commit
+
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = f"retry-deleted-v1-job-{'dry' if dry_run else 'apply'}"
+    entry, dataset_id = await _queued_replacement(
+        test_db_session, user, key, version="1"
+    )
+    await _commit(delete(Dataset).where(Dataset.id == dataset_id))
+    job = await _pending_job(test_db_session, key)
+    assert (job.dataset_id, job.user_metadata.get("manifest_version")) == (None, None)
+
+    response, queue = await _apply(
+        test_db_session, user, _request(entry, dry_run=dry_run)
+    )
+
+    _assert_replaced_dataset_gone(response, queue)
 
 
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
@@ -2342,7 +2376,8 @@ async def test_a_retry_of_a_queued_create_still_answers_for_its_job(
     )
     created, _ = await _apply(test_db_session, user, _request(entry))
     assert created.results[0].action == "create", created.results[0]
-    job = await test_db_session.get(IngestJob, created.results[0].job_id)
+    job_id = created.results[0].job_id
+    job = await test_db_session.get(IngestJob, job_id)
     assert (job.dataset_id, job.user_metadata.get("reupload")) == (None, None)
 
     response, queue = await _apply(
@@ -2350,6 +2385,6 @@ async def test_a_retry_of_a_queued_create_still_answers_for_its_job(
     )
 
     result = response.results[0]
-    assert (result.action, result.job_id, result.dataset_id) == ("skip", job.id, None)
+    assert (result.action, result.job_id, result.dataset_id) == ("skip", job_id, None)
     assert (result.job_pending, result.messages) == (True, [])
     queue.assert_not_awaited()
