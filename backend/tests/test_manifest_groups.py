@@ -17,7 +17,7 @@ import pytest
 import structlog
 from httpx import AsyncClient
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, null, or_, select, update
 
 from app.core.identity import IdentitySnapshot
 from app.modules.auth.models import Group, GroupMember, Role, User
@@ -2363,12 +2363,19 @@ async def test_an_unpublished_layer_on_an_organization_map_is_a056(
     assert (gap.layer, "Draft parks" in gap.message) == ("parks", True)
 
 
-def _keep_from(monkeypatch, account_id, *, dataset_id=None) -> None:
-    """Install a permission authority that narrows the community answer, as
-    an overlay may: it keeps the account from the dataset, or from every
-    record when no dataset is named."""
+def _install_authority(monkeypatch, authority) -> None:
     from app.modules.catalog import authorization
     from app.modules.catalog.maps import manifest_sharing
+
+    for module in (authorization, manifest_sharing):
+        monkeypatch.setattr(module, "get_permission_extension", authority)
+
+
+def _keep_from(monkeypatch, account_id, *, dataset_id=None, unknown=False) -> None:
+    """Install a permission authority that narrows the community answer, as
+    an overlay may: it keeps the account from the dataset, or from every
+    record when no dataset is named. With ``unknown`` it answers NULL for
+    the account in place of a refusal."""
     from app.platform.extensions import DefaultPermissionExtension, RecordAudience
 
     class _KeepsAnAccountOut(DefaultPermissionExtension):
@@ -2378,13 +2385,16 @@ def _keep_from(monkeypatch, account_id, *, dataset_id=None) -> None:
             )
             if dataset_id not in (None, query.dataset_id):
                 return community
+            others = user_cls.id != account_id
             return RecordAudience(
-                users=community.users & (user_cls.id != account_id),
+                users=community.users & (or_(others, null()) if unknown else others),
                 includes_anonymous=community.includes_anonymous,
             )
 
-    for module in (authorization, manifest_sharing):
-        monkeypatch.setattr(module, "get_permission_extension", _KeepsAnAccountOut)
+    _install_authority(monkeypatch, _KeepsAnAccountOut)
+
+
+_POLICY_GAP = "your organization's access policy may keep some accounts from"
 
 
 async def test_an_organization_map_warns_for_a_layer_the_permission_authority_narrows(
@@ -2420,8 +2430,88 @@ async def test_an_organization_map_warns_for_a_layer_the_permission_authority_na
         assert checked.action == "create"
         [(gap_layer, gap)] = _layer_gaps(checked)
         assert gap_layer == "narrowed"
-        assert "Narrowed parks" in gap
-        assert "everyone in your organization" in gap
+        assert f"{_POLICY_GAP} the dataset 'Narrowed parks'" in gap
+        assert "everyone in your organization" not in gap
+        [fix] = [m.fix for m in checked.messages if m.layer == "narrowed"]
+        assert fix == (
+            "Check the dataset's access policy, or lower the map's Sharing level."
+        )
+
+
+async def _organization_map_gaps(session, publisher, dataset_id) -> list:
+    """The layer warnings of a dry run of an internal map on the dataset."""
+    [checked] = (
+        await _apply(
+            session,
+            publisher,
+            _map(
+                "groups-organization-layer",
+                _layer(dataset_id=str(dataset_id)),
+                visibility="internal",
+            ),
+            dry_run=True,
+        )
+    ).maps
+    assert checked.action == "create"
+    return _layer_gaps(checked)
+
+
+async def test_an_organization_map_keeps_the_rule_under_an_authority_that_cant_answer(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """An authority that decides reads itself and reports the community
+    audience can't say who reads a dataset, so a published internal one
+    passes on the built-in rule and no layer is warned."""
+    from app.platform.extensions import DefaultPermissionExtension
+
+    class _FiltersReadsOnly(DefaultPermissionExtension):
+        def filter_visible(self, stmt, user, user_roles, record_cls, grant_cls=None):
+            return super().filter_visible(stmt, user, user_roles, record_cls, grant_cls)
+
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    dataset_id = await _dataset(test_db_session, editor.id, visibility="internal")
+    _install_authority(monkeypatch, _FiltersReadsOnly)
+
+    assert await _organization_map_gaps(test_db_session, editor, dataset_id) == []
+
+
+async def test_an_organization_map_counts_an_account_the_authority_cant_classify(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """An account the authority answers NULL for isn't admitted, as for a
+    restricted map's group members."""
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    _, unclassified = await _editor(client, test_db_session, admin_auth_header)
+    dataset_id = await _dataset(test_db_session, editor.id, visibility="internal")
+    _keep_from(monkeypatch, unclassified.id, unknown=True)
+
+    [(gap_layer, gap)] = await _organization_map_gaps(
+        test_db_session, editor, dataset_id
+    )
+
+    assert (gap_layer, _POLICY_GAP in gap) == ("parks", True)
+
+
+async def test_an_organization_map_ignores_a_deactivated_account_kept_from_a_layer(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """Only active accounts are the organization: one the authority keeps
+    out warns until it is deactivated."""
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    _, kept_out = await _editor(client, test_db_session, admin_auth_header)
+    dataset_id = await _dataset(test_db_session, editor.id, visibility="internal")
+    _keep_from(monkeypatch, kept_out.id)
+
+    assert len(await _organization_map_gaps(test_db_session, editor, dataset_id)) == 1
+
+    await test_db_session.execute(
+        update(User)
+        .where(User.id == kept_out.id)
+        .values(status="deactivated", is_active=False)
+    )
+    await test_db_session.commit()
+
+    assert await _organization_map_gaps(test_db_session, editor, dataset_id) == []
 
 
 async def test_an_organization_map_judges_a_pending_layer_on_its_planned_audience(
@@ -2461,8 +2551,7 @@ async def test_an_organization_map_judges_a_pending_layer_on_its_planned_audienc
     _keep_from(monkeypatch, kept_out.id)
 
     [(gap_layer, gap)] = await checked()
-    assert gap_layer == "parks"
-    assert "everyone in your organization" in gap
+    assert (gap_layer, _POLICY_GAP in gap) == ("parks", True)
 
 
 # ---------------------------------------------------------------------------

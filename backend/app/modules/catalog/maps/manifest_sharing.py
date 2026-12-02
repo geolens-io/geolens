@@ -256,8 +256,10 @@ async def layer_sharing_gaps(
         ]
         narrowed = await _narrowed_datasets(session, reached, publisher_id)
         for layer in shown:
-            if layer not in reached or replace(layer, key=None) in narrowed:
+            if layer not in reached:
                 messages.append(_gap(layer, audience_phrase("internal")))
+            elif replace(layer, key=None) in narrowed:
+                messages.append(_policy_gap(layer))
     elif visibility == RESTRICTED_MAP_VISIBILITY and groups and shown:
         # An authority that can't answer would have every group lack every
         # layer.
@@ -322,16 +324,17 @@ async def _narrowed_datasets(
     return narrowed
 
 
+def _layer_name(shown: ShownDataset) -> str:
+    if shown.key is not None:
+        return f"Layer {short(shown.key)}"
+    return "A layer added in GeoLens"
+
+
 def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
-    layer = (
-        f"Layer {short(shown.key)}"
-        if shown.key is not None
-        else "A layer added in GeoLens"
-    )
     return message(
         SHARING_KEPT,
         "warning",
-        f"{layer}: the dataset {short(shown.title)!r} isn't "
+        f"{_layer_name(shown)}: the dataset {short(shown.title)!r} isn't "
         f"shared with {audience}, so those who can't read it won't see the "
         "layer.",
         fix=(
@@ -340,6 +343,21 @@ def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
             if shown.planned
             else "Share the dataset in GeoLens, or lower the Sharing level."
         ),
+        layer=shown.key,
+    )
+
+
+def _policy_gap(shown: ShownDataset) -> dict[str, Any]:
+    """A056 for a layer whose dataset is already shared with the organization
+    and the permission authority doesn't admit every account to: sharing it
+    further can't help."""
+    return message(
+        SHARING_KEPT,
+        "warning",
+        f"{_layer_name(shown)}: your organization's access policy may keep "
+        f"some accounts from the dataset {short(shown.title)!r}, so they "
+        "won't see the layer.",
+        fix="Check the dataset's access policy, or lower the map's Sharing level.",
         layer=shown.key,
     )
 
