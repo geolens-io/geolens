@@ -10,6 +10,7 @@ from typing import NamedTuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var
@@ -479,8 +480,11 @@ async def test_embed_token_invalidation_is_tenant_local(
     token_record = SimpleNamespace(token_hash=token_hash, is_active=True)
     result = MagicMock()
     result.scalar_one_or_none.return_value = token_record
-    db = AsyncMock()
-    db.execute.return_value = result
+    # Unbound, so its commit reaches no database and still runs the hooks.
+    db = AsyncSession()
+    monkeypatch.setattr(db, "execute", AsyncMock(return_value=result))
+    monkeypatch.setattr(db, "scalar", AsyncMock(return_value=1))
+    monkeypatch.setattr(db, "flush", AsyncMock())
 
     keys: dict[str, str] = {}
     for tenant_id in (TENANT_A, TENANT_B):
@@ -499,6 +503,9 @@ async def test_embed_token_invalidation_is_tenant_local(
         current_tenant_var.reset(tenant_a_token)
 
     assert revoked is token_record
+    assert cache.values[keys[TENANT_A]] == {"is_valid": True}
+    # The denial goes to the tenant that revoked, wherever the commit runs.
+    await db.commit()
     # The revoking tenant's entry is REPLACED by a denial rather
     # than deleted, so a request that raced the revoke cannot re-publish a
     # positive under the same key. The other tenant's entry is untouched.

@@ -1170,8 +1170,7 @@ async def revoke_share_token_by_map(
     """Revoke all share tokens for a map. Returns True if any were revoked.
 
     Takes the map row lock first, so a caller that revokes the map's embed
-    tokens afterwards writes their cache denials only once the writer is
-    re-checked.
+    tokens afterwards does so only once the writer is re-checked.
     """
     await lock_map_layers(session, map_id)
     result = await session.execute(

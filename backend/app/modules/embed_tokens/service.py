@@ -9,9 +9,11 @@ from typing import NamedTuple
 from urllib.parse import urlparse
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
+from sqlalchemy.util import await_only
 from starlette.requests import Request
 
 from app.core.edition import is_enterprise
@@ -49,14 +51,9 @@ from app.platform.extensions import get_processing_port
 logger = structlog.stdlib.get_logger(__name__)
 
 
-# Revoking a token evicts its positive cache entry before the caller's commit,
-# so a concurrent reader can re-SELECT the still-active row and re-cache it as
-# valid for the full TTL. A revoke therefore writes a DENIAL here instead of
-# deleting the key, and readers publish positives with set_if_absent:
-# whichever write lands first wins, so the denial always survives the race.
-# TTL must cover the longest positive entry a racer could write
-# (EMBED_TOKEN_POSITIVE_TTL_SECONDS). A rolled-back revoke leaves its denial in
-# place until it expires: fail closed, the direction to be wrong in.
+# A committed revocation stamps a denial rather than deleting the key, and
+# readers publish positives with set_if_absent, so one that read the row before
+# the commit cannot put a positive back. Covers the longest positive's TTL.
 EMBED_TOKEN_REVOCATION_DENIAL_TTL_SECONDS = 300
 
 # Bounds how long a worker that took no traffic during a Redis outage can keep
@@ -84,33 +81,84 @@ def _embed_token_cache_key(token_hash: str) -> str:
     return tenant_cache_key(f"embed_token:{token_hash}")
 
 
-async def _deny_revoked_embed_tokens(db: AsyncSession, *token_hashes: str) -> None:
-    """Stamp a denial over each revoked token's validation-cache entry.
+# Cache denials owed by the session's open transaction, each with the
+# savepoint it was asked for under (None outside any savepoint).
+_PENDING_DENIALS = "embed_token_denials_pending"
 
-    Best-effort: a cache failure must not break the revocation (the DB row is
-    authoritative). Also bumps the cluster-wide revocation generation in the
-    SAME transaction as the caller's is_active flip -- that is what lets a
-    worker cut off from Redis during the outage still see the revocation once
-    it reads the generation. The bump is NOT wrapped in its own try/except: a
-    failure there must poison the caller's transaction, not let the revocation
-    commit without it.
+
+async def _deny_revoked_embed_tokens(db: AsyncSession, *token_hashes: str) -> None:
+    """Make the caller's revocation of these tokens reach every validator.
+
+    Advances the cluster-wide revocation generation in the SAME transaction as
+    the caller's is_active flip: once that commits, no worker trusts an entry
+    cached before it, whether or not it can reach Redis. The bump is NOT
+    wrapped in a try/except: a failure there must fail the caller's
+    transaction, not let the revocation commit without it.
+
+    Each token's cache denial is written when the transaction commits, and
+    never if it, or the savepoint the revocation ran under, rolls back.
     """
     if not token_hashes:
         return
     await bump_revocation_generation(db)
     try:
-        cache = get_cache()
-        for token_hash in token_hashes:
-            # set_authoritative, not set: a positive entry stuck in the
-            # in-memory fallback during a Redis outage must not survive a
-            # denial written after Redis recovers.
-            await cache.set_authoritative(
-                _embed_token_cache_key(token_hash),
-                {"is_valid": False},
-                ttl=EMBED_TOKEN_REVOCATION_DENIAL_TTL_SECONDS,
-            )
-    except Exception:  # broad: cache invalidation must not break callers; redis can throw varied pool/timeout errors
+        # Read here, in the revoking request's tenant context.
+        cache_keys = [_embed_token_cache_key(h) for h in token_hashes]
+    except Exception:  # broad: a missed denial must not break the revocation
         logger.error("Cache invalidation failed for embed token", exc_info=True)
+        return
+    pending = db.info.get(_PENDING_DENIALS)
+    if pending is None:
+        pending = db.info[_PENDING_DENIALS] = []
+        event.listen(db.sync_session, "after_commit", _write_committed_denials)
+        event.listen(db.sync_session, "after_transaction_end", _drop_ended_denials)
+    pending.append((db.sync_session.get_nested_transaction(), cache_keys))
+
+
+def _write_committed_denials(session: Session) -> None:
+    """Write the denials of the transaction that just committed."""
+    pending = session.info[_PENDING_DENIALS]
+    released = session.get_nested_transaction()
+    if released is not None:
+        # A savepoint release is not a commit: the transaction around it can
+        # still roll back, so its denials pass to that one.
+        outer = released.parent
+        while outer is not None and not outer.nested:
+            outer = outer.parent
+        pending[:] = [
+            (outer if owner is released else owner, keys) for owner, keys in pending
+        ]
+        return
+    cache_keys = [key for owner, keys in pending if owner is None for key in keys]
+    pending.clear()
+    if not cache_keys:
+        return
+    try:
+        await_only(_write_embed_token_denials(cache_keys))
+    except Exception:  # broad: a committed revocation must not fail on its cache write
+        logger.error("Cache invalidation failed for embed token", exc_info=True)
+
+
+def _drop_ended_denials(session: Session, transaction: SessionTransaction) -> None:
+    """Forget the denials of a transaction that ended without committing."""
+    pending = session.info[_PENDING_DENIALS]
+    if transaction.nested:
+        pending[:] = [entry for entry in pending if entry[0] is not transaction]
+    elif transaction.parent is None:
+        pending.clear()
+
+
+async def _write_embed_token_denials(cache_keys: list[str]) -> None:
+    cache = get_cache()
+    for cache_key in cache_keys:
+        # set_authoritative, not set: a positive entry stuck in the in-memory
+        # fallback during a Redis outage must not survive a denial written
+        # after Redis recovers.
+        await cache.set_authoritative(
+            cache_key,
+            {"is_valid": False},
+            ttl=EMBED_TOKEN_REVOCATION_DENIAL_TTL_SECONDS,
+        )
 
 
 # Gates the localhost-Origin bypass on the TCP peer also being loopback, since
@@ -414,11 +462,8 @@ async def create_embed_token(
     if not is_enterprise() and (expires_in_days != 30 or bool(allowed_origins)):
         raise ValueError(ADVANCED_SHARING_ERROR)
 
-    # Order is load-bearing. _deny_revoked_embed_tokens writes a cache denial
-    # that is NOT rolled back with this transaction, so scope must be checked
-    # and the mint accepted/refused BEFORE any revoke: a refusal raised after
-    # revoking would leave the caller's still-valid token dead in cache while
-    # the DB rolled the revoke back.
+    # Every refusal comes before the revoke, so a refused mint has changed
+    # nothing, whether or not its caller rolls back.
     map_scope = await get_map_embed_scope(db, map_id)
     scoped_ids = map_scope.dataset_ids if map_scope else ()
 
@@ -513,13 +558,13 @@ async def revoke_embed_tokens_by_map(
     db: AsyncSession,
     map_id: uuid.UUID,
 ) -> int:
-    """Revoke ALL active embed tokens for a map and purge their cache.
+    """Revoke ALL active embed tokens for a map.
 
     Wired into the share-revoke, public->non-public downgrade, and
     layer-change paths, so a copied embed token stops serving tiles there
-    too. Writes a denial over the positive cache entry, so the 5-minute TTL
-    cannot extend access past revocation. Returns the number of tokens
-    revoked.
+    too. Once the caller commits, no cached acceptance of a revoked token is
+    trusted, so the 5-minute TTL cannot extend access past revocation. Returns
+    the number of tokens revoked.
     """
     result = await db.execute(
         select(EmbedToken).where(
@@ -549,7 +594,7 @@ async def revoke_embed_tokens_for_dropped_datasets(
     A token is scoped to the dataset ids that were layers when it was
     minted. If any active token now references a dataset no longer a layer
     on the map, ALL of the map's embed tokens are revoked via
-    revoke_embed_tokens_by_map (also purges the positive cache). Pure
+    revoke_embed_tokens_by_map. Pure
     additions/reorders that keep every scoped dataset present revoke
     nothing. Returns the number revoked.
     """

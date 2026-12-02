@@ -408,10 +408,7 @@ class TestEmbedScopeVisibility:
         # have been told.
         assert str(dataset.id) not in second.text
 
-        # A refused mint changes nothing. The revoke of the existing token runs
-        # after this gate precisely because the cache denial it writes is not
-        # rolled back with the transaction, so a wrong order would leave the
-        # caller's live token dead here while the database said otherwise.
+        # A refused mint changes nothing: the existing token is not revoked.
         # The token still serves what its minter can read, and no longer the
         # dataset whose grant was revoked.
         assert (

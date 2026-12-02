@@ -228,7 +228,7 @@ class TestDenialReachesEveryStore:
     Redis error then served the revoked token again.
 
     Counterfactual: change ``set_authoritative`` back to ``set`` in
-    ``_deny_revoked_embed_tokens`` and the test below reads the stale positive
+    ``_write_embed_token_denials`` and the test below reads the stale positive
     back out of the fallback.
     """
 
@@ -258,18 +258,13 @@ class TestDenialReachesEveryStore:
         provider = self._layered_provider()
         monkeypatch.setattr(embed_service, "get_cache", lambda: provider)
 
-        token_hash = "a" * 64
-        key = embed_service._embed_token_cache_key(token_hash)
-        # The revoke advances the generation; a scalar-answering session is all
-        # _deny_revoked_embed_tokens needs from the database here.
-        db = AsyncMock()
-        db.scalar = AsyncMock(return_value=_TEST_GENERATION)
+        key = embed_service._embed_token_cache_key("a" * 64)
 
         # 1. Redis was down; the validation result landed in the fallback.
         await provider._fallback.set(key, {"is_valid": True}, 300)
 
-        # 2. Redis has recovered and the token is revoked.
-        await embed_service._deny_revoked_embed_tokens(db, token_hash)
+        # 2. Redis has recovered and the token's revocation commits.
+        await embed_service._write_embed_token_denials([key])
         assert await provider.get(key) == {"is_valid": False}
 
         # 3. Redis blips again inside the entry's TTL.
