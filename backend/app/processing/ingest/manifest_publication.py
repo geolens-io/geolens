@@ -53,7 +53,8 @@ from app.processing.ingest.manifest_dataset_fields import (
     settle_job_groups,
     widening_kept_message,
 )
-from app.processing.ingest.manifest_schemas import ManifestDataset
+from app.processing.ingest.manifest_maps import OTHER_REFUSAL
+from app.processing.ingest.manifest_schemas import ManifestDataset, ManifestMessage
 from app.processing.ingest.manifest_sources import (
     ManifestSourceError,
     manifest_job_metadata,
@@ -133,6 +134,22 @@ def entry_job_metadata(
         if prepared.kind not in ("http", "upload"):
             metadata[ADMITTED_RAW_SOURCE_METADATA_KEY] = True
     return metadata
+
+
+def replaced_dataset_gone_message(dataset: ManifestDataset) -> ManifestMessage:
+    """Error A099 for an entry whose queued or running job replaces a dataset
+    deleted since: that job ends without publishing, and the key is free once
+    it has."""
+    return ManifestMessage(
+        code=OTHER_REFUSAL,
+        severity="error",
+        message=(
+            f"The publish of {dataset.title!r} already queued or running "
+            "replaces a dataset that has since been deleted, so it will "
+            "publish nothing."
+        ),
+        fix="Wait for that publish to end, then publish again to create the dataset.",
+    )
 
 
 def _record_now(record: Any) -> tuple[str, str]:
@@ -226,18 +243,23 @@ async def in_flight_job_matches(
     them. A version 1 apply reuses only a version 1 job.
 
     Raises the refusal of a group change this apply would be refused when
-    the job's publish will be refused too, and of a job the caller's roles
-    no longer cover, which its publish fails."""
+    the job's publish will be refused too, of a job the caller's roles no
+    longer cover, which its publish fails, and of a job replacing a dataset
+    that is gone, which creates none."""
     metadata = job.user_metadata or {}
     if fields is None:
         return not is_version_2(metadata)
-    if not is_version_2(metadata):
-        return False
     existing = None
     if job.dataset_id is not None:
         from app.platform.extensions import get_processing_port
 
         existing = await get_processing_port().get_dataset(db, job.dataset_id)
+    # Deleting the dataset also clears the job's dataset_id, so only the
+    # job's metadata tells a replacement from a create still to publish.
+    if existing is None and metadata.get("reupload"):
+        raise ManifestEntryRefused([replaced_dataset_gone_message(dataset)])
+    if not is_version_2(metadata):
+        return False
     try:
         await decide_publication(db, fields, dataset, existing)
     except ManifestSourceError:
