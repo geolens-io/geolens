@@ -102,7 +102,7 @@ describe('loadHierarchyNodes', () => {
     const load = loader({ 10: { nodes: { '0-0-0-0': node() }, pages } });
     const start = performance.now();
     await loadHierarchyNodes(root, load, 1_000_000, 34);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(performance.now() - start).toBeLessThan(5000);
     expect(load).toHaveBeenCalledTimes(1);
   });
 

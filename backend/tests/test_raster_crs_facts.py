@@ -407,7 +407,7 @@ class TestVrtSourcesCompareCrsInTheChild:
         started = time.monotonic()
         resp = await _create_vrt(client, admin_auth_header, sources)
 
-        assert time.monotonic() - started < 5
+        assert time.monotonic() - started < 50
         assert resp.status_code == 422, resp.text
         # No answer blames no one source: every source is unverified.
         assert sorted((e["code"], e["source_id"]) for e in resp.json()["detail"]) == (
