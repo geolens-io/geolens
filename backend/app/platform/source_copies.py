@@ -349,7 +349,8 @@ async def visible_copy(
 
 
 async def _may_read_job(session: AsyncSession, copy: ExistingCopy, user: Any) -> bool:
-    """The job read rule: its creator, or the cross-user job permission."""
+    """Whether a door may name the copy's job to ``user``: its creator, or a
+    caller with the cross-user job permission."""
     if copy.job_creator == user.id:
         return True
     from app.modules.catalog.authorization import get_user_roles

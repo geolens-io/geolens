@@ -307,19 +307,21 @@ ALLOWLIST: dict[str, str] = {
         "ops-gated (manage_users / manage_tenants); acts on the stale set, "
         "returns counts and no job content"
     ),
-    # On the single-job status/retry routes:
-    # Owner-or-policy: creator passes, everyone else goes through
-    # _can_access_another_users_job (the effective permission matrix), and a
-    # refusal answers 404 "Job not found", identical to an unknown id.
-    # Cross-user publish keys are rejected earlier without a permission-denial
-    # record; policy refusals are still recorded as permission denials.
+    # The status routes pass the job's creator and the account whose held file
+    # replacement the job was accepted from; retry passes the creator. Any
+    # other caller goes through _can_access_another_users_job.
+    #
+    # A refusal answers as an unknown id does. Cross-user publish keys are
+    # rejected earlier without a permission-denial record; policy refusals
+    # are still recorded as permission denials.
     "app.platform.jobs.router.get_job_status": (
-        "owner-or-policy via _may_read_job; a refused id is "
-        'reported as 404 "Job not found", identical to an unknown id'
+        "creator, held-replacement submitter or policy via _may_read_job; a "
+        'refused id is reported as 404 "Job not found", identical to an '
+        "unknown id"
     ),
     "app.platform.jobs.router.get_job_statuses": (
-        "owner-or-policy via _may_read_job; a refused id is "
-        "reported as not_found, identical to an unknown id"
+        "creator, held-replacement submitter or policy via _may_read_job; a "
+        "refused id is reported as not_found, identical to an unknown id"
     ),
     "app.platform.jobs.router.retry_job": (
         "owner-or-policy via _can_access_another_users_job; a refused id is "
@@ -1420,7 +1422,8 @@ def test_every_story_route_checks_the_story() -> None:
 def _disclosure_deciders() -> tuple[Any, ...]:
     """The predicates that settle how much of a run's record a caller sees.
 
-    ``_may_read_job`` is the owner-or-policy answer, owners included, over
+    ``_may_read_job`` passes the job's creator and the account whose held
+    file replacement the job was accepted from, and sends anyone else to
     ``_can_access_another_users_job``: the caller gets the whole row or is
     refused. ``can_view_dataset_provenance`` is
     the graded answer ``list_dataset_refresh_runs`` uses: the full payload

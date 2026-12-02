@@ -58638,7 +58638,7 @@
     },
     "/jobs/status/": {
       "post": {
-        "description": "Get the status of up to 100 ingestion jobs in one request.\n\nApplies the same access rule as `GET /jobs/{id}`: the job creator, or a\ncaller the effective permission policy lets read other users' jobs. An\nunknown id and a job the caller may not read both come back as\n`not_found`, so the response does not reveal which jobs exist.",
+        "description": "Get the status of up to 100 ingestion jobs in one request.\n\nApplies the same access rule as `GET /jobs/{id}`: the job creator, the\naccount that submitted the held file replacement a job accepts, or a\ncaller the effective permission policy lets read other users' jobs. An\nunknown id and a job the caller may not read both come back as\n`not_found`, so the response does not reveal which jobs exist.",
         "operationId": "get_job_statuses_jobs_status__post",
         "requestBody": {
           "content": {
@@ -58770,7 +58770,7 @@
     },
     "/jobs/{job_id}": {
       "get": {
-        "description": "Get the status of an ingestion job.\n\nOnly the job creator or an admin can view job status.",
+        "description": "Get the status of an ingestion job.\n\nThe job's creator can read it, and so can a caller the effective\npermission policy lets read other users' jobs. A job that accepts a held\nfile replacement, a held publish manifest update included, can also be\nread by the account that submitted the replacement; that does not extend\nto an accepted service or database refresh. Any other caller gets 404, as\nfor an unknown id.",
         "operationId": "get_job_status_jobs__job_id__get",
         "parameters": [
           {

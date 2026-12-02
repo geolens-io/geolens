@@ -45,6 +45,7 @@ BOOKKEEPING = {
     "url_import": "https://files.example.test/roads.geojson",
     "commit_attempted_at": "2026-09-25T00:00:00+00:00",
     "published_for": "8d5c3f0e-2c64-4f8b-9e57-7b1a6c2d9f10",
+    "held_run_submitter": "3f1b7c52-9a0e-4d6b-8c1f-5e2a7d9b4c60",
     "s3_key_reaped": True,
     "s3_key_reaped_final": True,
     "manifest_stage": "downloading",

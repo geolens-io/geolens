@@ -31,7 +31,9 @@ from app.platform.jobs.models import (
     ADMITTED_CAPABILITY_METADATA_KEY,
     ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
     ADMITTED_RAW_SOURCE_METADATA_KEY,
+    HELD_RUN_SUBMITTER_METADATA_KEY,
     IngestJob,
+    held_run_submitter,
 )
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.verification import (
@@ -416,6 +418,10 @@ async def dispatch_upload_acceptance(
         admitted_public=admitted_public_visibility(db, user_id),
     )
     stamp_publish_key(db, accepted_metadata)
+    # A run held again after an accept still names its first submitter.
+    submitter = held_run_submitter(blocked_job) or blocked_job.created_by
+    if submitter is not None:
+        accepted_metadata[HELD_RUN_SUBMITTER_METADATA_KEY] = str(submitter)
     job = ledger.create(
         db,
         created_by=user_id,
