@@ -52,8 +52,22 @@ _OAPIF_ITEMS_RE = re.compile(
     rf"^{re.escape(OAPIF_ITEMS_SCRATCH_PREFIX)}.*{re.escape(OAPIF_ITEMS_SCRATCH_SUFFIX)}$"
 )
 
-# Every scratch name this codebase creates under the staging root. A new one
-# belongs HERE, in the same commit that starts writing it.
+# Raster conversion scratch: a working directory per ingest, replace or VRT
+# build, and the copy `gdaladdo` adds overviews to, with the `.ovr` sidecar GDAL
+# may write beside it. The writers import the prefixes; `tempfile` adds the rest.
+RASTER_SCRATCH_PREFIX = "geolens_raster_scratch_"
+RASTER_COPY_PREFIX = "geolens_raster_copy_"
+_TEMPFILE_RANDOM = "[a-z0-9_]{8}"
+_RASTER_SCRATCH_DIR_RE = re.compile(
+    rf"{re.escape(RASTER_SCRATCH_PREFIX)}{_TEMPFILE_RANDOM}"
+)
+_RASTER_COPY_RE = re.compile(
+    rf"{re.escape(RASTER_COPY_PREFIX)}{_TEMPFILE_RANDOM}(?:\..*)?", re.DOTALL
+)
+
+# The scratch files this codebase can leave anywhere under the staging root.
+# Raster scratch is matched apart from these, in `_sweep_raster_scratch`: it
+# lives only in the root itself, and one of its two shapes is a directory.
 #
 # NOT included: `gdal_auth_*.hdr` — lives on the container tmpfs under
 # `GDAL_HEADER_DIR`, never the staging root; `sweep_stale_gdal_header_files`
@@ -65,23 +79,68 @@ def _is_staging_scratch(name: str) -> bool:
     return any(pattern.search(name) for pattern in _STAGING_SCRATCH_RES)
 
 
+def _tree_latest_mtime(directory: Path) -> float:
+    """The newest mtime of ``directory`` or anything beneath it.
+
+    A directory's own mtime moves only when an entry is added or removed, so
+    a file still being written inside it is what keeps the tree fresh.
+    """
+    latest = directory.stat().st_mtime
+    for child in directory.rglob("*"):
+        try:
+            latest = max(latest, child.lstat().st_mtime)
+        except OSError:
+            continue  # removed or replaced while the walk was reading it
+    return latest
+
+
+def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
+    """Remove raster scratch in ``root`` itself that nothing touched since ``cutoff``.
+
+    Only ``root``'s own entries are read, because that is the one place the
+    raster paths create scratch: the same name deeper in the tree belongs to
+    something else. A working directory goes as a whole, once the newest
+    mtime in its tree is past the cutoff.
+    """
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        try:
+            if entry.is_symlink():
+                continue
+            if _RASTER_COPY_RE.fullmatch(entry.name):
+                if entry.is_file() and entry.stat().st_mtime < cutoff:
+                    entry.unlink(missing_ok=True)
+                    removed += 1
+            elif _RASTER_SCRATCH_DIR_RE.fullmatch(entry.name):
+                if entry.is_dir() and _tree_latest_mtime(entry) < cutoff:
+                    shutil.rmtree(entry, ignore_errors=True)
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def sweep_orphaned_write_scratch(
     root: Path,
     *,
     age_threshold_seconds: int = EXPORTS_PERIODIC_SWEEP_AGE_SECONDS,
 ) -> int:
-    """Reclaim orphaned scratch files anywhere under ``root``. Returns how many.
+    """Reclaim orphaned scratch under ``root``. Returns how many entries went.
 
-    Covers every name in ``_STAGING_SCRATCH_RES``. Aged by mtime since these
-    files never move and carry no timestamp of their own; the periodic horizon
-    ensures an in-progress multi-GB write is never swept mid-write. Per-entry
-    errors are swallowed — an entry that won't stat/unlink is the next pass's
-    problem.
+    Covers every name in ``_STAGING_SCRATCH_RES`` at any depth, and raster
+    scratch in ``root`` itself. Aged by mtime since these never move and
+    carry no timestamp of their own; the periodic horizon ensures an
+    in-progress multi-GB write is never swept mid-write. Per-entry errors are
+    swallowed — an entry that won't stat/unlink is the next pass's problem.
     """
     if not root.is_dir():
         return 0
     cutoff = time.time() - age_threshold_seconds
-    removed = 0
+    removed = _sweep_raster_scratch(root, cutoff)
     for entry in root.rglob("*"):
         if not _is_staging_scratch(entry.name):
             continue

@@ -11,6 +11,7 @@ from app.core.geo import (
     pixel_size_from_affine,
     wrap_longitude,
 )
+from app.core.runtime.staging import RASTER_COPY_PREFIX
 from app.processing.raster.vrt import gdal_safe_env, run_gdal
 
 
@@ -408,15 +409,19 @@ def prepare_with_overviews(
     import shutil
 
     suffix = Path(input_path).suffix
-    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False, dir=_scratch_dir())
+    tmp = tempfile.NamedTemporaryFile(
+        prefix=RASTER_COPY_PREFIX, suffix=suffix, delete=False, dir=_scratch_dir()
+    )
     tmp.close()
     tmp_path = tmp.name
 
-    shutil.copy2(input_path, tmp_path)
-
-    # `run_gdal` raises on timeout, which a returncode-only unlink would miss,
-    # so any exception past this point must remove tmp_path.
+    # A copy that runs out of disk and a `run_gdal` timeout both raise, which a
+    # returncode-only unlink would miss, so any exception here removes tmp_path.
     try:
+        # Not `copy2`: the scratch sweep reads this file's mtime as its age, and
+        # the source's would make a copy of an old upload look abandoned.
+        shutil.copyfile(input_path, tmp_path)
+
         if has_internal_overviews:
             return tmp_path
 

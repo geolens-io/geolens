@@ -38,6 +38,7 @@ from app.platform.jobs.heartbeat import (
 )
 from app.core.failure_reason import redact_failure_reason
 from app.core.db import tenant_task
+from app.core.runtime.staging import RASTER_SCRATCH_PREFIX
 from app.processing.raster.cog import _scratch_dir, sha256_file
 from app.processing.raster.probe import (
     RENDER_TIMEOUT_SECONDS,
@@ -706,7 +707,7 @@ async def ingest_vrt(
         # so a mosaic of elevation data resamples with bilinear instead of
         # repeating the coarser member's pixels as blocks; anything else
         # keeps nearest.
-        tmp_dir = tempfile.mkdtemp(dir=_scratch_dir())
+        tmp_dir = tempfile.mkdtemp(prefix=RASTER_SCRATCH_PREFIX, dir=_scratch_dir())
         vrt_path = os.path.join(tmp_dir, "source.vrt")
         await asyncio.to_thread(
             build_vrt,
@@ -1300,7 +1301,7 @@ async def _build_regenerated_vrt(
 
     from app.core.db import async_session  # late-bind for tests
 
-    state.tmp_dir = tempfile.mkdtemp(dir=_scratch_dir())
+    state.tmp_dir = tempfile.mkdtemp(prefix=RASTER_SCRATCH_PREFIX, dir=_scratch_dir())
     vrt_path = os.path.join(state.tmp_dir, "source.vrt")
 
     await asyncio.to_thread(

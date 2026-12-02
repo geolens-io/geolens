@@ -252,9 +252,9 @@ def _sweep_orphaned_exports_periodic(exports_dir: Path) -> tuple[int, int]:
     """Positional-only wrapper around ``sweep_orphaned_exports`` binding the
     periodic threshold, for ``run_in_thread_draining`` (``*args``-only).
 
-    Also reclaims orphaned atomic-write scratch files across the
-    whole staging root (``LocalStorageProvider.put``'s ``<name>.<hex>.tmp``
-    left behind by a mid-write kill), not just ``exports/``.
+    Also reclaims the scratch a killed process left under the staging root,
+    not just ``exports/``: interrupted storage writes, OGC API item extracts
+    and raster conversion scratch.
     """
     scratch = sweep_orphaned_write_scratch_occasionally(
         Path(settings.upload_staging_dir),
