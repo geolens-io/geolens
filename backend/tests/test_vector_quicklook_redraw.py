@@ -555,6 +555,63 @@ async def test_a_draw_reads_the_predecessor_pointer_under_a_row_lock(
     assert any("FOR NO KEY UPDATE" in stmt for stmt in predecessor_reads)
 
 
+async def test_a_second_draw_waits_for_the_first_and_reaps_its_image(
+    test_db_session, storage, tables, monkeypatch
+) -> None:
+    """Two draws of one version leave one image: the later reads the pointer the earlier wrote."""
+    import app.core.db as db_module
+    from tests.lock_wait import await_lock_wait_query
+
+    dataset, _admin_id, _before = await _published_one_point_dataset(
+        test_db_session, storage, tables
+    )
+    original_uri, _png = await _stored_quicklook(storage, dataset.id)
+    keys: list[str] = []
+    real_put = storage.put
+
+    async def _record_put(stored_key, data):
+        keys.append(stored_key)
+        await real_put(stored_key, data)
+
+    monkeypatch.setattr(storage, "put", _record_put)
+    first_pid: list[int] = []
+    pointer_written = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async with db_module.async_session() as first_session:
+        real_commit = first_session.commit
+
+        async def _held_commit() -> None:
+            first_pid.append(
+                await first_session.scalar(text("SELECT pg_backend_pid()"))
+            )
+            pointer_written.set()
+            await release_first.wait()
+            await real_commit()
+
+        monkeypatch.setattr(first_session, "commit", _held_commit)
+        first = asyncio.create_task(
+            _generate_quicklook(first_session, dataset.id, dataset.table_name)
+        )
+        draws = [first]
+        try:
+            await asyncio.wait_for(pointer_written.wait(), timeout=30)
+            draws.append(asyncio.create_task(_draw(dataset)))
+            waiting_on = await await_lock_wait_query(blocked_by=first_pid[0])
+        finally:
+            release_first.set()
+            await asyncio.wait_for(asyncio.gather(*draws), timeout=30)
+
+    assert len(keys) == 2
+    uri, _png = await _stored_quicklook(storage, dataset.id)
+    assert uri.rsplit("/", 1)[-1] == keys[1].rsplit("/", 1)[-1]
+    assert not await storage.exists(keys[0]), "the first draw's image was orphaned"
+    assert not await storage.exists(original_uri)
+    assert waiting_on.lstrip().upper().startswith("SELECT"), (
+        f"the second draw read its predecessor before the first committed: {waiting_on}"
+    )
+
+
 async def test_a_cancelled_upload_is_removed_and_the_cancel_propagates(
     test_db_session, storage, tables, monkeypatch
 ) -> None:
