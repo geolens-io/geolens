@@ -11,10 +11,10 @@ Covers:
 from __future__ import annotations
 
 import contextlib
-import logging
 import uuid
 
 import pytest
+import structlog.testing
 from sqlalchemy import select, text
 
 from app.modules.auth.models import User
@@ -605,15 +605,16 @@ class TestErrorSanitization:
         # Should NOT contain internal DB details
         assert "nonexistent_table_xyz" not in exc_info.value.user_message
 
-    async def test_error_logged_with_details(self, client, test_db_session, caplog):
-        """Full error details should be logged at WARNING level."""
+    async def test_error_logged_with_details(self, client, test_db_session):
+        """Full error details are logged at WARNING level."""
         session = test_db_session
-        with caplog.at_level(logging.WARNING):
+        with structlog.testing.capture_logs() as captured:
             with pytest.raises(SandboxError):
                 await execute_safe(session, "SELECT * FROM nonexistent_table_xyz")
-        # structlog may not always flow into caplog depending on config,
-        # but the error should be raised correctly regardless
-        assert True  # Error was raised and handled
+        records = [r for r in captured if r["event"] == "sandbox.execution_error"]
+        assert records
+        assert records[0]["log_level"] == "warning"
+        assert "nonexistent_table_xyz" in records[0]["error"]
 
 
 class TestTimeoutHandling:
