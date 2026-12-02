@@ -2418,7 +2418,12 @@ async def test_a_dry_run_judges_a_layer_on_the_groups_its_dataset_is_published_t
     assert (readers.name in gap, others.name in gap) == (True, False)
     assert "Road centerlines" in gap
     assert _layer_gaps(shared) == []
-    assert await test_db_session.scalar(select(func.count()).select_from(Map)) == 0
+    assert (
+        await test_db_session.scalar(
+            select(func.count()).select_from(Map).where(Map.manifest_key.is_not(None))
+        )
+        == 0
+    )
 
 
 async def test_a_pending_layers_warning_names_the_title_its_job_publishes(

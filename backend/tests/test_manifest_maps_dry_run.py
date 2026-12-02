@@ -912,7 +912,12 @@ async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
     assert result.action == "create"
     assert _codes(result) == [("A062", "info", "parks")]
     assert response.accepted is True
-    assert await test_db_session.scalar(select(func.count()).select_from(Map)) == 0
+    assert (
+        await test_db_session.scalar(
+            select(func.count()).select_from(Map).where(Map.manifest_key.is_not(None))
+        )
+        == 0
+    )
 
 
 async def test_a_key_the_request_does_not_publish_still_answers_a052(
@@ -1515,7 +1520,12 @@ async def test_a_database_error_in_one_map_leaves_the_next_map_checked(
     failed, checked = response.maps
     assert (failed.action, _codes(failed)) == ("error", [("A099", "error", None)])
     assert (checked.action, checked.map_id, checked.messages) == ("update", own, [])
-    assert await test_db_session.scalar(select(func.count()).select_from(Map)) == 1
+    assert (
+        await test_db_session.scalar(
+            select(func.count()).select_from(Map).where(Map.manifest_key.is_not(None))
+        )
+        == 1
+    )
 
 
 # Each names the column written {c}; filled with a missing and a present name.

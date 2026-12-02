@@ -782,7 +782,11 @@ async def test_one_maps_failed_write_leaves_the_other_maps_written(
 
     assert written.action == "create"
     assert (failed.action, _codes(failed)) == ("error", [("A099", "error", None)])
-    names = (await test_db_session.scalars(select(Map.name))).all()
+    names = (
+        await test_db_session.scalars(
+            select(Map.name).where(Map.manifest_key.in_(["qgis-map-a", "qgis-map-b"]))
+        )
+    ).all()
     assert names == ["A"]
     assert await _count(test_db_session, MapLayer, "qgis-map-a", "qgis-map-b") == 1
 
@@ -861,9 +865,10 @@ async def test_a_layer_on_a_dataset_the_request_only_queued_answers_a052(
     new, old = response.maps
     assert (new.action, _codes(new)) == ("error", [("A052", "error", "parks")])
     assert old.action == "create"
-    assert (await test_db_session.scalars(select(Map.manifest_key))).all() == [
-        "qgis-map-old"
-    ]
+    keys = await test_db_session.scalars(
+        select(Map.manifest_key).where(Map.manifest_key.is_not(None))
+    )
+    assert keys.all() == ["qgis-map-old"]
 
 
 # ---------------------------------------------------------------------------

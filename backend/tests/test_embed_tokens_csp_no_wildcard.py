@@ -122,6 +122,7 @@ async def test_post_embed_token_rejects_wildcard_origin(
     admin_auth_header: dict,
     test_db_session: AsyncSession,
     enterprise_edition,
+    clean_tables,
 ):
     """POST /maps/{id}/embed-tokens with allowed_origins=['*'] returns 422.
 
@@ -151,6 +152,7 @@ async def test_post_embed_token_rejects_wildcard_subdomain(
     admin_auth_header: dict,
     test_db_session: AsyncSession,
     enterprise_edition,
+    clean_tables,
 ):
     """POST with allowed_origins=['*.example.com'] returns 422.
 
@@ -178,6 +180,7 @@ async def test_post_embed_token_rejects_mixed_list_with_wildcard(
     admin_auth_header: dict,
     test_db_session: AsyncSession,
     enterprise_edition,
+    clean_tables,
 ):
     """POST with allowed_origins=['https://example.com', '*'] returns 422.
 
@@ -205,6 +208,7 @@ async def test_patch_embed_token_rejects_wildcard_origin(
     admin_auth_header: dict,
     test_db_session: AsyncSession,
     enterprise_edition,
+    clean_tables,
 ):
     """PATCH /maps/{id}/embed-tokens/{token_id} with allowed_origins=['*'] returns 422.
 
