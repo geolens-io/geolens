@@ -1135,6 +1135,72 @@ class TestRetentionSettlementHoldsTheTableFirst:
         )
 
 
+class TestRetentionTurnOffHoldsTheTableFirst:
+    async def test_the_turn_off_holds_no_catalog_row_while_waiting_for_the_table(
+        self, locked_dataset, test_db_session
+    ):
+        """Column DDL, deletion and replacement hold the table before the pair,
+        so the turn-off for a lost retention column must reach for the table
+        holding nothing.
+        """
+        import app.core.db as db_module
+        from app.modules.catalog.features import retention
+
+        dataset_id = locked_dataset.id
+        # The fixture's table has no such column, so the setting reads as lost.
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET retention_column = 'seen_at', "
+                "retention_days = 30 WHERE id = :id"
+            ),
+            {"id": dataset_id},
+        )
+        await test_db_session.commit()
+        async with (
+            db_module.async_session() as holder,
+            db_module.async_session() as probe,
+        ):
+            await holder.execute(
+                text(
+                    f"LOCK TABLE data.{locked_dataset.table_name} "
+                    "IN ACCESS EXCLUSIVE MODE"
+                )
+            )
+            turn_off = asyncio.create_task(
+                retention._turn_off_lost_retention(dataset_id)
+            )
+            try:
+                await _await_relation_waiter(probe, locked_dataset.table_name)
+                assert not await _holds_record_lock(probe, locked_dataset.record_id), (
+                    "the retention turn-off is parked on the data table while "
+                    "holding the catalog pair, which deadlocks against a DDL "
+                    "holding the table and taking the pair next."
+                )
+                await holder.execute(
+                    select(Dataset.id)
+                    .where(Dataset.id == dataset_id)
+                    .with_for_update(nowait=True)
+                )
+                await holder.execute(
+                    select(Record.id)
+                    .where(Record.id == locked_dataset.record_id)
+                    .with_for_update(nowait=True)
+                )
+                await holder.commit()
+            except BaseException:
+                await holder.rollback()
+                turn_off.cancel()
+                raise
+            assert await turn_off == "retention_column_missing"
+
+        assert (
+            await test_db_session.scalar(
+                select(Dataset.retention_column).where(Dataset.id == dataset_id)
+            )
+            is None
+        )
+
+
 class TestOneAnswerForAContendedRow:
     """409 from every caller, not 409/503/400 by route.
 

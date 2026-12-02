@@ -1437,6 +1437,31 @@ class TestLostColumn:
         assert await _stored_setting(session, dataset.id) == ("seen_on", 7)
         assert await _retention_clears(session, dataset.id) == []
 
+    async def test_a_setting_cleared_before_the_rows_are_held_writes_nothing(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """Retention turned off by someone else first, a run, a refresh or a save, gets no second audit row and no record stamp."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        before = await self._record_updated_at(session, dataset.id)
+        real_lock = retention.lock_catalog_rows
+
+        async def lock_after_retention_was_cleared(db, **kwargs):
+            await _commit_elsewhere(
+                _SET_RETENTION, {"id": dataset.id, "column": None, "days": None}
+            )
+            return await real_lock(db, **kwargs)
+
+        monkeypatch.setattr(
+            retention, "lock_catalog_rows", lock_after_retention_was_cleared
+        )
+
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == []
+        assert await self._record_updated_at(session, dataset.id) == before
+
     async def test_a_table_replaced_before_the_rows_are_held_is_not_judged(
         self, seed, test_db_session, monkeypatch
     ):
