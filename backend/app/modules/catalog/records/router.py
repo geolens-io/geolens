@@ -112,8 +112,10 @@ async def _audit_record_write(
 ) -> None:
     """Stage a ``metadata.edit`` audit event for the record's dataset.
 
-    Call before the write commits so the event shares its transaction: a
-    failure here rolls the write back instead of leaving an unaudited edit.
+    Call before the write commits so the audit row and the edit commit
+    together or not at all. A failing audit sink is logged and skipped, as
+    everywhere ``audit_emit`` is used, so it cannot block the edit; an error
+    that escapes, such as a lost connection, rolls the edit back.
     A record with no backing dataset has nothing to audit.
     """
     dataset_id = (

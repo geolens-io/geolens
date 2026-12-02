@@ -180,11 +180,12 @@ async def test_subresource_write_appears_in_dataset_history(
 
 
 @pytest.mark.anyio
-async def test_failed_audit_emit_rolls_back_the_subresource_write(
+async def test_an_error_escaping_the_audit_step_rolls_back_the_subresource_write(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ):
-    """The audit event shares the write's transaction, so a failure there
-    leaves no committed edit behind."""
+    """The audit step runs before the commit, so an error that escapes it
+    leaves no committed edit. ``audit_emit`` swallows a failing sink; the
+    raise here stands for what it lets through, such as a lost connection."""
     from unittest.mock import AsyncMock, patch
 
     admin_id = await get_user_id(test_db_session, "admin")
@@ -192,7 +193,7 @@ async def test_failed_audit_emit_rolls_back_the_subresource_write(
 
     with patch(
         "app.modules.catalog.records.router.audit_emit",
-        new=AsyncMock(side_effect=RuntimeError("sink down")),
+        new=AsyncMock(side_effect=RuntimeError("connection lost")),
     ):
         with pytest.raises(RuntimeError):
             await client.post(
