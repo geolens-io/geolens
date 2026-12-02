@@ -28,7 +28,9 @@ async def test_map_list_serializes_with_the_large_columns_deferred(
     )
     await test_db_session.commit()
 
-    resp = await client.get("/maps/", headers=admin_auth_header)
+    resp = await client.get(
+        "/maps/", params={"search": "Heavy Map"}, headers=admin_auth_header
+    )
 
     assert resp.status_code == 200, resp.text
     assert [m["name"] for m in resp.json()["maps"]] == ["Heavy Map"]
