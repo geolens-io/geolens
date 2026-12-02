@@ -588,6 +588,7 @@
     "linkRecovery": "Bitten Sie den Kartenbesitzer um einen neuen Freigabelink, wenn Sie noch Zugriff benötigen.",
     "mapError": "Kachelfehler — einige Ebenen werden möglicherweise nicht korrekt angezeigt.",
     "openMaps": "Karten öffnen",
+    "opensInNewTab": "(öffnet in einem neuen Tab)",
     "signIn": "Anmelden",
     "tokenError": "Kartenebenentokens konnten nicht geladen werden — einige Ebenen werden möglicherweise nicht angezeigt.",
     "ai": {

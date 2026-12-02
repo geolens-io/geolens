@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ComponentProps } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useSharedMap } from '@/hooks/use-maps';
 import { useViewerLayers } from '@/components/viewer/hooks/use-viewer-layers';
@@ -39,6 +39,29 @@ function parseZoom(raw: string | null): number | null {
   const z = parseFloat(raw);
   if (isNaN(z) || z < 0 || z > 24) return null;
   return z;
+}
+
+// Button asChild merges its class and data attributes into this element, so they pass through.
+function ErrorCardLink({
+  to,
+  outsideFrame,
+  children,
+  ...props
+}: Omit<ComponentProps<'a'>, 'href'> & { to: string; outsideFrame: boolean }) {
+  const { t } = useTranslation('common');
+  if (!outsideFrame) {
+    return (
+      <Link to={to} {...props}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} target="_blank" rel="noopener noreferrer" {...props}>
+      {children}
+      <span className="sr-only"> {t('viewer.opensInNewTab')}</span>
+    </a>
+  );
 }
 
 // Keyed by share token so the basemap choice and drawn layers start fresh
@@ -112,6 +135,9 @@ function PublicViewer() {
 
   if (isError || !data) {
     const isExpired = error instanceof ApiError && error.status === 410;
+    // The server lets only /m/ and story embed pages be framed, but a router link never
+    // reloads, so no frame header applies and the whole app would render in the host page.
+    const outsideFrame = isFramed();
     return (
       // An h-dvh column like the other branches; SiteBanner + min-h-screen
       // would overflow the viewport by the banner's height.
@@ -155,14 +181,14 @@ function PublicViewer() {
           )}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button asChild>
-              <Link to="/">
+              <ErrorCardLink to="/" outsideFrame={outsideFrame}>
                 {t('viewer.browseCatalog', { defaultValue: 'Browse catalog' })}
-              </Link>
+              </ErrorCardLink>
             </Button>
             <Button variant="outline" asChild>
-              <Link to="/login">
+              <ErrorCardLink to="/login" outsideFrame={outsideFrame}>
                 {t('viewer.signIn', { defaultValue: 'Sign in' })}
-              </Link>
+              </ErrorCardLink>
             </Button>
           </div>
         </div>

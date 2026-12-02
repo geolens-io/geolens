@@ -588,6 +588,7 @@
     "linkRecovery": "Pide al propietario del mapa un nuevo enlace de compartición si aún necesitas acceso.",
     "mapError": "Error de tile — algunas capas podrían no mostrarse correctamente.",
     "openMaps": "Abrir mapas",
+    "opensInNewTab": "(se abre en una pestaña nueva)",
     "signIn": "Iniciar sesión",
     "tokenError": "No se pudieron cargar los tokens de capa — algunas capas podrían no mostrarse.",
     "ai": {

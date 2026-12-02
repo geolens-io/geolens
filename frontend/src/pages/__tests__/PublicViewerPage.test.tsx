@@ -521,6 +521,49 @@ describe('PublicViewerPage', () => {
       consoleErrorSpy.mockRestore();
     });
 
+    describe('error card actions', () => {
+      beforeEach(() => {
+        mockedUseSharedMap.mockReturnValue({
+          data: null,
+          isLoading: false,
+          isError: false,
+          error: null,
+        } as unknown as ReturnType<typeof useSharedMap>);
+      });
+      afterEach(() => {
+        framedMock.framed = false;
+      });
+
+      it('opens both actions in a new tab inside an embed frame', () => {
+        framedMock.framed = true;
+        renderPage('/m/bad-token?embed=true');
+        for (const name of [/browse catalog/i, /sign in/i]) {
+          const link = screen.getByRole('link', { name });
+          expect(link).toHaveAttribute('data-slot', 'button');
+          expect(link).toHaveAttribute('target', '_blank');
+          expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+          expect(link).toHaveAccessibleName(/opens in a new tab/i);
+        }
+      });
+
+      it('opens both actions in a new tab for a framed share link without embed=true', () => {
+        framedMock.framed = true;
+        renderPage('/m/bad-token');
+        for (const name of [/browse catalog/i, /sign in/i]) {
+          expect(screen.getByRole('link', { name })).toHaveAttribute('target', '_blank');
+        }
+      });
+
+      it('keeps them in-app outside a frame', () => {
+        renderPage('/m/bad-token?embed=true');
+        for (const name of [/browse catalog/i, /sign in/i]) {
+          const link = screen.getByRole('link', { name });
+          expect(link).toHaveAttribute('data-slot', 'button');
+          expect(link).not.toHaveAttribute('target');
+        }
+      });
+    });
+
     // Test 2: valid 200 path: viewer renders normally
     it('renders the viewer map when getSharedMap returns valid data (200 path)', async () => {
       // beforeEach already sets up a valid SHARED_MAP response
