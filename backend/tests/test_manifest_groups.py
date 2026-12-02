@@ -2363,6 +2363,108 @@ async def test_an_unpublished_layer_on_an_organization_map_is_a056(
     assert (gap.layer, "Draft parks" in gap.message) == ("parks", True)
 
 
+def _keep_from(monkeypatch, account_id, *, dataset_id=None) -> None:
+    """Install a permission authority that narrows the community answer, as
+    an overlay may: it keeps the account from the dataset, or from every
+    record when no dataset is named."""
+    from app.modules.catalog import authorization
+    from app.modules.catalog.maps import manifest_sharing
+    from app.platform.extensions import DefaultPermissionExtension, RecordAudience
+
+    class _KeepsAnAccountOut(DefaultPermissionExtension):
+        async def record_audience(self, query, user_cls, *, grant_cls=None):
+            community = await super().record_audience(
+                query, user_cls, grant_cls=grant_cls
+            )
+            if dataset_id not in (None, query.dataset_id):
+                return community
+            return RecordAudience(
+                users=community.users & (user_cls.id != account_id),
+                includes_anonymous=community.includes_anonymous,
+            )
+
+    for module in (authorization, manifest_sharing):
+        monkeypatch.setattr(module, "get_permission_extension", _KeepsAnAccountOut)
+
+
+async def test_an_organization_map_warns_for_a_layer_the_permission_authority_narrows(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """A published internal dataset reaches the organization by the community
+    rule. An authority that keeps an account from it has its layer warned
+    A056, in a dry run and in an apply, and no other layer."""
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    _, kept_out = await _editor(client, test_db_session, admin_auth_header)
+    narrowed_id = await _dataset(
+        test_db_session, editor.id, visibility="internal", name="Narrowed parks"
+    )
+    open_id = await _dataset(
+        test_db_session, editor.id, visibility="internal", name="Open trails"
+    )
+    entry = _map(
+        "groups-narrowed-layer",
+        _layer("narrowed", dataset_id=str(narrowed_id)),
+        _layer("open", dataset_id=str(open_id)),
+        visibility="internal",
+    )
+
+    [community] = (await _apply(test_db_session, editor, entry, dry_run=True)).maps
+
+    assert community.action == "create"
+    assert _layer_gaps(community) == []
+
+    _keep_from(monkeypatch, kept_out.id, dataset_id=narrowed_id)
+    for dry_run in (True, False):
+        [checked] = (await _apply(test_db_session, editor, entry, dry_run=dry_run)).maps
+
+        assert checked.action == "create"
+        [(gap_layer, gap)] = _layer_gaps(checked)
+        assert gap_layer == "narrowed"
+        assert "Narrowed parks" in gap
+        assert "everyone in your organization" in gap
+
+
+async def test_an_organization_map_judges_a_pending_layer_on_its_planned_audience(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """The request makes a private dataset internal: its layer is judged on
+    the audience the entry leaves, which the community rule opens to the
+    organization and a narrowing authority doesn't."""
+    _stage_fixture()
+    _, kept_out = await _editor(client, test_db_session, admin_auth_header)
+    key = "groups-pending-organization-audience"
+    dataset_id = await _manifest_dataset(
+        test_db_session,
+        await _admin_user(test_db_session),
+        key,
+        "private",
+        "published",
+    )
+    # A snapshot outlives the rollback that ends each dry run.
+    user = await _admin(test_db_session)
+
+    async def checked():
+        [result] = await _dry_run_maps(
+            test_db_session,
+            user,
+            await _uploaded(client, admin_auth_header, key, visibility="internal"),
+            _map(
+                "groups-pending-organization-map",
+                _layer(dataset_id=str(dataset_id)),
+                visibility="internal",
+            ),
+        )
+        return _layer_gaps(result)
+
+    assert await checked() == []
+
+    _keep_from(monkeypatch, kept_out.id)
+
+    [(gap_layer, gap)] = await checked()
+    assert gap_layer == "parks"
+    assert "everyone in your organization" in gap
+
+
 # ---------------------------------------------------------------------------
 # A dry run's layers on datasets the same request publishes
 # ---------------------------------------------------------------------------

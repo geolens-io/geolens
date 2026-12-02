@@ -20,7 +20,9 @@ from app.core.processing_port import PendingManifestDataset
 from app.modules.auth.schemas import GroupRef
 from app.modules.catalog.authorization import (
     RESTRICTED_MAP_VISIBILITY,
+    an_account_cannot_read_planned_dataset,
     answers_audience_questions,
+    datasets_an_account_cannot_read,
     groups_lacking_datasets,
     groups_lacking_planned_dataset,
 )
@@ -244,13 +246,17 @@ async def layer_sharing_gaps(
     judged by the public rule instead."""
     messages = []
     if visibility == "internal":
+        # The organization reads only a published, internal or public
+        # dataset, and the permission authority may keep accounts from one.
+        reached = [
+            layer
+            for layer in shown
+            if layer.record_status == "published"
+            and layer.visibility in ("internal", "public")
+        ]
+        narrowed = await _narrowed_datasets(session, reached, publisher_id)
         for layer in shown:
-            # The organization reads only a published, internal or public
-            # dataset, as the permission check does.
-            organization_reads = layer.record_status == "published" and (
-                layer.visibility in ("internal", "public")
-            )
-            if not organization_reads:
+            if layer not in reached or replace(layer, key=None) in narrowed:
                 messages.append(_gap(layer, audience_phrase("internal")))
     elif visibility == RESTRICTED_MAP_VISIBILITY and groups and shown:
         # An authority that can't answer would have every group lack every
@@ -284,6 +290,36 @@ async def layer_sharing_gaps(
             if missing:
                 messages.append(_gap(layer, audience_phrase("restricted", missing)))
     return messages
+
+
+async def _narrowed_datasets(
+    session: AsyncSession, layers: Sequence[ShownDataset], publisher_id: uuid.UUID
+) -> set[ShownDataset]:
+    """The datasets of ``layers``, without their keys, that the permission
+    authority keeps from some active account: a planned one as its entry
+    leaves it. None under an authority that can't answer, which would have
+    every layer count."""
+    if not answers_audience_questions(get_permission_extension()):
+        return set()
+    stored = await datasets_an_account_cannot_read(
+        session, {layer.dataset_id for layer in layers if not layer.planned}
+    )
+    narrowed = set()
+    for dataset in {replace(layer, key=None) for layer in layers}:
+        if not dataset.planned:
+            kept_out = dataset.dataset_id in stored
+        else:
+            kept_out = await an_account_cannot_read_planned_dataset(
+                session,
+                dataset_id=dataset.dataset_id,
+                owner_id=publisher_id,
+                visibility=dataset.visibility,
+                record_status=dataset.record_status,
+                shared_with=dataset.groups,
+            )
+        if kept_out:
+            narrowed.add(dataset)
+    return narrowed
 
 
 def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:

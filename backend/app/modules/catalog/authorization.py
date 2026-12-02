@@ -1123,6 +1123,83 @@ async def groups_lacking_planned_dataset(
     return await _groups_with_a_member_outside(db, groups, audience.users)
 
 
+async def _an_account_outside(db: AsyncSession, reads: Any) -> bool:
+    """Whether the audience predicate ``reads`` leaves an active account out.
+    An account it leaves unclassified (NULL) isn't admitted."""
+    from app.modules.auth.models import User
+
+    return bool(
+        await db.scalar(
+            select(
+                select(User.id)
+                .where(User.is_active.is_(True))
+                .where(User.status == "active")
+                .where(reads.is_not(True))
+                .exists()
+            )
+        )
+    )
+
+
+async def datasets_an_account_cannot_read(
+    db: AsyncSession, dataset_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The datasets of ``dataset_ids`` some active account can't read.
+
+    Asked of the permission authority, as :func:`groups_lacking_datasets`
+    asks it; an authority that can't answer gets every dataset counted.
+    """
+    queries = await _record_audience_queries(db, dataset_ids)
+    permission = get_permission_extension()
+    if not answers_audience_questions(permission):
+        return set(queries)
+
+    from app.modules.auth.models import User
+    from app.modules.catalog.datasets.domain.models import DatasetGrant
+
+    return {
+        dataset_id
+        for dataset_id, (query, _) in queries.items()
+        if await _an_account_outside(
+            db,
+            (
+                await permission.record_audience(query, User, grant_cls=DatasetGrant)
+            ).users,
+        )
+    }
+
+
+async def an_account_cannot_read_planned_dataset(
+    db: AsyncSession,
+    *,
+    dataset_id: uuid.UUID | None,
+    owner_id: uuid.UUID | None,
+    visibility: str,
+    record_status: str,
+    shared_with: Iterable[uuid.UUID] | None,
+) -> bool:
+    """Whether some active account couldn't read a dataset once a publish
+    leaves it as :func:`planned_audience_query` states. An authority that
+    can't answer counts it."""
+    permission = get_permission_extension()
+    if not answers_audience_questions(permission):
+        return True
+
+    from app.modules.auth.models import User
+    from app.modules.catalog.datasets.domain.models import DatasetGrant
+
+    planned = await planned_audience_query(
+        db,
+        dataset_id=dataset_id,
+        owner_id=owner_id,
+        visibility=visibility,
+        record_status=record_status,
+        shared_with=shared_with,
+    )
+    audience = await permission.record_audience(planned, User, grant_cls=DatasetGrant)
+    return await _an_account_outside(db, audience.users)
+
+
 async def planned_audience_query(
     db: AsyncSession,
     *,
