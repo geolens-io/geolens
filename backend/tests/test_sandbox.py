@@ -596,13 +596,15 @@ class TestRowLimitTruncation:
         assert result.row_count == 1000
         assert result.truncated is False
 
-    async def test_custom_row_limit(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_custom_row_limit(self, client, test_db_session, as_written):
         """Custom row_limit parameter should be honored."""
         session = test_db_session
         result = await execute_safe(
             session,
             "SELECT * FROM generate_series(1, 20) AS t(n)",
             row_limit=5,
+            as_written=as_written,
         )
         assert result.row_count == 5
         assert result.truncated is True
@@ -640,7 +642,8 @@ class TestErrorSanitization:
 class TestTimeoutHandling:
     """Queries exceeding the timeout should be killed and reported."""
 
-    async def test_timeout_with_pg_sleep(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_timeout_with_pg_sleep(self, client, test_db_session, as_written):
         """pg_sleep exceeding timeout should raise query_timeout error."""
         session = test_db_session
         with pytest.raises(SandboxError) as exc_info:
@@ -649,6 +652,7 @@ class TestTimeoutHandling:
                 session,
                 "SELECT pg_sleep(2)",
                 timeout_ms=100,
+                as_written=as_written,
             )
         assert exc_info.value.category == "query_timeout"
         assert exc_info.value.user_message == "Query timed out"
@@ -774,8 +778,9 @@ class TestValidateAndExecuteIntegration:
             await validate_and_execute("SELECT 1", session, admin)
         assert exc_info.value.category == "invalid_query"
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_per_user_query_lock_is_cross_connection(
-        self, client, test_db_session
+        self, client, test_db_session, as_written
     ):
         """A held user lock prevents a second pool connection from running."""
         import app.core.db as db_module
@@ -795,6 +800,7 @@ class TestValidateAndExecuteIntegration:
                         test_db_session,
                         "SELECT 1",
                         concurrency_key=key.removeprefix("geolens:ai-sql:"),
+                        as_written=as_written,
                     )
         assert exc_info.value.category == "query_busy"
 

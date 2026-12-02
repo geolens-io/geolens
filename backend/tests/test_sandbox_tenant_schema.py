@@ -358,6 +358,35 @@ async def test_multi_tenant_rejects_unusable_sql_before_connecting(monkeypatch, 
 
 @pytest.mark.parametrize("as_written", [False, True])
 @pytest.mark.asyncio
+async def test_multi_tenant_without_a_tenant_refuses_before_connecting(
+    monkeypatch, as_written
+):
+    """An unscoped query never reaches the global reader or the shared schema."""
+    monkeypatch.setattr("app.platform.sandbox.executor.is_multi_tenant", lambda: True)
+    monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+
+    executed: list[str] = []
+    import app.core.db as db_module
+    from app.platform.sandbox.executor import execute_safe
+
+    engine = _mock_engine(executed)
+    token = current_tenant_var.set(None)
+    try:
+        with patch.object(db_module, "engine", engine):
+            with pytest.raises(SandboxError) as exc_info:
+                await execute_safe(
+                    MagicMock(), "SELECT id FROM data.alpha", as_written=as_written
+                )
+    finally:
+        current_tenant_var.reset(token)
+
+    assert exc_info.value.category == "query_failed"
+    assert executed == []
+    engine.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("as_written", [False, True])
+@pytest.mark.asyncio
 async def test_multi_tenant_role_binding_failure_is_fatal(monkeypatch, as_written):
     monkeypatch.setattr("app.platform.sandbox.executor.is_multi_tenant", lambda: True)
     monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)

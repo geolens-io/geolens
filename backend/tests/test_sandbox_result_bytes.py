@@ -275,10 +275,11 @@ class TestNestedColumnWeight:
         unbounded = await execute_safe(test_db_session, sql)
         assert bounded == unbounded
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_a_statement_that_cannot_be_described_is_refused(
-        self, client, test_db_session, monkeypatch
+        self, client, test_db_session, monkeypatch, as_written
     ):
-        async def _undescribed(conn, sql):
+        async def _undescribed(conn, sql, binds, as_written):
             return None
 
         monkeypatch.setattr(executor, "_column_weights", _undescribed)
@@ -287,6 +288,7 @@ class TestNestedColumnWeight:
                 test_db_session,
                 "SELECT array_fill(7, ARRAY[1000]) AS v",
                 max_result_bytes=executor.DEFAULT_MAX_RESULT_BYTES,
+                as_written=as_written,
             )
         assert exc_info.value.category == "query_failed"
 
