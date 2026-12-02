@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.db as db_module
 from app.core.config import settings
@@ -83,6 +84,9 @@ def _lost_commits(session):
     def fail(connection) -> None:
         if connection in doomed:
             doomed.remove(connection)
+            # Dropping the connection ends its transaction on the server, as
+            # a real lost connection does; a pooled one would keep it open.
+            connection.invalidate()
             raise _CommitLost()
 
     async def lose_next_commit(of) -> None:
@@ -324,3 +328,39 @@ async def test_a_story_share_whose_commit_fails_keeps_the_maps_embed_token(
     await test_db_session.commit()
 
     assert await _state(test_db_session, raw, dataset_id, token_id) == (False, False)
+
+
+async def test_a_lost_commit_leaves_no_transaction_on_a_pooled_connection(
+    test_db_session,
+):
+    """On a single-connection pool a lost commit's locks are released at the
+    close, and the next session's commit has nothing of the lost one to keep."""
+    lock = 4242424242
+    url = test_db_session.bind.sync_engine.url
+    pooled = create_async_engine(url, pool_size=1, max_overflow=0)
+    sessions = async_sessionmaker(pooled, expire_on_commit=False)
+
+    async def lock_is_held() -> bool:
+        async with test_db_session.bind.connect() as other:
+            free = (
+                await other.execute(text(f"SELECT pg_try_advisory_lock({lock})"))
+            ).scalar()
+            if free:
+                await other.execute(text(f"SELECT pg_advisory_unlock({lock})"))
+            return not free
+
+    try:
+        async with sessions() as session:
+            with _lost_commits(session) as lose:
+                await session.execute(text(f"SELECT pg_advisory_xact_lock({lock})"))
+                await lose(session)
+                with pytest.raises(_CommitLost):
+                    await session.commit()
+
+        assert not await lock_is_held()
+        async with sessions() as later:
+            await later.execute(text("SELECT 1"))
+            await later.commit()
+        assert not await lock_is_held()
+    finally:
+        await pooled.dispose()
