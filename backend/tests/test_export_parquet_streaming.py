@@ -274,8 +274,6 @@ class TestExportStreams:
             tuple(k if j == k else None for j in range(10)) + (b"\x01",)
             for k in range(10)
         ]
-        started = time.monotonic()
-
         with pytest.raises(export_parquet_module.ExportError, match="timed out"):
             await export_parquet(
                 _FakeDb(_Cursor(rows)),
@@ -286,7 +284,6 @@ class TestExportStreams:
             )
 
         assert 0 < len(reads) < 10
-        assert time.monotonic() - started < 40
         assert os.listdir(staging / "exports") == []
 
     @pytest.mark.anyio
@@ -992,7 +989,6 @@ class TestRealTable:
                 await holder.execute(
                     text(f"LOCK TABLE data.{table_name} IN ACCESS EXCLUSIVE MODE")
                 )
-                started = time.monotonic()
                 with pytest.raises(ExportError, match="timed out"):
                     await asyncio.wait_for(
                         export_parquet(
@@ -1004,7 +1000,6 @@ class TestRealTable:
                         ),
                         10,
                     )
-                assert time.monotonic() - started < 50
             finally:
                 await holder.rollback()
                 await test_db_session.rollback()

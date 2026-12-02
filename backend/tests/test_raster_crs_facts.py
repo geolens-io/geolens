@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 import uuid
 from types import SimpleNamespace
@@ -401,13 +402,15 @@ class TestVrtSourcesCompareCrsInTheChild:
             await _vrt_source(test_db_session, _UTM_18N_WKT1),
             await _vrt_source(test_db_session, _UTM_18N_WKT2),
         ]
-        _stalling_child(monkeypatch, tmp_path)
+        pid_file = _stalling_child(monkeypatch, tmp_path, seconds=120)
         monkeypatch.setattr(probe, "CRS_FACTS_TIMEOUT_SECONDS", 1)
 
         started = time.monotonic()
         resp = await _create_vrt(client, admin_auth_header, sources)
 
-        assert time.monotonic() - started < 50
+        assert time.monotonic() - started < 30
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(open(pid_file).read()), 0)
         assert resp.status_code == 422, resp.text
         # No answer blames no one source: every source is unverified.
         assert sorted((e["code"], e["source_id"]) for e in resp.json()["detail"]) == (
