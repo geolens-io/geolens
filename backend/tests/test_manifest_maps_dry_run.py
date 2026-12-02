@@ -903,6 +903,7 @@ async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
         ["qgis-parks"],
         _map("qgis-map-parks", _layer(dataset_key="qgis-parks", **_STYLED_LAYER)),
     )
+    maps_before = set((await test_db_session.scalars(select(Map.id))).all())
 
     response = await apply_manifest(test_db_session, request, admin, _http_request())
 
@@ -912,14 +913,7 @@ async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
     assert result.action == "create"
     assert _codes(result) == [("A062", "info", "parks")]
     assert response.accepted is True
-    assert (
-        await test_db_session.scalar(
-            select(func.count())
-            .select_from(Map)
-            .where(Map.manifest_key == "qgis-map-parks")
-        )
-        == 0
-    )
+    assert set((await test_db_session.scalars(select(Map.id))).all()) == maps_before
 
 
 async def test_a_key_the_request_does_not_publish_still_answers_a052(

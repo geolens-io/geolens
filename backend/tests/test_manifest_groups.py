@@ -2404,6 +2404,7 @@ async def test_a_dry_run_judges_a_layer_on_the_groups_its_dataset_is_published_t
     others = await _group(test_db_session, editor.id, other.id)
     key = "groups-pending-create"
     layer = _layer(dataset_key=key)
+    maps_before = set((await test_db_session.scalars(select(Map.id))).all())
 
     without, shared = await _dry_run_maps(
         test_db_session,
@@ -2418,18 +2419,7 @@ async def test_a_dry_run_judges_a_layer_on_the_groups_its_dataset_is_published_t
     assert (readers.name in gap, others.name in gap) == (True, False)
     assert "Road centerlines" in gap
     assert _layer_gaps(shared) == []
-    assert (
-        await test_db_session.scalar(
-            select(func.count())
-            .select_from(Map)
-            .where(
-                Map.manifest_key.in_(
-                    ["groups-pending-readers", "groups-pending-others"]
-                )
-            )
-        )
-        == 0
-    )
+    assert set((await test_db_session.scalars(select(Map.id))).all()) == maps_before
 
 
 async def test_a_pending_layers_warning_names_the_title_its_job_publishes(
