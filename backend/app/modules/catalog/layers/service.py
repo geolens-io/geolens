@@ -14,6 +14,7 @@ from sqlalchemy.sql.expression import Executable
 
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
+from app.core.text import escape_ilike
 from app.modules.catalog.collections.models import DatasetVersion
 from app.modules.catalog.datasets.domain.models import (
     AttributeMetadata,
@@ -283,25 +284,36 @@ async def create_layer(
 async def count_maps_referencing_column(
     session: AsyncSession, dataset_id: uuid.UUID, column_name: str
 ) -> int:
-    """Count distinct saved maps whose layer config references the column.
+    """Count distinct saved maps that reference the column.
 
-    Warns before a rename/drop breaks a saved map's
-    data-driven style, filter, label, or popup. Text-scans the JSONB configs
-    for the quoted column name — approximate, but scoped to this dataset.
+    Warns before a rename/drop breaks a saved map's data-driven style, filter,
+    label, popup or dashboard widget. Text-scans the layer JSONB configs and
+    the dashboard widgets on this dataset's layers for the quoted column name,
+    so the count is approximate but scoped to this dataset.
     """
     if not COLUMN_NAME_RE.match(column_name):
         return 0
-    pattern = f'%"{column_name}"%'
+    pattern = f'%"{escape_ilike(column_name)}"%'
     result = await session.execute(
         text(
-            "SELECT COUNT(DISTINCT map_id) FROM catalog.map_layers "
+            "SELECT COUNT(DISTINCT map_id) FROM ("
+            "SELECT map_id FROM catalog.map_layers "
             "WHERE dataset_id = :ds AND ("
-            "COALESCE(style_config::text, '') LIKE :pat "
-            "OR COALESCE(paint::text, '') LIKE :pat "
-            "OR COALESCE(layout::text, '') LIKE :pat "
-            "OR COALESCE(\"filter\"::text, '') LIKE :pat "
-            "OR COALESCE(label_config::text, '') LIKE :pat "
-            "OR COALESCE(popup_config::text, '') LIKE :pat)"
+            "COALESCE(style_config::text, '') LIKE :pat ESCAPE '\\' "
+            "OR COALESCE(paint::text, '') LIKE :pat ESCAPE '\\' "
+            "OR COALESCE(layout::text, '') LIKE :pat ESCAPE '\\' "
+            "OR COALESCE(\"filter\"::text, '') LIKE :pat ESCAPE '\\' "
+            "OR COALESCE(label_config::text, '') LIKE :pat ESCAPE '\\' "
+            "OR COALESCE(popup_config::text, '') LIKE :pat ESCAPE '\\') "
+            "UNION "
+            "SELECT m.id FROM catalog.maps m "
+            "JOIN catalog.map_layers ml ON ml.map_id = m.id AND ml.dataset_id = :ds "
+            "CROSS JOIN LATERAL jsonb_array_elements("
+            "CASE WHEN jsonb_typeof(m.dashboard_config -> 'widgets') = 'array' "
+            "THEN m.dashboard_config -> 'widgets' ELSE '[]'::jsonb END) AS w "
+            "WHERE w ->> 'layer_id' = ml.id::text "
+            "AND w::text LIKE :pat ESCAPE '\\'"
+            ") AS refs(map_id)"
         ).bindparams(ds=dataset_id, pat=pattern)
     )
     return int(result.scalar_one())
