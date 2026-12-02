@@ -472,27 +472,48 @@ class TestBuildTableAllowlist:
 class TestReadOnlyTransaction:
     """INSERT/UPDATE/DELETE should be blocked at the DB level by READ ONLY."""
 
-    async def test_read_only_blocks_insert(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_read_only_blocks_insert(self, client, test_db_session, as_written):
         """Direct INSERT via execute_safe should fail due to READ ONLY transaction."""
         session = test_db_session
         with pytest.raises(SandboxError) as exc_info:
             await execute_safe(
                 session,
                 "INSERT INTO information_schema.tables VALUES ('x')",
+                as_written=as_written,
             )
         assert exc_info.value.category == "query_failed"
 
-    async def test_read_only_blocks_create_table(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_read_only_blocks_create_table(
+        self, client, test_db_session, as_written
+    ):
         """CREATE TABLE via raw SQL in execute_safe should fail."""
         session = test_db_session
         with pytest.raises(SandboxError) as exc_info:
-            await execute_safe(session, "CREATE TABLE public.evil (id int)")
+            await execute_safe(
+                session, "CREATE TABLE public.evil (id int)", as_written=as_written
+            )
         assert exc_info.value.category == "query_failed"
 
-    async def test_valid_select_succeeds(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_query_runs_in_a_read_only_transaction(
+        self, client, test_db_session, as_written
+    ):
+        """The reader role's missing grants also refuse writes, so the
+        transaction mode is read directly."""
+        result = await execute_safe(
+            test_db_session,
+            "SELECT current_setting('transaction_read_only') AS mode",
+            as_written=as_written,
+        )
+        assert result.rows == [["on"]]
+
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_valid_select_succeeds(self, client, test_db_session, as_written):
         """A simple SELECT should succeed in a READ ONLY transaction."""
         session = test_db_session
-        result = await execute_safe(session, "SELECT 1 AS n")
+        result = await execute_safe(session, "SELECT 1 AS n", as_written=as_written)
         assert isinstance(result, SandboxResult)
         assert result.columns == ["n"]
         assert result.rows == [[1]]

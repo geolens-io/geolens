@@ -34,12 +34,16 @@ def _mock_engine(executed: list[str], *, fail_role: str | None = None) -> MagicM
         result.fetchall.return_value = []
         return result
 
+    async def _exec_driver_sql(stmt, *args, **kwargs):
+        return await _execute(stmt, *args, **kwargs)
+
     transaction = MagicMock()
     transaction.__aenter__ = AsyncMock(return_value=None)
     transaction.__aexit__ = AsyncMock(return_value=False)
 
     conn = AsyncMock()
     conn.execute.side_effect = _execute
+    conn.exec_driver_sql.side_effect = _exec_driver_sql
     conn.begin = MagicMock(return_value=transaction)
 
     connection = MagicMock()
@@ -279,8 +283,9 @@ def test_schema_rewrite_leaves_quoted_uppercase_schema_alone():
     assert exc_info.value.category == "table_not_accessible"
 
 
+@pytest.mark.parametrize("as_written", [False, True])
 @pytest.mark.asyncio
-async def test_multi_tenant_rewrites_only_logical_data_schema(monkeypatch):
+async def test_multi_tenant_rewrites_only_logical_data_schema(monkeypatch, as_written):
     monkeypatch.setattr("app.platform.sandbox.executor.is_multi_tenant", lambda: True)
     monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
 
@@ -296,6 +301,7 @@ async def test_multi_tenant_rewrites_only_logical_data_schema(monkeypatch):
                 "SELECT data.alpha.id FROM data.alpha "
                 "JOIN data.beta ON data.beta.id = data.alpha.id "
                 "WHERE data.alpha.note = 'data.alpha'",
+                as_written=as_written,
             )
     finally:
         current_tenant_var.reset(token)
@@ -350,8 +356,9 @@ async def test_multi_tenant_rejects_unusable_sql_before_connecting(monkeypatch, 
     engine.connect.assert_not_called()
 
 
+@pytest.mark.parametrize("as_written", [False, True])
 @pytest.mark.asyncio
-async def test_multi_tenant_role_binding_failure_is_fatal(monkeypatch):
+async def test_multi_tenant_role_binding_failure_is_fatal(monkeypatch, as_written):
     monkeypatch.setattr("app.platform.sandbox.executor.is_multi_tenant", lambda: True)
     monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
 
@@ -367,7 +374,9 @@ async def test_multi_tenant_role_binding_failure_is_fatal(monkeypatch):
             _mock_engine(executed, fail_role=_ROLE_A),
         ):
             with pytest.raises(SandboxError) as exc_info:
-                await execute_safe(MagicMock(), "SELECT id FROM data.alpha")
+                await execute_safe(
+                    MagicMock(), "SELECT id FROM data.alpha", as_written=as_written
+                )
     finally:
         current_tenant_var.reset(token)
 
@@ -382,9 +391,12 @@ _requires_test_db = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("as_written", [False, True])
 @pytest.mark.asyncio
 @_requires_test_db
-async def test_logical_data_query_reads_only_active_tenant_schema(monkeypatch):
+async def test_logical_data_query_reads_only_active_tenant_schema(
+    monkeypatch, as_written
+):
     """The same logical query resolves to different physical tenant tables."""
     monkeypatch.setattr("app.platform.sandbox.executor.is_multi_tenant", lambda: True)
     monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
@@ -423,6 +435,7 @@ async def test_logical_data_query_reads_only_active_tenant_schema(monkeypatch):
                     result = await execute_safe(
                         MagicMock(),
                         f'SELECT data."{table}".marker FROM data."{table}"',
+                        as_written=as_written,
                     )
                 finally:
                     current_tenant_var.reset(token)
@@ -438,6 +451,7 @@ async def test_logical_data_query_reads_only_active_tenant_schema(monkeypatch):
                     f"SELECT 'eé\U0001f5fa' AS note, "
                     f'DATA /* c */ ."{table}".marker '
                     f'FROM DATA."{table}" -- tail',
+                    as_written=as_written,
                 )
             finally:
                 current_tenant_var.reset(token)
@@ -451,9 +465,12 @@ async def test_logical_data_query_reads_only_active_tenant_schema(monkeypatch):
         await engine.dispose()
 
 
+@pytest.mark.parametrize("as_written", [False, True])
 @pytest.mark.asyncio
 @_requires_test_db
-async def test_tenant_reader_role_refuses_another_tenants_schema(monkeypatch):
+async def test_tenant_reader_role_refuses_another_tenants_schema(
+    monkeypatch, as_written
+):
     """The reader role, not the rewrite, is the isolation boundary: a statement
     naming another tenant's physical schema is refused, and the same statement
     under that tenant returns the row."""
@@ -485,15 +502,21 @@ async def test_tenant_reader_role_refuses_another_tenants_schema(monkeypatch):
             token = current_tenant_var.set(_TENANT_A)
             try:
                 with pytest.raises(SandboxError) as exc_info:
-                    await execute_safe(MagicMock(), cross_tenant_sql)
+                    await execute_safe(
+                        MagicMock(), cross_tenant_sql, as_written=as_written
+                    )
             finally:
                 current_tenant_var.reset(token)
 
             token = current_tenant_var.set(_TENANT_B)
             try:
-                allowed = await execute_safe(MagicMock(), cross_tenant_sql)
+                allowed = await execute_safe(
+                    MagicMock(), cross_tenant_sql, as_written=as_written
+                )
                 logical = await execute_safe(
-                    MagicMock(), f'SELECT marker FROM data."{table}"'
+                    MagicMock(),
+                    f'SELECT marker FROM data."{table}"',
+                    as_written=as_written,
                 )
             finally:
                 current_tenant_var.reset(token)

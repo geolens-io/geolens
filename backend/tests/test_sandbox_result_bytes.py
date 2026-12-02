@@ -46,34 +46,44 @@ def _layer() -> ChatMapLayer:
 
 
 class TestExecutorByteCap:
-    async def test_rows_past_the_cap_are_cut_and_flagged(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_rows_past_the_cap_are_cut_and_flagged(
+        self, client, test_db_session, as_written
+    ):
         result = await execute_safe(
             test_db_session,
             "SELECT n, 'xxxxxxxxxx' AS pad FROM generate_series(1, 100) AS t(n)",
             max_result_bytes=200,
+            as_written=as_written,
         )
         assert result.columns == ["n", "pad"]
         assert 0 < result.row_count < 100
         assert result.truncated is True
         assert result.rows[0] == [1, "xxxxxxxxxx"]
 
-    async def test_a_first_row_past_the_cap_is_refused(self, client, test_db_session):
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_a_first_row_past_the_cap_is_refused(
+        self, client, test_db_session, as_written
+    ):
         with pytest.raises(SandboxError) as exc_info:
             await execute_safe(
                 test_db_session,
                 "SELECT format('%20000s', '') AS pad",
                 max_result_bytes=10_000,
+                as_written=as_written,
             )
         assert exc_info.value.category == "result_too_large"
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_a_column_named_like_the_row_alias_is_still_measured(
-        self, client, test_db_session
+        self, client, test_db_session, as_written
     ):
         with pytest.raises(SandboxError) as exc_info:
             await execute_safe(
                 test_db_session,
                 "SELECT 'a' AS _l, format('%20000s', '') AS pad",
                 max_result_bytes=10_000,
+                as_written=as_written,
             )
         assert exc_info.value.category == "result_too_large"
 
@@ -162,8 +172,9 @@ class TestNestedColumnWeight:
             "ARRAY[(SELECT jsonb_agg(1) FROM generate_series(1, 1000))]",
         ],
     )
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_a_nested_cell_is_weighted_beyond_its_text(
-        self, client, test_db_session, projection
+        self, client, test_db_session, projection, as_written
     ):
         sql = f"SELECT {projection} AS v"
         unbounded = await execute_safe(test_db_session, sql)
@@ -174,21 +185,33 @@ class TestNestedColumnWeight:
         ).scalar_one()
         assert unbounded.row_count == 1 and text_bytes < 10_000
         with pytest.raises(SandboxError) as exc_info:
-            await execute_safe(test_db_session, sql, max_result_bytes=10_000)
+            await execute_safe(
+                test_db_session,
+                sql,
+                max_result_bytes=10_000,
+                as_written=as_written,
+            )
         assert exc_info.value.category == "result_too_large"
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_inner_lists_of_a_multidimensional_array_are_weighted(
-        self, client, test_db_session
+        self, client, test_db_session, as_written
     ):
         sql = "SELECT array_fill(7, ARRAY[1000, 1, 1, 1, 1, 1]) AS v"
         assert (await execute_safe(test_db_session, sql)).row_count == 1
         with pytest.raises(SandboxError) as exc_info:
-            await execute_safe(test_db_session, sql, max_result_bytes=100_000)
+            await execute_safe(
+                test_db_session,
+                sql,
+                max_result_bytes=100_000,
+                as_written=as_written,
+            )
         assert exc_info.value.category == "result_too_large"
 
     @pytest.mark.parametrize("projection", ["t", "ARRAY[t]"])
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_a_row_type_holding_an_array_is_weighted(
-        self, client, test_db_session, projection
+        self, client, test_db_session, projection, as_written
     ):
         tbl = f"rb_{uuid.uuid4().hex[:10]}"
         await test_db_session.execute(text(f"CREATE TABLE data.{tbl} (a int[])"))
@@ -199,17 +222,24 @@ class TestNestedColumnWeight:
         sql = f"SELECT {projection} AS v FROM data.{tbl} AS t"
         assert (await execute_safe(test_db_session, sql)).row_count == 1
         with pytest.raises(SandboxError) as exc_info:
-            await execute_safe(test_db_session, sql, max_result_bytes=10_000)
+            await execute_safe(
+                test_db_session,
+                sql,
+                max_result_bytes=10_000,
+                as_written=as_written,
+            )
         assert exc_info.value.category == "result_too_large"
 
+    @pytest.mark.parametrize("as_written", [False, True])
     async def test_array_rows_past_the_weighted_cap_are_cut(
-        self, client, test_db_session
+        self, client, test_db_session, as_written
     ):
         result = await execute_safe(
             test_db_session,
             "SELECT n, array_fill(n, ARRAY[100]) AS a "
             "FROM generate_series(1, 100) AS t(n)",
             max_result_bytes=20_000,
+            as_written=as_written,
         )
         assert result.columns == ["n", "a"]
         assert 0 < result.row_count <= 3
