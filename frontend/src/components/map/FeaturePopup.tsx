@@ -461,6 +461,7 @@ function ValueDisplay({
             alt=""
             loading="lazy"
             decoding="async"
+            referrerPolicy="no-referrer"
             className="max-h-32 max-w-full rounded-sm object-contain"
           />
           <a

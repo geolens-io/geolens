@@ -58,6 +58,9 @@ and releases use semantic versioning.
 - In the map builder, the map attribution now starts folded to its (i) button instead of open, and the button opens and folds it again; the viewer, embeds and other maps are unchanged. An open attribution that wraps over several lines is no longer covered by the floating legend or a toast, which sit above it. When the map is too short for the legend to fit between the zoom controls and the attribution, as with the attribute table docked, the legend folds to a toggle that opens it over the map, and the active filter chips are no longer clipped or covered. On a phone held sideways the mobile button column stops above the attribution button and scrolls instead of covering it.
 - A refresh, replacement, restore or database import that drops the column a dataset's row retention reads, or leaves it no longer a date or timestamp, now turns that dataset's retention off and records it in the dataset's change history and the audit log. The setting used to keep the column's name, so a column that later came back under it had its older rows deleted without anyone setting retention again.
 
+### Security
+- Images in feature popups no longer send this site's address to the host they load from.
+
 ## [1.35.0] - 2026-11-28
 
 1.35.0 adds one migration, 0108, which replaces the worker's job-fetch

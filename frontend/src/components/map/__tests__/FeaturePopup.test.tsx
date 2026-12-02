@@ -63,6 +63,23 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/x.jpg');
   });
 
+  it('sends no referrer when loading an image from a feature attribute', () => {
+    render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[
+          makeFeature({
+            properties: { photo: 'https://example.com/x.jpg' },
+            visibleFields: ['photo'],
+          }),
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(document.querySelector('img')).toHaveAttribute('referrerpolicy', 'no-referrer');
+  });
+
   it('EASY-11 — video URL value renders a <video controls preload=metadata>', () => {
     const features: FeatureInfo[] = [
       makeFeature({
