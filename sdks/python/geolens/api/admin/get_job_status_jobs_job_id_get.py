@@ -101,7 +101,10 @@ def sync_detailed(
 
      Get the status of an ingestion job.
 
-    Only the job creator or an admin can view job status.
+    The job's creator can read it, and so can a caller the effective
+    permission policy lets read other users' jobs. A job that accepts a held
+    run can also be read by the account that submitted the run. Any other
+    caller gets 404, as for an unknown id.
 
     Args:
         job_id (UUID):
@@ -134,7 +137,10 @@ def sync(
 
      Get the status of an ingestion job.
 
-    Only the job creator or an admin can view job status.
+    The job's creator can read it, and so can a caller the effective
+    permission policy lets read other users' jobs. A job that accepts a held
+    run can also be read by the account that submitted the run. Any other
+    caller gets 404, as for an unknown id.
 
     Args:
         job_id (UUID):
@@ -162,7 +168,10 @@ async def asyncio_detailed(
 
      Get the status of an ingestion job.
 
-    Only the job creator or an admin can view job status.
+    The job's creator can read it, and so can a caller the effective
+    permission policy lets read other users' jobs. A job that accepts a held
+    run can also be read by the account that submitted the run. Any other
+    caller gets 404, as for an unknown id.
 
     Args:
         job_id (UUID):
@@ -193,7 +202,10 @@ async def asyncio(
 
      Get the status of an ingestion job.
 
-    Only the job creator or an admin can view job status.
+    The job's creator can read it, and so can a caller the effective
+    permission policy lets read other users' jobs. A job that accepts a held
+    run can also be read by the account that submitted the run. Any other
+    caller gets 404, as for an unknown id.
 
     Args:
         job_id (UUID):

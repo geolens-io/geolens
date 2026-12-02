@@ -4022,10 +4022,11 @@ export interface paths {
          * Get the status of several ingest jobs
          * @description Get the status of up to 100 ingestion jobs in one request.
          *
-         *     Applies the same access rule as `GET /jobs/{id}`: the job creator, or a
-         *     caller the effective permission policy lets read other users' jobs. An
-         *     unknown id and a job the caller may not read both come back as
-         *     `not_found`, so the response does not reveal which jobs exist.
+         *     Applies the same access rule as `GET /jobs/{id}`: the job creator, the
+         *     account that submitted the held run a job accepts, or a caller the
+         *     effective permission policy lets read other users' jobs. An unknown id and
+         *     a job the caller may not read both come back as `not_found`, so the
+         *     response does not reveal which jobs exist.
          */
         post: operations["get_job_statuses_jobs_status__post"];
         delete?: never;
@@ -4045,7 +4046,10 @@ export interface paths {
          * Get an ingest job's status
          * @description Get the status of an ingestion job.
          *
-         *     Only the job creator or an admin can view job status.
+         *     The job's creator can read it, and so can a caller the effective
+         *     permission policy lets read other users' jobs. A job that accepts a held
+         *     run can also be read by the account that submitted the run. Any other
+         *     caller gets 404, as for an unknown id.
          */
         get: operations["get_job_status_jobs__job_id__get"];
         put?: never;
