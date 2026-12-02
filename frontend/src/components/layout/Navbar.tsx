@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, User, LogOut, Settings, Shield, Plus, Database, FolderOpen, Map, Menu, Layers, Upload, LogIn, LifeBuoy, Sun, Moon } from 'lucide-react';
@@ -49,11 +49,32 @@ const mobileNavLinkClass = ({ isActive }: { isActive: boolean }) =>
       : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
   );
 
+
+// A menu that closes because a link in it navigated would hand focus back to
+// its trigger, which stays in the header. Send it to the new page instead.
+function useMainFocusAfterNavigation() {
+  const { pathname } = useLocation();
+  const currentPath = useRef(pathname);
+  const openedPath = useRef(pathname);
+  currentPath.current = pathname;
+  return {
+    onOpenChange: (open: boolean) => {
+      if (open) openedPath.current = currentPath.current;
+    },
+    onCloseAutoFocus: (event: Event) => {
+      if (currentPath.current === openedPath.current) return;
+      event.preventDefault();
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+    },
+  };
+}
+
 function CreateMenu() {
   const { user } = useAuth();
   const { can } = usePermissions();
   const { data: featureFlags } = useFeatureFlags();
   const { t } = useTranslation();
+  const focusMain = useMainFocusAfterNavigation();
   const [datasetOpen, setDatasetOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
@@ -71,14 +92,14 @@ function CreateMenu() {
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={focusMain.onOpenChange}>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm">
             <Plus className="h-4 w-4 me-1" />
             {t('create')}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" onCloseAutoFocus={focusMain.onCloseAutoFocus}>
           {canCreateDataset && (
             <DropdownMenuItem onClick={() => setDatasetOpen(true)}>
               <Database className="h-4 w-4" />
@@ -127,6 +148,7 @@ function UserMenu() {
   const { user, logout } = useAuth();
   const { can } = usePermissions();
   const { t } = useTranslation();
+  const focusMain = useMainFocusAfterNavigation();
   const { t: tAuth } = useTranslation('auth');
   const { t: tReport } = useTranslation('report');
   const openReport = useReportDialog((s) => s.openReport);
@@ -152,7 +174,7 @@ function UserMenu() {
   const initial = user?.username?.charAt(0).toUpperCase();
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={focusMain.onOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -177,7 +199,7 @@ function UserMenu() {
           <span className="sr-only">{t('nav.userMenu')}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className="w-48" onCloseAutoFocus={focusMain.onCloseAutoFocus}>
         {user && (
           <>
             <DropdownMenuLabel className="flex items-center gap-2">
@@ -258,6 +280,7 @@ function MobileNav() {
   const { t: tAuth } = useTranslation('auth');
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const focusMain = useMainFocusAfterNavigation();
 
   const [datasetOpen, setDatasetOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
@@ -273,7 +296,13 @@ function MobileNav() {
 
   return (
     <>
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet
+        open={open}
+        onOpenChange={(next) => {
+          focusMain.onOpenChange(next);
+          setOpen(next);
+        }}
+      >
         <SheetTrigger asChild>
           <Button
             variant="ghost"
@@ -284,7 +313,7 @@ function MobileNav() {
             <span className="sr-only">{t('nav.menu')}</span>
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="w-64">
+        <SheetContent side="left" className="w-64" onCloseAutoFocus={focusMain.onCloseAutoFocus}>
           <SheetHeader>
             <SheetTitle><GeoLensLogo size="sm" /></SheetTitle>
             <SheetDescription className="sr-only">{t('nav.navigationMenu')}</SheetDescription>
