@@ -390,7 +390,7 @@ async def list_vrt_generations(
     gen_result = await db.execute(
         select(VrtGeneration)
         .where(VrtGeneration.vrt_dataset_id == dataset_id)
-        .order_by(VrtGeneration.created_at.desc())
+        .order_by(VrtGeneration.created_at.desc(), VrtGeneration.id.desc())
         .limit(limit)
         .offset(pagination_offset)
     )
