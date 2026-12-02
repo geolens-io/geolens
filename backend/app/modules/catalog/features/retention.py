@@ -46,6 +46,7 @@ from app.platform.catalog_locks import (
     worker_lock_budget,
 )
 from app.platform.extensions import get_catalog_port
+from app.platform.retention_column import TEMPORAL_TYPES
 from app.platform.sql_text import quote_ident_for_text
 
 logger = structlog.get_logger(__name__)
@@ -55,9 +56,6 @@ BATCH_ROWS = 5000
 RUN_BATCHES = 20
 SETTLE_ATTEMPTS = 3
 
-TEMPORAL_TYPES = frozenset(
-    {"date", "timestamp with time zone", "timestamp without time zone"}
-)
 # The name is spliced into SQL, quoted, so only plain names qualify.
 _PLAIN_COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _GID_FLOOR = -(2**63)

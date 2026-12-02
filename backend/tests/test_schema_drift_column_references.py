@@ -1,24 +1,29 @@
-"""A refresh or replace that drops a column takes it out of the tile column list for good, and joins on it read as broken."""
+"""A refresh, replace or restore that drops a column takes it out of the tile column list for good, turns off retention that read it, and joins on it read as broken."""
 
 from __future__ import annotations
 
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetRelationship
+from app.modules.catalog.features import retention
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.refresh import verification as refresh_policy
+from app.platform.retention_column import retention_column_loss
 from app.platform.storage.local import LocalStorageProvider
 from app.processing.ingest.tasks_reupload import reupload_file
 from tests.factories import create_dataset, get_user_id
 from tests.test_postgis_refresh_1265 import _dispatch, _execute, _reload
+from tests.test_previous_version_2590 import _cleanup, _restore
 from tests.test_replacement_post_commit import _seed_job_and_run
 
 pytestmark = pytest.mark.anyio
@@ -352,3 +357,259 @@ async def test_a_join_repair_takes_the_missing_column_out_of_tile_columns(
 
     assert resp.status_code == 409, resp.text
     assert await _tile_columns(session, target.id) == ["name"]
+
+
+_SEEN_COLUMNS = [
+    {"name": "name", "type": "text", "ordinal_position": 2, "is_nullable": True},
+    {
+        "name": "seen_at",
+        "type": "timestamp with time zone",
+        "ordinal_position": 3,
+        "is_nullable": True,
+    },
+]
+_SEEN = "name text, seen_at timestamptz"
+# Far past any retention window, so a run that still read the column would delete it.
+_EXPIRED_ROW = "'a', TIMESTAMPTZ '2001-01-01 00:00+00'"
+_CLEARED_FOR_MISSING = {
+    "retention": None,
+    "retention_cleared": {
+        "column": "seen_at",
+        "days": 30,
+        "reason": "retention_column_missing",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("column", "columns", "reason"),
+    [
+        (None, [], None),
+        ("seen_at", [{"name": "seen_at", "type": "date"}], None),
+        ("seen_at", [{"name": "seen_at", "type": "timestamp with time zone"}], None),
+        ("seen_at", [{"name": "seen_at", "type": "timestamp without time zone"}], None),
+        (
+            "seen_at",
+            [{"name": "seen_at", "type": "text"}],
+            "retention_column_not_temporal",
+        ),
+        ("seen_at", [{"name": "Seen_At", "type": "date"}], "retention_column_missing"),
+        ("seen_at", [], "retention_column_missing"),
+    ],
+    ids=["off", "date", "timestamptz", "timestamp", "retyped", "other-case", "gone"],
+)
+def test_retention_survives_only_on_a_date_or_timestamp_column_of_its_name(
+    column, columns, reason
+) -> None:
+    """Retention is lost exactly when its column is missing or no longer a date or timestamp."""
+    assert retention_column_loss(column, columns) == reason
+
+
+async def _retention(session, dataset_id: uuid.UUID) -> tuple[str | None, int | None]:
+    dataset = await _reload(session, dataset_id)
+    return dataset.retention_column, dataset.retention_days
+
+
+async def _retention_clears(session, dataset_id: uuid.UUID) -> list[dict]:
+    """The details of each audit row saying a projection turned retention off."""
+    details = await session.scalars(
+        select(AuditLog.details)
+        .where(AuditLog.action == "metadata.edit", AuditLog.resource_id == dataset_id)
+        .order_by(AuditLog.created_at)
+    )
+    return [d for d in details if d and "retention_cleared" in d]
+
+
+async def _row_count(session, table: str) -> int:
+    count = await session.scalar(text(f'SELECT count(*) FROM "data"."{table}"'))
+    # Release the read's lock: the cleanup drops the table from another session.
+    await session.commit()
+    return count
+
+
+async def _registered_with_retention(session, tables: list[str]) -> Dataset:
+    """A registered point table with one expired row, kept 30 days by ``seen_at``."""
+    admin_id = await get_user_id(session, "admin")
+    table = f"ds_{uuid.uuid4().hex[:12]}"
+    tables.append(table)
+    await _point_table(session, table, f"{_SEEN}, extra text", f"{_EXPIRED_ROW}, 'b'")
+    dataset = await create_dataset(
+        session,
+        created_by=admin_id,
+        table_name=table,
+        geometry_type="POINT",
+        feature_count=1,
+        column_info=[*_SEEN_COLUMNS, {**_TWO_COLUMNS[1], "ordinal_position": 4}],
+        source_format=None,
+        source_filename=None,
+    )
+    dataset.retention_column = "seen_at"
+    dataset.retention_days = 30
+    restamp(
+        dataset,
+        SourceBinding.postgis(table, schema="data"),
+        contacted_at=None,
+        refreshed_at=KEEP,
+    )
+    await session.commit()
+    return dataset
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("DROP COLUMN seen_at", "retention_column_missing"),
+        ("ALTER COLUMN seen_at TYPE text", "retention_column_not_temporal"),
+    ],
+    ids=["dropped", "retyped"],
+)
+async def test_a_refresh_that_loses_the_retention_column_turns_retention_off(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    tables,
+    change: str,
+    reason: str,
+) -> None:
+    """A refresh that finds the retention column dropped or no longer temporal clears both settings and records why."""
+    session = test_db_session
+    dataset = await _registered_with_retention(session, tables)
+
+    await session.execute(text(f'ALTER TABLE "data"."{dataset.table_name}" {change}'))
+    await session.commit()
+    await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+
+    assert await _retention(session, dataset.id) == (None, None)
+    assert await _retention_clears(session, dataset.id) == [
+        {
+            "retention": None,
+            "retention_cleared": {"column": "seen_at", "days": 30, "reason": reason},
+        }
+    ]
+
+
+async def test_a_refresh_that_keeps_the_retention_column_keeps_retention(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, tables
+) -> None:
+    """A refresh that drops another column leaves retention on its still-temporal column alone."""
+    session = test_db_session
+    dataset = await _registered_with_retention(session, tables)
+
+    await session.execute(
+        text(f'ALTER TABLE "data"."{dataset.table_name}" DROP COLUMN extra')
+    )
+    await session.commit()
+    await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+
+    refreshed = await _reload(session, dataset.id)
+    assert [c["name"] for c in refreshed.column_info] == ["name", "seen_at"]
+    assert (refreshed.retention_column, refreshed.retention_days) == ("seen_at", 30)
+    assert await _retention_clears(session, dataset.id) == []
+
+
+async def test_a_retention_column_that_returns_after_a_refresh_dropped_it_deletes_nothing(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, tables
+) -> None:
+    """A column back under the dropped name does not revive retention, and the next run keeps its expired row."""
+    session = test_db_session
+    dataset = await _registered_with_retention(session, tables)
+    table = dataset.table_name
+
+    await session.execute(text(f'ALTER TABLE "data"."{table}" DROP COLUMN seen_at'))
+    await session.commit()
+    await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+    await session.execute(
+        text(f'ALTER TABLE "data"."{table}" ADD COLUMN seen_at timestamptz')
+    )
+    await session.execute(
+        text(f'UPDATE "data"."{table}" SET seen_at = \'2001-01-01 00:00+00\'')
+    )
+    await session.commit()
+    await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+
+    refreshed = await _reload(session, dataset.id)
+    assert [c["name"] for c in refreshed.column_info] == ["name", "extra", "seen_at"]
+    await session.commit()
+    assert dataset.id not in await retention.prune_expired_rows()
+    assert await _row_count(session, table) == 1
+    assert await _retention(session, dataset.id) == (None, None)
+    assert await _retention_clears(session, dataset.id) == [_CLEARED_FOR_MISSING]
+
+
+async def _uploaded(
+    session, tables: list[str], columns: str, values: str, *, keep_days: int | None
+) -> SimpleNamespace:
+    """A private uploaded point dataset whose table holds ``columns``.
+
+    ``keep_days`` sets retention on ``seen_at``. Plain values come back: the
+    commits and rollbacks that follow expire the ORM instance.
+    """
+    admin_id = await get_user_id(session, "admin")
+    table = f"s2file_{uuid.uuid4().hex[:10]}"
+    tables.append(table)
+    await _point_table(session, table, columns, values)
+    dataset = await create_dataset(
+        session,
+        created_by=admin_id,
+        table_name=table,
+        visibility="private",
+        record_type="vector_dataset",
+        geometry_type="Point",
+        feature_count=1,
+        source_format="geojson",
+        source_filename="original.geojson",
+        column_info=_SEEN_COLUMNS if "seen_at" in columns else _SEEN_COLUMNS[:1],
+    )
+    if keep_days is not None:
+        dataset.retention_column = "seen_at"
+        dataset.retention_days = keep_days
+    await session.commit()
+    return SimpleNamespace(id=dataset.id, table_name=table)
+
+
+async def test_a_replace_turns_retention_off_only_when_it_drops_the_column(
+    test_db_session, storage, tables
+) -> None:
+    """A replace keeping the retention column keeps retention; one dropping it clears it, and a later one bringing the name back does not revive it."""
+    session = test_db_session
+    dataset = await _uploaded(session, tables, _SEEN, _EXPIRED_ROW, keep_days=30)
+    admin_id = await get_user_id(session, "admin")
+    try:
+        await _replace(session, dataset, admin_id, _SEEN, _EXPIRED_ROW)
+        assert await _retention(session, dataset.id) == ("seen_at", 30)
+        assert await _retention_clears(session, dataset.id) == []
+
+        await _replace(session, dataset, admin_id, "name text", "'a'")
+        assert await _retention(session, dataset.id) == (None, None)
+
+        await _replace(session, dataset, admin_id, _SEEN, _EXPIRED_ROW)
+        assert await _retention(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [_CLEARED_FOR_MISSING]
+    finally:
+        await _cleanup(session, dataset)
+
+
+async def test_a_restore_to_a_version_without_the_retention_column_turns_retention_off(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, storage, tables
+) -> None:
+    """Restoring a version that predates the retention column clears retention set on the version it replaces."""
+    session = test_db_session
+    dataset = await _uploaded(session, tables, "name text", "'a'", keep_days=None)
+    admin_id = await get_user_id(session, "admin")
+    try:
+        await _replace(session, dataset, admin_id, _SEEN, _EXPIRED_ROW)
+        saved = await client.put(
+            f"/datasets/{dataset.id}/retention/",
+            json={"retention": {"column": "seen_at", "days": 30}},
+            headers=admin_auth_header,
+        )
+        assert saved.status_code == 200, saved.text
+        # Release the reads' locks: the restore locks the live table exclusively.
+        await session.commit()
+
+        await _restore(client, admin_auth_header, session, dataset, 1)
+
+        assert await _retention(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [_CLEARED_FOR_MISSING]
+    finally:
+        await _cleanup(session, dataset)
