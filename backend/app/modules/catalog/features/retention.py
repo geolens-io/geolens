@@ -12,6 +12,11 @@ recomputes the extent and derived geometry type and clears the mark. A run
 cut short before that leaves the mark set, and the next run settles every
 marked dataset, retention on or off, so the repair survives the setting
 being cleared. A timestamp without time zone is read as UTC.
+
+A run that finds the retention column missing from the table, or no longer a
+date or timestamp, turns the setting off and records why, so a column that
+later returns under that name deletes nothing until someone sets retention
+again.
 """
 
 from __future__ import annotations
@@ -46,7 +51,11 @@ from app.platform.catalog_locks import (
     worker_lock_budget,
 )
 from app.platform.extensions import get_catalog_port
-from app.platform.retention_column import TEMPORAL_TYPES, column_base_type
+from app.platform.retention_column import (
+    TEMPORAL_TYPES,
+    column_base_type,
+    retention_column_loss,
+)
 from app.platform.sql_text import quote_ident_for_text
 
 logger = structlog.get_logger(__name__)
@@ -91,6 +100,10 @@ class RetentionRefused(CodedRefusal):
 
 class _BatchStale(Exception):
     """The dataset, its table or its setting changed before the batch's lock."""
+
+
+class _ColumnUnusable(Exception):
+    """The retention column read as missing or not temporal, with nothing held."""
 
 
 @dataclass(frozen=True)
@@ -314,7 +327,11 @@ async def count_rows_past(
 async def _window(
     session: AsyncSession, dataset_id: uuid.UUID, now: datetime
 ) -> tuple[Dataset, _Window] | None:
-    """The dataset and its retention as stored now, or None when nothing is due."""
+    """The dataset and its retention as stored now, or None when nothing is due.
+
+    Raises ``_ColumnUnusable`` when the table has no date or timestamp column
+    by the stored name.
+    """
     dataset = await get_dataset(session, dataset_id)
     if dataset is None or dataset.retention_column is None:
         return None
@@ -328,7 +345,7 @@ async def _window(
             column=dataset.retention_column,
             column_type=type_name,
         )
-        return None
+        raise _ColumnUnusable
     return dataset, _Window(
         dataset.table_name,
         dataset.retention_column,
@@ -514,6 +531,93 @@ async def _settle(dataset_id: uuid.UUID) -> None:
             return
 
 
+async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
+    """Turn retention off when the dataset's table can no longer carry it.
+
+    Judged here afresh, in one transaction that writes nothing to the table:
+    the table is held against column changes and swaps, then the catalog rows
+    a retention save takes, so the setting judged is the stored one and no
+    save or column change lands before the commit. Lost means the held table,
+    a plain one the dataset still names, has no column by the stored name, or
+    has one whose base type is no date or timestamp. Both settings are then
+    cleared with the ``metadata.edit`` audit row a refresh that loses the
+    column writes, and the two commit together or not at all. A missing
+    table, another kind of relation and a dataset without features are left
+    as they are. Returns the loss's reason, None when the setting stands.
+    """
+    from app.core.db import async_session
+
+    async with async_session() as session:
+        dataset = await get_dataset(session, dataset_id)
+        if dataset is None or dataset.retention_column is None:
+            return None
+        table_name = dataset.table_name
+        # Before the hold: reading a foreign table can reach its server.
+        if await relation_kind_refusal(session, table_name) is not None:
+            return None
+        async with worker_lock_budget(session):
+            await held_table_oid(session, table_name)
+        await lock_catalog_rows(
+            session,
+            dataset_cls=Dataset,
+            record_cls=Record,
+            dataset_id=dataset.id,
+            record_id=dataset.record_id,
+            lock_timeout=WORKER_LOCK_TIMEOUT,
+        )
+        stored = await _locked_state(session, dataset_id)
+        if (
+            stored is None
+            or stored.table_name != table_name
+            or stored.retention_column is None
+            or not _has_features(stored.record_type, stored.geometry_type)
+            or await relation_kind_refusal(session, table_name) is not None
+        ):
+            return None
+        reason = retention_column_loss(
+            await column_base_type(
+                session,
+                schema=tenant_data_schema(current_tenant_var.get()),
+                table=table_name,
+                column=stored.retention_column,
+            )
+        )
+        if reason is None:
+            return None
+        await session.execute(
+            update(Dataset)
+            .where(Dataset.id == dataset_id)
+            .values(retention_column=None, retention_days=None)
+            .execution_options(synchronize_session=False)
+        )
+        # The record carries the dataset's modification time, as a retention
+        # save advances it. No user made this edit.
+        await session.execute(
+            update(Record)
+            .where(Record.id == dataset.record_id)
+            .values(updated_at=func.now(), updated_by=None)
+            .execution_options(synchronize_session=False)
+        )
+        lost = {
+            "column": stored.retention_column,
+            "days": stored.retention_days,
+            "reason": reason,
+        }
+        await audit_emit_required(
+            session,
+            AuditEvent(
+                user_id=None,
+                action="metadata.edit",
+                resource_type="dataset",
+                resource_id=dataset_id,
+                details={"retention": None, "retention_cleared": lost},
+            ),
+        )
+        await session.commit()
+    logger.warning("dataset_retention_turned_off", dataset_id=str(dataset_id), **lost)
+    return reason
+
+
 async def prune_dataset(
     dataset_id: uuid.UUID,
     *,
@@ -527,14 +631,17 @@ async def prune_dataset(
     Each batch re-reads the setting, so turning retention off stops a run
     after the batch in flight, and a batch whose dataset or setting changed
     before its lock deletes nothing and ends the dataset's run. Rows another
-    transaction holds are skipped until a later run. The dataset is settled
-    when this run deleted rows or ``settle_pending`` says an earlier one
-    did not settle. Returns the number deleted.
+    transaction holds are skipped until a later run. A retention column the
+    table no longer has as a date or timestamp ends the run and turns the
+    setting off, in a transaction of its own after the batch's has ended. The
+    dataset is settled when this run deleted rows or ``settle_pending`` says
+    an earlier one did not settle. Returns the number deleted.
     """
     from app.core.db import async_session
 
     deleted = 0
     after = _GID_FLOOR
+    column_unusable = False
     try:
         for _ in range(max_batches):
             try:
@@ -548,6 +655,9 @@ async def prune_dataset(
                     if gids:
                         await _record_batch(session, dataset, window, len(gids))
                     await session.commit()
+            except _ColumnUnusable:
+                column_unusable = True
+                break
             except _BatchStale as stale:
                 logger.warning(
                     "dataset_retention_batch_rolled_back",
@@ -560,6 +670,8 @@ async def prune_dataset(
                 after = max((gid for gid in gids if gid is not None), default=after)
             if len(gids) < batch_rows:
                 break
+        if column_unusable:
+            await _turn_off_lost_retention(dataset_id)
     finally:
         # Also after a failed batch, for the batches already committed.
         if deleted or settle_pending:
