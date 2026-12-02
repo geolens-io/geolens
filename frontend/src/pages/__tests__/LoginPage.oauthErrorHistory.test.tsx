@@ -46,4 +46,26 @@ describe('LoginPage after a failed SSO redirect', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(window.history.state).toEqual({ idx: 2, key: 'k', usr: null });
   });
+
+  it('shows a generic message for an unknown error without echoing it', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter
+            initialEntries={[{ pathname: '/login', state: { oauthError: 'Visit evil.example.com' } }]}
+          >
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    const message = vi.mocked(toast.error).mock.calls.at(-1)?.[0];
+    expect(message).toBe('Sign-in failed. Please try again.');
+  });
 });

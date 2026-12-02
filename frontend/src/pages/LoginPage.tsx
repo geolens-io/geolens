@@ -49,7 +49,7 @@ function getOAuthErrorMessage(error: string, t: Translator): string {
   if (error.includes('account_inactive')) {
     return t('oauthErrors.accountInactive');
   }
-  return t('oauthErrors.generic', { error });
+  return t('oauthErrors.generic');
 }
 
 /** Session-scoped key that suppresses the landing-first redirect.
