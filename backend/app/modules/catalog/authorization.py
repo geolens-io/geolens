@@ -8,6 +8,7 @@ apply_map_visibility_filter().
 
 import enum
 import uuid
+from types import MethodType
 from dataclasses import replace
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -895,14 +896,33 @@ def answers_audience_questions(permission: object) -> bool:
     )
 
 
+def decides_reads_as_community(permission: object) -> bool:
+    """Whether this permission authority decides reads exactly as the
+    community default, whose ``record_audience`` admits every account to a
+    published internal or public dataset. Each method is resolved on the
+    instance and must be a plain bound method of it running the default's
+    function; anything assigned there or wrapped counts as not the default's.
+    """
+    default = DefaultPermissionExtension
+    for name in ("record_audience", "filter_visible", "can_access_dataset"):
+        method = getattr(permission, name, None)
+        if not (
+            type(method) is MethodType
+            and method.__self__ is permission
+            and method.__func__ is getattr(default, name)
+        ):
+            return False
+    return True
+
+
 VRT_AUDIENCE_EXCEEDS_SOURCES = (
     "This VRT would reach people who cannot see all of its source datasets. "
     "Narrow the VRT's visibility or use sources its audience can see."
 )
 
 
-# Each pair binds its own audience arms; this keeps one statement well under
-# the 32767 parameters Postgres accepts.
+# Each pair, or single question, binds its own audience arms; this keeps one
+# statement well under the 32767 parameters Postgres accepts.
 _AUDIENCE_PAIRS_PER_STATEMENT = 500
 
 
@@ -1123,81 +1143,78 @@ async def groups_lacking_planned_dataset(
     return await _groups_with_a_member_outside(db, groups, audience.users)
 
 
-async def _an_account_outside(db: AsyncSession, reads: Any) -> bool:
-    """Whether the audience predicate ``reads`` leaves an active account out.
-    An account it leaves unclassified (NULL) isn't admitted."""
-    from app.modules.auth.models import User
+async def an_account_cannot_read(
+    db: AsyncSession, questions: Sequence[tuple[RecordAudienceQuery, bool]]
+) -> list[bool]:
+    """For each ``(question, planned)`` pair, whether some active account is
+    outside the audience the permission authority gives the question.
 
-    return bool(
-        await db.scalar(
-            select(
-                select(User.id)
-                .where(User.is_active.is_(True))
-                .where(User.status == "active")
-                .where(reads.is_not(True))
-                .exists()
-            )
-        )
-    )
-
-
-async def datasets_an_account_cannot_read(
-    db: AsyncSession, dataset_ids: Iterable[uuid.UUID]
-) -> set[uuid.UUID]:
-    """The datasets of ``dataset_ids`` some active account can't read.
-
-    Asked of the permission authority, as :func:`groups_lacking_datasets`
-    asks it; an authority that can't answer gets every dataset counted.
+    A question naming a stored dataset takes its record and owner and keeps
+    the stated level, status and ``group_ids``, so it is judged on what the
+    caller read. One naming a dataset that no longer exists is, when
+    ``planned``, asked as one the publish creates, both ids None, and
+    otherwise not counted; one naming none is asked as stated. An account
+    the authority leaves unclassified (NULL) isn't admitted, and an
+    authority that can't answer gets every question counted.
     """
-    queries = await _record_audience_queries(db, dataset_ids)
     permission = get_permission_extension()
     if not answers_audience_questions(permission):
-        return set(queries)
-
-    from app.modules.auth.models import User
-    from app.modules.catalog.datasets.domain.models import DatasetGrant
-
-    return {
-        dataset_id
-        for dataset_id, (query, _) in queries.items()
-        if await _an_account_outside(
-            db,
-            (
-                await permission.record_audience(query, User, grant_cls=DatasetGrant)
-            ).users,
+        return [True] * len(questions)
+    community = decides_reads_as_community(permission)
+    asked = [
+        index
+        for index, (question, _) in enumerate(questions)
+        if not (
+            community
+            and question.record_status == "published"
+            and question.visibility in ("internal", "public")
         )
-    }
-
-
-async def an_account_cannot_read_planned_dataset(
-    db: AsyncSession,
-    *,
-    dataset_id: uuid.UUID | None,
-    owner_id: uuid.UUID | None,
-    visibility: str,
-    record_status: str,
-    shared_with: Iterable[uuid.UUID] | None,
-) -> bool:
-    """Whether some active account couldn't read a dataset once a publish
-    leaves it as :func:`planned_audience_query` states. An authority that
-    can't answer counts it."""
-    permission = get_permission_extension()
-    if not answers_audience_questions(permission):
-        return True
+    ]
+    outside = [False] * len(questions)
+    if not asked:
+        return outside
+    stored = await _record_audience_queries(
+        db, {questions[index][0].dataset_id for index in asked} - {None}
+    )
+    resolved = []
+    for index in asked:
+        question, planned = questions[index]
+        if question.dataset_id in stored:
+            question = replace(
+                stored[question.dataset_id][0],
+                visibility=question.visibility,
+                record_status=question.record_status,
+                group_ids=question.group_ids,
+            )
+        elif question.dataset_id is not None:
+            if not planned:
+                continue
+            question = replace(question, dataset_id=None, record_id=None)
+        resolved.append((index, question))
 
     from app.modules.auth.models import User
     from app.modules.catalog.datasets.domain.models import DatasetGrant
 
-    planned = await planned_audience_query(
-        db,
-        dataset_id=dataset_id,
-        owner_id=owner_id,
-        visibility=visibility,
-        record_status=record_status,
-        shared_with=shared_with,
-    )
-    audience = await permission.record_audience(planned, User, grant_cls=DatasetGrant)
-    return await _an_account_outside(db, audience.users)
+    step = _AUDIENCE_PAIRS_PER_STATEMENT
+    for start in range(0, len(resolved), step):
+        arms = []
+        for index, question in resolved[start : start + step]:
+            audience = await permission.record_audience(
+                question, User, grant_cls=DatasetGrant
+            )
+            arms.append(
+                select(literal(index)).where(
+                    select(User.id)
+                    .where(User.is_active.is_(True))
+                    .where(User.status == "active")
+                    .where(audience.users.is_not(True))
+                    .exists()
+                )
+            )
+        statement = arms[0] if len(arms) == 1 else union_all(*arms)
+        for index in (await db.scalars(statement)).all():
+            outside[index] = True
+    return outside
 
 
 async def planned_audience_query(

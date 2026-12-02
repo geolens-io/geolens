@@ -28,6 +28,10 @@ from app.modules.catalog.datasets.domain.models import (
     DatasetGroupGrant,
     Record,
 )
+from app.modules.catalog.maps.manifest_sharing import (
+    ShownDataset,
+    layer_sharing_gaps,
+)
 from app.modules.catalog.maps.models import (
     Map,
     MapEditHistoryEvent,
@@ -2552,6 +2556,234 @@ async def test_an_organization_map_judges_a_pending_layer_on_its_planned_audienc
 
     [(gap_layer, gap)] = await checked()
     assert (gap_layer, _POLICY_GAP in gap) == ("parks", True)
+
+
+async def _organization_layers(session, owner_id, count) -> list[ShownDataset]:
+    """``count`` layers on published internal datasets, half stored and half
+    ones the request creates."""
+    shown = []
+    for index in range(count // 2):
+        title = f"Stored {index} {uuid.uuid4().hex[:6]}"
+        dataset_id = await _dataset(
+            session, owner_id, visibility="internal", name=title
+        )
+        shown.append(
+            ShownDataset(f"stored-{index}", dataset_id, title, "internal", "published")
+        )
+        shown.append(
+            ShownDataset(
+                f"planned-{index}",
+                None,
+                f"Planned {index}",
+                "internal",
+                "published",
+                planned=True,
+            )
+        )
+    return shown
+
+
+async def _organization_check(session, publisher_id, shown) -> tuple[int, int]:
+    """The statements an internal map's layer check issues, and its warnings."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    statements = []
+
+    def record(*_args) -> None:
+        statements.append(None)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        gaps = await layer_sharing_gaps(session, shown, "internal", [], publisher_id)
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+    return len(statements), len(gaps)
+
+
+async def test_an_organization_maps_layer_check_costs_no_more_for_more_layers(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """The internal-map layer check issues no statement under the community
+    policy, and no more for 20 layers than for 2 under an authority that
+    answers for itself, however its questions split into statements."""
+    from app.modules.catalog import authorization
+
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    _, kept_out = await _editor(client, test_db_session, admin_auth_header)
+    few = await _organization_layers(test_db_session, editor.id, 2)
+    many = await _organization_layers(test_db_session, editor.id, 20)
+
+    assert await _organization_check(test_db_session, editor.id, few) == (0, 0)
+    assert await _organization_check(test_db_session, editor.id, many) == (0, 0)
+
+    _keep_from(monkeypatch, kept_out.id)
+    few_statements, few_gaps = await _organization_check(
+        test_db_session, editor.id, few
+    )
+    many_statements, many_gaps = await _organization_check(
+        test_db_session, editor.id, many
+    )
+
+    assert (few_gaps, many_gaps) == (2, 20)
+    assert many_statements <= few_statements
+
+    monkeypatch.setattr(authorization, "_AUDIENCE_PAIRS_PER_STATEMENT", 3)
+    chunked_statements, chunked_gaps = await _organization_check(
+        test_db_session, editor.id, many
+    )
+
+    assert chunked_gaps == 20
+    assert chunked_statements > many_statements
+
+
+async def test_an_organization_map_asks_the_authority_about_the_level_it_classified(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """A stored layer's dataset is put to the authority at the level and
+    status the built-in rule judged, not a later read of them."""
+    from app.platform.extensions import DefaultPermissionExtension
+
+    class _AnswersForItself(DefaultPermissionExtension):
+        async def record_audience(self, query, user_cls, *, grant_cls=None):
+            return await super().record_audience(query, user_cls, grant_cls=grant_cls)
+
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    await _editor(client, test_db_session, admin_auth_header)
+    dataset_id = await _dataset(
+        test_db_session, editor.id, visibility="private", record_status="draft"
+    )
+    _install_authority(monkeypatch, _AnswersForItself)
+    read_as_internal = ShownDataset(
+        "parks", dataset_id, "Parks", "internal", "published"
+    )
+
+    _, gaps = await _organization_check(test_db_session, editor.id, [read_as_internal])
+    assert gaps == 0
+
+
+async def test_an_organization_map_asks_an_authority_that_delegates_on_the_instance(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """An authority of the community class whose read methods are assigned on
+    the instance, or wrapped in a proxy that passes for the default's bound
+    method, is asked: one keeping every account from a published internal
+    dataset has its layer warned."""
+    from sqlalchemy import false
+
+    from app.platform.extensions import DefaultPermissionExtension, RecordAudience
+
+    asked = []
+
+    async def keep_everyone_out(query, user_cls, *, grant_cls=None):
+        asked.append(query.dataset_id)
+        return RecordAudience(users=false(), includes_anonymous=False)
+
+    class _KeepsEveryoneOut(DefaultPermissionExtension):
+        async def record_audience(self, query, user_cls, *, grant_cls=None):
+            return await keep_everyone_out(query, user_cls, grant_cls=grant_cls)
+
+    class _Delegating(DefaultPermissionExtension):
+        def __init__(self, inner) -> None:
+            for name in ("record_audience", "filter_visible", "can_access_dataset"):
+                setattr(self, name, getattr(inner, name))
+
+    class _Proxy:
+        def __init__(self, method) -> None:
+            self.__func__ = method.__func__
+            self.__self__ = method.__self__
+
+        async def __call__(self, query, user_cls, *, grant_cls=None):
+            return await keep_everyone_out(query, user_cls, grant_cls=grant_cls)
+
+    def proxied() -> DefaultPermissionExtension:
+        authority = DefaultPermissionExtension()
+        authority.record_audience = _Proxy(authority.record_audience)
+        return authority
+
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    dataset_id = await _dataset(test_db_session, editor.id, visibility="internal")
+    layer = ShownDataset("parks", dataset_id, "Parks", "internal", "published")
+
+    for authority in (lambda: _Delegating(_KeepsEveryoneOut()), proxied):
+        asked.clear()
+        _install_authority(monkeypatch, authority)
+
+        _, gaps = await _organization_check(test_db_session, editor.id, [layer])
+
+        assert (gaps, asked) == (1, [dataset_id])
+
+
+def _record_questions(monkeypatch, asked: list) -> None:
+    """Install an authority that records each question and keeps every
+    account from a dataset named by id, and nobody from one the publish
+    creates."""
+    from sqlalchemy import false
+
+    from app.platform.extensions import DefaultPermissionExtension, RecordAudience
+
+    class _Records(DefaultPermissionExtension):
+        async def record_audience(self, query, user_cls, *, grant_cls=None):
+            asked.append(query)
+            if query.dataset_id is None:
+                return await super().record_audience(
+                    query, user_cls, grant_cls=grant_cls
+                )
+            return RecordAudience(users=false(), includes_anonymous=False)
+
+    _install_authority(monkeypatch, _Records)
+
+
+async def test_an_organization_map_skips_a_stored_layer_whose_dataset_is_gone(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """A stored layer's dataset deleted after the publish read it isn't put to
+    the authority or warned."""
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    asked: list = []
+    _record_questions(monkeypatch, asked)
+    gone = ShownDataset("parks", uuid.uuid4(), "Parks", "internal", "published")
+
+    _, gaps = await _organization_check(test_db_session, editor.id, [gone])
+
+    assert (gaps, asked) == (0, [])
+
+
+async def test_an_organization_map_asks_a_planned_dataset_that_is_gone_as_created(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch
+):
+    """A planned layer's dataset deleted after the publish read it is asked
+    as one the publish creates: no ids, owned by the publisher, at the
+    entry's level, status and groups."""
+    from app.platform.extensions import RecordAudienceQuery
+
+    _, editor = await _editor(client, test_db_session, admin_auth_header)
+    asked: list = []
+    _record_questions(monkeypatch, asked)
+    groups = frozenset({uuid.uuid4()})
+    gone = ShownDataset(
+        "parks",
+        uuid.uuid4(),
+        "Parks",
+        "internal",
+        "published",
+        planned=True,
+        groups=groups,
+    )
+
+    _, gaps = await _organization_check(test_db_session, editor.id, [gone])
+
+    assert gaps == 0
+    assert asked == [
+        RecordAudienceQuery(
+            dataset_id=None,
+            record_id=None,
+            owner_id=editor.id,
+            visibility="internal",
+            record_status="published",
+            group_ids=groups,
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------

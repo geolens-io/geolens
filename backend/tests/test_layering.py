@@ -1551,7 +1551,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # today or by its sharing rules, as stored or as a publish plans either
     # end, share the permission extension's one audience; map reads, and which
     # groups can't read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1697,
+    "backend/app/modules/catalog/authorization.py": 1714,
 }
 
 

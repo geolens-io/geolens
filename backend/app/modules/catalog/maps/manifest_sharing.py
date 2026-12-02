@@ -20,9 +20,8 @@ from app.core.processing_port import PendingManifestDataset
 from app.modules.auth.schemas import GroupRef
 from app.modules.catalog.authorization import (
     RESTRICTED_MAP_VISIBILITY,
-    an_account_cannot_read_planned_dataset,
+    an_account_cannot_read,
     answers_audience_questions,
-    datasets_an_account_cannot_read,
     groups_lacking_datasets,
     groups_lacking_planned_dataset,
 )
@@ -48,7 +47,7 @@ from app.modules.catalog.maps.service_groups import (
     record_map_groups_change,
     set_map_groups,
 )
-from app.platform.extensions import get_permission_extension
+from app.platform.extensions import RecordAudienceQuery, get_permission_extension
 from app.platform.record_audience import audience_phrase
 
 
@@ -298,30 +297,30 @@ async def _narrowed_datasets(
     session: AsyncSession, layers: Sequence[ShownDataset], publisher_id: uuid.UUID
 ) -> set[ShownDataset]:
     """The datasets of ``layers``, without their keys, that the permission
-    authority keeps from some active account: a planned one as its entry
-    leaves it. None under an authority that can't answer, which would have
-    every layer count."""
+    authority keeps from some active account, each as the publish leaves it.
+    None under an authority that can't answer, which would have every layer
+    count."""
     if not answers_audience_questions(get_permission_extension()):
         return set()
-    stored = await datasets_an_account_cannot_read(
-        session, {layer.dataset_id for layer in layers if not layer.planned}
-    )
-    narrowed = set()
-    for dataset in {replace(layer, key=None) for layer in layers}:
-        if not dataset.planned:
-            kept_out = dataset.dataset_id in stored
-        else:
-            kept_out = await an_account_cannot_read_planned_dataset(
-                session,
-                dataset_id=dataset.dataset_id,
-                owner_id=publisher_id,
-                visibility=dataset.visibility,
-                record_status=dataset.record_status,
-                shared_with=dataset.groups,
+    datasets = list(dict.fromkeys(replace(layer, key=None) for layer in layers))
+    kept_out = await an_account_cannot_read(
+        session,
+        [
+            (
+                RecordAudienceQuery(
+                    dataset_id=dataset.dataset_id,
+                    record_id=None,
+                    owner_id=publisher_id if dataset.planned else None,
+                    visibility=dataset.visibility,
+                    record_status=dataset.record_status,
+                    group_ids=dataset.groups,
+                ),
+                dataset.planned,
             )
-        if kept_out:
-            narrowed.add(dataset)
-    return narrowed
+            for dataset in datasets
+        ],
+    )
+    return {dataset for dataset, out in zip(datasets, kept_out, strict=True) if out}
 
 
 def _layer_name(shown: ShownDataset) -> str:
