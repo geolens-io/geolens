@@ -201,7 +201,15 @@ export function MeasurementPlugin({ ctx }: { ctx: PluginContext }) {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Escape inside a field or dialog belongs to that control, not the measurement.
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="listbox"], [role="menu"]')
+      ) {
+        return;
+      }
       e.preventDefault();
       if (pointsRef.current.length > 0) {
         clearMeasurement(map);
