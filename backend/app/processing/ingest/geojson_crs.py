@@ -107,7 +107,7 @@ _WGS84_NAME = re.compile(
         | urn:opengis:(?:def:)?crs:epsg:(?:[0-9.]*:)?
         | https?://(?:www\.)?opengis\.net/def/crs/epsg/[0-9.]+/
       ) (?:4326|4979)
-    | (?: urn:(?:x-)?ogc:def:crs:ogc:[0-9.]*:
+    | (?: urn:(?:x-)?ogc:def:crs:ogc:(?:[0-9.]*:)?
         | https?://(?:www\.)?opengis\.net/def/crs/ogc/[0-9.]+/
         | ogc:
       )? crs84h?
@@ -117,6 +117,8 @@ _WGS84_NAME = re.compile(
     re.X,
 )
 _WGS84_CODES = (4326, 4979)
+# The space GDAL reads past on either side of a name, a URN or a code.
+_OUTER_SPACE = " \t\r\n"
 _NULL = re.compile(rb"null\s*([,}])?")
 
 # A document as chunks, from its start each time it is called.
@@ -154,13 +156,13 @@ def _member(pairs: list, wanted: bytes) -> object:
 def _names_wgs84(value: object) -> bool:
     if not isinstance(value, str):
         return False
-    name = _ascii_lower(value.split("\x00", 1)[0]).strip()
-    return _WGS84_NAME.fullmatch(name) is not None
+    name = value.split("\x00", 1)[0].strip(_OUTER_SPACE)
+    return _WGS84_NAME.fullmatch(_ascii_lower(name)) is not None
 
 
 def _is_wgs84_code(value: object) -> bool:
     if isinstance(value, str):
-        return value.strip() in {str(code) for code in _WGS84_CODES}
+        return value.strip(_OUTER_SPACE) in {str(code) for code in _WGS84_CODES}
     return type(value) in (int, float) and value in _WGS84_CODES
 
 
