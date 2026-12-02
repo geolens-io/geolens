@@ -62,7 +62,7 @@ _RASTER_SCRATCH_DIR_RE = re.compile(
     rf"{re.escape(RASTER_SCRATCH_PREFIX)}{_TEMPFILE_RANDOM}"
 )
 _RASTER_COPY_RE = re.compile(
-    rf"{re.escape(RASTER_COPY_PREFIX)}{_TEMPFILE_RANDOM}(?:\..*)?", re.DOTALL
+    rf"{re.escape(RASTER_COPY_PREFIX)}{_TEMPFILE_RANDOM}(?:\.[^.]*)?(?:\.ovr)?"
 )
 
 # The scratch files this codebase can leave anywhere under the staging root.
@@ -118,7 +118,10 @@ def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
             elif _RASTER_SCRATCH_DIR_RE.fullmatch(entry.name):
                 if entry.is_dir() and _tree_latest_mtime(entry) < cutoff:
                     shutil.rmtree(entry, ignore_errors=True)
-                    removed += 1
+                    try:
+                        entry.lstat()
+                    except FileNotFoundError:
+                        removed += 1
         except OSError:
             continue
     return removed
