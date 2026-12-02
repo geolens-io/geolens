@@ -33,6 +33,7 @@ from sqlalchemy import select
 
 from app.core.db.tenant_session import tenant_task
 from app.core.failure_reason import FixedReason
+from app.core.runtime.staging import RASTER_SCRATCH_PREFIX
 from app.platform.catalog_locks import CATALOG_LOCK_CONFLICT_CODE, CatalogLockConflict
 from app.platform.jobs.heartbeat import StaleIngestAttempt
 from app.platform.jobs.models import owned_presigned_staging_key
@@ -303,7 +304,9 @@ class _RasterReplace:
         )
 
         await self._progress("cog_convert", 0.2)
-        self.tmp_dir = tempfile.mkdtemp(dir=_scratch_dir())
+        self.tmp_dir = tempfile.mkdtemp(
+            prefix=RASTER_SCRATCH_PREFIX, dir=_scratch_dir()
+        )
         (
             self.local_cog_path,
             self.cog_status,

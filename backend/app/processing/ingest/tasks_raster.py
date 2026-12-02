@@ -7,6 +7,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.failure_reason import FixedReason, redact_failure_reason
 from app.core.db.tenant_session import tenant_task
+from app.core.runtime.staging import RASTER_SCRATCH_PREFIX
 from app.platform.jobs import ledger
 from app.platform.jobs.heartbeat import (
     JOB_ERROR_WRITE_TIMEOUT_MS,
@@ -279,7 +280,7 @@ async def ingest_raster(
             # fails with an opaque IOError and may leave concurrent ingests
             # half-converted. On the staging volume, because mkdtemp()'s /tmp
             # is a 512 MB RAM-backed tmpfs in the worker container.
-            tmp_dir = tempfile.mkdtemp(dir=_scratch_dir())
+            tmp_dir = tempfile.mkdtemp(prefix=RASTER_SCRATCH_PREFIX, dir=_scratch_dir())
             source_bytes = os.path.getsize(file_path)
             free_bytes = shutil.disk_usage(tmp_dir).free
             min_free = source_bytes * 3
