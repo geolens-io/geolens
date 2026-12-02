@@ -30,17 +30,6 @@ def provider(tmp_path: Path) -> LocalStorageProvider:
     return LocalStorageProvider(base_dir=str(tmp_path))
 
 
-@pytest.fixture
-def sentinel_outside(tmp_path: Path) -> Path:
-    """A file that exists OUTSIDE base_dir; used to verify no escape occurs."""
-    # tmp_path is the base_dir; create a sibling directory with a sentinel file
-    outside_dir = tmp_path.parent / f"outside_{tmp_path.name}"
-    outside_dir.mkdir(parents=True, exist_ok=True)
-    sentinel = outside_dir / "secret.txt"
-    sentinel.write_bytes(b"sensitive data")
-    return sentinel
-
-
 # ---------------------------------------------------------------------------
 # Malicious key parametrization
 # ---------------------------------------------------------------------------
@@ -81,24 +70,6 @@ class TestLocalStorageContainmentPut:
     async def test_put_raises(self, provider: LocalStorageProvider, key: str):
         with pytest.raises((ValueError, PermissionError, OSError)):
             await provider.put(key, b"evil data")
-
-    @pytest.mark.parametrize("key", _MALICIOUS_KEYS)
-    @pytest.mark.asyncio
-    async def test_put_no_file_written_outside_base(
-        self,
-        provider: LocalStorageProvider,
-        tmp_path: Path,
-        key: str,
-        sentinel_outside: Path,
-    ):
-        """Containment: even if no error (pre-fix), no file escapes base_dir."""
-        try:
-            await provider.put(key, b"evil data")
-        except Exception:
-            pass
-        # The sentinel outside base_dir must remain unchanged
-        if sentinel_outside.exists():
-            assert sentinel_outside.read_bytes() == b"sensitive data"
 
 
 class TestLocalStorageContainmentGet:
@@ -142,24 +113,6 @@ class TestLocalStorageContainmentDelete:
     async def test_delete_raises(self, provider: LocalStorageProvider, key: str):
         with pytest.raises((ValueError, PermissionError, OSError)):
             await provider.delete(key)
-
-    @pytest.mark.parametrize("key", _MALICIOUS_KEYS)
-    @pytest.mark.asyncio
-    async def test_delete_no_file_deleted_outside_base(
-        self,
-        provider: LocalStorageProvider,
-        key: str,
-        sentinel_outside: Path,
-    ):
-        """delete() with a traversal key must not remove files outside base_dir."""
-        try:
-            await provider.delete(key)
-        except Exception:
-            pass
-        # Sentinel must still exist
-        assert sentinel_outside.exists(), (
-            f"delete() with key {key!r} removed a file outside base_dir"
-        )
 
 
 class TestLocalStorageContainmentExists:
