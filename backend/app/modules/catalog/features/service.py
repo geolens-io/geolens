@@ -396,7 +396,13 @@ async def feature_table_exists(db: AsyncSession, table_name: str) -> bool:
             "SELECT EXISTS (SELECT 1 FROM pg_class c "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
             "WHERE n.nspname = :schema AND c.relname = :tn "
-            "AND c.relkind IN ('r', 'p', 'v', 'm', 'f'))"
+            "AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+            # information_schema.tables' own visibility rule: a relation the
+            # role holds no privilege on counts as missing.
+            "AND (pg_has_role(c.relowner, 'USAGE') "
+            "OR has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, "
+            "TRUNCATE, REFERENCES, TRIGGER') "
+            "OR has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')))"
         ).bindparams(schema=schema, tn=table_name)
     )
     return bool(result.scalar_one())

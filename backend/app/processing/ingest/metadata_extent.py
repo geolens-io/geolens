@@ -438,14 +438,16 @@ async def get_column_info(
             "              WHEN t.typnamespace = 'pg_catalog'::regnamespace "
             "                   THEN format_type(a.atttypid, NULL) "
             "              ELSE 'USER-DEFINED' END END, "
-            "       a.attnum, NOT a.attnotnull "
+            "       a.attnum, NOT (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) "
             "FROM pg_attribute a "
             "JOIN pg_class c ON c.oid = a.attrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
             "JOIN pg_type t ON t.oid = a.atttypid "
             "LEFT JOIN pg_type bt ON bt.oid = t.typbasetype "
             "WHERE n.nspname = :schema AND c.relname = :table_name "
-            "AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped"
+            "AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped "
+            "AND (pg_has_role(c.relowner, 'USAGE') OR has_column_privilege("
+            "c.oid, a.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))"
             ") cols ORDER BY ordinal_position"
         ).bindparams(schema=schema, table_name=table_name)
     )
