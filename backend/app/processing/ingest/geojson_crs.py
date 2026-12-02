@@ -17,6 +17,7 @@ followed; such a document counts as unresolved.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -39,6 +40,12 @@ if TYPE_CHECKING:
 # file: WGS 84, in its 3D form when the coordinates carry Z.
 GEOJSON_FALLBACK_SRIDS = (None, 4326, 4979)
 
+# How long one file's scan may take, the wait for its turn included. The
+# slowest ordinary shape, a ``crs`` in every geometry, takes about 45 s at the
+# 2 GB archive limit, so this leaves a slower machine room and still ends a
+# file built to be slow.
+CRS_SCAN_TIMEOUT_SECONDS = 120
+
 _CHUNK_BYTES = 1024 * 1024
 # A CRS member is a few hundred bytes. One past this cannot be read here and
 # counts as unresolved rather than as absent.
@@ -48,7 +55,7 @@ _QUOTES = b"\"'"
 # GDAL's parser takes a single-quoted string wherever a double-quoted one may
 # stand, so both are strings here.
 _STRING_BODY = {
-    quote: re.compile(rb"[^Q\\]*(?:\\.[^Q\\]*)*".replace(b"Q", bytes([quote])), re.S)
+    quote: re.compile(rb"[^Q\\]*+(?:\\.[^Q\\]*+)*+".replace(b"Q", bytes([quote])), re.S)
     for quote in _QUOTES
 }
 _STRING = re.compile(
@@ -269,6 +276,9 @@ class _RootScan:
         follows = _MEMBER_VALUE.match(data, end)
         if follows is None or follows.group(2) is None:
             return start
+        if follows.group(2) == b"/":
+            # A comment between the name and its value, to GDAL.
+            raise _Unreadable
         if follows.group(1) is None:
             return None
         key = json.loads(b'"' + name.group(2) + b'"').encode()
@@ -383,6 +393,34 @@ def declares_reference_crs(file_path: str, deadline: float) -> bool:
     return found
 
 
+_scan_turn: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+
+async def _scan_in_turn(file_path: str) -> bool:
+    """``declares_reference_crs`` in a thread, one file at a time per process.
+
+    A scan holds the interpreter lock the event loop runs under, so scans side
+    by side would starve every other request. The wait for a turn is on the
+    event loop and counts against the scan's deadline. A cancelled caller
+    keeps its turn until its thread is done.
+    """
+    global _scan_turn
+    loop = asyncio.get_running_loop()
+    if _scan_turn is None or _scan_turn[0] is not loop:
+        # A lock belongs to the loop that first waits on it.
+        _scan_turn = (loop, asyncio.Lock())
+    turn = _scan_turn[1]
+    deadline = time.monotonic() + CRS_SCAN_TIMEOUT_SECONDS
+    try:
+        await asyncio.wait_for(turn.acquire(), CRS_SCAN_TIMEOUT_SECONDS)
+    except TimeoutError as exc:
+        raise CrsScanTimedOut from exc
+    try:
+        return await run_in_thread_draining(declares_reference_crs, file_path, deadline)
+    finally:
+        turn.release()
+
+
 async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoResult:
     """Report a GeoJSON CRS that GDAL would have had to fetch as unknown.
 
@@ -392,8 +430,9 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
     file's CRS. ``info`` is ogrinfo's reading of ``file_path``.
 
     Raises:
-        IngestionError: when reading the file takes longer than ogrinfo is
-            allowed, as ogrinfo's own timeout does.
+        IngestionError: when the file's turn and its scan together take
+            longer than ``CRS_SCAN_TIMEOUT_SECONDS``, as an ogrinfo timeout
+            does.
     """
     if (
         info.get("driver") != "GeoJSON"
@@ -401,17 +440,14 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
         or info.get("srid") not in GEOJSON_FALLBACK_SRIDS
     ):
         return info
-    # Imported here because that module imports this one.
-    from app.processing.ingest.ogr import OGRINFO_TIMEOUT_SECONDS, IngestionError
-
-    deadline = time.monotonic() + OGRINFO_TIMEOUT_SECONDS
     try:
-        unresolved = await run_in_thread_draining(
-            declares_reference_crs, file_path, deadline
-        )
+        unresolved = await _scan_in_turn(file_path)
     except CrsScanTimedOut as exc:
+        # Imported here because that module imports this one.
+        from app.processing.ingest.ogr import IngestionError
+
         raise IngestionError(
-            f"Reading the file's CRS timed out after {OGRINFO_TIMEOUT_SECONDS}s; "
+            f"Reading the file's CRS timed out after {CRS_SCAN_TIMEOUT_SECONDS}s; "
             "the file is too slow to read"
         ) from exc
     if unresolved:

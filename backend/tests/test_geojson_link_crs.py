@@ -9,6 +9,7 @@ fails), and the preview and import doors.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import math
@@ -104,6 +105,23 @@ _READ_PLACEMENTS = {
 # GDAL skips a comment in a document with a Feature at its root. The quote in
 # this one would put the scan inside a string, so the scan stops at the slash.
 _COMMENTED = _FEATURE.replace('"properties"', '/* " */"crs":%s,/* " */"properties"')
+# Comments GDAL skips between the member's name and its value.
+_COMMENT_FORMS = {
+    "before-the-name": _COMMENTED,
+    "after-the-name": _FEATURE.replace('"properties"', '"crs"/* c */:%s,"properties"'),
+    "around-the-colon": _FEATURE.replace(
+        '"properties"', '"crs" /* c */ : /* c */ %s,"properties"'
+    ),
+    "before-the-value": _FEATURE.replace(
+        '"properties"', '"crs":/* c */%s,"properties"'
+    ),
+    "line-after-the-name": _FEATURE.replace(
+        '"properties"', '"crs"// c\n:%s,"properties"'
+    ),
+    "line-before-the-value": _FEATURE.replace(
+        '"properties"', '"crs":// c\n%s,"properties"'
+    ),
+}
 # Members of the same name that are not the layer's CRS.
 _UNREAD_PLACEMENTS = {
     "in-a-feature": lambda crs: _collection(
@@ -269,8 +287,8 @@ class TestTheScan:
             ),
             # A CRS member that is not JSON as the standard library reads it.
             _collection(before="\"crs\":{'type':'name'},"),
-            # A comment ahead of the CRS member, which GDAL would skip.
-            (_COMMENTED % _NAME).encode(),
+            # Comments around the CRS member's name, which GDAL would skip.
+            *((form % _NAME).encode() for form in _COMMENT_FORMS.values()),
             # A name whose string runs past what the scan holds.
             _collection(
                 before='"crs\\u0000%s":%s,'
@@ -282,7 +300,7 @@ class TestTheScan:
             "cut-after-the-name",
             "oversized-crs",
             "unparsed-crs",
-            "comment",
+            *(f"comment-{form}" for form in _COMMENT_FORMS),
             "oversized-name",
         ],
     )
@@ -487,6 +505,18 @@ class TestAgainstRealGdal:
         )
         assert (info["srid"], info.get("crs_unresolved")) == (4326, None)
 
+    @pytest.mark.parametrize("form", _COMMENT_FORMS)
+    async def test_gdal_reads_past_a_comment_the_scan_stops_at(self, tmp_path, form):
+        """GDAL reads the member through the comment, so the scan may not
+        answer that there is none: it reports the CRS unresolved."""
+        named = _geojson(tmp_path, (_COMMENT_FORMS[form] % _NAME).encode())
+        linked = _geojson(tmp_path, (_COMMENT_FORMS[form] % _LINK).encode())
+
+        assert await _gdal_srid(named) == 27700
+        assert await _gdal_srid(linked) == 4326
+        info = await ogr.run_ogrinfo(str(linked))
+        assert (info["srid"], info.get("crs_unresolved")) == (None, True)
+
     @pytest.mark.parametrize("case", _REPEATED)
     async def test_gdal_resolves_a_repeated_member_as_the_scan_does(
         self, tmp_path, case
@@ -529,6 +559,109 @@ class TestAgainstRealGdal:
             await ogr.run_ogrinfo_preview(str(path)),
         ):
             assert (info["srid"], info.get("crs_unresolved")) == (srid, None)
+
+
+_SCANNED = {"driver": "GeoJSON", "geometry_type": "Point", "srid": 4326}
+
+
+@pytest.fixture
+def scans(monkeypatch):
+    """Scans that start, wait to be released and end on the event loop, with
+    the order they did so. Stands in for the thread a real scan runs in."""
+    order: list[tuple[str, str]] = []
+    release: dict[str, asyncio.Event] = {}
+
+    async def _scan(fn, file_path, deadline):
+        order.append(("start", file_path))
+        await release.setdefault(file_path, asyncio.Event()).wait()
+        order.append(("end", file_path))
+        return False
+
+    monkeypatch.setattr(geojson_crs, "run_in_thread_draining", _scan)
+    monkeypatch.setattr(geojson_crs, "_scan_turn", None)
+
+    def _start(file_path: str) -> asyncio.Task:
+        release.setdefault(file_path, asyncio.Event())
+        return asyncio.ensure_future(
+            geojson_crs.flag_unresolved_crs(file_path, dict(_SCANNED))
+        )
+
+    return order, release, _start
+
+
+async def _until_queued_tasks_have_run() -> None:
+    """Tasks run in the order they were created, so a task made now finishes
+    after every earlier one has run as far as it can."""
+
+    async def _nothing() -> None:
+        return None
+
+    await asyncio.ensure_future(_nothing())
+
+
+@pytest.mark.anyio
+class TestOneScanAtATime:
+    async def test_two_files_are_scanned_one_after_the_other(self, scans):
+        order, release, start = scans
+        first, second = start("a"), start("b")
+        release["b"].set()
+        await _until_queued_tasks_have_run()
+        assert order == [("start", "a")]
+
+        release["a"].set()
+        await asyncio.gather(first, second)
+
+        assert order == [("start", "a"), ("end", "a"), ("start", "b"), ("end", "b")]
+
+    async def test_a_file_whose_turn_does_not_come_in_time_fails_as_a_timeout(
+        self, scans, monkeypatch
+    ):
+        order, release, start = scans
+        first = start("a")
+        await _until_queued_tasks_have_run()
+        monkeypatch.setattr(geojson_crs, "CRS_SCAN_TIMEOUT_SECONDS", 0)
+        # The holder is let go only once the second call is waiting, so a
+        # wait with no deadline would get its turn and fail the check below.
+        asyncio.get_running_loop().call_soon(release["a"].set)
+        release["b"] = asyncio.Event()
+        release["b"].set()
+
+        with pytest.raises(ogr.IngestionError, match="timed out after 0s"):
+            await geojson_crs.flag_unresolved_crs("b", dict(_SCANNED))
+
+        await first
+        assert order == [("start", "a"), ("end", "a")]
+
+    async def test_a_cancelled_wait_leaves_the_turn_with_its_holder(self, scans):
+        order, release, start = scans
+        first, waiting = start("a"), start("b")
+        await _until_queued_tasks_have_run()
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+
+        third = start("c")
+        release["c"].set()
+        await _until_queued_tasks_have_run()
+        assert order == [("start", "a")]
+
+        release["a"].set()
+        await asyncio.gather(first, third)
+        assert order == [("start", "a"), ("end", "a"), ("start", "c"), ("end", "c")]
+
+    async def test_a_cancelled_scan_gives_up_its_turn(self, scans):
+        order, release, start = scans
+        first = start("a")
+        await _until_queued_tasks_have_run()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+
+        assert not geojson_crs._scan_turn[1].locked()
+        second = start("b")
+        release["b"].set()
+        await second
+        assert order == [("start", "a"), ("start", "b"), ("end", "b")]
 
 
 async def _pending_job(
@@ -685,12 +818,12 @@ class TestTheDoors:
         fails, through the error ogrinfo's own timeout raises."""
 
         def _timed_out(file_path, deadline):
-            assert deadline <= time.monotonic() + ogr.OGRINFO_TIMEOUT_SECONDS
+            assert deadline <= time.monotonic() + geojson_crs.CRS_SCAN_TIMEOUT_SECONDS
             raise geojson_crs.CrsScanTimedOut
 
         monkeypatch.setattr(geojson_crs, "declares_reference_crs", _timed_out)
         path = _geojson(tmp_path, _collection(before=f'"crs":{_LINK},'))
-        with pytest.raises(ogr.IngestionError, match="timed out after 300s"):
+        with pytest.raises(ogr.IngestionError, match="timed out after 120s"):
             await ogr.run_ogrinfo(str(path))
 
         job = await _pending_job(test_db_session, path)
