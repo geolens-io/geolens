@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
-import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
+import { createMemoryRouter, Navigate, RouterProvider, type RouteObject } from 'react-router';
 import { AppLayout } from '../AppLayout';
 
 vi.mock('../Navbar', () => ({ Navbar: () => <nav /> }));
@@ -23,6 +23,7 @@ const routes: RouteObject[] = [
     children: [
       { path: '/', element: <p>home</p> },
       { path: '/a', element: <p>page a</p> },
+      { path: '/old', element: <Navigate to="/a" replace /> },
       { path: '/b', element: <p>page b</p> },
       { path: '/maps/:id', element: <p>map</p> },
       { path: '/self', element: <SelfFocusing /> },
@@ -56,7 +57,9 @@ describe('AppLayout focus on route change', () => {
 
   it('focuses the main landmark after a replace to another path', async () => {
     const router = setup();
-    await act(() => router.navigate('/a', { replace: true }));
+    await act(() => router.navigate('/a'));
+    (document.activeElement as HTMLElement).blur();
+    await act(() => router.navigate('/b', { replace: true }));
     expect(document.activeElement).toBe(main());
   });
 
@@ -71,8 +74,26 @@ describe('AppLayout focus on route change', () => {
 
   it('ignores a search or hash change on the same path', async () => {
     const router = setup('/a');
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    outside.focus();
     await act(() => router.navigate('/a?tab=2#section'));
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it('leaves focus alone when the first page redirects on load', () => {
+    setup('/old');
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves focus on a replace once the user has navigated', async () => {
+    const router = setup('/old');
+    await act(() => router.navigate('/b'));
+    (document.activeElement as HTMLElement).blur();
+    await act(() => router.navigate('/old'));
+    expect(router.state.location.pathname).toBe('/a');
+    expect(document.activeElement).toBe(main());
   });
 
   it('does not move focus into map routes', async () => {
