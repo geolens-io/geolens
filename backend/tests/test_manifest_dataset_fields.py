@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 
 from app.core.config import settings
 from app.modules.auth.models import User
@@ -2234,3 +2234,122 @@ async def test_a_retried_queued_create_with_a_refused_public_reports_internal(
 
     result = response.results[0]
     assert (result.action, result.visibility) == ("skip", "internal")
+
+
+async def _queued_replacement(session, user, key: str) -> tuple[dict, uuid.UUID]:
+    """An entry whose replacement of the dataset an earlier apply of ``key``
+    created is queued, and that dataset's id."""
+    dataset_id = await _published_by_manifest(session, user, key)
+    entry = _entry(key, visibility="internal")
+    result, _ = await _queue_update(session, user, entry)
+    assert (result.action, result.dataset_id) == ("update", dataset_id), result
+    return entry, dataset_id
+
+
+def _map_on(key: str) -> dict:
+    return {
+        "key": f"map-{key}",
+        "name": "Roads",
+        "layers": [{"key": "roads", "dataset_key": key}],
+    }
+
+
+def _assert_replaced_dataset_gone(response, queue) -> None:
+    result = response.results[0]
+    assert (result.action, result.job_id, result.dataset_id) == ("error", None, None)
+    assert [(m.code, m.severity) for m in result.messages] == [("A099", "error")]
+    assert "has since been deleted" in result.messages[0].message
+    assert result.job_pending is False
+    queue.assert_not_awaited()
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_retry_of_a_queued_replacement_is_refused_once_its_dataset_is_deleted(
+    test_db_session, clean_tables, dry_run
+):
+    """The delete committed before the retry read the job, whose dataset id
+    the foreign key had cleared by then. A map layer on the key waits rather
+    than being judged on a dataset the job will never publish."""
+    from tests.write_recheck_races import _commit
+
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = f"retry-deleted-before-{'dry' if dry_run else 'apply'}"
+    entry, dataset_id = await _queued_replacement(test_db_session, user, key)
+    await _commit(delete(Dataset).where(Dataset.id == dataset_id))
+    job = await test_db_session.scalar(
+        select(IngestJob).where(
+            IngestJob.user_metadata["manifest_key"].astext == key,
+            IngestJob.status == "pending",
+        )
+    )
+    # The session still holds the job as the apply queued it.
+    await test_db_session.refresh(job)
+    assert job.dataset_id is None
+    jobs_before = await _jobs_for(test_db_session, key)
+
+    response, queue = await _apply(
+        test_db_session, user, _request(entry, dry_run=dry_run, maps=[_map_on(key)])
+    )
+
+    _assert_replaced_dataset_gone(response, queue)
+    assert await _jobs_for(test_db_session, key) == jobs_before
+    [map_result] = response.maps
+    assert map_result.action == "error", map_result
+    assert [(m.code, m.layer) for m in map_result.messages] == [("A052", "roads")]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_retry_is_refused_when_the_dataset_is_deleted_after_its_job_is_read(
+    test_db_session, clean_tables, dry_run
+):
+    """The retry read the job while it still named its dataset, and the
+    delete committed before the dataset was looked up."""
+    from app.processing.ingest import manifest_service
+    from tests.write_recheck_races import _commit
+
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = f"retry-deleted-after-{'dry' if dry_run else 'apply'}"
+    entry, dataset_id = await _queued_replacement(test_db_session, user, key)
+    read_job = manifest_service.latest_in_flight_manifest_job
+
+    async def _read_then_delete(db, manifest_key):
+        job = await read_job(db, manifest_key)
+        assert job is not None and job.dataset_id == dataset_id
+        await _commit(delete(Dataset).where(Dataset.id == dataset_id))
+        return job
+
+    with patch.object(
+        manifest_service, "latest_in_flight_manifest_job", new=_read_then_delete
+    ):
+        response, queue = await _apply(
+            test_db_session, user, _request(entry, dry_run=dry_run)
+        )
+
+    _assert_replaced_dataset_gone(response, queue)
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_retry_of_a_queued_create_still_answers_for_its_job(
+    test_db_session, clean_tables, dry_run
+):
+    """A job that creates its dataset names none until it publishes."""
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    entry = _entry(
+        f"retry-queued-create-{'dry' if dry_run else 'apply'}", visibility="internal"
+    )
+    created, _ = await _apply(test_db_session, user, _request(entry))
+    assert created.results[0].action == "create", created.results[0]
+    job = await test_db_session.get(IngestJob, created.results[0].job_id)
+    assert (job.dataset_id, job.user_metadata.get("reupload")) == (None, None)
+
+    response, queue = await _apply(
+        test_db_session, user, _request(entry, dry_run=dry_run)
+    )
+
+    result = response.results[0]
+    assert (result.action, result.job_id, result.dataset_id) == ("skip", job.id, None)
+    assert (result.job_pending, result.messages) == (True, [])
+    queue.assert_not_awaited()
