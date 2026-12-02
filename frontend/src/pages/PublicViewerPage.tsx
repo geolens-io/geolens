@@ -135,8 +135,8 @@ function PublicViewer() {
 
   if (isError || !data) {
     const isExpired = error instanceof ApiError && error.status === 410;
-    // Only /m/ and story embed pages may be framed; any other route is refused by the
-    // server, so a link followed in the frame would load the full app in the host page.
+    // The server lets only /m/ and story embed pages be framed, but a router link never
+    // reloads, so no frame header applies and the whole app would render in the host page.
     const outsideFrame = isFramed();
     return (
       // An h-dvh column like the other branches; SiteBanner + min-h-screen
