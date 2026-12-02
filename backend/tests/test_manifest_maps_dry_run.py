@@ -16,7 +16,7 @@ import json
 import pytest
 from fastapi import Request
 from pydantic import ValidationError
-from sqlalchemy import event, func, select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -903,6 +903,7 @@ async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
         ["qgis-parks"],
         _map("qgis-map-parks", _layer(dataset_key="qgis-parks", **_STYLED_LAYER)),
     )
+    maps_before = set((await test_db_session.scalars(select(Map.id))).all())
 
     response = await apply_manifest(test_db_session, request, admin, _http_request())
 
@@ -912,7 +913,7 @@ async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
     assert result.action == "create"
     assert _codes(result) == [("A062", "info", "parks")]
     assert response.accepted is True
-    assert await test_db_session.scalar(select(func.count()).select_from(Map)) == 0
+    assert set((await test_db_session.scalars(select(Map.id))).all()) == maps_before
 
 
 async def test_a_key_the_request_does_not_publish_still_answers_a052(
@@ -1494,6 +1495,7 @@ async def test_a_database_error_in_one_map_leaves_the_next_map_checked(
     admin = await _admin(test_db_session)
     dataset_id = await _dataset(test_db_session, admin.id)
     own = await _keyed_map(test_db_session, admin.id, "qgis-map-b", dataset_id)
+    maps_before = set((await test_db_session.scalars(select(Map.id))).all())
     from app.modules.catalog.maps import manifest_apply
 
     real = manifest_apply._writable_map
@@ -1515,7 +1517,7 @@ async def test_a_database_error_in_one_map_leaves_the_next_map_checked(
     failed, checked = response.maps
     assert (failed.action, _codes(failed)) == ("error", [("A099", "error", None)])
     assert (checked.action, checked.map_id, checked.messages) == ("update", own, [])
-    assert await test_db_session.scalar(select(func.count()).select_from(Map)) == 1
+    assert set((await test_db_session.scalars(select(Map.id))).all()) == maps_before
 
 
 # Each names the column written {c}; filled with a missing and a present name.

@@ -3315,7 +3315,7 @@ async def test_a_publish_key_adds_a_thumbnail_but_never_replaces_one(
     assert first.messages == []
     assert _codes(second) == [("A072", "warning", None)]
     assert "publish key" in second.messages[0].message
-    assert await test_db_session.scalar(select(Map.thumbnail_uri)) is not None
+    assert (await _map_row(test_db_session, first.map_id)).thumbnail_uri is not None
 
 
 def test_the_thumbnail_goes_through_the_upload_service():
