@@ -591,6 +591,34 @@ describe('layer icons in forced colors', () => {
     expect(dots.getAttribute('stroke-dashoffset')).toBe('0');
   });
 
+  it.each([
+    ['a mixed pattern', [0, 0.3, 4, 2]],
+    ['a plain dash', [4, 2]],
+    ['dots', [0, 4]],
+    ['a solid line', undefined],
+  ])('applies a translucent swatch opacity once to %s', (_name, dashPattern) => {
+    const { container } = render(
+      <ColorizedGeometryIcon
+        geometryType="LINESTRING"
+        colors={['#ff5a5f']}
+        layerId="k"
+        swatch={legendSwatch({ fillOpacity: 0.5 })}
+        styleHints={{ dashPattern, strokeWidth: 3 }}
+      />,
+    );
+    const svg = container.querySelector('svg[viewBox="0 0 14 14"]') as SVGElement;
+    const groups = svg.querySelectorAll('g[opacity]');
+    expect(groups).toHaveLength(1);
+    expect(groups[0].getAttribute('opacity')).toBe('0.5');
+    expect(svg.querySelectorAll('[stroke-opacity]')).toHaveLength(0);
+    expect(groups[0].querySelectorAll('line').length).toBe(dashPattern && dashPattern.some((v, i) => i % 2 === 0 && v === 0) && dashPattern.some((v, i) => i % 2 === 0 && v > 0) ? 2 : 1);
+  });
+
+  it('leaves the opacity off for an opaque swatch', () => {
+    const { container } = render(<ColorizedGeometryIcon geometryType="LINESTRING" colors={['#ff5a5f']} layerId="k" />);
+    expect(container.querySelector('svg g[opacity]')).toBeNull();
+  });
+
   it('keeps a mixed pattern dot in phase when the dot is not first', () => {
     const lines = iconLines([4, 2, 0, 2], 3);
     expect(lines[5].getAttribute('stroke-dasharray')).toBe('0 12');

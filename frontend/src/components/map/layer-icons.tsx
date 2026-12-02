@@ -198,15 +198,18 @@ function LineIcon({ colors, layerId, opacityStyle, styleHints, swatch, discrete 
             </linearGradient>
           </defs>
         )}
-        {parts.map((part, i) => (
-          // The dot shrinks only in forced colors, where its halo needs the room.
-          <line
-            key={`f${i}`} x1="1" y1="7" x2="13" y2="7" stroke={strokeColor} strokeOpacity={fillOpacityOf(swatch)}
-            strokeWidth={svgStrokeWidth} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset}
-            className={part.scale < 1 ? 'forced-colors:[stroke-width:var(--dot-width)]' : undefined}
-            style={part.scale < 1 ? ({ '--dot-width': svgStrokeWidth * part.scale } as React.CSSProperties) : undefined}
-          />
-        ))}
+        {/* One group opacity, so overlapping dot and dash strokes blend once. */}
+        <g opacity={fillOpacityOf(swatch)}>
+          {parts.map((part, i) => (
+            // The dot shrinks only in forced colors, where its halo needs the room.
+            <line
+              key={`f${i}`} x1="1" y1="7" x2="13" y2="7" stroke={strokeColor}
+              strokeWidth={svgStrokeWidth} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset}
+              className={part.scale < 1 ? 'forced-colors:[stroke-width:var(--dot-width)]' : undefined}
+              style={part.scale < 1 ? ({ '--dot-width': svgStrokeWidth * part.scale } as React.CSSProperties) : undefined}
+            />
+          ))}
+        </g>
       </svg>
     </span>
   );
