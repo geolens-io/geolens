@@ -177,3 +177,32 @@ async def test_subresource_write_appears_in_dataset_history(
     assert keyword_events, resp.json()["logs"]
     assert keyword_events[0]["details"]["op"] == "create"
     assert keyword_events[0]["details"]["keyword"] == "audit-trail"
+
+
+@pytest.mark.anyio
+async def test_failed_audit_emit_rolls_back_the_subresource_write(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """The audit event shares the write's transaction, so a failure there
+    leaves no committed edit behind."""
+    from unittest.mock import AsyncMock, patch
+
+    admin_id = await get_user_id(test_db_session, "admin")
+    _, record_id = await _dataset_and_record(test_db_session, admin_id)
+
+    with patch(
+        "app.modules.catalog.records.router.audit_emit",
+        new=AsyncMock(side_effect=RuntimeError("sink down")),
+    ):
+        with pytest.raises(RuntimeError):
+            await client.post(
+                f"/records/{record_id}/keywords/",
+                json={"keyword": "never-committed", "keyword_type": "theme"},
+                headers=admin_auth_header,
+            )
+
+    resp = await client.get(
+        f"/records/{record_id}/keywords/", headers=admin_auth_header
+    )
+    assert resp.status_code == 200, resp.text
+    assert "never-committed" not in resp.text
