@@ -429,6 +429,69 @@ class TestRun:
         assert (await _catalog_state(test_db_session, dataset.id)).feature_count == 1
         assert await _settle_pending(test_db_session, dataset.id) is False
 
+    async def test_a_run_whose_settle_raised_after_a_commit_purges_the_catalog_cache(
+        self, seed, test_db_session, monkeypatch
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "old", "seen_at": NOW - timedelta(days=90)}],
+        )
+
+        async def never_settles(*_args):
+            raise RuntimeError("worker lost")
+
+        monkeypatch.setattr(retention, "_settle", never_settles)
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        assert await _names(test_db_session, dataset) == set()
+        assert purges == [True]
+
+    async def test_a_settle_only_run_purges_the_catalog_cache(
+        self, seed, test_db_session, monkeypatch
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "recent", "seen_at": NOW}],
+        )
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET retention_settle_pending = true "
+                "WHERE id = :id"
+            ),
+            {"id": dataset.id},
+        )
+        await test_db_session.commit()
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert await retention.prune_expired_rows(now=NOW) == {}
+
+        assert await _settle_pending(test_db_session, dataset.id) is False
+        assert purges == [True]
+
+    async def test_a_run_with_nothing_expired_or_pending_does_not_purge(
+        self, seed, test_db_session, monkeypatch
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "recent", "seen_at": NOW}],
+        )
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert await retention.prune_expired_rows(now=NOW) == {}
+
+        assert purges == []
+
     @pytest.mark.parametrize("cleared", [False, True], ids=["kept", "cleared"])
     async def test_a_pending_settle_on_a_dataset_turned_non_spatial_clears(
         self, client: AsyncClient, admin_auth_header, seed, test_db_session, cleared

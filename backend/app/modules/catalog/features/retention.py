@@ -720,7 +720,11 @@ async def prune_expired_rows(
             )
         ).all()
     pruned: dict[uuid.UUID, int] = {}
+    # A raised run may have committed a batch first; a settle-only run changes
+    # the extent and count without deleting anything.
+    may_have_changed = False
     for dataset_id, settle_pending in due:
+        may_have_changed = may_have_changed or settle_pending
         try:
             deleted = await prune_dataset(
                 dataset_id,
@@ -733,11 +737,13 @@ async def prune_expired_rows(
             logger.warning(
                 "dataset_retention_failed", dataset_id=str(dataset_id), exc_info=True
             )
+            may_have_changed = True
             continue
         if deleted:
             pruned[dataset_id] = deleted
-    if pruned:
+    if pruned or may_have_changed:
         await invalidate_catalog_cache()
+    if pruned:
         logger.info(
             "dataset_retention_run",
             datasets=len(pruned),
