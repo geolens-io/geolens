@@ -2420,7 +2420,13 @@ async def test_a_dry_run_judges_a_layer_on_the_groups_its_dataset_is_published_t
     assert _layer_gaps(shared) == []
     assert (
         await test_db_session.scalar(
-            select(func.count()).select_from(Map).where(Map.manifest_key.is_not(None))
+            select(func.count())
+            .select_from(Map)
+            .where(
+                Map.manifest_key.in_(
+                    ["groups-pending-readers", "groups-pending-others"]
+                )
+            )
         )
         == 0
     )

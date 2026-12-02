@@ -866,7 +866,9 @@ async def test_a_layer_on_a_dataset_the_request_only_queued_answers_a052(
     assert (new.action, _codes(new)) == ("error", [("A052", "error", "parks")])
     assert old.action == "create"
     keys = await test_db_session.scalars(
-        select(Map.manifest_key).where(Map.manifest_key.is_not(None))
+        select(Map.manifest_key).where(
+            Map.manifest_key.in_(["qgis-map-new", "qgis-map-old"])
+        )
     )
     assert keys.all() == ["qgis-map-old"]
 

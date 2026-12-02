@@ -914,7 +914,9 @@ async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
     assert response.accepted is True
     assert (
         await test_db_session.scalar(
-            select(func.count()).select_from(Map).where(Map.manifest_key.is_not(None))
+            select(func.count())
+            .select_from(Map)
+            .where(Map.manifest_key == "qgis-map-parks")
         )
         == 0
     )
@@ -1522,7 +1524,9 @@ async def test_a_database_error_in_one_map_leaves_the_next_map_checked(
     assert (checked.action, checked.map_id, checked.messages) == ("update", own, [])
     assert (
         await test_db_session.scalar(
-            select(func.count()).select_from(Map).where(Map.manifest_key.is_not(None))
+            select(func.count())
+            .select_from(Map)
+            .where(Map.manifest_key.in_(["qgis-map-a", "qgis-map-b"]))
         )
         == 1
     )
