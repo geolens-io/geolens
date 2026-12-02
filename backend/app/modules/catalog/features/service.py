@@ -393,8 +393,16 @@ async def feature_table_exists(db: AsyncSession, table_name: str) -> bool:
     schema = tenant_data_schema(current_tenant_var.get())
     result = await db.execute(
         text(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
-            "WHERE table_schema = :schema AND table_name = :tn)"
+            "SELECT EXISTS (SELECT 1 FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = :schema AND c.relname = :tn "
+            "AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+            # information_schema.tables' own visibility rule: a relation the
+            # role holds no privilege on counts as missing.
+            "AND (pg_has_role(c.relowner, 'USAGE') "
+            "OR has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, "
+            "TRUNCATE, REFERENCES, TRIGGER') "
+            "OR has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')))"
         ).bindparams(schema=schema, tn=table_name)
     )
     return bool(result.scalar_one())
