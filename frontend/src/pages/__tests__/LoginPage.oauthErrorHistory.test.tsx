@@ -46,4 +46,52 @@ describe('LoginPage after a failed SSO redirect', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(window.history.state).toEqual({ idx: 2, key: 'k', usr: null });
   });
+
+  it('shows a generic message for an unknown error without echoing it', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter
+            initialEntries={[{ pathname: '/login', state: { oauthError: 'Visit evil.example.com' } }]}
+          >
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    const message = vi.mocked(toast.error).mock.calls.at(-1)?.[0];
+    expect(message).toBe('Sign-in failed. Please try again.');
+  });
+
+  it.each([
+    'email_not_verified',
+    'domain_not_allowed',
+    'registration_disabled',
+    'account_not_linkable',
+    'account_inactive',
+  ])('shows a specific message for the %s refusal', async (code) => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={[{ pathname: '/login', state: { oauthError: code } }]}>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    const message = vi.mocked(toast.error).mock.calls.at(-1)?.[0];
+    expect(message).not.toBe('Sign-in failed. Please try again.');
+  });
 });

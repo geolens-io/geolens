@@ -92,6 +92,18 @@ describe('OAuthCallbackPage', () => {
     useAuthStore.getState().logout();
   });
 
+  it('forwards a provider error without decoding it a second time', async () => {
+    setHash('#error=100%25%20sure');
+    render(<OAuthCallbackPage />);
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/login', {
+        replace: true,
+        state: { oauthError: '100% sure' },
+      }),
+    );
+  });
+
   // The callback redirect carries only a one-time code; the session cookie
   // comes from exchanging it, inside the cross-tab cookie lock.
   it('exchanges the fragment code for the session', async () => {

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Outlet, useMatch, useLocation, useNavigationType } from 'react-router';
 import { Navbar } from './Navbar';
 import { AppFooter } from './AppFooter';
@@ -23,6 +23,24 @@ export function AppLayout() {
   useEffect(() => {
     if (isMapRoute || navType === 'POP') return;
     window.scrollTo(0, 0);
+  }, [pathname, isMapRoute, navType]);
+
+  // The clicked link unmounts with the old page and focus falls to <body>, so
+  // a keyboard or screen reader user restarts from the top. Child effects run
+  // first: a page that focused its own control keeps it. POP keeps the browser's
+  // behaviour and map pages manage their own focus. Redirects on first load
+  // are REPLACEs, so nothing moves until the first PUSH.
+  const previousPathname = useRef(pathname);
+  const hasPushed = useRef(false);
+  useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    if (navType === 'PUSH') hasPushed.current = true;
+    if (isMapRoute || navType === 'POP') return;
+    if (navType === 'REPLACE' && !hasPushed.current) return;
+    const main = document.getElementById('main-content');
+    if (!main || main.contains(document.activeElement)) return;
+    main.focus({ preventScroll: true });
   }, [pathname, isMapRoute, navType]);
   const { isEnterprise } = useEdition();
   const { data: branding } = useBranding();

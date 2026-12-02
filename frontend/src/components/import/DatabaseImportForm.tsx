@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { useNavigate } from 'react-router';
+import { existingDatasetOf, toastDuplicateSource } from './duplicate-source';
 import { Database } from 'lucide-react';
 import { ApiError } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -30,6 +32,7 @@ const rowKey = (table: DatabaseTable) => JSON.stringify([table.schema_name, tabl
 
 export function DatabaseImportForm() {
   const { t } = useTranslation('import');
+  const navigate = useNavigate();
   const id = useId();
   const { data: connections = [], isLoading: connectionsLoading } = useDatabaseConnections();
   // A request started before a tab switch is adopted rather than lost.
@@ -98,21 +101,14 @@ export function DatabaseImportForm() {
   const fail = (err: unknown) => {
     clearDatabaseImport();
     setStep('review');
-    if (err instanceof ApiError && err.status === 409) {
-      const body = err.body as { code?: string; existing_dataset_id?: string; existing_title?: string } | undefined;
-      if (body?.code === 'duplicate_source' && body.existing_dataset_id) {
-        const msg = t('database.alreadyImported', {
-          title: body.existing_title ?? t('serviceUrl.unknownDataset'),
-        });
-        setError(msg);
-        toast.error(msg, {
-          action: {
-            label: t('serviceUrl.viewExisting'),
-            onClick: () => { window.location.href = `/datasets/${body.existing_dataset_id}`; },
-          },
-        });
-        return;
-      }
+    const existing = existingDatasetOf(err);
+    if (existing) {
+      const msg = t('database.alreadyImported', {
+        title: existing.title ?? t('serviceUrl.unknownDataset'),
+      });
+      setError(msg);
+      toastDuplicateSource(msg, existing.id, navigate, t('serviceUrl.viewExisting'));
+      return;
     }
     const msg = err instanceof ApiError ? err.message : t('database.importFailed');
     setError(msg);

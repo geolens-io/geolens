@@ -38,7 +38,7 @@ export function OAuthCallbackPage() {
     const error = params.get('error');
     if (error) {
       window.history.replaceState(window.history.state, '', '/oauth/callback');
-      navigate('/login', { replace: true, state: { oauthError: decodeURIComponent(error) } });
+      navigate('/login', { replace: true, state: { oauthError: error } });
       return;
     }
 
