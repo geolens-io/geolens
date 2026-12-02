@@ -107,20 +107,39 @@ async def _touch_record(db: AsyncSession, record: Record, user: Identity) -> Non
     await db.flush()
 
 
-async def _propagate_record_write(
-    record_id: uuid.UUID,
-    *,
-    reembed: bool,
-    db: AsyncSession | None = None,
-    user: Identity | None = None,
-    details: dict | None = None,
+async def _audit_record_write(
+    db: AsyncSession, record_id: uuid.UUID, user: Identity, *, details: dict
 ) -> None:
+    """Stage a ``metadata.edit`` audit event for the record's dataset.
+
+    Call before the write commits so the audit row and the edit commit
+    together or not at all. A failing audit sink is logged and skipped, as
+    everywhere ``audit_emit`` is used, so it cannot block the edit; an error
+    that escapes, such as a lost connection, rolls the edit back.
+    A record with no backing dataset has nothing to audit.
+    """
+    dataset_id = (
+        await db.execute(select(Dataset.id).where(Dataset.record_id == record_id))
+    ).scalar_one_or_none()
+    if dataset_id is None:
+        return
+    await audit_emit(
+        db,
+        AuditEvent(
+            user_id=user.id,
+            action="metadata.edit",
+            resource_type="dataset",
+            resource_id=dataset_id,
+            details=details,
+        ),
+    )
+
+
+async def _propagate_record_write(record_id: uuid.UUID, *, reembed: bool) -> None:
     """Keep downstream surfaces coherent after a record sub-resource write.
 
     Busts the catalog cache and re-embeds on keyword change, like the
-    top-level metadata PATCH; best-effort, post-commit. When db/user/details
-    are passed, also emits a metadata.edit audit event against the backing
-    dataset, if there is one.
+    top-level metadata PATCH; best-effort, post-commit.
     """
     try:
         await invalidate_catalog_cache()
@@ -132,29 +151,6 @@ async def _propagate_record_write(
         except Exception:  # broad: embedding catches up on next edit or backfill
             logger.warning(
                 "record.write embed defer failed for %s", record_id, exc_info=True
-            )
-    if db is not None and user is not None and details is not None:
-        try:
-            dataset_id = (
-                await db.execute(
-                    select(Dataset.id).where(Dataset.record_id == record_id)
-                )
-            ).scalar_one_or_none()
-            if dataset_id is not None:
-                await audit_emit(
-                    db,
-                    AuditEvent(
-                        user_id=user.id,
-                        action="metadata.edit",
-                        resource_type="dataset",
-                        resource_id=dataset_id,
-                        details=details,
-                    ),
-                )
-                await db.commit()
-        except Exception:  # broad: audit is best-effort here; the write is committed
-            logger.warning(
-                "record.write audit emit failed for %s", record_id, exc_info=True
             )
 
 
@@ -304,19 +300,19 @@ async def upsert_translation_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
-    await db.commit()
-    await db.refresh(translation)
-    await _propagate_record_write(
+    await _audit_record_write(
+        db,
         record_id,
-        reembed=True,
-        db=db,
-        user=user,
+        user,
         details={
             "resource": "translation",
             "op": "upsert",
             "language": normalized_language,
         },
     )
+    await db.commit()
+    await db.refresh(translation)
+    await _propagate_record_write(record_id, reembed=True)
     return TranslationResponse.model_validate(translation)
 
 
@@ -336,23 +332,23 @@ async def delete_translation_endpoint(
     try:
         await _touch_record(db, record, user)
         await delete_translation(db, record_id, normalize_language_tag(language))
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "translation",
+                "op": "delete",
+                "language": normalize_language_tag(language),
+            },
+        )
         await db.commit()
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Record translation not found",
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=True,
-        db=db,
-        user=user,
-        details={
-            "resource": "translation",
-            "op": "delete",
-            "language": normalize_language_tag(language),
-        },
-    )
+    await _propagate_record_write(record_id, reembed=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -409,6 +405,12 @@ async def create_contact_endpoint(
             sort_order=body.sort_order,
             record=record,
         )
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={"resource": "contact", "op": "create", "role": body.role},
+        )
         await db.commit()
         await db.refresh(contact)
     except ValueError:
@@ -421,13 +423,7 @@ async def create_contact_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid contact data (check role value against ISO CI_RoleCode codelist)",
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=False,
-        db=db,
-        user=user,
-        details={"resource": "contact", "op": "create", "role": body.role},
-    )
+    await _propagate_record_write(record_id, reembed=False)
     return ContactResponse.model_validate(contact)
 
 
@@ -453,6 +449,16 @@ async def update_contact_endpoint(
         contact = await update_contact(
             db, contact_id, record_id, **body.model_dump(exclude_unset=True)
         )
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "contact",
+                "op": "update",
+                "fields": sorted(body.model_fields_set),
+            },
+        )
         await db.commit()
         await db.refresh(contact)
     except ValueError:
@@ -465,17 +471,7 @@ async def update_contact_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid contact data (check role value against ISO CI_RoleCode codelist)",
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=False,
-        db=db,
-        user=user,
-        details={
-            "resource": "contact",
-            "op": "update",
-            "fields": sorted(body.model_fields_set),
-        },
-    )
+    await _propagate_record_write(record_id, reembed=False)
     return ContactResponse.model_validate(contact)
 
 
@@ -495,22 +491,22 @@ async def delete_contact_endpoint(
     try:
         await _touch_record(db, record, user)
         await delete_contact(db, contact_id, record_id)
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "contact",
+                "op": "delete",
+                "contact_id": str(contact_id),
+            },
+        )
         await db.commit()
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found"
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=False,
-        db=db,
-        user=user,
-        details={
-            "resource": "contact",
-            "op": "delete",
-            "contact_id": str(contact_id),
-        },
-    )
+    await _propagate_record_write(record_id, reembed=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -632,6 +628,12 @@ async def create_keyword_endpoint(
             keyword_type=body.keyword_type,
             record=record,
         )
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={"resource": "keyword", "op": "create", "keyword": body.keyword},
+        )
         await db.commit()
         await db.refresh(kw)
     except ValueError:
@@ -644,13 +646,7 @@ async def create_keyword_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail="Duplicate keyword for this record",
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=True,
-        db=db,
-        user=user,
-        details={"resource": "keyword", "op": "create", "keyword": body.keyword},
-    )
+    await _propagate_record_write(record_id, reembed=True)
     return KeywordResponse.model_validate(kw)
 
 
@@ -670,22 +666,22 @@ async def delete_keyword_endpoint(
     try:
         await _touch_record(db, record, user)
         await delete_keyword(db, keyword_id, record_id)
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "keyword",
+                "op": "delete",
+                "keyword_id": str(keyword_id),
+            },
+        )
         await db.commit()
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Keyword not found"
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=True,
-        db=db,
-        user=user,
-        details={
-            "resource": "keyword",
-            "op": "delete",
-            "keyword_id": str(keyword_id),
-        },
-    )
+    await _propagate_record_write(record_id, reembed=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -769,6 +765,16 @@ async def create_distribution_endpoint(
             is_primary=body.is_primary,
             record=record,
         )
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "distribution",
+                "op": "create",
+                "distribution_type": body.distribution_type,
+            },
+        )
         await db.commit()
         await db.refresh(dist)
     except ValueError:
@@ -781,17 +787,7 @@ async def create_distribution_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail=_distribution_conflict_detail(exc),
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=False,
-        db=db,
-        user=user,
-        details={
-            "resource": "distribution",
-            "op": "create",
-            "distribution_type": body.distribution_type,
-        },
-    )
+    await _propagate_record_write(record_id, reembed=False)
     return DistributionResponse.model_validate(dist)
 
 
@@ -815,6 +811,16 @@ async def update_distribution_endpoint(
         dist = await update_distribution(
             db, distribution_id, record_id, **body.model_dump(exclude_unset=True)
         )
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "distribution",
+                "op": "update",
+                "fields": sorted(body.model_fields_set),
+            },
+        )
         await db.commit()
         await db.refresh(dist)
     except ValueError as e:
@@ -832,17 +838,7 @@ async def update_distribution_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail=_distribution_conflict_detail(exc),
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=False,
-        db=db,
-        user=user,
-        details={
-            "resource": "distribution",
-            "op": "update",
-            "fields": sorted(body.model_fields_set),
-        },
-    )
+    await _propagate_record_write(record_id, reembed=False)
     return DistributionResponse.model_validate(dist)
 
 
@@ -862,6 +858,16 @@ async def delete_distribution_endpoint(
     try:
         await _touch_record(db, record, user)
         await delete_distribution(db, distribution_id, record_id)
+        await _audit_record_write(
+            db,
+            record_id,
+            user,
+            details={
+                "resource": "distribution",
+                "op": "delete",
+                "distribution_id": str(distribution_id),
+            },
+        )
         await db.commit()
     except ValueError as e:
         if "auto-generated" in str(e).lower():
@@ -884,15 +890,5 @@ async def delete_distribution_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail=_PRIMARY_CONFLICT_DETAIL,
         )
-    await _propagate_record_write(
-        record_id,
-        reembed=False,
-        db=db,
-        user=user,
-        details={
-            "resource": "distribution",
-            "op": "delete",
-            "distribution_id": str(distribution_id),
-        },
-    )
+    await _propagate_record_write(record_id, reembed=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

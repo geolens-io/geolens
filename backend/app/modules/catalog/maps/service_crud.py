@@ -10,7 +10,7 @@ import structlog
 from fastapi import HTTPException, status
 from sqlalchemy import Row, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
 from app.core.identity import Identity
 from app.modules.auth.models import User
@@ -402,6 +402,13 @@ async def list_maps(
             User.username.label("created_by_username"),
         )
         .outerjoin(User, Map.created_by == User.id)
+        # Cards never read these; notes alone can hold 50,000 characters.
+        .options(
+            defer(Map.notes),
+            defer(Map.bookmarks),
+            defer(Map.basemap_config),
+            defer(Map.plugins),
+        )
         # Batch-seeded rows share a server-default timestamp; add a
         # unique tiebreaker so pagination is stable.
         .order_by(order_clause, Map.id)

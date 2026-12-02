@@ -863,3 +863,102 @@ async def test_column_ddl_gives_up_behind_a_reader(
     after = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
     assert after.status_code == 200, after.text
     assert after.json()["column_info"] == before.json()["column_info"]
+
+
+async def _map_with_layer(test_db_session, dataset_id: str, **map_fields):
+    import uuid as _uuid
+
+    from app.modules.catalog.maps.models import Map, MapLayer
+    from tests.factories import get_user_id
+
+    admin_id = await get_user_id(test_db_session, "admin")
+    map_obj = Map(
+        name=f"Refs Map {_uuid.uuid4().hex[:6]}",
+        visibility="private",
+        created_by=admin_id,
+        **map_fields,
+    )
+    test_db_session.add(map_obj)
+    await test_db_session.flush()
+    layer = MapLayer(map_id=map_obj.id, dataset_id=_uuid.UUID(dataset_id), sort_order=0)
+    test_db_session.add(layer)
+    await test_db_session.commit()
+    return map_obj, layer
+
+
+@pytest.mark.anyio
+async def test_column_references_counts_dashboard_widgets(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """A dashboard widget on the dataset's layer counts as a reference;
+    a widget on some other layer does not."""
+    import uuid as _uuid
+
+    dataset_id = await _create_layer(client, admin_auth_header, title="Widget Refs")
+    map_obj, layer = await _map_with_layer(test_db_session, dataset_id)
+    other_map, other_layer = await _map_with_layer(test_db_session, dataset_id)
+    map_obj.dashboard_config = {
+        "version": 2,
+        "widgets": [
+            {
+                "id": str(_uuid.uuid4()),
+                "type": "indicator",
+                "v": 1,
+                "layer_id": str(layer.id),
+                "config": {"stat": "sum", "column": "value"},
+            }
+        ],
+    }
+    other_map.dashboard_config = {
+        "version": 2,
+        "widgets": [
+            {
+                "id": str(_uuid.uuid4()),
+                "type": "indicator",
+                "v": 1,
+                "layer_id": str(_uuid.uuid4()),
+                "config": {"stat": "sum", "column": "value"},
+            }
+        ],
+    }
+    await test_db_session.commit()
+
+    resp = await client.get(
+        f"/layers/{dataset_id}/columns/value/references",
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["map_count"] == 1
+
+
+@pytest.mark.anyio
+async def test_column_references_underscore_is_not_a_wildcard(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """A column named ``tag_1`` does not match a map that uses ``tagx1``."""
+    resp = await client.post(
+        "/layers/",
+        json={
+            "title": "Underscore Refs",
+            "geometry_type": "Point",
+            "columns": [
+                {"name": "tag_1", "type": "text"},
+                {"name": "tagx1", "type": "text"},
+            ],
+        },
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 201, resp.text
+    dataset_id = resp.json()["id"]
+    map_obj, layer = await _map_with_layer(test_db_session, dataset_id)
+    layer.style_config = {"column": "tagx1"}
+    await test_db_session.commit()
+
+    sibling = await client.get(
+        f"/layers/{dataset_id}/columns/tagx1/references", headers=admin_auth_header
+    )
+    probed = await client.get(
+        f"/layers/{dataset_id}/columns/tag_1/references", headers=admin_auth_header
+    )
+    assert sibling.json()["map_count"] == 1
+    assert probed.json()["map_count"] == 0

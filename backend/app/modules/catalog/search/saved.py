@@ -107,7 +107,11 @@ async def list_saved_searches(
     total = (
         await session.execute(select(func.count()).select_from(base.subquery()))
     ).scalar_one()
-    stmt = base.order_by(SavedSearch.updated_at.desc()).offset(skip).limit(limit)
+    stmt = (
+        base.order_by(SavedSearch.updated_at.desc(), SavedSearch.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     result = await session.execute(stmt)
     return list(result.scalars().all()), total
 

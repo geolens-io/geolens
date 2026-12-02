@@ -14,7 +14,10 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 
+from app.modules.audit.models import AuditLog
+from app.modules.catalog.datasets.domain.models import Record
 from tests.factories import create_dataset, get_user_id
 
 
@@ -177,3 +180,64 @@ async def test_subresource_write_appears_in_dataset_history(
     assert keyword_events, resp.json()["logs"]
     assert keyword_events[0]["details"]["op"] == "create"
     assert keyword_events[0]["details"]["keyword"] == "audit-trail"
+
+
+@pytest.mark.anyio
+async def test_the_audit_row_is_written_in_the_edits_transaction(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    dataset_id, record_id = await _dataset_and_record(test_db_session, admin_id)
+
+    resp = await client.post(
+        f"/records/{record_id}/keywords/",
+        json={"keyword": "same-transaction", "keyword_type": "theme"},
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 201, resp.text
+
+    # created_at defaults to now(), the start of the audit row's transaction;
+    # the record's trigger stamps updated_at with clock_timestamp() during the
+    # edit. One transaction puts the first before the second, and an audit
+    # row written after the edit committed would reverse them.
+    audited_at, edited_at = (
+        await test_db_session.execute(
+            select(AuditLog.created_at, Record.updated_at).where(
+                Record.id == record_id,
+                AuditLog.action == "metadata.edit",
+                AuditLog.resource_id == dataset_id,
+                AuditLog.details["keyword"].astext == "same-transaction",
+            )
+        )
+    ).one()
+    assert audited_at < edited_at
+
+
+@pytest.mark.anyio
+async def test_an_error_escaping_the_audit_step_rolls_back_the_subresource_write(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """The audit step runs before the commit, so an error that escapes it
+    leaves no committed edit. ``audit_emit`` swallows a failing sink; the
+    raise here stands for what it lets through, such as a lost connection."""
+    from unittest.mock import AsyncMock, patch
+
+    admin_id = await get_user_id(test_db_session, "admin")
+    _, record_id = await _dataset_and_record(test_db_session, admin_id)
+
+    with patch(
+        "app.modules.catalog.records.router.audit_emit",
+        new=AsyncMock(side_effect=RuntimeError("connection lost")),
+    ):
+        with pytest.raises(RuntimeError):
+            await client.post(
+                f"/records/{record_id}/keywords/",
+                json={"keyword": "never-committed", "keyword_type": "theme"},
+                headers=admin_auth_header,
+            )
+
+    resp = await client.get(
+        f"/records/{record_id}/keywords/", headers=admin_auth_header
+    )
+    assert resp.status_code == 200, resp.text
+    assert "never-committed" not in resp.text

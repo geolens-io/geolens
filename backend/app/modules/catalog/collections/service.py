@@ -227,7 +227,7 @@ async def list_collections(
 
     stmt = (
         select(Collection)
-        .order_by(Collection.created_at.desc())
+        .order_by(Collection.created_at.desc(), Collection.id.desc())
         .offset(skip)
         .limit(limit)
     )
@@ -419,6 +419,7 @@ async def get_dataset_collections(
         select(Collection)
         .join(CollectionDataset, CollectionDataset.collection_id == Collection.id)
         .where(CollectionDataset.dataset_id == dataset_id)
+        .order_by(Collection.name, Collection.id)
         .limit(50)
     )
     result = await session.execute(stmt)
