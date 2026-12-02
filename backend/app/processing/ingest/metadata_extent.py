@@ -419,11 +419,27 @@ async def get_column_info(
     _validate_table_name(schema)
     result = await session.execute(
         text(
+            "SELECT column_name, data_type, ordinal_position, is_nullable FROM ("
             "SELECT column_name, data_type, ordinal_position, "
             "       (is_nullable = 'YES') AS is_nullable "
             "FROM information_schema.columns "
             "WHERE table_schema = :schema AND table_name = :table_name "
-            "ORDER BY ordinal_position"
+            # information_schema omits materialized views; type names follow
+            # its spelling (ARRAY, USER-DEFINED) so both halves agree.
+            "UNION ALL "
+            "SELECT a.attname, "
+            "       CASE WHEN t.typcategory = 'A' THEN 'ARRAY' "
+            "            WHEN t.typnamespace <> 'pg_catalog'::regnamespace "
+            "                 THEN 'USER-DEFINED' "
+            "            ELSE format_type(a.atttypid, NULL) END, "
+            "       a.attnum, NOT a.attnotnull "
+            "FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_type t ON t.oid = a.atttypid "
+            "WHERE n.nspname = :schema AND c.relname = :table_name "
+            "AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped"
+            ") cols ORDER BY ordinal_position"
         ).bindparams(schema=schema, table_name=table_name)
     )
     excluded = {"gid", "geom", "geom_4326"}
