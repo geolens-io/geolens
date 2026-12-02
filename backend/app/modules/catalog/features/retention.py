@@ -42,6 +42,7 @@ from app.modules.catalog.datasets.domain.schemas import DatasetRetention
 from app.modules.catalog.datasets.domain.service import get_dataset
 from app.modules.catalog.features.idempotency import current_table_oid, held_table_oid
 from app.modules.catalog.features.service import refresh_dataset_metadata
+from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.catalog_locks import (
     WORKER_LOCK_TIMEOUT,
     CatalogLockConflict,
@@ -103,7 +104,7 @@ class _BatchStale(Exception):
 
 
 class _ColumnUnusable(Exception):
-    """The retention column read as missing or not temporal, with nothing held."""
+    """The retention column read as missing or not temporal, for the turn-off to judge."""
 
 
 @dataclass(frozen=True)
@@ -364,9 +365,10 @@ async def _hold_live_window(
     table swap can commit before the delete. ROW EXCLUSIVE conflicts with
     the ACCESS EXCLUSIVE every ALTER and swap takes, so the type read here
     holds until the batch ends, and no foreign key, trigger or rule on the
-    table can be added meanwhile. Raises ``_BatchStale`` when the table was
-    replaced, ``unsupported_table`` refuses it, or the column is no longer a
-    date or timestamp.
+    table can be added meanwhile. Raises ``_BatchStale`` when
+    ``unsupported_table`` refuses the held table, ``_ColumnUnusable`` when its
+    column is no longer a date or timestamp, and ``_BatchStale`` when it is a
+    replacement whose column still is.
     """
     if await relation_kind_refusal(session, window.table_name) is not None:
         raise _BatchStale("table_or_column_changed")
@@ -380,11 +382,12 @@ async def _hold_live_window(
             raise
         raise _BatchStale("table_or_column_changed") from exc
     type_name = await column_type(session, window.table_name, window.column)
-    if (
-        await current_table_oid(session, window.table_name) != window.table_oid
-        or await unsupported_table(session, window.table_name) is not None
-        or type_name not in TEMPORAL_TYPES
-    ):
+    if await unsupported_table(session, window.table_name) is not None:
+        raise _BatchStale("table_or_column_changed")
+    # Ahead of the table check: a replacement without the column is a loss too.
+    if type_name not in TEMPORAL_TYPES:
+        raise _ColumnUnusable
+    if await current_table_oid(session, window.table_name) != window.table_oid:
         raise _BatchStale("table_or_column_changed")
     return replace(window, cutoff=cutoff_for(now, window.days, type_name))
 
@@ -615,6 +618,7 @@ async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
         )
         await session.commit()
     logger.warning("dataset_retention_turned_off", dataset_id=str(dataset_id), **lost)
+    await invalidate_catalog_cache()
     return reason
 
 
@@ -633,9 +637,10 @@ async def prune_dataset(
     before its lock deletes nothing and ends the dataset's run. Rows another
     transaction holds are skipped until a later run. A retention column the
     table no longer has as a date or timestamp ends the run and turns the
-    setting off, in a transaction of its own after the batch's has ended. The
-    dataset is settled when this run deleted rows or ``settle_pending`` says
-    an earlier one did not settle. Returns the number deleted.
+    setting off, in a transaction of its own after the batch's has ended; a
+    turn-off that fails is logged and left for the next run. The dataset is
+    settled when this run deleted rows or ``settle_pending`` says an earlier
+    one did not settle. Returns the number deleted.
     """
     from app.core.db import async_session
 
@@ -671,7 +676,15 @@ async def prune_dataset(
             if len(gids) < batch_rows:
                 break
         if column_unusable:
-            await _turn_off_lost_retention(dataset_id)
+            try:
+                await _turn_off_lost_retention(dataset_id)
+            except Exception:  # broad: the batches already committed still count
+                logger.warning(
+                    "dataset_retention_failed",
+                    dataset_id=str(dataset_id),
+                    deleted=deleted,
+                    exc_info=True,
+                )
     finally:
         # Also after a failed batch, for the batches already committed.
         if deleted or settle_pending:
@@ -724,6 +737,7 @@ async def prune_expired_rows(
         if deleted:
             pruned[dataset_id] = deleted
     if pruned:
+        await invalidate_catalog_cache()
         logger.info(
             "dataset_retention_run",
             datasets=len(pruned),
