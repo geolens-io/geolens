@@ -9,6 +9,15 @@ describe('formatAggregateValue', () => {
     expect(formatAggregateValue(999.456)).toBe('999.46');
     expect(formatAggregateValue(0.5)).toBe('0.5');
   });
+
+  it('keeps two significant digits below 1', () => {
+    expect(formatAggregateValue(0.004)).toBe('0.004');
+    expect(formatAggregateValue(0.0123)).toBe('0.012');
+    expect(formatAggregateValue(-0.0042)).toBe('-0.0042');
+    expect(formatAggregateValue(12.345)).toBe('12.35');
+    expect(formatAggregateValue(1234.5)).toBe('1,235');
+    expect(formatAggregateValue(0)).toBe('0');
+  });
 });
 
 describe('bar value labels', () => {
