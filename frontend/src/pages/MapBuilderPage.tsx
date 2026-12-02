@@ -119,7 +119,6 @@ import { PluginHost, PluginSidebar, getDefaultPluginIds, resolveAvailablePluginI
 import { usePluginStore } from '@/stores/map-plugin-store';
 import type { ViewportContext } from '@/components/builder/chat-suggestions';
 import type { EphemeralAnalysisHandoff } from '@/components/builder/hooks/use-ephemeral-layers';
-import { readStorage, removeStorage, storageKeys } from '@/lib/storage';
 import { registerAnalysisAddToMap, useAnalysisJobStore } from '@/stores/analysis-job-store';
 import { takeChatResult } from '@/lib/chat-result-handoff';
 import { useBuilderEntryIntent } from '@/hooks/use-builder-entry-intent';
@@ -226,17 +225,9 @@ export function MapBuilderPage() {
     }),
   );
 
-  // Initialize notes from server data, falling back to localStorage only for
-  // legacy responses that predate the server-backed notes field.
   useEffect(() => {
     if (!mapData) return;
-    const hasServerNotes = Object.prototype.hasOwnProperty.call(mapData, 'notes') && mapData.notes !== undefined;
-    if (hasServerNotes) {
-      setDockNotes(mapData.notes ?? '');
-      removeStorage(storageKeys.mapNotes(id ?? ''));
-    } else {
-      setDockNotes(readStorage(storageKeys.mapNotes(id ?? '')) ?? '');
-    }
+    setDockNotes(mapData.notes ?? '');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when mapData loads
   }, [mapData?.notes, id]);
 
