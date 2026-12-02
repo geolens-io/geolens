@@ -1,10 +1,12 @@
-"""A GeoJSON file that names its CRS by link is an unknown CRS, not WGS 84.
+"""A GeoJSON file whose declared CRS GDAL can't resolve is an unknown CRS,
+not WGS 84.
 
-GDAL cannot fetch a ``link`` or ``url`` CRS while reading an upload and falls
-back to WGS 84 without saying so. The file is scanned for such a member
-instead. Three layers here: the scan on its own, the scan against what a real
-GDAL reads from the same bytes (so a GDAL upgrade that changes either side
-fails), and the preview and import doors.
+GDAL falls back to WGS 84, without saying so, for a ``link`` or ``url`` CRS
+it may not fetch, a name it doesn't know and a ``crs`` member of the wrong
+shape. The file is scanned for what it declares instead, and only a listed
+spelling of WGS 84 is taken as WGS 84. Three layers here: the scan on its own,
+the scan against what a real GDAL reads from the same bytes (so a GDAL upgrade
+that changes either side fails), and the preview and import doors.
 """
 
 from __future__ import annotations
@@ -61,6 +63,9 @@ needs_gdal = pytest.mark.skipif(
 # Central London in British National Grid. Read as degrees it is nowhere.
 _EASTING, _NORTHING = 530000, 180000
 _NAME = '{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::27700"}}'
+# What GDAL writes for a WGS 84 layer. The scan answers for what a file
+# declares, so this is its "nothing to resolve" twin of the two above.
+_CRS84 = '{"type":"name","properties":{"name":"urn:ogc:def:crs:OGC:1.3:CRS84"}}'
 _LINK = (
     '{"type":"link","properties":'
     '{"href":"http://crs.example.test/27700.wkt","type":"ogcwkt"}}'
@@ -137,25 +142,122 @@ _UNREAD_PLACEMENTS = {
     ),
 }
 # A repeated name keeps its last value; of two spellings the first is read.
-# Each entry: the document, and whether the link is the CRS GDAL uses.
+# Each entry: the document for a name twin, and whether the link is the CRS
+# GDAL uses.
 _REPEATED = {
-    "name-then-link": (_collection(before=f'"crs":{_NAME},"crs":{_LINK},'), True),
-    "link-then-name": (_collection(before=f'"crs":{_LINK},"crs":{_NAME},'), False),
-    "name-then-LINK": (_collection(before=f'"crs":{_NAME},"CRS":{_LINK},'), False),
-    "LINK-then-name": (_collection(before=f'"CRS":{_LINK},"crs":{_NAME},'), True),
+    "name-then-link": lambda name: (f'"crs":{name},"crs":{_LINK},', True),
+    "link-then-name": lambda name: (f'"crs":{_LINK},"crs":{name},', False),
+    "name-then-LINK": lambda name: (f'"crs":{name},"CRS":{_LINK},', False),
+    "LINK-then-name": lambda name: (f'"CRS":{_LINK},"crs":{name},', True),
+}
+
+
+def _repeated(case: str, name: str) -> tuple[bytes, bool]:
+    before, link_is_used = _REPEATED[case](name)
+    return _collection(before=before), link_is_used
+
+
+def _name(value: str) -> str:
+    return '{"type":"name","properties":{"name":%s}}' % json.dumps(value)
+
+
+# Name spellings of an EPSG code that GDAL resolves; @ stands for the code.
+_EPSG_NAMES = [
+    "EPSG:@",
+    "epsg:@",
+    " EPSG:@ ",
+    "EPSG: @",
+    "EPSGA:@",
+    "urn:ogc:def:crs:EPSG::@",
+    "urn:ogc:def:crs:EPSG:6.6:@",
+    "URN:OGC:DEF:CRS:EPSG::@",
+    "urn:ogc:def:crs:EPSG:@",
+    "urn:x-ogc:def:crs:EPSG:@",
+    "urn:x-ogc:def:crs:EPSG::@",
+    "urn:x-ogc:def:crs:EPSG:6.11:@",
+    "urn:opengis:def:crs:EPSG::@",
+    "urn:opengis:crs:EPSG::@",
+    "http://www.opengis.net/def/crs/EPSG/0/@",
+    "https://www.opengis.net/def/crs/EPSG/0/@",
+    "http://www.opengis.net/def/crs/EPSG/9.8/@",
+    "http://opengis.net/def/crs/EPSG/0/@",
+    "http://www.opengis.net/def/crs/epsg/0/@",
+]
+# Every declaration of an EPSG code that GDAL resolves, by any CRS type.
+_EPSG_DECLARATIONS = [
+    *(_name(spelling) for spelling in _EPSG_NAMES),
+    '{"type":"Name","properties":{"name":"EPSG:@"}}',
+    '{"type":"named","properties":{"name":"EPSG:@"}}',
+    '{"type":"name","Properties":{"NAME":"EPSG:@"}}',
+    '{"type":"name","properties":{"name":"EPSG:27700","name":"EPSG:@"}}',
+    '{"type":"name","properties":{"name":"EPSG:@\\u0000tail"}}',
+    '{"type":"EPSG","properties":{"code":@}}',
+    '{"type":"EPSG","properties":{"code":"@"}}',
+    '{"type":"EPSG","properties":{"code":@.0}}',
+    '{"type":"epsg","properties":{"CODE":@}}',
+    '{"type":"OGC","properties":{"urn":"urn:ogc:def:crs:EPSG::@"}}',
+    '{"type":"ogc","properties":{"urn":"urn:ogc:def:crs:EPSG::@"}}',
+]
+# Other declarations of WGS 84 the scan accepts, with GDAL's answer for each:
+# 4326 where it resolves the name to EPSG:4326 or falls back, None where it
+# resolves OGC:CRS84, which has no EPSG code and imports as 4326.
+_WGS84_DECLARATIONS = {
+    _name("urn:ogc:def:crs:OGC:1.3:CRS84"): 4326,
+    _name("URN:OGC:DEF:CRS:OGC:1.3:CRS84"): 4326,
+    _name("urn:ogc:def:crs:OGC::CRS84"): None,
+    _name("urn:x-ogc:def:crs:OGC:1.3:CRS84"): None,
+    _name("OGC:CRS84"): None,
+    _name("ogc:crs84"): None,
+    _name("CRS:84"): None,
+    _name("http://www.opengis.net/def/crs/OGC/1.3/CRS84"): None,
+    _name("https://www.opengis.net/def/crs/OGC/1.3/CRS84"): None,
+    _name("http://www.opengis.net/def/crs/OGC/0/CRS84"): None,
+    _name("urn:ogc:def:crs:OGC::CRS84h"): None,
+    _name("OGC:CRS84h"): None,
+    _name("http://www.opengis.net/def/crs/OGC/0/CRS84h"): None,
+    _name("WGS84"): 4326,
+    _name("wgs84"): 4326,
+    '{"type":"OGC","properties":{"urn":"urn:ogc:def:crs:OGC:1.3:CRS84"}}': None,
+    # Spellings GDAL doesn't resolve. Its fallback is what they mean.
+    _name("CRS84"): 4326,
+    _name("WGS 84"): 4326,
+    _name("HTTP://WWW.OPENGIS.NET/DEF/CRS/EPSG/0/4326"): 4326,
+    '"EPSG:4326"': 4326,
+}
+# Declarations GDAL can't use, with its answer for each: WGS 84, or no EPSG
+# code where it resolved a CRS that has none.
+_UNRESOLVED_DECLARATIONS = {
+    "name-not-a-code": (_name("NAD83 / UTM zone 18N"), 4326),
+    "unknown-epsg-code": (_name("urn:ogc:def:crs:EPSG::999999"), 4326),
+    "other-http-url": (_name("http://crs.example.test/27700"), 4326),
+    "name-without-properties": ('{"type":"name"}', 4326),
+    "epsg-type-unknown-code": ('{"type":"EPSG","properties":{"code":999999}}', 4326),
+    "proj4-type": (
+        '{"type":"proj4","properties":{"proj4":"+proj=utm +zone=18 +datum=NAD83"}}',
+        4326,
+    ),
+    "crs-as-a-string": ('"EPSG:27700"', 4326),
+    "esri-code": (_name("ESRI:102100"), None),
+    "proj-string": (_name("+proj=utm +zone=18 +datum=NAD83"), None),
+    "nad83-as-crs83": (_name("urn:ogc:def:crs:OGC:1.3:CRS83"), None),
+    "not-quite-a-code": (_name("urn:ogc:def:crs:EPSG:14326"), 4326),
+    "code-with-a-tail": (_name("EPSG:43260"), 4326),
+    "empty-object": ("{}", 4326),
+    "a-number": ("27700", 4326),
+    "an-array": ('["EPSG:4326"]', 4326),
 }
 
 
 def _scan(document: bytes) -> bool:
     size = geojson_crs._CHUNK_BYTES
-    return geojson_crs._declares_reference(
+    return geojson_crs._declares_other(
         lambda: (document[at : at + size] for at in range(0, len(document), size)),
         math.inf,
     )
 
 
 def _declares(path: Path) -> bool:
-    return geojson_crs.declares_reference_crs(str(path), math.inf)
+    return geojson_crs.declares_other_crs(str(path), math.inf)
 
 
 @pytest.fixture(params=[1024 * 1024, 7, 1], ids=["whole", "7-byte", "1-byte"])
@@ -169,43 +271,110 @@ class TestTheScan:
     @pytest.mark.parametrize("placement", _READ_PLACEMENTS)
     def test_a_root_link_crs_is_found(self, placement, chunk_bytes):
         assert _scan(_READ_PLACEMENTS[placement](_LINK)) is True
-        assert _scan(_READ_PLACEMENTS[placement](_NAME)) is False
+        assert _scan(_READ_PLACEMENTS[placement](_NAME)) is True
+        assert _scan(_READ_PLACEMENTS[placement](_CRS84)) is False
 
     @pytest.mark.parametrize("placement", _UNREAD_PLACEMENTS)
     def test_a_nested_member_of_the_same_name_is_not_the_crs(
         self, placement, chunk_bytes
     ):
         assert _scan(_UNREAD_PLACEMENTS[placement](_LINK)) is False
+        assert _scan(_UNREAD_PLACEMENTS[placement](_NAME)) is False
 
     @pytest.mark.parametrize("case", _REPEATED)
     def test_a_repeated_member_resolves_as_gdal_resolves_it(self, case, chunk_bytes):
-        document, link_is_used = _REPEATED[case]
+        document, link_is_used = _repeated(case, _CRS84)
         assert _scan(document) is link_is_used
 
     @pytest.mark.parametrize(
-        ("crs", "expected"),
+        "crs",
         [
-            ('{"type":"link"}', True),
-            ('{"type":"LINK","properties":{"href":"x"}}', True),
-            ('{"type":"url","properties":{"url":"http://crs.example.test/"}}', True),
-            ('{"type":"Url"}', True),
+            '{"type":"link"}',
+            '{"type":"LINK","properties":{"href":"x"}}',
+            '{"type":"url","properties":{"url":"http://crs.example.test/"}}',
+            '{"type":"Url"}',
             # GDAL matches the type by prefix.
-            ('{"type":"linked"}', True),
-            ('{"type":"EPSG","properties":{"code":27700}}', False),
-            (
-                '{"type":"OGC","properties":{"urn":"urn:ogc:def:crs:EPSG::27700"}}',
-                False,
-            ),
-            ('{"properties":{"type":"link"}}', False),
-            ('{"type":5}', False),
-            ("{}", False),
-            ("null", False),
-            ('"link"', False),
-            ('["link"]', False),
+            '{"type":"linked"}',
+            # A link is not read for a name, whatever its properties say.
+            '{"type":"link","properties":{"name":"EPSG:4326","href":"EPSG:4326"}}',
         ],
     )
-    def test_only_a_link_or_url_type_counts(self, crs, expected, chunk_bytes):
-        assert _scan(_collection(before=f'"crs":{crs},')) is expected
+    def test_a_link_or_url_type_declares_another_crs(self, crs, chunk_bytes):
+        assert _scan(_collection(before=f'"crs":{crs},')) is True
+
+    @pytest.mark.parametrize("code", ["4326", "4979"])
+    @pytest.mark.parametrize("declaration", _EPSG_DECLARATIONS)
+    def test_wgs84_by_its_epsg_code_declares_no_other_crs(
+        self, declaration, code, chunk_bytes
+    ):
+        crs = declaration.replace("@", code)
+        assert _scan(_collection(before=f'"crs":{crs},')) is False
+
+    @pytest.mark.parametrize(
+        "code", ["27700", "3857", "4269", "999999", "43260", "432"]
+    )
+    @pytest.mark.parametrize("declaration", _EPSG_DECLARATIONS)
+    def test_any_other_epsg_code_declares_another_crs(self, declaration, code):
+        crs = declaration.replace("@", code)
+        assert _scan(_collection(before=f'"crs":{crs},')) is True
+
+    @pytest.mark.parametrize("crs", _WGS84_DECLARATIONS)
+    def test_wgs84_by_another_name_declares_no_other_crs(self, crs, chunk_bytes):
+        assert _scan(_collection(before=f'"crs":{crs},')) is False
+
+    @pytest.mark.parametrize("case", _UNRESOLVED_DECLARATIONS)
+    def test_a_declaration_gdal_cannot_use_declares_another_crs(
+        self, case, chunk_bytes
+    ):
+        crs = _UNRESOLVED_DECLARATIONS[case][0]
+        assert _scan(_collection(before=f'"crs":{crs},')) is True
+        assert _scan(_collection(after=f',"crs":{crs}')) is True
+
+    @pytest.mark.parametrize(
+        "crs",
+        [
+            _name(""),
+            _name("WGS_1984"),
+            _name("EPSG:4326+5773"),
+            _name("+proj=longlat +datum=WGS84 +no_defs"),
+            _name("EPSG::4326"),
+            _name("4326"),
+            _name("urn:ogc:def:crs:EPSG::4326,extra"),
+            _name("xEPSG:4326"),
+            _name("EPSG:4326x"),
+            _name("EPSG:4326\n27700"),
+            '{"type":"name","properties":{"name":4326}}',
+            '{"type":"name","properties":["EPSG:4326"]}',
+            '{"type":"name","properties":null}',
+            '{"type":"name","name":"EPSG:4326"}',
+            '{"type":"EPSG","properties":{"code":"4326abc"}}',
+            '{"type":"EPSG","properties":{"code":[4326]}}',
+            '{"type":"EPSG","properties":{"code":true}}',
+            '{"type":"EPSG","properties":{"name":"EPSG:4326"}}',
+            '{"type":"name","properties":{"code":4326}}',
+            '{"type":"OGC","properties":{"name":"EPSG:4326"}}',
+            '{"type":"ogcx","properties":{"urn":"urn:ogc:def:crs:EPSG::4326"}}',
+            '{"properties":{"name":"EPSG:4326"}}',
+            '{"type":5,"properties":{"name":"EPSG:4326"}}',
+            "true",
+            "4326",
+            '""',
+            "'EPSG:27700'",
+            "nan",
+        ],
+    )
+    def test_anything_short_of_a_listed_spelling_declares_another_crs(
+        self, crs, chunk_bytes
+    ):
+        """The list of WGS 84 spellings is exact. A near miss gets the prompt
+        for a CRS, never the benefit of the doubt."""
+        assert _scan(_collection(before=f'"crs":{crs},')) is True
+
+    @pytest.mark.parametrize("gap", ["", " ", " \n\t "])
+    def test_a_null_crs_declares_none(self, gap, chunk_bytes):
+        assert _scan(_collection(before=f'"crs":{gap}null{gap},')) is False
+        assert _scan(_collection(after=f',"crs":{gap}null{gap}')) is False
+        assert _scan(_collection(before=f'"crs":null,"CRS":{_LINK},')) is False
 
     def test_a_file_with_no_crs_member_declares_none(self, chunk_bytes):
         assert _scan(_collection()) is False
@@ -242,7 +411,7 @@ class TestTheScan:
         features = ",".join([_FEATURE] * 5000)
         assert len(features) > 100 * 4096
         assert _scan(_collection(feature=features, after=f',"crs":{_LINK}')) is True
-        assert _scan(_collection(feature=features, after=f',"crs":{_NAME}')) is False
+        assert _scan(_collection(feature=features, after=f',"crs":{_CRS84}')) is False
 
     def test_the_file_is_read_in_bounded_chunks_at_most_twice(
         self, tmp_path, monkeypatch
@@ -273,14 +442,14 @@ class TestTheScan:
     def test_a_long_string_is_passed_over_without_being_held(self, monkeypatch):
         monkeypatch.setattr(geojson_crs, "_CHUNK_BYTES", 4096)
         long_value = json.dumps("{" * (4 * geojson_crs._CRS_MEMBER_MAX_BYTES))
-        document = _collection(before=f'"description":{long_value},"crs":{_NAME},')
+        document = _collection(before=f'"description":{long_value},"crs":{_CRS84},')
         assert _scan(document) is False
 
     @pytest.mark.parametrize(
         "document",
         [
             # Cut off inside the CRS member, and right after its name.
-            _collection(before=f'"crs":{_NAME},')[:60],
+            _collection(before=f'"crs":{_CRS84},')[:60],
             b'{"type":"FeatureCollection","crs"',
             # A CRS member too large to be read.
             _collection(
@@ -290,11 +459,11 @@ class TestTheScan:
             # A CRS member that is not JSON as the standard library reads it.
             _collection(before="\"crs\":{'type':'name'},"),
             # Comments around the CRS member's name, which GDAL would skip.
-            *((form % _NAME).encode() for form in _COMMENT_FORMS.values()),
+            *((form % _CRS84).encode() for form in _COMMENT_FORMS.values()),
             # A name whose string runs past what the scan holds.
             _collection(
                 before='"crs\\u0000%s":%s,'
-                % ("x" * geojson_crs._CRS_MEMBER_MAX_BYTES, _NAME)
+                % ("x" * geojson_crs._CRS_MEMBER_MAX_BYTES, _CRS84)
             ),
         ],
         ids=[
@@ -319,7 +488,7 @@ class TestTheScan:
             (_collection()[:40], False),
             (b"", False),
             (_collection(feature=_FEATURE + " /* note */"), False),
-            (_collection(before=f'"crs":{_NAME},')[:-1], False),
+            (_collection(before=f'"crs":{_CRS84},')[:-1], False),
             (_collection(before=f'"crs":{_LINK},')[:-1], True),
             (_collection(before=f'"crs":{_LINK},', feature="/* note */"), True),
         ],
@@ -350,9 +519,7 @@ class TestTheScan:
         at = document.index(name.encode())
         for cut in range(at, at + len(name) + 1):
             parts = [document[:cut], document[cut:]]
-            assert (
-                geojson_crs._declares_reference(lambda: iter(parts), math.inf) is True
-            )
+            assert geojson_crs._declares_other(lambda: iter(parts), math.inf) is True
 
     def test_a_scan_past_its_deadline_stops(self, tmp_path):
         expired = time.monotonic() - 1
@@ -361,7 +528,7 @@ class TestTheScan:
             _zip(tmp_path, _collection(before=f'"crs":{_LINK},')),
         ):
             with pytest.raises(geojson_crs.CrsScanTimedOut):
-                geojson_crs.declares_reference_crs(str(path), expired)
+                geojson_crs.declares_other_crs(str(path), expired)
 
     @pytest.mark.parametrize(
         "document",
@@ -396,8 +563,10 @@ class TestAZipMember:
     def test_a_member_with_a_link_crs_answers_for_the_archive(self, tmp_path):
         linked = _zip(tmp_path, _collection(before=f'"crs":{_LINK},'))
         named = _zip(tmp_path, _collection(before=f'"crs":{_NAME},'))
+        wgs84 = _zip(tmp_path, _collection(before=f'"crs":{_CRS84},'))
         assert _declares(linked) is True
-        assert _declares(named) is False
+        assert _declares(named) is True
+        assert _declares(wgs84) is False
 
     def test_the_archive_checks_run_before_a_member_is_read(
         self, tmp_path, monkeypatch
@@ -456,7 +625,7 @@ def test_the_missing_crs_gate_does_not_assume_wgs84_for_an_unresolved_crs():
 
 async def _gdal_srid(path: Path) -> int | None:
     """What GDAL itself reports, with the scan switched off."""
-    with patch.object(geojson_crs, "declares_reference_crs", lambda *args: False):
+    with patch.object(geojson_crs, "declares_other_crs", lambda *args: False):
         return (await ogr.run_ogrinfo(str(path))).get("srid")
 
 
@@ -493,6 +662,8 @@ class TestAgainstRealGdal:
         assert await _gdal_srid(named) == 27700
         assert await _gdal_srid(linked) == 4326
         assert _declares(linked) is True
+        info = await ogr.run_ogrinfo(str(named))
+        assert (info["srid"], info.get("crs_unresolved")) == (27700, None)
 
     @pytest.mark.parametrize("placement", _UNREAD_PLACEMENTS)
     async def test_gdal_ignores_the_member_where_the_scan_ignores_it(
@@ -523,11 +694,73 @@ class TestAgainstRealGdal:
     async def test_gdal_resolves_a_repeated_member_as_the_scan_does(
         self, tmp_path, case
     ):
-        document, link_is_used = _REPEATED[case]
+        document, link_is_used = _repeated(case, _NAME)
         path = _geojson(tmp_path, document)
 
         assert await _gdal_srid(path) == (4326 if link_is_used else 27700)
-        assert _declares(path) is link_is_used
+        info = await ogr.run_ogrinfo(str(path))
+        assert (info["srid"], info.get("crs_unresolved")) == (
+            (None, True) if link_is_used else (27700, None)
+        )
+        assert _declares(_geojson(tmp_path, _repeated(case, _CRS84)[0])) is link_is_used
+
+    @pytest.mark.parametrize("declaration", _EPSG_DECLARATIONS)
+    async def test_every_spelling_gdal_resolves_reads_wgs84_with_no_flag(
+        self, tmp_path, declaration
+    ):
+        """Each form is one GDAL resolves, shown with a projected code, and
+        with a WGS 84 code in it the file is not flagged."""
+
+        def _file(code: str) -> Path:
+            crs = declaration.replace("@", code)
+            return _geojson(tmp_path, _collection(before=f'"crs":{crs},'))
+
+        assert await _gdal_srid(_file("27700")) == 27700
+        for code in (4326, 4979):
+            info = await ogr.run_ogrinfo(str(_file(str(code))))
+            assert (info["srid"], info.get("crs_unresolved")) == (code, None)
+
+    @pytest.mark.parametrize("crs", _WGS84_DECLARATIONS)
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_wgs84_by_another_name_reads_with_no_flag(
+        self, tmp_path, container, crs
+    ):
+        """GDAL's own answer for each is pinned, so one that starts to mean
+        another CRS to GDAL fails here."""
+        path = _CONTAINERS[container](tmp_path, _collection(before=f'"crs":{crs},'))
+
+        assert await _gdal_srid(path) == _WGS84_DECLARATIONS[crs]
+        for info in (
+            await ogr.run_ogrinfo(str(path)),
+            await ogr.run_ogrinfo_preview(str(path)),
+        ):
+            assert info["srid"] == _WGS84_DECLARATIONS[crs]
+            assert info.get("crs_unresolved") is None
+
+    @pytest.mark.parametrize("case", _UNRESOLVED_DECLARATIONS)
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_declaration_gdal_cannot_use_is_reported_as_unresolved(
+        self, tmp_path, container, case
+    ):
+        """GDAL answers its fallback, or no EPSG code, for each of these. The
+        answer is pinned: a GDAL that resolves one is trusted from then on."""
+        crs, gdal_answer = _UNRESOLVED_DECLARATIONS[case]
+        path = _CONTAINERS[container](tmp_path, _collection(after=f',"crs":{crs}'))
+
+        assert await _gdal_srid(path) == gdal_answer
+        for info in (
+            await ogr.run_ogrinfo(str(path)),
+            await ogr.run_ogrinfo_preview(str(path)),
+        ):
+            assert (info["srid"], info.get("crs_unresolved")) == (None, True)
+
+    async def test_a_null_crs_reads_as_before(self, tmp_path):
+        """GDAL stops at the first ``crs`` member, a null one included."""
+        for before in ('"crs":null,', f'"crs":null,"CRS":{_NAME},'):
+            path = _geojson(tmp_path, _collection(before=before))
+            assert await _gdal_srid(path) == 4326
+            info = await ogr.run_ogrinfo(str(path))
+            assert (info["srid"], info.get("crs_unresolved")) == (4326, None)
 
     @pytest.mark.parametrize("container", _CONTAINERS)
     async def test_a_link_crs_is_reported_as_unresolved(self, tmp_path, container):
@@ -715,7 +948,7 @@ class TestOneScanAtATime:
             order.append(("end", file_path))
             return False
 
-        monkeypatch.setattr(geojson_crs, "declares_reference_crs", _scan)
+        monkeypatch.setattr(geojson_crs, "declares_other_crs", _scan)
         monkeypatch.setattr(geojson_crs, "_scan_turn", None)
         first = asyncio.ensure_future(
             geojson_crs.flag_unresolved_crs("a", dict(_SCANNED))
@@ -781,6 +1014,25 @@ async def _import(session, job: IngestJob) -> IngestJob:
     )
     session.expire_all()
     return await session.get(IngestJob, job_id)
+
+
+async def _stored_point(session, job: IngestJob) -> tuple[int, float, float]:
+    """The SRID and coordinates the import stored for the file's one point."""
+    dataset = await session.get(Dataset, job.dataset_id)
+    assert dataset.srid == (job.user_metadata or {}).get("srid_override", 4326)
+    return tuple(
+        (
+            await session.execute(
+                text(
+                    "SELECT ST_SRID(geom), ST_X(ST_GeometryN(geom, 1)), "
+                    f'ST_Y(ST_GeometryN(geom, 1)) FROM data."{dataset.table_name}"'
+                )
+            )
+        ).one()
+    )
+
+
+_OTHER_DOORS = [_LINK, _name("NAD83 / UTM zone 18N")]
 
 
 @needs_gdal
@@ -878,6 +1130,104 @@ class TestTheDoors:
         # Central London, which is where the easting and northing point.
         assert stored[3:] == pytest.approx((-0.128, 51.504), abs=0.01)
 
+    @pytest.mark.parametrize("case", _UNRESOLVED_DECLARATIONS)
+    async def test_a_declaration_gdal_cannot_use_is_asked_for_at_each_door(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+        case,
+    ):
+        """The preview flags it, the import refuses it, and with an override
+        the coordinates are stored where the file has them."""
+        crs = _UNRESOLVED_DECLARATIONS[case][0]
+        document = _collection(before=f'"crs":{crs},')
+        job = await _pending_job(test_db_session, _geojson(tmp_path, document))
+        job_ids.append(job.id)
+
+        preview = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert (preview.json()["crs"], preview.json()["crs_unresolved"]) == (None, True)
+
+        refused = await _import(test_db_session, job)
+        assert (refused.status, refused.error_code) == ("failed", "missing_crs")
+        assert refused.dataset_id is None
+
+        job = await _pending_job(
+            test_db_session, _geojson(tmp_path, document), srid_override=27700
+        )
+        job_ids.append(job.id)
+        finished = await _import(test_db_session, job)
+        assert (finished.status, finished.error_message) == ("complete", None)
+        assert await _stored_point(test_db_session, finished) == (
+            27700,
+            _EASTING,
+            _NORTHING,
+        )
+
+    async def test_a_zip_member_with_an_unknown_name_is_refused_without_an_override(
+        self,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+    ):
+        crs = _UNRESOLVED_DECLARATIONS["name-not-a-code"][0]
+        path = _zip(tmp_path, _collection(after=f',"crs":{crs}'))
+        job = await _pending_job(test_db_session, path)
+        job_ids.append(job.id)
+
+        finished = await _import(test_db_session, job)
+
+        assert (finished.status, finished.error_code) == ("failed", "missing_crs")
+
+    @pytest.mark.parametrize(
+        "crs",
+        [
+            _CRS84,
+            _name("EPSG:4326"),
+            _name("http://www.opengis.net/def/crs/OGC/1.3/CRS84"),
+            '{"type":"EPSG","properties":{"code":4326}}',
+            "null",
+        ],
+        ids=["crs84-urn", "epsg-4326", "crs84-url", "epsg-type", "null"],
+    )
+    async def test_a_declared_wgs84_imports_with_no_prompt(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+        crs,
+    ):
+        document = _collection(
+            before=f'"crs":{crs},',
+            feature=_FEATURE.replace("[530000,180000]", "[-0.1276,51.5072]"),
+        )
+        job = await _pending_job(test_db_session, _geojson(tmp_path, document))
+        job_ids.append(job.id)
+
+        preview = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["crs_unresolved"] is False
+
+        finished = await _import(test_db_session, job)
+        assert (finished.status, finished.error_message) == ("complete", None)
+        assert await _stored_point(test_db_session, finished) == (
+            4326,
+            pytest.approx(-0.1276),
+            pytest.approx(51.5072),
+        )
+
     async def test_a_scan_past_its_deadline_fails_as_an_ogrinfo_timeout_does(
         self,
         client: AsyncClient,
@@ -895,7 +1245,7 @@ class TestTheDoors:
             assert deadline <= time.monotonic() + geojson_crs.CRS_SCAN_TIMEOUT_SECONDS
             raise geojson_crs.CrsScanTimedOut
 
-        monkeypatch.setattr(geojson_crs, "declares_reference_crs", _timed_out)
+        monkeypatch.setattr(geojson_crs, "declares_other_crs", _timed_out)
         path = _geojson(tmp_path, _collection(before=f'"crs":{_LINK},'))
         with pytest.raises(ogr.IngestionError, match="timed out after 120s"):
             await ogr.run_ogrinfo(str(path))
@@ -917,17 +1267,19 @@ class TestTheDoors:
         assert finished.error_code != "missing_crs"
         assert finished.dataset_id is None
 
+    @pytest.mark.parametrize("crs", _OTHER_DOORS, ids=["link", "unknown-name"])
     async def test_a_manifest_source_is_held_to_the_same_gate(
         self,
         test_db_session,
         clean_tables,
         store,  # noqa: F811
         job_ids,  # noqa: F811
+        crs,
     ):
         uri = f"link-crs/{uuid.uuid4().hex[:8]}.geojson"
         staged = Path(settings.upload_staging_dir) / uri
         staged.parent.mkdir(parents=True, exist_ok=True)
-        staged.write_bytes(_collection(before=f'"crs":{_LINK},'))
+        staged.write_bytes(_collection(before=f'"crs":{crs},'))
         request = ManifestApplyRequest.model_validate(
             {
                 "manifest_version": "2",
@@ -985,6 +1337,7 @@ class TestTheDoors:
         finally:
             staged.unlink(missing_ok=True)
 
+    @pytest.mark.parametrize("crs", _OTHER_DOORS, ids=["link", "unknown-name"])
     async def test_a_url_import_previews_and_imports_under_the_same_rule(
         self,
         client: AsyncClient,
@@ -993,6 +1346,7 @@ class TestTheDoors:
         monkeypatch,
         store,  # noqa: F811
         job_ids,  # noqa: F811
+        crs,
     ):
         monkeypatch.setattr(
             "app.platform.security.validate_url_for_ssrf", _accept_any_url()
@@ -1005,7 +1359,7 @@ class TestTheDoors:
         )
         job_id = submitted.json()["job_id"]
         job_ids.append(uuid.UUID(job_id))
-        _install_body(monkeypatch, _collection(before=f'"crs":{_LINK},'))
+        _install_body(monkeypatch, _collection(before=f'"crs":{crs},'))
         await _run_task(fetches[0])
 
         preview = await client.post(
@@ -1030,8 +1384,13 @@ class TestTheDoors:
         finished = await test_db_session.get(IngestJob, uuid.UUID(job_id))
         assert (finished.status, finished.error_code) == ("failed", "missing_crs")
 
+    @pytest.mark.parametrize("crs", _OTHER_DOORS, ids=["link", "unknown-name"])
     async def test_a_reupload_is_held_to_the_same_gate(
-        self, client: AsyncClient, test_db_session, tmp_path
+        self,
+        client: AsyncClient,
+        test_db_session,
+        tmp_path,
+        crs,
     ):
         admin_id = await get_user_id(test_db_session, "admin")
         dataset = await create_dataset(
@@ -1045,7 +1404,7 @@ class TestTheDoors:
             source_filename="parcels.geojson",
             column_info=[{"name": "name", "type": "character varying"}],
         )
-        path = _geojson(tmp_path, _collection(before=f'"crs":{_LINK},'))
+        path = _geojson(tmp_path, _collection(before=f'"crs":{crs},'))
         job = IngestJob(
             dataset_id=dataset.id,
             status="pending",

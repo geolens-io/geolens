@@ -103,7 +103,7 @@ class PreviewResponse(BaseModel):
     )
     crs_unresolved: bool = Field(
         default=False,
-        description="True when the file declares its CRS as a link that was not followed. crs is then null, and the import needs srid_override.",
+        description="True when the file declares a CRS that could not be resolved to an EPSG code, such as a link that was not followed or a name that is not known. crs is then null, and the import needs srid_override.",
     )
     geometry_type: str | None = Field(
         description="Detected geometry type (Point, LineString, Polygon, MultiPolygon, etc.), or null for non-spatial data."

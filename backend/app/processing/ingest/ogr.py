@@ -916,7 +916,7 @@ async def run_ogrinfo(
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count, all_layers,
     attachments_omitted, and crs_unresolved (True, with srid None, for a GeoJSON
-    file whose CRS is a link GDAL was not allowed to fetch).
+    file that declares a CRS GDAL could not resolve to an EPSG code).
     When multiple layers exist and no layer_name is specified, all_layers lists them.
     Tries JSON output first (GDAL 3.7+), falls back to text parsing.
 
