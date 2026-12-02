@@ -946,8 +946,8 @@ async def _resolve_raster_meta(
 async def _reread_raster_meta(db: AsyncSession, dataset_id: uuid.UUID) -> bool:
     """Replace the cached raster snapshot with a fresh read; False if the read failed.
 
-    It decides nothing about access: the caller authorizes again through the
-    snapshot it leaves behind.
+    It decides nothing about access: on True the caller authorizes again
+    through the new snapshot. A read that finds the dataset gone leaves none.
     """
     try:
         await _resolve_raster_meta(db, dataset_id, reread=True)
