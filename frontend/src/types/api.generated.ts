@@ -15429,7 +15429,7 @@ export interface components {
             crs: number | null;
             /**
              * Crs Unresolved
-             * @description True when the file declares its CRS as a link that was not followed. crs is then null, and the import needs srid_override.
+             * @description True when the file declares a CRS that could not be resolved to an EPSG code, such as a link that was not followed or a name that is not known. crs is then null, and the import needs srid_override.
              * @default false
              */
             crs_unresolved: boolean;

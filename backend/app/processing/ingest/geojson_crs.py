@@ -1,18 +1,21 @@
-"""Whether a GeoJSON upload declares a CRS by reference.
+"""Whether a GeoJSON upload declares a CRS other than WGS 84.
 
-A pre-RFC 7946 file can name its CRS with a ``link`` or ``url`` member that
-GDAL would have to fetch. Uploads are read with no outbound connections, so
-the fetch fails and GDAL falls back to WGS 84 without saying so. ogrinfo's
-report cannot tell that fallback from a real WGS 84 file; the file can.
+GDAL reads a GeoJSON ``crs`` member it can use and falls back to WGS 84,
+without saying so, for one it can't: a ``link`` or ``url`` it would have to
+fetch (uploads are read with no outbound connections), a name it doesn't
+know, a member of the wrong shape. ogrinfo's report cannot tell that fallback
+from a real WGS 84 file; the file can, by what it declares.
 
-The file is read as a stream, at most twice, and the link is never followed.
-The first read looks for text that could spell a ``crs`` member name; a file
-with none is answered there. Otherwise the second read follows the document
-as far as the last such text and keeps the root object's ``crs`` members,
-read as GDAL reads them: names match without regard to ASCII case and end at
-an escaped NUL, a repeated name keeps its first position and its last value,
-and the first match is the one used. Text GDAL would take as a comment is not
-followed; such a document counts as unresolved.
+The file is read as a stream, at most twice. Nothing it declares is fetched,
+and none of its text reaches PROJ or another process: a declaration is only
+compared with the spellings of WGS 84 listed here. The first read looks for
+text that could spell a ``crs`` member name; a file with none is answered
+there. Otherwise the second read follows the document as far as the last such
+text and keeps the root object's ``crs`` members, read as GDAL reads them:
+names match without regard to ASCII case and end at an escaped NUL, a
+repeated name keeps its first position and its last value, and the first
+match is the one used. Text GDAL would take as a comment is not followed;
+such a document counts as declaring another CRS.
 """
 
 from __future__ import annotations
@@ -93,7 +96,30 @@ _MEMBER_VALUE = re.compile(rb"\s*(:)?\s*(\S)?")
 _BOM = b"\xef\xbb\xbf"
 # The wrappers GDAL strips from around a GeoJSON object.
 _PROLOGS = (b"loadGeoJSON(", b"jsonp(")
-_REFERENCE_TYPES = (b"link", b"url")
+# Names that mean WGS 84 longitude and latitude, with or without a height:
+# EPSG 4326 and 4979 and OGC CRS84 and CRS84h in the short, URN and opengis
+# URL forms, lower-cased. Deliberately narrow. A spelling missing here costs
+# a prompt for the CRS; one here that meant another CRS would misplace data.
+# A version is digit groups joined by single dots, so no dot segment passes.
+_VERSION = rb"[0-9]+(?:\.[0-9]+)*"
+_WGS84_NAME = re.compile(
+    rb"""
+      (?: epsga?:\s*
+        | urn:(?:x-)?ogc:def:crs:epsg:(?:(?:VERSION)?:)?
+        | urn:opengis:(?:def:)?crs:epsg:(?:(?:VERSION)?:)?
+      ) (?:4326|4979)
+    | https?://(?:www\.)?opengis\.net/def/crs/
+      (?: epsg/VERSION/(?:4326|4979) | ogc/VERSION/crs84h? ) /?
+    | (?: urn:(?:x-)?ogc:def:crs:ogc:(?:(?:VERSION)?:)? | ogc: )? crs84h?
+    | crs:84
+    | wgs\ ?84
+    """.replace(b"VERSION", _VERSION),
+    re.X,
+)
+_WGS84_CODES = (4326, 4979)
+# The space GDAL reads past on either side of a name, a URN or a code.
+_OUTER_SPACE = " \t\r\n"
+_NULL = re.compile(rb"null\s*([,}])?")
 
 # A document as chunks, from its start each time it is called.
 Chunks = Callable[[], Iterator[bytes]]
@@ -116,21 +142,65 @@ def _ascii_lower(value: str) -> bytes:
     return value.encode("utf-8", "surrogatepass").lower()
 
 
-def _is_reference(raw: bytes) -> bool:
-    """Whether a ``crs`` object's type is one GDAL resolves by fetching."""
-    try:
-        pairs = json.loads(raw, object_pairs_hook=list)
-    except (ValueError, RecursionError) as exc:
-        raise _Unreadable from exc
+def _member(pairs: list, wanted: bytes) -> object:
+    """The value GDAL finds under a member name, None when it finds none."""
     members = {}
     for name, value in pairs:
         members[name.split("\x00", 1)[0]] = value
     for name, value in members.items():
-        if _ascii_lower(name) == b"type":
-            return isinstance(value, str) and _ascii_lower(value).startswith(
-                _REFERENCE_TYPES
-            )
+        if _ascii_lower(name) == wanted:
+            return value
+    return None
+
+
+def _names_wgs84(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    name = value.split("\x00", 1)[0].strip(_OUTER_SPACE)
+    return _WGS84_NAME.fullmatch(_ascii_lower(name)) is not None
+
+
+def _is_wgs84_code(value: object) -> bool:
+    if isinstance(value, str):
+        return value.strip(_OUTER_SPACE) in {str(code) for code in _WGS84_CODES}
+    return type(value) in (int, float) and value in _WGS84_CODES
+
+
+def _is_object(value: object) -> bool:
+    # json.loads below hands back an object as a list of pairs.
+    return isinstance(value, list) and all(isinstance(pair, tuple) for pair in value)
+
+
+def _declares_wgs84(raw: bytes) -> bool:
+    """Whether a ``crs`` object declares WGS 84, by the member GDAL would read
+    for its type: ``name``, ``code`` or ``urn``."""
+    try:
+        crs = json.loads(raw, object_pairs_hook=list)
+    except (ValueError, RecursionError) as exc:
+        raise _Unreadable from exc
+    kind = _member(crs, b"type")
+    properties = _member(crs, b"properties")
+    if not isinstance(kind, str) or not _is_object(properties):
+        return False
+    kind_name = _ascii_lower(kind.split("\x00", 1)[0])
+    if kind_name.startswith(b"name"):
+        return _names_wgs84(_member(properties, b"name"))
+    if kind_name.startswith(b"epsg"):
+        return _is_wgs84_code(_member(properties, b"code"))
+    if kind_name == b"ogc":
+        return _names_wgs84(_member(properties, b"urn"))
     return False
+
+
+def _string_declares_wgs84(raw: bytes) -> bool:
+    """The same for a ``crs`` given as a bare string, quotes included."""
+    body = raw[1:-1]
+    if b'"' in body:
+        return False
+    try:
+        return _names_wgs84(json.loads(b'"' + body + b'"'))
+    except ValueError:
+        return False
 
 
 def _string_end(data: bytes, pos: int, quote: int) -> int:
@@ -155,7 +225,8 @@ class _RootScan:
         self.done = False
         self.open_quote = 0
         self.carry = b""
-        # Member name as GDAL holds it -> whether its value is a reference CRS.
+        # Member name as GDAL holds it -> whether its value declares a CRS
+        # other than WGS 84.
         self.declared: dict[bytes, bool] = {}
         self.capture_key: bytes | None = None
         self.capture = bytearray()
@@ -234,7 +305,7 @@ class _RootScan:
             self.capture += data[self.capture_from : end]
             if len(self.capture) > _CRS_MEMBER_MAX_BYTES:
                 raise _Unreadable
-            self.declared[self.capture_key] = _is_reference(bytes(self.capture))
+            self.declared[self.capture_key] = not _declares_wgs84(bytes(self.capture))
             self.capture_key = None
             self.capture.clear()
 
@@ -286,12 +357,35 @@ class _RootScan:
         if follows.group(1) is None:
             return None
         key = json.loads(b'"' + name.group(2) + b'"').encode()
+        at = follows.start(2)
         if follows.group(2) == b"{":
             self.capture_key = key
-            self.capture_from = follows.start(2)
-        else:
-            self.declared[key] = False
+            self.capture_from = at
+            return None
+        other = self._scalar_declares_other(data, at)
+        if other is None:
+            return start
+        self.declared[key] = other
         return None
+
+    @staticmethod
+    def _scalar_declares_other(data: bytes, at: int) -> bool | None:
+        """Whether a ``crs`` value that is no object declares another CRS:
+        ``null`` declares none, a string may name WGS 84, anything else is a
+        declaration GDAL can't use. None when more bytes are needed."""
+        if data[at] in _QUOTES:
+            string = _STRING.match(data, at)
+            if string is None:
+                return None
+            return not _string_declares_wgs84(string.group())
+        if data[at] != 0x6E:
+            return True
+        null = _NULL.match(data, at)
+        if null is None:
+            return None if b"null".startswith(data[at:]) else True
+        if null.group(1):
+            return False
+        return None if null.end() == len(data) else True
 
     def answer(self) -> bool:
         return next(iter(self.declared.values()), False)
@@ -321,8 +415,9 @@ def _last_crs_name_end(chunks: Iterator[bytes], deadline: float) -> int:
     return last
 
 
-def _declares_reference(read: Chunks, deadline: float) -> bool:
-    """Whether the document ``read`` yields has a reference CRS at its root.
+def _declares_other(read: Chunks, deadline: float) -> bool:
+    """Whether the document ``read`` yields declares, at its root, a CRS
+    other than WGS 84.
 
     ``read`` is called at most twice and must yield the same bytes each time.
     """
@@ -367,8 +462,13 @@ def _member_reader(
     return lambda: _member_chunks(archive, info, next(budgets, None))
 
 
-def declares_reference_crs(file_path: str, deadline: float) -> bool:
-    """Whether a GeoJSON upload's root ``crs`` member is a ``link`` or ``url``.
+def declares_other_crs(file_path: str, deadline: float) -> bool:
+    """Whether a GeoJSON upload's root ``crs`` member declares anything but
+    WGS 84 longitude and latitude.
+
+    True for a ``link`` or ``url``, a name or code that is not one of the
+    listed spellings of WGS 84, and a member of any other shape. False for a
+    listed spelling, for ``null`` and for a file with no such member.
 
     For a file GDAL has opened as GeoJSON, top level or in a zip. A zip is
     held to ``validate_zip_safety`` first. Each member's first read is charged
@@ -383,7 +483,7 @@ def declares_reference_crs(file_path: str, deadline: float) -> bool:
             passes before the answer is known.
     """
     if not file_path.lower().endswith(".zip"):
-        return _declares_reference(lambda: _file_chunks(file_path), deadline)
+        return _declares_other(lambda: _file_chunks(file_path), deadline)
 
     validate_zip_safety(file_path)
     budget = ScanBudget(MAX_DECOMPRESSED_BYTES)
@@ -391,7 +491,7 @@ def declares_reference_crs(file_path: str, deadline: float) -> bool:
     with zipfile.ZipFile(file_path, "r") as archive:
         for info in archive.infolist():
             if not info.is_dir():
-                found |= _declares_reference(
+                found |= _declares_other(
                     _member_reader(archive, info, budget), deadline
                 )
     return found
@@ -401,7 +501,7 @@ _scan_turn: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
 
 async def _scan_in_turn(file_path: str) -> bool:
-    """``declares_reference_crs`` in a thread, one file at a time per process.
+    """``declares_other_crs`` in a thread, one file at a time per process.
 
     A scan holds the interpreter lock the event loop runs under, so scans side
     by side would starve every other request. The wait for a turn is on the
@@ -420,18 +520,21 @@ async def _scan_in_turn(file_path: str) -> bool:
     except TimeoutError as exc:
         raise CrsScanTurnTimedOut from exc
     try:
-        return await run_in_thread_draining(declares_reference_crs, file_path, deadline)
+        return await run_in_thread_draining(declares_other_crs, file_path, deadline)
     finally:
         turn.release()
 
 
 async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoResult:
-    """Report a GeoJSON CRS that GDAL would have had to fetch as unknown.
+    """Report a GeoJSON CRS that GDAL could not resolve as unknown.
 
-    GDAL answers WGS 84 for a ``link`` or ``url`` CRS it cannot follow, and
-    uploads are read with no outbound connections. Such a layer gets ``srid``
-    None and ``crs_unresolved`` True, so no caller takes the fallback for the
-    file's CRS. ``info`` is ogrinfo's reading of ``file_path``.
+    GDAL answers WGS 84, or no EPSG code, for a declared CRS it cannot use: a
+    ``link`` it may not fetch, a name it doesn't know, a CRS with no EPSG
+    code. When ogrinfo gave one of those answers and the file declares
+    anything but WGS 84, the layer gets ``srid`` None and ``crs_unresolved``
+    True, so no caller takes the fallback for the file's CRS. An answer GDAL
+    resolved to another CRS is trusted. ``info`` is ogrinfo's reading of
+    ``file_path``.
 
     Raises:
         IngestionError: when the file's turn and its scan together take
