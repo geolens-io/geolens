@@ -2275,7 +2275,8 @@ def _assert_replaced_dataset_gone(response, queue) -> None:
     result = response.results[0]
     assert (result.action, result.job_id, result.dataset_id) == ("error", None, None)
     assert [(m.code, m.severity) for m in result.messages] == [("A099", "error")]
-    # A queued job whose dataset is gone ends without a recorded failure.
+    # A queued job whose dataset is gone is failed later by the stale-job pass,
+    # not by its worker, so the message promises only that nothing is published.
     assert result.messages[0].message.endswith(
         "has since been deleted, so it will publish nothing."
     )
