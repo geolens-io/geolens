@@ -166,8 +166,9 @@ async def _may_read_job(
     *,
     log_denial: bool = True,
 ) -> bool:
-    """A job's creator always reads it, and so does the account whose held run
-    it was accepted from; anyone else follows the permission policy.
+    """A job's creator always reads it, and so does the account whose held
+    file replacement it was accepted from; anyone else follows the permission
+    policy.
 
     A publish key reads only those two kinds of job, whatever its owner may
     read.
@@ -396,10 +397,10 @@ async def get_job_statuses(
     """Get the status of up to 100 ingestion jobs in one request.
 
     Applies the same access rule as `GET /jobs/{id}`: the job creator, the
-    account that submitted the held run a job accepts, or a caller the
-    effective permission policy lets read other users' jobs. An unknown id and
-    a job the caller may not read both come back as `not_found`, so the
-    response does not reveal which jobs exist.
+    account that submitted the held file replacement a job accepts, or a
+    caller the effective permission policy lets read other users' jobs. An
+    unknown id and a job the caller may not read both come back as
+    `not_found`, so the response does not reveal which jobs exist.
     """
     ids = list(dict.fromkeys(body.job_ids))
     rows = await db.execute(select(IngestJob).where(IngestJob.id.in_(ids)))
@@ -454,8 +455,10 @@ async def get_job_status(
 
     The job's creator can read it, and so can a caller the effective
     permission policy lets read other users' jobs. A job that accepts a held
-    run can also be read by the account that submitted the run. Any other
-    caller gets 404, as for an unknown id.
+    file replacement, a held publish manifest update included, can also be
+    read by the account that submitted the replacement; that does not extend
+    to an accepted service or database refresh. Any other caller gets 404, as
+    for an unknown id.
     """
     result = await db.execute(select(IngestJob).where(IngestJob.id == job_id))
     job = result.scalar_one_or_none()
@@ -467,8 +470,8 @@ async def get_job_status(
         )
 
     # A job publishes for the account that committed it, which an admin may
-    # have done for the user who previewed it. An accepted run's submitter
-    # reads its status whoever accepted it.
+    # have done for the user who previewed it. An accepted file replacement's
+    # submitter reads its status whoever accepted it.
     if is_publish_key(db) and user.id not in (
         publication_owner(job),
         held_run_submitter(job),

@@ -106,10 +106,10 @@ def sync_detailed(
      Get the status of up to 100 ingestion jobs in one request.
 
     Applies the same access rule as `GET /jobs/{id}`: the job creator, the
-    account that submitted the held run a job accepts, or a caller the
-    effective permission policy lets read other users' jobs. An unknown id and
-    a job the caller may not read both come back as `not_found`, so the
-    response does not reveal which jobs exist.
+    account that submitted the held file replacement a job accepts, or a
+    caller the effective permission policy lets read other users' jobs. An
+    unknown id and a job the caller may not read both come back as
+    `not_found`, so the response does not reveal which jobs exist.
 
     Args:
         body (JobStatusBatchRequest):
@@ -143,10 +143,10 @@ def sync(
      Get the status of up to 100 ingestion jobs in one request.
 
     Applies the same access rule as `GET /jobs/{id}`: the job creator, the
-    account that submitted the held run a job accepts, or a caller the
-    effective permission policy lets read other users' jobs. An unknown id and
-    a job the caller may not read both come back as `not_found`, so the
-    response does not reveal which jobs exist.
+    account that submitted the held file replacement a job accepts, or a
+    caller the effective permission policy lets read other users' jobs. An
+    unknown id and a job the caller may not read both come back as
+    `not_found`, so the response does not reveal which jobs exist.
 
     Args:
         body (JobStatusBatchRequest):
@@ -175,10 +175,10 @@ async def asyncio_detailed(
      Get the status of up to 100 ingestion jobs in one request.
 
     Applies the same access rule as `GET /jobs/{id}`: the job creator, the
-    account that submitted the held run a job accepts, or a caller the
-    effective permission policy lets read other users' jobs. An unknown id and
-    a job the caller may not read both come back as `not_found`, so the
-    response does not reveal which jobs exist.
+    account that submitted the held file replacement a job accepts, or a
+    caller the effective permission policy lets read other users' jobs. An
+    unknown id and a job the caller may not read both come back as
+    `not_found`, so the response does not reveal which jobs exist.
 
     Args:
         body (JobStatusBatchRequest):
@@ -210,10 +210,10 @@ async def asyncio(
      Get the status of up to 100 ingestion jobs in one request.
 
     Applies the same access rule as `GET /jobs/{id}`: the job creator, the
-    account that submitted the held run a job accepts, or a caller the
-    effective permission policy lets read other users' jobs. An unknown id and
-    a job the caller may not read both come back as `not_found`, so the
-    response does not reveal which jobs exist.
+    account that submitted the held file replacement a job accepts, or a
+    caller the effective permission policy lets read other users' jobs. An
+    unknown id and a job the caller may not read both come back as
+    `not_found`, so the response does not reveal which jobs exist.
 
     Args:
         body (JobStatusBatchRequest):

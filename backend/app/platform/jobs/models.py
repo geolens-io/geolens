@@ -90,14 +90,15 @@ def publication_owner(job: "IngestJob") -> uuid.UUID | None:
     return uuid.UUID(stored) if isinstance(stored, str) else job.created_by
 
 
-# The account whose held run a job was accepted from, which reads the job's
-# status as its creator does. It is no claim to cancel or retry the job.
+# Written when a held file replacement is accepted: the account that submitted
+# it, which reads the accepting job's status as its creator does. It is no
+# claim to cancel or retry the job.
 HELD_RUN_SUBMITTER_METADATA_KEY = "held_run_submitter"
 
 
 def held_run_submitter(job: "IngestJob") -> uuid.UUID | None:
-    """Who submitted the held run ``job`` was accepted from, or None for any
-    other job."""
+    """Who submitted the held file replacement ``job`` was accepted from, or
+    None for any other job."""
     metadata = job.user_metadata if isinstance(job.user_metadata, dict) else {}
     stored = metadata.get(HELD_RUN_SUBMITTER_METADATA_KEY)
     try:

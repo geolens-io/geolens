@@ -4302,10 +4302,10 @@ export const cleanupStaleJobsJobsCleanupStalePost = <ThrowOnError extends boolea
  * Get the status of up to 100 ingestion jobs in one request.
  *
  * Applies the same access rule as `GET /jobs/{id}`: the job creator, the
- * account that submitted the held run a job accepts, or a caller the
- * effective permission policy lets read other users' jobs. An unknown id and
- * a job the caller may not read both come back as `not_found`, so the
- * response does not reveal which jobs exist.
+ * account that submitted the held file replacement a job accepts, or a
+ * caller the effective permission policy lets read other users' jobs. An
+ * unknown id and a job the caller may not read both come back as
+ * `not_found`, so the response does not reveal which jobs exist.
  */
 export const getJobStatusesJobsStatusPost = <ThrowOnError extends boolean = false>(options: Options<GetJobStatusesJobsStatusPostData, ThrowOnError>): RequestResult<GetJobStatusesJobsStatusPostResponses, GetJobStatusesJobsStatusPostErrors, ThrowOnError> => (options.client ?? client).post<GetJobStatusesJobsStatusPostResponses, GetJobStatusesJobsStatusPostErrors, ThrowOnError>({
     security: [
@@ -4332,8 +4332,10 @@ export const getJobStatusesJobsStatusPost = <ThrowOnError extends boolean = fals
  *
  * The job's creator can read it, and so can a caller the effective
  * permission policy lets read other users' jobs. A job that accepts a held
- * run can also be read by the account that submitted the run. Any other
- * caller gets 404, as for an unknown id.
+ * file replacement, a held publish manifest update included, can also be
+ * read by the account that submitted the replacement; that does not extend
+ * to an accepted service or database refresh. Any other caller gets 404, as
+ * for an unknown id.
  */
 export const getJobStatusJobsJobIdGet = <ThrowOnError extends boolean = false>(options: Options<GetJobStatusJobsJobIdGetData, ThrowOnError>): RequestResult<GetJobStatusJobsJobIdGetResponses, GetJobStatusJobsJobIdGetErrors, ThrowOnError> => (options.client ?? client).get<GetJobStatusJobsJobIdGetResponses, GetJobStatusJobsJobIdGetErrors, ThrowOnError>({
     security: [
