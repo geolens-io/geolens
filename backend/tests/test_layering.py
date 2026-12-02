@@ -1231,7 +1231,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Preview operations share one sandbox concurrency and serialization boundary.
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset lifecycle.
-        "backend/app/modules/catalog/maps/service_crud.py": 854,
+        "backend/app/modules/catalog/maps/service_crud.py": 853,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
@@ -1529,7 +1529,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/export/artifact_cache.py": 620,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
-    "backend/app/modules/embed_tokens/service.py": 1193,
+    "backend/app/modules/embed_tokens/service.py": 1192,
     # Feature reads/writes share schema typing, safe SQL and geometry/metadata
     # invariants; temporal writes reuse the validated filter parsers, batch
     # inserts reuse the single-insert validation, batch deletes the prior-envelope

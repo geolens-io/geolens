@@ -597,8 +597,7 @@ async def update_map(
     if stored_visibility is not None and visibility is not None:
         from app.modules.catalog.maps.service_links import retire_map_links
 
-        # After every refusal: an embed token's revocation is cached outside
-        # this transaction.
+        # After every refusal, so a refused save has revoked nothing.
         await retire_map_links(session, map_id, stored_visibility, visibility)
     # One LEFT JOIN reads forked_name, owner_username and the DB-side
     # updated_at, so no ``session.refresh(map_obj)`` is needed.

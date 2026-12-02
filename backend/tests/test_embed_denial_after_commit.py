@@ -1,8 +1,8 @@
 """An embed token's cache denial follows its revocation's commit.
 
 A revocation that never commits must leave no denial behind, and a committed
-one must refuse the token from the commit on, whether or not the denial
-reaches the cache.
+one must refuse every validation that starts after the commit, whether or not
+the denial reaches the cache.
 """
 
 from __future__ import annotations

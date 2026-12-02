@@ -90,10 +90,11 @@ async def _deny_revoked_embed_tokens(db: AsyncSession, *token_hashes: str) -> No
     """Make the caller's revocation of these tokens reach every validator.
 
     Advances the cluster-wide revocation generation in the SAME transaction as
-    the caller's is_active flip: once that commits, no worker trusts an entry
-    cached before it, whether or not it can reach Redis. The bump is NOT
-    wrapped in a try/except: a failure there must fail the caller's
-    transaction, not let the revocation commit without it.
+    the caller's is_active flip: a validation that reads the generation after
+    that commits trusts no entry cached before it, on any worker, whether or
+    not it can reach Redis. The bump is NOT wrapped in a try/except: a failure
+    there must fail the caller's transaction, not let the revocation commit
+    without it.
 
     Each token's cache denial is written when the transaction commits, and
     never if it, or the savepoint the revocation ran under, rolls back.
@@ -129,6 +130,7 @@ def _write_committed_denials(session: Session) -> None:
             (outer if owner is released else owner, keys) for owner, keys in pending
         ]
         return
+    # A denial a savepoint still owns here was rolled back with it.
     cache_keys = [key for owner, keys in pending if owner is None for key in keys]
     pending.clear()
     if not cache_keys:
@@ -140,12 +142,9 @@ def _write_committed_denials(session: Session) -> None:
 
 
 def _drop_ended_denials(session: Session, transaction: SessionTransaction) -> None:
-    """Forget the denials of a transaction that ended without committing."""
-    pending = session.info[_PENDING_DENIALS]
-    if transaction.nested:
-        pending[:] = [entry for entry in pending if entry[0] is not transaction]
-    elif transaction.parent is None:
-        pending.clear()
+    """Forget every pending denial when the outermost transaction ends."""
+    if transaction.parent is None:
+        session.info[_PENDING_DENIALS].clear()
 
 
 async def _write_embed_token_denials(cache_keys: list[str]) -> None:
