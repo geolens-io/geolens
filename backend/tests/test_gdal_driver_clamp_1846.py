@@ -815,8 +815,8 @@ def test_the_archive_scan_bounds_its_total_decompression(tmp_path, monkeypatch):
             # and the budget is what the archive meets.
             z.writestr(f"member_{index}.bin", _os.urandom(200_000))
 
-    real_budget = validation._ScanBudget
-    monkeypatch.setattr(validation, "_ScanBudget", lambda _limit: real_budget(1024))
+    real_budget = validation.ScanBudget
+    monkeypatch.setattr(validation, "ScanBudget", lambda _limit: real_budget(1024))
     with pytest.raises(UnsafeUploadError, match="decompressed limit"):
         validation.validate_content_directives(str(archive), "upload.zip")
 
