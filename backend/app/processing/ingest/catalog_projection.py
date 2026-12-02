@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, text, update
 
+from app.core.db.tenant_schema import tenant_data_schema
+from app.core.db.tenant_session import current_tenant_var
 from app.core.record_types import capabilities
-from app.platform.retention_column import retention_column_loss
+from app.platform.retention_column import column_base_type, retention_column_loss
 from app.platform.tile_columns import followed_tile_columns
 
 if TYPE_CHECKING:
@@ -164,9 +166,10 @@ async def project(
     feature table, or an unscored measurement, is refused before anything is
     written. The tile column list loses every column the table no longer has,
     and a column that returns under a dropped name stays off it. Retention is
-    turned off, with an audit row saying why, when the table no longer has its
-    column as a date or timestamp, so a column that returns under that name
-    deletes nothing until someone sets retention again.
+    turned off, with an audit row saying why, when the dataset's live table no
+    longer has its column as a date or timestamp, so a column that returns
+    under that name deletes nothing until someone sets retention again. The
+    caller has already installed the table this publication leaves live.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -192,6 +195,9 @@ async def project(
             "retention_days",
         ],
     )
+    # Read before the assignments below: a query after them would flush the
+    # dataset row early and split its one UPDATE in two.
+    retention_lost = await _lost_retention(session, dataset)
     diff = schema_diff(dataset, measurement)
     was_spatial = dataset.geometry_type is not None
 
@@ -211,7 +217,6 @@ async def project(
         # Advance the metadata token on the record row the caller holds, so a
         # conditional metadata save holding the old list is refused.
         dataset.record.updated_at = func.now()
-    retention_lost = _lost_retention(dataset, column_info)
     if retention_lost is not None:
         # Both columns go together, as chk_datasets_retention pairs them. The
         # record carries the dataset's modification time, as a retention save
@@ -273,16 +278,25 @@ async def project(
     return diff
 
 
-def _lost_retention(dataset: Any, column_info: list[dict]) -> dict | None:
-    """The retention setting ``column_info`` can no longer carry and why, else None."""
-    reason = retention_column_loss(dataset.retention_column, column_info)
+async def _lost_retention(session: AsyncSession, dataset: Any) -> dict | None:
+    """The retention setting the dataset's live table can no longer carry and why, else None.
+
+    Judged on the live column's base type, as a retention save and the
+    retention run judge it, and only read when the dataset has retention.
+    """
+    column = dataset.retention_column
+    if column is None:
+        return None
+    type_name = await column_base_type(
+        session,
+        schema=tenant_data_schema(current_tenant_var.get()),
+        table=dataset.table_name,
+        column=column,
+    )
+    reason = retention_column_loss(type_name)
     if reason is None:
         return None
-    return {
-        "column": dataset.retention_column,
-        "days": dataset.retention_days,
-        "reason": reason,
-    }
+    return {"column": column, "days": dataset.retention_days, "reason": reason}
 
 
 def _record_type_for(current: str | None, geometry_type: str | None) -> str | None:

@@ -382,27 +382,22 @@ _CLEARED_FOR_MISSING = {
 
 
 @pytest.mark.parametrize(
-    ("column", "columns", "reason"),
+    ("type_name", "reason"),
     [
-        (None, [], None),
-        ("seen_at", [{"name": "seen_at", "type": "date"}], None),
-        ("seen_at", [{"name": "seen_at", "type": "timestamp with time zone"}], None),
-        ("seen_at", [{"name": "seen_at", "type": "timestamp without time zone"}], None),
-        (
-            "seen_at",
-            [{"name": "seen_at", "type": "text"}],
-            "retention_column_not_temporal",
-        ),
-        ("seen_at", [{"name": "Seen_At", "type": "date"}], "retention_column_missing"),
-        ("seen_at", [], "retention_column_missing"),
+        ("date", None),
+        ("timestamp with time zone", None),
+        ("timestamp without time zone", None),
+        ("text", "retention_column_not_temporal"),
+        ("USER-DEFINED", "retention_column_not_temporal"),
+        (None, "retention_column_missing"),
     ],
-    ids=["off", "date", "timestamptz", "timestamp", "retyped", "other-case", "gone"],
+    ids=["date", "timestamptz", "timestamp", "text", "user-defined", "absent"],
 )
-def test_retention_survives_only_on_a_date_or_timestamp_column_of_its_name(
-    column, columns, reason
+def test_retention_survives_only_on_a_date_or_timestamp_base_type(
+    type_name, reason
 ) -> None:
-    """Retention is lost exactly when its column is missing or no longer a date or timestamp."""
-    assert retention_column_loss(column, columns) == reason
+    """Retention is lost exactly when its column is absent or its base type is no date or timestamp."""
+    assert retention_column_loss(type_name) == reason
 
 
 async def _retention(session, dataset_id: uuid.UUID) -> tuple[str | None, int | None]:
@@ -427,12 +422,19 @@ async def _row_count(session, table: str) -> int:
     return count
 
 
-async def _registered_with_retention(session, tables: list[str]) -> Dataset:
+async def _registered_with_retention(
+    session, tables: list[str], *, seen_type: str = "timestamptz"
+) -> Dataset:
     """A registered point table with one expired row, kept 30 days by ``seen_at``."""
     admin_id = await get_user_id(session, "admin")
     table = f"ds_{uuid.uuid4().hex[:12]}"
     tables.append(table)
-    await _point_table(session, table, f"{_SEEN}, extra text", f"{_EXPIRED_ROW}, 'b'")
+    await _point_table(
+        session,
+        table,
+        f"name text, seen_at {seen_type}, extra text",
+        "'a', '2001-01-01', 'b'",
+    )
     dataset = await create_dataset(
         session,
         created_by=admin_id,
@@ -505,6 +507,62 @@ async def test_a_refresh_that_keeps_the_retention_column_keeps_retention(
     assert [c["name"] for c in refreshed.column_info] == ["name", "seen_at"]
     assert (refreshed.retention_column, refreshed.retention_days) == ("seen_at", 30)
     assert await _retention_clears(session, dataset.id) == []
+
+
+@pytest.fixture
+async def domains():
+    """Make chains of ``data`` domains over a base type; dropped afterwards."""
+    import app.core.db as db_module
+
+    created: list[str] = []
+
+    async def _make(session, *bases: str) -> str:
+        """``bases[0]`` wrapped in one domain per further entry; the outermost type's name."""
+        base = bases[0]
+        for _ in bases[1:]:
+            domain = f"data.ret_{uuid.uuid4().hex[:10]}"
+            await session.execute(text(f"CREATE DOMAIN {domain} AS {base}"))
+            created.append(domain)
+            base = domain
+        return base
+
+    yield _make
+
+    async with db_module.async_session() as cleanup:
+        for domain in reversed(created):
+            await cleanup.execute(text(f"DROP DOMAIN IF EXISTS {domain} CASCADE"))
+        await cleanup.commit()
+
+
+@pytest.mark.parametrize(
+    "chain",
+    [
+        ("date",),
+        ("timestamptz", "domain"),
+        ("date", "domain", "domain"),
+    ],
+    ids=["date", "domain", "domain-over-domain"],
+)
+async def test_an_unchanged_refresh_keeps_retention_the_run_still_deletes_by(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    tables,
+    domains,
+    chain: tuple[str, ...],
+) -> None:
+    """A refresh of an unchanged table keeps retention on a date, a domain over a timestamp and a domain over a domain, and the next run deletes the expired row."""
+    session = test_db_session
+    seen_type = await domains(session, *chain)
+    dataset = await _registered_with_retention(session, tables, seen_type=seen_type)
+
+    await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
+
+    assert await _retention(session, dataset.id) == ("seen_at", 30)
+    assert await _retention_clears(session, dataset.id) == []
+    await session.commit()
+    assert (await retention.prune_expired_rows()).get(dataset.id) == 1
+    assert await _row_count(session, dataset.table_name) == 0
 
 
 async def test_a_retention_column_that_returns_after_a_refresh_dropped_it_deletes_nothing(

@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 import app.core.db as db_module
 from app.core import record_types
+from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -726,6 +727,108 @@ async def test_the_diff_reads_the_stored_values_under_the_lock(test_db_session) 
         diff = await project(session, dataset, measurement, field_labels=None)
 
         assert (diff["row_count_old"], diff["row_count_new"]) == (9, 2)
+    finally:
+        await _drop(session, dataset.table_name)
+
+
+async def _save_retention_elsewhere(dataset_id: uuid.UUID) -> None:
+    """Commit retention on ``seen_at``, 30 days, from another session."""
+    async with db_module.async_session() as editor:
+        await editor.execute(
+            sa.text(
+                "UPDATE catalog.datasets SET retention_column = 'seen_at', "
+                "retention_days = 30 WHERE id = :id"
+            ),
+            {"id": dataset_id},
+        )
+        await editor.commit()
+
+
+async def test_retention_saved_after_the_dataset_was_loaded_is_the_one_judged(
+    test_db_session,
+) -> None:
+    """Retention committed after the dataset was loaded, on a column the table lacks, is cleared and recorded with its stored days."""
+    session = test_db_session
+    dataset = await _dataset(
+        session, geometry_type="POINT", record_type="vector_dataset"
+    )
+    await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
+    try:
+        measurement = await measure(
+            session, dataset, table=dataset.table_name, schema="data"
+        )
+        await _save_retention_elsewhere(dataset.id)
+        await lock_catalog_rows(
+            session,
+            dataset_cls=Dataset,
+            record_cls=Record,
+            dataset_id=dataset.id,
+            record_id=dataset.record_id,
+            lock_timeout=None,
+        )
+
+        await project(session, dataset, measurement, field_labels=None)
+        await session.commit()
+
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (None, None)
+        details = await session.scalars(
+            sa.select(AuditLog.details).where(
+                AuditLog.action == "metadata.edit",
+                AuditLog.resource_id == dataset.id,
+            )
+        )
+        assert list(details) == [
+            {
+                "retention": None,
+                "retention_cleared": {
+                    "column": "seen_at",
+                    "days": 30,
+                    "reason": "retention_column_missing",
+                },
+            }
+        ]
+    finally:
+        await _drop(session, dataset.table_name)
+
+
+async def test_retention_on_a_column_added_after_the_measurement_is_kept(
+    test_db_session,
+) -> None:
+    """Retention is judged on the live table: a temporal column the older measurement lacks keeps its setting."""
+    session = test_db_session
+    dataset = await _dataset(
+        session, geometry_type="POINT", record_type="vector_dataset"
+    )
+    await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
+    try:
+        measurement = await measure(
+            session, dataset, table=dataset.table_name, schema="data"
+        )
+        await session.execute(
+            sa.text(
+                f"ALTER TABLE data.{dataset.table_name} ADD COLUMN seen_at timestamptz"
+            )
+        )
+        await _save_retention_elsewhere(dataset.id)
+        await lock_catalog_rows(
+            session,
+            dataset_cls=Dataset,
+            record_cls=Record,
+            dataset_id=dataset.id,
+            record_id=dataset.record_id,
+            lock_timeout=None,
+        )
+
+        await project(session, dataset, measurement, field_labels=None)
+        await session.commit()
+
+        projected = await _reload(session, dataset.id)
+        assert [c["name"] for c in projected.column_info] == ["name"]
+        assert (projected.retention_column, projected.retention_days) == (
+            "seen_at",
+            30,
+        )
     finally:
         await _drop(session, dataset.table_name)
 

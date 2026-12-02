@@ -46,7 +46,7 @@ from app.platform.catalog_locks import (
     worker_lock_budget,
 )
 from app.platform.extensions import get_catalog_port
-from app.platform.retention_column import TEMPORAL_TYPES
+from app.platform.retention_column import TEMPORAL_TYPES, column_base_type
 from app.platform.sql_text import quote_ident_for_text
 
 logger = structlog.get_logger(__name__)
@@ -82,18 +82,6 @@ _RELATION_FACTS = text(
     "SELECT oid::regtype::text FROM base WHERE typtype <> 'd') AS gid_type "
     "FROM pg_class c WHERE c.oid = to_regclass(format("
     "'%I.%I', CAST(:schema AS text), CAST(:table AS text)))"
-)
-# A domain resolves to its base type, as the feature table's column info does.
-_COLUMN_TYPE = text(
-    "WITH RECURSIVE base(oid, typtype, typbasetype) AS ("
-    "SELECT t.oid, t.typtype, t.typbasetype FROM pg_attribute a "
-    "JOIN pg_type t ON t.oid = a.atttypid "
-    "WHERE a.attrelid = to_regclass(format('%I.%I', "
-    "CAST(:schema AS text), CAST(:table AS text))) "
-    "AND a.attname = :column AND a.attnum > 0 AND NOT a.attisdropped "
-    "UNION ALL SELECT t.oid, t.typtype, t.typbasetype FROM pg_type t "
-    "JOIN base b ON t.oid = b.typbasetype WHERE b.typtype = 'd') "
-    "SELECT oid::regtype::text FROM base WHERE typtype <> 'd'"
 )
 
 
@@ -146,13 +134,11 @@ async def column_type(
     """The base type of ``column`` in the dataset's live table, None when absent."""
     if not _PLAIN_COLUMN.match(column):
         return None
-    return await session.scalar(
-        _COLUMN_TYPE,
-        {
-            "schema": tenant_data_schema(current_tenant_var.get()),
-            "table": table_name,
-            "column": column,
-        },
+    return await column_base_type(
+        session,
+        schema=tenant_data_schema(current_tenant_var.get()),
+        table=table_name,
+        column=column,
     )
 
 
