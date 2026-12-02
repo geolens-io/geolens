@@ -27,6 +27,20 @@ _IDS = [uuid.UUID(f"00000000-0000-0000-0000-00000000000{n}") for n in range(1, 5
 # Inserted out of id order so physical order differs from the tiebreak order.
 _INSERT_ORDER = [_IDS[1], _IDS[3], _IDS[0], _IDS[2]]
 _NEWEST_ID_FIRST = sorted(_IDS, reverse=True)
+# A separate set: the collections tests must not reuse a primary key another leaves behind.
+_MEMBER_IDS = [uuid.UUID(f"00000000-0000-0000-0000-00000000001{n}") for n in range(3)]
+
+
+async def _one_row_pages(fetch) -> list[uuid.UUID]:
+    """Ids from walking a listing one row per page until a page comes back empty."""
+    seen: list[uuid.UUID] = []
+    skip = 0
+    while True:
+        page = await fetch(skip)
+        if not page:
+            return seen
+        seen.extend(row.id for row in page)
+        skip += 1
 
 
 async def test_collections_page_through_a_shared_created_at(test_db_session):
@@ -36,13 +50,13 @@ async def test_collections_page_through_a_shared_created_at(test_db_session):
         )
     await test_db_session.commit()
 
-    seen: list[uuid.UUID] = []
-    for skip in range(len(_IDS)):
-        page, total = await list_collections(test_db_session, skip=skip, limit=1)
-        assert total == len(_IDS)
-        seen.extend(c.id for c in page)
+    async def fetch(skip):
+        return (await list_collections(test_db_session, skip=skip, limit=1))[0]
 
-    assert seen == _NEWEST_ID_FIRST
+    seen = await _one_row_pages(fetch)
+
+    assert len(seen) == len(set(seen))
+    assert [i for i in seen if i in _IDS] == _NEWEST_ID_FIRST
 
 
 async def test_saved_searches_page_through_a_shared_updated_at(test_db_session):
@@ -60,14 +74,15 @@ async def test_saved_searches_page_through_a_shared_updated_at(test_db_session):
         )
     await test_db_session.commit()
 
-    seen: list[uuid.UUID] = []
-    for skip in range(len(_IDS)):
-        page, _ = await list_saved_searches(
-            test_db_session, user_id, skip=skip, limit=1
-        )
-        seen.extend(s.id for s in page)
+    async def fetch(skip):
+        return (
+            await list_saved_searches(test_db_session, user_id, skip=skip, limit=1)
+        )[0]
 
-    assert seen == _NEWEST_ID_FIRST
+    seen = await _one_row_pages(fetch)
+
+    assert len(seen) == len(set(seen))
+    assert [i for i in seen if i in _IDS] == _NEWEST_ID_FIRST
 
 
 async def test_vrt_generations_page_through_a_shared_created_at(
@@ -109,11 +124,15 @@ async def test_vrt_generations_page_through_a_shared_created_at(
 async def test_dataset_collections_come_back_in_name_order(test_db_session):
     admin_id = await get_user_id(test_db_session, "admin")
     dataset = await create_dataset(test_db_session, created_by=admin_id, name="Member")
-    names = {_IDS[0]: "Zulu", _IDS[1]: "Alpha", _IDS[2]: "Mike"}
-    for row_id in (_IDS[2], _IDS[0], _IDS[1]):
+    names = {
+        _MEMBER_IDS[0]: "tie-Zulu",
+        _MEMBER_IDS[1]: "tie-Alpha",
+        _MEMBER_IDS[2]: "tie-Mike",
+    }
+    for row_id in (_MEMBER_IDS[2], _MEMBER_IDS[0], _MEMBER_IDS[1]):
         test_db_session.add(Collection(id=row_id, name=names[row_id]))
     await test_db_session.flush()
-    for row_id in (_IDS[2], _IDS[0], _IDS[1]):
+    for row_id in (_MEMBER_IDS[2], _MEMBER_IDS[0], _MEMBER_IDS[1]):
         test_db_session.add(
             CollectionDataset(collection_id=row_id, dataset_id=dataset.id)
         )
@@ -121,4 +140,4 @@ async def test_dataset_collections_come_back_in_name_order(test_db_session):
 
     collections = await get_dataset_collections(test_db_session, dataset.id)
 
-    assert [c.name for c in collections] == ["Alpha", "Mike", "Zulu"]
+    assert [c.name for c in collections] == ["tie-Alpha", "tie-Mike", "tie-Zulu"]

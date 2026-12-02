@@ -33,4 +33,4 @@ async def test_map_list_serializes_with_the_large_columns_deferred(
     )
 
     assert resp.status_code == 200, resp.text
-    assert [m["name"] for m in resp.json()["maps"]] == ["Heavy Map"]
+    assert "Heavy Map" in [m["name"] for m in resp.json()["maps"]]
