@@ -666,7 +666,7 @@ def feature_queryable_columns(
 ) -> dict[str, str]:
     """Map queryable property name -> postgres type for one feature table.
 
-    ``column_info`` rows come from the live information_schema
+    ``column_info`` rows come from the live schema
     (CatalogPort.get_column_info), NOT from the stored Dataset.column_info —
     same authority rule as live_property_columns: stored metadata
     can drift from the table on re-upload, and the filter's allowed set must

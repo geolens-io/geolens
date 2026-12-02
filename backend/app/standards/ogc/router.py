@@ -1024,8 +1024,8 @@ async def get_collection_items(
             else None
         )
         if sort_keys:
-            # A source that can't sort is refused before its columns are read:
-            # a materialized view's don't reach the queryables.
+            # A source that can't sort is refused before its columns are read,
+            # so it gets that 400 rather than a column error.
             await _require_sortable_source(db, dataset.table_name)
         live_columns = await _live_feature_columns(db, dataset.table_name)
         if sort_keys:

@@ -23,6 +23,14 @@ async def table_and_view(client: AsyncClient, test_db_session):
         test_db_session, created_by=admin_id
     )
     view_name = f"{table_ds.table_name}_mv"
+    domain = f"{table_ds.table_name}_dom"
+    await test_db_session.execute(text(f"CREATE DOMAIN data.{domain} AS text"))
+    await test_db_session.execute(
+        text(f"ALTER TABLE data.{table_ds.table_name} ADD COLUMN dom_col data.{domain}")
+    )
+    await test_db_session.execute(
+        text(f"UPDATE data.{table_ds.table_name} SET dom_col = name")
+    )
     await test_db_session.execute(
         text(
             f"CREATE MATERIALIZED VIEW data.{view_name} AS "
@@ -44,6 +52,8 @@ async def table_and_view(client: AsyncClient, test_db_session):
         text(f"DROP MATERIALIZED VIEW IF EXISTS data.{view_name}")
     )
     await _cleanup_table(test_db_session, table_ds.table_name)
+    await test_db_session.execute(text(f"DROP DOMAIN IF EXISTS data.{domain}"))
+    await test_db_session.commit()
 
 
 def _names(resp) -> list:
@@ -54,7 +64,7 @@ async def test_a_cql2_filter_matches_the_table(
     client: AsyncClient, table_and_view: tuple[Dataset, Dataset]
 ):
     table_ds, view_ds = table_and_view
-    params = {"filter": "name = 'Beta'"}
+    params = {"filter": "dom_col = 'Beta'"}
     expected = await client.get(f"/collections/{table_ds.id}/items", params=params)
     resp = await client.get(f"/collections/{view_ds.id}/items", params=params)
 
@@ -85,6 +95,7 @@ async def test_queryables_match_the_table(
     assert resp.status_code == expected.status_code == 200, resp.text
     assert resp.json()["properties"] == expected.json()["properties"]
     assert resp.json()["properties"]["price"] == {"type": "number"}
+    assert resp.json()["properties"]["dom_col"] == {"type": "string"}
 
 
 async def test_aggregate_matches_the_table(
