@@ -241,8 +241,10 @@ async def layer_sharing_gaps(
     read. The publish never widens a dataset it doesn't publish, and one it
     does publish is judged on the level, status and groups its entry leaves,
     owned by ``publisher_id`` when the entry creates it; either way those
-    readers see the map without the layer. A public map's datasets are
-    judged by the public rule instead."""
+    readers see the map without the layer. On a map shared with the
+    organization, the datasets the permission authority narrows get one
+    A056 for the map instead. A public map's datasets are judged by the
+    public rule instead."""
     messages = []
     if visibility == "internal":
         # The organization reads only a published, internal or public
@@ -257,8 +259,11 @@ async def layer_sharing_gaps(
         for layer in shown:
             if layer not in reached:
                 messages.append(_gap(layer, audience_phrase("internal")))
-            elif replace(layer, key=None) in narrowed:
-                messages.append(_policy_gap(layer))
+        titles = [
+            layer.title for layer in reached if replace(layer, key=None) in narrowed
+        ]
+        if titles:
+            messages.append(_policy_gap(list(dict.fromkeys(titles))))
     elif visibility == RESTRICTED_MAP_VISIBILITY and groups and shown:
         # An authority that can't answer would have every group lack every
         # layer.
@@ -346,18 +351,22 @@ def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
     )
 
 
-def _policy_gap(shown: ShownDataset) -> dict[str, Any]:
-    """A056 for a layer whose dataset is already shared with the organization
-    and the permission authority doesn't admit every account to: sharing it
-    further can't help."""
+def _policy_gap(titles: Sequence[str]) -> dict[str, Any]:
+    """One map-level A056 naming the datasets, already shared with the
+    organization, that the permission authority doesn't admit every account
+    to: sharing them further can't help, and the advice is the same for each."""
+    if len(titles) == 1:
+        datasets, them = f"the dataset {short(titles[0])}", "it"
+        fix = "Check the dataset's access policy, or lower the map's Sharing level."
+    else:
+        datasets, them = f"the datasets {listed(titles)}", "them"
+        fix = "Check those datasets' access policy, or lower the map's Sharing level."
     return message(
         SHARING_KEPT,
         "warning",
-        f"{_layer_name(shown)}: your organization's access policy may keep "
-        f"some accounts from the dataset {short(shown.title)!r}, so they "
-        "won't see the layer.",
-        fix="Check the dataset's access policy, or lower the map's Sharing level.",
-        layer=shown.key,
+        f"On this map, your organization's access policy may keep some accounts "
+        f"from {datasets}, so they won't see the layers drawn from {them}.",
+        fix=fix,
     )
 
 
