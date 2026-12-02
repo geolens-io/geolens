@@ -180,6 +180,8 @@ _EPSG_NAMES = [
     "urn:opengis:crs:EPSG::@",
     "http://www.opengis.net/def/crs/EPSG/0/@",
     "https://www.opengis.net/def/crs/EPSG/0/@",
+    "http://www.opengis.net/def/crs/EPSG/0/@/",
+    "https://opengis.net/def/crs/EPSG/9.8/@/",
     "http://www.opengis.net/def/crs/EPSG/9.8/@",
     "http://opengis.net/def/crs/EPSG/0/@",
     "http://www.opengis.net/def/crs/epsg/0/@",
@@ -220,6 +222,8 @@ _WGS84_DECLARATIONS = {
     _name("urn:ogc:def:crs:OGC::CRS84h"): None,
     _name("OGC:CRS84h"): None,
     _name("http://www.opengis.net/def/crs/OGC/0/CRS84h"): None,
+    _name("http://www.opengis.net/def/crs/OGC/1.3/CRS84/"): None,
+    _name("https://www.opengis.net/def/crs/OGC/0/CRS84h/"): None,
     _name("WGS84"): 4326,
     _name("wgs84"): 4326,
     '{"type":"OGC","properties":{"urn":"urn:ogc:def:crs:OGC:1.3:CRS84"}}': None,
@@ -250,6 +254,34 @@ _UNRESOLVED_DECLARATIONS = {
     "empty-object": ("{}", 4326),
     "a-number": ("27700", 4326),
     "an-array": ('["EPSG:4326"]', 4326),
+}
+# Near spellings of WGS 84 the scan refuses, with GDAL's answer for each. A
+# version is digit groups joined by single dots, and a URL takes one slash at
+# its end, no more.
+_WGS84_LOOKALIKES = {
+    _name("http://www.opengis.net/def/crs/EPSG/../4326"): 4326,
+    _name("http://www.opengis.net/def/crs/EPSG/./4979"): 4979,
+    _name("http://www.opengis.net/def/crs/EPSG/0./4326"): 4326,
+    _name("http://www.opengis.net/def/crs/EPSG/0..0/4326"): 4326,
+    _name("http://www.opengis.net/def/crs/EPSG/../4326/"): 4326,
+    _name("http://www.opengis.net/def/crs/EPSG/0/4326//"): 4326,
+    _name("http://www.opengis.net/def/crs/OGC/../CRS84"): None,
+    _name("http://www.opengis.net/def/crs/OGC/./CRS84h"): None,
+    _name("http://www.opengis.net/def/crs/OGC/1.3/CRS84//"): None,
+    _name("urn:ogc:def:crs:EPSG:.:4326"): 4326,
+    _name("urn:ogc:def:crs:EPSG:..:4979"): 4979,
+    _name("urn:ogc:def:crs:EPSG:.6:4326"): 4326,
+    _name("urn:ogc:def:crs:EPSG:6..6:4326"): 4326,
+    _name("urn:x-ogc:def:crs:EPSG:..:4326"): 4326,
+    _name("urn:opengis:crs:EPSG:.:4326"): 4326,
+    _name("urn:opengis:def:crs:EPSG:..:4326"): 4326,
+    _name("urn:ogc:def:crs:OGC:.:CRS84"): None,
+    _name("urn:ogc:def:crs:OGC:..:CRS84h"): None,
+    _name("urn:ogc:def:crs:OGC:1.:CRS84"): None,
+    _name("urn:x-ogc:def:crs:OGC:..:CRS84"): None,
+    _name("OGC:.:CRS84"): 4326,
+    '"http://www.opengis.net/def/crs/EPSG/../4326"': 4326,
+    '"urn:ogc:def:crs:OGC:.:CRS84"': 4326,
 }
 
 
@@ -376,6 +408,7 @@ class TestTheScan:
             '""',
             "'EPSG:27700'",
             "nan",
+            *_WGS84_LOOKALIKES,
         ],
     )
     def test_anything_short_of_a_listed_spelling_declares_another_crs(
@@ -763,6 +796,21 @@ class TestAgainstRealGdal:
         path = _CONTAINERS[container](tmp_path, _collection(after=f',"crs":{crs}'))
 
         assert await _gdal_srid(path) == gdal_answer
+        for info in (
+            await ogr.run_ogrinfo(str(path)),
+            await ogr.run_ogrinfo_preview(str(path)),
+        ):
+            assert (info["srid"], info.get("crs_unresolved")) == (None, True)
+
+    @pytest.mark.parametrize("crs", _WGS84_LOOKALIKES)
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_near_spelling_of_wgs84_is_reported_as_unresolved(
+        self, tmp_path, container, crs
+    ):
+        """GDAL's answer for each is pinned beside the flag."""
+        path = _CONTAINERS[container](tmp_path, _collection(after=f',"crs":{crs}'))
+
+        assert await _gdal_srid(path) == _WGS84_LOOKALIKES[crs]
         for info in (
             await ogr.run_ogrinfo(str(path)),
             await ogr.run_ogrinfo_preview(str(path)),

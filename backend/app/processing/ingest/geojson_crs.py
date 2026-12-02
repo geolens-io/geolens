@@ -100,20 +100,20 @@ _PROLOGS = (b"loadGeoJSON(", b"jsonp(")
 # EPSG 4326 and 4979 and OGC CRS84 and CRS84h in the short, URN and opengis
 # URL forms, lower-cased. Deliberately narrow. A spelling missing here costs
 # a prompt for the CRS; one here that meant another CRS would misplace data.
+# A version is digit groups joined by single dots, so no dot segment passes.
+_VERSION = rb"[0-9]+(?:\.[0-9]+)*"
 _WGS84_NAME = re.compile(
     rb"""
       (?: epsga?:\s*
-        | urn:(?:x-)?ogc:def:crs:epsg:(?:[0-9.]*:)?
-        | urn:opengis:(?:def:)?crs:epsg:(?:[0-9.]*:)?
-        | https?://(?:www\.)?opengis\.net/def/crs/epsg/[0-9.]+/
+        | urn:(?:x-)?ogc:def:crs:epsg:(?:(?:VERSION)?:)?
+        | urn:opengis:(?:def:)?crs:epsg:(?:(?:VERSION)?:)?
       ) (?:4326|4979)
-    | (?: urn:(?:x-)?ogc:def:crs:ogc:(?:[0-9.]*:)?
-        | https?://(?:www\.)?opengis\.net/def/crs/ogc/[0-9.]+/
-        | ogc:
-      )? crs84h?
+    | https?://(?:www\.)?opengis\.net/def/crs/
+      (?: epsg/VERSION/(?:4326|4979) | ogc/VERSION/crs84h? ) /?
+    | (?: urn:(?:x-)?ogc:def:crs:ogc:(?:(?:VERSION)?:)? | ogc: )? crs84h?
     | crs:84
     | wgs\ ?84
-    """,
+    """.replace(b"VERSION", _VERSION),
     re.X,
 )
 _WGS84_CODES = (4326, 4979)
