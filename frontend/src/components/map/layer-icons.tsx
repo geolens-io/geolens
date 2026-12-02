@@ -117,28 +117,73 @@ function HeatmapIcon({ colors, layerId, opacityStyle, ramp }: IconSubProps) {
   );
 }
 
+const DASH_UNIT = 1.5;
+// Space left between neighbouring halos of a dot, in user units.
+const HALO_CLEARANCE = 1;
+// Smallest dot the forced-colors icon draws, in user units.
+const MIN_DOT = 1;
+
+interface LineStrokePart {
+  array?: string;
+  offset?: number;
+  cap: 'butt' | 'round';
+  /** Dot parts shrink with their halo so neighbouring halos stay apart. */
+  scale: number;
+}
+
+/**
+ * Splits a dash pattern into the strokes that draw it. A zero-length dash is a
+ * dot, drawn by round caps; a real dash needs butt caps so its caps don't close
+ * the gaps beside it, so a mixed pattern is drawn as one stroke of each.
+ */
+function lineStrokeParts(pattern: number[] | undefined, strokeWidth: number): LineStrokePart[] {
+  if (!pattern) return [{ cap: 'round', scale: 1 }];
+  const expanded = (pattern.length % 2 ? [...pattern, ...pattern] : pattern).map((v) => v * DASH_UNIT);
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < expanded.length; i += 2) pairs.push([expanded[i], expanded[i + 1]]);
+  const whole = expanded.join(' ');
+  const dotAt = pairs.findIndex(([dash]) => dash === 0);
+  if (dotAt < 0) return [{ array: whole, cap: 'butt', scale: 1 }];
+
+  const gaps = pairs.map(([, gap]) => gap).filter((gap) => gap > 0);
+  const gap = gaps.length ? Math.min(...gaps) : Infinity;
+  // The map joins dots a line-width apart or less, so the icon draws them joined.
+  // Otherwise the dot keeps at least MIN_DOT user units, even if its halos then touch.
+  const fitted = (gap - HALO_CLEARANCE) / (strokeWidth + 2);
+  const scale = gap <= DASH_UNIT ? 1 : Math.min(1, Math.max(MIN_DOT / strokeWidth, fitted));
+  if (pairs.every(([dash]) => dash === 0)) return [{ array: whole, cap: 'round', scale }];
+
+  const rotated = [...pairs.slice(dotAt), ...pairs.slice(0, dotAt)];
+  const merged: number[] = [];
+  for (const [dash, gap] of rotated) {
+    if (dash === 0) merged.push(0, gap);
+    else merged[merged.length - 1] += dash + gap;
+  }
+  const before = pairs.slice(0, dotAt).reduce((sum, [dash, gap]) => sum + dash + gap, 0);
+  return [
+    { array: whole, cap: 'butt', scale: 1 },
+    { array: merged.join(' '), offset: -before, cap: 'round', scale },
+  ];
+}
+
 function LineIcon({ colors, layerId, opacityStyle, styleHints, swatch, discrete }: IconSubProps) {
   const rawSW = styleHints?.strokeWidth;
   const svgStrokeWidth = rawSW !== undefined ? (rawSW <= 1.5 ? 2 : rawSW > 4 ? 4.5 : 3) : 3;
   const color = colors[0] ?? MAP_COLORS.icon.fallback;
   const hasGradient = colors.length > 1;
   const gradientId = `layer-grad-${layerId}`;
-  const dashArray = styleHints?.dashPattern
-    ? styleHints.dashPattern.map((v) => v * 1.5).join(' ')
-    : undefined;
-  // Round caps would grow each dash lengthwise and close a tight gap, so a
-  // dashed halo, knockout and line keep butt caps. A zero-length painted
-  // segment is drawn entirely by its caps, so that pattern keeps them.
-  const dashes = styleHints?.dashPattern;
-  const paintedDashes = dashes && (dashes.length % 2 ? dashes : dashes.filter((_, i) => i % 2 === 0));
-  const lineCap = dashArray && !paintedDashes?.includes(0) ? 'butt' : 'round';
+  const parts = lineStrokeParts(styleHints?.dashPattern, svgStrokeWidth);
   const strokeColor = hasGradient ? `url(#${gradientId})` : color;
 
   return (
     <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center" style={opacityStyle}>
       <svg width="14" height="14" viewBox="0 0 14 14" className={`h-3.5 w-3.5 ${KEEP_DATA_COLOR}`}>
-        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={svgStrokeWidth + 2} strokeLinecap={lineCap} strokeDasharray={dashArray} className={`${UNDERLAY} stroke-[CanvasText]`} />
-        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={svgStrokeWidth} strokeLinecap={lineCap} strokeDasharray={dashArray} className={KNOCKOUT} />
+        {parts.map((part, i) => (
+          <line key={`u${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={(svgStrokeWidth + 2) * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={`${UNDERLAY} stroke-[CanvasText]`} />
+        ))}
+        {parts.map((part, i) => (
+          <line key={`k${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={svgStrokeWidth * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={KNOCKOUT} />
+        ))}
         {hasGradient && (
           <defs>
             {/* userSpaceOnUse, not the objectBoundingBox default: a horizontal
@@ -153,7 +198,15 @@ function LineIcon({ colors, layerId, opacityStyle, styleHints, swatch, discrete 
             </linearGradient>
           </defs>
         )}
-        <line x1="1" y1="7" x2="13" y2="7" stroke={strokeColor} strokeOpacity={fillOpacityOf(swatch)} strokeWidth={svgStrokeWidth} strokeLinecap={lineCap} strokeDasharray={dashArray} />
+        {parts.map((part, i) => (
+          // The dot shrinks only in forced colors, where its halo needs the room.
+          <line
+            key={`f${i}`} x1="1" y1="7" x2="13" y2="7" stroke={strokeColor} strokeOpacity={fillOpacityOf(swatch)}
+            strokeWidth={svgStrokeWidth} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset}
+            className={part.scale < 1 ? 'forced-colors:[stroke-width:var(--dot-width)]' : undefined}
+            style={part.scale < 1 ? ({ '--dot-width': svgStrokeWidth * part.scale } as React.CSSProperties) : undefined}
+          />
+        ))}
       </svg>
     </span>
   );

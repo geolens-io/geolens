@@ -502,12 +502,99 @@ describe('layer icons in forced colors', () => {
     expect(lines[2].getAttribute('stroke-dasharray')).toBe('6 3');
   });
 
-  it.each([[[0, 4]], [[3, 0, 1]]])('keeps round caps on the halo of a pattern with a zero-length dash %j', (dashPattern) => {
+  const iconLines = (dashPattern: number[], strokeWidth?: number) => {
     const { container } = render(
-      <ColorizedGeometryIcon geometryType="LINESTRING" colors={['#ff5a5f']} layerId="k" styleHints={{ dashPattern }} />,
+      <ColorizedGeometryIcon geometryType="LINESTRING" colors={['#ff5a5f']} layerId="k" styleHints={{ dashPattern, strokeWidth }} />,
     );
-    const lines = Array.from(container.querySelectorAll('svg[viewBox="0 0 14 14"] line'));
+    return Array.from(container.querySelectorAll('svg[viewBox="0 0 14 14"] line'));
+  };
+  const num = (l: Element, name: string) => Number(l.getAttribute(name));
+
+  it('keeps round caps on the halo of a dotted pattern', () => {
+    const lines = iconLines([0, 4]);
     expect(lines.map((l) => l.getAttribute('stroke-linecap'))).toEqual(['round', 'round', 'round']);
+    expect(lines[2].getAttribute('stroke-dasharray')).toBe('0 6');
+  });
+
+  it('shrinks a tightly spaced dot and its halo so neighbouring halos stay apart', () => {
+    const [underlay, knockout, dot] = iconLines([0, 2], 1.5);
+    const gap = 3;
+    const halo = num(underlay, 'stroke-width');
+    expect(halo).toBeLessThan(gap);
+    expect(gap - halo).toBeGreaterThan(0);
+    expect(num(knockout, 'stroke-width')).toBeCloseTo(halo - 2 * (halo / 4), 5);
+    // Outside forced colors the dot keeps its authored width.
+    expect(dot.getAttribute('stroke-width')).toBe('2');
+    expect((dot as SVGElement).style.getPropertyValue('--dot-width')).toBe(String(num(knockout, 'stroke-width')));
+    expect(dot.getAttribute('class')).toContain('forced-colors:[stroke-width:var(--dot-width)]');
+  });
+
+  it.each([
+    ['single', [0, 2]],
+    ['doubled', [0, 2, 0, 2]],
+  ])('draws a %s dot pattern with a halo of 2 and a dot of 1 at width 1.5', (_name, pattern) => {
+    const lines = iconLines(pattern, 1.5);
+    expect(lines.map((l) => num(l, 'stroke-width'))).toEqual([2, 1, 2]);
+    expect((lines[2] as SVGElement).style.getPropertyValue('--dot-width')).toBe('1');
+  });
+
+  it('scales a pattern with differing gaps against the shortest one', () => {
+    const lines = iconLines([0, 4, 0, 2], 1.5);
+    expect(lines.map((l) => num(l, 'stroke-width'))).toEqual([2, 1, 2]);
+  });
+
+  it('expands an odd-length pattern before measuring its gaps', () => {
+    // [0, 2, 4] repeats as [0, 2, 4, 0, 2, 4]: a dot, a gap of 3, then a dash.
+    const lines = iconLines([0, 2, 4], 1.5);
+    expect(lines).toHaveLength(6);
+    expect(lines[4].getAttribute('stroke-dasharray')).toBe('0 3 6 0 3 6');
+    // Underlay, knockout and foreground, each as a dash stroke then a dot stroke.
+    expect(lines.map((l) => num(l, 'stroke-width'))).toEqual([4, 2, 2, 1, 2, 2]);
+    expect(lines[5].getAttribute('stroke-dasharray')).toBe('0 18');
+  });
+
+  it.each([[0.5], [0.667], [1]])('draws dots a line-width apart or less joined, as the map does: gap %s', (gap) => {
+    const lines = iconLines([0, gap], 3);
+    expect(lines.map((l) => num(l, 'stroke-width'))).toEqual([5, 3, 3]);
+    expect(lines[2].getAttribute('class')).toBeNull();
+  });
+
+  it.each([
+    [1.2, 1.5, 1 / 1.5],
+    [1.2, 3, 1 / 3],
+    [1.5, 3, 1 / 3],
+  ])('keeps a dot at least 1 unit wide: gap %s at width %s', (gap, width, _scale) => {
+    const lines = iconLines([0, gap], width);
+    const svg = width <= 1.5 ? 2 : 3;
+    const widths = lines.map((l) => num(l, 'stroke-width'));
+    expect(widths.every((w) => w > 0)).toBe(true);
+    expect(widths[1]).toBeGreaterThanOrEqual(1 - 1e-9);
+    expect(widths[1]).toBeLessThan(svg + 1e-9);
+  });
+
+  it('leaves a dot with room to spare at its authored size', () => {
+    const lines = iconLines([0, 4], 1.5);
+    expect(lines.map((l) => l.getAttribute('stroke-width'))).toEqual(['4', '2', '2']);
+    expect(lines[2].getAttribute('class')).toBeNull();
+  });
+
+  it('draws the dots and dashes of a mixed pattern with separate caps', () => {
+    const lines = iconLines([0, 2, 4, 2], 3);
+    // Underlays, then knockouts, then foregrounds: a butt dash stroke and a round dot stroke each.
+    expect(lines).toHaveLength(6);
+    const caps = lines.map((l) => l.getAttribute('stroke-linecap'));
+    expect(caps).toEqual(['butt', 'round', 'butt', 'round', 'butt', 'round']);
+    const [dash, dots] = [lines[4], lines[5]];
+    expect(dash.getAttribute('stroke-dasharray')).toBe('0 3 6 3');
+    // The dot stroke paints only zero-length dots: the dash and both gaps merge into its gap.
+    expect(dots.getAttribute('stroke-dasharray')).toBe('0 12');
+    expect(dots.getAttribute('stroke-dashoffset')).toBe('0');
+  });
+
+  it('keeps a mixed pattern dot in phase when the dot is not first', () => {
+    const lines = iconLines([4, 2, 0, 2], 3);
+    expect(lines[5].getAttribute('stroke-dasharray')).toBe('0 12');
+    expect(lines[5].getAttribute('stroke-dashoffset')).toBe('-9');
   });
 
   it('keeps round caps on a solid line halo', () => {
