@@ -11,6 +11,7 @@ from typing import Any
 import structlog
 from sqlalchemy import select, text
 
+from app.core.failure_reason import FixedReason
 from app.core.geo import crs_columns
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.jobs.models import UNPUBLISHED_STORAGE_KEYS_FIELD
@@ -50,6 +51,14 @@ def _friendly_raster_open_failure_message(original_filename: "str | None") -> st
     )
 
 
+RASTER_MULTIPLE_IMAGES = FixedReason(
+    "The file holds {images} images (TIFF pages, a thumbnail page included, or "
+    "subdatasets), so it was not imported: save each image you need as its own "
+    "file and upload it on its own.",
+    code="raster_multiple_images",
+)
+
+
 def inspect_source_raster(
     file_path: str,
     *,
@@ -58,7 +67,7 @@ def inspect_source_raster(
 ) -> dict:
     """``inspect_raster`` on a staged upload, refusing with a message of ours.
 
-    Refuses a file that holds more than one image. The refusal lands in
+    Refuses a file that holds more than one image. A refusal lands in
     ``IngestJob.error_message``, so it names the upload by
     ``original_filename`` alone: never the staging path, and nothing the
     probe read.
@@ -82,13 +91,7 @@ def inspect_source_raster(
     # upload be deleted, so importing would silently drop the rest.
     images = inspection["metadata"].get("subdataset_count", 0)
     if images > 1:
-        name = os.path.basename(original_filename) if original_filename else None
-        subject = f"'{name}'" if name else "The uploaded file"
-        raise ValueError(
-            f"{subject} holds {images} images (TIFF pages, a thumbnail page "
-            "included, or subdatasets), so it was not imported: save each image "
-            "you need as its own file and upload it on its own."
-        )
+        raise ValueError(RASTER_MULTIPLE_IMAGES.fill(images=images))
     return inspection
 
 

@@ -1,4 +1,4 @@
-"""A VRT build fails, naming the member, when gdalbuildvrt would leave one out."""
+"""A VRT build fails with a coded reason naming the members gdalbuildvrt would leave out."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import rasterio
 from affine import Affine
 from rasterio.transform import from_bounds
 
+from app.core.failure_reason import FixedReason
 from app.processing.raster.vrt import VrtMemberRejected, build_vrt
 
 pytestmark = pytest.mark.skipif(
@@ -44,17 +45,43 @@ def _tif(
     return str(path)
 
 
+def _reason(exc_info) -> tuple[str, str]:
+    reason = exc_info.value.args[0]
+    assert isinstance(reason, FixedReason)
+    return reason.code, str(reason)
+
+
 @pytest.mark.parametrize(
-    "vrt_type,member,reason",
+    "vrt_type,member,code,reason",
     [
-        ("mosaic", {"palette": True}, "a different band color interpretation"),
-        ("mosaic", {"epsg": 3857}, "a different coordinate reference system"),
-        ("mosaic", {"bands": 3}, "a different number of bands"),
-        ("band_stack", {"epsg": 3857}, "a different coordinate reference system"),
+        (
+            "mosaic",
+            {"palette": True},
+            "vrt_member_color_interpretation_differs",
+            "a different band color interpretation",
+        ),
+        (
+            "mosaic",
+            {"epsg": 3857},
+            "vrt_member_crs_differs",
+            "a different coordinate reference system",
+        ),
+        (
+            "mosaic",
+            {"bands": 3},
+            "vrt_member_band_count_differs",
+            "a different number of bands",
+        ),
+        (
+            "band_stack",
+            {"epsg": 3857},
+            "vrt_member_crs_differs",
+            "a different coordinate reference system",
+        ),
     ],
 )
 def test_a_member_gdalbuildvrt_would_skip_fails_the_build(
-    tmp_path, vrt_type, member, reason
+    tmp_path, vrt_type, member, code, reason
 ) -> None:
     members = [
         _tif(tmp_path / "a.tif"),
@@ -71,11 +98,11 @@ def test_a_member_gdalbuildvrt_would_skip_fails_the_build(
             member_names=["first", "second", "third"],
         )
 
-    message = str(exc_info.value)
-    assert message == (
-        f"The VRT was not built: member third has {reason} from the first member."
+    assert _reason(exc_info) == (
+        code,
+        f"The VRT was not built: member first has {reason} from member(s) third.",
     )
-    assert str(tmp_path) not in message
+    assert str(tmp_path) not in str(exc_info.value)
 
 
 def test_an_odd_first_member_is_the_one_named(tmp_path) -> None:
@@ -94,9 +121,10 @@ def test_an_odd_first_member_is_the_one_named(tmp_path) -> None:
             member_names=["first", "second", "third"],
         )
 
-    assert str(exc_info.value) == (
+    assert _reason(exc_info) == (
+        "vrt_member_color_interpretation_differs",
         "The VRT was not built: member first has a different band color "
-        "interpretation from members second, third."
+        "interpretation from member(s) second, third.",
     )
 
 
@@ -119,7 +147,7 @@ def _write(path: Path, transform, size: int = 8, **options) -> str:
     return str(path)
 
 
-def _rejection(tmp_path, members, strategy="finest") -> str:
+def _rejection(tmp_path, members, strategy="finest") -> tuple[str, str]:
     with pytest.raises(VrtMemberRejected) as exc_info:
         build_vrt(
             "mosaic",
@@ -128,7 +156,7 @@ def _rejection(tmp_path, members, strategy="finest") -> str:
             strategy,
             member_names=["first", "second", "third"][: len(members)],
         )
-    return str(exc_info.value)
+    return _reason(exc_info)
 
 
 def test_members_rejected_on_their_own_are_each_named(tmp_path) -> None:
@@ -139,8 +167,23 @@ def test_members_rejected_on_their_own_are_each_named(tmp_path) -> None:
     ]
 
     assert _rejection(tmp_path, members) == (
-        "The VRT was not built: member second is stored south-up; member third "
-        "is stored south-up."
+        "vrt_member_not_north_up",
+        "The VRT was not built: member(s) second, third are not georeferenced "
+        "north-up without rotation, as every member of a mosaic must be.",
+    )
+
+
+def test_members_left_out_for_different_reasons_share_one_sentence(tmp_path) -> None:
+    members = [
+        _write(tmp_path / "north_up.tif", Affine(0.125, 0, 0, 0, -0.125, 1)),
+        _write(tmp_path / "south_up.tif", Affine(0.125, 0, 1, 0, 0.125, 0)),
+        _tif(tmp_path / "web.tif", west=2.0, epsg=3857),
+    ]
+
+    assert _rejection(tmp_path, members) == (
+        "vrt_member_rejected",
+        "The VRT was not built: member(s) second, third can't be combined with "
+        "member first.",
     )
 
 
@@ -156,8 +199,9 @@ def test_color_tables_of_different_sizes_name_the_member(tmp_path) -> None:
     ]
 
     assert _rejection(tmp_path, members) == (
-        "The VRT was not built: member second has a different color table from "
-        "the first member."
+        "vrt_member_color_table_differs",
+        "The VRT was not built: member first has a different color table from "
+        "member(s) second.",
     )
 
 
@@ -168,8 +212,9 @@ def test_a_member_the_resolution_rounds_away_fails_the_build(tmp_path) -> None:
     ]
 
     assert _rejection(tmp_path, members, "coarsest") == (
-        "The VRT was not built: member second would be left out of it, as a "
-        "member smaller than one pixel at the chosen resolution is."
+        "vrt_member_below_one_pixel",
+        "The VRT was not built: member(s) second would be left out of it, as a "
+        "member smaller than one pixel at the chosen resolution is.",
     )
 
 
@@ -185,8 +230,9 @@ def test_a_member_that_cannot_be_opened_fails_the_build(tmp_path) -> None:
             member_names=["first", "second"],
         )
 
-    assert str(exc_info.value) == (
-        "The VRT was not built: member second could not be opened."
+    assert _reason(exc_info) == (
+        "vrt_member_unreadable",
+        "The VRT was not built: member(s) second could not be opened.",
     )
 
 

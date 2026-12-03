@@ -115,6 +115,68 @@ describe('describeFailureReason', () => {
     expect(describeFailureReason(stored, 'Something went wrong', code)).toContain(text);
   });
 
+  it.each([
+    [
+      'raster_multiple_images',
+      'The file holds 3 images (TIFF pages, a thumbnail page included, or subdatasets), so it was not imported: save each image you need as its own file and upload it on its own.',
+      'Die Datei enthält 3 Bilder',
+    ],
+    [
+      'arcgis_layer_too_large',
+      'The ArcGIS layer reports 2147483648 features, more than an import can hold (2147483647).',
+      'Der ArcGIS-Layer meldet 2147483648 Features, mehr als ein Import aufnehmen kann (2147483647).',
+    ],
+    [
+      'vrt_member_crs_differs',
+      'The VRT was not built: member a1 has a different coordinate reference system from member(s) b2, c3.',
+      'Mitglied a1 hat ein anderes Koordinatenreferenzsystem als diese Mitglieder: b2, c3.',
+    ],
+    [
+      'vrt_member_band_count_differs',
+      'The VRT was not built: member a1 has a different number of bands from member(s) b2.',
+      'Mitglied a1 hat eine andere Anzahl von Bändern als diese Mitglieder: b2.',
+    ],
+    [
+      'vrt_member_data_type_differs',
+      'The VRT was not built: member a1 has a different band data type from member(s) b2.',
+      'Mitglied a1 hat einen anderen Banddatentyp als diese Mitglieder: b2.',
+    ],
+    [
+      'vrt_member_color_interpretation_differs',
+      'The VRT was not built: member a1 has a different band color interpretation from member(s) b2.',
+      'Mitglied a1 hat eine andere Farbinterpretation der Bänder als diese Mitglieder: b2.',
+    ],
+    [
+      'vrt_member_color_table_differs',
+      'The VRT was not built: member a1 has a different color table from member(s) b2.',
+      'Mitglied a1 hat eine andere Farbtabelle als diese Mitglieder: b2.',
+    ],
+    [
+      'vrt_member_not_north_up',
+      'The VRT was not built: member(s) b2 are not georeferenced north-up without rotation, as every member of a mosaic must be.',
+      'wie es jedes Mitglied eines Mosaiks sein muss: b2.',
+    ],
+    [
+      'vrt_member_unreadable',
+      'The VRT was not built: member(s) b2, c3 could not be opened.',
+      'Diese Mitglieder konnten nicht geöffnet werden: b2, c3.',
+    ],
+    [
+      'vrt_member_below_one_pixel',
+      'The VRT was not built: member(s) c3 would be left out of it, as a member smaller than one pixel at the chosen resolution is.',
+      'kleiner als ein Pixel ist, wegfällt: c3.',
+    ],
+    [
+      'vrt_member_rejected',
+      "The VRT was not built: member(s) b2, c3 can't be combined with member a1.",
+      'Diese Mitglieder lassen sich nicht mit Mitglied a1 kombinieren: b2, c3.',
+    ],
+  ])("shows the raster or ArcGIS refusal %s in the reader's language", async (code, stored, text) => {
+    await changeTestLanguage('de');
+
+    expect(describeFailureReason(stored, 'Something went wrong', code)).toContain(text);
+  });
+
   it('names a header the server joined onto one line', () => {
     const stored =
       "The replacement lacks the columns this dataset's geometry is built from (Lat: Deg, lon), so nothing was changed. Add them to the file, or import the file as a new dataset instead.";

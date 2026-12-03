@@ -32,7 +32,7 @@ import structlog
 from sqlalchemy import select
 
 from app.core.db.tenant_session import tenant_task
-from app.core.failure_reason import FixedReason
+from app.core.failure_reason import FixedReason, failure_code, redact_failure_reason
 from app.core.runtime.staging import RASTER_SCRATCH_PREFIX
 from app.platform.catalog_locks import CATALOG_LOCK_CONFLICT_CODE, CatalogLockConflict
 from app.platform.jobs.heartbeat import StaleIngestAttempt
@@ -100,7 +100,7 @@ def _raster_refresh_error_code(exc: BaseException) -> str:
     """
     if isinstance(exc, CatalogLockConflict):
         return CATALOG_LOCK_CONFLICT_CODE
-    return "raster_refresh_failed"
+    return failure_code(redact_failure_reason(exc)) or "raster_refresh_failed"
 
 
 class RasterReplaceError(Exception):

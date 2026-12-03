@@ -860,9 +860,10 @@ async def test_a_member_the_build_would_skip_fails_the_run_naming_it(
     ).scalar_one()
     await session.refresh(job)
     assert job.status == "failed"
+    assert job.error_code == "vrt_member_color_interpretation_differs"
     assert job.error_message == (
-        f"The VRT was not built: member {added_id} has a different band color "
-        "interpretation from the first member."
+        f"The VRT was not built: member {original_ids[0]} has a different band "
+        f"color interpretation from member(s) {added_id}."
     )
 
 

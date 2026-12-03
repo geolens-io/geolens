@@ -12,6 +12,7 @@ from rasterio.enums import Resampling
 from rasterio.transform import from_bounds
 from sqlalchemy import select
 
+from app.core.failure_reason import failure_code, redact_failure_reason
 from app.platform.jobs.models import IngestJob
 from app.processing.ingest.tasks_raster_common import inspect_source_raster
 
@@ -64,13 +65,25 @@ def test_a_two_page_tiff_is_refused_with_its_page_count(tmp_path) -> None:
     with pytest.raises(ValueError) as exc_info:
         inspect_source_raster(source, original_filename="scan.tif")
 
-    message = str(exc_info.value)
-    assert message == (
-        "'scan.tif' holds 2 images (TIFF pages, a thumbnail page included, or "
+    reason = redact_failure_reason(exc_info.value)
+    assert failure_code(reason) == "raster_multiple_images"
+    assert reason == (
+        "The file holds 2 images (TIFF pages, a thumbnail page included, or "
         "subdatasets), so it was not imported: save each image you need as its "
         "own file and upload it on its own."
     )
-    assert str(tmp_path) not in message
+
+
+def test_a_replacement_holding_several_images_reports_its_code_on_the_run(
+    tmp_path,
+) -> None:
+    from app.processing.ingest.tasks_raster_replace import _raster_refresh_error_code
+
+    source = _two_pages(tmp_path / "scan.tif")
+    with pytest.raises(ValueError) as exc_info:
+        inspect_source_raster(source, original_filename="scan.tif")
+
+    assert _raster_refresh_error_code(exc_info.value) == "raster_multiple_images"
 
 
 def test_a_thumbnail_page_counts_as_an_image(tmp_path) -> None:
@@ -150,5 +163,6 @@ async def test_the_ingest_fails_and_keeps_the_upload(test_db_session, tmp_path) 
     await test_db_session.refresh(job)
     assert job.status == "failed"
     assert job.dataset_id is None
-    assert "holds 2 images" in (job.error_message or "")
+    assert job.error_code == "raster_multiple_images"
+    assert (job.error_message or "").startswith("The file holds 2 images")
     assert Path(source).exists()

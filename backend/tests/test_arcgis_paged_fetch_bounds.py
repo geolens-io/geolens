@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.core.failure_reason import failure_code, redact_failure_reason
 from app.processing.ingest import ogr
 from app.processing.ingest.tasks_arcgis import run_paged_arcgis_service_fetch
 
@@ -51,9 +52,11 @@ async def test_a_count_past_what_the_table_can_hold_is_refused_at_the_probe(
     with pytest.raises(ogr.IngestionError) as exc_info:
         await _fetch_arcgis_import_page_info(_ARGS["source_url"], 0, None)
 
-    assert str(exc_info.value) == (
-        "The ArcGIS layer reports 2,147,483,648 features, more than an import "
-        "can hold (2,147,483,647)."
+    reason = redact_failure_reason(exc_info.value)
+    assert failure_code(reason) == "arcgis_layer_too_large"
+    assert reason == (
+        "The ArcGIS layer reports 2147483648 features, more than an import "
+        "can hold (2147483647)."
     )
 
 

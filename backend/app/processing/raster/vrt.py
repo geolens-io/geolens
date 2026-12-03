@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from app.core.failure_reason import FixedReason
 from app.core.geo import LON_EPSILON_DEGREES, wrap_longitude
 
 # Re-exported. The clamps live in platform/ so modules/catalog/ can reach them;
@@ -399,45 +400,78 @@ class VrtMemberRejected(RuntimeError):
 
 # gdalbuildvrt's reasons for leaving a member out, matched by a fragment so
 # the message states the category and repeats nothing read from the member.
-# These compare a member with the first one.
-_COMPARED_REASONS: tuple[tuple[str, str], ...] = (
-    ("projection", "coordinate reference system"),
-    ("band numbers", "number of bands"),
-    ("data type", "band data type"),
-    ("color interpretation", "band color interpretation"),
-    ("color table", "color table"),
+# gdalbuildvrt compares every member with the first, so a difference names the
+# first and the members that differ from it, whichever is the odd one out.
+_CRS_DIFFERS = FixedReason(
+    "The VRT was not built: member {first} has a different coordinate reference system from "
+    "member(s) {members}.",
+    code="vrt_member_crs_differs",
 )
-# These are about the member alone.
-_OWN_REASONS: tuple[tuple[str, str], ...] = (
-    ("positive NS resolution", "is stored south-up"),
-    ("rotated", "has a rotated grid"),
-    ("ungeoreferenced", "has no georeferencing"),
+_BANDS_DIFFER = FixedReason(
+    "The VRT was not built: member {first} has a different number of bands from "
+    "member(s) {members}.",
+    code="vrt_member_band_count_differs",
+)
+_DATA_TYPE_DIFFERS = FixedReason(
+    "The VRT was not built: member {first} has a different band data type from "
+    "member(s) {members}.",
+    code="vrt_member_data_type_differs",
+)
+_COLOR_INTERPRETATION_DIFFERS = FixedReason(
+    "The VRT was not built: member {first} has a different band color interpretation from "
+    "member(s) {members}.",
+    code="vrt_member_color_interpretation_differs",
+)
+_COLOR_TABLE_DIFFERS = FixedReason(
+    "The VRT was not built: member {first} has a different color table from "
+    "member(s) {members}.",
+    code="vrt_member_color_table_differs",
+)
+_NOT_NORTH_UP = FixedReason(
+    "The VRT was not built: member(s) {members} are not georeferenced north-up "
+    "without rotation, as every member of a mosaic must be.",
+    code="vrt_member_not_north_up",
+)
+_SKIP_REASONS: tuple[tuple[str, FixedReason], ...] = (
+    ("projection", _CRS_DIFFERS),
+    ("band numbers", _BANDS_DIFFER),
+    ("data type", _DATA_TYPE_DIFFERS),
+    ("color interpretation", _COLOR_INTERPRETATION_DIFFERS),
+    ("color table", _COLOR_TABLE_DIFFERS),
+    ("positive NS resolution", _NOT_NORTH_UP),
+    ("rotated", _NOT_NORTH_UP),
+    ("ungeoreferenced", _NOT_NORTH_UP),
+)
+_UNREADABLE = FixedReason(
+    "The VRT was not built: member(s) {members} could not be opened.",
+    code="vrt_member_unreadable",
+)
+_LEFT_OUT = FixedReason(
+    "The VRT was not built: member(s) {members} would be left out of it, as a "
+    "member smaller than one pixel at the chosen resolution is.",
+    code="vrt_member_below_one_pixel",
+)
+_NOT_COMBINED = FixedReason(
+    "The VRT was not built: member(s) {members} can't be combined with member {first}.",
+    code="vrt_member_rejected",
 )
 # GDAL ends some reasons with a period before "Skipping" and some without.
 _SKIPPED_RE = re.compile(r"^Warning \d+: (?P<reason>.*?)\.? Skipping (?P<path>.+)$")
 _CANT_OPEN = "Can't open "
 _STRICT_REFUSAL = "gdalbuildvrt does not support "
-_LEFT_OUT = (
-    "would be left out of it, as a member smaller than one pixel at the chosen "
-    "resolution is"
-)
 
 
-def _skip_reason(reason: str) -> tuple[str | None, str]:
-    """What a skip says about its member: the differing property, if it is a
-    comparison with the first member, and the phrase that states it."""
-    for fragment, noun in _COMPARED_REASONS:
+def _skip_reason(reason: str) -> FixedReason:
+    """The sentence for a member GDAL skips for ``reason``."""
+    for fragment, sentence in _SKIP_REASONS:
         if fragment in reason:
-            return noun, f"has a different {noun} from the first member"
-    for fragment, phrase in _OWN_REASONS:
-        if fragment in reason:
-            return None, phrase
-    return None, "can't be combined with the first member"
+            return sentence
+    return _NOT_COMBINED
 
 
 def _skipped_members(
     cmd: list[str], source_paths: list[str], output_path: str
-) -> list[tuple[int, str | None, str]]:
+) -> list[tuple[int, FixedReason]]:
     """Each member a non-strict build leaves out, with its ``_skip_reason``.
 
     ``-strict`` reports why a build failed but not which member caused it,
@@ -453,42 +487,30 @@ def _skipped_members(
         result = run_gdal(check_cmd, env=gdal_safe_env(), tool="gdalbuildvrt")
     finally:
         Path(check_path).unlink(missing_ok=True)
-    skipped: list[tuple[int, str | None, str]] = []
+    skipped: list[tuple[int, FixedReason]] = []
     for line in result.stderr.splitlines():
         match = _SKIPPED_RE.match(line)
         if match is None:
             continue
         reason, path = match["reason"], match["path"]
         if path == "it" and reason.startswith(_CANT_OPEN):
-            path, noun, phrase = reason[len(_CANT_OPEN) :], None, "could not be opened"
+            path, sentence = reason[len(_CANT_OPEN) :], _UNREADABLE
         else:
-            noun, phrase = _skip_reason(reason)
+            sentence = _skip_reason(reason)
         if path in source_paths:
-            skipped.append((source_paths.index(path), noun, phrase))
+            skipped.append((source_paths.index(path), sentence))
     return skipped
 
 
 def _member_rejection(
-    skipped: list[tuple[int, str | None, str]], names: list[str]
-) -> str:
-    """The failure message for the members a build would leave out.
-
-    gdalbuildvrt compares every member with the first, so when it would skip
-    all the others for the same difference, the first is the odd one out.
-    """
-    nouns = {noun for _, noun, _ in skipped}
-    if (
-        len(nouns) == 1
-        and None not in nouns
-        and sorted(i for i, _, _ in skipped) == list(range(1, len(names)))
-    ):
-        plural = "s" if len(skipped) > 1 else ""
-        return (
-            f"The VRT was not built: member {names[0]} has a different "
-            f"{skipped[0][1]} from member{plural} {', '.join(names[1:])}."
-        )
-    parts = [f"member {names[i]} {phrase}" for i, _, phrase in skipped]
-    return "The VRT was not built: " + "; ".join(parts) + "."
+    skipped: list[tuple[int, FixedReason]], names: list[str]
+) -> FixedReason:
+    """The failure reason for the members a build would leave out."""
+    sentences = {sentence for _, sentence in skipped}
+    sentence = sentences.pop() if len(sentences) == 1 else _NOT_COMBINED
+    return sentence.fill(
+        first=names[0], members=", ".join(names[i] for i, _ in skipped)
+    )
 
 
 def _absent_members(output_path: str, source_paths: list[str]) -> list[int]:
@@ -568,7 +590,7 @@ def _build_vrt(
     absent = _absent_members(output_path, source_paths)
     if absent:
         raise VrtMemberRejected(
-            _member_rejection([(i, None, _LEFT_OUT) for i in absent], names)
+            _member_rejection([(i, _LEFT_OUT) for i in absent], names)
         )
     # Corrects the antimeridian frame after the build, from the XML
     # gdalbuildvrt wrote; opens nothing and no-ops unless sources straddle ±180.

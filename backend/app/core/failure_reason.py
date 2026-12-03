@@ -68,6 +68,14 @@ class FixedReason(str):
         reason.code = code
         return reason
 
+    def fill(self, **values: object) -> FixedReason:
+        """This sentence, as a template, with ``values`` filled in, under its code.
+
+        No redaction pass reads the values, so fill in only what this code
+        produced: counts and identifiers, never source text.
+        """
+        return type(self)(self.format(**values), code=self.code)
+
 
 def failure_code(reason: object) -> str | None:
     """The code of a fixed reason, or None for free text."""

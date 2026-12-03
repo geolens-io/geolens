@@ -6,9 +6,16 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.core.failure_reason import FixedReason
+
 
 # The staging table's `gid` (`-lco FID=gid`) is a 32-bit serial.
 _ARCGIS_MAX_IMPORT_FEATURES = (1 << 31) - 1
+ARCGIS_LAYER_TOO_LARGE = FixedReason(
+    "The ArcGIS layer reports {count} features, more than an import can hold "
+    "({limit}).",
+    code="arcgis_layer_too_large",
+)
 
 
 def refuse_oversized_arcgis_count(feature_count: int | None) -> None:
@@ -17,8 +24,9 @@ def refuse_oversized_arcgis_count(feature_count: int | None) -> None:
         from app.processing.ingest.ogr import IngestionError
 
         raise IngestionError(
-            f"The ArcGIS layer reports {feature_count:,} features, more than an "
-            f"import can hold ({_ARCGIS_MAX_IMPORT_FEATURES:,})."
+            ARCGIS_LAYER_TOO_LARGE.fill(
+                count=feature_count, limit=_ARCGIS_MAX_IMPORT_FEATURES
+            )
         )
 
 
