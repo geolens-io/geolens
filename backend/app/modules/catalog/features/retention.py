@@ -53,8 +53,11 @@ from app.platform.catalog_locks import (
 )
 from app.platform.extensions import get_catalog_port
 from app.platform.retention_column import (
+    RETENTION_COLUMN_MISSING,
+    RETENTION_COLUMN_NOT_TEMPORAL,
     TEMPORAL_TYPES,
     column_base_type,
+    retention_cleared_event,
     retention_column_loss,
 )
 from app.platform.sql_text import quote_ident_for_text
@@ -302,14 +305,14 @@ async def check_retention(
     if type_name is None:
         raise RetentionRefused(
             f"Column {retention.column!r} does not exist.",
-            code="retention_column_missing",
+            code=RETENTION_COLUMN_MISSING,
             values={"column": retention.column},
         )
     if type_name not in TEMPORAL_TYPES:
         raise RetentionRefused(
             f"Column {retention.column!r} is {type_name}; retention needs a "
             "date or timestamp column.",
-            code="retention_column_not_temporal",
+            code=RETENTION_COLUMN_NOT_TEMPORAL,
             values={"column": retention.column},
         )
     return cutoff_for(datetime.now(timezone.utc), retention.days, type_name)
@@ -606,16 +609,7 @@ async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
             "days": stored.retention_days,
             "reason": reason,
         }
-        await audit_emit_required(
-            session,
-            AuditEvent(
-                user_id=None,
-                action="metadata.edit",
-                resource_type="dataset",
-                resource_id=dataset_id,
-                details={"retention": None, "retention_cleared": lost},
-            ),
-        )
+        await audit_emit_required(session, retention_cleared_event(dataset_id, **lost))
         await session.commit()
     logger.warning("dataset_retention_turned_off", dataset_id=str(dataset_id), **lost)
     await invalidate_catalog_cache()

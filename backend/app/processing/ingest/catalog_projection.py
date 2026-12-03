@@ -15,7 +15,14 @@ from sqlalchemy import func, text, update
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
 from app.core.record_types import capabilities
-from app.platform.retention_column import column_base_type, retention_column_loss
+from app.platform.retention_column import (
+    RETENTION_COLUMN_MISSING,
+    RETENTION_COLUMN_NOT_TEMPORAL,
+    TEMPORAL_TYPES,
+    column_base_type,
+    retention_cleared_event,
+    retention_column_loss,
+)
 from app.platform.tile_columns import followed_tile_columns
 
 if TYPE_CHECKING:
@@ -166,11 +173,12 @@ async def project(
     feature table, or an unscored measurement, is refused before anything is
     written. The tile column list loses every column the table no longer has,
     and a column that returns under a dropped name stays off it. Retention is
-    turned off, with an audit row saying why, when the measurement found its
-    column gone or the dataset's live table no longer has it as a date or
-    timestamp, so a column that returns under that name deletes nothing until
-    someone sets retention again. The caller has already installed the table
-    this publication leaves live.
+    turned off, with an audit row saying why and no editor on the record, when
+    the measurement found its column gone or retyped to no date or timestamp,
+    or the dataset's live table no longer has it as one, so a column that
+    returns under that name deletes nothing until someone sets retention
+    again. The caller has already installed the table this publication leaves
+    live.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -221,10 +229,11 @@ async def project(
     if retention_lost is not None:
         # Both columns go together, as chk_datasets_retention pairs them. The
         # record carries the dataset's modification time, as a retention save
-        # advances it.
+        # advances it, and no user made this edit.
         dataset.retention_column = None
         dataset.retention_days = None
         dataset.record.updated_at = func.now()
+        dataset.record.updated_by = None
     extent_wkt = metadata.get("extent_wkt")
     dataset.srid = metadata.get("srid")
     dataset.geometry_type = geometry_type
@@ -262,20 +271,11 @@ async def project(
             geometry_type=geometry_type,
         )
     if retention_lost is not None:
-        from app.platform.audit import AuditEvent, audit_emit
+        from app.platform.audit import audit_emit
 
         # Last, since emitting flushes: the dataset row's changes above go out
         # in one UPDATE.
-        await audit_emit(
-            session,
-            AuditEvent(
-                user_id=None,
-                action="metadata.edit",
-                resource_type="dataset",
-                resource_id=dataset.id,
-                details={"retention": None, "retention_cleared": retention_lost},
-            ),
-        )
+        await audit_emit(session, retention_cleared_event(dataset.id, **retention_lost))
     return diff
 
 
@@ -284,16 +284,22 @@ async def _lost_retention(
 ) -> dict | None:
     """The retention setting this projection can no longer carry and why, else None.
 
-    Lost when ``diff`` lists its column as removed, whatever the live table
-    holds: a table measured before the write can have a column back under
-    that name by now. Otherwise judged on the live column's base type, as a
-    retention save and the retention run judge it. None without retention.
+    Lost when ``diff`` lists its column as removed, or as retyped to a type
+    that is no date or timestamp, whatever the live table holds: a table
+    measured before the write can have the column back by now. Otherwise
+    judged on the live column's base type, as a retention save and the
+    retention run judge it. None without retention.
     """
     column = dataset.retention_column
     if column is None:
         return None
     if any(gone["name"] == column for gone in diff.get("columns_removed") or ()):
-        reason = "retention_column_missing"
+        reason = RETENTION_COLUMN_MISSING
+    elif any(
+        change["name"] == column and change["new_type"] not in TEMPORAL_TYPES
+        for change in diff.get("type_changes") or ()
+    ):
+        reason = RETENTION_COLUMN_NOT_TEMPORAL
     else:
         reason = retention_column_loss(
             await column_base_type(

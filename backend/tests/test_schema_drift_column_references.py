@@ -424,9 +424,17 @@ async def _row_count(session, table: str) -> int:
 
 
 async def _registered_with_retention(
-    session, tables: list[str], *, seen_type: str = "timestamptz"
+    session,
+    tables: list[str],
+    *,
+    seen_type: str = "timestamptz",
+    stored_type: str = "timestamp with time zone",
 ) -> Dataset:
-    """A registered point table with one expired row, kept 30 days by ``seen_at``."""
+    """A registered point table with one expired row, kept 30 days by ``seen_at``.
+
+    ``stored_type`` is the catalog's type for ``seen_at``, as a measurement of
+    a ``seen_type`` column reads it.
+    """
     admin_id = await get_user_id(session, "admin")
     table = f"ds_{uuid.uuid4().hex[:12]}"
     tables.append(table)
@@ -442,7 +450,11 @@ async def _registered_with_retention(
         table_name=table,
         geometry_type="POINT",
         feature_count=1,
-        column_info=[*_SEEN_COLUMNS, {**_TWO_COLUMNS[1], "ordinal_position": 4}],
+        column_info=[
+            _SEEN_COLUMNS[0],
+            {**_SEEN_COLUMNS[1], "type": stored_type},
+            {**_TWO_COLUMNS[1], "ordinal_position": 4},
+        ],
         source_format=None,
         source_filename=None,
     )
@@ -536,11 +548,11 @@ async def domains():
 
 
 @pytest.mark.parametrize(
-    "chain",
+    ("chain", "stored_type"),
     [
-        ("date",),
-        ("timestamptz", "domain"),
-        ("date", "domain", "domain"),
+        (("date",), "date"),
+        (("timestamptz", "domain"), "timestamp with time zone"),
+        (("date", "domain", "domain"), "USER-DEFINED"),
     ],
     ids=["date", "domain", "domain-over-domain"],
 )
@@ -551,11 +563,14 @@ async def test_an_unchanged_refresh_keeps_retention_the_run_still_deletes_by(
     tables,
     domains,
     chain: tuple[str, ...],
+    stored_type: str,
 ) -> None:
     """A refresh of an unchanged table keeps retention on a date, a domain over a timestamp and a domain over a domain, and the next run deletes the expired row."""
     session = test_db_session
     seen_type = await domains(session, *chain)
-    dataset = await _registered_with_retention(session, tables, seen_type=seen_type)
+    dataset = await _registered_with_retention(
+        session, tables, seen_type=seen_type, stored_type=stored_type
+    )
 
     await _execute(session, await _dispatch(client, admin_auth_header, dataset.id))
 

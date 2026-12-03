@@ -11,6 +11,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, text
 
+from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import (
     AttributeMetadata,
     DatasetRelationship,
@@ -540,6 +541,96 @@ class TestFKRelationships:
             headers=admin_auth_header,
         )
         assert again.status_code == 409, again.text
+
+    async def test_a_repaired_join_column_turns_off_retention_on_it(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+    ):
+        """Repairing a dropped join column that carries retention clears the setting with its audit row and no editor named."""
+        admin_id = await get_user_id(test_db_session, "admin")
+        source = await create_dataset(
+            test_db_session, created_by=admin_id, name="Retention-Drop Source"
+        )
+        target = await create_dataset(
+            test_db_session, created_by=admin_id, name="Retention-Drop Target"
+        )
+        for ds in (source, target):
+            await test_db_session.execute(
+                text(
+                    f"CREATE TABLE data.{ds.table_name} "
+                    "(gid integer PRIMARY KEY, target_id timestamptz)"
+                )
+            )
+        await test_db_session.execute(
+            text(
+                f"INSERT INTO data.{source.table_name} (gid, target_id) "
+                "VALUES (1, '2026-01-01T00:00:00Z')"
+            )
+        )
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET retention_column = 'target_id', "
+                "retention_days = 30 WHERE id = :id"
+            ),
+            {"id": target.id},
+        )
+        await test_db_session.execute(
+            text("UPDATE catalog.records SET updated_by = :uid WHERE id = :id"),
+            {"uid": admin_id, "id": target.record_id},
+        )
+        await test_db_session.commit()
+        create_resp = await client.post(
+            f"/datasets/{source.id}/relationships/",
+            json={
+                "target_dataset_id": str(target.record_id),
+                "source_column": "target_id",
+                "target_column": "target_id",
+            },
+            headers=admin_auth_header,
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        rel_id = create_resp.json()["id"]
+        await test_db_session.execute(
+            text(f"ALTER TABLE data.{target.table_name} DROP COLUMN target_id")
+        )
+        await test_db_session.commit()
+
+        resp = await client.get(
+            f"/datasets/{source.id}/features/1/related/{rel_id}/",
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 409, resp.text
+
+        await test_db_session.rollback()
+        stored = (
+            await test_db_session.execute(
+                text(
+                    "SELECT d.retention_column, d.retention_days, r.updated_by "
+                    "FROM catalog.datasets d JOIN catalog.records r "
+                    "ON r.id = d.record_id WHERE d.id = :id"
+                ),
+                {"id": target.id},
+            )
+        ).one()
+        assert tuple(stored) == (None, None, None)
+        details = await test_db_session.scalars(
+            select(AuditLog.details).where(
+                AuditLog.action == "metadata.edit",
+                AuditLog.resource_id == target.id,
+            )
+        )
+        assert list(details) == [
+            {
+                "retention": None,
+                "retention_cleared": {
+                    "column": "target_id",
+                    "days": 30,
+                    "reason": "retention_column_missing",
+                },
+            }
+        ]
 
     async def test_a_repaired_join_column_retires_the_cached_tiles(
         self,
