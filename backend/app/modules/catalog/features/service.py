@@ -909,9 +909,10 @@ async def read_features_json(
         return result.all()
 
     rows = await read("WHERE gid = ANY(:gids)", {}, [])
-    # More rows than ids means a gid repeats, and a row sharing a matching
-    # row's gid may fail the filter, so only then is the filter read again.
-    if where is not None and len(rows) > len(gids):
+    # More rows than non-NULL ids means a gid repeats, and a row sharing a
+    # matching row's gid may fail the filter, so only then is the filter read
+    # again. A NULL id reads no row, so counting it could hide an extra row.
+    if where is not None and len(rows) > sum(gid is not None for gid in gids):
         rows = await read(
             f"WHERE ({where.sql}) AND gid = ANY(:gids)", where.binds, where.typed_binds
         )

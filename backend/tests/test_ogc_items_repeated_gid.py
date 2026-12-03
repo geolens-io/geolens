@@ -33,8 +33,8 @@ _CAT_1 = ["Alpha", "Delta", "Epsilon"]
 _IN_BOX = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]  # bbox -1,-1,31,31
 
 
-async def _base_table(session) -> str:
-    """A table holding ``_ROWS`` under a unique ``gid`` of its own, 1 to 6."""
+async def _base_table(session, rows=_ROWS) -> str:
+    """A table holding *rows* under a unique ``gid`` of its own, from 1."""
     table_name = f"test_repeat_{uuid.uuid4().hex[:8]}"
     await session.execute(
         text(
@@ -44,8 +44,9 @@ async def _base_table(session) -> str:
         )
     )
     values = ", ".join(
-        f"({i}, {gid}, ST_SetSRID(ST_MakePoint({x}, {x}), 4326), '{name}', {cat})"
-        for i, (gid, name, cat, x) in enumerate(_ROWS, start=1)
+        f"({i}, {'NULL' if gid is None else gid}, "
+        f"ST_SetSRID(ST_MakePoint({x}, {x}), 4326), '{name}', {cat})"
+        for i, (gid, name, cat, x) in enumerate(rows, start=1)
     )
     await session.execute(
         text(
@@ -57,20 +58,50 @@ async def _base_table(session) -> str:
     return table_name
 
 
-@pytest.fixture(params=["VIEW", "MATERIALIZED VIEW"])
-async def repeated(request, client: AsyncClient, test_db_session):
-    """A dataset over a view, or a materialized view, that repeats gids 1 and 3."""
-    base = await _base_table(test_db_session)
+async def _uncatalog(session, record_id) -> None:
+    """Delete a dataset's record, which cascades to the dataset."""
+    await session.execute(
+        text("DELETE FROM catalog.records WHERE id = :id"), {"id": record_id}
+    )
+    await session.commit()
+
+
+async def _shared_gid_view(session, kind: str, rows):
+    """A dataset over a *kind* of view whose ``gid`` is each row's shared gid."""
+    base = await _base_table(session, rows)
     view = f"{base}_v"
-    await test_db_session.execute(
+    await session.execute(
         text(
-            f"CREATE {request.param} data.{view} AS "  # noqa: S608
+            f"CREATE {kind} data.{view} AS "  # noqa: S608
             f"SELECT shared_gid AS gid, geom, geom_4326, name, cat FROM data.{base}"
         )
     )
-    yield await _cataloged(test_db_session, view, _COLUMNS, len(_ROWS))
-    await test_db_session.execute(text(f"DROP {request.param} IF EXISTS data.{view}"))
-    await _cleanup_table(test_db_session, base)
+    dataset = await _cataloged(session, view, _COLUMNS, len(rows))
+    record_id = dataset.record_id
+    yield dataset
+    await _uncatalog(session, record_id)
+    await session.execute(text(f"DROP {kind} IF EXISTS data.{view}"))
+    await _cleanup_table(session, base)
+
+
+@pytest.fixture(params=["VIEW", "MATERIALIZED VIEW"])
+async def repeated(request, client: AsyncClient, test_db_session):
+    """A dataset over a view, or a materialized view, that repeats gids 1 and 3."""
+    async for dataset in _shared_gid_view(test_db_session, request.param, _ROWS):
+        yield dataset
+
+
+# Gamma's gid is NULL and Alpha and Beta share gid 7.
+_NULL_GID_ROWS = [(7, "Alpha", 1, 0), (7, "Beta", 2, 10), (None, "Gamma", 1, 20)]
+
+
+@pytest.fixture(params=["VIEW", "MATERIALIZED VIEW"])
+async def null_gid(request, client: AsyncClient, test_db_session):
+    """A dataset over a view, or a materialized view, with a NULL gid."""
+    async for dataset in _shared_gid_view(
+        test_db_session, request.param, _NULL_GID_ROWS
+    ):
+        yield dataset
 
 
 @pytest.fixture
@@ -80,7 +111,10 @@ async def unique(client: AsyncClient, test_db_session):
     await test_db_session.execute(
         text(f"ALTER TABLE data.{base} DROP COLUMN shared_gid")
     )
-    yield await _cataloged(test_db_session, base, _COLUMNS, len(_ROWS))
+    dataset = await _cataloged(test_db_session, base, _COLUMNS, len(_ROWS))
+    record_id = dataset.record_id
+    yield dataset
+    await _uncatalog(test_db_session, record_id)
     await _cleanup_table(test_db_session, base)
 
 
@@ -119,6 +153,18 @@ async def test_a_row_sharing_a_matching_gid_is_left_out(
     assert _names(data) == ["Alpha"]
     assert data["numberReturned"] == data["numberMatched"] == 1
     assert _next(data) is None
+
+
+@pytest.mark.parametrize(
+    "params", [{"cat": "1"}, {"filter": "cat = 1"}], ids=["property", "cql2"]
+)
+async def test_a_null_gid_on_the_page_does_not_let_an_excluded_row_through(
+    client: AsyncClient, null_gid: Dataset, params: dict
+):
+    """The page's ids are 7 and NULL; Beta shares gid 7 and fails the filter."""
+    data = await _items(client, null_gid, **params)
+
+    assert _names(data) == ["Alpha"]
 
 
 async def test_rows_sharing_a_gid_that_all_match_are_each_served_once(
