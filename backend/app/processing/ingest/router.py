@@ -4,6 +4,7 @@ import asyncio
 import math
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 
 import structlog
 from pathlib import Path
@@ -36,6 +37,7 @@ from app.core.async_io import (
 )
 from app.modules.auth.dependencies import (
     get_current_active_user,
+    hold_preview_slot,
     require_mode_permission,
     require_permission,
 )
@@ -751,8 +753,11 @@ async def _preview_raster(
 
     file_size: int | None = None
     try:
-        inspection = await asyncio.to_thread(
-            probe.inspect_raster, file_path, timeout=probe.PREVIEW_TIMEOUT_SECONDS
+        # Drained, so a cancelled preview keeps its slot until the probe stops.
+        inspection = await run_in_thread_draining(
+            partial(
+                probe.inspect_raster, file_path, timeout=probe.PREVIEW_TIMEOUT_SECONDS
+            )
         )
         try:
             import os
@@ -810,6 +815,7 @@ async def preview_file(
         None, description="Sheet/layer name for multi-layer files"
     ),
     user: Identity = Depends(require_permission("upload")),
+    _preview_slot: None = Depends(hold_preview_slot, scope="function"),
     db: AsyncSession = Depends(get_db),
 ) -> StagedPreviewResponse:
     """Run preview on a staged file and return preview data.

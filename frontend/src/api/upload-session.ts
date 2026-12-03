@@ -95,7 +95,8 @@ interface UploadBatchSession {
 }
 
 let current: UploadBatchSession | null = null;
-// Aborts an entry's in-flight direct upload when the entry is dismissed or the batch is cleared.
+// Aborts an entry's in-flight direct upload, or withdraws its queued preview,
+// when the entry is dismissed or the batch is cleared.
 const uploadAborts = new Map<string, AbortController>();
 const listeners = new Set<() => void>();
 
@@ -162,22 +163,23 @@ export function startUploadEntry(
       const result = presigned
         ? await uploadPresigned(file, onProgress, kind)
         : await uploadFile(file, onProgress, kind, abort.signal);
-      uploadAborts.delete(id);
       entry.jobId = result.job_id;
       entry.status = 'previewing';
       entry.progress = null;
       notify();
 
-      const preview = await previewFile(result.job_id);
+      const preview = await previewFile(result.job_id, undefined, abort.signal);
       entry.previewData = preview;
       entry.status = 'preview';
       notify();
     } catch (err) {
-      uploadAborts.delete(id);
       entry.status = 'upload-failed';
       entry.error = err;
       entry.progress = null;
       notify();
+    } finally {
+      // Kept through the preview, so a removed entry also leaves the preview queue.
+      if (uploadAborts.get(id) === abort) uploadAborts.delete(id);
     }
   })();
 }

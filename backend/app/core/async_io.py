@@ -17,18 +17,32 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable, TypeVar
 
+import anyio
+
 _T = TypeVar("_T")
+
+
+async def _drain(fut: asyncio.Future[Any]) -> asyncio.CancelledError | None:
+    """Wait for *fut* through any cancellations; return the first one, if any.
+
+    A cancelled AnyIO scope cancels every later await at once, so after the
+    first cancel the wait is shielded from it and sleeps until *fut* is done.
+    A native ``Task.cancel()`` still interrupts the shielded wait.
+    """
+    cancelled: asyncio.CancelledError | None = None
+    while not fut.done():
+        try:
+            with anyio.CancelScope(shield=cancelled is not None):
+                await asyncio.wait({fut})
+        except asyncio.CancelledError as exc:
+            cancelled = cancelled or exc
+    return cancelled
 
 
 async def await_draining(awaitable: Awaitable[_T]) -> _T:
     """Await async provider I/O to completion before propagating cancellation."""
     task = asyncio.ensure_future(awaitable)
-    cancelled: asyncio.CancelledError | None = None
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError as exc:
-            cancelled = cancelled or exc
+    cancelled = await _drain(task)
     if cancelled is not None:
         if not task.cancelled():
             task.exception()
@@ -48,13 +62,7 @@ async def run_in_thread_draining(fn: Callable[..., _T], *args: Any) -> _T:
     # exception (unlike `asyncio.shield`, which logs a cancelled shield's inner
     # exception even after retrieval). Loops through repeated cancellations so
     # a running thread is never abandoned.
-    cancelled: asyncio.CancelledError | None = None
-    while not fut.done():
-        try:
-            await asyncio.wait({fut})
-        except asyncio.CancelledError as exc:
-            cancelled = cancelled or exc
-
+    cancelled = await _drain(fut)
     if cancelled is not None:
         if not fut.cancelled():
             fut.exception()  # retrieve it so it is not flagged never-retrieved
@@ -73,10 +81,5 @@ async def run_in_thread_draining_capture_cancel(
     ``CancelledError``.
     """
     fut = asyncio.ensure_future(asyncio.to_thread(fn, *args))
-    cancelled: asyncio.CancelledError | None = None
-    while not fut.done():
-        try:
-            await asyncio.wait({fut})
-        except asyncio.CancelledError as exc:
-            cancelled = cancelled or exc
+    cancelled = await _drain(fut)
     return fut.result(), cancelled

@@ -3,6 +3,7 @@ import { translateApiErrorDetail } from '@/lib/error-map';
 import i18n from '@/i18n/i18n';
 import { apiFetch, authenticatedRawFetch, ApiError } from './client';
 import { uploadChunks } from './_presignedUpload';
+import { runPreview } from './preview-gate';
 import { rethrowAsUploadRefusal, SERVICE_PREVIEW_TIMEOUT_MS } from './ingest';
 import { triggerDownload } from '@/lib/download';
 import { pushReportEntry, reportNetworkError } from '@/lib/report';
@@ -276,10 +277,10 @@ export async function reuploadPreview(
 ): Promise<ReuploadPreviewResponse> {
   const body = layerName !== undefined ? JSON.stringify({ layer_name: layerName }) : undefined;
   try {
-    return await apiFetch<ReuploadPreviewResponse>(`/datasets/${encodeURIComponent(datasetId)}/reupload/${encodeURIComponent(jobId)}/preview`, {
+    return await runPreview(() => apiFetch<ReuploadPreviewResponse>(`/datasets/${encodeURIComponent(datasetId)}/reupload/${encodeURIComponent(jobId)}/preview`, {
       method: 'POST',
       ...(body ? { body } : {}),
-    });
+    }));
   } catch (err) {
     rethrowAsUploadRefusal(err);
   }
@@ -290,11 +291,11 @@ export async function reuploadServicePreview(
   request: ReuploadServicePreviewRequest,
 ): Promise<ReuploadPreviewResponse> {
   try {
-    return await apiFetch<ReuploadPreviewResponse>(`/datasets/${encodeURIComponent(datasetId)}/reupload/service/preview`, {
+    return await runPreview(() => apiFetch<ReuploadPreviewResponse>(`/datasets/${encodeURIComponent(datasetId)}/reupload/service/preview`, {
       method: 'POST',
       body: JSON.stringify(request),
       timeoutMs: SERVICE_PREVIEW_TIMEOUT_MS,
-    });
+    }));
   } catch (err) {
     rethrowAsUploadRefusal(err);
   }

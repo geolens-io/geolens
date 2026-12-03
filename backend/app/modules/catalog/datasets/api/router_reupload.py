@@ -33,7 +33,7 @@ from app.core.async_io import (
     run_in_thread_draining,
     run_in_thread_draining_capture_cancel,
 )
-from app.modules.auth.dependencies import require_permission
+from app.modules.auth.dependencies import hold_preview_slot, require_permission
 from app.modules.catalog.authorization import check_dataset_write_access
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 from app.core.config import settings
@@ -575,6 +575,7 @@ async def reupload_service_preview(
     dataset_id: uuid.UUID,
     request: ReuploadServicePreviewRequest,
     user: Identity = Depends(require_permission("edit_metadata")),
+    _preview_slot: None = Depends(hold_preview_slot, scope="function"),
     db: AsyncSession = Depends(get_db),
 ) -> ReuploadPreviewResponse:
     """Preview a remote service layer for dataset re-upload."""
@@ -784,6 +785,7 @@ async def reupload_preview(
     # for multi-layer files; single-layer callers may omit the body entirely.
     request: ReuploadPreviewRequest | None = None,
     user: Identity = Depends(require_permission("edit_metadata")),
+    _preview_slot: None = Depends(hold_preview_slot, scope="function"),
     db: AsyncSession = Depends(get_db),
 ) -> ReuploadPreviewResponse:
     """Preview the schema diff between old dataset and new upload.

@@ -24,7 +24,7 @@ from app.core.url_redaction import (
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.crs_uri import parse_crs_uri
 from app.core.identity import Identity, IdentitySnapshot
-from app.modules.auth.dependencies import require_permission
+from app.modules.auth.dependencies import hold_preview_slot, require_permission
 from app.core.dependencies import get_db
 from app.platform.jobs import ledger
 from app.platform.jobs.models import IngestJob
@@ -1157,6 +1157,7 @@ async def probe_service_url(
 async def preview_service_layer(
     request: ServicePreviewRequest,
     user: Identity = Depends(require_permission("create_layers")),
+    _preview_slot: None = Depends(hold_preview_slot, scope="function"),
     db: AsyncSession = Depends(get_db),
 ) -> ServicePreviewResponse:
     """Preview a selected remote layer via ogrinfo and create a pending IngestJob.
