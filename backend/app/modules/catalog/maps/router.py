@@ -1014,7 +1014,9 @@ async def get_thumbnail(
         )
 
     await check_map_access(db, map_obj, user)
-    cache_control = await _stored_image_cache_control(db, map_obj, user)
+    cache_control = await _stored_image_cache_control(
+        db, map_obj, user, "thumbnail_uri"
+    )
     if cache_control is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1090,7 +1092,7 @@ async def get_og_image(
         )
 
     await check_map_access(db, map_obj, user)
-    cache_control = await _stored_image_cache_control(db, map_obj, user)
+    cache_control = await _stored_image_cache_control(db, map_obj, user, "og_image_uri")
     if cache_control is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

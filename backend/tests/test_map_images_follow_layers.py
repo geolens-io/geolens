@@ -148,6 +148,80 @@ async def test_removing_a_layer_withholds_the_images_until_the_next_upload(
     assert await _share_card_image(client, token, map_id)
 
 
+@pytest.mark.parametrize("fresh", ["thumbnail", "og-image"])
+async def test_each_image_is_served_on_its_own_stamp(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, fresh: str
+):
+    """After a layer goes, the image stored again is served on its own while
+    the other, which still shows the removed layer, stays withheld."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    private_ds = await create_dataset(
+        test_db_session, created_by=admin_id, visibility="private"
+    )
+    map_id = await _public_map_drawing(
+        client, admin_auth_header, test_db_session, public_ds.id, private_ds.id
+    )
+    layer_id = await _layer_id(client, admin_auth_header, map_id, private_ds.id)
+    token = await _share_token(client, admin_auth_header, map_id)
+    await _remove(
+        client, admin_auth_header, map_id, layer_id, public_ds.id, "delete_layer"
+    )
+
+    stored = await client.put(
+        f"/maps/{map_id}/{fresh}/",
+        json={"data_uri": _image_data_uri("PNG")},
+        headers=admin_auth_header,
+    )
+    assert stored.status_code == 204, stored.text
+
+    thumbnail_url = f"/maps/{map_id}/thumbnail/" if fresh == "thumbnail" else None
+    og_image_url = f"/maps/{map_id}/og-image/" if fresh == "og-image" else None
+    assert await _anonymous_view(client, map_id) == {
+        "thumbnail": 200 if thumbnail_url else 404,
+        "og-image": 200 if og_image_url else 404,
+        "urls": (thumbnail_url, og_image_url),
+        "listed": thumbnail_url,
+    }
+    assert await _share_card_image(client, token, map_id) == bool(og_image_url)
+
+
+async def test_swapping_a_layer_for_another_withholds_the_images(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """Replacing a private layer with a public one keeps the set's size but
+    not its datasets, so images that showed the private one stay withheld."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    swapped_in = await create_dataset(test_db_session, created_by=admin_id)
+    private_ds = await create_dataset(
+        test_db_session, created_by=admin_id, visibility="private"
+    )
+    map_id = await _public_map_drawing(
+        client, admin_auth_header, test_db_session, public_ds.id, private_ds.id
+    )
+
+    swapped = await client.put(
+        f"/maps/{map_id}",
+        json={
+            "layers": [
+                {"dataset_id": str(public_ds.id)},
+                {"dataset_id": str(swapped_in.id)},
+            ]
+        },
+        headers=admin_auth_header,
+    )
+    assert swapped.status_code == 200, swapped.text
+    assert {layer["dataset_id"] for layer in swapped.json()["layers"]} == {
+        str(public_ds.id),
+        str(swapped_in.id),
+    }
+
+    assert await _anonymous_view(client, map_id) == WITHHELD
+    owner = await client.get(f"/maps/{map_id}/og-image/", headers=admin_auth_header)
+    assert owner.status_code == 404
+
+
 async def test_removing_the_only_layer_withholds_the_images(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ):

@@ -11,7 +11,7 @@ import hashlib
 import re
 import uuid
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from sqlalchemy import any_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,48 +96,55 @@ async def current_image_fingerprint(session: AsyncSession, map_id: uuid.UUID) ->
     return image_fingerprint(drawn[map_id])
 
 
-def _images_match(map_obj: Map, dataset_ids: set[uuid.UUID]) -> bool:
-    """Whether every stamped image key names the map's current dataset set."""
+StoredImage = Literal["thumbnail_uri", "og_image_uri"]
+_STORED_IMAGES: tuple[StoredImage, ...] = ("thumbnail_uri", "og_image_uri")
+
+
+def _current_images(map_obj: Map, dataset_ids: set[uuid.UUID]) -> frozenset[str]:
+    """The map's stored images whose key names its current dataset set.
+
+    A key stored before images were stamped keeps being served.
+    """
     current = image_fingerprint(dataset_ids)
-    for key in (map_obj.thumbnail_uri, map_obj.og_image_uri):
-        stamped = captured_fingerprint(key) if key else None
-        # A key stored before images were stamped keeps being served.
-        if stamped is not None and stamped != current:
-            return False
-    return True
-
-
-async def can_read_stored_map_images(
-    session: AsyncSession, map_obj: Map, user: Identity | None
-) -> bool:
-    """Whether ``user`` may fetch the map's stored thumbnail and social card."""
-    return map_obj.id in await maps_with_readable_stored_images(
-        session, [map_obj], user
+    return frozenset(
+        image
+        for image in _STORED_IMAGES
+        if (key := getattr(map_obj, image))
+        and captured_fingerprint(key) in (None, current)
     )
 
 
-async def maps_with_readable_stored_images(
-    session: AsyncSession, maps: Sequence[Map], user: Identity | None
-) -> set[uuid.UUID]:
-    """Ids of the ``maps`` whose stored images ``user`` may fetch.
+async def readable_stored_images(
+    session: AsyncSession, map_obj: Map, user: Identity | None
+) -> frozenset[str]:
+    """Which of the map's stored images, by column, ``user`` may fetch."""
+    readable = await readable_stored_images_by_map(session, [map_obj], user)
+    return readable.get(map_obj.id, frozenset())
 
-    An image shows the datasets its map drew at upload, so it is served only
-    while the map draws that same set, terrain included, and ``user`` can read
-    every dataset in it. A fixed number of queries answers a whole page of maps.
+
+async def readable_stored_images_by_map(
+    session: AsyncSession, maps: Sequence[Map], user: Identity | None
+) -> dict[uuid.UUID, frozenset[str]]:
+    """The stored images, by map id and column, that ``user`` may fetch.
+
+    An image shows the datasets its map drew when it was stored, so each one
+    is served only while the map draws that same set, terrain included, and
+    ``user`` can read every dataset in it. Maps with none are left out. A
+    fixed number of queries answers a whole page of maps.
     """
     if not maps:
-        return set()
+        return {}
     drawn = await _datasets_drawn(
         session, {map_obj.id: map_obj.terrain_config for map_obj in maps}
     )
-    needed = {
-        map_obj.id: drawn[map_obj.id]
+    current = {
+        map_obj.id: images
         for map_obj in maps
-        if _images_match(map_obj, drawn[map_obj.id])
+        if (images := _current_images(map_obj, drawn[map_obj.id]))
     }
-    dataset_ids = set().union(*needed.values())
+    dataset_ids = set().union(*(drawn[map_id] for map_id in current))
     if not dataset_ids:
-        return set(needed)
+        return current
     user_roles = await get_user_roles(session, user) if user is not None else set()
     stmt = (
         select(Dataset.id)
@@ -146,7 +153,11 @@ async def maps_with_readable_stored_images(
     )
     stmt = apply_visibility_filter(stmt, user, user_roles, Record, DatasetGrant)
     readable = set((await session.execute(stmt)).scalars())
-    return {map_id for map_id, ids in needed.items() if ids <= readable}
+    return {
+        map_id: images
+        for map_id, images in current.items()
+        if drawn[map_id] <= readable
+    }
 
 
 async def readable_thumbnail_urls(
@@ -154,8 +165,12 @@ async def readable_thumbnail_urls(
 ) -> dict[uuid.UUID, str]:
     """Thumbnail URLs, by map id, for the ``maps`` whose thumbnail ``user`` can fetch."""
     with_thumbnail = [map_obj for map_obj in maps if map_obj.thumbnail_uri]
-    readable = await maps_with_readable_stored_images(session, with_thumbnail, user)
-    return {map_id: f"/maps/{map_id}/thumbnail/" for map_id in readable}
+    readable = await readable_stored_images_by_map(session, with_thumbnail, user)
+    return {
+        map_id: f"/maps/{map_id}/thumbnail/"
+        for map_id, images in readable.items()
+        if "thumbnail_uri" in images
+    }
 
 
 async def get_share_card_image_url(
@@ -165,13 +180,11 @@ async def get_share_card_image_url(
 ) -> str:
     """Resolve a card image against the correct public API or app root.
 
-    Crawlers are anonymous, so the OG image is used only when an anonymous
-    caller can read every dataset the map draws. The thumbnail is never a
+    Crawlers are anonymous, so the OG image is used only when the image
+    routes would serve it to an anonymous caller. The thumbnail is never a
     card: it carries no basemap credit, and a card has no text beside it.
     """
-    if map_obj.og_image_uri and (
-        await can_read_stored_map_images(session, map_obj, None)
-    ):
+    if "og_image_uri" in await readable_stored_images(session, map_obj, None):
         api_base = await get_public_api_url(session, request=request)
         return join_public_url(api_base, f"/maps/{map_obj.id}/og-image/")
     return await site_card_image_url(session, request)
