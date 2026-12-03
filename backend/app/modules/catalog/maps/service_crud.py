@@ -41,6 +41,7 @@ from app.modules.catalog.maps.service_diff import (
     _replace_layers,
     _unreadable_layer_ids,
 )
+from app.modules.catalog.maps.removed_layer_ids import refuse_removed_layer_ids
 from app.modules.catalog.maps.sharing import readable_thumbnail_urls
 from app.modules.catalog.maps.service_layers import (
     MAP_WRITE_DENIED,
@@ -518,6 +519,7 @@ async def update_map(
 
     With ``expected_updated_at``, the map is locked first and a map changed
     since that value raises 409 ``stale_write`` before anything is written.
+    So does a ``layers`` id a publish removed (``refuse_removed_layer_ids``).
 
     Raises ValueError if not found. Flushes but does NOT commit --
     callers must own the commit lifecycle.
@@ -541,6 +543,8 @@ async def update_map(
     if map_obj is None:
         raise ValueError(f"Map {map_id} not found")
     refuse_stale_write(map_obj.updated_at, expected_updated_at)
+    if layers is not None:
+        await refuse_removed_layer_ids(session, map_id, layers)
     stored_visibility = None
     if visibility is not None:
         from app.modules.catalog.maps.service_groups import prepare_map_visibility

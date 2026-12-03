@@ -1,0 +1,184 @@
+"""A full map PUT refuses a layer id a publish removed, and keeps new ids working.
+
+Requirements: the docker database must be running with migrations applied.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import select
+
+from app.modules.catalog.maps.models import Map
+from app.modules.catalog.maps.removed_layer_ids import (
+    REMOVED_LAYER_IDS_KEPT,
+    remember_removed_layers,
+)
+from app.modules.catalog.maps.schemas import MapLayerInput
+from tests.test_manifest_maps_apply import _PARKS, _apply, _dataset
+from tests.test_manifest_maps_dry_run import _admin, _layer
+from tests.test_manifest_maps_dry_run import _map as _entry
+
+pytestmark = pytest.mark.anyio
+
+
+def _publish(dataset_id, *keys: str) -> dict:
+    layers = {
+        "parks": _layer("parks", dataset_id=str(dataset_id), **_PARKS),
+        "names": _layer("names", dataset_id=str(dataset_id)),
+        "trails": _layer("trails", dataset_id=str(dataset_id)),
+    }
+    return _entry("qgis-map-parks", *(layers[key] for key in keys), styling="replace")
+
+
+def _as_sent(layers: list[dict]) -> list[dict]:
+    return [
+        {k: v for k, v in layer.items() if k in MapLayerInput.model_fields}
+        for layer in layers
+    ]
+
+
+async def _read(client, headers, map_id) -> dict:
+    response = await client.get(f"/maps/{map_id}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _published_then_dropped(client, session, headers):
+    """A map published with parks and names, read by a client, then
+    republished without names. Returns the map id, the client's read and the
+    removed layer's id."""
+    admin = await _admin(session)
+    dataset_id = await _dataset(session, admin.id)
+    [created] = (
+        await _apply(session, admin, _publish(dataset_id, "parks", "names"))
+    ).maps
+    await session.commit()
+    stale = await _read(client, headers, created.map_id)
+    [result] = (await _apply(session, admin, _publish(dataset_id, "parks"))).maps
+    await session.commit()
+    [removed] = result.removed_layers
+    assert removed.key == "names"
+    return created.map_id, stale, str(removed.layer_id)
+
+
+async def test_a_stale_put_cannot_bring_back_a_layer_a_publish_removed(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, stale, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    before = await _read(client, admin_auth_header, map_id)
+
+    response = await client.put(
+        f"/maps/{map_id}",
+        json={"layers": _as_sent(stale["layers"])},
+        headers=admin_auth_header,
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "stale_write"
+    assert detail["layers"] == [removed_id]
+    assert removed_id in detail["message"]
+    assert await _read(client, admin_auth_header, map_id) == before
+
+
+async def test_the_same_put_without_the_removed_layer_saves(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, stale, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    kept = [layer for layer in stale["layers"] if layer["id"] != removed_id]
+
+    response = await client.put(
+        f"/maps/{map_id}", json={"layers": _as_sent(kept)}, headers=admin_auth_header
+    )
+
+    assert response.status_code == 200, response.text
+    assert [layer["id"] for layer in response.json()["layers"]] == [
+        layer["id"] for layer in kept
+    ]
+
+
+async def test_a_new_client_id_still_creates_a_layer_its_widget_follows(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, stale, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    kept = [layer for layer in stale["layers"] if layer["id"] != removed_id]
+    sent_id = str(uuid.uuid4())
+    widget = {
+        "id": str(uuid.uuid4()),
+        "type": "indicator",
+        "v": 1,
+        "layer_id": sent_id,
+        "config": {"stat": "count"},
+    }
+
+    response = await client.put(
+        f"/maps/{map_id}",
+        json={
+            "layers": [
+                *_as_sent(kept),
+                {"id": sent_id, "dataset_id": kept[0]["dataset_id"], "sort_order": 1},
+            ],
+            "dashboard_config": {"widgets": [widget]},
+        },
+        headers=admin_auth_header,
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    created = [layer["id"] for layer in body["layers"] if layer["id"] != kept[0]["id"]]
+    assert len(created) == 1 and created[0] not in (sent_id, removed_id)
+    assert [w["layer_id"] for w in body["dashboard_config"]["widgets"]] == created
+
+
+async def test_a_republish_can_add_a_removed_layer_back(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, _, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    admin = await _admin(test_db_session)
+    [layer] = (await _read(client, admin_auth_header, map_id))["layers"]
+
+    [result] = (
+        await _apply(
+            test_db_session,
+            admin,
+            _publish(layer["dataset_id"], "parks", "names"),
+        )
+    ).maps
+
+    assert result.action == "update", result.messages
+    ids = [
+        layer["id"]
+        for layer in (await _read(client, admin_auth_header, map_id))["layers"]
+    ]
+    assert len(ids) == 2 and removed_id not in ids
+
+
+async def test_the_removed_ids_keep_only_the_most_recent(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, _, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    later = [uuid.uuid4() for _ in range(REMOVED_LAYER_IDS_KEPT - 1)]
+    await remember_removed_layers(test_db_session, map_id, later)
+    await remember_removed_layers(test_db_session, map_id, [uuid.UUID(removed_id)])
+    newest = uuid.uuid4()
+
+    await remember_removed_layers(test_db_session, map_id, [newest])
+
+    stored = await test_db_session.scalar(
+        select(Map.removed_layer_ids).where(Map.id == map_id)
+    )
+    assert len(stored) == REMOVED_LAYER_IDS_KEPT
+    assert stored[-2:] == [uuid.UUID(removed_id), newest]
+    assert later[0] not in stored
