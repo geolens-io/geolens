@@ -40,6 +40,7 @@ from app.processing.export.service import (
     reject_ill_typed_filter,
     validate_where_clause,
 )
+from app.platform.relation_columns import relation_column_types
 from app.platform.sql_text import quote_ident_for_text, sql_for_text
 from app.processing.ingest.metadata import _qtable, get_column_info, probe_geom_4326
 
@@ -459,16 +460,12 @@ async def plan_parquet_export(
     # row a struct slot for every key in the column, so Postgres writes these
     # as JSON text. udt_name is a domain's base type, and _json(b) for arrays.
     # The same read says whether gid, which live_columns omits, exists.
-    udt_names = dict(
-        (
-            await db.execute(
-                text(
-                    "SELECT column_name, udt_name FROM information_schema.columns "
-                    "WHERE table_schema = :schema AND table_name = :table_name"
-                ).bindparams(schema=schema, table_name=table_name)
-            )
-        ).all()
-    )
+    udt_names = {
+        name: udt
+        for name, (_, udt) in (
+            await relation_column_types(db, schema, table_name)
+        ).items()
+    }
     json_columns = frozenset(
         name
         for name, udt in udt_names.items()
