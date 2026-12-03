@@ -16,6 +16,7 @@ import io
 import json
 import math
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -910,8 +911,67 @@ class TestAgainstRealGdal:
             assert (info["layer_name"], info["srid"]) == ("roads", None)
             assert info.get("crs_unresolved") is unresolved
 
+    async def test_the_text_report_leaves_a_layer_with_no_epsg_code_to_the_scan(
+        self, tmp_path
+    ):
+        """ogrinfo's text output names no CRS identifier, so a layer it gives
+        no EPSG code is judged by the scan alone, as the JSON path judges a
+        root ``crs``."""
+        crs84 = _geojson(
+            tmp_path,
+            _collection(before=f'"crs":{_name("urn:ogc:def:crs:OGC::CRS84")},'),
+        )
+        esri = _geojson(
+            tmp_path,
+            _collection(before=f'"crs":{_UNRESOLVED_DECLARATIONS["esri-code"][0]},'),
+        )
+        for path, unresolved in ((crs84, None), (esri, True)):
+            report = subprocess.run(
+                ["ogrinfo", "-so", str(path), path.stem],
+                capture_output=True,
+                text=True,
+            )
+            info = ogr._parse_text_ogrinfo(report.stdout)
+            assert (info["driver"], info["srid"]) == ("GeoJSON", None)
+            assert info["geometry_type"] == "Point"
+            assert "crs_id" not in info
+            info = await geojson_crs.flag_unresolved_crs(str(path), info)
+            assert info.get("crs_unresolved") is unresolved
+
 
 _SCANNED = {"driver": "GeoJSON", "geometry_type": "Point", "srid": 4326}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("crs_id", "scanned", "unresolved"),
+    [
+        ("ESRI:102100", False, True),
+        (None, False, True),
+        ("OGC:CRS84", True, None),
+        ("OGC:CRS84h", True, None),
+    ],
+    ids=["esri", "none", "crs84", "crs84h"],
+)
+async def test_only_a_reported_crs_id_settles_a_layer_without_the_scan(
+    monkeypatch, crs_id, scanned, unresolved
+):
+    """A ``crs_id`` that is not CRS84 flags the layer unscanned; a CRS84 one,
+    or no ``crs_id`` key at all, leaves the answer to the scan."""
+    scans: list[str] = []
+    monkeypatch.setattr(
+        geojson_crs,
+        "declares_other_crs",
+        lambda file_path, deadline: scans.append(file_path) or False,
+    )
+    reported = {**_SCANNED, "srid": None, "crs_id": crs_id}
+    info = await geojson_crs.flag_unresolved_crs("roads.geojson", reported)
+    assert (bool(scans), info.get("crs_unresolved")) == (scanned, unresolved)
+
+    scans.clear()
+    unreported = {**_SCANNED, "srid": None}
+    info = await geojson_crs.flag_unresolved_crs("roads.geojson", unreported)
+    assert (scans, info.get("crs_unresolved")) == (["roads.geojson"], None)
 
 
 class _Scans:

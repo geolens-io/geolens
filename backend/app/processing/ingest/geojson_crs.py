@@ -531,8 +531,9 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
     GDAL answers WGS 84, or no EPSG code, for a declared CRS it cannot use: a
     ``link`` it may not fetch, a name it doesn't know, a CRS with no EPSG
     code. When ogrinfo gave one of those answers and the file declares
-    anything but WGS 84, or the layer's CRS has no EPSG code and ``crs_id``
-    is not OGC CRS84 or CRS84h, the layer gets ``srid`` None and
+    anything but WGS 84, or ogrinfo's JSON report gives the layer a CRS with
+    no EPSG code and a ``crs_id`` other than OGC CRS84 or CRS84h, the layer
+    gets ``srid`` None and
     ``crs_unresolved`` True, so no caller takes the fallback for the file's
     CRS. An answer GDAL resolved to another CRS is trusted. ``info`` is
     ogrinfo's reading of ``file_path``.
@@ -550,7 +551,11 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
         return info
     # GDAL may read the layer's CRS from a collection below the root, where
     # the scan doesn't look; with no EPSG code, only CRS84 stands for WGS 84.
-    if info.get("srid") is None and not _names_wgs84(info.get("crs_id")):
+    if (
+        "crs_id" in info
+        and info.get("srid") is None
+        and not _names_wgs84(info["crs_id"])
+    ):
         info["crs_unresolved"] = True
         return info
     try:
