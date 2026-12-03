@@ -15,7 +15,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -142,6 +142,12 @@ class Map(Base):
     # The identity a publish manifest gives the map, unique across the server.
     # A duplicate starts without one; an ownership transfer keeps it.
     manifest_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    # Layer ids publishes removed, oldest first (maps/removed_layer_ids.py).
+    # Deferred so map reads and lists don't carry it.
+    removed_layer_ids: Mapped[list[uuid.UUID] | None] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=True, deferred=True
+    )
 
     # Ownership
     created_by: Mapped[uuid.UUID | None] = mapped_column(

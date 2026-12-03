@@ -120,6 +120,7 @@ from app.modules.catalog.maps.service import (
     lock_map_layers,
     record_map_history_event,
 )
+from app.modules.catalog.maps.removed_layer_ids import record_publish_removals
 from app.modules.catalog.maps.service_groups import map_groups
 from app.modules.catalog.maps.service_update import apply_map_create, apply_map_update
 from app.modules.settings.basemaps import list_public_basemaps
@@ -1033,6 +1034,7 @@ async def _write_map(
         keep_layer_ids=plan.keep_layer_ids,
         keep_widgets_of=plan.keep_widgets_of,
     )
+    await record_publish_removals(session, map_obj.id, plan.result)
     if plan.share is not None:
         await share_map(
             session,
