@@ -84,3 +84,54 @@ async def test_cancellation_does_not_leak_the_thread_exception() -> None:
 
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+@pytest.mark.parametrize("helper", ["thread", "awaitable", "capture"])
+async def test_a_cancelled_anyio_scope_waits_without_spinning(monkeypatch, helper):
+    """Inside a cancelled AnyIO scope the drain sleeps until the work ends."""
+    import threading
+
+    import anyio
+
+    from app.core import async_io
+
+    started, release = threading.Event(), threading.Event()
+    finished = {"thread": False}
+
+    def work() -> int:
+        started.set()
+        release.wait()
+        finished["thread"] = True
+        return 1
+
+    wakeups = 0
+    real_wait = asyncio.wait
+
+    async def counting_wait(*args, **kwargs):
+        nonlocal wakeups
+        wakeups += 1
+        return await real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(async_io.asyncio, "wait", counting_wait)
+    drains = {
+        "thread": lambda: async_io.run_in_thread_draining(work),
+        "awaitable": lambda: async_io.await_draining(asyncio.to_thread(work)),
+        "capture": lambda: async_io.run_in_thread_draining_capture_cancel(work),
+    }
+    scope = anyio.CancelScope()
+
+    async def drain() -> None:
+        with scope:
+            await drains[helper]()
+
+    task = asyncio.create_task(drain())
+    try:
+        await asyncio.to_thread(started.wait)
+        scope.cancel()
+        for _ in range(200):
+            await asyncio.sleep(0)
+    finally:
+        release.set()
+    await task
+    assert finished["thread"]
+    assert wakeups < 10

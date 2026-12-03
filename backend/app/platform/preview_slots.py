@@ -120,10 +120,12 @@ class SharedPreviewSlots:
         return Take.HELD if taken else Take.BUSY
 
     def owes_return(self, taken: Take) -> bool:
-        """Removing an absent token is harmless, so a take that may have landed is undone."""
-        if taken is Take.UNKNOWN:
-            return not self._cooling_down()
-        return taken is Take.HELD
+        """Removing an absent token is harmless, so a take that may have landed is undone.
+
+        Even inside the cooldown its own failure started: a quick preview ends
+        there, and nothing else would remove the token before its lease ends.
+        """
+        return taken in (Take.HELD, Take.UNKNOWN)
 
     async def give_back(self, account: str, token: str) -> None:
         try:

@@ -160,13 +160,14 @@ class _LostReplyRedis(_YieldingRedis):
 
 
 async def test_a_slot_whose_take_reply_was_lost_is_returned(monkeypatch):
-    store = SharedPreviewSlots(
-        _LostReplyRedis(decode_responses=True), cooldown_seconds=0
-    )
-    monkeypatch.setattr(preview_slots, "_slots", store)
+    """The failed take starts the cooldown, and the token is still removed inside it."""
+    client = _LostReplyRedis(decode_responses=True)
+    monkeypatch.setattr(preview_slots, "_slots", SharedPreviewSlots(client))
     account = uuid.uuid4()
     async with preview_slot(account):
         pass
+    assert await client.zcard(f"geolens:preview-slots:{account}") == 0
+    monkeypatch.setattr(preview_slots, "_slots", SharedPreviewSlots(client))
     await _assert_full_count_free(account)
 
 
