@@ -259,6 +259,9 @@
     "system": "Sistema",
     "changed": "Cambiado:",
     "changedFields": "Cambiado: {{fields}}",
+    "retentionClearedMissing": "Retención desactivada: falta la columna {{column}}",
+    "retentionClearedNotTemporal": "Retención desactivada: la columna {{column}} ya no es una fecha ni una marca de tiempo",
+    "retentionClearedOther": "Retención desactivada: la columna {{column}} ya no se puede usar",
     "actions": {
       "metadataEdit": "Metadatos actualizados",
       "datasetDelete": "Conjunto de datos eliminado",

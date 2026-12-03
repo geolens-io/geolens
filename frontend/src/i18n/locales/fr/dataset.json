@@ -259,6 +259,9 @@
     "system": "Système",
     "changed": "Modifié :",
     "changedFields": "Modifié : {{fields}}",
+    "retentionClearedMissing": "Rétention désactivée : la colonne {{column}} est absente",
+    "retentionClearedNotTemporal": "Rétention désactivée : la colonne {{column}} n’est plus une date ni un horodatage",
+    "retentionClearedOther": "Rétention désactivée : la colonne {{column}} n’est plus utilisable",
     "actions": {
       "metadataEdit": "Métadonnées mises à jour",
       "datasetDelete": "Jeu de données supprimé",

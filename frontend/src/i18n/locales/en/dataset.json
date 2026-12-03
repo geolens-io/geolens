@@ -259,6 +259,9 @@
     "system": "System",
     "changed": "Changed:",
     "changedFields": "Changed: {{fields}}",
+    "retentionClearedMissing": "Retention turned off: the column {{column}} is missing",
+    "retentionClearedNotTemporal": "Retention turned off: the column {{column}} is no longer a date or timestamp",
+    "retentionClearedOther": "Retention turned off: the column {{column}} can no longer be used",
     "actions": {
       "metadataEdit": "Metadata updated",
       "datasetDelete": "Dataset deleted",

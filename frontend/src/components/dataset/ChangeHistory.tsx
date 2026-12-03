@@ -36,6 +36,19 @@ export function ChangeHistory({ datasetId }: ChangeHistoryProps) {
       });
     }
     if (log.action === 'metadata.edit') {
+      const cleared = log.details.retention_cleared;
+      if (cleared && typeof cleared === 'object' && !Array.isArray(cleared)) {
+        const { column, reason } = cleared as { column?: unknown; reason?: unknown };
+        if (typeof column === 'string') {
+          const key =
+            reason === 'retention_column_missing'
+              ? 'changeHistory.retentionClearedMissing'
+              : reason === 'retention_column_not_temporal'
+                ? 'changeHistory.retentionClearedNotTemporal'
+                : 'changeHistory.retentionClearedOther';
+          return t(key, { column });
+        }
+      }
       return t('changeHistory.changedFields', { fields: Object.keys(log.details).join(', ') });
     }
     return Object.keys(log.details).join(', ');

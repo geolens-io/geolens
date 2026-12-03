@@ -259,6 +259,9 @@
     "system": "System",
     "changed": "Geändert:",
     "changedFields": "Geändert: {{fields}}",
+    "retentionClearedMissing": "Aufbewahrung ausgeschaltet: Die Spalte {{column}} fehlt",
+    "retentionClearedNotTemporal": "Aufbewahrung ausgeschaltet: Die Spalte {{column}} ist kein Datum und kein Zeitstempel mehr",
+    "retentionClearedOther": "Aufbewahrung ausgeschaltet: Die Spalte {{column}} kann nicht mehr verwendet werden",
     "actions": {
       "metadataEdit": "Metadaten aktualisiert",
       "datasetDelete": "Datensatz gelöscht",
