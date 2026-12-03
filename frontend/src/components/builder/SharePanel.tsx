@@ -903,7 +903,10 @@ function useShareTokens({
       toast.error(t('toasts.shareLinkFailed'));
       return;
     }
-    const allowedOrigins = replacementOrigins(current.token) ?? pendingOriginsRef.current;
+    // A token still listed is the one being replaced, so its domains as they
+    // are now win, even none. The kept ones apply only when an earlier revoke
+    // already committed and left no token.
+    const allowedOrigins = current.token ? replacementOrigins(current.token) : pendingOriginsRef.current;
     // Before the DELETE: its response can be lost after the revoke commits.
     pendingOriginsRef.current = allowedOrigins;
     try {
@@ -923,10 +926,13 @@ function useShareTokens({
     }
   }
 
+  // A revoke or a reset ends sharing and the domain lock with it, so a later
+  // Generate starts unlocked as it would without a failed rotation before.
   function onRevoked() {
     setRawShareToken(null);
     setEmbedTokenRaw(null);
     setHasNonPublic(false);
+    pendingOriginsRef.current = undefined;
   }
 
   /** Clear all locally-held token state — used when a map leaves public visibility. */
@@ -934,6 +940,7 @@ function useShareTokens({
     setHasNonPublic(false);
     setEmbedTokenRaw(null);
     setRawShareToken(null);
+    pendingOriginsRef.current = undefined;
   }
 
   // Regenerate embed token when the raw value was lost.
@@ -947,7 +954,9 @@ function useShareTokens({
       toast.error(t('share.embedTokenFailed'));
       return;
     }
-    const allowedOrigins = replacementOrigins(current.token) ?? pendingOriginsRef.current;
+    // The token's domains as they are now, even none, not ones kept from an
+    // earlier attempt that never revoked it.
+    const allowedOrigins = replacementOrigins(current.token);
     // Before the DELETE: its response can be lost after the revoke commits.
     pendingOriginsRef.current = allowedOrigins;
     try {
