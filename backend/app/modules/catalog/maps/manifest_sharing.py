@@ -259,11 +259,13 @@ async def layer_sharing_gaps(
         for layer in shown:
             if layer not in reached:
                 messages.append(_gap(layer, audience_phrase("internal")))
-        titles = [
-            layer.title for layer in reached if replace(layer, key=None) in narrowed
-        ]
-        if titles:
-            messages.append(_policy_gap(list(dict.fromkeys(titles))))
+        kept = dict.fromkeys(
+            dataset
+            for dataset in (replace(layer, key=None) for layer in reached)
+            if dataset in narrowed
+        )
+        if kept:
+            messages.append(_policy_gap([dataset.title for dataset in kept]))
     elif visibility == RESTRICTED_MAP_VISIBILITY and groups and shown:
         # An authority that can't answer would have every group lack every
         # layer.
@@ -351,21 +353,30 @@ def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
     )
 
 
+# Short enough that a quoted title keeps its closing quote inside the cut
+# ``listed`` makes to each name.
+_QUOTED_TITLE_LENGTH = 48
+
+
 def _policy_gap(titles: Sequence[str]) -> dict[str, Any]:
-    """One map-level A056 naming the datasets, already shared with the
-    organization, that the permission authority doesn't admit every account
-    to: sharing them further can't help, and the advice is the same for each."""
-    if len(titles) == 1:
-        datasets, them = f"the dataset {short(titles[0])}", "it"
+    """One map-level A056 naming, once per dataset, those already shared with
+    the organization that the permission authority doesn't admit every
+    account to. The authority answers per dataset, so the consequence is too."""
+    quoted = [repr(short(title, _QUOTED_TITLE_LENGTH)) for title in titles]
+    if len(quoted) == 1:
+        text = f"the dataset {listed(quoted)}, so they won't see its layers."
         fix = "Check the dataset's access policy, or lower the map's Sharing level."
     else:
-        datasets, them = f"the datasets {listed(titles)}", "them"
+        text = (
+            f"the datasets {listed(quoted)}; an account kept from one of them "
+            "won't see its layers."
+        )
         fix = "Check those datasets' access policy, or lower the map's Sharing level."
     return message(
         SHARING_KEPT,
         "warning",
         f"On this map, your organization's access policy may keep some accounts "
-        f"from {datasets}, so they won't see the layers drawn from {them}.",
+        f"from {text}",
         fix=fix,
     )
 
