@@ -246,6 +246,47 @@ async def test_an_account_that_neither_queued_nor_submitted_it_is_refused(
     assert (result.action, result.errors) == ("error", [MANIFEST_KEY_NOT_OWNED])
 
 
+@pytest.mark.parametrize("version", ["1", "2"])
+async def test_the_datasets_current_owner_who_did_not_submit_it_is_refused(
+    client: AsyncClient,
+    admin_auth_header,
+    test_db_session,
+    clean_tables,
+    version,
+):
+    """Owning the dataset is not enough: only the held run's submitter is
+    answered for the job that accepted it."""
+    submitter = await _second_admin(test_db_session, client, admin_auth_header)
+    owner = await _second_admin(test_db_session, client, admin_auth_header)
+    held = await _held_by(test_db_session, _request(version), submitter.id)
+    await _accept_queued(test_db_session, held)
+    await _transfer(test_db_session, held.dataset_id, owner.id)
+
+    result = await _apply(test_db_session, _request(version), owner)
+
+    assert (result.action, result.errors) == ("error", [MANIFEST_KEY_NOT_OWNED])
+
+
+async def test_another_accounts_v1_retry_once_the_dataset_is_gone_is_refused(
+    client: AsyncClient, admin_auth_header, test_db_session, clean_tables
+):
+    """With no dataset left to check ownership of, the submitter check alone
+    keeps another account from being answered for the accepted job."""
+    submitter = await _second_admin(test_db_session, client, admin_auth_header)
+    other = await _second_admin(test_db_session, client, admin_auth_header)
+    held = await _held_by(test_db_session, _request("1"), submitter.id)
+    accepted_id = await _accept_queued(test_db_session, held)
+    await test_db_session.execute(
+        update(IngestJob).where(IngestJob.id == accepted_id).values(dataset_id=None)
+    )
+    await test_db_session.commit()
+
+    result = await _apply(test_db_session, _request("1"), other)
+
+    assert (result.action, result.errors) == ("error", [MANIFEST_KEY_NOT_OWNED])
+    assert result.job_id is None
+
+
 async def test_the_accepters_own_retry_of_their_own_run_still_answers_for_its_job(
     test_db_session, clean_tables
 ):
