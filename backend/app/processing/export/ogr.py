@@ -24,6 +24,7 @@ from app.processing.ingest.ogr import (
     IngestionError,
     _communicate_with_timeout,
     _tenant_reader_subprocess_env,
+    scrub_pg_destination_echo,
 )
 from app.processing.ingest.url_fetch import EDGE_PROXY_READ_TIMEOUT_SECONDS
 
@@ -729,9 +730,10 @@ async def run_ogr2ogr_export(
         return
 
     if proc.returncode != 0:
-        raise ExportError(
-            f"ogr2ogr export failed (exit {proc.returncode}): {stderr.decode().strip()}"
-        )
+        # The source is the PG: connection string, which GDAL echoes when it
+        # can't open it, masking only the first word of a quoted password.
+        detail = scrub_pg_destination_echo(stderr.decode().strip())
+        raise ExportError(f"ogr2ogr export failed (exit {proc.returncode}): {detail}")
 
     # Only after a clean exit, off the event loop, under the request's clock;
     # the budget is re-read so it gets what the subprocess left.

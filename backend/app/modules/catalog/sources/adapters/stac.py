@@ -23,8 +23,9 @@ from app.core.service_tokens import (
 )
 from app.core.url_redaction import (
     carries_registered_credential,
+    credential_free_url,
+    http_failure_summary,
     has_url_credentials,
-    redact_exception_text,
 )
 from app.platform.security import make_safe_client, same_origin
 from app.platform.probe_bounds import bounded_probe_exchange, bounded_probe_read
@@ -327,7 +328,7 @@ async def connect_stac_api(
         async with asyncio.timeout(DEFAULT_CHECK_TIMEOUT):
             return await _connect_stac_api_within_deadline(url, credential)
     except TimeoutError:
-        logger.debug("STAC connect: deadline exceeded", url=url)
+        logger.debug("STAC connect: deadline exceeded", url=credential_free_url(url))
         return None
 
 
@@ -355,7 +356,9 @@ async def _connect_stac_api_within_deadline(
             EndpointCheckFailedError,
         ) as exc:
             logger.debug(
-                "STAC connect failed", url=url, error=redact_exception_text(exc)
+                "STAC connect failed",
+                url=credential_free_url(url),
+                error=http_failure_summary(exc),
             )
             return None
 
@@ -364,19 +367,23 @@ async def _connect_stac_api_within_deadline(
         except (
             Exception
         ):  # broad: json.loads can throw varied decoder errors; treat as non-STAC
-            logger.debug("STAC connect: non-JSON response", url=url)
+            logger.debug(
+                "STAC connect: non-JSON response", url=credential_free_url(url)
+            )
             return None
 
         # A `200 []`/`200 null`/`200 "x"` response is valid JSON but not a
         # dict, and `.get(...)` on it would raise `AttributeError` instead of
         # degrading to "not a STAC API" below.
         if not isinstance(data, dict):
-            logger.debug("STAC connect: non-dict response", url=url)
+            logger.debug(
+                "STAC connect: non-dict response", url=credential_free_url(url)
+            )
             return None
 
         # Must have stac_version or a type of "Catalog" or "API".
         if not data.get("stac_version") and data.get("type") not in ("Catalog", "API"):
-            logger.debug("STAC connect: not a STAC API", url=url)
+            logger.debug("STAC connect: not a STAC API", url=credential_free_url(url))
             return None
 
         return {

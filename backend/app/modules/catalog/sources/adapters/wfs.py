@@ -22,7 +22,10 @@ import httpx
 import structlog
 
 from app.core.service_tokens import ServiceCredential, build_credential_header
-from app.core.url_redaction import redact_exception_text
+from app.core.url_redaction import (
+    credential_free_url,
+    http_failure_summary,
+)
 from app.platform.probe_bounds import bounded_probe_read
 from app.platform.service_endpoints import (
     DEFAULT_CHECK_TIMEOUT,
@@ -128,7 +131,7 @@ async def probe_wfs(
         async with asyncio.timeout(DEFAULT_CHECK_TIMEOUT):
             return await _probe_wfs_within_deadline(url, client, credential)
     except TimeoutError:
-        logger.debug("WFS probe: deadline exceeded for %s", url)
+        logger.debug("WFS probe: deadline exceeded for %s", credential_free_url(url))
         return None
 
 
@@ -162,7 +165,11 @@ async def _probe_wfs_within_deadline(
     ) as exc:
         # This request can carry a credential, and the exception text quotes
         # the full request URL, so it is redacted before logging.
-        logger.debug("WFS probe failed for %s: %s", url, redact_exception_text(exc))
+        logger.debug(
+            "WFS probe failed for %s: %s",
+            credential_free_url(url),
+            http_failure_summary(exc),
+        )
         return None
 
     content_type = response_headers.get("content-type", "")
@@ -172,7 +179,7 @@ async def _probe_wfs_within_deadline(
     try:
         version, layers = parse_wfs_capabilities(body)
     except ET.ParseError:
-        logger.debug("WFS XML parse failed for %s", url)
+        logger.debug("WFS XML parse failed for %s", credential_free_url(url))
         return None
 
     if not layers:

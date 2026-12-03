@@ -8682,7 +8682,7 @@ class TestAResponseProvidedUrlNeverReachesALogUnredacted:
         Keyed on the literal helper name, not on data flow: a keyword
         argument named `href`/`url`/`link` (case-insensitive) whose value is
         a bare variable reference must either be that variable wrapped in
-        `redact_url_credentials(...)`, or be a name this list has been
+        `credential_free_url(...)`, or be a name this list has been
         audited and pinned as never response-derived. Known limits, on
         purpose rather than by oversight: this walks structlog-style
         `logger.warning(msg, key=value)` calls only -- the old-style
@@ -8739,7 +8739,7 @@ class TestAResponseProvidedUrlNeverReachesALogUnredacted:
                                 if (
                                     isinstance(kw.value, ast.Call)
                                     and isinstance(kw.value.func, ast.Name)
-                                    and kw.value.func.id == "redact_url_credentials"
+                                    and kw.value.func.id == "credential_free_url"
                                 ):
                                     value = "redacted"
                                 elif isinstance(kw.value, ast.Name):
@@ -8757,24 +8757,17 @@ class TestAResponseProvidedUrlNeverReachesALogUnredacted:
         # confirmed to be the function's own caller-supplied parameter (or,
         # for `collections_url`, a deterministic string built from it) --
         # never a value read out of a parsed response body.
+        # The caller's own URL is cut too: its query can carry a credential
+        # under a name the redactor doesn't list.
         expected_ogcapi = {
             ("_resolve_conformance", "href", "redacted"),
-            # `probe_ogcapi` split into a thin
-            # deadline wrapper and `_probe_ogcapi_within_deadline`, its body
-            # -- these three URL-shaped kwargs live in the latter now.
-            ("_probe_ogcapi_within_deadline", "url", "url"),
-            ("_probe_ogcapi_within_deadline", "url", "collections_url"),
-            ("_probe_ogcapi_within_deadline", "collections_url", "collections_url"),
-            # The wrapper's own deadline-exceeded log: `url` is the caller's
-            # own submitted parameter, never a value read out of a response.
-            ("probe_ogcapi", "url", "url"),
+            ("_probe_ogcapi_within_deadline", "url", "redacted"),
+            ("_probe_ogcapi_within_deadline", "collections_url", "redacted"),
+            ("probe_ogcapi", "url", "redacted"),
         }
         expected_stac = {
-            # `connect_stac_api`'s own deadline-exceeded
-            # log keeps the bare `url` kwarg under the outer wrapper's name; the
-            # body's own use moved to `_connect_stac_api_within_deadline`.
-            ("connect_stac_api", "url", "url"),
-            ("_connect_stac_api_within_deadline", "url", "url"),
+            ("connect_stac_api", "url", "redacted"),
+            ("_connect_stac_api_within_deadline", "url", "redacted"),
         }
 
         assert _find_calls(ogcapi_adapter) == expected_ogcapi
@@ -8849,7 +8842,7 @@ class TestAResponseProvidedUrlNeverReachesALogUnredacted:
         href before the guard, so the three log/exception sites below all
         still had the entire multi-megabyte string when resolution never
         got a chance to shrink it. Every one of them hands its `href=` to
-        `redact_url_credentials`, which is itself backed by an UNBOUNDED
+        `credential_free_url`, whose redactor is backed by an UNBOUNDED
         `parse_qsl` (`url_redaction.py`, deliberately: a redactor must never
         raise on the string it scrubs). So the exact cost `bounded_
         service_url` exists to refuse was paid anyway, on every refused
@@ -8890,14 +8883,14 @@ class TestAResponseProvidedUrlNeverReachesALogUnredacted:
         )
 
         seen_lengths: list[int] = []
-        real_redact = url_redaction.redact_url_credentials
+        real_redact = url_redaction.credential_free_url
 
         def _spy(value: str) -> str:
             seen_lengths.append(len(value))
             return real_redact(value)
 
         monkeypatch.setattr(
-            "app.modules.catalog.sources.adapters.ogcapi.redact_url_credentials",
+            "app.modules.catalog.sources.adapters.ogcapi.credential_free_url",
             _spy,
         )
 

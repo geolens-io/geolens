@@ -18,7 +18,12 @@ from app.core.service_tokens import (
     build_credential_header,
     credential_header_line,
 )
-from app.core.url_redaction import redact_url_credentials, scrub_secret_value
+from app.core.url_redaction import (
+    credential_free_url,
+    credential_free_urls_in,
+    redact_url_credentials,
+    scrub_secret_value,
+)
 from app.platform.arcgis_wfs import fetch_arcgis_wfs_hits
 from app.platform.extensions import get_catalog_port
 from app.platform.egress_proxy import (
@@ -376,7 +381,7 @@ async def run_service_preview(
 
     logger.info(
         "running ogrinfo for service preview",
-        gdal_source=redact_url_credentials(gdal_source),
+        gdal_source=credential_free_url(gdal_source),
         layer_name=layer_name,
     )
 
@@ -507,7 +512,7 @@ async def run_service_preview(
             except asyncio.TimeoutError as exc:
                 logger.warning(
                     "ogrinfo timed out for service preview",
-                    gdal_source=redact_url_credentials(gdal_source),
+                    gdal_source=credential_free_url(gdal_source),
                     layer_name=layer_name,
                     timeout=timeout,
                 )
@@ -542,12 +547,14 @@ async def run_service_preview(
         query = urlsplit(gdal_source).query
         arcgis_token = dict(parse_qsl(query)).get("token")  # parse_qs: unbounded
         safe_error_msg = scrub_secret_value(
-            scrub_secret_value(redact_url_credentials(error_msg), header_line),
+            scrub_secret_value(
+                credential_free_urls_in(redact_url_credentials(error_msg)), header_line
+            ),
             arcgis_token,
         )
         logger.error(
             "ogrinfo failed for service preview",
-            gdal_source=redact_url_credentials(gdal_source),
+            gdal_source=credential_free_url(gdal_source),
             returncode=proc.returncode,
             stderr=safe_error_msg,
         )
@@ -572,7 +579,7 @@ async def run_service_preview(
         # keeps the chained original from carrying it either.
         logger.error(
             "ogrinfo returned unreadable output for service preview",
-            gdal_source=redact_url_credentials(gdal_source),
+            gdal_source=credential_free_url(gdal_source),
             layer_name=layer_name,
         )
         raise IngestionError(
@@ -583,7 +590,7 @@ async def run_service_preview(
     if not layers:
         logger.warning(
             "ogrinfo returned no layers",
-            gdal_source=redact_url_credentials(gdal_source),
+            gdal_source=credential_free_url(gdal_source),
         )
         return empty_fallback
 
@@ -636,7 +643,7 @@ async def run_service_preview(
 
     logger.info(
         "service preview complete",
-        gdal_source=redact_url_credentials(gdal_source),
+        gdal_source=credential_free_url(gdal_source),
         layer_name=result["layer_name"],
         feature_count=result["feature_count"],
         column_count=len(columns),
