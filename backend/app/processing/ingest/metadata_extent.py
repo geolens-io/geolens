@@ -492,13 +492,7 @@ async def get_sample_values(
     # column_info from the upstream API schema, which may not match the
     # landed table name-for-name (e.g. case laundering), and a missing
     # column would error the whole batched query.
-    live_result = await session.execute(
-        text(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = :schema AND table_name = :t"
-        ).bindparams(schema=schema, t=table_name)
-    )
-    live_columns = {row[0] for row in live_result.all()}
+    live_columns = await relation_column_names(session, table_name, schema=schema)
     if not live_columns:
         return {}
 
@@ -584,6 +578,28 @@ async def get_sample_values(
     return result
 
 
+async def relation_column_names(
+    session: AsyncSession, table_name: str, *, schema: str = "data"
+) -> set[str]:
+    """The names of the relation's columns the session's role can see.
+
+    Read from ``pg_attribute`` with ``information_schema.columns``'s privilege
+    test, because that view omits materialized views.
+    """
+    result = await session.execute(
+        text(
+            "SELECT a.attname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "WHERE c.oid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:t AS text))) "
+            "AND a.attnum > 0 AND NOT a.attisdropped "
+            "AND (pg_has_role(c.relowner, 'USAGE') OR has_column_privilege("
+            "c.oid, a.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))"
+        ).bindparams(schema=schema, t=table_name)
+    )
+    return set(result.scalars())
+
+
 async def _table_has_geometry(
     session: AsyncSession, table_name: str, schema: str = "data"
 ) -> bool:
@@ -594,14 +610,7 @@ async def _table_has_geometry(
     """
     _validate_table_name(table_name)
     _validate_table_name(schema)
-    result = await session.execute(
-        text(
-            "SELECT EXISTS(SELECT 1 FROM information_schema.columns "
-            "WHERE table_schema=:schema AND table_name=:table_name "
-            "AND column_name='geom')"
-        ).bindparams(schema=schema, table_name=table_name)
-    )
-    return result.scalar_one()
+    return "geom" in await relation_column_names(session, table_name, schema=schema)
 
 
 async def extract_metadata(

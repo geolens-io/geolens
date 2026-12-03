@@ -35,7 +35,11 @@ from app.core.db.tenant_session import defer_async_with_tenant
 from app.platform.request_credential import refuse_publish_key
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.extensions import get_processing_port
-from app.core.db.feature_ids import FEATURE_IDS_REPEAT
+from app.core.db.feature_ids import (
+    FEATURE_IDS_REPEAT,
+    TABLE_RELKINDS,
+    VIEW_RELKIND_NAMES,
+)
 from app.processing.ingest.gid_uniqueness import feature_id_issue
 from app.processing.ingest.metadata import (
     GID_UNUSABLE_SQL,
@@ -48,6 +52,7 @@ from app.processing.ingest.metadata import (
     get_table_srid,
     grant_reader_access,
     probe_gid,
+    relation_column_names,
 )
 from app.processing.ingest.schemas import (
     REPEATED_GID_CODE,
@@ -101,6 +106,27 @@ UNUSABLE_GID_REASON = (
     "inherits from. This table does not meet that. Add or fix the gid "
     "column, or rename one GeoLens can't use so it can add its own, then "
     "register the table."
+)
+
+
+# Registration can add a column to a table only; these say what the view,
+# materialized view or foreign table must select instead. ``{kind}`` names it.
+VIEW_GEOM_4326_REASON = (
+    "GeoLens draws maps from a geom_4326 column and can add one only to a "
+    "table. Have the {kind} select a geom_4326 column of linear 2D geometry in "
+    "EPSG:4326, such as ST_Force2D(ST_Transform(ST_CurveToLine(geom), 4326)) "
+    "AS geom_4326, then register it."
+)
+
+VIEW_GID_REASON = (
+    "GeoLens identifies features by a column named gid and can add one only to "
+    "a table. Have the {kind} select an integer gid that names one row each "
+    "and does not change, such as the key of its base table, then register it."
+)
+
+UNPOPULATED_MATVIEW_REASON = (
+    "It is a materialized view that has not been populated, so it has no rows "
+    "to read. Run REFRESH MATERIALIZED VIEW on it, then register it."
 )
 
 
@@ -782,13 +808,18 @@ def _step_refusal(message: str, exc: Exception) -> ValueError:
 
 
 async def _ensure_keyable_gid(
-    session: AsyncSession, table_name: str, *, schema: str
+    session: AsyncSession, table_name: str, *, schema: str, kind: str
 ) -> str | None:
-    """Refuse a ``gid`` readers cannot key features on; add one where there is none.
+    """Refuse a ``gid`` readers cannot key features on; add one to a table that has none.
 
     Returns the ``feature_id_issue`` a view's ``gid`` leaves on its dataset.
     """
     keyable = await probe_gid(session, table_name, schema=schema)
+    if keyable is None and kind not in TABLE_RELKINDS:
+        raise ValueError(
+            f"'{table_name}' cannot be registered. "
+            + VIEW_GID_REASON.format(kind=VIEW_RELKIND_NAMES[kind])
+        )
     if keyable is False:
         raise ValueError(
             f"Table '{table_name}' cannot be registered. {UNUSABLE_GID_REASON}"
@@ -811,6 +842,109 @@ async def _ensure_keyable_gid(
     return None
 
 
+async def _registrable_kind(
+    session: AsyncSession, table_name: str, *, schema: str
+) -> str:
+    """The relation's ``pg_class.relkind``; refuses a missing one or an unpopulated materialized view.
+
+    pg_class rather than information_schema.tables, which omits materialized
+    views; the privilege test is the one information_schema applies, so a
+    relation the role cannot see still does not exist.
+    """
+    relation = (
+        await session.execute(
+            text(
+                "SELECT c.relkind::text AS kind, c.relispopulated AS populated "
+                "FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = :schema AND c.relname = :table_name "
+                "AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+                "AND (pg_has_role(c.relowner, 'USAGE') "
+                "OR has_table_privilege(c.oid, "
+                "'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') "
+                "OR has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))"
+            ).bindparams(schema=schema, table_name=table_name)
+        )
+    ).first()
+    if relation is None:
+        raise ValueError(f"Table '{schema}.{table_name}' does not exist.")
+    # Any read of an unpopulated materialized view raises, starting with
+    # registration's gid check.
+    if not relation.populated:
+        raise ValueError(
+            f"'{table_name}' cannot be registered. {UNPOPULATED_MATVIEW_REASON}"
+        )
+    return relation.kind
+
+
+def _refuse_view_without_geom_4326(
+    table_name: str, *, kind: str, has_geom: bool, has_4326: bool
+) -> None:
+    """Refuse a spatial view, materialized view or foreign table with no ``geom_4326``."""
+    if has_geom and not has_4326 and kind not in TABLE_RELKINDS:
+        raise ValueError(
+            f"'{table_name}' cannot be registered. "
+            + VIEW_GEOM_4326_REASON.format(kind=VIEW_RELKIND_NAMES[kind])
+        )
+
+
+async def _ensure_geom_4326(
+    session: AsyncSession, table_name: str, *, schema: str, kind: str, has_4326: bool
+) -> None:
+    """Add a table's ``geom_4326``, or make sure the existing one is linear.
+
+    A view, materialized view or foreign table must bring its own, and is only read.
+    """
+    if kind not in TABLE_RELKINDS:
+        try:
+            async with session.begin_nested():
+                await linearize_existing_4326(
+                    session,
+                    table_name,
+                    schema=schema,
+                    view_kind=VIEW_RELKIND_NAMES[kind],
+                )
+        except Exception as exc:  # broad: the SELECT inside the savepoint can fail for schema/permission reasons
+            if is_composed_exception(exc):
+                raise
+            raise _step_refusal(
+                f"Failed to read geom_4326 on '{table_name}'", exc
+            ) from exc
+    elif not has_4326:
+        srid = await get_table_srid(session, table_name, schema=schema)
+        # Savepoint so a partial failure (column added, index creation
+        # failed) rolls back cleanly instead of a half-indexed table.
+        # A stored generated column: adding it costs one table rewrite
+        # with no dead tuples instead of a full-table UPDATE, and later
+        # out-of-band writes to geom stay visible without a refresh.
+        try:
+            async with session.begin_nested():
+                await add_4326_column(
+                    session,
+                    table_name,
+                    srid or 4326,
+                    schema=schema,
+                    generated=True,
+                )
+        except Exception as exc:  # broad: ALTER TABLE/CREATE INDEX inside savepoint can fail for schema/permission reasons
+            raise _step_refusal(
+                f"Failed to add geom_4326 column to '{table_name}'", exc
+            ) from exc
+    else:
+        # A table registered after migration 0034 is invisible to its
+        # backfill, and readers apply no per-read ST_CurveToLine, so a
+        # pre-existing geom_4326 written by someone else could reach
+        # readers curved. Linearity is enforced here, on the write
+        # boundary.
+        try:
+            async with session.begin_nested():
+                await linearize_existing_4326(session, table_name, schema=schema)
+        except Exception as exc:  # broad: UPDATE inside savepoint can fail for schema/permission reasons
+            raise _step_refusal(
+                f"Failed to linearize geom_4326 on '{table_name}'", exc
+            ) from exc
+
+
 async def register_existing_table(
     session: AsyncSession,
     request: RegisterRequest,
@@ -822,7 +956,9 @@ async def register_existing_table(
 
     Verifies the table exists, checks for duplicate registration,
     ensures the gid and geom_4326 columns and reader access, extracts
-    metadata, and creates a Dataset record.
+    metadata, and creates a Dataset record. A view, materialized view or
+    foreign table must already have both columns, since only a table can be
+    given one, and nothing is written to it.
 
     Registered-table linear-geometry contract: ``geom_4326`` on a registered
     table must stay linear (no CIRCULARSTRING, COMPOUNDCURVE, CURVEPOLYGON,
@@ -884,16 +1020,7 @@ async def register_existing_table(
             "limit or is deleted. Rename the table if you mean to keep it."
         )
 
-    result = await session.execute(
-        text(
-            "SELECT EXISTS ("
-            "  SELECT 1 FROM information_schema.tables "
-            "  WHERE table_schema = :schema AND table_name = :table_name"
-            ")"
-        ).bindparams(schema=_schema, table_name=table_name)
-    )
-    if not result.scalar():
-        raise ValueError(f"Table '{_schema}.{table_name}' does not exist.")
+    kind = await _registrable_kind(session, table_name, schema=_schema)
 
     Dataset = get_processing_port().get_dataset_orm_class()
 
@@ -925,17 +1052,9 @@ async def register_existing_table(
             "cannot be registered. Rename the table and register it again."
         )
 
-    geom_result = await session.execute(
-        text(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = :schema AND table_name = :table_name "
-            "AND column_name IN ('geom', 'geom_4326')"
-        ).bindparams(schema=_schema, table_name=table_name)
-    )
-    geom_cols = {row[0] for row in geom_result.all()}
-
-    has_geom = "geom" in geom_cols
-    has_4326 = "geom_4326" in geom_cols
+    columns = await relation_column_names(session, table_name, schema=_schema)
+    has_geom = "geom" in columns
+    has_4326 = "geom_4326" in columns
 
     # A spatial table whose geometry lives under any other name would
     # register silently as non-spatial, since extract_metadata reports
@@ -973,42 +1092,19 @@ async def register_existing_table(
             f"Table '{table_name}' cannot be registered. {UNDECLARED_SRID_REASON}"
         )
 
-    gid_issue = await _ensure_keyable_gid(session, table_name, schema=_schema)
+    # Ahead of the gid check, which reads every row: this needs only the columns.
+    _refuse_view_without_geom_4326(
+        table_name, kind=kind, has_geom=has_geom, has_4326=has_4326
+    )
+
+    gid_issue = await _ensure_keyable_gid(
+        session, table_name, schema=_schema, kind=kind
+    )
 
     if has_geom:
-        if not has_4326:
-            srid = await get_table_srid(session, table_name, schema=_schema)
-            # Savepoint so a partial failure (column added, index creation
-            # failed) rolls back cleanly instead of a half-indexed table.
-            # A stored generated column: adding it costs one table rewrite
-            # with no dead tuples instead of a full-table UPDATE, and later
-            # out-of-band writes to geom stay visible without a refresh.
-            try:
-                async with session.begin_nested():
-                    await add_4326_column(
-                        session,
-                        table_name,
-                        srid or 4326,
-                        schema=_schema,
-                        generated=True,
-                    )
-            except Exception as exc:  # broad: ALTER TABLE/CREATE INDEX inside savepoint can fail for schema/permission reasons
-                raise _step_refusal(
-                    f"Failed to add geom_4326 column to '{table_name}'", exc
-                ) from exc
-        else:
-            # A table registered after migration 0034 is invisible to its
-            # backfill, and readers apply no per-read ST_CurveToLine, so a
-            # pre-existing geom_4326 written by someone else could reach
-            # readers curved. Linearity is enforced here, on the write
-            # boundary.
-            try:
-                async with session.begin_nested():
-                    await linearize_existing_4326(session, table_name, schema=_schema)
-            except Exception as exc:  # broad: UPDATE inside savepoint can fail for schema/permission reasons
-                raise _step_refusal(
-                    f"Failed to linearize geom_4326 on '{table_name}'", exc
-                ) from exc
+        await _ensure_geom_4326(
+            session, table_name, schema=_schema, kind=kind, has_4326=has_4326
+        )
 
     await grant_reader_access(session, table_name, schema=_schema, role=_grant_role)
 

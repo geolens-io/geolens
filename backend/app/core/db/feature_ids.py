@@ -45,6 +45,11 @@ GID_UNUSABLE_SQL = """(
     )
 )"""
 
+# pg_class.relkind of the relations GeoLens adds columns and indexes to and
+# writes to. Views, materialized views and foreign tables are only read.
+TABLE_RELKINDS = ("r", "p")
+VIEW_RELKIND_NAMES = {"v": "view", "m": "materialized view", "f": "foreign table"}
+
 # ``datasets.feature_id_issue`` values, for a view, materialized view or
 # foreign table whose ``gid`` no constraint proves present and unique. NULL
 # means no check has recorded a problem, which includes one not yet checked.

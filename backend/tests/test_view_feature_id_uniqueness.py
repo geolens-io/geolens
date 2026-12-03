@@ -7,16 +7,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
 from app.modules.catalog.datasets.api import router_refresh
-from app.modules.catalog.datasets.domain.models import Dataset
+from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.platform.jobs.models import IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
 from app.processing.ingest import gid_uniqueness
 from app.processing.ingest.gid_uniqueness import check_registered_views
-from app.processing.ingest.schemas import REPEATED_GID_CODE
+from app.processing.ingest.schemas import REPEATED_GID_CODE, UNUSABLE_GID_CODE
 from app.processing.ingest.service import REPEATED_GID_REASON
 from app.processing.ingest.tasks_postgis_refresh import (
     PostgisRefreshError,
@@ -654,3 +654,242 @@ async def test_the_one_off_command_refuses_multi_tenant_mode(capsys) -> None:
 
     assert code == 2
     assert "tenant id" in capsys.readouterr().err
+
+
+# Views, materialized views and foreign tables: nothing written at refresh, and
+# registration refusals on both routes.
+
+_POINTS = (
+    "SELECT * FROM (VALUES "
+    "(1, 'c', ST_SetSRID(ST_MakePoint(2.35, 48.86), 4326)::geometry(Point, 4326)), "
+    "(2, 'd', ST_SetSRID(ST_MakePoint(2.36, 48.87), 4326)::geometry(Point, 4326))"
+    ") AS t(gid, name, geom)"
+)
+
+
+async def _base_with_view(session, view: str, select_geom_4326: str) -> str:
+    """A table of one point whose geom_4326 matches its geom, and a view over it."""
+    base = f"{view}_base"
+    await session.execute(
+        text(
+            f"CREATE TABLE data.{base} (gid integer PRIMARY KEY, name text, "
+            "geom geometry(Point, 4326), geom_4326 geometry(Geometry, 4326))"
+        )
+    )
+    await session.execute(
+        text(
+            f"INSERT INTO data.{base} VALUES (1, 'a', "
+            "ST_SetSRID(ST_MakePoint(-73.98, 40.75), 4326), "
+            "ST_SetSRID(ST_MakePoint(-73.98, 40.75), 4326))"
+        )
+    )
+    await session.execute(
+        text(
+            f"CREATE VIEW data.{view} AS SELECT gid, name, geom, "
+            f"{select_geom_4326} AS geom_4326 FROM data.{base}"
+        )
+    )
+    await session.commit()
+    return base
+
+
+async def test_a_refresh_of_a_pass_through_view_leaves_its_base_table_alone(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh of a view whose base geom_4326 differs from its geom restores the reader's SELECT and leaves the base row as it was."""
+    view = _name("pass_view")
+    base = await _base_with_view(test_db_session, view, "geom_4326")
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        await test_db_session.execute(
+            text(
+                f"UPDATE data.{base} SET geom = ST_SetSRID(ST_MakePoint(2.35, 48.86), 4326)"
+            )
+        )
+        await test_db_session.execute(
+            text(f"REVOKE SELECT ON data.{view} FROM geolens_reader")
+        )
+        await test_db_session.commit()
+
+        run = await _refresh(
+            client, admin_auth_header, test_db_session, response.json()["dataset_id"]
+        )
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        assert await test_db_session.scalar(
+            text(f"SELECT ST_X(geom_4326) FROM data.{base}")
+        ) == pytest.approx(-73.98)
+        assert await test_db_session.scalar(
+            text("SELECT has_table_privilege('geolens_reader', :v, 'SELECT')"),
+            {"v": f"data.{view}"},
+        )
+    finally:
+        await _drop(test_db_session, view, f"{view}_base")
+
+
+async def test_a_refresh_of_a_view_with_a_computed_geom_4326_grants_the_reader(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh of a view that computes geom_4326 completes and restores the reader's SELECT."""
+    view = _name("computed_view")
+    await _base_with_view(
+        test_db_session, view, "ST_Force2D(ST_Transform(ST_CurveToLine(geom), 4326))"
+    )
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        await test_db_session.execute(
+            text(f"REVOKE SELECT ON data.{view} FROM geolens_reader")
+        )
+        await test_db_session.commit()
+
+        run = await _refresh(
+            client, admin_auth_header, test_db_session, response.json()["dataset_id"]
+        )
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        assert await test_db_session.scalar(
+            text("SELECT has_table_privilege('geolens_reader', :v, 'SELECT')"),
+            {"v": f"data.{view}"},
+        )
+    finally:
+        await _drop(test_db_session, view, f"{view}_base")
+
+
+async def test_a_refresh_of_a_view_that_lost_its_gid_is_refused_without_a_grant(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh of a view recreated without a gid is refused, and the reader is not granted SELECT on it."""
+    view = _name("gidless_view")
+    base = await _base_with_view(test_db_session, view, "geom_4326")
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        await test_db_session.execute(text(f"DROP VIEW data.{view}"))
+        await test_db_session.execute(
+            text(
+                f"CREATE VIEW data.{view} AS SELECT name, geom, geom_4326 FROM data.{base}"
+            )
+        )
+        await test_db_session.execute(
+            text(f"REVOKE SELECT ON data.{view} FROM geolens_reader")
+        )
+        await test_db_session.commit()
+
+        run = await _refresh(
+            client, admin_auth_header, test_db_session, response.json()["dataset_id"]
+        )
+
+        assert (run.status, run.error_code) == ("failed", UNUSABLE_GID_CODE)
+        assert not await test_db_session.scalar(
+            text("SELECT has_table_privilege('geolens_reader', :v, 'SELECT')"),
+            {"v": f"data.{view}"},
+        )
+    finally:
+        await _drop(test_db_session, view, f"{view}_base")
+
+
+async def test_a_refresh_of_a_materialized_view_reports_its_geometry_extent_and_samples(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh of a registered materialized view records its rows' geometry type, extent and sample values."""
+    relation = _name("geo_mv")
+    await test_db_session.execute(
+        text(
+            f"CREATE TABLE data.{relation} (gid integer PRIMARY KEY, name text, "
+            "geom geometry(Point, 4326), geom_4326 geometry(Geometry, 4326))"
+        )
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, relation)
+        assert response.status_code == 201, response.text
+        dataset_id = uuid.UUID(response.json()["dataset_id"])
+        await _replace_with_matview(
+            test_db_session,
+            relation,
+            f"SELECT gid, name, geom, geom AS geom_4326 FROM ({_POINTS}) AS p",
+        )
+
+        run = await _refresh(
+            client, admin_auth_header, test_db_session, str(dataset_id)
+        )
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        dataset = (
+            await test_db_session.execute(
+                select(Dataset)
+                .where(Dataset.id == dataset_id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        assert dataset.feature_count == 2
+        assert dataset.geometry_type == "POINT"
+        assert sorted(dataset.sample_values["name"]) == ["c", "d"]
+        xmin = await test_db_session.scalar(
+            select(func.ST_XMin(Record.spatial_extent)).where(
+                Record.id == dataset.record_id
+            )
+        )
+        assert xmin == pytest.approx(2.35)
+    finally:
+        await _drop(test_db_session, relation)
+
+
+_REFUSALS = {
+    "no_geom_4326": (
+        "CREATE VIEW data.{r} AS SELECT gid, geom FROM ({points}) AS p",
+        "GeoLens draws maps from a geom_4326 column",
+    ),
+    "no_gid": (
+        "CREATE MATERIALIZED VIEW data.{r} AS SELECT geom, geom AS geom_4326 "
+        "FROM ({points}) AS p",
+        "GeoLens identifies features by a column named gid",
+    ),
+    "curved": (
+        "CREATE VIEW data.{r} AS SELECT 1 AS gid, "
+        "ST_GeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 4326)"
+        "::geometry(Geometry, 4326) AS geom, "
+        "ST_GeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 4326) AS geom_4326",
+        "Have the view apply ST_CurveToLine to it",
+    ),
+    "unpopulated": (
+        "CREATE MATERIALIZED VIEW data.{r} AS SELECT gid, geom, geom AS geom_4326 "
+        "FROM ({points}) AS p WITH NO DATA",
+        "Run REFRESH MATERIALIZED VIEW on it",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_REFUSALS))
+async def test_a_view_registration_refusal_answers_both_routes(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, case: str
+) -> None:
+    """Each view refusal answers 400 on the single route and an error entry on the bulk route, and creates no dataset."""
+    relation = _name(f"refused_{case}")
+    ddl, phrase = _REFUSALS[case]
+    await test_db_session.execute(text(ddl.format(r=relation, points=_POINTS)))
+    await test_db_session.commit()
+    try:
+        single = await _register(client, admin_auth_header, relation)
+        bulk = await client.post(
+            "/ingest/register/bulk/",
+            json={"tables": [{"table_name": relation, "title": relation}]},
+            headers=admin_auth_header,
+        )
+
+        assert single.status_code == 400, single.text
+        detail = single.json()["detail"]
+        assert detail.startswith(f"'{relation}' cannot be registered. ")
+        assert phrase in detail
+        [item] = bulk.json()["results"]
+        assert (item["status"], item["error"]) == ("error", detail)
+        assert (
+            await test_db_session.scalar(
+                select(Dataset.id).where(Dataset.table_name == relation)
+            )
+            is None
+        )
+    finally:
+        await _drop(test_db_session, relation)
