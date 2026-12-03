@@ -1,5 +1,6 @@
 import { apiFetch, ApiError, sendInSession } from './client';
 import { uploadChunks } from './_presignedUpload';
+import { runPreview } from './preview-gate';
 import { API_BASE } from '@/lib/constants';
 import { describeUploadRefusal, UPLOAD_REFUSAL_FALLBACK_KEYS } from '@/lib/error-map';
 import i18n from '@/i18n/i18n';
@@ -273,10 +274,10 @@ export async function previewFile(jobId: string, layerName?: string): Promise<Fi
     ? `/ingest/preview/${encodeURIComponent(jobId)}?layer_name=${encodeURIComponent(layerName)}`
     : `/ingest/preview/${encodeURIComponent(jobId)}`;
   try {
-    return await apiFetch<FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse>(url, {
+    return await runPreview(() => apiFetch<FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse>(url, {
       method: 'POST',
       timeoutMs: PREVIEW_TIMEOUT_MS,
-    });
+    }));
   } catch (err) {
     // Runs outside any TanStack mutation (UploadForm calls it directly), so report
     // here. Drop the job id from the reported path: an id isn't reliably
@@ -341,11 +342,11 @@ export const SERVICE_PREVIEW_TIMEOUT_MS = 90_000;
 export async function previewServiceLayer(
   request: ServicePreviewRequest,
 ): Promise<ServicePreviewResponse> {
-  return apiFetch<ServicePreviewResponse>('/services/preview/', {
+  return runPreview(() => apiFetch<ServicePreviewResponse>('/services/preview/', {
     method: 'POST',
     body: JSON.stringify(request),
     timeoutMs: SERVICE_PREVIEW_TIMEOUT_MS,
-  });
+  }));
 }
 
 // open_portal_signin's discovery and PortalSignIn.mint's token mint run
