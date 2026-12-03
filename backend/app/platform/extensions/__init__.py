@@ -8,6 +8,7 @@ register themselves by providing entry points that populate the registry dict.
 from __future__ import annotations
 
 from importlib.metadata import entry_points
+from types import MethodType
 from typing import TYPE_CHECKING
 
 import structlog
@@ -285,6 +286,25 @@ def get_permission_extension() -> "PermissionExtension":
     if ext is None:
         return DefaultPermissionExtension()
     return ext  # type: ignore[return-value]
+
+
+def decides_reads_as_community(permission: object) -> bool:
+    """Whether this permission authority decides reads exactly as the
+    community default, whose ``record_audience`` admits every account to a
+    published internal or public dataset. Each method is resolved on the
+    instance and must be a plain bound method of it running the default's
+    function; anything assigned there or wrapped counts as not the default's.
+    """
+    default = DefaultPermissionExtension
+    for name in ("record_audience", "filter_visible", "can_access_dataset"):
+        method = getattr(permission, name, None)
+        if not (
+            type(method) is MethodType
+            and method.__self__ is permission
+            and method.__func__ is getattr(default, name)
+        ):
+            return False
+    return True
 
 
 def get_workflow_extension() -> "WorkflowExtension":

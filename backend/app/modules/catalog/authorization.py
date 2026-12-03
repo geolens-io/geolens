@@ -8,7 +8,6 @@ apply_map_visibility_filter().
 
 import enum
 import uuid
-from types import MethodType
 from dataclasses import replace
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -61,6 +60,7 @@ from app.platform.request_credential import (
 from app.platform.extensions import (
     DefaultPermissionExtension,
     RecordAudienceQuery,
+    decides_reads_as_community,
     get_permission_extension,
 )
 
@@ -894,25 +894,6 @@ def answers_audience_questions(permission: object) -> bool:
         getattr(type(permission), name, None) is getattr(default, name)
         for name in ("filter_visible", "can_access_dataset")
     )
-
-
-def decides_reads_as_community(permission: object) -> bool:
-    """Whether this permission authority decides reads exactly as the
-    community default, whose ``record_audience`` admits every account to a
-    published internal or public dataset. Each method is resolved on the
-    instance and must be a plain bound method of it running the default's
-    function; anything assigned there or wrapped counts as not the default's.
-    """
-    default = DefaultPermissionExtension
-    for name in ("record_audience", "filter_visible", "can_access_dataset"):
-        method = getattr(permission, name, None)
-        if not (
-            type(method) is MethodType
-            and method.__self__ is permission
-            and method.__func__ is getattr(default, name)
-        ):
-            return False
-    return True
 
 
 VRT_AUDIENCE_EXCEEDS_SOURCES = (

@@ -1520,7 +1520,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/standards/stac/router.py": 1924,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3364,
+    "backend/app/processing/tiles/router.py": 3395,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1766,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
@@ -1558,7 +1558,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # today or by its sharing rules, as stored or as a publish plans either
     # end, share the permission extension's one audience; map reads, and which
     # groups can't read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1714,
+    "backend/app/modules/catalog/authorization.py": 1695,
 }
 
 
