@@ -1120,6 +1120,7 @@ async def get_collection_items(
             has_geometry=has_geometry,
             include_geometry=include_geometry,
             in_given_order=bool(sort),
+            where=page.where,
         )
         first_batch = await read_batch(batches[0] if batches else [])
     except ValueError as exc:
