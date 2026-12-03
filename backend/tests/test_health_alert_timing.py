@@ -900,7 +900,9 @@ async def test_a_quit_error_after_send_does_not_schedule_a_health_alert_retry(
         response = await _poll(run_background=False)
         task = asyncio.create_task(response.background())
         try:
-            assert await asyncio.to_thread(transport.data.wait, 1)
+            # The first send in a process pays for imports and a thread start,
+            # so the bound is well above one second and under the delivery deadline.
+            assert await asyncio.to_thread(transport.data.wait, 30)
         finally:
             transport.release_data.set()
             await task
