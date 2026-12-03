@@ -121,6 +121,20 @@ def _current_images(map_obj: Map, dataset_ids: set[uuid.UUID]) -> frozenset[str]
     )
 
 
+def legacy_sibling_to_clear(
+    replaced: str | None, sibling: str | None, current: str
+) -> str | None:
+    """The unstamped ``sibling`` key an upload over ``replaced`` clears, if any.
+
+    A ``replaced`` key stamped with a set other than ``current`` shows the
+    datasets changed since it was stored, so an unstamped sibling may show
+    datasets the map no longer draws.
+    """
+    if not (replaced and sibling) or captured_fingerprint(sibling) is not None:
+        return None
+    return sibling if captured_fingerprint(replaced) not in (None, current) else None
+
+
 async def _datasets_serving_images(
     session: AsyncSession, dataset_ids: set[uuid.UUID], user: Identity | None
 ) -> set[uuid.UUID]:

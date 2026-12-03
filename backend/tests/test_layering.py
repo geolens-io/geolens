@@ -1502,8 +1502,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/auth/dependencies.py": 1060,
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, and the image
-    # upload's recheck that the layers it was stamped with still stand.
-    "backend/app/modules/catalog/maps/router.py": 1350,
+    # upload's recheck of its stamp and clearing of a stale legacy sibling.
+    "backend/app/modules/catalog/maps/router.py": 1365,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.

@@ -9,10 +9,12 @@ from sqlalchemy import update
 
 import app.modules.catalog.datasets.api.router as datasets_router
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.service_crud import new_map_asset_key
 from app.modules.catalog.maps.sharing import (
     captured_fingerprint,
     current_image_fingerprint,
     image_fingerprint,
+    readable_stored_images_by_map,
 )
 from app.platform.storage.provider import get_storage
 from app.platform.storage.titiler_url import resolve_current_storage_key
@@ -491,6 +493,131 @@ async def test_an_unstamped_image_beside_a_current_one_is_served(
     assert await _share_card_image(client, token, map_id)
 
 
+_ROUTES = {"thumbnail_uri": "thumbnail", "og_image_uri": "og-image"}
+
+
+async def _stored_keys(session, map_id: str) -> dict[str, str | None]:
+    row = await session.get(Map, uuid.UUID(map_id))
+    await session.refresh(row)
+    return {column: getattr(row, column) for column in _ROUTES}
+
+
+@pytest.mark.parametrize("unstamped", ["thumbnail_uri", "og_image_uri"])
+async def test_replacing_a_stale_image_clears_a_legacy_sibling(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, unstamped: str
+):
+    """Storing a fresh image over a stale one clears the unstamped other image,
+    which shows the same removed layer, until a new one is stored for it."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    private_ds = await create_dataset(
+        test_db_session, created_by=admin_id, visibility="private"
+    )
+    map_id = await _public_map_drawing(
+        client, admin_auth_header, test_db_session, public_ds.id, private_ds.id
+    )
+    await _unstamp(test_db_session, map_id, unstamped)
+    legacy_key = (await _stored_keys(test_db_session, map_id))[unstamped]
+    layer_id = await _layer_id(client, admin_auth_header, map_id, private_ds.id)
+    token = await _share_token(client, admin_auth_header, map_id)
+    await _remove(
+        client, admin_auth_header, map_id, layer_id, public_ds.id, "delete_layer"
+    )
+    [(replaced, fresh)] = [(c, r) for c, r in _ROUTES.items() if c != unstamped]
+
+    stored = await client.put(
+        f"/maps/{map_id}/{fresh}/",
+        json={"data_uri": _image_data_uri("PNG")},
+        headers=admin_auth_header,
+    )
+    assert stored.status_code == 204, stored.text
+
+    thumbnail_url = f"/maps/{map_id}/thumbnail/" if fresh == "thumbnail" else None
+    og_image_url = f"/maps/{map_id}/og-image/" if fresh == "og-image" else None
+    assert await _anonymous_view(client, map_id) == {
+        "thumbnail": 200 if thumbnail_url else 404,
+        "og-image": 200 if og_image_url else 404,
+        "urls": (thumbnail_url, og_image_url),
+        "listed": thumbnail_url,
+    }
+    assert await _share_card_image(client, token, map_id) == bool(og_image_url)
+    keys = await _stored_keys(test_db_session, map_id)
+    assert keys[unstamped] is None
+    assert captured_fingerprint(keys[replaced]) is not None
+    with pytest.raises(FileNotFoundError):
+        await get_storage().get(resolve_current_storage_key(legacy_key))
+
+    await _store_images(client, admin_auth_header, map_id)
+    assert await _anonymous_view(client, map_id) == _served(map_id)
+
+
+@pytest.mark.parametrize("replaced_key", ["current", "unstamped"])
+async def test_replacing_a_current_or_unstamped_image_keeps_a_legacy_sibling(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, replaced_key: str
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    map_id = await _public_map_with_layer(client, admin_auth_header, public_ds.id)
+    await _store_images(client, admin_auth_header, map_id)
+    columns = ["thumbnail_uri"] + (["og_image_uri"] * (replaced_key == "unstamped"))
+    await _unstamp(test_db_session, map_id, *columns)
+    legacy_key = (await _stored_keys(test_db_session, map_id))["thumbnail_uri"]
+
+    stored = await client.put(
+        f"/maps/{map_id}/og-image/",
+        json={"data_uri": _image_data_uri("PNG")},
+        headers=admin_auth_header,
+    )
+    assert stored.status_code == 204, stored.text
+
+    assert (await _stored_keys(test_db_session, map_id))["thumbnail_uri"] == legacy_key
+    assert await _anonymous_view(client, map_id) == _served(map_id)
+
+
+@pytest.mark.parametrize("sibling", ["current", "stale"])
+async def test_replacing_a_stale_image_keeps_a_stamped_sibling(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, sibling: str
+):
+    """Only an unstamped sibling is cleared; a stamped one keeps its key and
+    is served or withheld on its own stamp."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    private_ds = await create_dataset(
+        test_db_session, created_by=admin_id, visibility="private"
+    )
+    map_id = await _public_map_drawing(
+        client, admin_auth_header, test_db_session, public_ds.id, private_ds.id
+    )
+    layer_id = await _layer_id(client, admin_auth_header, map_id, private_ds.id)
+    await _remove(
+        client, admin_auth_header, map_id, layer_id, public_ds.id, "delete_layer"
+    )
+    if sibling == "current":
+        # Written directly: an upload here would itself replace the stale key.
+        current = await current_image_fingerprint(test_db_session, uuid.UUID(map_id))
+        fresh = new_map_asset_key(
+            "maps/thumbnails", uuid.UUID(map_id), "png", fingerprint=current
+        )
+        await get_storage().put(resolve_current_storage_key(fresh), b"\x89PNG")
+        await test_db_session.execute(
+            update(Map).where(Map.id == uuid.UUID(map_id)).values(thumbnail_uri=fresh)
+        )
+        await test_db_session.commit()
+    kept_key = (await _stored_keys(test_db_session, map_id))["thumbnail_uri"]
+
+    stored = await client.put(
+        f"/maps/{map_id}/og-image/",
+        json={"data_uri": _image_data_uri("PNG")},
+        headers=admin_auth_header,
+    )
+    assert stored.status_code == 204, stored.text
+
+    assert (await _stored_keys(test_db_session, map_id))["thumbnail_uri"] == kept_key
+    view = await _anonymous_view(client, map_id)
+    assert view["og-image"] == 200
+    assert view["thumbnail"] == (200 if sibling == "current" else 404)
+
+
 async def test_a_mosaic_whose_source_narrows_withholds_the_images(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ):
@@ -521,3 +648,64 @@ async def test_a_mosaic_whose_source_narrows_withholds_the_images(
     assert not await _share_card_image(client, token, map_id)
     owner = await client.get(f"/maps/{map_id}/thumbnail/", headers=admin_auth_header)
     assert owner.status_code == 404
+
+
+async def test_a_refused_mosaic_withholds_only_the_maps_in_a_batch_that_draw_it(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """In one batch, maps drawing a refused mosaic as a layer or as terrain
+    lose their images while a map on other data keeps its own."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    editor_headers, editor_id = await _make_editor(client, admin_auth_header)
+    source = await _create_raster_dataset(
+        test_db_session, created_by=editor_id, visibility="public"
+    )
+    mosaic = await _servable_vrt(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    await _link_source(test_db_session, mosaic, source, 0)
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    tag = uuid.uuid4().hex[:10]
+    maps = {
+        "layer": await _public_map_with_layer(client, admin_auth_header, mosaic),
+        "terrain": await _public_map_with_layer(
+            client, admin_auth_header, public_ds.id
+        ),
+        "plain": await _public_map_with_layer(client, admin_auth_header, public_ds.id),
+    }
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == uuid.UUID(maps["terrain"]))
+        .values(terrain_config={"enabled": True, "source_dataset_id": str(mosaic)})
+    )
+    await test_db_session.commit()
+    for role, map_id in maps.items():
+        renamed = await client.put(
+            f"/maps/{map_id}", json={"name": f"{tag} {role}"}, headers=admin_auth_header
+        )
+        assert renamed.status_code == 200, renamed.text
+        await _store_images(client, admin_auth_header, map_id)
+
+    async def listed() -> dict[str, str | None]:
+        page = await client.get("/maps/", params={"search": tag})
+        return {m["id"]: m["thumbnail_url"] for m in page.json()["maps"]}
+
+    assert await listed() == {m: f"/maps/{m}/thumbnail/" for m in maps.values()}
+
+    narrowed = await client.patch(
+        f"/datasets/{source}", json={"visibility": "private"}, headers=editor_headers
+    )
+    assert narrowed.status_code == 200, narrowed.text
+
+    plain = maps["plain"]
+    assert await listed() == {
+        maps["layer"]: None,
+        maps["terrain"]: None,
+        plain: f"/maps/{plain}/thumbnail/",
+    }
+    rows = [await test_db_session.get(Map, uuid.UUID(m)) for m in maps.values()]
+    for row in rows:
+        await test_db_session.refresh(row)
+    assert await readable_stored_images_by_map(test_db_session, rows, None) == {
+        uuid.UUID(plain): frozenset({"thumbnail_uri", "og_image_uri"})
+    }

@@ -84,7 +84,10 @@ from app.modules.catalog.maps.service import (
     remove_layer,
 )
 from app.modules.catalog.maps.models import Map, MapLayer
-from app.modules.catalog.maps.sharing import current_image_fingerprint
+from app.modules.catalog.maps.sharing import (
+    current_image_fingerprint,
+    legacy_sibling_to_clear,
+)
 from app.modules.catalog.maps.service import remove_layers_bulk
 from app.modules.catalog.maps.service_update import (
     apply_map_create,
@@ -776,7 +779,7 @@ async def duplicate_map_endpoint(
 
 
 async def _record_image_capture(
-    db: AsyncSession, map_id: uuid.UUID, **image_columns: str
+    db: AsyncSession, map_id: uuid.UUID, **image_columns: str | None
 ) -> None:
     """Persist a captured map image without marking the map edited.
 
@@ -811,6 +814,7 @@ class _MapImageKind:
 
     storage_prefix: str
     uri_field: str
+    sibling_field: str
     label: str
     publish_key_target: str
 
@@ -822,12 +826,14 @@ _MAP_IMAGE_KINDS = {
     "thumbnail": _MapImageKind(
         storage_prefix="maps/thumbnails",
         uri_field="thumbnail_uri",
+        sibling_field="og_image_uri",
         label="Thumbnail",
         publish_key_target="thumbnail",
     ),
     "og_image": _MapImageKind(
         storage_prefix="maps/og-images",
         uri_field="og_image_uri",
+        sibling_field="thumbnail_uri",
         label="OG image",
         publish_key_target="preview image",
     ),
@@ -951,15 +957,24 @@ async def store_map_image(
                 db, f"A publish key can't replace a map's {spec.publish_key_target}"
             )
 
-        await _record_image_capture(db, map_id, **{spec.uri_field: storage_key})
+        # Once this image is fresh, nothing else would withhold an unstamped
+        # sibling that may show the layers the replaced one did.
+        cleared = legacy_sibling_to_clear(
+            previous_key, getattr(locked, spec.sibling_field), fingerprint
+        )
+        columns = {spec.uri_field: storage_key}
+        if cleared:
+            columns[spec.sibling_field] = None
+        await _record_image_capture(db, map_id, **columns)
         # Commit is the boundary, marked before it —
         # an outcome that never comes back deletes nothing.
         publication.committing()
         await db.commit()
         publication.settled()
 
-    if previous_key and previous_key != storage_key:
-        await discard_map_asset_objects(db, map_id, [previous_key])
+    await discard_map_asset_objects(
+        db, map_id, [key for key in (previous_key, cleared) if key != storage_key]
+    )
 
 
 @router.put(
