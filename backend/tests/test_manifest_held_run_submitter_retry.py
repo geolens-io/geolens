@@ -38,6 +38,7 @@ from tests.test_manifest_blocked_reapply import (
     _resurveyed,
 )
 from tests.test_manifest_reapply_publication import _entry, _http_request
+from tests.test_manifest_maps_dry_run import _layer, _map
 
 pytestmark = [
     pytest.mark.anyio,
@@ -490,3 +491,58 @@ async def test_the_pointer_is_left_out_for_a_reader_who_cannot_poll_the_accept(
     assert key.status_code == 201, key.text
     assert await _pointer({"X-Api-Key": key.json()["key"]}) == (None, None)
     assert await _pointer(submitter_headers) == (str(second.id), str(second.id))
+
+
+async def _transfer(session, dataset_id: uuid.UUID, owner: uuid.UUID) -> None:
+    record_id = select(Dataset.record_id).where(Dataset.id == dataset_id)
+    await session.execute(
+        update(Record)
+        .where(Record.id == record_id.scalar_subquery())
+        .values(created_by=owner)
+    )
+    await session.commit()
+
+
+@pytest.mark.parametrize("version", ["1", "2"])
+async def test_a_submitter_who_no_longer_owns_the_dataset_is_refused(
+    client: AsyncClient,
+    admin_auth_header,
+    test_db_session,
+    clean_tables,
+    version,
+):
+    """The retry is not asked for publish permissions again, but its caller
+    must still own the dataset, as the job's creator must."""
+    submitter = await _second_admin(test_db_session, client, admin_auth_header)
+    new_owner = await _second_admin(test_db_session, client, admin_auth_header)
+    held = await _held_by(test_db_session, _request(version), submitter.id)
+    await _accept_queued(test_db_session, held)
+    await _transfer(test_db_session, held.dataset_id, new_owner.id)
+
+    result = await _apply(test_db_session, _request(version), submitter)
+
+    assert (result.action, result.errors) == ("error", [MANIFEST_KEY_NOT_OWNED])
+
+
+async def test_a_dry_run_map_waits_on_a_dataset_the_submitter_no_longer_owns(
+    client: AsyncClient, admin_auth_header, test_db_session, clean_tables
+):
+    """The refused entry supplies no dataset, so a layer on its key answers
+    A052 instead of being checked as one this request publishes."""
+    submitter = await _second_admin(test_db_session, client, admin_auth_header)
+    new_owner = await _second_admin(test_db_session, client, admin_auth_header)
+    held = await _held_by(test_db_session, _request("2"), submitter.id)
+    await _accept_queued(test_db_session, held)
+    await _transfer(test_db_session, held.dataset_id, new_owner.id)
+    request = _request(
+        "2", dry_run=True, maps=[_map("held-roads", _layer("roads", dataset_key=_KEY))]
+    )
+
+    response = await apply_manifest(
+        test_db_session, request, submitter, _http_request()
+    )
+
+    [entry] = response.results
+    assert entry.action == "error", entry
+    [checked] = response.maps
+    assert ("A052", "roads") in [(m.code, m.layer) for m in checked.messages]

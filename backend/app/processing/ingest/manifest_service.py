@@ -1205,6 +1205,16 @@ def _dataset_busy_result(dataset: ManifestDataset) -> ManifestApplyEntryResult:
     )
 
 
+async def _admit_job_dataset(db: AsyncSession, job: IngestJob, user: Identity) -> None:
+    """Admit the caller to the dataset an in-flight ``job`` replaces: it may
+    have passed to another owner since the job was queued, and only its
+    owner is answered for it."""
+    if job.dataset_id is not None:
+        named = await get_processing_port().get_dataset(db, job.dataset_id)
+        if named is not None:
+            await _admit_key_dataset(db, named, user)
+
+
 async def _answer_in_flight(
     db: AsyncSession,
     request: ManifestApplyRequest,
@@ -1214,13 +1224,8 @@ async def _answer_in_flight(
     job: IngestJob,
 ) -> ManifestApplyEntryResult:
     """Answer an unchanged entry for the job of its key still in flight."""
-    # The dataset may have passed to another owner since the job was queued;
-    # only its owner is answered for it, before the match judges the owner's
-    # shared maps.
-    if job.dataset_id is not None:
-        named = await get_processing_port().get_dataset(db, job.dataset_id)
-        if named is not None:
-            await _admit_key_dataset(db, named, user)
+    # Before the match, which judges the owner's shared maps.
+    await _admit_job_dataset(db, job, user)
     if not await in_flight_job_matches(db, user, fields, dataset, job):
         raise DatasetBusyError(
             "The key's in-flight apply publishes otherwise than this one."
@@ -1235,12 +1240,15 @@ async def _answer_in_flight(
 
 async def _answer_accepted_retry(
     db: AsyncSession,
+    user: Identity,
     dataset: ManifestDataset,
     fields: ManifestEntryFields | None,
     job: IngestJob,
 ) -> ManifestApplyEntryResult:
     """Answer a held run's submitter for the job that accepted it, with what
-    that job publishes; the caller is not judged again."""
+    that job publishes. The submitter must still own the dataset, as the
+    job's creator must; publish permissions are not judged again."""
+    await _admit_job_dataset(db, job, user)
     visibility = await settle_accepted_retry(db, fields, dataset, job)
     result = _skip_result_for_in_flight(dataset, job)
     result.mark_pending(visibility)
@@ -1276,7 +1284,7 @@ async def _reserve_or_settle_entry(
     if classification == "skip_in_flight" and job is not None:
         return await _answer_in_flight(db, request, user, dataset, fields, job)
     if classification == "skip_accepted" and job is not None:
-        return await _answer_accepted_retry(db, dataset, fields, job)
+        return await _answer_accepted_retry(db, user, dataset, fields, job)
 
     if classification == "skip_complete" and job is not None:
         if existing_dataset is None:
