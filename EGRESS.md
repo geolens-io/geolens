@@ -12,7 +12,8 @@ is opt-in except Basemaps: until an admin replaces the default basemap list
 label glyphs from `tiles.openfreemap.org`. A vector basemap's style names the
 glyph host for every label on the map; on blank and raster basemaps, labels use
 fonts bundled with the frontend and need no outbound call. See the Air-gap
-checklist below to close that off.
+checklist below to close that off. A popup image whose URL is in the data is
+fetched by the viewer's browser; see the Feature popup images row.
 
 Reading an uploaded file makes no outbound connection. Files are read from
 local staging, and GDAL's HTTP client is sent to a proxy address that refuses
@@ -41,6 +42,7 @@ environment don't apply to these reads.
 | Edge analytics script | `CSP_SCRIPT_SRC_EXTRA` | Script host the edge injects (Cloudflare Web Analytics: `https://static.cloudflareinsights.com`, which serves a versioned beacon path) | Optional | Empty by default, so the page policy allows no third-party script. Set it only when a Cloudflare-proxied deployment has Web Analytics on. |
 | Reader theme logo | None; a registered branding extension returns `reader_theme.logo_url` | The https host the operator chooses for the logo; each reader's browser requests it on story and dashboard pages | Optional | Off without a branding extension. The request is the image fetch only, sent with no referrer and no GeoLens credentials or page data. Return no logo, or serve it from the app's own origin, to keep it in-network. |
 | Story embeds and videos | None; Admin Settings > Network lists the approved hosts (`story_frame_hosts`, empty by default) | Each approved host, loaded by the reader's browser in a sandboxed iframe on story pages, sending this site's origin (no path) as the referrer; the server never fetches these addresses | Optional | Empty by default, so no story can frame another site and the page policy admits no other frame host. A framed page makes its own requests, for its scripts, images and video, which the sandbox and this site's policy do not limit, so approve only pages whose own requests you accept. |
+| Feature popup images | None; the dataset's attribute values | The https host named in the value: when a popup shows a property whose value is an image URL, the viewer's browser loads it directly and the server never fetches it | User-driven | Loads only when someone opens a popup on a feature carrying such a value, and only for https hosts. The request carries no referrer and no GeoLens credentials, but the host sees the viewer's IP address. A video URL on another host doesn't load under the shipped page policy. The dataset's publisher controls the URLs, and an uploaded file can carry them. To keep it in-network, use image URLs on your network or restrict what viewers' browsers can reach. |
 | Webhook notifications | `NOTIFICATIONS_ENABLED`, `NOTIFICATION_WEBHOOK_URL`, `NOTIFICATION_WEBHOOK_SECRET`, plus at least one `NOTIFY_ON_*` event switch | Webhook receiver (Slack / Teams / custom) | Optional | Off by default: event alerts need `NOTIFICATIONS_ENABLED=true` and a `NOTIFY_ON_*` switch (all default off); the admin test-send needs only the toggle plus channel config. Point at an in-network receiver, or leave unset. |
 
 ## Air-gap checklist
@@ -50,6 +52,7 @@ environment don't apply to these reads.
 - Use `STORAGE_PROVIDER=local`, or in-cluster MinIO for S3-compatible storage.
 - Register only local datasets (uploaded files); skip remote COG/STAC sources.
 - Leave the story embed and video host list (Admin Settings > Network) empty, or list only hosts on your network.
+- Keep image URLs in dataset attribute values on your network, or restrict what viewers' browsers can reach; a popup loads them in the browser, even for an uploaded file.
 - Replace the default basemap list (Admin Settings > Map) with self-hosted tiles; the OpenFreeMap/OpenStreetMap presets are enabled out of the box. A self-hosted vector style must name glyphs on your network; blank and raster basemaps use the bundled label fonts.
 - Pull the release images into a private registry; the installer pulls prebuilt
   images, so no build-time egress is required.
