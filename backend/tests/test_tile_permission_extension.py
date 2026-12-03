@@ -405,6 +405,13 @@ async def test_the_anonymous_question_is_never_asked_on_a_keyed_session(
     assert _scope(signed) == "private"
     assert public_access._anonymous_answers == {}
 
+    _use(monkeypatch, _AdmitsAnonymous())
+    primed = await client.get(tile, params=_signed_params(token))
+    warm = await client.get(tile, params=_signed_params(token), headers=keyed)
+
+    assert _scope(primed) == "public"
+    assert _scope(warm) == "private"
+
 
 async def test_a_replaced_extension_never_inherits_a_remembered_answer(
     client, public_datasets, reader, monkeypatch

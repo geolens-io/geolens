@@ -106,21 +106,21 @@ async def capability_cache_scope(
     begins refusing anonymous readers a dataset, its signed tiles are still
     marked public for up to that long, and a tile marked then stays in a
     shared cache for that cache's own lifetime. The remembered answer only
-    chooses the cache scope; it never admits anyone. A failed lookup, or a
-    request whose session carries an API key, is private and remembers
-    nothing.
+    chooses the cache scope; it never admits anyone. A request whose session
+    carries an API key is private whatever is remembered, and a failed lookup
+    is private; neither remembers anything.
     """
     if not is_publicly_cacheable(visibility, record_status):
         return "private"
     permission = get_permission_extension()
     if decides_reads_as_community(permission):
         return "public"
+    if _carries_credential(db):
+        return "private"
     now = time.monotonic()
     remembered = _anonymous_answers.get(dataset_id)
     if remembered is not None and remembered[0] > now and remembered[2] is permission:
         return "public" if remembered[1] else "private"
-    if _carries_credential(db):
-        return "private"
     try:
         dataset = await get_processing_port().get_dataset(db, dataset_id)
         admitted = dataset is not None and await permission.can_access_dataset(
