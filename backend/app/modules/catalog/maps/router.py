@@ -84,13 +84,17 @@ from app.modules.catalog.maps.service import (
     remove_layer,
 )
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.sharing import (
+    current_image_fingerprint,
+    legacy_sibling_to_clear,
+)
 from app.modules.catalog.maps.service import remove_layers_bulk
 from app.modules.catalog.maps.service_update import (
     apply_map_create,
     apply_map_update,
 )
 from app.modules.embed_tokens.service import revoke_embed_tokens_for_dropped_datasets
-from app.modules.catalog.write_recheck import refuse_stale_write
+from app.modules.catalog.write_recheck import refuse_stale_write, stale_write_error
 from app.platform.request_credential import api_key_audit_details, refuse_publish_key
 from app.platform.binary_response import binary_response
 from app.platform.storage.titiler_url import (
@@ -775,7 +779,7 @@ async def duplicate_map_endpoint(
 
 
 async def _record_image_capture(
-    db: AsyncSession, map_id: uuid.UUID, **image_columns: str
+    db: AsyncSession, map_id: uuid.UUID, **image_columns: str | None
 ) -> None:
     """Persist a captured map image without marking the map edited.
 
@@ -810,6 +814,7 @@ class _MapImageKind:
 
     storage_prefix: str
     uri_field: str
+    sibling_field: str
     label: str
     publish_key_target: str
 
@@ -821,12 +826,14 @@ _MAP_IMAGE_KINDS = {
     "thumbnail": _MapImageKind(
         storage_prefix="maps/thumbnails",
         uri_field="thumbnail_uri",
+        sibling_field="og_image_uri",
         label="Thumbnail",
         publish_key_target="thumbnail",
     ),
     "og_image": _MapImageKind(
         storage_prefix="maps/og-images",
         uri_field="og_image_uri",
+        sibling_field="thumbnail_uri",
         label="OG image",
         publish_key_target="preview image",
     ),
@@ -846,6 +853,7 @@ async def store_map_image(
 
     With ``expected_updated_at``, a map written since that value, read under
     the asset lock, is refused with 409 ``stale_write`` and nothing is stored.
+    So is an upload whose map changed the datasets it draws meanwhile.
 
     Shared by the thumbnail and social-card uploads: data-URI parse, base64,
     image verification, storage write and publication all behave the same;
@@ -910,8 +918,12 @@ async def store_map_image(
     ext = _MAP_IMAGE_EXTENSIONS.get(
         image_format or "", "jpg" if "jpeg" in header else "png"
     )
-    # A fresh key per write, never one of two names per map.
-    storage_key = new_map_asset_key(spec.storage_prefix, map_id, ext)
+    # A fresh key per write, never one of two names per map. It records the
+    # datasets the map draws now; the read gate withholds it once they change.
+    fingerprint = await current_image_fingerprint(db, map_id)
+    storage_key = new_map_asset_key(
+        spec.storage_prefix, map_id, ext, fingerprint=fingerprint
+    )
 
     storage = get_storage()
     # Object and row publish together: a failure in the update/commit would
@@ -937,21 +949,32 @@ async def store_map_image(
         # the PUT would let a stalled backend block every other writer.
         locked = await lock_map_for_asset_write(db, map_id)
         refuse_stale_write(locked.updated_at, expected_updated_at)
+        if await current_image_fingerprint(db, map_id) != fingerprint:
+            raise stale_write_error()
         previous_key = getattr(locked, spec.uri_field)
         if previous_key:
             refuse_publish_key(
                 db, f"A publish key can't replace a map's {spec.publish_key_target}"
             )
 
-        await _record_image_capture(db, map_id, **{spec.uri_field: storage_key})
+        # Once this image is fresh, nothing else would withhold an unstamped
+        # sibling that may show the layers the replaced one did.
+        cleared = legacy_sibling_to_clear(
+            previous_key, getattr(locked, spec.sibling_field), fingerprint
+        )
+        columns = {spec.uri_field: storage_key}
+        if cleared:
+            columns[spec.sibling_field] = None
+        await _record_image_capture(db, map_id, **columns)
         # Commit is the boundary, marked before it —
         # an outcome that never comes back deletes nothing.
         publication.committing()
         await db.commit()
         publication.settled()
 
-    if previous_key and previous_key != storage_key:
-        await discard_map_asset_objects(db, map_id, [previous_key])
+    await discard_map_asset_objects(
+        db, map_id, [key for key in (previous_key, cleared) if key != storage_key]
+    )
 
 
 @router.put(
@@ -1006,7 +1029,9 @@ async def get_thumbnail(
         )
 
     await check_map_access(db, map_obj, user)
-    cache_control = await _stored_image_cache_control(db, map_obj, user)
+    cache_control = await _stored_image_cache_control(
+        db, map_obj, user, "thumbnail_uri"
+    )
     if cache_control is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1082,7 +1107,7 @@ async def get_og_image(
         )
 
     await check_map_access(db, map_obj, user)
-    cache_control = await _stored_image_cache_control(db, map_obj, user)
+    cache_control = await _stored_image_cache_control(db, map_obj, user, "og_image_uri")
     if cache_control is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

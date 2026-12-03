@@ -27,11 +27,11 @@ ORPHAN_OBJECT_MIN_AGE = timedelta(days=1)
 
 MAP_IMAGE_PREFIXES = ("maps/thumbnails/", "maps/og-images/")
 
-# Both shapes the upload handlers have written: ``{map_id}-{hex}.{ext}`` and the
-# older ``{map_id}.{ext}`` that rows may still name.
+# Every shape the upload handlers have written: ``{map_id}-{hex}-{fingerprint}``,
+# then the older ``{map_id}-{hex}`` and ``{map_id}`` that rows may still name.
 _OBJECT_NAME = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r"(?:-[0-9a-f]{32})?\.(?:jpg|png)"
+    r"(?:-[0-9a-f]{32}(?:-[0-9a-f]{16})?)?\.(?:jpg|png)"
 )
 
 _MAX_DELETES_PER_PASS = 200

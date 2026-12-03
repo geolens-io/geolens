@@ -22,6 +22,7 @@ from app.modules.catalog.maps.image_sweep import (
 )
 from app.modules.catalog.maps.models import Map
 from app.modules.catalog.maps.service_crud import new_map_asset_key
+from app.modules.catalog.maps.sharing import image_fingerprint
 from tests.factories import get_user_id
 from tests.test_story_asset_sweep import FakeStorage
 
@@ -143,6 +144,20 @@ async def test_an_object_whose_map_is_gone_is_deleted(
     await _run(test_db_session, storage)
 
     assert storage.objects == {}
+
+
+async def test_stamped_keys_are_swept_unless_a_row_names_them(
+    test_db_session: AsyncSession,
+) -> None:
+    stamp = image_fingerprint([uuid.uuid4()])
+    named = new_map_asset_key("maps/thumbnails", uuid.uuid4(), "jpg", fingerprint=stamp)
+    await _map(test_db_session, thumbnail_uri=named)
+    orphan = new_map_asset_key("maps/og-images", uuid.uuid4(), "png", fingerprint=stamp)
+    storage = FakeStorage({named: OLD, orphan: OLD})
+
+    await _run(test_db_session, storage)
+
+    assert set(storage.objects) == {named}
 
 
 async def test_keys_that_are_not_map_images_are_left_alone(

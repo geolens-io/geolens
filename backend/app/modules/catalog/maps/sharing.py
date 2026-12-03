@@ -7,9 +7,11 @@ prevents a maps-sharing/embed-token import cycle.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import uuid
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, NamedTuple
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from sqlalchemy import any_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +26,7 @@ from app.modules.catalog.authorization import (
     RESTRICTED_MAP_VISIBILITY,
     apply_visibility_filter,
     get_user_roles,
+    vrt_links_beyond_audience,
 )
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
 from app.modules.catalog.link_preview import site_card_image_url
@@ -44,49 +47,157 @@ class MapEmbedScope(NamedTuple):
     tenant_id: uuid.UUID | None
 
 
-async def can_read_every_map_dataset(
-    session: AsyncSession, map_obj: Map, user: Identity | None
-) -> bool:
-    """Whether ``user`` can read every dataset the map draws, terrain included."""
-    return map_obj.id in await maps_with_every_dataset_readable(
-        session, [map_obj], user
-    )
+# The stamp a stored image's key carries: its map's dataset set at upload.
+_FINGERPRINT_LENGTH = 16
+_KEY_FINGERPRINT = re.compile(
+    rf"-[0-9a-f]{{32}}-([0-9a-f]{{{_FINGERPRINT_LENGTH}}})\.[a-z]+$"
+)
 
 
-async def maps_with_every_dataset_readable(
-    session: AsyncSession, maps: Sequence[Map], user: Identity | None
-) -> set[uuid.UUID]:
-    """Ids of the ``maps`` whose every dataset, terrain included, ``user`` can read.
+def image_fingerprint(dataset_ids: Iterable[uuid.UUID]) -> str:
+    """A short, order-independent digest of a map's dataset set."""
+    joined = ",".join(sorted(str(dataset_id) for dataset_id in dataset_ids))
+    return hashlib.sha256(joined.encode()).hexdigest()[:_FINGERPRINT_LENGTH]
 
-    A map's stored images go only to such a reader. A fixed number of queries
-    answers a whole page of maps.
-    """
-    if not maps:
-        return set()
-    needed: dict[uuid.UUID, set[uuid.UUID]] = {map_obj.id: set() for map_obj in maps}
+
+def captured_fingerprint(storage_key: str) -> str | None:
+    """The fingerprint a stored image key carries; None for a key written
+    before images were stamped."""
+    match = _KEY_FINGERPRINT.search(storage_key)
+    return match.group(1) if match else None
+
+
+async def _datasets_drawn(
+    session: AsyncSession, terrain_by_map: dict[uuid.UUID, object]
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Each map's layer datasets plus its enabled terrain DEM, keyed by map id."""
+    drawn: dict[uuid.UUID, set[uuid.UUID]] = {
+        map_id: set() for map_id in terrain_by_map
+    }
     layer_rows = await session.execute(
-        select(MapLayer.map_id, MapLayer.dataset_id).where(MapLayer.map_id.in_(needed))
+        select(MapLayer.map_id, MapLayer.dataset_id).where(MapLayer.map_id.in_(drawn))
     )
     for map_id, dataset_id in layer_rows.all():
-        needed[map_id].add(dataset_id)
-    for map_obj in maps:
-        terrain = (
-            map_obj.terrain_config if isinstance(map_obj.terrain_config, dict) else {}
-        )
+        drawn[map_id].add(dataset_id)
+    for map_id, terrain in terrain_by_map.items():
+        terrain = terrain if isinstance(terrain, dict) else {}
         if terrain.get("enabled") and terrain.get("source_dataset_id"):
-            needed[map_obj.id].add(uuid.UUID(str(terrain["source_dataset_id"])))
-    dataset_ids = set().union(*needed.values())
-    if not dataset_ids:
-        return set(needed)
+            drawn[map_id].add(uuid.UUID(str(terrain["source_dataset_id"])))
+    return drawn
+
+
+async def current_image_fingerprint(session: AsyncSession, map_id: uuid.UUID) -> str:
+    """The fingerprint of the dataset set ``map_id`` draws now.
+
+    Reads terrain as a column, so an instance loaded earlier in the session
+    can't stand in for the row.
+    """
+    terrain = await session.scalar(select(Map.terrain_config).where(Map.id == map_id))
+    drawn = await _datasets_drawn(session, {map_id: terrain})
+    return image_fingerprint(drawn[map_id])
+
+
+StoredImage = Literal["thumbnail_uri", "og_image_uri"]
+_STORED_IMAGES: tuple[StoredImage, ...] = ("thumbnail_uri", "og_image_uri")
+
+
+def _current_images(map_obj: Map, dataset_ids: set[uuid.UUID]) -> frozenset[str]:
+    """The map's stored images whose key names its current dataset set.
+
+    A key stored before images were stamped passes too, unless the other
+    image's stale stamp shows the set changed after it was stored.
+    """
+    current = image_fingerprint(dataset_ids)
+    stamps = {
+        image: captured_fingerprint(key)
+        for image in _STORED_IMAGES
+        if (key := getattr(map_obj, image))
+    }
+    stale = any(stamp not in (None, current) for stamp in stamps.values())
+    return frozenset(
+        image
+        for image, stamp in stamps.items()
+        if stamp == current or (stamp is None and not stale)
+    )
+
+
+def legacy_sibling_to_clear(
+    replaced: str | None, sibling: str | None, current: str
+) -> str | None:
+    """The unstamped ``sibling`` key an upload over ``replaced`` clears, if any.
+
+    A ``replaced`` key stamped with a set other than ``current`` shows the
+    datasets changed since it was stored, so an unstamped sibling may show
+    datasets the map no longer draws.
+    """
+    if not (replaced and sibling) or captured_fingerprint(sibling) is not None:
+        return None
+    return sibling if captured_fingerprint(replaced) not in (None, current) else None
+
+
+async def _datasets_serving_images(
+    session: AsyncSession, dataset_ids: set[uuid.UUID], user: Identity | None
+) -> set[uuid.UUID]:
+    """The ``dataset_ids`` ``user`` can read whose pixels are served now.
+
+    A mosaic that reaches past one of its sources has its tiles refused for
+    everyone (``check_vrt_serves``), so a picture of it is withheld too.
+    """
     user_roles = await get_user_roles(session, user) if user is not None else set()
     stmt = (
-        select(Dataset.id)
+        select(Dataset.id, Record.record_type)
         .join(Record, Dataset.record_id == Record.id)
         .where(Dataset.id.in_(dataset_ids))
     )
     stmt = apply_visibility_filter(stmt, user, user_roles, Record, DatasetGrant)
-    readable = set((await session.execute(stmt)).scalars())
-    return {map_id for map_id, ids in needed.items() if ids <= readable}
+    rows = (await session.execute(stmt)).all()
+    mosaics = {dataset_id for dataset_id, kind in rows if kind == "vrt_dataset"}
+    refused = (
+        {vrt for vrt, _ in await vrt_links_beyond_audience(session, mosaics)}
+        if mosaics
+        else set()
+    )
+    return {dataset_id for dataset_id, _ in rows} - refused
+
+
+async def readable_stored_images(
+    session: AsyncSession, map_obj: Map, user: Identity | None
+) -> frozenset[str]:
+    """Which of the map's stored images, by column, ``user`` may fetch."""
+    readable = await readable_stored_images_by_map(session, [map_obj], user)
+    return readable.get(map_obj.id, frozenset())
+
+
+async def readable_stored_images_by_map(
+    session: AsyncSession, maps: Sequence[Map], user: Identity | None
+) -> dict[uuid.UUID, frozenset[str]]:
+    """The stored images, by map id and column, that ``user`` may fetch.
+
+    An image shows the datasets its map drew when it was stored, so each one
+    is served only while the map draws that same set, terrain included, and
+    ``user`` can read every dataset in it and every mosaic among them still
+    serves its tiles. Maps with none are left out. A fixed number of queries
+    answers a whole page of maps.
+    """
+    if not maps:
+        return {}
+    drawn = await _datasets_drawn(
+        session, {map_obj.id: map_obj.terrain_config for map_obj in maps}
+    )
+    current = {
+        map_obj.id: images
+        for map_obj in maps
+        if (images := _current_images(map_obj, drawn[map_obj.id]))
+    }
+    dataset_ids = set().union(*(drawn[map_id] for map_id in current))
+    if not dataset_ids:
+        return current
+    readable = await _datasets_serving_images(session, dataset_ids, user)
+    return {
+        map_id: images
+        for map_id, images in current.items()
+        if drawn[map_id] <= readable
+    }
 
 
 async def readable_thumbnail_urls(
@@ -94,8 +205,12 @@ async def readable_thumbnail_urls(
 ) -> dict[uuid.UUID, str]:
     """Thumbnail URLs, by map id, for the ``maps`` whose thumbnail ``user`` can fetch."""
     with_thumbnail = [map_obj for map_obj in maps if map_obj.thumbnail_uri]
-    readable = await maps_with_every_dataset_readable(session, with_thumbnail, user)
-    return {map_id: f"/maps/{map_id}/thumbnail/" for map_id in readable}
+    readable = await readable_stored_images_by_map(session, with_thumbnail, user)
+    return {
+        map_id: f"/maps/{map_id}/thumbnail/"
+        for map_id, images in readable.items()
+        if "thumbnail_uri" in images
+    }
 
 
 async def get_share_card_image_url(
@@ -105,13 +220,11 @@ async def get_share_card_image_url(
 ) -> str:
     """Resolve a card image against the correct public API or app root.
 
-    Crawlers are anonymous, so the OG image is used only when an anonymous
-    caller can read every dataset the map draws. The thumbnail is never a
+    Crawlers are anonymous, so the OG image is used only when the image
+    routes would serve it to an anonymous caller. The thumbnail is never a
     card: it carries no basemap credit, and a card has no text beside it.
     """
-    if map_obj.og_image_uri and (
-        await can_read_every_map_dataset(session, map_obj, None)
-    ):
+    if "og_image_uri" in await readable_stored_images(session, map_obj, None):
         api_base = await get_public_api_url(session, request=request)
         return join_public_url(api_base, f"/maps/{map_obj.id}/og-image/")
     return await site_card_image_url(session, request)
