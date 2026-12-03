@@ -43,8 +43,23 @@ doctor:
 down:
 	docker compose down
 
+# `down -v` would also delete the backup, upload-staging and object storage
+# volumes, which on an install whose .env selects the prod compose file hold its
+# restore points, and some Compose v2 releases do so even with a service named.
+# So the database volume is found by its Compose labels and removed by name;
+# a renamed volume leaves two with those labels, and only the operator knows
+# which one holds the data.
 reset-db:
-	docker compose down -v
+	@set -e; \
+	project="$$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n 1 | tr -d "\"'")"; \
+	[ -n "$$project" ] || { echo "reset-db: could not resolve the Compose project; nothing was removed." >&2; exit 1; }; \
+	volumes="$$(docker volume ls -q --filter "label=com.docker.compose.project=$$project" --filter label=com.docker.compose.volume=pgdata)"; \
+	if [ "$$(printf '%s\n' "$$volumes" | grep -c .)" -gt 1 ]; then \
+		echo "reset-db: more than one volume is labelled as project $$project's database volume; nothing was removed. Remove the right one by hand:" >&2; \
+		printf '  %s\n' $$volumes >&2; exit 1; \
+	fi; \
+	docker compose down; \
+	if [ -n "$$volumes" ]; then docker volume rm $$volumes; else echo "reset-db: no database volume found for project $$project; nothing was removed." >&2; fi
 	docker compose up --build
 
 # The one-shot migrate service carries the privileged migration identity, which the api lacks

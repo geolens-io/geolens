@@ -482,6 +482,8 @@ jobs:
               - 'scripts/tests/test-restore-trap-safety.sh'
               - 'scripts/tests/test-restore-env-sourcing-safety.sh'
               - 'scripts/tests/test-env-file-compose-oracle.sh'
+              - 'Makefile'
+              - 'scripts/tests/test-make-reset-db.sh'
               - 'scripts/check_env_doc_drift.py'
               - 'tests/test_check_env_doc_drift.py'
               # check_env_doc_drift.py parses the Settings fields out of these
@@ -712,6 +714,9 @@ jobs:
 
       - name: preflight-env.sh .env parsing regression test
         run: sh scripts/tests/test-preflight-env.sh
+
+      - name: make reset-db volume scope regression test
+        run: sh scripts/tests/test-make-reset-db.sh
 
       # get_env_value's .env interpolation/decoding is checked against REAL
       # `docker compose` (not just our own understanding of its grammar).

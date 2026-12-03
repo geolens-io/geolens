@@ -165,8 +165,32 @@ CREATE SCHEMA IF NOT EXISTS data;
 
 EOSQL
 
+# The api/worker services with a running container, one per line, including
+# `compose run` one-offs, which `ps` lists only with -a; nonzero when Compose
+# cannot answer.
+running_writers() {
+    local _services
+    _services="$(compose ps -a --services --filter status=running 2>/dev/null)" || return 1
+    printf '%s\n' "$_services" | grep -xE 'api|worker' | sort -u || true
+}
+
 echo "Stopping API to prevent write conflicts during restore..."
+WRITERS_BEFORE="$(running_writers)" || WRITERS_BEFORE=""
+# A writer still running during the --clean replay commits into a database
+# that is being dropped and reloaded. The stop can fail with none left running
+# (a Compose file without these services) and succeed with one left (a
+# `compose run -d worker` one-off), so what decides is whether Compose still
+# reports one running, or cannot say. Only what was running before restarts.
 compose stop api worker 2>/dev/null || true
+if ! _still_running="$(running_writers)" || [ -n "$_still_running" ]; then
+    if [ -n "$WRITERS_BEFORE" ]; then
+        # shellcheck disable=SC2086 # one service name per word
+        compose start $WRITERS_BEFORE >/dev/null 2>&1 || true
+    fi
+    echo "ERROR: api/worker are still running or Compose cannot say; refusing to" >&2
+    echo "restore under running writers. Nothing was dropped or restored." >&2
+    exit 1
+fi
 
 # The EXIT trap restarts api/worker only after the restore and the grant
 # reconciliation below both succeed; before that the database is --clean-dropped

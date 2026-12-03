@@ -13,6 +13,7 @@ every HTTP call goes through the generated SDK functions.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -125,13 +126,22 @@ def render_stac_json(item: dict, *, compact: bool = False) -> str:
 def write_stac_to_file(item: dict, path: Path, *, compact: bool = False) -> None:
     """Atomically write the rendered STAC JSON to ``path``.
 
-    Mode 0o644 — STAC payloads are not secrets. The atomic ``tempfile +
-    os.replace`` write prevents half-written files on Ctrl+C.
+    The new file gets the mode an ordinary create would (0o666 less the
+    umask), never looser than a file it replaces: on S3 storage the item can
+    carry a signed download URL. The atomic ``tempfile + os.replace`` write
+    prevents half-written files on Ctrl+C.
     """
+    umask = os.umask(0)
+    os.umask(umask)
+    mode = 0o666 & ~umask
+    try:
+        mode &= path.stat().st_mode & 0o777
+    except FileNotFoundError:
+        pass
     _config.atomic_write_text(
         path,
         render_stac_json(item, compact=compact),
-        mode=0o644,
+        mode=mode,
     )
 
 

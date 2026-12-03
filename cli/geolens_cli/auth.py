@@ -26,7 +26,7 @@ import keyring
 import structlog
 import tomli_w
 import tomllib
-from keyring.errors import KeyringError
+from keyring.errors import KeyringError, NoKeyringError
 
 from . import config as _config
 
@@ -711,21 +711,67 @@ def ensure_credentials_file_readable() -> None:
 
 # ---------- Delete ----------
 
+class KeyringCredentialUndeletable(Exception):
+    """Raised by ``delete_credentials()`` when a keyring entry it found is not
+    confirmed gone after its delete, or the keyring could not be asked about a
+    credential stored in it (locked, no backend, backend down). The credentials.toml
+    section, active_kind marker included, is left in place so the credential
+    that survives still resolves under its marker and a retry can finish."""
+
+    def __init__(self, instance: str) -> None:
+        super().__init__(f"could not remove stored credentials for {instance} from the keyring")
+        self.instance = instance
+
+
 def delete_credentials(instance: str) -> None:
     """Remove every member of the credential set (_CREDENTIAL_SET:
     bearer, refresh, api_key, and the refresh token's pairing
     fingerprint) from the keyring, AND the credentials.toml section.
 
-    Missing entries are silently ignored — logout is idempotent.
+    Missing entries are ignored, so logout is idempotent. Raises
+    ``KeyringCredentialUndeletable`` when an entry it found is not confirmed
+    gone, or when the keyring cannot be asked and the active credential is not
+    one the file holds. A host with no keyring backend and no login recorded
+    for the instance has nothing to remove.
     """
+    unreachable = False
+    no_backend = False
+    remaining = False
     for _name, account_fn, _field in _CREDENTIAL_SET:
+        account = account_fn(instance)
         try:
-            keyring.delete_password(SERVICE, account_fn(instance))
+            found = keyring.get_password(SERVICE, account) is not None
+        except NoKeyringError:
+            no_backend = True
+            continue
         except (KeyringError, OSError):
-            # PasswordDeleteError and missing entries are ignored: logout is
-            # idempotent.
-            pass
+            unreachable = True
+            continue
+        if not found:
+            continue
+        # PasswordDeleteError means both "no such entry" and a refused delete
+        # on some backends, so only an entry that exists is deleted, and a
+        # failure after that is real. A chained backend can still answer from
+        # a second copy, so the entry is read again after the delete.
+        try:
+            keyring.delete_password(SERVICE, account)
+            remaining = remaining or keyring.get_password(SERVICE, account) is not None
+        except (KeyringError, OSError):
+            remaining = True
+    if no_backend and _ACTIVE_KIND_FIELD in _read_credentials_file().get(instance, {}):
+        unreachable = True
+    if remaining or (unreachable and not _active_credential_in_file(instance)):
+        raise KeyringCredentialUndeletable(instance)
     _clear_credential_section(instance)
+
+
+def _active_credential_in_file(instance: str) -> bool:
+    """True when the active_kind marker names a credential credentials.toml
+    holds, so a keyring that cannot be reached was not where it was stored."""
+    section = _read_credentials_file().get(instance, {})
+    kind = section.get(_ACTIVE_KIND_FIELD)
+    field = _FIELD_BY_KIND.get(kind) if isinstance(kind, str) else None
+    return field is not None and field in section
 
 
 # ---------- Atomic credential swap (login) ----------

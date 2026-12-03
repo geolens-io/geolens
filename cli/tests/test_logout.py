@@ -271,3 +271,166 @@ class TestLogoutRevokesServerSession:
         assert result.exit_code == 0, result.output
         assert calls == []
         assert "did not confirm" in result.output
+
+
+class TestLogoutWithAnUnusableKeyring:
+    INSTANCE = "https://prod.example.com/api"
+
+    @pytest.fixture(autouse=True)
+    def _no_server_call(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "geolens_cli.main._revoke_server_session", lambda _instance: True
+        )
+        monkeypatch.delenv("GEOLENS_TOKEN", raising=False)
+        monkeypatch.delenv("GEOLENS_API_KEY", raising=False)
+
+    def _lock(self, monkeypatch) -> None:
+        from keyring.errors import KeyringLocked
+
+        def locked(*_a, **_k):
+            raise KeyringLocked("Failed to unlock the collection!")
+
+        monkeypatch.setattr("keyring.get_password", locked)
+        monkeypatch.setattr("keyring.delete_password", locked)
+
+    def test_locked_keyring_fails_and_keeps_the_key_for_a_retry(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from geolens_cli import auth as _auth
+
+        runner.invoke(app, ["login", self.INSTANCE, "--api-key", "k-secret"])
+        assert mock_keyring.get(("geolens", self.INSTANCE + ":api_key")) == "k-secret"
+        with monkeypatch.context() as locked:
+            self._lock(locked)
+            result = runner.invoke(app, ["logout"])
+        assert result.exit_code != 0, result.output
+        assert "Logged out" not in result.output
+        assert "k-secret" not in result.output
+        # The marker survives, so the key that is still stored keeps resolving
+        # under it rather than through the marker-less fallback.
+        assert _auth.load_active_credential_kind(self.INSTANCE) == "api_key"
+
+        # Unlocked, the same command finishes the job.
+        result = runner.invoke(app, ["--instance", self.INSTANCE, "logout"])
+        assert result.exit_code == 0, result.output
+        assert "k-secret" not in mock_keyring.values()
+        assert _auth.resolve_active_credential(self.INSTANCE).kind == "anonymous"
+
+    def test_delete_refused_for_an_existing_entry_fails(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from keyring.errors import PasswordDeleteError
+
+        runner.invoke(app, ["login", self.INSTANCE, "--api-key", "k-secret"])
+
+        def refused(*_a, **_k):
+            raise PasswordDeleteError("Can't delete password in keychain")
+
+        monkeypatch.setattr("keyring.delete_password", refused)
+        result = runner.invoke(app, ["logout"])
+        assert result.exit_code != 0, result.output
+        assert "Logged out" not in result.output
+        assert "k-secret" in mock_keyring.values()
+
+    def test_no_keyring_backend_still_logs_out_of_file_credentials(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from keyring.errors import NoKeyringError
+
+        from geolens_cli import auth as _auth
+
+        runner.invoke(
+            app, ["login", self.INSTANCE, "--api-key", "k-file", "--no-keyring"]
+        )
+
+        def no_backend(*_a, **_k):
+            raise NoKeyringError("No recommended backend was available.")
+
+        monkeypatch.setattr("keyring.get_password", no_backend)
+        monkeypatch.setattr("keyring.delete_password", no_backend)
+        result = runner.invoke(app, ["logout"])
+        assert result.exit_code == 0, result.output
+        assert _auth.resolve_active_credential(self.INSTANCE).kind == "anonymous"
+
+    def test_file_stored_credential_logs_out_when_the_keyring_errors(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from keyring.errors import KeyringError
+
+        from geolens_cli import auth as _auth
+
+        runner.invoke(
+            app, ["login", self.INSTANCE, "--api-key", "k-file", "--no-keyring"]
+        )
+
+        def broken(*_a, **_k):
+            raise KeyringError("Secret Service could not be initialised")
+
+        monkeypatch.setattr("keyring.get_password", broken)
+        monkeypatch.setattr("keyring.delete_password", broken)
+        result = runner.invoke(app, ["logout"])
+        assert result.exit_code == 0, result.output
+        assert _auth.resolve_active_credential(self.INSTANCE).kind == "anonymous"
+
+    def test_a_copy_left_after_the_keyring_delete_fails_the_logout(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        runner.invoke(app, ["login", self.INSTANCE, "--api-key", "k-secret"])
+        # A chained backend deletes from one store and still answers from another.
+        monkeypatch.setattr("keyring.delete_password", lambda *_a, **_k: None)
+        result = runner.invoke(app, ["logout"])
+        assert result.exit_code != 0, result.output
+        assert "Logged out" not in result.output
+
+    def test_a_found_entry_whose_delete_fails_refuses_even_with_a_file_marker(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from keyring.errors import KeyringError
+
+        from geolens_cli import auth as _auth
+
+        runner.invoke(
+            app, ["login", self.INSTANCE, "--api-key", "k-file", "--no-keyring"]
+        )
+        mock_keyring[("geolens", self.INSTANCE)] = "old-token"
+
+        def refused(*_a, **_k):
+            raise KeyringError("delete refused")
+
+        monkeypatch.setattr("keyring.delete_password", refused)
+        result = runner.invoke(app, ["logout"])
+        assert result.exit_code != 0, result.output
+        assert _auth.load_active_credential_kind(self.INSTANCE) == "api_key"
+
+    def test_no_keyring_backend_and_no_login_is_still_a_clean_logout(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from keyring.errors import NoKeyringError
+
+        def no_backend(*_a, **_k):
+            raise NoKeyringError("No recommended backend was available.")
+
+        monkeypatch.setattr("keyring.get_password", no_backend)
+        monkeypatch.setattr("keyring.delete_password", no_backend)
+        result = runner.invoke(app, ["--instance", self.INSTANCE, "logout"])
+        assert result.exit_code == 0, result.output
+
+    def test_no_keyring_backend_refuses_when_the_marker_says_keyring(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from keyring.errors import NoKeyringError
+
+        from geolens_cli import auth as _auth
+
+        runner.invoke(app, ["login", self.INSTANCE, "--api-key", "k-secret"])
+        assert mock_keyring.get(("geolens", self.INSTANCE + ":api_key")) == "k-secret"
+
+        def no_backend(*_a, **_k):
+            raise NoKeyringError("No recommended backend was available.")
+
+        monkeypatch.setattr("keyring.get_password", no_backend)
+        monkeypatch.setattr("keyring.delete_password", no_backend)
+        result = runner.invoke(app, ["logout"])
+        assert result.exit_code != 0, result.output
+        assert "Logged out" not in result.output
+        assert _auth.load_active_credential_kind(self.INSTANCE) == "api_key"

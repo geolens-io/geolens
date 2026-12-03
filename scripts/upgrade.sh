@@ -3,13 +3,18 @@ set -eu
 
 # GeoLens prebuilt-image upgrade.
 #
-# Usage: scripts/upgrade.sh [--keep-current-files] [version]
+# Usage: scripts/upgrade.sh [--keep-current-files] [--external-db-backup-taken] [version]
 #
 #   version              target release (1.2.4 or v1.2.4); default: newest release
 #   --keep-current-files if the target release tag can't be fetched in a git
 #                        checkout, upgrade anyway with the compose files,
 #                        mounted scripts and db/postgresql.conf already on disk
 #                        (default: stop and change nothing)
+#   --external-db-backup-taken
+#                        confirm that you hold your own backup of an external
+#                        database (DATABASE_URL_OVERRIDE or
+#                        MIGRATION_DATABASE_URL_OVERRIDE not naming the bundled
+#                        db); without it such an upgrade stops before any change
 #   -h, --help           show this text
 #
 # One-command upgrade for a PREBUILT-IMAGE install (COMPOSE_FILE=
@@ -170,11 +175,13 @@ PREVIOUS_VERSION="${CURRENT_VERSION:-latest}"
 
 # --- Step 2: determine target version ---------------------------------------
 KEEP_CURRENT_FILES=0
+EXTERNAL_DB_BACKUP_TAKEN=0
 _arg_count=$#
 while [ "$_arg_count" -gt 0 ]; do
   _arg_count=$((_arg_count - 1))
   case "$1" in
     --keep-current-files) KEEP_CURRENT_FILES=1; shift ;;
+    --external-db-backup-taken) EXTERNAL_DB_BACKUP_TAKEN=1; shift ;;
     -*) fail "Unknown option: $1 (see scripts/upgrade.sh --help)" ;;
     *) set -- "$@" "$1"; shift ;;
   esac
@@ -327,6 +334,57 @@ if [ -n "$target_pg_major" ] && [ -n "$current_pg_major" ] \
   say ""
   say "Nothing was changed. Your database is untouched and still on PostgreSQL ${current_pg_major}."
   fail "Refusing to upgrade across a PostgreSQL major version."
+fi
+
+# The database a URL names in its path and in a dbname= (libpq) or database=
+# (asyncpg) query parameter, one per line, undecoded. The credentials are
+# dropped first.
+url_database_names() {
+  _udn="${1#*://}"
+  _udn="${_udn%%#*}"
+  _udn_query=""
+  case "$_udn" in *\?*) _udn_query="${_udn#*\?}"; _udn="${_udn%%\?*}" ;; esac
+  _udn="${_udn##*@}"
+  case "$_udn" in */*) printf '%s\n' "${_udn#*/}" ;; esac
+  printf '%s' "$_udn_query" | tr '&' '\n' | sed -n -e 's/^dbname=//p' -e 's/^database=//p'
+}
+
+# The pre-upgrade dump below reads POSTGRES_DB in the bundled db container,
+# while the migrate one-shot connects with MIGRATION_DATABASE_URL_OVERRIDE,
+# else DATABASE_URL_OVERRIDE, each taken from the exported environment ahead
+# of .env as Compose does. When that URL names another server or another
+# database, the dump is not a copy of what gets migrated, so take none and let
+# the operator confirm their own backup instead of reporting one that does
+# not exist.
+effective_env_value_into _migration_override MIGRATION_DATABASE_URL_OVERRIDE .env || true
+effective_env_value_into _runtime_override DATABASE_URL_OVERRIDE .env || true
+: "${_migration_override:=}" "${_runtime_override:=}"
+_migration_db_url="${_migration_override:-$_runtime_override}"
+EXTERNAL_DB=0
+if [ -n "$_migration_db_url" ]; then
+  _named_dbs="$(url_database_names "$_migration_db_url" | sort -u)"
+  if ! override_targets_bundled_db "$_migration_db_url" \
+     || [ "$_named_dbs" != "$POSTGRES_DB" ]; then
+    EXTERNAL_DB=1
+  fi
+fi
+_migration_override=""
+_runtime_override=""
+_migration_db_url=""
+_named_dbs=""
+if [ "$EXTERNAL_DB" = "1" ] && [ "$EXTERNAL_DB_BACKUP_TAKEN" != "1" ]; then
+  say "The migration runs against a database this script cannot dump: the one that"
+  say "MIGRATION_DATABASE_URL_OVERRIDE or DATABASE_URL_OVERRIDE names is not"
+  say "${POSTGRES_DB} in the bundled db container."
+  say ""
+  say "Back it up with no writers running: stop them with"
+  say "  docker compose $COMPOSE_FLAGS stop api worker"
+  say "and take a backup or snapshot, or rely on your provider's point-in-time"
+  say "recovery. Then run:"
+  say "  scripts/upgrade.sh --external-db-backup-taken ${TARGET_RAW}"
+  say ""
+  say "Nothing was changed."
+  fail "Refusing to upgrade a database without a confirmed backup."
 fi
 say ""
 
@@ -671,8 +729,13 @@ report_restore() {
   warn "cannot start against it: its own boot-time 'alembic upgrade heads' does not"
   warn "know that revision. Check with:"
   warn "  docker compose $COMPOSE_FLAGS logs api"
-  warn "If that is what happened, going back means restoring the pre-upgrade dump"
-  warn "(step 2 below), not restarting containers."
+  if [ "$EXTERNAL_DB" = "1" ]; then
+    warn "If that is what happened, going back means restoring the external database"
+    warn "from your own backup (step 2 below), not restarting containers."
+  else
+    warn "If that is what happened, going back means restoring the pre-upgrade dump"
+    warn "(step 2 below), not restarting containers."
+  fi
 }
 
 say "Step 2/5: stopping api + worker — the upgrade outage starts here"
@@ -687,36 +750,41 @@ if ! compose stop api worker >/dev/null 2>&1; then
 fi
 APP_DOWN=1
 
-say "  pre-upgrade database backup -> $BACKUP_FILE"
-# -Fc custom-format dump (the format restore.sh expects via pg_restore). Stream
-# to the host file via `exec -T` so the dump lands outside the container.
-# The empty file is created 0600 first because a default ACL on the directory
-# overrides the umask; the redirect then keeps that mode.
-if ! (umask 077; : > "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE" \
-    && compose exec -T db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-    -Fc --no-owner --no-acl > "$BACKUP_FILE"); then
-  rm -f "$BACKUP_FILE"
-  report_restore
-  fail "Pre-upgrade backup failed (pg_dump). Aborting before the database was changed."
+if [ "$EXTERNAL_DB" = "1" ]; then
+  BACKUP_FILE=""
+  say "  no pre-upgrade dump: the database is external, so your own backup is the way back"
+else
+  say "  pre-upgrade database backup -> $BACKUP_FILE"
+  # -Fc custom-format dump (the format restore.sh expects via pg_restore). Stream
+  # to the host file via `exec -T` so the dump lands outside the container.
+  # The empty file is created 0600 first because a default ACL on the directory
+  # overrides the umask; the redirect then keeps that mode.
+  if ! (umask 077; : > "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE" \
+      && compose exec -T db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+      -Fc --no-owner --no-acl > "$BACKUP_FILE"); then
+    rm -f "$BACKUP_FILE"
+    report_restore
+    fail "Pre-upgrade backup failed (pg_dump). Aborting before the database was changed."
+  fi
+  if [ ! -s "$BACKUP_FILE" ]; then
+    rm -f "$BACKUP_FILE"
+    report_restore
+    fail "Pre-upgrade backup is empty. Aborting before the database was changed."
+  fi
+  # Read the archive back end-to-end before trusting it as the rollback artifact
+  # (the same check backup.sh runs). A dump truncated by a disk that
+  # filled mid-write is non-empty and still passes `--list`, because the -Fc table
+  # of contents sits at the front — the damage is only visible once every data
+  # block is read. Do it here, while the pre-upgrade cluster is still intact and
+  # a re-dump is free; the next steps migrate the schema, after which this file is
+  # the only way back.
+  if ! compose exec -T db pg_restore -f /dev/null < "$BACKUP_FILE" >/dev/null 2>&1; then
+    rm -f "$BACKUP_FILE"
+    report_restore
+    fail "Pre-upgrade backup did not read back cleanly (truncated or corrupt). Aborting before the database was changed."
+  fi
+  say "  backup OK ($(du -h "$BACKUP_FILE" 2>/dev/null | cut -f1) ) — restore with: scripts/restore.sh \"$BACKUP_FILE\""
 fi
-if [ ! -s "$BACKUP_FILE" ]; then
-  rm -f "$BACKUP_FILE"
-  report_restore
-  fail "Pre-upgrade backup is empty. Aborting before the database was changed."
-fi
-# Read the archive back end-to-end before trusting it as the rollback artifact
-# (the same check backup.sh runs). A dump truncated by a disk that
-# filled mid-write is non-empty and still passes `--list`, because the -Fc table
-# of contents sits at the front — the damage is only visible once every data
-# block is read. Do it here, while the pre-upgrade cluster is still intact and
-# a re-dump is free; the next steps migrate the schema, after which this file is
-# the only way back.
-if ! compose exec -T db pg_restore -f /dev/null < "$BACKUP_FILE" >/dev/null 2>&1; then
-  rm -f "$BACKUP_FILE"
-  report_restore
-  fail "Pre-upgrade backup did not read back cleanly (truncated or corrupt). Aborting before the database was changed."
-fi
-say "  backup OK ($(du -h "$BACKUP_FILE" 2>/dev/null | cut -f1) ) — restore with: scripts/restore.sh \"$BACKUP_FILE\""
 say ""
 
 # From here on, a failure has (potentially) changed the schema, so every failure
@@ -729,12 +797,20 @@ print_rollback() {
   say "=============================== ROLLBACK ==============================="
   say "1. Re-pin the previous version in .env:"
   say "     GEOLENS_VERSION=${CURRENT_VERSION:-<previous-version>}"
-  say "2. Restore the pre-upgrade database dump:"
-  say "     scripts/restore.sh \"$BACKUP_FILE\""
+  if [ "$EXTERNAL_DB" = "1" ]; then
+    say "2. Restore the external database from the backup you took before this upgrade."
+  else
+    say "2. Restore the pre-upgrade database dump:"
+    say "     scripts/restore.sh \"$BACKUP_FILE\""
+  fi
   say "3. Bring the previous version back up:"
   say "     docker compose $COMPOSE_FLAGS up -d"
   say ""
-  say "Note: 'alembic downgrade' is NOT a supported rollback — restore the dump."
+  if [ "$EXTERNAL_DB" = "1" ]; then
+    say "Note: 'alembic downgrade' is NOT a supported rollback — restore your backup."
+  else
+    say "Note: 'alembic downgrade' is NOT a supported rollback — restore the dump."
+  fi
   say "======================================================================="
 }
 rollback_trap() {
@@ -745,7 +821,11 @@ rollback_trap() {
   # captured, so it never clobbers the exit status being inspected below.
   _env_snapshot_cleanup 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
-    warn "Upgrade FAILED (exit $rc). Your data is safe in $BACKUP_FILE."
+    if [ "$EXTERNAL_DB" = "1" ]; then
+      warn "Upgrade FAILED (exit $rc). No dump was taken of the external database."
+    else
+      warn "Upgrade FAILED (exit $rc). Your data is safe in $BACKUP_FILE."
+    fi
     if [ "$APP_DOWN" = "1" ]; then
       warn "Bringing the previous version back up so the app is not left stopped."
       report_restore
@@ -866,5 +946,5 @@ trap - EXIT
 say ""
 say "GeoLens upgraded to $TARGET_VERSION and is healthy."
 say ""
-say "Pre-upgrade backup kept at: $BACKUP_FILE"
+[ "$EXTERNAL_DB" = "1" ] || say "Pre-upgrade backup kept at: $BACKUP_FILE"
 print_rollback
