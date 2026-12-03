@@ -23,6 +23,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy import text
 
+from app.core.async_io import run_in_thread_draining
 from app.platform.sql_text import quote_ident_for_text
 
 if TYPE_CHECKING:
@@ -352,7 +353,8 @@ async def parquet_info(file_path: str, sample_limit: int = 0) -> "OgrinfoResult"
             info["sample_rows"] = rows
         return info
 
-    return await asyncio.to_thread(_read)
+    # Drained, so a cancelled preview keeps its slot until the read stops.
+    return await run_in_thread_draining(_read)
 
 
 def _column_plan(

@@ -4,6 +4,7 @@ import asyncio
 import math
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 
 import structlog
 from pathlib import Path
@@ -752,8 +753,11 @@ async def _preview_raster(
 
     file_size: int | None = None
     try:
-        inspection = await asyncio.to_thread(
-            probe.inspect_raster, file_path, timeout=probe.PREVIEW_TIMEOUT_SECONDS
+        # Drained, so a cancelled preview keeps its slot until the probe stops.
+        inspection = await run_in_thread_draining(
+            partial(
+                probe.inspect_raster, file_path, timeout=probe.PREVIEW_TIMEOUT_SECONDS
+            )
         )
         try:
             import os

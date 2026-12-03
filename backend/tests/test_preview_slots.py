@@ -2,12 +2,15 @@
 
 import asyncio
 import contextlib
+import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import anyio
 import fakeredis
 import pytest
+import redis
 from fastapi import HTTPException
 from httpx import AsyncClient
 
@@ -17,6 +20,7 @@ from app.platform.preview_slots import (
     SLOT_LEASE_SECONDS,
     LocalPreviewSlots,
     SharedPreviewSlots,
+    Take,
     preview_slot,
 )
 
@@ -126,16 +130,144 @@ async def test_an_unreachable_store_admits_every_preview(monkeypatch):
         await _hold(stack, account, PREVIEWS_PER_ACCOUNT + 3)
 
 
-async def test_a_slot_whose_holder_died_frees_when_its_lease_ends(monkeypatch):
+async def test_an_expired_slot_frees_while_a_later_one_keeps_counting(monkeypatch):
     store = _shared()
     monkeypatch.setattr(preview_slots, "_slots", store)
     account = str(uuid.uuid4())
-    for token in ("dead-1", "dead-2"):
-        assert await store.take(account, token) is True
-    assert await store.take(account, "third") is False
-    later = time.time() + SLOT_LEASE_SECONDS + 1
-    monkeypatch.setattr(preview_slots.time, "time", lambda: later)
-    assert await store.take(account, "third") is True
+    start = time.time()
+    clock = {"now": start}
+    monkeypatch.setattr(preview_slots.time, "time", lambda: clock["now"])
+    assert await store.take(account, "first") is Take.HELD
+    clock["now"] = start + SLOT_LEASE_SECONDS / 2
+    assert await store.take(account, "second") is Take.HELD
+    assert await store.take(account, "third") is Take.BUSY
+    clock["now"] = start + SLOT_LEASE_SECONDS + 1
+    assert await store.take(account, "third") is Take.HELD
+    assert await store.take(account, "fourth") is Take.BUSY
+
+
+class _LostReplyRedis(_YieldingRedis):
+    """Runs the take script, then loses its reply, once."""
+
+    lose_next_reply = True
+
+    async def evalsha(self, *args, **kwargs):
+        result = await super().evalsha(*args, **kwargs)
+        if self.lose_next_reply:
+            self.lose_next_reply = False
+            raise redis.exceptions.TimeoutError("reply lost")
+        return result
+
+
+async def test_a_slot_whose_take_reply_was_lost_is_returned(monkeypatch):
+    store = SharedPreviewSlots(
+        _LostReplyRedis(decode_responses=True), cooldown_seconds=0
+    )
+    monkeypatch.setattr(preview_slots, "_slots", store)
+    account = uuid.uuid4()
+    async with preview_slot(account):
+        pass
+    await _assert_full_count_free(account)
+
+
+class _GatedRedis(_YieldingRedis):
+    """Pauses inside the take, after its script ran, or before the return."""
+
+    def __init__(self, *args, gate: str, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.gate = gate
+        self.reached = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def _pause(self) -> None:
+        self.reached.set()
+        await self.go.wait()
+
+    async def evalsha(self, *args, **kwargs):
+        result = await super().evalsha(*args, **kwargs)
+        if self.gate == "take":
+            await self._pause()
+        return result
+
+    async def zrem(self, *args, **kwargs):
+        if self.gate == "give_back":
+            await self._pause()
+        return await super().zrem(*args, **kwargs)
+
+
+@pytest.mark.parametrize("gate", ["take", "give_back"])
+async def test_a_native_cancel_mid_store_call_leaves_no_slot_taken(monkeypatch, gate):
+    client = _GatedRedis(decode_responses=True, gate=gate)
+    monkeypatch.setattr(preview_slots, "_slots", SharedPreviewSlots(client))
+    account = uuid.uuid4()
+
+    async def preview() -> None:
+        async with preview_slot(account):
+            pass
+
+    task = asyncio.create_task(preview())
+    await client.reached.wait()
+    task.cancel()
+    client.go.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    client.gate = ""
+    await _assert_full_count_free(account)
+
+
+def _raster_preview():
+    from app.processing.ingest.router import _preview_raster
+
+    job = SimpleNamespace(id=uuid.uuid4(), source_filename="scene.tif")
+    return _preview_raster(job, "scene.tif", None)
+
+
+def _parquet_preview():
+    from app.processing.ingest.parquet import parquet_info
+
+    return parquet_info("table.parquet", sample_limit=5)
+
+
+@pytest.mark.parametrize(
+    ("target", "attribute", "start"),
+    [
+        ("app.processing.raster.probe", "inspect_raster", _raster_preview),
+        ("app.processing.ingest.parquet", "_open_and_inspect", _parquet_preview),
+    ],
+    ids=["raster", "parquet"],
+)
+async def test_a_cancelled_preview_keeps_its_slot_until_its_thread_stops(
+    monkeypatch, target, attribute, start
+):
+    monkeypatch.setattr(preview_slots, "_slots", LocalPreviewSlots())
+    started, release = threading.Event(), threading.Event()
+
+    def inspect(*args, **kwargs):
+        started.set()
+        release.wait()
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(f"{target}.{attribute}", inspect)
+    account = uuid.uuid4()
+
+    async def preview() -> None:
+        async with preview_slot(account):
+            await start()
+
+    async with contextlib.AsyncExitStack() as stack:
+        await _hold(stack, account, PREVIEWS_PER_ACCOUNT - 1)
+        task = asyncio.create_task(preview())
+        await asyncio.to_thread(started.wait)
+        task.cancel()
+        try:
+            for _ in range(20):
+                await asyncio.sleep(0)
+            await _assert_busy(account)
+        finally:
+            release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    await _assert_full_count_free(account)
 
 
 _ROUTES = [

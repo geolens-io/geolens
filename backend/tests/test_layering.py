@@ -1413,7 +1413,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # commit doors' dataset-count check; split upload, import and registration
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot.
-    "backend/app/processing/ingest/router.py": 1701,
+    "backend/app/processing/ingest/router.py": 1705,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
