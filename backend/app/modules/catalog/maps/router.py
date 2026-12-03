@@ -84,6 +84,7 @@ from app.modules.catalog.maps.service import (
     remove_layer,
 )
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.service_history import readable_map_history
 from app.modules.catalog.maps.sharing import (
     current_image_fingerprint,
     legacy_sibling_to_clear,
@@ -447,7 +448,7 @@ async def get_map_history_endpoint(
     await check_map_ownership(map_obj, user, db)
     events, total = await list_map_history(db, map_id, skip=skip, limit=limit)
     return MapHistoryListResponse(
-        events=events,
+        events=await readable_map_history(db, map_id, events, user),
         total=total,
         skip=skip,
         limit=limit,
@@ -626,7 +627,10 @@ async def patch_map_layers_endpoint(
                 summary=summary
                 if action != "layer.rename"
                 else f"Renamed layer to {target_name}",
-                details={"changed_fields": sorted(patch)},
+                details={
+                    "changed_fields": sorted(patch),
+                    "dataset_id": str(row.layer.dataset_id),
+                },
             )
 
     for layer_id in body.removed:

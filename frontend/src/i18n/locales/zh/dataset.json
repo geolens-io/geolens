@@ -314,7 +314,10 @@
     "deleting": "正在删除...",
     "deleteDataset": "删除数据集",
     "failed": "删除数据集失败",
-    "dependentVrtMessage": "此数据集被以下 VRT 用作数据源。请先将其从这些 VRT 中移除，然后再删除。"
+    "dependentVrtMessage": "此数据集被以下 VRT 用作数据源。请先将其从这些 VRT 中移除，然后再删除。",
+    "hiddenVrts_one": "{{count}} 个您无法查看的 VRT",
+    "hiddenVrts_many": "{{count}} 个您无法查看的 VRT",
+    "hiddenVrts_other": "{{count}} 个您无法查看的 VRT"
   },
   "reupload": {
     "title": "重新上传数据集",

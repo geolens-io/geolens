@@ -332,6 +332,47 @@ async def test_a070_shows_the_latest_edit_only_to_a_caller_who_reads_the_history
     )
 
 
+async def test_a070_quotes_a_layer_edit_only_as_the_caller_reads_it_in_history(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    from sqlalchemy import update
+
+    admin = await _admin(test_db_session)
+    editor, _ = await _person(client, test_db_session, admin_auth_header, "editor")
+    dataset_id = await _dataset(test_db_session, admin.id)
+    hidden_id = await _dataset(test_db_session, admin.id, visibility="private")
+    [created] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
+    [parks, _] = await _layers(test_db_session, created.map_id)
+    await service_history.record_map_history_event(
+        test_db_session,
+        map_id=created.map_id,
+        actor=admin,
+        target_type="layer",
+        target_id=parks.id,
+        target_name="Secret Wetlands",
+        action="layer.rename",
+        summary="Renamed layer to Secret Wetlands",
+        details={"changed_fields": ["display_name"], "dataset_id": str(hidden_id)},
+    )
+    await test_db_session.commit()
+    [admins] = (
+        await _apply(test_db_session, admin, _publish(dataset_id), dry_run=True)
+    ).maps
+    await test_db_session.execute(
+        update(Map).where(Map.id == created.map_id).values(created_by=editor.id)
+    )
+    await test_db_session.commit()
+    [editors] = (
+        await _apply(test_db_session, editor, _publish(dataset_id), dry_run=True)
+    ).maps
+
+    [shown] = [m.message for m in admins.messages if m.code == "A070"]
+    [redacted] = [m.message for m in editors.messages if m.code == "A070"]
+    assert "The latest edit: Renamed layer to Secret Wetlands" in shown
+    assert "Secret Wetlands" not in redacted
+    assert "The latest edit: Changed a layer" in redacted
+
+
 async def test_a_republish_after_a_kept_one_still_keeps(
     client, test_db_session, admin_auth_header, clean_tables
 ):

@@ -1077,8 +1077,9 @@ class TestLineageSummaryVisibility:
                 "metadata completeness scoring on the record's own fields"
             ),
             "app/processing/ai/metadata_service.py": (
-                "the suggestion prompt for the record's own editor, who is "
-                "owner-or-admin on it"
+                "the AI metadata prompt, open to any reader of the record; an "
+                "analysis output's sentence is added only for a caller who "
+                "may read every dataset its reference names"
             ),
             "app/processing/embeddings/service.py": (
                 "embedding index text; the vector is not served back as prose"

@@ -1368,7 +1368,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # groups are planned, its moved layers are judged or wait for their
     # source's job, and a dry run judges a layer, or a move, on a dataset the
     # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1248,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1251,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
     "backend/app/processing/ingest/manifest_schemas.py": 1057,
@@ -1508,7 +1508,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, and the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling.
-    "backend/app/modules/catalog/maps/router.py": 1365,
+    "backend/app/modules/catalog/maps/router.py": 1369,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.

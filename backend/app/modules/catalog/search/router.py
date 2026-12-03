@@ -673,21 +673,21 @@ async def _build_collection_metadata(
 ) -> dict:
     """Build dynamic collection metadata with aggregated extents and summaries.
 
-    Results are cached for 60 seconds keyed by user-id (or 'anon') to avoid
-    redundant aggregate queries on every request.
+    Cached for 60 seconds per user and effective role set, which a publish key
+    narrows (or 'anon'), to avoid redundant aggregate queries on every request.
     """
+    if user is not None:
+        user_roles = await get_user_roles(db, user)
+    else:
+        user_roles = set()
+
     cache_key = search_cache.collection_metadata_cache_key(
-        str(user.id) if user is not None else "anon"
+        f"{user.id}:{','.join(sorted(user_roles))}" if user is not None else "anon"
     )
     cached = search_cache.get_collection_metadata_cached(cache_key)
     if cached is not None:
         cached["links"] = _build_collection_links(public_api_url)
         return cached
-
-    if user is not None:
-        user_roles = await get_user_roles(db, user)
-    else:
-        user_roles = set()
 
     # rollup_bbox_columns aggregates in two longitude domains so a
     # catalog with records either side of the antimeridian keeps the narrower

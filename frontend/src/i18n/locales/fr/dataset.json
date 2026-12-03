@@ -352,7 +352,10 @@
     "deleting": "Suppression...",
     "deleteDataset": "Supprimer le jeu de données",
     "failed": "Échec de la suppression du jeu de données",
-    "dependentVrtMessage": "Ce jeu de données est utilisé comme source dans les VRTs suivants. Supprimez-le de ces VRTs avant de le supprimer."
+    "dependentVrtMessage": "Ce jeu de données est utilisé comme source dans les VRTs suivants. Supprimez-le de ces VRTs avant de le supprimer.",
+    "hiddenVrts_one": "{{count}} VRT que vous ne pouvez pas voir",
+    "hiddenVrts_many": "{{count}} VRTs que vous ne pouvez pas voir",
+    "hiddenVrts_other": "{{count}} VRTs que vous ne pouvez pas voir"
   },
   "reupload": {
     "title": "Recharger le jeu de données",

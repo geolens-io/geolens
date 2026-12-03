@@ -11,7 +11,7 @@ import hashlib
 import unicodedata
 import uuid
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 import structlog
@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.identity import Identity
 from app.core.text import normalize_nfc
 from app.modules.catalog.maps.models import MapEditHistoryEvent, MapLayer
+from app.modules.catalog.maps.service_history import readable_map_history
 from app.modules.catalog.maps.service_update import CAMERA_FIELDS
 
 log = structlog.get_logger()
@@ -78,6 +79,13 @@ class StylingEdit:
     summary: str
     actor: str | None
     at: datetime
+    event: MapEditHistoryEvent = field(compare=False, repr=False)
+
+
+async def styling_edit_as_seen_by(edit: StylingEdit, session, user) -> StylingEdit:
+    """``edit`` with its summary as ``user`` reads it in the map's history."""
+    [seen] = await readable_map_history(session, edit.event.map_id, [edit.event], user)
+    return replace(edit, summary=seen.summary)
 
 
 async def styling_edited_since_publish(
@@ -175,7 +183,7 @@ async def styling_edited_since_publish(
         )
     row = (
         await session.execute(
-            select(event.summary, event.actor_username, event.created_at)
+            select(event)
             .where(
                 event.map_id == map_id,
                 # Implied by each edit's own test; on its own it lets the
@@ -186,8 +194,10 @@ async def styling_edited_since_publish(
             .order_by(event.created_at.desc(), event.id.desc())
             .limit(1)
         )
-    ).first()
-    return StylingEdit(*row) if row is not None else None
+    ).scalar()
+    if row is None:
+        return None
+    return StylingEdit(row.summary, row.actor_username, row.created_at, row)
 
 
 def styling_applies(mode: str, *, edited: bool) -> bool:

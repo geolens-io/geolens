@@ -120,15 +120,35 @@ async def _relation_oid(
 
 
 class DependentVrtError(Exception):
-    """Raised when attempting to delete a COG referenced by VRT datasets."""
+    """Raised when attempting to delete a COG referenced by VRT datasets.
 
-    def __init__(self, dependents: list[dict]) -> None:
+    ``hidden`` counts dependents left out of ``dependents`` because the caller
+    cannot read them; they block the delete all the same.
+    """
+
+    def __init__(self, dependents: list[dict], hidden: int = 0) -> None:
         self.dependents = dependents
+        self.hidden = hidden
         names = ", ".join(d["vrt_dataset_title"] for d in dependents)
+        if hidden and dependents:
+            others = "other" if hidden == 1 else "others"
+            names = f"{names} and {hidden} {others} you can't see"
+        elif hidden:
+            names = f"{hidden} you can't see"
         super().__init__(
             f"Cannot delete: this dataset is used as a source in "
-            f"{len(dependents)} virtual raster(s): {names}"
+            f"{len(dependents) + hidden} virtual raster(s): {names}"
         )
+
+    def seen_by(self, readable: dict[uuid.UUID, str]) -> DependentVrtError:
+        """This refusal as a caller who can read only ``readable``, the
+        dependents' current titles by id, sees it."""
+        shown = [
+            {"vrt_dataset_id": d["vrt_dataset_id"], "vrt_dataset_title": title}
+            for d in self.dependents
+            if (title := readable.get(uuid.UUID(d["vrt_dataset_id"]))) is not None
+        ]
+        return DependentVrtError(shown, self.hidden + len(self.dependents) - len(shown))
 
 
 async def _refuse_stranding_shared_maps(session: AsyncSession, dataset: Any) -> None:

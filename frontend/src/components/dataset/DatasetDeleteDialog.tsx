@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { ApiError } from '@/api/client';
 import { useDeleteDataset } from '@/components/dataset/hooks/use-dataset';
 import type { DatasetResponse } from '@/types/api';
 import { Input } from '@/components/ui/input';
@@ -20,16 +21,25 @@ interface DependentVrt {
   vrt_dataset_title: string;
 }
 
-function parseDependentVrts(error: Error): DependentVrt[] | null {
-  try {
-    const parsed = JSON.parse(error.message);
-    if (parsed?.dependent_vrts && Array.isArray(parsed.dependent_vrts)) {
-      return parsed.dependent_vrts;
-    }
-  } catch {
-    // Not a structured VRT error
-  }
-  return null;
+interface DependentVrts {
+  shown: DependentVrt[];
+  hidden: number;
+}
+
+/** The 409 refusal's mosaics, from the structured detail apiFetch keeps on `ApiError.body`. */
+function parseDependentVrts(error: unknown): DependentVrts | null {
+  const detail = error instanceof ApiError ? error.body : undefined;
+  if (!detail || typeof detail !== 'object') return null;
+  const { dependent_vrts: shown, hidden_vrt_count: hiddenCount } = detail as {
+    dependent_vrts?: unknown;
+    hidden_vrt_count?: unknown;
+  };
+  if (!Array.isArray(shown)) return null;
+  const hidden = Number(hiddenCount);
+  return {
+    shown: shown as DependentVrt[],
+    hidden: Number.isInteger(hidden) && hidden > 0 ? hidden : 0,
+  };
 }
 
 /**
@@ -156,16 +166,14 @@ export function DatasetDeleteDialog({ dataset, open, onOpenChange }: DatasetDele
         </div>
 
         {deleteDataset.error && (() => {
-          const dependentVrts = deleteDataset.error instanceof Error
-            ? parseDependentVrts(deleteDataset.error)
-            : null;
+          const dependentVrts = parseDependentVrts(deleteDataset.error);
           return (
           <div className="text-sm text-destructive space-y-1">
             {dependentVrts ? (
               <>
                 <p>{t('deleteDialog.dependentVrtMessage')}</p>
                 <ul className="space-y-0.5">
-                  {dependentVrts.map((vrt) => (
+                  {dependentVrts.shown.map((vrt) => (
                     <li key={vrt.vrt_dataset_id}>
                       <Link
                         to={`/datasets/${vrt.vrt_dataset_id}`}
@@ -176,6 +184,9 @@ export function DatasetDeleteDialog({ dataset, open, onOpenChange }: DatasetDele
                       </Link>
                     </li>
                   ))}
+                  {dependentVrts.hidden > 0 && (
+                    <li>{t('deleteDialog.hiddenVrts', { count: dependentVrts.hidden })}</li>
+                  )}
                 </ul>
               </>
             ) : (

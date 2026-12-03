@@ -7,10 +7,11 @@ for summaries, keywords, and lineage using LLM providers.
 import json
 import time
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import structlog
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.processing.ai.metadata_schemas import (
@@ -32,6 +33,7 @@ from app.core.persistent_config import (
     llm_model_default,
 )
 from app.processing.ai.service import _should_send_sample_values
+from app.processing.analysis.provenance import PARAM_KEYS
 from app.processing.ai.token_usage import record_token_usage, usage_accounting
 
 if TYPE_CHECKING:
@@ -39,10 +41,18 @@ if TYPE_CHECKING:
 
 logger = structlog.stdlib.get_logger(__name__)
 
+
+class _DerivedLineage(NamedTuple):
+    """An analysis output's lineage sentence and the datasets it can name."""
+
+    sentence: str
+    dataset_ids: tuple[uuid.UUID | None, ...]
+
+
 # In-memory TTL cache for metadata AI, so a user clicking Summary, Keywords and
 # Lineage in quick succession doesn't repeat the DB queries.
 _CACHE_TTL = 60.0  # seconds
-_dataset_context_cache: dict[str, tuple[float, str]] = {}
+_dataset_context_cache: dict[str, tuple[float, str, _DerivedLineage | None]] = {}
 
 
 def _describe_extent(bounds: tuple[float, float, float, float]) -> str:
@@ -61,21 +71,102 @@ def _describe_extent(bounds: tuple[float, float, float, float]) -> str:
     )
 
 
+def _lineage_dataset_ids(derived_from: dict) -> tuple[uuid.UUID | None, ...]:
+    """The source and every ``*_dataset_id`` param the stored reference keeps.
+
+    ``None`` marks an id that cannot be parsed, which counts as unreadable.
+    """
+    params = derived_from.get("params") or {}
+    raw = [derived_from.get("dataset_id")] + [
+        params[key]
+        for key in PARAM_KEYS
+        if key.endswith("_dataset_id") and params.get(key) is not None
+    ]
+    ids: list[uuid.UUID | None] = []
+    for value in raw:
+        try:
+            ids.append(uuid.UUID(str(value)))
+        except (TypeError, ValueError):
+            ids.append(None)
+    return tuple(ids)
+
+
+async def _caller_reads_all(
+    session: AsyncSession,
+    dataset_ids: tuple[uuid.UUID | None, ...],
+    *,
+    port: "ProcessingPort",
+    user: Identity | None,
+    user_roles: set[str],
+) -> bool:
+    """Whether ``user`` may read every dataset in ``dataset_ids`` now."""
+    if None in dataset_ids:
+        return False
+    record_cls = port.get_record_orm_class()
+    dataset_cls = port.get_dataset_orm_class()
+    stmt = (
+        select(dataset_cls.id)
+        .join(record_cls, record_cls.id == dataset_cls.record_id)
+        .where(dataset_cls.id.in_(set(dataset_ids)))
+    )
+    stmt = port.apply_visibility_filter(
+        stmt, user, user_roles, record_cls, port.get_grant_orm_class()
+    )
+    readable = set((await session.execute(stmt)).scalars())
+    return all(dataset_id in readable for dataset_id in dataset_ids)
+
+
 async def _build_dataset_context(
     session: AsyncSession,
     dataset_id: str,
     *,
     port: "ProcessingPort",
+    user: Identity | None = None,
+    user_roles: set[str] | None = None,
 ) -> str:
-    """Load dataset with relationships and build a context string for prompts."""
-    import uuid as _uuid
+    """Load dataset with relationships and build a context string for prompts.
 
+    An analysis output's lineage sentence can name its inputs' titles, so it
+    is kept out of the shared cache and added only for a caller who may read
+    every input, as the catalog shows that sentence to readers.
+    """
     send_samples = await _should_send_sample_values(session)
     now = time.monotonic()
     cache_key = tenant_cache_key(f"{dataset_id}:samples={send_samples}")
     cached = _dataset_context_cache.get(cache_key)
     if cached and (now - cached[0]) < _CACHE_TTL:
-        return cached[1]
+        context, derived = cached[1], cached[2]
+    else:
+        context, derived = await _load_dataset_context(
+            session, dataset_id, port=port, send_samples=send_samples
+        )
+        # Cache holds at most 20 entries; evict the oldest.
+        if len(_dataset_context_cache) >= 20:
+            oldest_key = min(
+                _dataset_context_cache, key=lambda k: _dataset_context_cache[k][0]
+            )
+            del _dataset_context_cache[oldest_key]
+        _dataset_context_cache[cache_key] = (now, context, derived)
+    if derived is not None and await _caller_reads_all(
+        session,
+        derived.dataset_ids,
+        port=port,
+        user=user,
+        user_roles=user_roles or set(),
+    ):
+        context += f"\nCurrent lineage: {derived.sentence}"
+    return context
+
+
+async def _load_dataset_context(
+    session: AsyncSession,
+    dataset_id: str,
+    *,
+    port: "ProcessingPort",
+    send_samples: bool,
+) -> tuple[str, _DerivedLineage | None]:
+    """The context string every caller may see, and any lineage held back."""
+    import uuid as _uuid
 
     dataset = await port.get_dataset_with_attributes(session, _uuid.UUID(dataset_id))
 
@@ -111,7 +202,13 @@ async def _build_dataset_context(
     if dataset.original_srid is not None:
         parts.append(f"Original SRID: {dataset.original_srid}")
 
-    if record.lineage_summary:
+    derived: _DerivedLineage | None = None
+    derived_from = getattr(record, "derived_from", None)
+    if record.lineage_summary and derived_from:
+        derived = _DerivedLineage(
+            record.lineage_summary, _lineage_dataset_ids(derived_from)
+        )
+    elif record.lineage_summary:
         parts.append(f"Current lineage: {record.lineage_summary}")
 
     if record.source_organization:
@@ -205,15 +302,7 @@ async def _build_dataset_context(
     if hasattr(record, "record_type") and record.record_type:
         parts.append(f"Record type: {record.record_type}")
 
-    result = "\n".join(parts)
-    # Cache holds at most 20 entries; evict the oldest.
-    if len(_dataset_context_cache) >= 20:
-        oldest_key = min(
-            _dataset_context_cache, key=lambda k: _dataset_context_cache[k][0]
-        )
-        del _dataset_context_cache[oldest_key]
-    _dataset_context_cache[cache_key] = (now, result)
-    return result
+    return "\n".join(parts), derived
 
 
 async def _get_related_keywords_from_embeddings(
@@ -419,12 +508,15 @@ async def generate_summary_draft(
     *,
     language: str | None = None,
     port: "ProcessingPort",
-    user_id: uuid.UUID | None = None,
+    user: Identity | None = None,
+    user_roles: set[str] | None = None,
 ) -> SummaryDraftResponse:
-    """Generate an AI-drafted summary for a dataset."""
+    """Generate an AI-drafted summary for a dataset, from what ``user`` may read."""
     from app.processing.ai.chat_service import lang_name
 
-    context = await _build_dataset_context(session, dataset_id, port=port)
+    context = await _build_dataset_context(
+        session, dataset_id, port=port, user=user, user_roles=user_roles
+    )
     # Strip the existing summary so the LLM derives from data instead of
     # paraphrasing it.
     context = "\n".join(
@@ -434,7 +526,11 @@ async def generate_summary_draft(
     if language:
         system += f"\n\nRespond in {lang_name(language)}."
     return await _generate_structured(
-        system, context, SummaryDraftResponse, db=session, user_id=user_id
+        system,
+        context,
+        SummaryDraftResponse,
+        db=session,
+        user_id=user.id if user is not None else None,
     )
 
 
@@ -449,12 +545,14 @@ async def generate_keyword_suggestions(
 ) -> KeywordSuggestionsResponse:
     """Generate AI-suggested keywords for a dataset.
 
-    The vocabulary and similar-dataset keywords added to the prompt come only
-    from records ``user`` may read.
+    The lineage, vocabulary and similar-dataset keywords added to the prompt
+    come only from records ``user`` may read.
     """
     from app.processing.ai.chat_service import lang_name
 
-    context = await _build_dataset_context(session, dataset_id, port=port)
+    context = await _build_dataset_context(
+        session, dataset_id, port=port, user=user, user_roles=user_roles
+    )
     vocab = await port.get_catalog_vocabulary(session, user=user, user_roles=user_roles)
     related_kws = await _get_related_keywords_from_embeddings(
         session, dataset_id, port=port, user=user, user_roles=user_roles
@@ -508,12 +606,16 @@ async def generate_quality_statement_draft(
     *,
     language: str | None = None,
     port: "ProcessingPort",
-    user_id: uuid.UUID | None = None,
+    user: Identity | None = None,
+    user_roles: set[str] | None = None,
 ) -> QualityStatementDraftResponse:
-    """Generate an AI-drafted quality statement for a dataset."""
+    """Generate an AI-drafted quality statement for a dataset, from what
+    ``user`` may read."""
     from app.processing.ai.chat_service import lang_name
 
-    context = await _build_dataset_context(session, dataset_id, port=port)
+    context = await _build_dataset_context(
+        session, dataset_id, port=port, user=user, user_roles=user_roles
+    )
     # Strip the existing statement so it derives from metrics, not paraphrase.
     context_lines = [
         line
@@ -525,5 +627,9 @@ async def generate_quality_statement_draft(
     if language:
         system += f"\n\nRespond in {lang_name(language)}."
     return await _generate_structured(
-        system, context, QualityStatementDraftResponse, db=session, user_id=user_id
+        system,
+        context,
+        QualityStatementDraftResponse,
+        db=session,
+        user_id=user.id if user is not None else None,
     )
