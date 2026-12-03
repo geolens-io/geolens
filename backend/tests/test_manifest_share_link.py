@@ -87,7 +87,8 @@ def test_the_embed_snippet_matches_the_share_panels():
     assert embed_snippet("https://geolens.example.com/m/abc123", "Harbor map") == (
         '<iframe src="https://geolens.example.com/m/abc123?embed=true"'
         ' title="Harbor map" width="100%" height="600"'
-        ' sandbox="allow-scripts allow-same-origin"'
+        ' sandbox="allow-scripts allow-same-origin allow-popups'
+        ' allow-popups-to-escape-sandbox"'
         ' style="border:none;"></iframe>'
     )
 
@@ -123,7 +124,8 @@ async def test_the_publish_that_creates_the_link_returns_it_and_the_embed_code(
     assert links.embed == (
         f'<iframe src="{APP_ROOT}/m/{token}?embed=true"'
         ' title="Parks &amp; &quot;Trails&quot;" width="100%" height="600"'
-        ' sandbox="allow-scripts allow-same-origin"'
+        ' sandbox="allow-scripts allow-same-origin allow-popups'
+        ' allow-popups-to-escape-sandbox"'
         ' style="border:none;"></iframe>'
     )
 

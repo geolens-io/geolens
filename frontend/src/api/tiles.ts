@@ -55,17 +55,30 @@ export type TileTokenBatchResponse = {
   tokens: Record<string, TileToken | TileTokenError>;
 };
 
+/** The most dataset ids `POST /tiles/tokens/` accepts in one request. */
+const TILE_TOKEN_BATCH_LIMIT = 50;
+
 /**
- * Batch-fetch tile tokens for multiple datasets. Errors for individual datasets
- * are returned as `{ error: string }` values in the `tokens` map; the overall
- * call still resolves. Embed viewers pass their X-Embed-Token so scoped datasets
- * mint the same tile/DEM descriptors an authenticated viewer would get.
+ * Batch-fetch tile tokens for multiple datasets, in requests of at most 50 ids
+ * whose answers are merged. Errors for individual datasets are returned as
+ * `{ error: string }` values in the `tokens` map; the overall call still
+ * resolves. Embed viewers pass their X-Embed-Token so scoped datasets mint the
+ * same tile/DEM descriptors an authenticated viewer would get.
  */
-export function getTileTokensBatch(datasetIds: string[], embedToken?: string): Promise<TileTokenBatchResponse> {
+export async function getTileTokensBatch(datasetIds: string[], embedToken?: string): Promise<TileTokenBatchResponse> {
   const embedHeader: Record<string, string> = embedToken ? { 'X-Embed-Token': embedToken } : {};
-  return apiFetch<TileTokenBatchResponse>('/tiles/tokens/', {
-    method: 'POST',
-    headers: embedHeader,
-    body: JSON.stringify({ dataset_ids: datasetIds }),
-  });
+  const chunks: string[][] = [];
+  for (let i = 0; i < datasetIds.length; i += TILE_TOKEN_BATCH_LIMIT) {
+    chunks.push(datasetIds.slice(i, i + TILE_TOKEN_BATCH_LIMIT));
+  }
+  const answers = await Promise.all(
+    chunks.map((ids) =>
+      apiFetch<TileTokenBatchResponse>('/tiles/tokens/', {
+        method: 'POST',
+        headers: embedHeader,
+        body: JSON.stringify({ dataset_ids: ids }),
+      }),
+    ),
+  );
+  return { tokens: Object.assign({}, ...answers.map((answer) => answer.tokens)) };
 }

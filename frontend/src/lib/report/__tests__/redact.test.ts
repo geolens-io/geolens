@@ -59,6 +59,29 @@ describe('redact', () => {
     expect(out).toContain('et=[redacted]');
   });
 
+  it('strips the share token from a copied share-card link', () => {
+    const out = redact('https://gl.example.org/api/maps/shared/AbCdEf123_-x/card');
+    expect(out).not.toContain('AbCdEf123_-x');
+    expect(out).toBe('https://gl.example.org/api/maps/shared/[redacted]/card');
+  });
+
+  it('strips an API key sent in an X-Api-Key header', () => {
+    const out = redact('curl -H "X-Api-Key: glk_abcDEF123456789xyz" https://gl.example.org/api/datasets');
+    expect(out).not.toContain('glk_abcDEF123456789xyz');
+    expect(out).toContain('X-Api-Key: [redacted]');
+  });
+
+  it('strips a bare API key', () => {
+    const key = 'glk_Zx9-Qw8_Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz';
+    expect(redact(`my key is ${key} if that helps`)).toBe('my key is [redacted-api-key] if that helps');
+  });
+
+  it('strips an API key that follows a word character', () => {
+    const key = 'glk_Zx9-Qw8_Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz';
+    expect(redact(`_${key}_`)).not.toContain(key);
+    expect(redact(JSON.stringify({ detail: `line one\n${key}` }))).not.toContain(key);
+  });
+
   it('does not redact the /maps/:id builder route', () => {
     expect(redact('https://geolens.io/maps/42')).toContain('/maps/42');
   });

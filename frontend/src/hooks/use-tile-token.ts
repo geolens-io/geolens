@@ -60,10 +60,10 @@ export function useTileToken(datasetId: string | undefined) {
 }
 
 /**
- * Fetch tile tokens for multiple datasets in one batched POST /tiles/tokens/
- * (instead of N requests, RBAC checks and HMAC signatures per mount). Errors
- * for individual datasets are reported per entry rather than failing the whole
- * query. The return is a tuple-like array matching `useQueries`' shape for
+ * Fetch tile tokens for multiple datasets through batched POST /tiles/tokens/
+ * requests of up to 50 ids (instead of N requests, RBAC checks and HMAC
+ * signatures per mount). Errors for individual datasets are reported per entry
+ * rather than failing the whole query. The return is a tuple-like array matching `useQueries`' shape for
  * `BuilderMap` and `ViewerMap`.
  */
 export function useTileTokens(datasetIds: string[]) {
