@@ -7490,6 +7490,12 @@ export type JobStatusBatchEntry = {
      * The refresh run bound to a reupload or manifest update job.
      */
     refresh_run?: JobRefreshRunSummary | null;
+    /**
+     * Accepted By Job Id
+     *
+     * For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+     */
+    accepted_by_job_id?: string | null;
 };
 
 /**
@@ -7604,6 +7610,12 @@ export type JobStatusResponse = {
      * Created At
      */
     created_at: string;
+    /**
+     * Accepted By Job Id
+     *
+     * For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+     */
+    accepted_by_job_id?: string | null;
 };
 
 /**

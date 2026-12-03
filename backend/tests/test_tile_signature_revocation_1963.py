@@ -565,6 +565,7 @@ class TestEveryPublicationStateWriterIsAccountedFor:
             "processing/ingest/manifest_publication.py": [
                 "attr:visibility",
                 "attr:visibility",
+                "attr:visibility",
                 "item:visibility",
             ],
             "processing/ingest/tasks_common.py": ["attr:record_status"],

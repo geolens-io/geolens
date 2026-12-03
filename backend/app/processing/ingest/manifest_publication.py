@@ -20,11 +20,14 @@ from app.core.identity import Identity
 
 from app.core.permissions import UPLOAD
 from app.platform.jobs.models import (
+    ACCEPTED_FROM_JOB_METADATA_KEY,
     ADMITTED_CAPABILITY_METADATA_KEY,
     ADMITTED_RAW_SOURCE_METADATA_KEY,
     ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
     ADMITTED_PUBLISH_KEY_METADATA_KEY,
+    MANIFEST_FINGERPRINT_METADATA_KEY,
     IngestJob,
+    held_run_submitter,
     publication_owner,
 )
 from app.platform.record_audience import (
@@ -230,6 +233,23 @@ async def judge_update(
     fields.note_edits_since_publish(dataset, completed_job, existing, dry_run=dry_run)
 
 
+async def _replaced_dataset(
+    db: AsyncSession, dataset: ManifestDataset, job: IngestJob
+) -> Any:
+    """The dataset ``job`` replaces, None for a create. Raises the refusal
+    of a replacement whose dataset is gone, which creates none."""
+    existing = None
+    if job.dataset_id is not None:
+        from app.platform.extensions import get_processing_port
+
+        existing = await get_processing_port().get_dataset(db, job.dataset_id)
+    # Deleting the dataset also clears the job's dataset_id, so only the
+    # job's metadata tells a replacement from a create still to publish.
+    if existing is None and (job.user_metadata or {}).get("reupload"):
+        raise ManifestEntryRefused([replaced_dataset_gone_message(dataset)])
+    return existing
+
+
 async def in_flight_job_matches(
     db: AsyncSession,
     user: Identity,
@@ -249,15 +269,7 @@ async def in_flight_job_matches(
     metadata = job.user_metadata or {}
     if fields is None:
         return not is_version_2(metadata)
-    existing = None
-    if job.dataset_id is not None:
-        from app.platform.extensions import get_processing_port
-
-        existing = await get_processing_port().get_dataset(db, job.dataset_id)
-    # Deleting the dataset also clears the job's dataset_id, so only the
-    # job's metadata tells a replacement from a create still to publish.
-    if existing is None and metadata.get("reupload"):
-        raise ManifestEntryRefused([replaced_dataset_gone_message(dataset)])
+    existing = await _replaced_dataset(db, dataset, job)
     if not is_version_2(metadata):
         return False
     try:
@@ -292,6 +304,48 @@ async def in_flight_job_matches(
     await check_job_capabilities(db, user, metadata)
     await settle_job_groups(db, user, dataset, fields, existing, metadata)
     return True
+
+
+def accepted_run_retried(
+    user: Identity,
+    fields: ManifestEntryFields | None,
+    fingerprint: str,
+    job: IngestJob,
+) -> bool:
+    """Whether this apply repeats the held run the in-flight ``job`` accepted,
+    sent by the account that submitted it.
+
+    Judged on what the accepted job carries from the held one: its entry
+    fingerprint, its manifest version and, in version 2, its public fallback.
+    The caller's roles and groups now are not judged."""
+    metadata = job.user_metadata or {}
+    return (
+        held_run_submitter(job) == user.id
+        and isinstance(metadata.get(ACCEPTED_FROM_JOB_METADATA_KEY), str)
+        and metadata.get(MANIFEST_FINGERPRINT_METADATA_KEY) == fingerprint
+        and is_version_2(metadata) == (fields is not None)
+        and (
+            fields is None
+            or metadata.get(PUBLIC_FALLBACK_METADATA_KEY) == fields.public_fallback
+        )
+    )
+
+
+async def settle_accepted_retry(
+    db: AsyncSession,
+    fields: ManifestEntryFields | None,
+    dataset: ManifestDataset,
+    job: IngestJob,
+) -> str | None:
+    """Set a version 2 retry ``accepted_run_retried`` matched to the
+    visibility the accepted ``job`` publishes, which an accept may have
+    narrowed, and return it. Raises the refusal of a replacement whose
+    dataset is gone."""
+    if fields is None:
+        return None
+    await _replaced_dataset(db, dataset, job)
+    fields.visibility = (job.user_metadata or {}).get("visibility")
+    return fields.visibility
 
 
 async def held_job_matches(

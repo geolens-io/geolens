@@ -277,6 +277,12 @@ class JobStatusResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+    accepted_by_job_id: uuid.UUID | None = Field(
+        default=None,
+        description="For a replacement held for review and since accepted: the "
+        "job the accept queued, which publishes it. Poll that id from here on. "
+        "Null otherwise.",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -347,6 +353,12 @@ class JobStatusBatchEntry(BaseModel):
     refresh_run: JobRefreshRunSummary | None = Field(
         default=None,
         description="The refresh run bound to a reupload or manifest update job.",
+    )
+    accepted_by_job_id: uuid.UUID | None = Field(
+        default=None,
+        description="For a replacement held for review and since accepted: the "
+        "job the accept queued, which publishes it. Poll that id from here on. "
+        "Null otherwise.",
     )
 
 

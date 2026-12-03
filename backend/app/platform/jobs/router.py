@@ -60,7 +60,11 @@ from app.platform.jobs.schemas import (
     ManifestWideningKeptWarning,
     ZmDroppedWarning,
 )
-from app.platform.refresh.job_runs import latest_runs_for_jobs, stored_review_reasons
+from app.platform.refresh.job_runs import (
+    accepting_jobs,
+    latest_runs_for_jobs,
+    stored_review_reasons,
+)
 from app.platform.source_copies import retry_conflict
 from app.platform.jobs.originals_reconcile import reconcile_orphaned_originals
 from app.platform.jobs.quicklook_reconcile import reconcile_orphaned_quicklooks
@@ -180,6 +184,38 @@ async def _may_read_job(
     return await _can_access_another_users_job(
         request, db, user, job, log_denial=log_denial
     )
+
+
+def _publish_key_may_poll(db: AsyncSession, user: Identity, job: IngestJob) -> bool:
+    """A publish key polls only a job that publishes for its owner, which an
+    admin may have committed for the user who previewed it, or whose held
+    run its owner submitted."""
+    return not is_publish_key(db) or user.id in (
+        publication_owner(job),
+        held_run_submitter(job),
+    )
+
+
+async def _may_poll_job(
+    request: Request, db: AsyncSession, user: Identity, job: IngestJob
+) -> bool:
+    """Whether ``GET /jobs/{id}`` answers ``job`` to this caller."""
+    return _publish_key_may_poll(db, user, job) and await _may_read_job(
+        request, db, user, job, log_denial=False
+    )
+
+
+async def _accepted_by(
+    request: Request, db: AsyncSession, user: Identity, jobs: Sequence[IngestJob]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The job that accepted each held job among ``jobs``, where this caller
+    may poll it."""
+    accepting = await accepting_jobs(db, jobs)
+    return {
+        held_id: job.id
+        for held_id, job in accepting.items()
+        if await _may_poll_job(request, db, user, job)
+    }
 
 
 async def _settle_stale(db: AsyncSession, jobs: Sequence[IngestJob]) -> None:
@@ -417,13 +453,16 @@ async def get_job_statuses(
     await _settle_stale(db, list(readable.values()))
 
     runs = await latest_runs_for_jobs(db, list(readable))
+    accepted = await _accepted_by(request, db, user, list(readable.values()))
     # A failed job's retry check probes storage; run the probes concurrently
     # with a bound so one slow store cannot serialize a hundred of them.
     gate = asyncio.Semaphore(_BATCH_STATUS_CONCURRENCY)
 
     async def _entry(job: IngestJob) -> JobStatusBatchEntry:
         async with gate:
-            full = await _job_to_status_response(job, include_detail=True)
+            full = await _job_to_status_response(
+                job, include_detail=True, accepted_by=accepted.get(job.id)
+            )
         entry = JobStatusBatchEntry.model_validate(full)
         run = runs.get(job.id)
         if run is not None:
@@ -469,13 +508,7 @@ async def get_job_status(
             detail="Job not found",
         )
 
-    # A job publishes for the account that committed it, which an admin may
-    # have done for the user who previewed it. An accepted file replacement's
-    # submitter reads its status whoever accepted it.
-    if is_publish_key(db) and user.id not in (
-        publication_owner(job),
-        held_run_submitter(job),
-    ):
+    if not _publish_key_may_poll(db, user, job):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Job not found",
@@ -487,10 +520,13 @@ async def get_job_status(
         )
 
     await _settle_stale(db, [job])
+    accepted = await _accepted_by(request, db, user, [job])
 
     # This handler already refused non-creators without policy
     # access, so every caller here is entitled to the full payload.
-    return await _job_to_status_response(job, include_detail=True)
+    return await _job_to_status_response(
+        job, include_detail=True, accepted_by=accepted.get(job.id)
+    )
 
 
 # The "this kind of job is not an ordinary import" checks, as an ORDERED
@@ -690,7 +726,7 @@ _WARNING_MODELS: dict[str, Any] = {
 
 
 async def _job_to_status_response(
-    job: IngestJob, *, include_detail: bool
+    job: IngestJob, *, include_detail: bool, accepted_by: uuid.UUID | None = None
 ) -> JobStatusResponse:
     """Extract warnings + structured metadata from ``user_metadata``.
 
@@ -700,6 +736,8 @@ async def _job_to_status_response(
     ``include_detail`` is keyword-only with no default: every call site must
     settle who is reading before serializing a job. True yields the full
     payload, False the redacted projection on ``_redacted_job_status``.
+    ``accepted_by`` is the job that accepted a held ``job``, from
+    ``accepting_jobs``; the redacted projection leaves it out.
 
     Warnings validate through the ``IngestJobWarning`` discriminated union;
     a malformed entry (unknown ``kind``, missing fields) is logged and
@@ -773,6 +811,7 @@ async def _job_to_status_response(
         source_filename=job.source_filename,
         error_message=job.error_message,
         error_code=job.error_code,
+        accepted_by_job_id=accepted_by,
         can_retry=can_retry,
         retry_reason=retry_reason,
         quicklook_pending=isinstance(obligations, dict)

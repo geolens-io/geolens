@@ -90,6 +90,9 @@ def publication_owner(job: "IngestJob") -> uuid.UUID | None:
     return uuid.UUID(stored) if isinstance(stored, str) else job.created_by
 
 
+# On the job an accept queues: the held job it was accepted from.
+ACCEPTED_FROM_JOB_METADATA_KEY = "accepted_from_job_id"
+
 # Written when a held file replacement is accepted: the account that submitted
 # it, which reads the accepting job's status as its creator does. It is no
 # claim to cancel or retry the job.

@@ -12392,6 +12392,11 @@ export interface components {
             can_retry: boolean;
             /** @description The refresh run bound to a reupload or manifest update job. */
             refresh_run?: components["schemas"]["JobRefreshRunSummary"] | null;
+            /**
+             * Accepted By Job Id
+             * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+             */
+            accepted_by_job_id?: string | null;
         };
         /** JobStatusBatchRequest */
         JobStatusBatchRequest: {
@@ -12469,6 +12474,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Accepted By Job Id
+             * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+             */
+            accepted_by_job_id?: string | null;
         };
         /** KeywordCreate */
         KeywordCreate: {
