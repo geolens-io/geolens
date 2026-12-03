@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.geo import seam_extent_wkt_for_table
+from app.platform.relation_columns import relation_columns
 from app.platform.timestamptz_text import utc_timestamptz_text
 from app.platform.sql_text import quote_ident_for_text
 from app.processing.ingest.metadata_sql import _qtable, _validate_table_name
@@ -417,50 +418,18 @@ async def get_column_info(
     """
     _validate_table_name(table_name)
     _validate_table_name(schema)
-    result = await session.execute(
-        text(
-            "SELECT column_name, data_type, ordinal_position, is_nullable FROM ("
-            "SELECT column_name, data_type, ordinal_position, "
-            "       (is_nullable = 'YES') AS is_nullable "
-            "FROM information_schema.columns "
-            "WHERE table_schema = :schema AND table_name = :table_name "
-            # information_schema omits materialized views; type names follow
-            # its spelling (ARRAY, USER-DEFINED) so both halves agree.
-            "UNION ALL "
-            "SELECT a.attname, "
-            "       CASE WHEN t.typtype = 'd' THEN "
-            "         CASE WHEN bt.typelem <> 0 AND bt.typlen = -1 THEN 'ARRAY' "
-            "              WHEN bt.typnamespace = 'pg_catalog'::regnamespace "
-            "                   THEN format_type(t.typbasetype, NULL) "
-            "              ELSE 'USER-DEFINED' END "
-            "       ELSE "
-            "         CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY' "
-            "              WHEN t.typnamespace = 'pg_catalog'::regnamespace "
-            "                   THEN format_type(a.atttypid, NULL) "
-            "              ELSE 'USER-DEFINED' END END, "
-            "       a.attnum, NOT (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) "
-            "FROM pg_attribute a "
-            "JOIN pg_class c ON c.oid = a.attrelid "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "JOIN pg_type t ON t.oid = a.atttypid "
-            "LEFT JOIN pg_type bt ON bt.oid = t.typbasetype "
-            "WHERE n.nspname = :schema AND c.relname = :table_name "
-            "AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped "
-            "AND (pg_has_role(c.relowner, 'USAGE') OR has_column_privilege("
-            "c.oid, a.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))"
-            ") cols ORDER BY ordinal_position"
-        ).bindparams(schema=schema, table_name=table_name)
-    )
     excluded = {"gid", "geom", "geom_4326"}
     return [
         {
-            "name": row[0],
-            "type": row[1],
-            "ordinal_position": row[2],
-            "is_nullable": row[3],
+            "name": name,
+            "type": data_type,
+            "ordinal_position": ordinal_position,
+            "is_nullable": is_nullable,
         }
-        for row in result.all()
-        if row[0] not in excluded
+        for name, data_type, _, ordinal_position, is_nullable in await relation_columns(
+            session, schema, table_name
+        )
+        if name not in excluded
     ]
 
 

@@ -283,6 +283,40 @@ class TestGeoParquetExport:
             await test_db_session.commit()
 
     @pytest.mark.anyio
+    async def test_parquet_plan_on_materialized_view_matches_table(
+        self, test_db_session
+    ):
+        """The export plan reads a view's json columns and gid like its table's."""
+        from app.processing.export.parquet import plan_parquet_export
+
+        base = f"exp_pqmv_{uuid.uuid4().hex[:12]}"
+        mv = f"{base}_mv"
+        await test_db_session.execute(
+            text(
+                f"CREATE TABLE data.{base} "
+                "(gid serial PRIMARY KEY, doc jsonb, tags json[], "
+                "geom geometry(Point, 4326), geom_4326 geometry(Point, 4326))"
+            )
+        )
+        await test_db_session.execute(
+            text(f"CREATE MATERIALIZED VIEW data.{mv} AS SELECT * FROM data.{base}")
+        )
+        await test_db_session.commit()
+        try:
+            on_table = await plan_parquet_export(test_db_session, base, schema="data")
+            on_view = await plan_parquet_export(test_db_session, mv, schema="data")
+            assert on_table.json_columns == {"doc", "tags"}
+            assert on_table.has_gid
+            assert on_view.json_columns == on_table.json_columns
+            assert on_view.has_gid
+        finally:
+            await test_db_session.execute(
+                text(f"DROP MATERIALIZED VIEW IF EXISTS data.{mv}")
+            )
+            await test_db_session.execute(text(f"DROP TABLE IF EXISTS data.{base}"))
+            await test_db_session.commit()
+
+    @pytest.mark.anyio
     async def test_export_parquet_filter_without_column_info(
         self, client: AsyncClient, admin_auth_header: dict, test_db_session
     ):

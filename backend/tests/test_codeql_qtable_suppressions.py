@@ -568,7 +568,7 @@ DISMISSED_SITES = (
         "backend/app/modules/catalog/datasets/domain/column_stats.py",
         _SQL,
         None,
-        'f"SELECT COUNT({col_q}), COUNT(DISTINCT {col_q}) "',
+        'f"SELECT COUNT({col_q}), COUNT(DISTINCT {distinct_q}) "',
     ),
     (
         "backend/app/modules/catalog/datasets/domain/column_stats.py",
