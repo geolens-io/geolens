@@ -801,6 +801,12 @@
       "confirmDescription": "Esto reemplaza toda la configuración actual y no se puede deshacer. Escribe {{keyword}} para confirmar."
     }
   },
+  "framedRoute": {
+    "title": "Esta página se abre fuera del contenido insertado",
+    "description": "No se puede mostrar dentro de un mapa o una historia insertados.",
+    "open": "Abrir página",
+    "back": "Volver al contenido insertado"
+  },
   "notFound": {
     "title": "Página no encontrada",
     "description": "La página que busca no existe o ha sido movida.",

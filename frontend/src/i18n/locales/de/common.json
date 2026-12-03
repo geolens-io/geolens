@@ -801,6 +801,12 @@
       "confirmDescription": "Dies ersetzt alle aktuellen Einstellungen und kann nicht rückgängig gemacht werden. Geben Sie {{keyword}} zur Bestätigung ein."
     }
   },
+  "framedRoute": {
+    "title": "Diese Seite wird außerhalb der Einbettung geöffnet",
+    "description": "Sie kann nicht in einer eingebetteten Karte oder Story angezeigt werden.",
+    "open": "Seite öffnen",
+    "back": "Zurück zur Einbettung"
+  },
   "notFound": {
     "title": "Seite nicht gefunden",
     "description": "Die gesuchte Seite existiert nicht oder wurde verschoben.",

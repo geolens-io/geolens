@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Route, Navigate, Outlet, useLocation } from 'react-router';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AdminCapabilityRoute, AdminIndexRoute, AdminRoute, AdminSettingsRoute, AdminGroupsRoute } from '@/components/auth/AdminRoute';
@@ -8,13 +8,14 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { SiteBanner } from '@/components/layout/SiteBanner';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { LoadingState } from '@/components/layout/LoadingState';
+import { FramedRouteNotice } from '@/components/layout/FramedRouteNotice';
 import { LazyLoadErrorBoundary, RouteErrorBoundary } from '@/components/error';
 import { StoryEmbedError } from '@/components/stories/StoryEmbedError';
 import { SessionExpiredDialog } from '@/components/auth/SessionExpiredDialog';
 import { SessionRestoreNotice } from '@/components/auth/SessionRestoreNotice';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { preload, requires } from '@/lib/route-preload';
-import { isEmbedViewer } from '@/lib/embed-context';
+import { embedEntryUrl, isEmbedViewer, isFramed, isFrameableRoute, isSameEmbed } from '@/lib/embed-context';
 import { useAuthStore } from '@/stores/auth-store';
 
 const CHANGE_PASSWORD_PATH = '/change-password';
@@ -108,6 +109,18 @@ const loadNotFoundPage = () =>
   import('./pages/NotFoundPage').then(m => ({ default: m.NotFoundPage }));
 const NotFoundPage = lazy(loadNotFoundPage);
 
+// The URL already names the new embed, so the reload loads it as a document
+// and the server's frame headers for it apply.
+function DocumentReload() {
+  const reloaded = useRef(false);
+  useEffect(() => {
+    if (reloaded.current) return;
+    reloaded.current = true;
+    window.location.reload();
+  }, []);
+  return null;
+}
+
 function RootLayout() {
   const location = useLocation();
   // The server refuses everything else until the password changes, so the user
@@ -115,6 +128,15 @@ function RootLayout() {
   const mustChangePassword = useAuthStore((s) => s.token !== null && s.user?.must_change_password === true);
   const sendToPasswordChange =
     mustChangePassword && location.pathname !== CHANGE_PASSWORD_PATH && !isEmbedViewer();
+  // A client-side navigation never reloads, so the server's frame headers can't
+  // stop a framed embed from rendering the rest of the app inside the host page,
+  // or another embed under the policy the first one was loaded with.
+  const framed = isFramed();
+  const frameable = isFrameableRoute(location.pathname);
+  const refuseInFrame = framed && !frameable;
+  const entryUrl = embedEntryUrl();
+  const reloadEmbed =
+    framed && frameable && (entryUrl === null || !isSameEmbed(entryUrl, location.pathname, location.search));
   return (
     <LazyLoadErrorBoundary>
       {/* Needs router context for the sign-in-returns-to-route action, so it
@@ -130,7 +152,11 @@ function RootLayout() {
           catalog, so that is accepted. */}
       <AnalysisJobWatcher />
       <Suspense fallback={<LoadingState />}>
-        {sendToPasswordChange ? (
+        {refuseInFrame ? (
+          <FramedRouteNotice mustChangePassword={mustChangePassword} />
+        ) : reloadEmbed ? (
+          <DocumentReload />
+        ) : sendToPasswordChange ? (
           <Navigate
             to={CHANGE_PASSWORD_PATH}
             replace

@@ -826,6 +826,12 @@
     "license": "Apache 2.0",
     "thirdPartyLicenses": "第三方许可证"
   },
+  "framedRoute": {
+    "title": "此页面需在嵌入内容之外打开",
+    "description": "此页面无法在嵌入的地图或故事中显示。",
+    "open": "打开页面",
+    "back": "返回嵌入内容"
+  },
   "notFound": {
     "title": "页面未找到",
     "description": "您访问的页面不存在或已被移动。",
