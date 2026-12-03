@@ -421,6 +421,8 @@
     "reviewReasonsLabel": "Zu prüfende Änderungen",
     "warningSchemaChanges": "Warnung: Dieses erneute Hochladen enthält Schemaänderungen, die bestehende Abfragen beeinträchtigen können.",
     "confirmReupload": "Erneutes Hochladen bestätigen",
+    "crsInvalid": "Geben Sie einen ganzzahligen EPSG-Code ein, etwa 27700.",
+    "crsMissing": "GeoLens konnte aus dieser Datei kein Koordinatenbezugssystem lesen. Geben Sie den EPSG-Code ihrer Koordinaten ein; ohne ihn schlägt das Ersetzen fehl.",
     "committingMessage": "Erneutes Hochladen wird übernommen...",
     "processingMessage": "Erneutes Hochladen wird verarbeitet...",
     "trackingBackground": "Der Datensatz wird im Hintergrund aktualisiert.",

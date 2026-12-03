@@ -167,6 +167,13 @@ export function ReuploadDialog({
   // Stale-completion guard for the refetch above — see
   // handleConfirm and resetState.
   const refreshGenerationRef = useRef(0);
+  // Navigating away, or to another dataset, orphans whatever is still pending.
+  useEffect(() => {
+    const generationRef = refreshGenerationRef;
+    return () => {
+      generationRef.current += 1;
+    };
+  }, [dataset.id]);
   const [preview, setPreview] = useState<ReuploadPreviewResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -177,6 +184,9 @@ export function ReuploadDialog({
   const [allLayers, setAllLayers] = useState<NonNullable<ReuploadPreviewResponse['all_layers']>>([]);
   const [previousSourceLayer, setPreviousSourceLayer] = useState<string | null>(null);
   const [selectedFileLayer, setSelectedFileLayer] = useState<string | null>(null);
+  const [sridInput, setSridInput] = useState('');
+  // The server's refusal of the typed code, shown under the field.
+  const [sridRefusal, setSridRefusal] = useState<string | null>(null);
 
   const uploadMutation = useReuploadDataset();
   const previewMutation = useReuploadPreview();
@@ -216,6 +226,8 @@ export function ReuploadDialog({
     setAllLayers([]);
     setPreviousSourceLayer(null);
     setSelectedFileLayer(null);
+    setSridInput('');
+    setSridRefusal(null);
   }, [dataset.source_url]);
 
   const trackingJobId = step === 'tracking' ? jobId : null;
@@ -335,6 +347,10 @@ export function ReuploadDialog({
       setSourceType('file');
       setSelectedFile(file);
       setError(null);
+      setSridInput('');
+      setSridRefusal(null);
+      // Results of an earlier upload or preview must not land on this file.
+      const generation = ++refreshGenerationRef.current;
       setStep('uploading');
       try {
         let uploadResult: { job_id: string };
@@ -346,6 +362,7 @@ export function ReuploadDialog({
             file,
           });
         }
+        if (generation !== refreshGenerationRef.current) return;
         setJobId(uploadResult.job_id);
         setStagedOriginKind(dataset.origin ?? null);
 
@@ -361,6 +378,7 @@ export function ReuploadDialog({
           datasetId: dataset.id,
           jobId: uploadResult.job_id,
         });
+        if (generation !== refreshGenerationRef.current) return;
 
         // Show the selecting-file-layer step when the file has >1 layers
         // (multi-layer GPKG) or previous_source_layer is set but missing from
@@ -383,6 +401,7 @@ export function ReuploadDialog({
           setStep('preview');
         }
       } catch (err) {
+        if (generation !== refreshGenerationRef.current) return;
         setError(
           err instanceof Error ? err.message : t('reupload.uploadFailed'),
         );
@@ -405,14 +424,17 @@ export function ReuploadDialog({
       setProbeResult(null);
       setSelectedLayer(null);
       setStep('probing');
+      const generation = refreshGenerationRef.current;
 
       try {
         const token = serviceToken.trim() || undefined;
         const result = await probeService(trimmedUrl, token);
+        if (generation !== refreshGenerationRef.current) return;
         setProbeResult(result);
         setSelectedLayer(findPreferredLayer(result));
         setStep('layer-select');
       } catch (err) {
+        if (generation !== refreshGenerationRef.current) return;
         const message = err instanceof ApiError
           ? err.message
           : t('reupload.service.connectFailed', {
@@ -437,6 +459,7 @@ export function ReuploadDialog({
       setError(null);
       setSelectedLayer(layer);
       setStep('previewing');
+      const generation = refreshGenerationRef.current;
 
       try {
         const token = serviceToken.trim() || undefined;
@@ -452,11 +475,13 @@ export function ReuploadDialog({
             object_id_field: layer.object_id_field,
           },
         });
+        if (generation !== refreshGenerationRef.current) return;
         setJobId(previewResult.job_id);
         setStagedOriginKind(dataset.origin ?? null);
         setPreview(previewResult);
         setStep('preview');
       } catch (err) {
+        if (generation !== refreshGenerationRef.current) return;
         const message = err instanceof ApiError
           ? err.message
           : t('reupload.service.previewFailed', {
@@ -484,15 +509,18 @@ export function ReuploadDialog({
       setError(null);
       setSelectedFileLayer(layerName);
       setStep('previewing');
+      const generation = refreshGenerationRef.current;
       try {
         const previewResult = await previewMutation.mutateAsync({
           datasetId: dataset.id,
           jobId,
           layerName,
         });
+        if (generation !== refreshGenerationRef.current) return;
         setPreview(previewResult);
         setStep('preview');
       } catch (err) {
+        if (generation !== refreshGenerationRef.current) return;
         const message = err instanceof Error
           ? err.message
           : t('reupload.uploadFailed');
@@ -503,10 +531,53 @@ export function ReuploadDialog({
     [dataset.id, jobId, previewMutation, t],
   );
 
+  // The server says when the commit would be refused without a CRS.
+  const crsRequired = sourceType === 'file' && !isRaster && preview?.crs_required === true;
+  const trimmedSrid = sridInput.trim();
+  const sridValue = crsRequired && trimmedSrid ? Number(trimmedSrid) : undefined;
+  const sridInvalid =
+    trimmedSrid !== '' && !(/^\d+$/.test(trimmedSrid) && Number(trimmedSrid) >= 1 && Number(trimmedSrid) <= 998999);
+  const crsBlocksConfirm = crsRequired && (sridInvalid || trimmedSrid === '');
+
   const handleConfirm = useCallback(async () => {
     if (!jobId) return;
     setStep('committing');
+    // A reset or a newly staged file moves the generation on; what the
+    // re-preview below answers then belongs to a dialog that has gone.
+    const generation = refreshGenerationRef.current;
     try {
+      let reviewFingerprint = preview?.review_fingerprint;
+      if (sridValue !== undefined) {
+        // The review fingerprint depends on the CRS the file is stored in, so
+        // read it again under the typed code and let the person see any change.
+        let reviewed: ReuploadPreviewResponse;
+        try {
+          reviewed = await previewMutation.mutateAsync({
+            datasetId: dataset.id,
+            jobId,
+            sridOverride: sridValue,
+            ...(selectedFileLayer !== null ? { layerName: selectedFileLayer } : {}),
+          });
+        } catch (err) {
+          if (generation !== refreshGenerationRef.current) return;
+          // The server refuses an unassigned code with a plain sentence; the
+          // upload stays staged so the person can fix the code.
+          if (err instanceof ApiError && err.status === 422 && typeof err.body === 'string') {
+            setSridRefusal(err.message);
+            setStep('preview');
+            return;
+          }
+          throw err;
+        }
+        if (generation !== refreshGenerationRef.current) return;
+        // No fingerprint means nothing under that CRS needs review.
+        if (reviewed.review_fingerprint && reviewed.review_fingerprint !== reviewFingerprint) {
+          setPreview(reviewed);
+          setStep('preview');
+          return;
+        }
+        reviewFingerprint = reviewed.review_fingerprint;
+      }
       const token = sourceType === 'service_url' && serviceToken.trim()
         ? serviceToken.trim()
         : undefined;
@@ -515,16 +586,19 @@ export function ReuploadDialog({
         datasetId: dataset.id,
         jobId,
         token,
+        sridOverride: sridValue,
         ...(selectedFileLayer !== null ? { layerName: selectedFileLayer } : {}),
         // The origin as of staging, not as of now: `dataset` is a live query
         // result, so reading it here would re-read the very change this
         // condition exists to catch and always agree with the server.
         expectedOriginKind: stagedOriginKind,
         // The changes this dialog showed, acknowledged by confirming.
-        reviewFingerprint: preview?.review_fingerprint,
+        reviewFingerprint,
       });
+      if (generation !== refreshGenerationRef.current) return;
       setStep('tracking');
     } catch (err) {
+      if (generation !== refreshGenerationRef.current) return;
       const message = err instanceof Error ? err.message : t('reupload.commitFailed');
       setError(
         sourceType === 'service_url'
@@ -568,7 +642,7 @@ export function ReuploadDialog({
         }
       }
     }
-  }, [dataset.id, jobId, stagedOriginKind, sourceType, preview, serviceToken, selectedFileLayer, commitMutation, queryClient, appendRetryGuidance, t]);
+  }, [dataset.id, jobId, stagedOriginKind, sourceType, preview, serviceToken, selectedFileLayer, sridValue, previewMutation, commitMutation, queryClient, appendRetryGuidance, t]);
 
   const handleRetry = useCallback(() => {
     setError(null);
@@ -1108,6 +1182,37 @@ export function ReuploadDialog({
                 )}
               </>
             )}
+            {crsRequired && (
+              <div className="space-y-2">
+                <Label htmlFor="reupload-crs">{t('import:metadata.crsLabel')}</Label>
+                <Input
+                  id="reupload-crs"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder={t('import:metadata.crsPlaceholderEmpty')}
+                  value={sridInput}
+                  onChange={(e) => {
+                    setSridInput(e.target.value);
+                    setSridRefusal(null);
+                  }}
+                  aria-required="true"
+                  aria-invalid={sridInvalid || sridRefusal !== null}
+                  aria-describedby={
+                    sridInvalid || sridRefusal !== null
+                      ? 'reupload-crs-help reupload-crs-error'
+                      : 'reupload-crs-help'
+                  }
+                />
+                <p id="reupload-crs-help" className="text-xs text-muted-foreground">
+                  {preview?.crs_unresolved ? t('import:metadata.crsUnresolved') : t('reupload.crsMissing')}
+                </p>
+                {(sridInvalid || sridRefusal !== null) && (
+                  <p id="reupload-crs-error" className="text-xs text-destructive" role="alert">
+                    {sridInvalid ? t('reupload.crsInvalid') : sridRefusal}
+                  </p>
+                )}
+              </div>
+            )}
             <DialogFooter>
               <Button
                 variant="outline"
@@ -1115,7 +1220,7 @@ export function ReuploadDialog({
               >
                 {t('common:cancel')}
               </Button>
-              <Button onClick={() => void handleConfirm()}>
+              <Button onClick={() => void handleConfirm()} disabled={crsBlocksConfirm}>
                 {t('reupload.confirmReupload')}
               </Button>
             </DialogFooter>

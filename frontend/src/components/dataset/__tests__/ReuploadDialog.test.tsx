@@ -188,6 +188,8 @@ function makePreviewResponse(
     source_filename: 'roads.geojson',
     columns: [{ name: 'name', type: 'text' }],
     crs: 4326,
+    crs_unresolved: false,
+    crs_required: false,
     geometry_type: 'LineString',
     feature_count: 42,
     sample_rows: [{ name: 'Main St' }],
@@ -540,6 +542,306 @@ describe('ReuploadDialog', () => {
       expect(commitMutateAsync).toHaveBeenCalled();
     });
     expect(commitMutateAsync.mock.calls[0][0].reviewFingerprint).toBe('a'.repeat(64));
+  });
+
+  describe('CRS field', () => {
+    const UNRESOLVED = /declares a CRS GeoLens couldn't resolve/;
+    const MISSING = /GeoLens couldn't read a coordinate reference system from this file/;
+    const required = (overrides: Partial<ReuploadPreviewResponse> = {}) =>
+      makePreviewResponse({
+        job_id: 'file-job',
+        crs: null,
+        crs_unresolved: true,
+        crs_required: true,
+        ...overrides,
+      });
+
+    it('is absent unless the preview says a CRS is required', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(
+        makePreviewResponse({ job_id: 'file-job', crs: null, crs_required: false }),
+      );
+      renderDialog();
+
+      await openFileSource(user);
+      await dropFile();
+      await screen.findByRole('button', { name: 'Confirm Re-Upload' });
+
+      expect(screen.queryByLabelText('CRS Override')).not.toBeInTheDocument();
+    });
+
+    it('asks for an EPSG code, blocks the commit until one is valid, and sends it', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(required());
+      previewMutateAsync.mockResolvedValueOnce(required());
+      renderDialog();
+
+      await openFileSource(user);
+      await dropFile();
+      const field = await screen.findByLabelText('CRS Override');
+      expect(field).toBeRequired();
+      expect(screen.getByText(UNRESOLVED)).toBeInTheDocument();
+      const confirm = screen.getByRole('button', { name: 'Confirm Re-Upload' });
+      expect(confirm).toBeDisabled();
+
+      await user.type(field, 'abc');
+      expect(confirm).toBeDisabled();
+      const error = screen.getByRole('alert');
+      expect(error).toHaveTextContent('Enter a whole-number EPSG code');
+      expect(field.getAttribute('aria-describedby')).toContain(error.id);
+
+      await user.clear(field);
+      await user.type(field, '27700');
+      expect(confirm).toBeEnabled();
+      await user.click(confirm);
+
+      await waitFor(() => {
+        expect(commitMutateAsync).toHaveBeenCalled();
+      });
+      expect(commitMutateAsync.mock.calls[0][0].sridOverride).toBe(27700);
+      expect(previewMutateAsync).toHaveBeenLastCalledWith(
+        expect.objectContaining({ jobId: 'file-job', sridOverride: 27700 }),
+      );
+    });
+
+    it('says no CRS could be read when none was declared or mapped', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(required({ crs_unresolved: false }));
+      renderDialog();
+
+      await openFileSource(user);
+      await dropFile();
+      await screen.findByLabelText('CRS Override');
+
+      expect(screen.getByText(MISSING)).toBeInTheDocument();
+      expect(screen.queryByText(UNRESOLVED)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Confirm Re-Upload' })).toBeDisabled();
+    });
+
+    it('commits when the typed CRS leaves nothing to review', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(
+        required({ review_reasons: ['srid_changed'], review_fingerprint: 'a'.repeat(64) }),
+      );
+      previewMutateAsync.mockResolvedValueOnce(required({ review_fingerprint: null }));
+      renderDialog();
+
+      await openFileSource(user);
+      await dropFile();
+      await user.type(await screen.findByLabelText('CRS Override'), '27700');
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+
+      await waitFor(() => {
+        expect(commitMutateAsync).toHaveBeenCalled();
+      });
+      expect(commitMutateAsync.mock.calls[0][0].reviewFingerprint).toBeNull();
+    });
+
+    it('returns to the preview when the typed CRS brings a different review', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(required());
+      previewMutateAsync.mockResolvedValueOnce(
+        required({
+          review_reasons: ['geometry_type_changed'],
+          review_fingerprint: 'c'.repeat(64),
+        }),
+      );
+      renderDialog();
+
+      await openFileSource(user);
+      await dropFile();
+      await user.type(await screen.findByLabelText('CRS Override'), '27700');
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+
+      await screen.findByRole('list', { name: 'Changes that need review' });
+      expect(commitMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a changed review', 'resolve'],
+      ['a refusal', 'reject'],
+    ])('drops the typed-code preview of %s that lands after the dialog was closed', async (_label, outcome) => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(required());
+      let settle!: (action: 'resolve' | 'reject') => void;
+      previewMutateAsync.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          settle = (action) =>
+            action === 'resolve'
+              ? resolve(required({ review_reasons: ['geometry_type_changed'], review_fingerprint: 'c'.repeat(64) }))
+              : reject(new ApiError('EPSG:123456 is not known.', 422, 'srid_override 123456 is not a known coordinate system'));
+        }),
+      );
+      const onOpenChange = vi.fn();
+      render(<ReuploadDialog dataset={makeDataset()} open onOpenChange={onOpenChange} />);
+      await openFileSource(user);
+      await dropFile();
+      await user.type(await screen.findByLabelText('CRS Override'), '123456');
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+      await waitFor(() => expect(previewMutateAsync).toHaveBeenCalledTimes(2));
+
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      await act(async () => {
+        settle(outcome as 'resolve' | 'reject');
+      });
+
+      expect(screen.queryByRole('list', { name: 'Changes that need review' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('CRS Override')).not.toBeInTheDocument();
+      expect(screen.getByTestId('reupload-source-selector')).toBeInTheDocument();
+      expect(commitMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('keeps the second file when the first file\'s upload finishes late', async () => {
+      const user = userEvent.setup();
+      let finishA!: () => void;
+      uploadMutateAsync.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishA = () => resolve({ job_id: 'job-A' });
+        }),
+      );
+      uploadMutateAsync.mockResolvedValueOnce({ job_id: 'job-B' });
+      previewMutateAsync.mockResolvedValue(makePreviewResponse({ job_id: 'job-B' }));
+      const onOpenChange = vi.fn();
+      render(<ReuploadDialog dataset={makeDataset()} open onOpenChange={onOpenChange} />);
+
+      await openFileSource(user);
+      await dropFile('a.geojson');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      await openFileSource(user);
+      await dropFile('b.geojson');
+      await screen.findByRole('button', { name: 'Confirm Re-Upload' });
+      await act(async () => {
+        finishA();
+      });
+
+      expect(previewMutateAsync).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+      await waitFor(() => expect(commitMutateAsync).toHaveBeenCalled());
+      expect(commitMutateAsync.mock.calls[0][0].jobId).toBe('job-B');
+    });
+
+    it('keeps a staged file when an earlier service preview returns last', async () => {
+      const user = userEvent.setup();
+      let finishService!: () => void;
+      servicePreviewMutateAsync.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishService = () => resolve(makePreviewResponse({ job_id: 'service-job' }));
+        }),
+      );
+      uploadMutateAsync.mockResolvedValueOnce({ job_id: 'job-B' });
+      previewMutateAsync.mockResolvedValue(makePreviewResponse({ job_id: 'job-B' }));
+      const onOpenChange = vi.fn();
+      render(<ReuploadDialog dataset={makeDataset()} open onOpenChange={onOpenChange} />);
+
+      await user.click(screen.getByRole('button', { name: 'Service URL' }));
+      await user.type(screen.getByLabelText('Service URL'), 'https://example.com/wfs');
+      await user.click(screen.getByRole('button', { name: 'Connect' }));
+      await screen.findByText('Select a layer');
+      await user.click(screen.getByText('Parcels'));
+      await user.click(screen.getByRole('button', { name: 'Preview Layer' }));
+      await waitFor(() => expect(servicePreviewMutateAsync).toHaveBeenCalled());
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      await openFileSource(user);
+      await dropFile('b.geojson');
+      await screen.findByRole('button', { name: 'Confirm Re-Upload' });
+      await act(async () => {
+        finishService();
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+      await waitFor(() => expect(commitMutateAsync).toHaveBeenCalled());
+      expect(commitMutateAsync.mock.calls[0][0].jobId).toBe('job-B');
+    });
+
+    it('ignores an old commit that fails after the dialog was reopened for another file', async () => {
+      const user = userEvent.setup();
+      let failA!: () => void;
+      commitMutateAsync.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          failA = () => reject(new Error('old commit failed'));
+        }),
+      );
+      uploadMutateAsync.mockResolvedValueOnce({ job_id: 'job-A' });
+      uploadMutateAsync.mockResolvedValueOnce({ job_id: 'job-B' });
+      previewMutateAsync.mockResolvedValueOnce(makePreviewResponse({ job_id: 'job-A' }));
+      previewMutateAsync.mockResolvedValueOnce(required({ job_id: 'job-B' }));
+      previewMutateAsync.mockResolvedValueOnce(required({ job_id: 'job-B' }));
+      const onOpenChange = vi.fn();
+      render(<ReuploadDialog dataset={makeDataset()} open onOpenChange={onOpenChange} />);
+
+      await openFileSource(user);
+      await dropFile('a.geojson');
+      await user.click(await screen.findByRole('button', { name: 'Confirm Re-Upload' }));
+      await waitFor(() => expect(commitMutateAsync).toHaveBeenCalledTimes(1));
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      await openFileSource(user);
+      await dropFile('b.geojson');
+      await user.type(await screen.findByLabelText('CRS Override'), '27700');
+      await act(async () => {
+        failA();
+      });
+
+      expect(screen.queryByText('old commit failed')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+      await waitFor(() => expect(commitMutateAsync).toHaveBeenCalledTimes(2));
+      expect(commitMutateAsync.mock.calls[1][0]).toEqual(
+        expect.objectContaining({ jobId: 'job-B', sridOverride: 27700 }),
+      );
+    });
+
+    it('sends no commit when the dialog unmounts during the typed-code preview', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(required());
+      let settle!: () => void;
+      previewMutateAsync.mockReturnValueOnce(
+        new Promise((resolve) => {
+          settle = () => resolve(required({ review_fingerprint: null }));
+        }),
+      );
+      const view = render(<ReuploadDialog dataset={makeDataset()} open onOpenChange={vi.fn()} />);
+
+      await openFileSource(user);
+      await dropFile();
+      await user.type(await screen.findByLabelText('CRS Override'), '27700');
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+      await waitFor(() => expect(previewMutateAsync).toHaveBeenCalledTimes(2));
+      view.unmount();
+      await act(async () => {
+        settle();
+      });
+
+      expect(commitMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('keeps the upload and shows the refusal under the field when the code is not assigned', async () => {
+      const user = userEvent.setup();
+      previewMutateAsync.mockResolvedValueOnce(required());
+      previewMutateAsync.mockRejectedValueOnce(
+        new ApiError(
+          'EPSG:123456 is not a coordinate system this instance knows.',
+          422,
+          'srid_override 123456 is not a known coordinate system: neither PROJ nor PostGIS spatial_ref_sys has that EPSG code.',
+        ),
+      );
+      renderDialog();
+
+      await openFileSource(user);
+      await dropFile();
+      await user.type(await screen.findByLabelText('CRS Override'), '123456');
+      await user.click(screen.getByRole('button', { name: 'Confirm Re-Upload' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'EPSG:123456 is not a coordinate system this instance knows.',
+      );
+      expect(screen.getByLabelText('CRS Override')).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('button', { name: 'Confirm Re-Upload' })).toBeInTheDocument();
+      expect(commitMutateAsync).not.toHaveBeenCalled();
+    });
   });
 
   it('sends the review fingerprint with a service-source commit', async () => {

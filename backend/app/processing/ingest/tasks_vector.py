@@ -551,7 +551,7 @@ async def ingest_file(
 
             # CSV and GeoJSON default to EPSG:4326, unless the file declares a
             # CRS that could not be read; non-spatial files need no CRS.
-            from app.processing.ingest.tasks_common import assumes_4326
+            from app.core.missing_crs import assumes_4326
 
             if (
                 has_geometry

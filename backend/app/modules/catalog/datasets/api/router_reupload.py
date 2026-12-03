@@ -23,6 +23,7 @@ from app.core.permissions import EDIT_METADATA
 from app.core.failure_reason import redact_failure_reason
 from app.core.geo import unknown_srid_refusal
 from app.core.geometry_build_errors import columns_missing
+from app.core.missing_crs import check_missing_crs
 from app.core.upload_errors import (
     CodedRefusal,
     geometry_loss_refusal,
@@ -830,6 +831,17 @@ async def reupload_preview(
             detail="Job already processed",
         )
 
+    # An unassigned EPSG code is refused here as the commit refuses it, so a
+    # typed code is rejected before the person confirms.
+    srid_refusal = await unknown_srid_refusal(
+        db, request.srid_override if request else None
+    )
+    if srid_refusal:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=srid_refusal,
+        )
+
     # Hand the pooled connection back before the S3 download and
     # ogrinfo. The rollback expires every ORM instance, so everything the
     # response and the diff read off `dataset` and `job` is taken first.
@@ -912,6 +924,19 @@ async def reupload_preview(
             build, srid_override=srid_override, detected=info.get("srid")
         )
 
+    # A file whose geometry is built from columns takes its CRS from them, as
+    # the worker's gate assumes.
+    crs_required = build is None and bool(
+        check_missing_crs(
+            file_path=file_path or "",
+            has_geometry=info.get("geometry_type") is not None,
+            detected_srid=info.get("srid"),
+            srid_override=None,
+            crs_unresolved=bool(info.get("crs_unresolved")),
+            driver=info.get("driver"),
+        )
+    )
+
     # The diff below reads attribute columns only, so a geometry
     # loss would otherwise look like an unremarkable schema diff.
     geometry_loss = geometry_loss_refusal(
@@ -976,6 +1001,8 @@ async def reupload_preview(
         source_filename=job_source_filename,
         columns=info["columns"],
         crs=info["srid"],
+        crs_unresolved=build is None and bool(info.get("crs_unresolved")),
+        crs_required=crs_required,
         geometry_type=info["geometry_type"],
         feature_count=info["feature_count"],
         sample_rows=info["sample_rows"],

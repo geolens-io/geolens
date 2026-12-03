@@ -383,6 +383,8 @@
     "reviewReasonsLabel": "Changes that need review",
     "warningSchemaChanges": "Warning: This re-upload includes schema changes that may affect existing queries.",
     "confirmReupload": "Confirm Re-Upload",
+    "crsInvalid": "Enter a whole-number EPSG code, such as 27700.",
+    "crsMissing": "GeoLens couldn't read a coordinate reference system from this file. Enter the EPSG code its coordinates use; the replacement fails without one.",
     "committingMessage": "Committing re-upload...",
     "processingMessage": "Processing re-upload...",
     "trackingBackground": "The dataset is being updated in the background.",

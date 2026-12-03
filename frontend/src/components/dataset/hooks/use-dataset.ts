@@ -229,8 +229,17 @@ export function useReuploadDataset() {
 export function useReuploadPreview() {
   return useMutation({
     // `layerName` picks one layer of a multi-layer file source.
-    mutationFn: ({ datasetId, jobId, layerName }: { datasetId: string; jobId: string; layerName?: string }) =>
-      reuploadPreview(datasetId, jobId, layerName),
+    mutationFn: ({
+      datasetId,
+      jobId,
+      layerName,
+      sridOverride,
+    }: {
+      datasetId: string;
+      jobId: string;
+      layerName?: string;
+      sridOverride?: number;
+    }) => reuploadPreview(datasetId, jobId, layerName, sridOverride),
   });
 }
 

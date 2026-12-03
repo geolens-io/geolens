@@ -383,6 +383,8 @@
     "reviewReasonsLabel": "需要审核的更改",
     "warningSchemaChanges": "警告：此次重新上传包含字段结构变更，可能影响现有查询。",
     "confirmReupload": "确认重新上传",
+    "crsInvalid": "请输入整数形式的 EPSG 代码，例如 27700。",
+    "crsMissing": "GeoLens 无法从此文件读取坐标参考系。请输入其坐标所用的 EPSG 代码；没有该代码，替换会失败。",
     "committingMessage": "正在提交重新上传...",
     "processingMessage": "正在处理重新上传...",
     "trackingBackground": "数据集正在后台更新。",

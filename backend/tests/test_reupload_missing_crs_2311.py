@@ -39,7 +39,7 @@ async def _seed(session, *, srid_override: int | None = None):
         attempt_id=uuid.uuid4(),
         # Not a GeoJSON/CSV suffix: those assume EPSG:4326 with no CRS
         # declared, which would skip the missing-CRS gate this test exists
-        # to exercise (ASSUMES_4326_SUFFIXES in tasks_common.py).
+        # to exercise (ASSUMES_4326_SUFFIXES in core/missing_crs.py).
         source_filename="no_crs.gpkg",
         created_by=admin_id,
         user_metadata=user_metadata,

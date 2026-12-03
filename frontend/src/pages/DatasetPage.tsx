@@ -814,6 +814,8 @@ export function DatasetPage() {
       {canEdit && canReupload && (
         <Suspense fallback={null}>
           <ReuploadDialog
+            // A dataset change discards the pending work and the visible state together.
+            key={dataset.id}
             dataset={dataset}
             open={activeDialog === 'reupload'}
             onOpenChange={(open) => setActiveDialog(open ? 'reupload' : null)}

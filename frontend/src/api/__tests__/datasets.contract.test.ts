@@ -1,5 +1,5 @@
 import { apiFetch } from '@/api/client';
-import { getDatasetRows, reuploadCommit, reuploadDataset, setTargetStatus } from '@/api/datasets';
+import { getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setTargetStatus } from '@/api/datasets';
 import type {
   ReuploadCommitResponse,
   ReuploadResponse,
@@ -147,5 +147,27 @@ describe('dataset rows request', () => {
 
     await getDatasetRows('ds', { limit: 50 });
     expect(String(mockApiFetch.mock.calls[1][0])).not.toContain('gid');
+  });
+});
+
+describe('reuploadPreview request body', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('carries the typed CRS as srid_override with the layer', async () => {
+    mockApiFetch.mockResolvedValueOnce({});
+
+    await reuploadPreview('dataset-1', 'job-1', 'roads', 27700);
+
+    const [url, options] = mockApiFetch.mock.calls[0];
+    expect(url).toBe('/datasets/dataset-1/reupload/job-1/preview');
+    expect(JSON.parse(options?.body as string)).toEqual({ layer_name: 'roads', srid_override: 27700 });
+  });
+
+  it('sends no body when neither a layer nor a CRS is given', async () => {
+    mockApiFetch.mockResolvedValueOnce({});
+
+    await reuploadPreview('dataset-1', 'job-1');
+
+    expect(mockApiFetch.mock.calls[0][1]?.body).toBeUndefined();
   });
 });
