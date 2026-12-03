@@ -4,7 +4,7 @@ Existing rows keep none. Only the publish path writes it, and only a full map
 update reads it, so the previous release neither reads nor writes it.
 
 Revision ID: 0111_map_removed_layer_ids
-Revises: 0109_users_must_change_password
+Revises: 0110_dataset_feature_id_issue
 """
 
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "0111_map_removed_layer_ids"
-down_revision: Union[str, None] = "0109_users_must_change_password"
+down_revision: Union[str, None] = "0110_dataset_feature_id_issue"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
