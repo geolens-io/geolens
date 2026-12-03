@@ -174,8 +174,19 @@ running_writers() {
     printf '%s\n' "$_services" | grep -xE 'api|worker' | sort -u || true
 }
 
+# The same for regular service containers only: a `compose run` one-off was
+# not started as the service, so restarting the service would start something
+# the operator had stopped.
+running_writer_services() {
+    local _rows
+    _rows="$(compose ps -a --filter status=running \
+        --format '{{.Service}} {{.Label "com.docker.compose.oneoff"}}' 2>/dev/null)" || return 1
+    printf '%s\n' "$_rows" | awk '$2 != "True" && ($1 == "api" || $1 == "worker") { print $1 }' | sort -u
+}
+
 echo "Stopping API to prevent write conflicts during restore..."
-WRITERS_BEFORE="$(running_writers)" || WRITERS_BEFORE=""
+WRITERS_BEFORE_KNOWN=1
+WRITERS_BEFORE="$(running_writer_services)" || { WRITERS_BEFORE=""; WRITERS_BEFORE_KNOWN=0; }
 # A writer still running during the --clean replay commits into a database
 # that is being dropped and reloaded. The stop can fail with none left running
 # (a Compose file without these services) and succeed with one left (a
@@ -189,6 +200,11 @@ if ! _still_running="$(running_writers)" || [ -n "$_still_running" ]; then
     fi
     echo "ERROR: api/worker are still running or Compose cannot say; refusing to" >&2
     echo "restore under running writers. Nothing was dropped or restored." >&2
+    if [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
+        echo "Compose could not say which were running before the stop, so api and" >&2
+        echo "worker may have been stopped. Start them with:" >&2
+        echo "  docker compose start api worker" >&2
+    fi
     exit 1
 fi
 

@@ -70,8 +70,13 @@ if [ "$1" = "compose" ]; then
       printf '%s\n' "$*" >> "$LOG.start"
       exit 0 ;;
     ps)
+      # $RUNNING holds "service" for a regular container and "service oneoff"
+      # for a `compose run` one-off; `--format` asks for the oneoff label.
       [ "${PS_FAIL:-0}" = "1" ] && exit 1
-      cat "$RUNNING"
+      case "$*" in
+        *--format*) awk '{ print $1, ($2 == "oneoff" ? "True" : "False") }' "$RUNNING" ;;
+        *) awk '{ print $1 }' "$RUNNING" ;;
+      esac
       exit 0 ;;
     exec)
       shift  # drop "exec"
@@ -111,7 +116,8 @@ run_restore() {
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
   : > "$CALLLOG.start"
-  printf '%s' "${RUNNING_BEFORE-api worker}" | tr ' ' '\n' > "$WORK/running"
+  printf '%s' "${RUNNING_BEFORE-api worker}" | tr ' ' '\n' | grep . > "$WORK/running"
+  [ -z "${ONEOFF:-}" ] || printf '%s oneoff\n' "$ONEOFF" >> "$WORK/running"
   ( cd "$WORK" && env "PATH=$SHIM:$PATH" \
       DOCKER_LOG="$CALLLOG" \
       RESTORE_EXIT="${RESTORE_EXIT:-0}" \
@@ -299,6 +305,43 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ]; then
   ok "an unreadable service state after a successful stop refuses the restore"
 else
   bad "restore ran although Compose could not say what is running"
+fi
+
+# A one-off `compose run -d worker` keeps running through the stop. The refusal
+# must not start the regular worker service the operator had stopped.
+RUNNING_BEFORE="" ONEOFF=worker
+export RUNNING_BEFORE ONEOFF
+run_restore
+unset RUNNING_BEFORE ONEOFF
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ] \
+   && [ ! -s "$WORK/calls.log.start" ]; then
+  ok "a refusal over a one-off worker starts no service"
+else
+  bad "a refusal over a one-off worker started: $(tr '\n' ';' < "$WORK/calls.log.start") (exit=$(cat "$WORK/code.txt"))"
+fi
+
+RUNNING_BEFORE="api" ONEOFF=worker
+export RUNNING_BEFORE ONEOFF
+run_restore
+unset RUNNING_BEFORE ONEOFF
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ "$(cat "$WORK/calls.log.start")" = "api" ]; then
+  ok "a refusal over a one-off worker restarts only the regular api it stopped"
+else
+  bad "a refusal over a one-off worker started: $(tr '\n' ';' < "$WORK/calls.log.start")"
+fi
+
+# With the state before the stop unknown, the refusal says api/worker may be
+# stopped and how to start them.
+PS_FAIL=1
+export PS_FAIL
+run_restore
+unset PS_FAIL
+if grep -q 'may have been stopped' "$WORK/out.txt" \
+   && grep -q 'docker compose start api worker' "$WORK/out.txt"; then
+  ok "an unknown prior state names the possible stop and the start command"
+else
+  bad "an unknown prior state does not say api/worker may be stopped"
+  sed 's/^/    # /' "$WORK/out.txt"
 fi
 
 # ============================================================================
