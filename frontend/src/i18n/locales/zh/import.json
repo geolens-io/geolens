@@ -490,7 +490,7 @@
     "crsPlaceholderDetected": "留空以使用检测到的 CRS（{{crs}}）",
     "crsPlaceholderEmpty": "EPSG 代码",
     "crsHelpText": "覆盖检测到的 CRS（EPSG 代码）。留空以使用检测到的值。",
-    "crsUnresolved": "无法读取此文件的 CRS 引用。请输入其坐标所用的 EPSG 代码，否则导入会失败。",
+    "crsUnresolved": "此文件声明了 GeoLens 无法解析为 EPSG 代码的 CRS。请输入其坐标所用的 EPSG 代码，否则导入会失败。",
     "temporalStartLabel": "开始日期",
     "temporalEndLabel": "结束日期",
     "temporalHelpText": "此数据集的日期范围。用于时间搜索。",
