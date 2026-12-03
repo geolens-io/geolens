@@ -531,18 +531,28 @@ async def _property_filter_predicates(
 _FILTERED_COUNT_CAP = 20_000
 
 
+class PageFilter(NamedTuple):
+    """A page's predicate on the base table aliased ``t``, with its binds."""
+
+    sql: str
+    binds: dict
+    typed_binds: list
+
+
 class FeaturePage(NamedTuple):
     """One page of features plus what the caller needs to paginate it.
 
     ``has_more`` exists because ``total`` may be the planner's
     estimate — a `next` link decided from ``offset + limit < total`` could
     drop mid-result-set. Answered by over-fetching one row, never the count.
+    ``where`` is the page's filter, without its keyset cursor, or None.
     """
 
     rows: list[dict]
     total: int
     total_is_estimate: bool
     has_more: bool
+    where: PageFilter | None = None
 
 
 NUMBER_MATCHED_HEADER = "X-GeoLens-Number-Matched"
@@ -771,14 +781,14 @@ async def get_features(
     if count_where_clauses:
         count_where_sql = "WHERE " + " AND ".join(count_where_clauses)
 
+    count_bind = {
+        k: v
+        for k, v in bind_values.items()
+        if k not in ("limit", "offset", "after_gid")
+    }
     if not count_where_clauses and cached_feature_count is not None:
         total, total_is_estimate = cached_feature_count, False
     else:
-        count_bind = {
-            k: v
-            for k, v in bind_values.items()
-            if k not in ("limit", "offset", "after_gid")
-        }
         total, total_is_estimate = await _bounded_total(
             db, table_name, count_where_sql, count_bind, _with_extra_binds
         )
@@ -790,7 +800,10 @@ async def get_features(
         offset=0 if use_keyset else offset,
         has_more=has_more,
     )
-    return FeaturePage(rows, total, total_is_estimate, has_more)
+    where = PageFilter(" AND ".join(count_where_clauses), count_bind, extra_binds)
+    return FeaturePage(
+        rows, total, total_is_estimate, has_more, where if count_where_clauses else None
+    )
 
 
 def _stored_size(column: str, *, full: str) -> str:
@@ -859,12 +872,14 @@ async def read_features_json(
     has_geometry: bool = True,
     include_geometry: bool = True,
     in_given_order: bool = False,
+    where: PageFilter | None = None,
 ) -> list[str]:
     """The features *gids* name, in gid order, each as GeoJSON Feature text.
 
     With ``in_given_order`` they come in the order of their gids' first place
-    in *gids*. A view can repeat a gid, so every row is kept, and rows sharing
-    a gid come together.
+    in *gids*. A view can repeat a gid, so every row of a gid is kept unless
+    it fails *where*, the filter that chose *gids*; rows sharing a gid come
+    together.
 
     *gids* come from the database, so they bind in the column's own type: a
     legacy table's numeric ``gid`` can lie beyond int8.
@@ -877,26 +892,37 @@ async def read_features_json(
     with_geometry = has_geometry and include_geometry
     geometry = "ST_AsGeoJSON(geom_4326, 6)" if with_geometry else "NULL::text"
     drop_geom = " - 'geom_4326'" if with_geometry else ""
-    row_source = await _projected_row_source(
-        db,
-        table_name,
-        with_geometry=with_geometry,
-        where_sql="WHERE gid = ANY(:gids)",
-    )
-    result = await db.execute(
-        text(
+
+    async def read(where_sql: str, binds: dict, typed_binds: list) -> list:
+        row_source = await _projected_row_source(
+            db, table_name, with_geometry=with_geometry, where_sql=where_sql
+        )
+        stmt = text(
+            # codeql[py/sql-injection] table via quote_table; filter columns match _COLUMN_NAME_RE or come from the CQL2 compiler; values are bound
             f"SELECT gid, {geometry} AS geometry, "
             f"(to_jsonb(t.*) - 'gid'{drop_geom})::text AS properties "
             f"FROM {row_source} t ORDER BY gid"
-        ).bindparams(gids=list(gids))
-    )
+        ).bindparams(gids=list(gids), **binds)
+        result = await db.execute(
+            stmt.bindparams(*typed_binds) if typed_binds else stmt
+        )
+        return result.all()
+
+    rows = await read("WHERE gid = ANY(:gids)", {}, [])
+    # More rows than non-NULL ids means a gid repeats, and a row sharing a
+    # matching row's gid may fail the filter, so only then is the filter read
+    # again. A NULL id reads no row, so counting it could hide an extra row.
+    if where is not None and len(rows) > sum(gid is not None for gid in gids):
+        rows = await read(
+            f"WHERE ({where.sql}) AND gid = ANY(:gids)", where.binds, where.typed_binds
+        )
     features = [
         (
             gid,
             f'{{"type":"Feature","id":{int(gid)},'
             f'"geometry":{geometry_json or "null"},"properties":{properties_json}}}',
         )
-        for gid, geometry_json, properties_json in result.all()
+        for gid, geometry_json, properties_json in rows
     ]
     if not in_given_order:
         return [feature for _, feature in features]
