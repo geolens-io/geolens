@@ -11,6 +11,8 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, text
 
+from app.modules.audit.models import AuditLog
+from app.modules.catalog.datasets.domain import relationship_columns
 from app.modules.catalog.datasets.domain.models import (
     AttributeMetadata,
     DatasetRelationship,
@@ -37,6 +39,18 @@ _JOIN_COLUMNS = [
 def create_dataset(*args, **kwargs):
     kwargs.setdefault("column_info", _JOIN_COLUMNS)
     return _create_dataset(*args, **kwargs)
+
+
+def _count_catalog_purges(monkeypatch) -> list[bool]:
+    """Record each catalog cache purge the join-column repair asks for."""
+    purges: list[bool] = []
+
+    async def purge() -> bool:
+        purges.append(True)
+        return True
+
+    monkeypatch.setattr(relationship_columns, "invalidate_catalog_cache", purge)
+    return purges
 
 
 # ---------------------------------------------------------------------------
@@ -541,6 +555,114 @@ class TestFKRelationships:
         )
         assert again.status_code == 409, again.text
 
+    async def test_a_repaired_join_column_turns_off_retention_on_it(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        monkeypatch,
+    ):
+        """Repairing a dropped join column that carries retention clears the setting with its audit row and no editor named, and purges the catalog cache."""
+        purges = _count_catalog_purges(monkeypatch)
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        source = await create_dataset(
+            session, created_by=admin_id, name="Retention-Drop Source"
+        )
+        target = await create_dataset(
+            session, created_by=admin_id, name="Retention-Drop Target"
+        )
+        tables = [source.table_name, target.table_name]
+        records = [source.record_id, target.record_id]
+        source_id, target_id = source.id, target.id
+        try:
+            for table in tables:
+                await session.execute(
+                    text(
+                        f"CREATE TABLE data.{table} "
+                        "(gid integer PRIMARY KEY, target_id timestamptz)"
+                    )
+                )
+            await session.execute(
+                text(
+                    f"INSERT INTO data.{tables[0]} (gid, target_id) "
+                    "VALUES (1, '2026-01-01T00:00:00Z')"
+                )
+            )
+            await session.execute(
+                text(
+                    "UPDATE catalog.datasets SET retention_column = 'target_id', "
+                    "retention_days = 30 WHERE id = :id"
+                ),
+                {"id": target_id},
+            )
+            await session.execute(
+                text("UPDATE catalog.records SET updated_by = :uid WHERE id = :id"),
+                {"uid": admin_id, "id": records[1]},
+            )
+            await session.commit()
+            create_resp = await client.post(
+                f"/datasets/{source_id}/relationships/",
+                json={
+                    "target_dataset_id": str(records[1]),
+                    "source_column": "target_id",
+                    "target_column": "target_id",
+                },
+                headers=admin_auth_header,
+            )
+            assert create_resp.status_code == 201, create_resp.text
+            rel_id = create_resp.json()["id"]
+            await session.execute(
+                text(f"ALTER TABLE data.{tables[1]} DROP COLUMN target_id")
+            )
+            await session.commit()
+
+            resp = await client.get(
+                f"/datasets/{source_id}/features/1/related/{rel_id}/",
+                headers=admin_auth_header,
+            )
+            assert resp.status_code == 409, resp.text
+
+            await session.rollback()
+            stored = (
+                await session.execute(
+                    text(
+                        "SELECT d.retention_column, d.retention_days, r.updated_by "
+                        "FROM catalog.datasets d JOIN catalog.records r "
+                        "ON r.id = d.record_id WHERE d.id = :id"
+                    ),
+                    {"id": target_id},
+                )
+            ).one()
+            assert tuple(stored) == (None, None, None)
+            details = await session.scalars(
+                select(AuditLog.details).where(
+                    AuditLog.action == "metadata.edit",
+                    AuditLog.resource_id == target_id,
+                )
+            )
+            assert list(details) == [
+                {
+                    "retention": None,
+                    "retention_cleared": {
+                        "column": "target_id",
+                        "days": 30,
+                        "reason": "retention_column_missing",
+                    },
+                }
+            ]
+            assert purges == [True]
+        finally:
+            await session.rollback()
+            for table in tables:
+                await session.execute(text(f"DROP TABLE IF EXISTS data.{table}"))
+            # The datasets and the relationship go with their records.
+            await session.execute(
+                text("DELETE FROM catalog.records WHERE id = ANY(:ids)"),
+                {"ids": records},
+            )
+            await session.commit()
+
     async def test_a_repaired_join_column_retires_the_cached_tiles(
         self,
         client: AsyncClient,
@@ -548,12 +670,13 @@ class TestFKRelationships:
         test_db_session,
         monkeypatch,
     ):
-        """Dropping the join column from column_info rolls the tile cache version and purges the tiles."""
+        """Dropping the join column from column_info rolls the tile cache version and purges the tiles, and only the tiles."""
         from app.platform.cache import provider as cache_provider
         from app.platform.cache.tile_cache import InMemoryTileCacheProvider
 
         tiles = InMemoryTileCacheProvider()
         monkeypatch.setattr(cache_provider, "_tile_cache", tiles)
+        purges = _count_catalog_purges(monkeypatch)
         admin_id = await get_user_id(test_db_session, "admin")
         source = await create_dataset(
             test_db_session, created_by=admin_id, name="Tile-Drop Source"
@@ -611,6 +734,7 @@ class TestFKRelationships:
         assert after == (before or 1) + 1
         assert await tiles.get(f"{target.table_name}:v{before}", 0, 0, 0) is None
         assert await tiles.generation(target.table_name) != ""
+        assert purges == []
 
     async def test_related_records_column_dropped_live_read_by_anonymous_does_not_write(
         self,

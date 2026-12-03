@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.platform.audit import AuditEvent
+
+if TYPE_CHECKING:
+    import uuid
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 TEMPORAL_TYPES = frozenset(
     {"date", "timestamp with time zone", "timestamp without time zone"}
 )
+
+RETENTION_COLUMN_MISSING = "retention_column_missing"
+RETENTION_COLUMN_NOT_TEMPORAL = "retention_column_not_temporal"
 
 # A domain resolves to its base type through every level; a feature table's
 # column info resolves one level and spells a domain over a domain USER-DEFINED.
@@ -40,7 +51,27 @@ def retention_column_loss(type_name: str | None) -> str | None:
     column. The reason is the refusal code a save of that setting would get.
     """
     if type_name is None:
-        return "retention_column_missing"
+        return RETENTION_COLUMN_MISSING
     if type_name not in TEMPORAL_TYPES:
-        return "retention_column_not_temporal"
+        return RETENTION_COLUMN_NOT_TEMPORAL
     return None
+
+
+def retention_cleared_event(
+    dataset_id: uuid.UUID, *, column: str, days: int | None, reason: str
+) -> AuditEvent:
+    """The ``metadata.edit`` audit event for retention turned off without a user.
+
+    ``column`` and ``days`` are the setting that was cleared, ``reason`` one of
+    the codes :func:`retention_column_loss` returns.
+    """
+    return AuditEvent(
+        user_id=None,
+        action="metadata.edit",
+        resource_type="dataset",
+        resource_id=dataset_id,
+        details={
+            "retention": None,
+            "retention_cleared": {"column": column, "days": days, "reason": reason},
+        },
+    )
