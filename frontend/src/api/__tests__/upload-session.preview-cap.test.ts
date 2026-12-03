@@ -230,3 +230,29 @@ it('removing a file as its backoff ends sends nothing more for it', async () => 
   expect(sentJobs()).toEqual(['job-a.geojson']);
   expect(pending.size).toBe(0);
 });
+
+it('a session change ends the old session\'s busy backoffs and frees their places at once', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const pending = new Map<string, () => void>();
+  mockApiFetch.mockImplementation((url) => {
+    const jobId = String(url).split('/').pop() ?? '';
+    if (jobId === 'job-old-1' || jobId === 'job-old-2') return Promise.reject(busy(30_000));
+    return new Promise((resolve) => {
+      pending.set(jobId, () => resolve(preview(jobId) as never));
+    });
+  });
+  const old = ['job-old-1', 'job-old-2'].map((jobId) => {
+    const refused = previewFile(jobId);
+    return expect(refused).rejects.toMatchObject({ status: 401, unconfirmed: true });
+  });
+  await vi.waitFor(() => expect(sentJobs()).toEqual(['job-old-1', 'job-old-2']), { interval: 0 });
+
+  changeSession();
+  const fresh = previewFile('job-new');
+  await vi.waitFor(() => expect(pending.has('job-new')).toBe(true), { interval: 0 });
+  await Promise.all(old);
+  pending.get('job-new')?.();
+  await fresh;
+
+  expect(sentJobs()).toEqual(['job-old-1', 'job-old-2', 'job-new']);
+});

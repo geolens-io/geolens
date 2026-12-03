@@ -18,22 +18,30 @@ function aborted(): DOMException {
   return new DOMException('Aborted', 'AbortError');
 }
 
-/** Resolves once *ms* have passed; rejects with an AbortError if *signal* fires first. */
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
+/**
+ * Resolves once *ms* have passed, or at once when the session moves off
+ * *epoch* so the caller refuses to send and gives its place back; rejects
+ * with an AbortError if *signal* fires first.
+ */
+function pause(ms: number, epoch: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(aborted());
       return;
     }
-    const onAbort = () => {
+    const finish = (settle: () => void) => {
       clearTimeout(timer);
-      reject(aborted());
-    };
-    const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
+      unsubscribe();
+      settle();
+    };
+    const onAbort = () => finish(() => reject(aborted()));
+    const timer = setTimeout(() => finish(resolve), ms);
     signal?.addEventListener('abort', onAbort, { once: true });
+    const unsubscribe = useAuthStore.subscribe((state) => {
+      if (state.sessionEpoch !== epoch) finish(resolve);
+    });
+    if (useAuthStore.getState().sessionEpoch !== epoch) finish(resolve);
   });
 }
 
@@ -88,7 +96,7 @@ export async function runPreview<T>(send: () => Promise<T>, signal?: AbortSignal
         return await send();
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 429) || retries >= BUSY_RETRIES) throw err;
-        await pause(Math.min(err.retryAfterMs ?? BUSY_DEFAULT_WAIT_MS, BUSY_MAX_WAIT_MS), signal);
+        await pause(Math.min(err.retryAfterMs ?? BUSY_DEFAULT_WAIT_MS, BUSY_MAX_WAIT_MS), epoch, signal);
       }
     }
   } finally {
