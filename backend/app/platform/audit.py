@@ -72,6 +72,17 @@ def extension_audit_sinks() -> list["AuditSink"]:
     ]
 
 
+async def audit_emit_required(session: AsyncSession, event: AuditEvent) -> None:
+    """Write ``event``'s audit row in the caller's transaction, then the other sinks.
+
+    Unlike :func:`audit_emit`, a failed insert raises, so the write it records
+    rolls back with it instead of committing unrecorded.
+    """
+    await DefaultAuditSink().emit(session, event)
+    await session.flush()
+    await audit_emit(session, event, sinks=extension_audit_sinks())
+
+
 async def audit_emit(
     session: AsyncSession,
     event: AuditEvent,

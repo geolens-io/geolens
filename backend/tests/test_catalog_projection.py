@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 import app.core.db as db_module
 from app.core import record_types
+from app.modules.audit import service as audit_service
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
@@ -833,10 +834,9 @@ async def test_retention_on_a_column_added_after_the_measurement_is_kept(
         await _drop(session, dataset.table_name)
 
 
-async def _drop_with_record(session, dataset: Dataset) -> None:
-    """Drop the dataset's table and delete its record, which removes the dataset."""
-    record_id = dataset.record_id
-    await _drop(session, dataset.table_name)
+async def _drop_with_record(session, table: str, record_id: uuid.UUID) -> None:
+    """Drop ``table`` and delete the record, which removes its dataset."""
+    await _drop(session, table)
     await session.execute(
         sa.text("DELETE FROM catalog.records WHERE id = :id"), {"id": record_id}
     )
@@ -866,14 +866,15 @@ async def test_a_measured_retype_turns_retention_off(test_db_session) -> None:
             {"name": "seen_at", "type": "timestamp with time zone"},
         ],
     )
-    await _table(
-        session,
-        dataset.table_name,
-        geometry="Point",
-        wkts=_POINTS,
-        columns="name text, seen_at text",
-    )
+    table, record_id = dataset.table_name, dataset.record_id
     try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns="name text, seen_at text",
+        )
         await _save_retention_elsewhere(dataset.id)
         dataset = await _reload(session, dataset.id)
         measurement = await measure(
@@ -911,7 +912,7 @@ async def test_a_measured_retype_turns_retention_off(test_db_session) -> None:
             }
         ]
     finally:
-        await _drop_with_record(session, dataset)
+        await _drop_with_record(session, table, record_id)
 
 
 async def test_a_projection_that_turns_retention_off_credits_no_editor(
@@ -929,8 +930,9 @@ async def test_a_projection_that_turns_retention_off_credits_no_editor(
             {"name": "seen_at", "type": "timestamp with time zone"},
         ],
     )
-    await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
+    table, record_id = dataset.table_name, dataset.record_id
     try:
+        await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
         await session.execute(
             sa.text("UPDATE catalog.records SET updated_by = :uid WHERE id = :id"),
             {"uid": admin_id, "id": dataset.record_id},
@@ -945,7 +947,110 @@ async def test_a_projection_that_turns_retention_off_credits_no_editor(
         assert projected.retention_column is None
         assert projected.record.updated_by is None
     finally:
-        await _drop_with_record(session, dataset)
+        await _drop_with_record(session, table, record_id)
+
+
+async def test_a_retention_clear_whose_audit_row_fails_writes_nothing(
+    test_db_session, monkeypatch
+) -> None:
+    """When the audit row for a retention clear can't be inserted, the projection raises and the setting and the record's editor stay as they were."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    real_log_action = audit_service.log_action
+
+    async def unknown_actor(session, **kwargs) -> None:
+        # An actor no user row has, so the insert fails on its foreign key.
+        await real_log_action(session, **{**kwargs, "user_id": uuid.UUID(int=1)})
+
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    try:
+        await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
+        await session.execute(
+            sa.text("UPDATE catalog.records SET updated_by = :uid WHERE id = :id"),
+            {"uid": admin_id, "id": dataset.record_id},
+        )
+        await session.commit()
+        await _save_retention_elsewhere(dataset.id)
+        dataset = await _reload(session, dataset.id)
+        monkeypatch.setattr(audit_service, "log_action", unknown_actor)
+
+        with pytest.raises(sa.exc.IntegrityError):
+            await _measure_and_project(session, dataset, dataset.table_name)
+
+        monkeypatch.undo()
+        async with db_module.async_session() as reader:
+            stored = (
+                await reader.execute(
+                    sa.text(
+                        "SELECT d.retention_column, d.retention_days, r.updated_by "
+                        "FROM catalog.datasets d JOIN catalog.records r "
+                        "ON r.id = d.record_id WHERE r.id = :id"
+                    ),
+                    {"id": record_id},
+                )
+            ).one()
+        assert tuple(stored) == ("seen_at", 30, admin_id)
+    finally:
+        await _drop_with_record(session, table, record_id)
+
+
+async def test_a_retype_measured_as_a_nested_domain_turns_retention_off(
+    test_db_session,
+) -> None:
+    """A stored timestamp measured as a domain over a domain over a timestamp, which the measurement reads as USER-DEFINED, turns retention off as not temporal."""
+    session = test_db_session
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    inner, outer = f"data.{dataset.table_name}_d1", f"data.{dataset.table_name}_d2"
+    try:
+        await session.execute(sa.text(f"CREATE DOMAIN {inner} AS timestamptz"))
+        await session.execute(sa.text(f"CREATE DOMAIN {outer} AS {inner}"))
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns=f"name text, seen_at {outer}",
+        )
+        await _save_retention_elsewhere(dataset.id)
+        dataset = await _reload(session, dataset.id)
+
+        diff = await _measure_and_project(session, dataset, dataset.table_name)
+
+        assert [c["new_type"] for c in diff["type_changes"]] == ["user-defined"]
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (None, None)
+        assert await _retention_audit(session, dataset.id) == [
+            {
+                "retention": None,
+                "retention_cleared": {
+                    "column": "seen_at",
+                    "days": 30,
+                    "reason": "retention_column_not_temporal",
+                },
+            }
+        ]
+    finally:
+        await _drop_with_record(session, table, record_id)
+        await session.execute(sa.text(f"DROP DOMAIN IF EXISTS {outer}, {inner}"))
+        await session.commit()
 
 
 async def test_a_measured_retype_to_another_temporal_type_keeps_retention(
@@ -962,14 +1067,15 @@ async def test_a_measured_retype_to_another_temporal_type_keeps_retention(
             {"name": "seen_at", "type": "timestamp with time zone"},
         ],
     )
-    await _table(
-        session,
-        dataset.table_name,
-        geometry="Point",
-        wkts=_POINTS,
-        columns="name text, seen_at date",
-    )
+    table, record_id = dataset.table_name, dataset.record_id
     try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns="name text, seen_at date",
+        )
         await _save_retention_elsewhere(dataset.id)
         dataset = await _reload(session, dataset.id)
 
@@ -983,7 +1089,7 @@ async def test_a_measured_retype_to_another_temporal_type_keeps_retention(
         )
         assert await _retention_audit(session, dataset.id) == []
     finally:
-        await _drop_with_record(session, dataset)
+        await _drop_with_record(session, table, record_id)
 
 
 async def test_a_staging_result_is_reused_rather_than_read_again(

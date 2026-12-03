@@ -21,6 +21,7 @@ from app.modules.catalog.datasets.domain.models import (
 )
 from app.modules.catalog.features.service import feature_table_exists
 from app.platform.cache.provider import get_tile_cache
+from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.catalog_locks import (
     REQUEST_LOCK_TIMEOUT,
     CatalogLockConflict,
@@ -206,9 +207,21 @@ async def refresh_dropped_join_column(
             ),
         )
     await session.commit()
+    await _purge_after_repair(
+        table_name, columns_changed=columns_changed, retention_lost=retention_lost
+    )
+    return error
+
+
+async def _purge_after_repair(
+    table_name: str, *, columns_changed: bool, retention_lost: bool
+) -> None:
+    """Drop the cached tiles that carry a removed column, and the cached catalog
+    responses that carry a cleared retention's record time and editor."""
     if columns_changed and (tile_cache := get_tile_cache()) is not None:
         await tile_cache.invalidate_table(table_name)
-    return error
+    if retention_lost:
+        await invalidate_catalog_cache()
 
 
 def _without_join_column(
