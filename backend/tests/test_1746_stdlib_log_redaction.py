@@ -836,7 +836,8 @@ def test_nested_url_credential_in_an_extra_is_scrubbed():
     # in step with the constant.
     scrubbed = data["job"]["detail"].removeprefix("GET ").removesuffix(" failed")
     assert urlsplit(scrubbed).hostname == "services6.arcgis.com"
-    assert scrubbed == f"{_ARCGIS_URL.partition('?')[0]}?<redacted>"
+    # A job record's URL also loses its whole query, not only the credential.
+    assert scrubbed == _ARCGIS_URL.partition("?")[0]
 
 
 def test_a_flat_record_is_left_alone_by_the_deep_walk():

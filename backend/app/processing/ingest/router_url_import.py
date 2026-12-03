@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import get_db
 from app.core.identity import Identity
 from app.core.upload_errors import CodedRefusal, UnsafeUploadError, refusal_detail
-from app.core.url_redaction import redact_url_credentials
+from app.core.url_redaction import credential_free_url, redact_url_credentials
 from app.modules.auth.dependencies import require_permission
 from app.modules.quota.service import check_upload_quota
 from app.platform.jobs import ledger
@@ -48,12 +48,14 @@ router = APIRouter(
 )
 
 
-def _credential_free_url(url: str) -> str:
-    """The URL's scheme, host and path only.
+def _provenance_url(url: str) -> str:
+    """The URL's scheme, host and path, as the job row keeps it.
 
     The redactor matches known credential parameter names, so a signed URL
     with an unlisted parameter would pass it; dropping the whole query and
-    fragment leaves nothing to leak. The redactor still runs over the rest.
+    fragment leaves nothing to leak. Called once the SSRF check has accepted
+    the URL; logs use the stricter ``credential_free_url``, which turns away
+    shapes a valid address can have, such as an ``@`` in the path.
     """
     parts = urlsplit(url)
     host = parts.netloc.rpartition("@")[2]
@@ -143,7 +145,7 @@ async def upload_from_url(
     from app.processing.ingest.tasks import fetch_url
 
     # Exception-safe on malformed input, so it runs before the guarded block.
-    safe_url = redact_url_credentials(body.url)
+    safe_url = credential_free_url(body.url)
     try:
         filename = _url_import_filename(body)
         _reject_standalone_vrt(filename)
@@ -221,7 +223,7 @@ async def upload_from_url(
             # so retry is refused; the staged transition clears it.
             user_metadata={
                 URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY: True,
-                URL_IMPORT_METADATA_KEY: _credential_free_url(body.url),
+                URL_IMPORT_METADATA_KEY: _provenance_url(body.url),
                 **tileset_job_metadata(body.kind),
             },
         )

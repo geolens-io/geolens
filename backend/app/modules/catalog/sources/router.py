@@ -17,8 +17,9 @@ from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.url_redaction import (
+    credential_free_url,
+    http_failure_summary,
     has_url_credentials,
-    redact_exception_text,
     redact_url_credentials,
 )
 from app.modules.audit.service import AuditEvent, audit_emit
@@ -617,8 +618,8 @@ async def _fetch_ogcapi_collection_srid(
         # ``service_endpoints.py::_parsed_json``.
         logger.debug(
             "OGC API collection CRS fallback fetch failed",
-            url=collection_url,
-            error=redact_exception_text(exc),
+            url=credential_free_url(collection_url),
+            error=http_failure_summary(exc),
         )
         return None
 
@@ -745,9 +746,10 @@ async def _refuse_preview(
     if http_exc is None:
         return
     safe_url = redact_url_credentials(url)
+    log_url = credential_free_url(url)
     logger.warning(
         "Preview refused",
-        url=safe_url,
+        url=log_url,
         layer=layer,
         reason_class=type(exc).__name__,
     )
@@ -825,6 +827,7 @@ async def _create_preview_job(
     effective_url = source_url if source_url is not None else request.url
     effective_layer_id = layer_id if layer_id is not None else request.layer_id
     safe_request_url = redact_url_credentials(request.url)
+    log_url = credential_free_url(request.url)
     job = ledger.create(
         db,
         created_by=user_id,
@@ -843,7 +846,7 @@ async def _create_preview_job(
 
     logger.info(
         "Service preview success",
-        url=safe_request_url,
+        url=log_url,
         layer=request.layer_name,
         job_id=str(job.id),
     )
@@ -937,6 +940,9 @@ async def probe_service_url(
     )
     credential_over_http_or_422(request.url, service_credential)
     safe_url = redact_url_credentials(request.url)
+    # Logs drop the whole query, which can carry a credential under a name
+    # the redactor doesn't list; the audit row keeps the redacted URL.
+    log_url = credential_free_url(request.url)
     # Read off `user` before the release below expires it.
     user_id = user.id
     # Released ABOVE the SSRF check, not below: it awaits `getaddrinfo` in a
@@ -947,7 +953,7 @@ async def probe_service_url(
     try:
         await validate_url_for_ssrf(request.url)
     except SSRFError as exc:
-        logger.warning("SSRF blocked", url=safe_url, reason=str(exc))
+        logger.warning("SSRF blocked", url=log_url, reason=str(exc))
         await _probe_audit_fail(
             db,
             user_id,
@@ -995,7 +1001,7 @@ async def probe_service_url(
         # `origin` (cross-origin half only) carries any part of the credential.
         logger.warning(
             "Probe endpoint check refused",
-            url=safe_url,
+            url=log_url,
             code=exc.code,
             origin=getattr(exc, "origin", None),
         )
@@ -1012,7 +1018,7 @@ async def probe_service_url(
         # Raised only once every adapter has had its turn and none claimed
         # the URL. Same code/policy-only message the preview and commit doors
         # return, which the client already maps.
-        logger.warning("Probe credential unusable", url=safe_url, code=exc.code)
+        logger.warning("Probe credential unusable", url=log_url, code=exc.code)
         await _probe_audit_fail(
             db,
             user_id,
@@ -1035,7 +1041,7 @@ async def probe_service_url(
         # raw text stays only in the log line below, which
         # `_redact_sensitive_fields` covers.
         ssrf_policy_message = "redirect target refused by SSRF policy"
-        logger.warning("SSRF blocked mid-probe", url=safe_url, reason=str(exc))
+        logger.warning("SSRF blocked mid-probe", url=log_url, reason=str(exc))
         await _probe_audit_fail(
             db,
             user_id,
@@ -1047,7 +1053,7 @@ async def probe_service_url(
         )
 
     except httpx.TimeoutException:
-        logger.warning("Probe timeout", url=safe_url)
+        logger.warning("Probe timeout", url=log_url)
         await _probe_audit_fail(
             db,
             user_id,
@@ -1058,7 +1064,7 @@ async def probe_service_url(
         )
 
     except ArcGISTokenError as exc:
-        logger.warning("ArcGIS token error", url=safe_url, error=str(exc))
+        logger.warning("ArcGIS token error", url=log_url, error=str(exc))
         await _probe_audit_fail(
             db,
             user_id,
@@ -1072,7 +1078,7 @@ async def probe_service_url(
     except httpx.HTTPStatusError as exc:
         resp_status = exc.response.status_code
         if resp_status in (401, 403):
-            logger.warning("Probe auth required", url=safe_url, status=resp_status)
+            logger.warning("Probe auth required", url=log_url, status=resp_status)
             await _probe_audit_fail(
                 db,
                 user_id,
@@ -1083,7 +1089,7 @@ async def probe_service_url(
                 status=resp_status,
             )
         else:
-            logger.warning("Probe remote error", url=safe_url, status=resp_status)
+            logger.warning("Probe remote error", url=log_url, status=resp_status)
             await _probe_audit_fail(
                 db,
                 user_id,
@@ -1095,7 +1101,7 @@ async def probe_service_url(
             )
 
     except httpx.TransportError:
-        logger.warning("Probe unreachable", url=safe_url)
+        logger.warning("Probe unreachable", url=log_url)
         await _probe_audit_fail(
             db,
             user_id,
@@ -1106,7 +1112,7 @@ async def probe_service_url(
         )
 
     except ServiceNotRecognized as exc:
-        logger.info("Probe unrecognized", url=safe_url)
+        logger.info("Probe unrecognized", url=log_url)
         await _probe_audit_fail(
             db,
             user_id,
@@ -1118,7 +1124,7 @@ async def probe_service_url(
 
     logger.info(
         "Probe success",
-        url=safe_url,
+        url=log_url,
         service_type=response.service_type,
         layer_count=len(response.layers),
     )
@@ -1180,6 +1186,7 @@ async def preview_service_layer(
     # None here and travel as a header instead.
     service_token = url_query_token(service_credential)
     safe_url = redact_url_credentials(request.url)
+    log_url = credential_free_url(request.url)
     # Read off `user` before either release below expires it.
     user_id = user.id
     viewer = IdentitySnapshot.of(user)
@@ -1191,7 +1198,7 @@ async def preview_service_layer(
     try:
         await validate_url_for_ssrf(request.url)
     except SSRFError as exc:
-        logger.warning("SSRF blocked for preview", url=safe_url, reason=str(exc))
+        logger.warning("SSRF blocked for preview", url=log_url, reason=str(exc))
         await audit_emit(
             db,
             AuditEvent(
@@ -1260,7 +1267,7 @@ async def preview_service_layer(
                     token=service_token,
                 )
         except ArcGISTokenError as exc:
-            logger.warning("ArcGIS preview token error", url=safe_url, error=str(exc))
+            logger.warning("ArcGIS preview token error", url=log_url, error=str(exc))
             await audit_emit(
                 db,
                 AuditEvent(
@@ -1302,9 +1309,9 @@ async def preview_service_layer(
             # all of these degrade the same way.
             logger.warning(
                 "ArcGIS preview failed",
-                url=safe_url,
+                url=log_url,
                 layer=request.layer_name,
-                error=redact_exception_text(exc),
+                error=http_failure_summary(exc),
             )
             await _fail_preview(db, user_id, request.url, request.layer_name)
 
@@ -1333,7 +1340,7 @@ async def preview_service_layer(
     except ValueError as exc:
         logger.warning(
             "Invalid preview request",
-            url=safe_url,
+            url=log_url,
             service_type=request.service_type,
             error=str(exc),
         )
@@ -1395,14 +1402,14 @@ async def preview_service_layer(
             except (IngestionError, ValueError):
                 logger.warning(
                     "Preview failed after namespace retry",
-                    url=safe_url,
+                    url=log_url,
                     layer=request.layer_name,
                 )
                 await _fail_preview(db, user_id, request.url, request.layer_name)
         else:
             logger.warning(
                 "Preview ogrinfo failed",
-                url=safe_url,
+                url=log_url,
                 layer=request.layer_name,
             )
             await _fail_preview(db, user_id, request.url, request.layer_name)
@@ -1415,7 +1422,7 @@ async def preview_service_layer(
     except Exception:  # broad: GDAL/OGR/HTTP pipeline; record failure, don't abort
         logger.exception(
             "Unexpected error during service preview",
-            url=safe_url,
+            url=log_url,
             layer=request.layer_name,
         )
         await audit_emit(
@@ -1446,7 +1453,7 @@ async def preview_service_layer(
             preview_data["srid"] = fallback_srid
             logger.info(
                 "OGC API preview CRS resolved via collection metadata",
-                url=safe_url,
+                url=log_url,
                 layer=request.layer_name,
                 srid=fallback_srid,
             )

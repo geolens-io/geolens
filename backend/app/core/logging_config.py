@@ -62,6 +62,9 @@ import structlog
 
 from app.core.url_redaction import (
     URL_LIKE_RE,
+    credential_free_url,
+    credential_free_urls_in,
+    is_bare_url,
     query_has_credentials,
     redact_odbc_credentials,
     redact_url_credentials,
@@ -296,6 +299,12 @@ def _redact_sensitive_fields(
     `exc_info` itself (the raw tuple/bool, dev mode only) is never touched:
     dev's rich-based renderer turns it into text after this processor.
     """
+    # Cut before the name-based passes, which would otherwise leave a
+    # `?<redacted>` for this cut to split.
+    if str(event_dict.get("logger", "")).startswith(_JOB_QUEUE_LOGGER):
+        for key in list(event_dict.keys()):
+            if key not in _NEVER_WALKED_FIELDS:
+                event_dict[key] = _cut_url_queries(event_dict[key])
     for key in list(event_dict.keys()):
         if isinstance(key, str) and "glk_" in key:
             renamed = _redact_api_keys(key)
@@ -329,6 +338,44 @@ def _redact_sensitive_fields(
     if isinstance(exception, str):
         event_dict["exception"] = _scrub_text(exception)
     return event_dict
+
+
+# Procrastinate writes a job's arguments into its records: the event text,
+# `task_kwargs` and the rendered `call_string`. A task argument can be a
+# caller's signed link whose query holds a credential under a name no list
+# knows, and the task needs it whole, so only the log copy is cut. Other
+# loggers keep the name-based redaction above.
+_JOB_QUEUE_LOGGER = "procrastinate"
+
+
+def _cut_url_queries(value: Any) -> Any:
+    """Every http(s) URL in a string, dict or list cut to scheme, host and path.
+
+    A value that is one URL is parsed whole, so a quote in its path can't end
+    the cut early. A dict key is cut too; keys that cut to the same text are
+    numbered rather than merged.
+    """
+    if isinstance(value, str):
+        return _cut_url_text(value)
+    if isinstance(value, dict):
+        cut: dict = {}
+        for key, item in value.items():
+            new_key = _cut_url_text(key) if isinstance(key, str) else key
+            if new_key != key and new_key in cut:
+                new_key = (
+                    f"{new_key} #{sum(1 for k in cut if str(k).startswith(new_key))}"
+                )
+            cut[new_key] = _cut_url_queries(item)
+        return cut
+    if isinstance(value, list):
+        return [_cut_url_queries(item) for item in value]
+    return value
+
+
+def _cut_url_text(text: str) -> str:
+    if is_bare_url(text):
+        return credential_free_url(text)
+    return credential_free_urls_in(text) if "://" in text else text
 
 
 # The container types the walk takes apart. One tuple,

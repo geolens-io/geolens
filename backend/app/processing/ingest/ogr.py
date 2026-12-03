@@ -186,7 +186,7 @@ def _raise_gdal_failure(
     structlog.get_logger().error(
         f"{tool} failed",
         exit_code=returncode,
-        stderr=stderr_text,
+        stderr=scrub_pg_destination_echo(stderr_text),
         original_filename=original_filename,
     )
     if _is_unopenable_source_stderr(stderr_text):
@@ -239,9 +239,20 @@ _SERVICE_FAILURE_CLASSES = (
 )
 
 
-# GDAL echoes a destination it can't open, masking only the first word of a
-# quoted password.
-_PG_DESTINATION_ECHO_RE = re.compile(r"PG:.*")
+def scrub_pg_destination_echo(text: str) -> str:
+    """``text`` cut from its first word-initial ``PG:`` to the end, as ``PG:***``.
+
+    GDAL echoes a connection string it can't open, masking only the first
+    word of a quoted password, and a quoted password can hold a newline, so
+    no line-based cut is safe. In GDAL's messages the echo ends the error;
+    only the driver list follows it. A ``PG:`` inside a socket path in the
+    libpq diagnostic before the echo isn't word-initial.
+    """
+    found = _PG_ECHO_START_RE.search(text)
+    return f"{text[: found.start()]}PG:***" if found else text
+
+
+_PG_ECHO_START_RE = re.compile(r"(?<![^\s`'\"])PG:")
 
 
 def _raise_service_gdal_failure(
@@ -1762,8 +1773,7 @@ async def run_ogr2ogr_service(
         # which rides in the source URL, as plain text.
         stderr_text = scrub_secret_value(
             scrub_secret_value(
-                _PG_DESTINATION_ECHO_RE.sub(
-                    "PG:***",
+                scrub_pg_destination_echo(
                     redact_url_credentials(
                         _strip_ogr_driver_list(stderr.decode(errors="replace")).strip()
                     ),

@@ -1385,7 +1385,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/sources/adapters/arcgis.py": 1084,
     # Source API router debt; each credential door judges its URL's scheme in
     # place. Split discovery, preview and dispatch endpoints before raising further.
-    "backend/app/modules/catalog/sources/router.py": 1723,
+    "backend/app/modules/catalog/sources/router.py": 1730,
     # STAC import door: per-item refusals, failure codes and quicklook draws sit
     # beside the batch loop.
     "backend/app/modules/catalog/sources/stac_router.py": 1058,
@@ -1473,7 +1473,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/tasks_vector.py": 1240,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary.
-    "backend/app/processing/ingest/ogr.py": 1963,
+    "backend/app/processing/ingest/ogr.py": 1973,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1206,

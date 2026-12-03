@@ -20,7 +20,10 @@ import httpx
 import structlog
 
 from app.core.service_tokens import ServiceCredential, build_credential_header
-from app.core.url_redaction import redact_exception_text, redact_url_credentials
+from app.core.url_redaction import (
+    credential_free_url,
+    http_failure_summary,
+)
 from app.modules.catalog.sources.classify import classify_layer_kind
 from app.platform.security import SSRFError, same_origin, validate_url_for_ssrf
 from app.platform.probe_bounds import bounded_probe_read
@@ -85,12 +88,11 @@ async def _resolve_conformance(
 
     # Bound `abs_href` before use, not after. It names a document THIS
     # SERVICE chose, so a hostile one could reflect the credential straight
-    # into our logs via a crafted query string; `redact_url_credentials` is
+    # into our logs via a crafted query string; `credential_free_url` is
     # applied at each log call, never trusted to already be safe. It is
-    # truncated to `MAX_SERVICE_HREF_BYTES` at the seed because
-    # `redact_url_credentials` calls the deliberately unbounded `parse_qsl`,
-    # so an oversized href reaching it from a LOGGING call would pay the
-    # cost bounding the fetch path exists to avoid.
+    # truncated to `MAX_SERVICE_HREF_BYTES` at the seed because the URL
+    # helpers parse it in full, so an oversized href reaching them from a
+    # LOGGING call would pay the cost bounding the fetch path exists to avoid.
     abs_href = conformance_href[:MAX_SERVICE_HREF_BYTES]
     try:
         # Resolution is inside the try — an unclosed IPv6
@@ -110,7 +112,7 @@ async def _resolve_conformance(
             logger.warning(
                 "OGC API probe: conformance link is on another origin, "
                 "not following it with a credential",
-                href=redact_url_credentials(abs_href),
+                href=credential_free_url(abs_href),
             )
             return conforms_to, has_data_link
         await validate_url_for_ssrf(abs_href)
@@ -132,7 +134,7 @@ async def _resolve_conformance(
         # conformance href.
         logger.warning(
             "OGC API probe: conformance link blocked by SSRF check",
-            href=redact_url_credentials(abs_href),
+            href=credential_free_url(abs_href),
         )
     # `EndpointCheckFailedError` (over-cap body/size, or a Content-Encoding
     # other than identity or gzip) degrades like an httpx/JSON failure:
@@ -140,8 +142,8 @@ async def _resolve_conformance(
     except Exception as exc:  # broad: conformance fetch — httpx/JSON/bound failures can throw varied errors; degrade gracefully
         logger.debug(
             "OGC API probe: conformance fetch failed",
-            href=redact_url_credentials(abs_href),
-            error=redact_exception_text(exc),
+            href=credential_free_url(abs_href),
+            error=http_failure_summary(exc),
         )
     return conforms_to, has_data_link
 
@@ -173,7 +175,7 @@ async def probe_ogcapi(
         async with asyncio.timeout(DEFAULT_CHECK_TIMEOUT):
             return await _probe_ogcapi_within_deadline(url, client, credential)
     except TimeoutError:
-        logger.debug("OGC API probe: deadline exceeded", url=url)
+        logger.debug("OGC API probe: deadline exceeded", url=credential_free_url(url))
         return None
 
 
@@ -206,8 +208,8 @@ async def _probe_ogcapi_within_deadline(
     ) as exc:
         logger.debug(
             "OGC API probe: landing page request failed",
-            url=url,
-            error=redact_exception_text(exc),
+            url=credential_free_url(url),
+            error=http_failure_summary(exc),
         )
         return None
 
@@ -218,8 +220,8 @@ async def _probe_ogcapi_within_deadline(
     ) as exc:  # broad: json.loads can throw varied decoder errors; degrade to None
         logger.debug(
             "OGC API probe: landing page JSON parse failed",
-            url=url,
-            error=redact_exception_text(exc),
+            url=credential_free_url(url),
+            error=http_failure_summary(exc),
         )
         return None
 
@@ -256,14 +258,15 @@ async def _probe_ogcapi_within_deadline(
         # (as in `_resolve_conformance`); a read whose failure ends the
         # adapter raises.
         logger.warning(
-            "OGC API probe: collections URL blocked by SSRF check", url=collections_url
+            "OGC API probe: collections URL blocked by SSRF check",
+            url=credential_free_url(collections_url),
         )
         raise
     except Exception as exc:  # broad: collections fetch — httpx/JSON/bound failures can throw varied errors; degrade to None
         logger.debug(
             "OGC API probe: collections fetch failed",
-            collections_url=collections_url,
-            error=redact_exception_text(exc),
+            collections_url=credential_free_url(collections_url),
+            error=http_failure_summary(exc),
         )
         return None
 
@@ -293,7 +296,7 @@ async def _probe_ogcapi_within_deadline(
 
     logger.info(
         "OGC API probe succeeded",
-        url=url,
+        url=credential_free_url(url),
         collection_count=len(layers),
     )
     return {"service_type": "OGC API Features", "layers": layers}
