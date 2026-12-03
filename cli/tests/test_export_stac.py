@@ -121,7 +121,11 @@ class TestWriteStacToFile:
         from geolens_cli.export_stac import write_stac_to_file
 
         target = tmp_path / "out.stac.json"
-        write_stac_to_file(SAMPLE_STAC, target)
+        previous = os.umask(0o022)
+        try:
+            write_stac_to_file(SAMPLE_STAC, target)
+        finally:
+            os.umask(previous)
         actual = stat.S_IMODE(target.stat().st_mode)
         assert actual == 0o644, f"got {oct(actual)}"
 
