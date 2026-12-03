@@ -12,7 +12,8 @@ Run once, from ``backend/``, in a single-organization deployment::
 
 It checks every dataset whose relation is one of those kinds, sets or clears
 ``feature_id_issue`` on each in a transaction of its own, and prints what it
-found. A relation it cannot read, or that is gone, keeps its flag.
+found. A relation it cannot read, or that is gone, keeps its flag, and the
+command then exits with status 1.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field
 
+import structlog
 from sqlalchemy import text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +35,11 @@ from app.processing.ingest.metadata_sql import _qtable
 CHECK_TIMEOUT_MS = 10_000
 
 _STATEMENT_TIMEOUT_SQLSTATE = "57014"
+
+# One dataset row held by another transaction must not stall the whole run.
+UPDATE_LOCK_TIMEOUT = "5s"
+
+logger = structlog.get_logger(__name__)
 
 _VIEW_KINDS = ("v", "m", "f")
 
@@ -49,22 +56,21 @@ async def _relkind(
     )
 
 
-async def feature_id_issue(
+async def _scan(
     session: AsyncSession, table_name: str, *, schema: str
-) -> str | None:
-    """The ``feature_id_issue`` code for this relation, or None when there is none.
+) -> tuple[str | None, str | None]:
+    """The relation's kind and its ``feature_id_issue`` code, from one lookup.
 
-    ``FEATURE_IDS_REPEAT`` when two rows of a view, materialized view or
-    foreign table share a ``gid`` or a row has none, ``FEATURE_IDS_UNVERIFIED``
-    when the check ran out of time. Tables are not checked. Leaves the
-    session's transaction as it found it.
+    Everything runs in a savepoint that is rolled back even on success, so a
+    failed statement leaves the caller's transaction usable and the local time
+    limit ends with it.
     """
-    if await _relkind(session, table_name, schema=schema) not in _VIEW_KINDS:
-        return None
-    # Rolled back even on success: that also undoes the local time limit,
-    # which would otherwise last until the caller's transaction ends.
+    kind = None
     savepoint = await session.begin_nested()
     try:
+        kind = await _relkind(session, table_name, schema=schema)
+        if kind not in _VIEW_KINDS:
+            return kind, None
         await session.execute(
             text(
                 "SELECT set_config('statement_timeout', CASE WHEN setting::int "
@@ -85,10 +91,34 @@ async def feature_id_issue(
     except DBAPIError as exc:
         if sqlstate(exc) != _STATEMENT_TIMEOUT_SQLSTATE:
             raise
-        return FEATURE_IDS_UNVERIFIED
+        return kind, FEATURE_IDS_UNVERIFIED
     finally:
         await savepoint.rollback()
-    return FEATURE_IDS_REPEAT if repeated else None
+    return kind, FEATURE_IDS_REPEAT if repeated else None
+
+
+async def feature_id_issue(
+    session: AsyncSession, table_name: str, *, schema: str
+) -> str | None:
+    """The ``feature_id_issue`` code for this relation, or None when there is none.
+
+    ``FEATURE_IDS_REPEAT`` when two rows of a view, materialized view or
+    foreign table share a ``gid`` or a row has none, ``FEATURE_IDS_UNVERIFIED``
+    when the check ran out of time. Tables are not checked. Leaves the
+    session's transaction as it found it, also when it raises.
+    """
+    return (await _scan(session, table_name, schema=schema))[1]
+
+
+async def recheck_feature_id_issue(
+    session: AsyncSession, table_name: str, *, schema: str
+) -> str | None:
+    """:func:`feature_id_issue` for a relation already served: any database error records unverified."""
+    try:
+        return await feature_id_issue(session, table_name, schema=schema)
+    except DBAPIError:
+        logger.warning("feature id check failed", table=table_name, exc_info=True)
+        return FEATURE_IDS_UNVERIFIED
 
 
 @dataclass
@@ -122,8 +152,9 @@ async def check_registered_views(
     """Set ``feature_id_issue`` on every dataset whose relation in ``schema`` is a view.
 
     Each dataset is checked and written in a transaction of its own, so one
-    view that cannot be read, or that was dropped since the listing, leaves
-    its flag as it was and the rest go on.
+    view that cannot be read, that was dropped or changed since the listing,
+    or whose dataset row stays locked, leaves its flag as it was and the rest
+    go on.
     """
     from app.platform.extensions import get_processing_port
 
@@ -143,11 +174,15 @@ async def check_registered_views(
     report = ViewCheckReport()
     for dataset_id, table_name in rows:
         try:
-            if await _relkind(session, table_name, schema=schema) not in _VIEW_KINDS:
+            kind, issue = await _scan(session, table_name, schema=schema)
+            if kind not in _VIEW_KINDS:
                 await session.rollback()
                 report.failed.append(str(dataset_id))
                 continue
-            issue = await feature_id_issue(session, table_name, schema=schema)
+            await session.execute(
+                text("SELECT set_config('lock_timeout', :timeout, true)"),
+                {"timeout": UPDATE_LOCK_TIMEOUT},
+            )
             await session.execute(
                 update(Dataset)
                 .where(Dataset.id == dataset_id)
@@ -189,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    async def _run() -> None:
+    async def _run() -> ViewCheckReport:
         from app.core.db import async_session
         from app.core.db.tenant_schema import tenant_data_schema
 
@@ -198,9 +233,9 @@ def main(argv: list[str] | None = None) -> int:
                 session, schema=tenant_data_schema(None)
             )
         print(report.format())
+        return report
 
-    asyncio.run(_run())
-    return 0
+    return 1 if asyncio.run(_run()).failed else 0
 
 
 if __name__ == "__main__":

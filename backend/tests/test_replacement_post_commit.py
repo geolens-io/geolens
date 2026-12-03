@@ -1665,3 +1665,37 @@ async def test_a_replacement_clears_the_feature_id_flag(replace, kind: str) -> N
         )
         is None
     )
+
+
+async def test_a_replacement_clears_a_flag_written_while_it_staged(replace) -> None:
+    """A feature id flag committed after the publication loaded the dataset is still cleared."""
+    import app.core.db as db_module
+    from app.processing.ingest import publication
+
+    replacement = await replace("file")
+    take = publication._take_catalog_rows
+
+    async def _flag_then_take(session, strategy, dataset):
+        async with db_module.async_session() as other:
+            await other.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await other.execute(
+                update(Dataset)
+                .where(Dataset.id == replacement.dataset_id)
+                .values(feature_id_issue="feature_ids_repeat")
+            )
+            await other.commit()
+        await take(session, strategy, dataset)
+
+    with (
+        _quiet_embedding(),
+        patch.object(publication, "_take_catalog_rows", _flag_then_take),
+    ):
+        await replacement.run()
+
+    await _assert_settled_published(replacement)
+    assert (
+        await _fresh_scalar(
+            select(Dataset.feature_id_issue).where(Dataset.id == replacement.dataset_id)
+        )
+        is None
+    )
