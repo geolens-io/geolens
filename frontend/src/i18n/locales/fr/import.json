@@ -417,7 +417,7 @@
     "crsPlaceholderDetected": "Laissez vide pour utiliser le SCR détecté ({{crs}})",
     "crsPlaceholderEmpty": "Code EPSG",
     "crsHelpText": "Remplacez le SCR détecté (code EPSG). Laissez vide pour utiliser la valeur détectée.",
-    "crsUnresolved": "La référence au SCR de ce fichier n'a pas pu être lue. Saisissez le code EPSG utilisé par ses coordonnées ; sans lui, l'importation échoue.",
+    "crsUnresolved": "Ce fichier déclare un SCR que GeoLens n'a pas pu résoudre en code EPSG. Saisissez le code EPSG utilisé par ses coordonnées ; sans lui, l'importation échoue.",
     "temporalStartLabel": "Date de début",
     "temporalEndLabel": "Date de fin",
     "temporalHelpText": "Plage de dates pour ce jeu de données. Utilisée pour la recherche temporelle.",

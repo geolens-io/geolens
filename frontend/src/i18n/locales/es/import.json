@@ -417,7 +417,7 @@
     "crsPlaceholderDetected": "Deje en blanco para usar el CRS detectado ({{crs}})",
     "crsPlaceholderEmpty": "Código EPSG",
     "crsHelpText": "Anular el CRS detectado (código EPSG). Deje vacío para usar el valor detectado.",
-    "crsUnresolved": "No se pudo leer la referencia al CRS de este archivo. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación falla.",
+    "crsUnresolved": "Este archivo declara un CRS que GeoLens no pudo resolver a un código EPSG. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación falla.",
     "temporalStartLabel": "Fecha de inicio",
     "temporalEndLabel": "Fecha de fin",
     "temporalHelpText": "Rango de fechas para este conjunto de datos. Se utiliza para la búsqueda temporal.",

@@ -6,7 +6,7 @@ vi.mock('@/hooks/use-settings', () => ({
   useCanSetPublicVisibility: () => true,
 }));
 
-const UNRESOLVED_LINE = /CRS reference couldn't be read/;
+const UNRESOLVED_LINE = /declares a CRS GeoLens couldn't resolve/;
 
 function geojsonEntry(crs: number | null, crsUnresolved: boolean): FileEntry {
   return {
@@ -48,7 +48,7 @@ function renderEntry(entry: FileEntry) {
 }
 
 describe('BulkReviewList with an unresolved file CRS', () => {
-  it('asks for the CRS and says the reference could not be read', () => {
+  it('asks for the CRS and says GeoLens could not resolve it', () => {
     renderEntry(geojsonEntry(null, true));
 
     expect(screen.getByLabelText('CRS Override')).toHaveAttribute('type', 'number');

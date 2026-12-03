@@ -162,7 +162,7 @@ describe('UrlImportForm', () => {
     expect(screen.queryByText('Cancelled by user')).not.toBeInTheDocument();
   });
 
-  test('a file whose CRS reference could not be read gets the line that says so', async () => {
+  test('a file whose declared CRS could not be resolved gets the line that says so', async () => {
     mockUploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
     mockPreviewFile.mockResolvedValue({ ...VECTOR_PREVIEW, crs: null, crs_unresolved: true });
 
