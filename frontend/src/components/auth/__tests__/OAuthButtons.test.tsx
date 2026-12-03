@@ -142,6 +142,24 @@ describe('OAuthButtons', () => {
     }
   });
 
+  it('shows visible labels for three branded providers when no password form sits above', async () => {
+    const { getOAuthProviders } = await import('@/api/auth');
+    (getOAuthProviders as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { slug: 'google', display_name: 'Google', provider_type: 'google' },
+      { slug: 'microsoft', display_name: 'Microsoft', provider_type: 'microsoft' },
+      { slug: 'github', display_name: 'GitHub', provider_type: 'github' },
+    ]);
+
+    render(<OAuthButtons belowPasswordForm={false} />);
+
+    for (const name of [/sign in with google/i, /sign in with microsoft/i, /sign in with github/i]) {
+      const button = await screen.findByRole('button', { name });
+      expect(button).not.toHaveAttribute('aria-label');
+      expect(button).toHaveTextContent(name);
+    }
+    expect(screen.queryByText(/or continue with/i)).not.toBeInTheDocument();
+  });
+
   it('sends SAML providers to the SAML login route and OIDC providers to the OAuth route', async () => {
     mockIsEnterprise = true;
     const { getOAuthProviders } = await import('@/api/auth');
