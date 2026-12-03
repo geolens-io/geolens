@@ -182,3 +182,51 @@ it('drops the queued preview of a removed file and sends the next one', async ()
   await vi.waitFor(() => expect(statuses()).toEqual(['preview', 'preview', 'preview']));
   expect(sentJobs()).toEqual(['job-a.geojson', 'job-b.geojson', 'job-d.geojson']);
 });
+
+function busyOnceThenHold() {
+  const pending = new Map<string, () => void>();
+  const refused = new Set<string>();
+  mockApiFetch.mockImplementation((url) => {
+    const jobId = String(url).split('/').pop() ?? '';
+    if (jobId === 'job-a.geojson' && !refused.has(jobId)) {
+      refused.add(jobId);
+      return Promise.reject(busy(5_000));
+    }
+    return new Promise((resolve) => {
+      pending.set(jobId, () => resolve(preview(jobId) as never));
+    });
+  });
+  return pending;
+}
+
+it('removing a file during its busy backoff frees its place at once and sends nothing more for it', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const pending = busyOnceThenHold();
+  for (const name of ['a', 'b', 'c']) {
+    startUploadEntry(name, new File(['{}'], `${name}.geojson`), false);
+  }
+  await vi.waitFor(() => expect(sentJobs()).toEqual(['job-a.geojson', 'job-b.geojson']));
+
+  removeUploadSessionEntry('a');
+  await vi.waitFor(() => expect(pending.has('job-c.geojson')).toBe(true), { interval: 0 });
+  await vi.advanceTimersByTimeAsync(60_000);
+  pending.get('job-b.geojson')?.();
+  pending.get('job-c.geojson')?.();
+
+  await vi.waitFor(() => expect(statuses()).toEqual(['preview', 'preview']));
+  expect(sentJobs()).toEqual(['job-a.geojson', 'job-b.geojson', 'job-c.geojson']);
+});
+
+it('removing a file as its backoff ends sends nothing more for it', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const pending = busyOnceThenHold();
+  startUploadEntry('a', new File(['{}'], 'a.geojson'), false);
+  await vi.waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+
+  vi.advanceTimersByTime(5_000);
+  removeUploadSessionEntry('a');
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  expect(sentJobs()).toEqual(['job-a.geojson']);
+  expect(pending.size).toBe(0);
+});
