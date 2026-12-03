@@ -342,6 +342,10 @@ def extract_raster_metadata(file_path: str) -> dict:
             "is_rotated": is_rotated,
             "is_dem_candidate": is_dem,
             "temporal_start": temporal_start,
+            # A multipage TIFF lists each page, the first included, and so a
+            # thumbnail page not tagged reduced-resolution; overview and mask
+            # IFDs are not listed.
+            "subdataset_count": len(src.subdatasets),
         }
 
 
@@ -399,12 +403,19 @@ def prepare_with_overviews(
     has_internal_overviews: bool,
     resampling: str | None = None,
     compression: str = "DEFLATE",
+    nodata: float | str | None = None,
+    assign_crs: int | None = None,
 ) -> str:
     """Copy file to a temp path and add compressed overviews.
 
     If the source already has internal overviews, `gdaladdo` is skipped:
     GDAL refuses to add external ones when internal are present.
     `gdal_translate COPY_SRC_OVERVIEWS=YES` picks up existing overviews.
+
+    A ``nodata`` or ``assign_crs`` override is written onto the copy, which
+    then gets fresh overviews: ones built before the tag average the fill
+    value into the data, and the tagging flags on the final translate would
+    stop it copying the overviews.
     """
     import shutil
 
@@ -418,11 +429,37 @@ def prepare_with_overviews(
     # A copy that runs out of disk and a `run_gdal` timeout both raise, which a
     # returncode-only unlink would miss, so any exception here removes tmp_path.
     try:
-        # Not `copy2`: the scratch sweep reads this file's mtime as its age, and
-        # the source's would make a copy of an old upload look abandoned.
-        shutil.copyfile(input_path, tmp_path)
+        if nodata is None and assign_crs is None:
+            # Not `copy2`: the scratch sweep reads this file's mtime as its age,
+            # and the source's would make a copy of an old upload look abandoned.
+            shutil.copyfile(input_path, tmp_path)
+        else:
+            cmd = [
+                "gdal_translate",
+                "-q",
+                "-co",
+                "TILED=YES",
+                "-co",
+                "COMPRESS=DEFLATE",
+            ]
+            cmd += ["-co", "BIGTIFF=IF_SAFER"]
+            if nodata is not None:
+                cmd += ["-a_nodata", str(nodata)]
+            if assign_crs is not None:
+                # -a_srs, not gdalwarp -t_srs: both documented cases want the
+                # samples relabelled where they are. A source with no CRS has
+                # nothing to reproject from, and one whose declared CRS is
+                # wrong would reproject from a lie.
+                cmd += ["-a_srs", f"EPSG:{assign_crs}"]
+            cmd += [input_path, tmp_path]
+            # An inherited NO would put the mask in a `.msk` beside the copy,
+            # which neither the cleanup nor the scratch sweep removes.
+            env = gdal_safe_env(extras={"GDAL_TIFF_INTERNAL_MASK": "YES"})
+            result = run_gdal(cmd, env=env, tool="gdal_translate")
+            if result.returncode != 0:
+                raise RuntimeError(f"gdal_translate failed: {result.stderr}")
 
-        if has_internal_overviews:
+        if has_internal_overviews and nodata is None and assign_crs is None:
             return tmp_path
 
         if resampling is None:
@@ -524,15 +561,16 @@ def convert_to_cog(
 
     Raises RuntimeError on failure.
     """
-    # Overviews are built from the source grid, which is also the output grid:
-    # a `-a_srs` relabel moves no pixel, so `COPY_SRC_OVERVIEWS` below carries
-    # them across intact.
+    # The overrides are applied to the copy the overviews are built from, so
+    # `COPY_SRC_OVERVIEWS` below carries every level across.
     tmp_path = prepare_with_overviews(
         input_path,
         dtype,
         has_internal_overviews=has_internal_overviews,
         resampling=resampling,
         compression=compression,
+        nodata=nodata,
+        assign_crs=assign_crs,
     )
     try:
         predictor = _predictor_for_dtype(dtype, compression)
@@ -561,14 +599,6 @@ def convert_to_cog(
                 "COPY_SRC_OVERVIEWS=YES",
             ]
         )
-        if nodata is not None:
-            cmd.extend(["-a_nodata", str(nodata)])
-        if assign_crs is not None:
-            # -a_srs, not a gdalwarp -t_srs prepend: both documented cases want
-            # the samples relabelled where they are. A source with no CRS has
-            # nothing to reproject from, and one whose declared CRS is wrong
-            # would reproject from a lie.
-            cmd.extend(["-a_srs", f"EPSG:{assign_crs}"])
         cmd.extend([tmp_path, output_path])
         result = run_gdal(cmd, env=env, tool="gdal_translate")
         if result.returncode != 0:

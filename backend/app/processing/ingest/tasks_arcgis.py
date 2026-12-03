@@ -3,7 +3,23 @@
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from typing import Any
+
+
+# The staging table's `gid` (`-lco FID=gid`) is a 32-bit serial.
+_ARCGIS_MAX_IMPORT_FEATURES = (1 << 31) - 1
+
+
+def refuse_oversized_arcgis_count(feature_count: int | None) -> None:
+    """Raise when a layer advertises more features than an import can hold."""
+    if feature_count is not None and feature_count > _ARCGIS_MAX_IMPORT_FEATURES:
+        from app.processing.ingest.ogr import IngestionError
+
+        raise IngestionError(
+            f"The ArcGIS layer reports {feature_count:,} features, more than an "
+            f"import can hold ({_ARCGIS_MAX_IMPORT_FEATURES:,})."
+        )
 
 
 async def run_paged_arcgis_service_fetch(
@@ -41,6 +57,7 @@ async def run_paged_arcgis_service_fetch(
 
     port = get_processing_port()
     imported_rows, append = 0, False
+    page_specs: Iterable[tuple[int | None, tuple[int, ...] | None]]
     force_arcgis_geojson = bool(planned_ids and max(planned_ids) > (1 << 31) - 1)
     if planned_ids is not None:
         planned_chunk_size = min(page_size, _ARCGIS_OBJECT_ID_FETCH_CHUNK_SIZE)
@@ -64,13 +81,13 @@ async def run_paged_arcgis_service_fetch(
             )
             return len(page_source.encode("utf-8")) <= _ARCGIS_GDAL_GET_URL_MAX_BYTES
 
-        page_specs: list[tuple[int | None, tuple[int, ...] | None]] = []
+        id_pages: list[tuple[int | None, tuple[int, ...] | None]] = []
         start = 0
         while start < len(planned_ids):
             remaining = min(planned_chunk_size, len(planned_ids) - start)
             candidate = planned_ids[start : start + remaining]
             if _fits_gdal_get_url(candidate):
-                page_specs.append((None, candidate))
+                id_pages.append((None, candidate))
                 start += remaining
                 continue
 
@@ -90,10 +107,13 @@ async def run_paged_arcgis_service_fetch(
                 raise ogr.IngestionError(
                     "ArcGIS object-ID request exceeds the safe URL transport budget."
                 )
-            page_specs.append((None, planned_ids[start : start + largest_fitting]))
+            id_pages.append((None, planned_ids[start : start + largest_fitting]))
             start += largest_fitting
+        page_specs = id_pages
     else:
-        page_specs = [(offset, None) for offset in range(0, feature_count, page_size)]
+        # The count comes from the server, so the offsets are generated as
+        # they are fetched rather than listed up front.
+        page_specs = ((offset, None) for offset in range(0, feature_count, page_size))
     for offset, object_ids in page_specs:
         page_source, page_layer = port.build_gdal_source(
             service_type_raw,

@@ -4596,13 +4596,24 @@ class TestVrtStampNamesTheStateItWasBuiltFrom:
         real_build = tasks_vrt.build_vrt
 
         def _slow_build(
-            vrt_type, source_paths, vrt_path, resolution_strategy, *, is_dem=False
+            vrt_type,
+            source_paths,
+            vrt_path,
+            resolution_strategy,
+            *,
+            is_dem=False,
+            **kwargs,
         ):
             import time
 
             time.sleep(0.35)
             result = real_build(
-                vrt_type, source_paths, vrt_path, resolution_strategy, is_dem=is_dem
+                vrt_type,
+                source_paths,
+                vrt_path,
+                resolution_strategy,
+                is_dem=is_dem,
+                **kwargs,
             )
             build_finished.append(datetime.now(timezone.utc))
             return result
@@ -4672,7 +4683,13 @@ class TestVrtStampNamesTheStateItWasBuiltFrom:
         real_build = tasks_vrt.build_vrt
 
         def _slow_build(
-            vrt_type, source_paths, vrt_path, resolution_strategy, *, is_dem=False
+            vrt_type,
+            source_paths,
+            vrt_path,
+            resolution_strategy,
+            *,
+            is_dem=False,
+            **kwargs,
         ):
             import time
 
@@ -4680,7 +4697,12 @@ class TestVrtStampNamesTheStateItWasBuiltFrom:
             mid_build.append(datetime.now(timezone.utc))
             time.sleep(0.2)
             return real_build(
-                vrt_type, source_paths, vrt_path, resolution_strategy, is_dem=is_dem
+                vrt_type,
+                source_paths,
+                vrt_path,
+                resolution_strategy,
+                is_dem=is_dem,
+                **kwargs,
             )
 
         monkeypatch.setattr(tasks_vrt, "build_vrt", _slow_build, raising=True)
@@ -4817,7 +4839,13 @@ class TestSnapshotPrecedesTheReadInBothTails:
         real_build = tasks_vrt.build_vrt
 
         def _slow_build(
-            vrt_type, source_paths, vrt_path, resolution_strategy, *, is_dem=False
+            vrt_type,
+            source_paths,
+            vrt_path,
+            resolution_strategy,
+            *,
+            is_dem=False,
+            **kwargs,
         ):
             import time
 
@@ -4825,7 +4853,12 @@ class TestSnapshotPrecedesTheReadInBothTails:
             mid_build.append(datetime.now(timezone.utc))
             time.sleep(0.2)
             return real_build(
-                vrt_type, source_paths, vrt_path, resolution_strategy, is_dem=is_dem
+                vrt_type,
+                source_paths,
+                vrt_path,
+                resolution_strategy,
+                is_dem=is_dem,
+                **kwargs,
             )
 
         monkeypatch.setattr(tasks_vrt, "build_vrt", _slow_build, raising=True)

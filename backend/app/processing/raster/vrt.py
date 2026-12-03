@@ -4,8 +4,10 @@ import logging
 import math
 import os
 import posixpath
+import re
 import shutil
 import subprocess
+from pathlib import Path
 
 from app.core.geo import LON_EPSILON_DEGREES, wrap_longitude
 
@@ -391,6 +393,126 @@ def vrt_resampling(*, is_dem: bool) -> str | None:
     return "bilinear" if is_dem else None
 
 
+class VrtMemberRejected(RuntimeError):
+    """gdalbuildvrt would have left a member out of the VRT."""
+
+
+# gdalbuildvrt's reasons for leaving a member out, matched by a fragment so
+# the message states the category and repeats nothing read from the member.
+# These compare a member with the first one.
+_COMPARED_REASONS: tuple[tuple[str, str], ...] = (
+    ("projection", "coordinate reference system"),
+    ("band numbers", "number of bands"),
+    ("data type", "band data type"),
+    ("color interpretation", "band color interpretation"),
+    ("color table", "color table"),
+)
+# These are about the member alone.
+_OWN_REASONS: tuple[tuple[str, str], ...] = (
+    ("positive NS resolution", "is stored south-up"),
+    ("rotated", "has a rotated grid"),
+    ("ungeoreferenced", "has no georeferencing"),
+)
+# GDAL ends some reasons with a period before "Skipping" and some without.
+_SKIPPED_RE = re.compile(r"^Warning \d+: (?P<reason>.*?)\.? Skipping (?P<path>.+)$")
+_CANT_OPEN = "Can't open "
+_STRICT_REFUSAL = "gdalbuildvrt does not support "
+_LEFT_OUT = (
+    "would be left out of it, as a member smaller than one pixel at the chosen "
+    "resolution is"
+)
+
+
+def _skip_reason(reason: str) -> tuple[str | None, str]:
+    """What a skip says about its member: the differing property, if it is a
+    comparison with the first member, and the phrase that states it."""
+    for fragment, noun in _COMPARED_REASONS:
+        if fragment in reason:
+            return noun, f"has a different {noun} from the first member"
+    for fragment, phrase in _OWN_REASONS:
+        if fragment in reason:
+            return None, phrase
+    return None, "can't be combined with the first member"
+
+
+def _skipped_members(
+    cmd: list[str], source_paths: list[str], output_path: str
+) -> list[tuple[int, str | None, str]]:
+    """Each member a non-strict build leaves out, with its ``_skip_reason``.
+
+    ``-strict`` reports why a build failed but not which member caused it,
+    so the same build runs again without it into a scratch file and the
+    members it skips are read from its warnings.
+    """
+    check_path = f"{output_path}.check.vrt"
+    check_cmd = [
+        "-non_strict" if arg == "-strict" else check_path if arg == output_path else arg
+        for arg in cmd
+    ]
+    try:
+        result = run_gdal(check_cmd, env=gdal_safe_env(), tool="gdalbuildvrt")
+    finally:
+        Path(check_path).unlink(missing_ok=True)
+    skipped: list[tuple[int, str | None, str]] = []
+    for line in result.stderr.splitlines():
+        match = _SKIPPED_RE.match(line)
+        if match is None:
+            continue
+        reason, path = match["reason"], match["path"]
+        if path == "it" and reason.startswith(_CANT_OPEN):
+            path, noun, phrase = reason[len(_CANT_OPEN) :], None, "could not be opened"
+        else:
+            noun, phrase = _skip_reason(reason)
+        if path in source_paths:
+            skipped.append((source_paths.index(path), noun, phrase))
+    return skipped
+
+
+def _member_rejection(
+    skipped: list[tuple[int, str | None, str]], names: list[str]
+) -> str:
+    """The failure message for the members a build would leave out.
+
+    gdalbuildvrt compares every member with the first, so when it would skip
+    all the others for the same difference, the first is the odd one out.
+    """
+    nouns = {noun for _, noun, _ in skipped}
+    if (
+        len(nouns) == 1
+        and None not in nouns
+        and sorted(i for i, _, _ in skipped) == list(range(1, len(names)))
+    ):
+        plural = "s" if len(skipped) > 1 else ""
+        return (
+            f"The VRT was not built: member {names[0]} has a different "
+            f"{skipped[0][1]} from member{plural} {', '.join(names[1:])}."
+        )
+    parts = [f"member {names[i]} {phrase}" for i, _, phrase in skipped]
+    return "The VRT was not built: " + "; ".join(parts) + "."
+
+
+def _absent_members(output_path: str, source_paths: list[str]) -> list[int]:
+    """The members a successful build still left out of the VRT it wrote.
+
+    An output that can't be read is left to the metadata read that follows
+    every build, as the seam correction leaves it.
+    """
+    from xml.etree.ElementTree import ParseError, parse
+
+    try:
+        tree = parse(output_path)
+    except (OSError, ParseError):
+        return []
+    base = os.path.dirname(output_path)
+    present = set()
+    for node in tree.iter("SourceFilename"):
+        name = node.text or ""
+        if node.get("relativeToVRT") == "1":
+            name = os.path.normpath(os.path.join(base, name))
+        present.add(name)
+    return [i for i, path in enumerate(source_paths) if path not in present]
+
+
 def _build_vrt(
     source_paths: list[str],
     output_path: str,
@@ -398,6 +520,7 @@ def _build_vrt(
     *,
     separate: bool = False,
     is_dem: bool = False,
+    member_names: list[str] | None = None,
 ) -> str:
     """Core VRT builder wrapping gdalbuildvrt.
 
@@ -409,13 +532,19 @@ def _build_vrt(
         is_dem: If True, the members are elevation data and the mosaic
             resamples with bilinear; otherwise it resamples with nearest
             so categorical rasters keep their exact values.
+        member_names: How the failure message names each source, in the
+            same order; by default its position.
 
     Raises:
+        VrtMemberRejected: If gdalbuildvrt would leave a source out.
         RuntimeError: If gdalbuildvrt exits with a non-zero return code.
         KeyError: If an unrecognised resolution_strategy is supplied.
     """
     gdal_res = _RES_MAP[resolution_strategy]
-    cmd = ["gdalbuildvrt"]
+    # Without -strict, gdalbuildvrt skips a member it can't combine with the
+    # first (another CRS, band count or data type, palette beside gray, or
+    # one it can't open) with a warning and exits 0.
+    cmd = ["gdalbuildvrt", "-strict"]
     if separate:
         cmd.append("-separate")
     cmd.extend(["-resolution", gdal_res])
@@ -424,8 +553,23 @@ def _build_vrt(
         cmd.extend(["-r", resampling])
     cmd.extend([output_path, *source_paths])
     result = run_gdal(cmd, env=gdal_safe_env(), tool="gdalbuildvrt")
+    names = member_names or [str(i + 1) for i in range(len(source_paths))]
     if result.returncode != 0:
+        skipped = (
+            _skipped_members(cmd, source_paths, output_path)
+            if _STRICT_REFUSAL in result.stderr or _CANT_OPEN in result.stderr
+            else []
+        )
+        if skipped:
+            raise VrtMemberRejected(_member_rejection(skipped, names))
         raise RuntimeError(f"gdalbuildvrt failed: {result.stderr}")
+    # -strict passes a member the chosen resolution shrinks below one pixel
+    # and drops it from the VRT anyway.
+    absent = _absent_members(output_path, source_paths)
+    if absent:
+        raise VrtMemberRejected(
+            _member_rejection([(i, None, _LEFT_OUT) for i in absent], names)
+        )
     # Corrects the antimeridian frame after the build, from the XML
     # gdalbuildvrt wrote; opens nothing and no-ops unless sources straddle ±180.
     shift_vrt_longitude_frame(output_path)
@@ -439,11 +583,13 @@ def build_vrt(
     resolution_strategy: str,
     *,
     is_dem: bool = False,
+    member_names: list[str] | None = None,
 ) -> str:
     """Build a VRT file. Dispatches to mosaic or band-stack based on vrt_type.
 
     ``is_dem`` selects the resampling: bilinear for elevation mosaics,
     nearest for everything else (see :func:`vrt_resampling`).
+    ``member_names`` name the sources in a :class:`VrtMemberRejected`.
     """
     return _build_vrt(
         source_paths,
@@ -451,6 +597,7 @@ def build_vrt(
         resolution_strategy,
         separate=(vrt_type == "band_stack"),
         is_dem=is_dem,
+        member_names=member_names,
     )
 
 
