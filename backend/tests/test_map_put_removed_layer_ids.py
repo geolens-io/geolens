@@ -192,6 +192,16 @@ async def test_a_layer_the_publish_could_not_remove_is_not_recorded(
     assert not await test_db_session.scalar(
         select(Map.removed_layer_ids).where(Map.id == created.map_id)
     )
+    [republished] = (
+        await _apply(
+            test_db_session,
+            editor,
+            _entry("qgis-map-parks", parks, names, styling="replace"),
+        )
+    ).maps
+    await test_db_session.commit()
+    assert republished.action == "update", republished.messages
+    assert [m.code for m in republished.messages if m.severity == "error"] == []
     current = await _read(client, admin_auth_header, created.map_id)
     assert str(names_dataset) in [layer["dataset_id"] for layer in current["layers"]]
     response = await client.put(
@@ -258,7 +268,7 @@ async def test_a_new_client_id_still_creates_a_layer_its_widget_follows(
 async def test_a_republish_can_add_a_removed_layer_back(
     client, test_db_session, admin_auth_header, clean_tables
 ):
-    map_id, _, removed_id = await _published_then_dropped(
+    map_id, stale, removed_id = await _published_then_dropped(
         client, test_db_session, admin_auth_header
     )
     admin = await _admin(test_db_session)
@@ -273,11 +283,40 @@ async def test_a_republish_can_add_a_removed_layer_back(
     ).maps
 
     assert result.action == "update", result.messages
-    ids = [
-        layer["id"]
-        for layer in (await _read(client, admin_auth_header, map_id))["layers"]
+    await test_db_session.commit()
+    current = await _read(client, admin_auth_header, map_id)
+    assert len(current["layers"]) == 2
+    assert removed_id not in [layer["id"] for layer in current["layers"]]
+
+    fresh, old = [
+        await client.put(
+            f"/maps/{map_id}",
+            json={"layers": _as_sent(read["layers"])},
+            headers=admin_auth_header,
+        )
+        for read in (current, stale)
     ]
-    assert len(ids) == 2 and removed_id not in ids
+
+    assert fresh.status_code == 200, fresh.text
+    assert old.status_code == 409, old.text
+    assert old.json()["detail"]["layers"] == [removed_id]
+
+
+async def test_an_id_removed_twice_is_stored_once_as_the_newest(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, _, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    other = uuid.uuid4()
+
+    await remember_removed_layers(test_db_session, map_id, [other, other])
+    await remember_removed_layers(test_db_session, map_id, [uuid.UUID(removed_id)])
+
+    stored = await test_db_session.scalar(
+        select(Map.removed_layer_ids).where(Map.id == map_id)
+    )
+    assert stored == [other, uuid.UUID(removed_id)]
 
 
 async def test_the_removed_ids_keep_only_the_most_recent(
