@@ -941,11 +941,12 @@ function useShareTokens({
     if (!activeEmbedToken) return;
     // Read again: another tab may have changed the token's domains since.
     const current = await readActiveEmbedToken();
-    if (!current) {
+    // No active token left (another tab revoked it) means no domains to copy,
+    // and minting one without them would drop the lock.
+    if (!current?.token) {
       toast.error(t('share.embedTokenFailed'));
       return;
     }
-    if (!current.token) return;
     const allowedOrigins = replacementOrigins(current.token) ?? pendingOriginsRef.current;
     // Before the DELETE: its response can be lost after the revoke commits.
     pendingOriginsRef.current = allowedOrigins;

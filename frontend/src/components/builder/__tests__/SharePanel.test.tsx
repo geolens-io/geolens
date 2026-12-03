@@ -1536,6 +1536,32 @@ describe('a replacement embed token keeps the domains of the one it replaces', (
     expect(createEmbedToken).not.toHaveBeenCalled();
   });
 
+  it('Regenerate says it failed, and revokes and creates nothing, when the list read again has no active token', async () => {
+    const user = userEvent.setup();
+    const { createEmbedToken, rerender } = setup({
+      enterprise: true,
+      hasShareToken: false,
+      forceActiveEmbedToken: true,
+      allowedOrigins: ['https://allowed.example'],
+    });
+    await user.click(screen.getByRole('button', { name: /generate share link/i }));
+    const revokeEmbedToken = vi.fn().mockResolvedValue({});
+    mockedUseRevokeEmbedToken.mockReturnValue(mutationResult(revokeEmbedToken));
+    // Another tab revoked the token after this one loaded the list.
+    const loaded = mockedUseMapEmbedTokens.getMockImplementation();
+    mockedUseMapEmbedTokens.mockImplementation(((...args: unknown[]) => ({
+      ...(loaded as (...a: unknown[]) => object)(...args),
+      refetch: async () => ({ data: { tokens: [], total: 0 } }),
+    })) as never);
+    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
+
+    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
+
+    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith('Failed to create embed token.'));
+    expect(revokeEmbedToken).not.toHaveBeenCalled();
+    expect(createEmbedToken).not.toHaveBeenCalled();
+  });
+
   it('Regenerate uses domains another tab added after the list loaded', async () => {
     const user = userEvent.setup();
     const { createEmbedToken } = setup({
