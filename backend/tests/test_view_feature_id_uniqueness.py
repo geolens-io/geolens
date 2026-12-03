@@ -27,8 +27,6 @@ pytestmark = [
     pytest.mark.usefixtures("_init_tile_pool_for_tests"),
 ]
 
-# Registration samples attribute values with TABLESAMPLE, which a plain view
-# refuses, so the views carry only their gid.
 _REPEATED = "SELECT * FROM (VALUES (1), (1), (2)) AS t(gid)"
 _UNIQUE = "SELECT * FROM (VALUES (1), (2)) AS t(gid)"
 # Enough rows that grouping them always outlasts a one-millisecond limit.
@@ -297,5 +295,80 @@ async def test_the_check_leaves_the_callers_time_limit_alone(test_db_session) ->
 
         assert issue is None
         assert await test_db_session.scalar(text("SHOW statement_timeout")) == "1h"
+    finally:
+        await _drop(test_db_session, view)
+
+
+_ATTRIBUTED_UNIQUE = "SELECT * FROM (VALUES (1, 'Alpha'), (2, 'Beta')) AS t(gid, name)"
+_ATTRIBUTED_REPEATED = (
+    "SELECT * FROM (VALUES (1, 'Alpha'), (1, 'Beta'), (2, 'Gamma')) AS t(gid, name)"
+)
+
+
+async def test_a_plain_view_with_an_attribute_registers_with_its_samples(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A plain view with a text column registers, and its column's values are sampled."""
+    view = _name("attr_view")
+    await test_db_session.execute(
+        text(f"CREATE VIEW data.{view} AS {_ATTRIBUTED_UNIQUE}")
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+
+        assert response.status_code == 201, response.text
+        samples = await test_db_session.scalar(
+            select(Dataset.sample_values).where(
+                Dataset.id == uuid.UUID(response.json()["dataset_id"])
+            )
+        )
+        assert sorted(samples["name"]) == ["Alpha", "Beta"]
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_plain_view_with_an_attribute_and_a_repeated_gid_is_refused(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A plain view with a text column and a repeated gid is refused with the 400."""
+    view = _name("attr_repeat")
+    await test_db_session.execute(
+        text(f"CREATE VIEW data.{view} AS {_ATTRIBUTED_REPEATED}")
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == (
+            f"View '{view}' cannot be registered. {REPEATED_GID_REASON}"
+        )
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_registered_plain_view_that_starts_repeating_is_flagged_on_refresh(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh of a plain view with a text column whose gid now repeats succeeds and flags it."""
+    view = _name("attr_refresh")
+    await test_db_session.execute(
+        text(f"CREATE VIEW data.{view} AS {_ATTRIBUTED_UNIQUE}")
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+        await test_db_session.execute(
+            text(f"CREATE OR REPLACE VIEW data.{view} AS {_ATTRIBUTED_REPEATED}")
+        )
+        await test_db_session.commit()
+
+        run = await _refresh(client, admin_auth_header, test_db_session, dataset_id)
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_REPEAT
     finally:
         await _drop(test_db_session, view)
