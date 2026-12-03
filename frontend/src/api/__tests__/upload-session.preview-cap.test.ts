@@ -3,7 +3,8 @@
  * refuses as busy is retried after its Retry-After instead of failing.
  */
 import { ApiError, apiFetch } from '@/api/client';
-import { clearUploadBatch, peekUploadBatch, startUploadEntry } from '@/api/upload-session';
+import { previewFile } from '@/api/ingest';
+import { clearUploadBatch, peekUploadBatch, removeUploadSessionEntry, startUploadEntry } from '@/api/upload-session';
 import { useAuthStore } from '@/stores/auth-store';
 
 const mockUploadFile = vi.fn();
@@ -113,4 +114,71 @@ it('gives up after a bounded number of busy answers', async () => {
   expect(mockApiFetch.mock.calls.length).toBeGreaterThan(1);
   expect(mockApiFetch.mock.calls.length).toBeLessThan(20);
   expect(mockUploadFile).toHaveBeenCalledTimes(1);
+});
+
+function holdPreviews() {
+  const pending = new Map<string, () => void>();
+  mockApiFetch.mockImplementation((url) => {
+    const jobId = String(url).split('/').pop() ?? '';
+    return new Promise((resolve) => {
+      pending.set(jobId, () => resolve(preview(jobId) as never));
+    });
+  });
+  return pending;
+}
+
+function sentJobs() {
+  return mockApiFetch.mock.calls.map(([url]) => String(url).split('/').pop());
+}
+
+function changeSession() {
+  useAuthStore.setState({ sessionEpoch: useAuthStore.getState().sessionEpoch + 1 });
+}
+
+it('does not send a queued preview once another session has replaced the caller', async () => {
+  const pending = holdPreviews();
+  const first = previewFile('job-1');
+  const second = previewFile('job-2');
+  const queued = previewFile('job-3');
+  await vi.waitFor(() => expect(pending.size).toBe(2));
+
+  changeSession();
+  pending.get('job-1')?.();
+
+  await expect(queued).rejects.toMatchObject({ status: 401, unconfirmed: true });
+  pending.get('job-2')?.();
+  await Promise.all([first, second]);
+  expect(sentJobs()).toEqual(['job-1', 'job-2']);
+});
+
+it('does not resend a busy preview once another session has replaced the caller', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  mockApiFetch.mockRejectedValueOnce(busy(5_000));
+  const refused = previewFile('job-1');
+  const settled = expect(refused).rejects.toMatchObject({ status: 401, unconfirmed: true });
+  await vi.waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+
+  changeSession();
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  await settled;
+  expect(mockApiFetch).toHaveBeenCalledTimes(1);
+});
+
+it('drops the queued preview of a removed file and sends the next one', async () => {
+  const pending = holdPreviews();
+  for (const name of ['a', 'b', 'c', 'd']) {
+    startUploadEntry(name, new File(['{}'], `${name}.geojson`), false);
+  }
+  await vi.waitFor(() => expect(pending.size).toBe(2));
+  await vi.waitFor(() => expect(statuses()).toEqual(['previewing', 'previewing', 'previewing', 'previewing']));
+
+  removeUploadSessionEntry('c');
+  pending.get('job-a.geojson')?.();
+  await vi.waitFor(() => expect(pending.has('job-d.geojson')).toBe(true));
+  pending.get('job-b.geojson')?.();
+  pending.get('job-d.geojson')?.();
+
+  await vi.waitFor(() => expect(statuses()).toEqual(['preview', 'preview', 'preview']));
+  expect(sentJobs()).toEqual(['job-a.geojson', 'job-b.geojson', 'job-d.geojson']);
 });

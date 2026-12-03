@@ -280,6 +280,13 @@ export async function safeFetch(input: RequestInfo | URL, init?: RequestInit): P
   }
 }
 
+/** The error for a request whose session a logout or another sign-in replaced before it was sent. */
+export function supersededSessionError(): ApiError {
+  const superseded = new ApiError(i18n.t('common:errors.unauthorized'), 401);
+  superseded.unconfirmed = true;
+  return superseded;
+}
+
 /** A response, and how its 401 was handled (null when nothing was refreshed). */
 interface SessionResponse<R> {
   response: R;
@@ -307,11 +314,7 @@ export async function sendInSession<R extends { status: number }>(
   if (currentToken && expiresAt && Date.now() > expiresAt - 30_000) {
     await tryRefresh();
   }
-  if (!isCurrent()) {
-    const superseded = new ApiError(i18n.t('common:errors.unauthorized'), 401);
-    superseded.unconfirmed = true;
-    throw superseded;
-  }
+  if (!isCurrent()) throw supersededSessionError();
 
   const response = await send(useAuthStore.getState().token);
   if (response.status !== 401 || !isCurrent()) return { response, refresh: null };

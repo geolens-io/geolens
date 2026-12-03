@@ -1,4 +1,5 @@
-import { ApiError } from './client';
+import { ApiError, supersededSessionError } from './client';
+import { useAuthStore } from '@/stores/auth-store';
 
 /**
  * The server runs at most this many previews at once for one account and
@@ -13,13 +14,49 @@ const BUSY_MAX_WAIT_MS = 30_000;
 let running = 0;
 const waiting: Array<() => void> = [];
 
-async function acquire(): Promise<void> {
+function aborted(): DOMException {
+  return new DOMException('Aborted', 'AbortError');
+}
+
+/** Resolves once *ms* have passed; rejects with an AbortError if *signal* fires first. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(aborted());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(aborted());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function acquire(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw aborted();
   if (running < PREVIEWS_IN_FLIGHT) {
     running += 1;
     return;
   }
-  // release() hands its place straight to the next waiter.
-  await new Promise<void>((resolve) => waiting.push(resolve));
+  // release() hands its place straight to the next waiter; an aborted waiter
+  // leaves the queue, so it is never handed one.
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      waiting.splice(waiting.indexOf(admit), 1);
+      reject(aborted());
+    };
+    const admit = () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    waiting.push(admit);
+  });
 }
 
 function release(): void {
@@ -32,17 +69,26 @@ function release(): void {
  * Send a preview once one of the page's preview places is free. A 429 is
  * retried after its Retry-After, a bounded number of times, before it is
  * thrown like any other failure.
+ *
+ * Nothing is sent once *signal* fires (AbortError) or once another sign-in or
+ * a sign-out has replaced the session current at the call (a superseded 401),
+ * so a queued preview never runs under someone else's credentials.
  */
-export async function runPreview<T>(send: () => Promise<T>): Promise<T> {
-  await acquire();
+export async function runPreview<T>(send: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const epoch = useAuthStore.getState().sessionEpoch;
+  const sendable = () => {
+    if (signal?.aborted) throw aborted();
+    if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
+  };
+  await acquire(signal);
   try {
     for (let retries = 0; ; retries += 1) {
+      sendable();
       try {
         return await send();
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 429) || retries >= BUSY_RETRIES) throw err;
-        const wait = Math.min(err.retryAfterMs ?? BUSY_DEFAULT_WAIT_MS, BUSY_MAX_WAIT_MS);
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await pause(Math.min(err.retryAfterMs ?? BUSY_DEFAULT_WAIT_MS, BUSY_MAX_WAIT_MS), signal);
       }
     }
   } finally {

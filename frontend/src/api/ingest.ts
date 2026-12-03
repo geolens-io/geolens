@@ -269,7 +269,12 @@ export async function getJobStatusByDataset(
 // as a real verdict rather than a client-side abort.
 const PREVIEW_TIMEOUT_MS = 630_000;
 
-export async function previewFile(jobId: string, layerName?: string): Promise<FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse> {
+export async function previewFile(
+  jobId: string,
+  layerName?: string,
+  // Withdraws the preview while it waits for a place or a busy retry.
+  signal?: AbortSignal,
+): Promise<FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse> {
   const url = layerName
     ? `/ingest/preview/${encodeURIComponent(jobId)}?layer_name=${encodeURIComponent(layerName)}`
     : `/ingest/preview/${encodeURIComponent(jobId)}`;
@@ -277,8 +282,9 @@ export async function previewFile(jobId: string, layerName?: string): Promise<Fi
     return await runPreview(() => apiFetch<FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse>(url, {
       method: 'POST',
       timeoutMs: PREVIEW_TIMEOUT_MS,
-    }));
+    }), signal);
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
     // Runs outside any TanStack mutation (UploadForm calls it directly), so report
     // here. Drop the job id from the reported path: an id isn't reliably
     // distinguishable from a secret by shape. Not gated on `instanceof ApiError`:
