@@ -24,6 +24,12 @@ from tests.test_public_map_layer_datasets import (
     _public_map_with_layer,
     _store_images,
 )
+from tests.test_vrt_member_audience import _raster_auth_check, _servable_vrt
+from tests.test_vrt_source_authz_1172 import (
+    _create_raster_dataset,
+    _link_source,
+    _make_editor,
+)
 
 REMOVALS = ["delete_layer", "bulk_delete", "patch_removed", "put_layers"]
 
@@ -312,6 +318,24 @@ async def test_a_deleted_dataset_withholds_images_even_when_the_clear_is_skipped
         await _cleanup_data_table(test_db_session, private_ds.table_name)
 
 
+async def _unstamp(session, map_id: str, *columns: str) -> None:
+    """Rewrite the map's image keys in ``columns`` as keys stored before stamping."""
+    row = await session.get(Map, uuid.UUID(map_id))
+    await session.refresh(row)
+    legacy = {
+        column: getattr(row, column).replace(
+            f"-{captured_fingerprint(getattr(row, column))}.", "."
+        )
+        for column in columns
+    }
+    await session.execute(update(Map).where(Map.id == row.id).values(**legacy))
+    await session.commit()
+    storage = get_storage()
+    for key in legacy.values():
+        assert captured_fingerprint(key) is None
+        await storage.put(resolve_current_storage_key(key), b"\x89PNG")
+
+
 async def test_an_image_stored_before_stamping_is_still_served(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ):
@@ -321,20 +345,7 @@ async def test_an_image_stored_before_stamping_is_still_served(
     other_ds = await create_dataset(test_db_session, created_by=admin_id)
     map_id = await _public_map_with_layer(client, admin_auth_header, public_ds.id)
     await _store_images(client, admin_auth_header, map_id)
-    row = await test_db_session.get(Map, uuid.UUID(map_id))
-    await test_db_session.refresh(row)
-    legacy = {
-        column: getattr(row, column).replace(
-            f"-{captured_fingerprint(getattr(row, column))}.", "."
-        )
-        for column in ("thumbnail_uri", "og_image_uri")
-    }
-    await test_db_session.execute(update(Map).where(Map.id == row.id).values(**legacy))
-    await test_db_session.commit()
-    assert all(captured_fingerprint(key) is None for key in legacy.values())
-    storage = get_storage()
-    for key in legacy.values():
-        await storage.put(resolve_current_storage_key(key), b"\x89PNG")
+    await _unstamp(test_db_session, map_id, "thumbnail_uri", "og_image_uri")
 
     added = await client.post(
         f"/maps/{map_id}/layers",
@@ -437,3 +448,76 @@ async def test_the_fingerprint_includes_enabled_terrain_only(
     assert await fingerprint_with(on) == image_fingerprint([layer_ds.id, dem.id])
     off = {"enabled": False, "source_dataset_id": str(dem.id)}
     assert await fingerprint_with(off) == image_fingerprint([layer_ds.id])
+
+
+@pytest.mark.parametrize("unstamped", ["thumbnail_uri", "og_image_uri"])
+async def test_an_unstamped_image_beside_a_stale_one_is_withheld(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, unstamped: str
+):
+    """A stale stamp on one image shows the layers changed after the other,
+    unstamped, image was stored, so neither is served."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    private_ds = await create_dataset(
+        test_db_session, created_by=admin_id, visibility="private"
+    )
+    map_id = await _public_map_drawing(
+        client, admin_auth_header, test_db_session, public_ds.id, private_ds.id
+    )
+    await _unstamp(test_db_session, map_id, unstamped)
+    layer_id = await _layer_id(client, admin_auth_header, map_id, private_ds.id)
+    token = await _share_token(client, admin_auth_header, map_id)
+
+    await _remove(
+        client, admin_auth_header, map_id, layer_id, public_ds.id, "delete_layer"
+    )
+
+    assert await _anonymous_view(client, map_id) == WITHHELD
+    assert not await _share_card_image(client, token, map_id)
+
+
+@pytest.mark.parametrize("unstamped", ["thumbnail_uri", "og_image_uri"])
+async def test_an_unstamped_image_beside_a_current_one_is_served(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, unstamped: str
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    public_ds = await create_dataset(test_db_session, created_by=admin_id)
+    map_id = await _public_map_with_layer(client, admin_auth_header, public_ds.id)
+    await _store_images(client, admin_auth_header, map_id)
+    await _unstamp(test_db_session, map_id, unstamped)
+    token = await _share_token(client, admin_auth_header, map_id)
+
+    assert await _anonymous_view(client, map_id) == _served(map_id)
+    assert await _share_card_image(client, token, map_id)
+
+
+async def test_a_mosaic_whose_source_narrows_withholds_the_images(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """Once a mosaic's tiles are refused because another owner narrowed one of
+    its sources, the images captured from those tiles are withheld too."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    editor_headers, editor_id = await _make_editor(client, admin_auth_header)
+    source = await _create_raster_dataset(
+        test_db_session, created_by=editor_id, visibility="public"
+    )
+    mosaic = await _servable_vrt(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    await _link_source(test_db_session, mosaic, source, 0)
+    await test_db_session.commit()
+    map_id = await _public_map_with_layer(client, admin_auth_header, mosaic)
+    await _store_images(client, admin_auth_header, map_id)
+    token = await _share_token(client, admin_auth_header, map_id)
+    assert await _anonymous_view(client, map_id) == _served(map_id)
+
+    narrowed = await client.patch(
+        f"/datasets/{source}", json={"visibility": "private"}, headers=editor_headers
+    )
+    assert narrowed.status_code == 200, narrowed.text
+    assert (await _raster_auth_check(client, mosaic)).status_code == 409
+
+    assert await _anonymous_view(client, map_id) == WITHHELD
+    assert not await _share_card_image(client, token, map_id)
+    owner = await client.get(f"/maps/{map_id}/thumbnail/", headers=admin_auth_header)
+    assert owner.status_code == 404

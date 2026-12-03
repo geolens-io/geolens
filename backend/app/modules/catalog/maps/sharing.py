@@ -26,6 +26,7 @@ from app.modules.catalog.authorization import (
     RESTRICTED_MAP_VISIBILITY,
     apply_visibility_filter,
     get_user_roles,
+    vrt_links_beyond_audience,
 )
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
 from app.modules.catalog.link_preview import site_card_image_url
@@ -103,15 +104,46 @@ _STORED_IMAGES: tuple[StoredImage, ...] = ("thumbnail_uri", "og_image_uri")
 def _current_images(map_obj: Map, dataset_ids: set[uuid.UUID]) -> frozenset[str]:
     """The map's stored images whose key names its current dataset set.
 
-    A key stored before images were stamped keeps being served.
+    A key stored before images were stamped passes too, unless the other
+    image's stale stamp shows the set changed after it was stored.
     """
     current = image_fingerprint(dataset_ids)
-    return frozenset(
-        image
+    stamps = {
+        image: captured_fingerprint(key)
         for image in _STORED_IMAGES
         if (key := getattr(map_obj, image))
-        and captured_fingerprint(key) in (None, current)
+    }
+    stale = any(stamp not in (None, current) for stamp in stamps.values())
+    return frozenset(
+        image
+        for image, stamp in stamps.items()
+        if stamp == current or (stamp is None and not stale)
     )
+
+
+async def _datasets_serving_images(
+    session: AsyncSession, dataset_ids: set[uuid.UUID], user: Identity | None
+) -> set[uuid.UUID]:
+    """The ``dataset_ids`` ``user`` can read whose pixels are served now.
+
+    A mosaic that reaches past one of its sources has its tiles refused for
+    everyone (``check_vrt_serves``), so a picture of it is withheld too.
+    """
+    user_roles = await get_user_roles(session, user) if user is not None else set()
+    stmt = (
+        select(Dataset.id, Record.record_type)
+        .join(Record, Dataset.record_id == Record.id)
+        .where(Dataset.id.in_(dataset_ids))
+    )
+    stmt = apply_visibility_filter(stmt, user, user_roles, Record, DatasetGrant)
+    rows = (await session.execute(stmt)).all()
+    mosaics = {dataset_id for dataset_id, kind in rows if kind == "vrt_dataset"}
+    refused = (
+        {vrt for vrt, _ in await vrt_links_beyond_audience(session, mosaics)}
+        if mosaics
+        else set()
+    )
+    return {dataset_id for dataset_id, _ in rows} - refused
 
 
 async def readable_stored_images(
@@ -129,8 +161,9 @@ async def readable_stored_images_by_map(
 
     An image shows the datasets its map drew when it was stored, so each one
     is served only while the map draws that same set, terrain included, and
-    ``user`` can read every dataset in it. Maps with none are left out. A
-    fixed number of queries answers a whole page of maps.
+    ``user`` can read every dataset in it and every mosaic among them still
+    serves its tiles. Maps with none are left out. A fixed number of queries
+    answers a whole page of maps.
     """
     if not maps:
         return {}
@@ -145,14 +178,7 @@ async def readable_stored_images_by_map(
     dataset_ids = set().union(*(drawn[map_id] for map_id in current))
     if not dataset_ids:
         return current
-    user_roles = await get_user_roles(session, user) if user is not None else set()
-    stmt = (
-        select(Dataset.id)
-        .join(Record, Dataset.record_id == Record.id)
-        .where(Dataset.id.in_(dataset_ids))
-    )
-    stmt = apply_visibility_filter(stmt, user, user_roles, Record, DatasetGrant)
-    readable = set((await session.execute(stmt)).scalars())
+    readable = await _datasets_serving_images(session, dataset_ids, user)
     return {
         map_id: images
         for map_id, images in current.items()
