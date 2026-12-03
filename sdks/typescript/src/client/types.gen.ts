@@ -5066,6 +5066,12 @@ export type DatasetResponse = {
      */
     schema_drift_status?: string;
     /**
+     * Feature Id Issue
+     *
+     * feature_ids_repeat when two rows of this dataset's view or materialized view share a gid, so reads by feature id can return the wrong row; feature_ids_unverified when the check ran out of time. Null for a table, or for a view checked and found unique.
+     */
+    feature_id_issue?: string | null;
+    /**
      * Source Freshness
      *
      * fresh, due, overdue, or unknown, computed from last_refreshed_at against the declared update_frequency: due past one declared period, overdue past two. 'unknown' when the origin cannot be refreshed at all (created), when no cadence is declared (asNeeded, irregular, notPlanned, unknown), or when nothing has been refreshed yet. Advisory only; never blocks an operation. Distinct from the quality score's own freshness, which measures quality_detail.computed_at rather than the source.

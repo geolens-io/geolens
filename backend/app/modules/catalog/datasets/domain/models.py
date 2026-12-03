@@ -385,6 +385,11 @@ class Dataset(Base):
             "schema_drift_status IS NULL OR schema_drift_status IN ('none', 'drifted')",
             name="chk_datasets_schema_drift_status",
         ),
+        CheckConstraint(
+            "feature_id_issue IS NULL OR feature_id_issue IN "
+            "('feature_ids_repeat', 'feature_ids_unverified')",
+            name="chk_datasets_feature_id_issue",
+        ),
         # Migration 0085 is the source of truth.
         CheckConstraint(
             "(retention_column IS NULL) = (retention_days IS NULL) "
@@ -543,6 +548,8 @@ class Dataset(Base):
     # staleness — because the pre-refresh schema is gone once the swap
     # commits, so drift has no live inputs to recompute from.
     schema_drift_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Set only on a view or materialized view, whose gid no index proves unique.
+    feature_id_issue: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # Dormant tenant_id — nullable, no FK enforcement.
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(

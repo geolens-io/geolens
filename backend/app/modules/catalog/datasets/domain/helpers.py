@@ -292,6 +292,7 @@ def dataset_to_response(
         source_health=project_unknown(dataset.source_health),
         source_health_detail=dataset.source_health_detail,
         schema_drift_status=project_unknown(dataset.schema_drift_status),
+        feature_id_issue=dataset.feature_id_issue,
         # Clock read lives here so compute_source_freshness stays
         # a total function of its arguments, testable without freezing time.
         source_freshness=compute_source_freshness(

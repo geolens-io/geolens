@@ -513,6 +513,7 @@ class _PostgisRefresh:
 
         from app.core.db import async_session
         from app.platform.extensions import get_processing_port
+        from app.processing.ingest.gid_uniqueness import feature_id_issue
         from app.processing.ingest.metadata import get_declared_srid, probe_gid
         from app.processing.ingest.schemas import (
             UNDECLARED_SRID_CODE,
@@ -599,6 +600,11 @@ class _PostgisRefresh:
                         "refresh again.",
                         error_code=UNUSABLE_GID_CODE,
                     )
+                # A repeat is flagged, not refused: the relation is already
+                # served, and failing the refresh would keep stale counts too.
+                self.feature_id_issue = await feature_id_issue(
+                    session, table_name, schema=schema
+                )
                 self.measurement = await measure(
                     session, dataset, table=table_name, schema=schema
                 )
@@ -645,6 +651,7 @@ class _PostgisRefresh:
         # this strategy is the only writer of its origin kind's verdict.
         dataset.source_health = _HEALTHY
         dataset.source_health_detail = None
+        dataset.feature_id_issue = self.feature_id_issue
         dataset.last_refreshed_at = datetime.now(timezone.utc)
         # No data moved, so no version; the run dates the contact.
         return Published(

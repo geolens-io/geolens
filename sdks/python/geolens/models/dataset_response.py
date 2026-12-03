@@ -98,6 +98,9 @@ class DatasetResponse:
             body — nothing the origin sent is stored here.
         schema_drift_status (str | Unset): none, drifted, or unknown. Set at refresh commit from the schema diff;
             'unknown' until a refresh has run. Default: 'unknown'.
+        feature_id_issue (None | str | Unset): feature_ids_repeat when two rows of this dataset's view or materialized
+            view share a gid, so reads by feature id can return the wrong row; feature_ids_unverified when the check ran out
+            of time. Null for a table, or for a view checked and found unique.
         source_freshness (str | Unset): fresh, due, overdue, or unknown, computed from last_refreshed_at against the
             declared update_frequency: due past one declared period, overdue past two. 'unknown' when the origin cannot be
             refreshed at all (created), when no cadence is declared (asNeeded, irregular, notPlanned, unknown), or when
@@ -189,6 +192,7 @@ class DatasetResponse:
     source_health: str | Unset = "unknown"
     source_health_detail: None | str | Unset = UNSET
     schema_drift_status: str | Unset = "unknown"
+    feature_id_issue: None | str | Unset = UNSET
     source_freshness: str | Unset = "unknown"
     quality_statement: None | str | Unset = UNSET
     last_edited_by_display: None | str | Unset = UNSET
@@ -448,6 +452,12 @@ class DatasetResponse:
             source_health_detail = self.source_health_detail
 
         schema_drift_status = self.schema_drift_status
+
+        feature_id_issue: None | str | Unset
+        if isinstance(self.feature_id_issue, Unset):
+            feature_id_issue = UNSET
+        else:
+            feature_id_issue = self.feature_id_issue
 
         source_freshness = self.source_freshness
 
@@ -728,6 +738,8 @@ class DatasetResponse:
             field_dict["source_health_detail"] = source_health_detail
         if schema_drift_status is not UNSET:
             field_dict["schema_drift_status"] = schema_drift_status
+        if feature_id_issue is not UNSET:
+            field_dict["feature_id_issue"] = feature_id_issue
         if source_freshness is not UNSET:
             field_dict["source_freshness"] = source_freshness
         if quality_statement is not UNSET:
@@ -1187,6 +1199,15 @@ class DatasetResponse:
 
         schema_drift_status = d.pop("schema_drift_status", UNSET)
 
+        def _parse_feature_id_issue(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        feature_id_issue = _parse_feature_id_issue(d.pop("feature_id_issue", UNSET))
+
         source_freshness = d.pop("source_freshness", UNSET)
 
         def _parse_quality_statement(data: object) -> None | str | Unset:
@@ -1611,6 +1632,7 @@ class DatasetResponse:
             source_health=source_health,
             source_health_detail=source_health_detail,
             schema_drift_status=schema_drift_status,
+            feature_id_issue=feature_id_issue,
             source_freshness=source_freshness,
             quality_statement=quality_statement,
             last_edited_by_display=last_edited_by_display,

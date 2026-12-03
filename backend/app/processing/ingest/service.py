@@ -35,6 +35,8 @@ from app.core.db.tenant_session import defer_async_with_tenant
 from app.platform.request_credential import refuse_publish_key
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.extensions import get_processing_port
+from app.core.db.feature_ids import FEATURE_IDS_REPEAT
+from app.processing.ingest.gid_uniqueness import feature_id_issue
 from app.processing.ingest.metadata import (
     GID_UNUSABLE_SQL,
     add_4326_column,
@@ -98,6 +100,13 @@ UNUSABLE_GID_REASON = (
     "inherits from. This table does not meet that. Add or fix the gid "
     "column, or rename one GeoLens can't use so it can add its own, then "
     "register the table."
+)
+
+REPEATED_GID_REASON = (
+    "Two or more of its rows share a gid, and GeoLens identifies features by "
+    "gid, so it would serve one feature in place of another. Give the view a "
+    "gid that is unique on every row, for example row_number() over a stable "
+    "order or the key of its base table, then register it."
 )
 
 
@@ -763,13 +772,23 @@ def _step_refusal(message: str, exc: Exception) -> ValueError:
 
 async def _ensure_keyable_gid(
     session: AsyncSession, table_name: str, *, schema: str
-) -> None:
-    """Refuse a ``gid`` readers cannot key features on; add one where there is none."""
+) -> str | None:
+    """Refuse a ``gid`` readers cannot key features on; add one where there is none.
+
+    Returns the ``feature_id_issue`` a view's ``gid`` leaves on its dataset.
+    """
     keyable = await probe_gid(session, table_name, schema=schema)
     if keyable is False:
         raise ValueError(
             f"Table '{table_name}' cannot be registered. {UNUSABLE_GID_REASON}"
         )
+    if keyable:
+        issue = await feature_id_issue(session, table_name, schema=schema)
+        if issue == FEATURE_IDS_REPEAT:
+            raise ValueError(
+                f"View '{table_name}' cannot be registered. {REPEATED_GID_REASON}"
+            )
+        return issue
     if keyable is None:
         try:
             async with session.begin_nested():
@@ -778,6 +797,7 @@ async def _ensure_keyable_gid(
             raise _step_refusal(
                 f"Failed to add a gid column to '{table_name}'", exc
             ) from exc
+    return None
 
 
 async def register_existing_table(
@@ -942,7 +962,7 @@ async def register_existing_table(
             f"Table '{table_name}' cannot be registered. {UNDECLARED_SRID_REASON}"
         )
 
-    await _ensure_keyable_gid(session, table_name, schema=_schema)
+    gid_issue = await _ensure_keyable_gid(session, table_name, schema=_schema)
 
     if has_geom:
         if not has_4326:
@@ -1007,6 +1027,7 @@ async def register_existing_table(
         visibility=request.visibility,
         ingestion=ingestion,
     )
+    dataset.feature_id_issue = gid_issue
 
     # Registration serves from the live table, so the origin is that table:
     # schema-qualified name only, no host/port/DSN/credential.

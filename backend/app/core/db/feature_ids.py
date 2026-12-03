@@ -44,3 +44,9 @@ GID_UNUSABLE_SQL = """(
         )
     )
 )"""
+
+# ``datasets.feature_id_issue`` values, for a view or materialized view whose
+# ``gid`` has no unique index to prove it unique. NULL means it was checked and
+# found unique, or the relation is a table whose index already proves it.
+FEATURE_IDS_REPEAT = "feature_ids_repeat"
+FEATURE_IDS_UNVERIFIED = "feature_ids_unverified"

@@ -759,3 +759,34 @@ describe('DatasetPage task-tab map preview', () => {
     expect(screen.queryByTestId('dataset-map')).not.toBeInTheDocument();
   });
 });
+
+describe('DatasetPage feature id warning', () => {
+  afterEach(() => {
+    setUser(null);
+  });
+
+  it.each([
+    ['feature_ids_repeat', 'Feature ids repeat', /Give the view a gid that is unique on every row/],
+    ['feature_ids_unverified', 'Feature ids not verified', /could not check in time/],
+  ])('warns on a dataset flagged %s', async (issue, title, description) => {
+    setup({ feature_id_issue: issue });
+
+    await act(async () => {
+      render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    });
+
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getByText(description)).toBeInTheDocument();
+  });
+
+  it('shows no feature id warning on an unflagged dataset', async () => {
+    setup({ feature_id_issue: null });
+
+    await act(async () => {
+      render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    });
+
+    expect(screen.queryByText('Feature ids repeat')).not.toBeInTheDocument();
+    expect(screen.queryByText('Feature ids not verified')).not.toBeInTheDocument();
+  });
+});

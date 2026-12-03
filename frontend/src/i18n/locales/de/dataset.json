@@ -1346,5 +1346,11 @@
     "confirmDescription_other": "{{formattedCount}} Zeilen sind älter als {{cutoff}}. Stündliche Läufe löschen sie in Stapeln, ein großer Rückstand kann daher mehrere Läufe dauern. Das kann nicht rückgängig gemacht werden.",
     "confirmDescription_many": "{{formattedCount}} Zeilen sind älter als {{cutoff}}. Stündliche Läufe löschen sie in Stapeln, ein großer Rückstand kann daher mehrere Läufe dauern. Das kann nicht rückgängig gemacht werden.",
     "confirmAction": "Löschen und speichern"
+  },
+  "featureIds": {
+    "repeatTitle": "Feature-IDs doppelt vergeben",
+    "repeatDescription": "Mehrere Zeilen dieser View teilen sich eine gid, daher können Karten, Feature-Listen und die OGC API ein Feature anstelle eines anderen anzeigen. Geben Sie der View eine gid, die in jeder Zeile eindeutig ist, und aktualisieren Sie dann den Datensatz.",
+    "unverifiedTitle": "Feature-IDs nicht geprüft",
+    "unverifiedDescription": "GeoLens konnte nicht rechtzeitig prüfen, ob jede Zeile dieser View eine eigene gid hat. Teilen sich zwei Zeilen eine, können Karten, Feature-Listen und die OGC API ein Feature anstelle eines anderen anzeigen."
   }
 }

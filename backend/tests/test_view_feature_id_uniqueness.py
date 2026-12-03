@@ -1,0 +1,301 @@
+"""A view whose gid repeats is refused at registration and flagged on refresh and by the one-off check."""
+
+from __future__ import annotations
+
+import uuid
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select, text
+
+from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
+from app.modules.catalog.datasets.api import router_refresh
+from app.modules.catalog.datasets.domain.models import Dataset
+from app.platform.jobs.models import IngestJob
+from app.platform.refresh.models import DatasetRefreshRun
+from app.processing.ingest import gid_uniqueness
+from app.processing.ingest.gid_uniqueness import check_registered_views
+from app.processing.ingest.service import REPEATED_GID_REASON
+from app.processing.ingest.tasks_postgis_refresh import (
+    PostgisRefreshError,
+    refresh_postgis,
+)
+
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("_init_tile_pool_for_tests"),
+]
+
+# Registration samples attribute values with TABLESAMPLE, which a plain view
+# refuses, so the views carry only their gid.
+_REPEATED = "SELECT * FROM (VALUES (1), (1), (2)) AS t(gid)"
+_UNIQUE = "SELECT * FROM (VALUES (1), (2)) AS t(gid)"
+# Enough rows that grouping them always outlasts a one-millisecond limit.
+_SLOW = "SELECT g AS gid FROM generate_series(1, 1000000) AS g"
+
+
+def _name(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
+
+async def _drop(session, *relations: str) -> None:
+    await session.rollback()
+    kinds = {"v": "VIEW", "m": "MATERIALIZED VIEW", "r": "TABLE"}
+    for relation in relations:
+        kind = await session.scalar(
+            text("SELECT relkind::text FROM pg_class WHERE oid = to_regclass(:name)"),
+            {"name": f"data.{relation}"},
+        )
+        if kind is not None:
+            await session.execute(text(f"DROP {kinds[kind]} data.{relation}"))
+    await session.commit()
+
+
+async def _register(client: AsyncClient, headers: dict, relation: str):
+    return await client.post(
+        "/ingest/register/",
+        json={"table_name": relation, "title": relation, "visibility": "private"},
+        headers=headers,
+    )
+
+
+async def _issue(session, dataset_id) -> str | None:
+    return await session.scalar(
+        select(Dataset.feature_id_issue)
+        .where(Dataset.id == uuid.UUID(str(dataset_id)))
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_a_view_whose_gid_repeats_is_refused(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """Registering a view with a repeated gid answers 400 naming the fix, and creates no dataset."""
+    view = _name("repeat_view")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_REPEATED}"))
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == (
+            f"View '{view}' cannot be registered. {REPEATED_GID_REASON}"
+        )
+        assert "unique on every row" in REPEATED_GID_REASON
+        bulk = await client.post(
+            "/ingest/register/bulk/",
+            json={"tables": [{"table_name": view, "title": "Repeat"}]},
+            headers=admin_auth_header,
+        )
+        [item] = bulk.json()["results"]
+        assert item["error"] == response.json()["detail"]
+        assert (
+            await test_db_session.scalar(
+                select(Dataset.id).where(Dataset.table_name == view)
+            )
+            is None
+        )
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_view_whose_gid_is_unique_registers_unflagged(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A view whose gid names one row each registers, and its dataset carries no flag."""
+    view = _name("unique_view")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+        detail = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["feature_id_issue"] is None
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_view_too_slow_to_check_registers_flagged_unverified(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A view whose check outlasts its time limit registers, flagged as not verified, and the limit ends with the check."""
+    view = _name("slow_view")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_SLOW}"))
+    await test_db_session.commit()
+    try:
+        with patch.object(gid_uniqueness, "CHECK_TIMEOUT_MS", 1):
+            response = await _register(client, admin_auth_header, view)
+
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+        detail = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+        assert detail.json()["feature_id_issue"] == FEATURE_IDS_UNVERIFIED
+        assert detail.json()["feature_count"] == 1000000
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_plain_table_is_never_checked(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A table registers unflagged even when a check of it could not finish in time."""
+    table = _name("plain_table")
+    await test_db_session.execute(text(f"CREATE TABLE data.{table} AS {_SLOW}"))
+    await test_db_session.execute(
+        text(f"ALTER TABLE data.{table} ADD PRIMARY KEY (gid)")
+    )
+    await test_db_session.commit()
+    try:
+        with patch.object(gid_uniqueness, "CHECK_TIMEOUT_MS", 1):
+            response = await _register(client, admin_auth_header, table)
+            assert response.status_code == 201, response.text
+            dataset_id = response.json()["dataset_id"]
+            report = await check_registered_views(test_db_session, schema="data")
+
+        assert await _issue(test_db_session, dataset_id) is None
+        assert dataset_id not in (
+            report.unique + report.repeat + report.unverified + report.failed
+        )
+    finally:
+        await _drop(test_db_session, table)
+
+
+async def _refresh(
+    client: AsyncClient, headers: dict, session, dataset_id: str
+) -> DatasetRefreshRun:
+    """Dispatch a refresh through the API, run its worker task, and return its run."""
+    task = MagicMock()
+    task.defer_async = AsyncMock(return_value=None)
+    port = MagicMock()
+    port.refresh_postgis_task.return_value = task
+    with patch.object(router_refresh, "get_catalog_port", return_value=port):
+        response = await client.post(f"/datasets/{dataset_id}/refresh", headers=headers)
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    job = await session.get(IngestJob, uuid.UUID(job_id))
+    attempt_id = str(job.attempt_id)
+    await session.rollback()
+    try:
+        await refresh_postgis.func(
+            job_id=job_id, dataset_id=dataset_id, attempt_id=attempt_id
+        )
+    except PostgisRefreshError:
+        pass
+    return (
+        await session.execute(
+            select(DatasetRefreshRun)
+            .where(DatasetRefreshRun.ingest_job_id == uuid.UUID(job_id))
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def _replace_with_matview(session, relation: str, query: str) -> None:
+    await _drop(session, relation)
+    await session.execute(text(f"CREATE MATERIALIZED VIEW data.{relation} AS {query}"))
+    await session.execute(text(f"GRANT SELECT ON data.{relation} TO geolens_reader"))
+    await session.commit()
+
+
+async def test_a_materialized_view_refresh_that_finds_a_repeat_completes_flagged(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh of a materialized view whose gid repeats succeeds and flags it; a later unique one clears the flag."""
+    relation = _name("refreshed_mv")
+    await test_db_session.execute(
+        text(f"CREATE TABLE data.{relation} (gid integer PRIMARY KEY, name text)")
+    )
+    await test_db_session.execute(
+        text(f"INSERT INTO data.{relation} VALUES (1, 'Alpha')")
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, relation)
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+        await _replace_with_matview(test_db_session, relation, _REPEATED)
+
+        run = await _refresh(client, admin_auth_header, test_db_session, dataset_id)
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_REPEAT
+        detail = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+        assert detail.json()["feature_count"] == 3
+
+        await _replace_with_matview(test_db_session, relation, _UNIQUE)
+        run = await _refresh(client, admin_auth_header, test_db_session, dataset_id)
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        assert await _issue(test_db_session, dataset_id) is None
+    finally:
+        await _drop(test_db_session, relation)
+
+
+async def test_the_one_off_check_flags_and_clears_registered_views(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """The one-off check sets the flag on a view whose gid now repeats, and clears a stale one."""
+    repeating, fixed, slow = (
+        _name("later_repeat"),
+        _name("later_fixed"),
+        _name("later_slow"),
+    )
+    for view in (repeating, fixed, slow):
+        await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
+    await test_db_session.commit()
+    try:
+        ids = {}
+        for view in (repeating, fixed, slow):
+            response = await _register(client, admin_auth_header, view)
+            assert response.status_code == 201, response.text
+            ids[view] = response.json()["dataset_id"]
+        await test_db_session.execute(
+            text(f"CREATE OR REPLACE VIEW data.{repeating} AS {_REPEATED}")
+        )
+        await test_db_session.execute(
+            text(f"CREATE OR REPLACE VIEW data.{slow} AS {_SLOW}")
+        )
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": FEATURE_IDS_REPEAT, "id": uuid.UUID(ids[fixed])},
+        )
+        await test_db_session.commit()
+
+        report = await check_registered_views(test_db_session, schema="data")
+
+        assert ids[repeating] in report.repeat
+        assert ids[fixed] in report.unique
+        assert await _issue(test_db_session, ids[repeating]) == FEATURE_IDS_REPEAT
+        assert await _issue(test_db_session, ids[fixed]) is None
+
+        with patch.object(gid_uniqueness, "CHECK_TIMEOUT_MS", 1):
+            report = await check_registered_views(test_db_session, schema="data")
+
+        assert ids[slow] in report.unverified
+        assert await _issue(test_db_session, ids[slow]) == FEATURE_IDS_UNVERIFIED
+    finally:
+        await _drop(test_db_session, repeating, fixed, slow)
+
+
+async def test_the_check_leaves_the_callers_time_limit_alone(test_db_session) -> None:
+    """After a check that finishes, the caller's transaction keeps its own statement time limit."""
+    view = _name("limit_view")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
+    await test_db_session.commit()
+    try:
+        await test_db_session.execute(text("SET LOCAL statement_timeout = '1h'"))
+
+        issue = await gid_uniqueness.feature_id_issue(
+            test_db_session, view, schema="data"
+        )
+
+        assert issue is None
+        assert await test_db_session.scalar(text("SHOW statement_timeout")) == "1h"
+    finally:
+        await _drop(test_db_session, view)
