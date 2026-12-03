@@ -26,6 +26,9 @@ const DISCOVERY_SCHEMA = 'data';
 // Discovery's refusal codes, each with a sentence under register.refusal.
 const REFUSAL_CODES = new Set(['source_srid_undeclared', 'source_gid_unusable']);
 
+// Bulk registration's code for a view whose gid repeats or is missing on a row.
+const REPEATED_GID_CODE = 'source_gid_repeated';
+
 function toDisplayName(tableName: string): string {
   return tableName
     .replace(/_/g, ' ')
@@ -125,7 +128,9 @@ export function RegisterForm() {
                 <span className="font-mono">{r.table_name}</span>
                 {r.error && (
                   <span className="text-xs text-muted-foreground ms-auto">
-                    {describeFailureReason(r.error, t('register.internalFailure'))}
+                    {r.refusal_code === REPEATED_GID_CODE
+                      ? t('register.repeatedGidFailure', { table: r.table_name })
+                      : describeFailureReason(r.error, t('register.internalFailure'))}
                   </span>
                 )}
               </div>

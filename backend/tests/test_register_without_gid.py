@@ -276,6 +276,7 @@ async def test_a_gid_readers_cannot_key_on_is_refused_and_flagged(
         )
         [item] = bulk.json()["results"]
         assert item["error"] == response.json()["detail"]
+        assert item["refusal_code"] is None
     finally:
         await _drop(test_db_session, table)
 

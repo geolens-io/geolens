@@ -3713,6 +3713,18 @@
             ],
             "description": "Error message on failure.",
             "title": "Error"
+          },
+          "refusal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable code for a known refusal, beside its English message: source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.",
+            "title": "Refusal Code"
           }
         },
         "required": [

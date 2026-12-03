@@ -105,7 +105,7 @@ from app.processing.ingest.service import (
     get_job_or_404,
     queue_ingest_job,
     register_existing_table,
-    registration_failure_reason,
+    registration_failure,
     resolve_file_path,
     save_upload_file,
     validate_file_extension,
@@ -1347,7 +1347,7 @@ async def bulk_register_tables(
                 return BulkRegisterResult(
                     table_name=table_req.table_name,
                     status="error",
-                    error=registration_failure_reason(exc, table_req.table_name),
+                    **registration_failure(exc, table_req.table_name),
                 )
 
     results = await asyncio.gather(

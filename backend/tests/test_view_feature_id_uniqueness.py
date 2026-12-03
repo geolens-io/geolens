@@ -16,6 +16,7 @@ from app.platform.jobs.models import IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
 from app.processing.ingest import gid_uniqueness
 from app.processing.ingest.gid_uniqueness import check_registered_views
+from app.processing.ingest.schemas import REPEATED_GID_CODE
 from app.processing.ingest.service import REPEATED_GID_REASON
 from app.processing.ingest.tasks_postgis_refresh import (
     PostgisRefreshError,
@@ -91,6 +92,7 @@ async def test_a_view_whose_gid_repeats_is_refused(
         )
         [item] = bulk.json()["results"]
         assert item["error"] == response.json()["detail"]
+        assert item["refusal_code"] == REPEATED_GID_CODE
         assert (
             await test_db_session.scalar(
                 select(Dataset.id).where(Dataset.table_name == view)

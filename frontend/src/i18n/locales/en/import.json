@@ -429,6 +429,7 @@
     "successToast_other": "{{count}} tables registered successfully",
     "registerFailed": "Failed to register tables",
     "internalFailure": "Registration failed for a reason the server could not report safely. Ask an operator to check the server log.",
+    "repeatedGidFailure": "'{{table}}' cannot be registered. Some of its rows share a gid or have none, so GeoLens would show one feature in place of another. Give every row a gid of its own that does not change, such as the key of its base table, then register it.",
     "refusal": {
       "source_srid_undeclared": "Its geom column declares no SRID, so GeoLens cannot tell where its coordinates are. Set the SRID, for example with UpdateGeometrySRID, then register the table.",
       "source_gid_unusable": "GeoLens identifies features by a column named gid: an integer that is NOT NULL and unique, such as a primary key, in a table no other table inherits from. This table does not meet that. Add or fix the gid column, or rename one GeoLens can't use so it can add its own, then register the table."

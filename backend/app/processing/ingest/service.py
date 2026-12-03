@@ -50,6 +50,7 @@ from app.processing.ingest.metadata import (
     probe_gid,
 )
 from app.processing.ingest.schemas import (
+    REPEATED_GID_CODE,
     UNDECLARED_SRID_CODE,
     UNUSABLE_GID_CODE,
     DiscoveredTable,
@@ -101,6 +102,13 @@ UNUSABLE_GID_REASON = (
     "column, or rename one GeoLens can't use so it can add its own, then "
     "register the table."
 )
+
+
+class RepeatedGidRefusal(ValueError):
+    """Registration's refusal of a relation whose gid repeats or is missing."""
+
+    code = REPEATED_GID_CODE
+
 
 REPEATED_GID_REASON = (
     "Some of its rows share a gid or have none, and GeoLens identifies "
@@ -747,15 +755,18 @@ async def create_ingest_job(
     return job
 
 
-def registration_failure_reason(exc: Exception, table_name: str) -> str:
-    """What a failed bulk registration item reports: its refusal or a code."""
+def registration_failure(exc: Exception, table_name: str) -> dict[str, str | None]:
+    """A failed bulk item's ``error`` (its refusal or a code) and ``refusal_code``."""
     if not is_composed_exception(exc):
         logger.error(
             "Unexpected error during bulk table registration",
             table_name=table_name,
             exc_info=exc,
         )
-    return redact_failure_reason(exc)
+    return {
+        "error": redact_failure_reason(exc),
+        "refusal_code": exc.code if isinstance(exc, RepeatedGidRefusal) else None,
+    }
 
 
 def _step_refusal(message: str, exc: Exception) -> ValueError:
@@ -785,7 +796,7 @@ async def _ensure_keyable_gid(
     if keyable:
         issue = await feature_id_issue(session, table_name, schema=schema)
         if issue == FEATURE_IDS_REPEAT:
-            raise ValueError(
+            raise RepeatedGidRefusal(
                 f"'{table_name}' cannot be registered. {REPEATED_GID_REASON}"
             )
         return issue

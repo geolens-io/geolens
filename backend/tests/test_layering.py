@@ -1486,8 +1486,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Ingest admission, staging, job settlement and table registration share one
     # orchestration boundary. Registration creates geom_4326 as a stored
     # generated column rather than filling it with a full-table UPDATE, and
-    # refuses a view whose gid repeats.
-    "backend/app/processing/ingest/service.py": 1628,
+    # refuses a view whose gid repeats, with a code a client can localize.
+    "backend/app/processing/ingest/service.py": 1639,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 716,
