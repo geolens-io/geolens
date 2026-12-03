@@ -465,6 +465,7 @@ class OgrinfoResult(TypedDict, total=False):
     all_layers: list[dict] | None
     attachments_omitted: bool
     driver: str | None
+    crs_id: str | None
     crs_unresolved: bool
 
 
@@ -811,6 +812,7 @@ def _extract_common_layer_metadata(
         if not coord_system:
             coord_system = geom_fields[0].get("coordinateSystem", {})
     srid = extract_srid_from_json(coord_system or {})
+    crs_ident = ((coord_system or {}).get("projjson") or {}).get("id") or {}
 
     columns = [
         {
@@ -843,6 +845,11 @@ def _extract_common_layer_metadata(
         "all_layers": all_layers,
         "attachments_omitted": len(layers) < len(all_found),
         "driver": data.get("driverShortName"),
+        "crs_id": (
+            f"{crs_ident['authority']}:{crs_ident['code']}"
+            if crs_ident.get("authority") and crs_ident.get("code") is not None
+            else None
+        ),
     }
 
 

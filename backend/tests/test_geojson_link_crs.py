@@ -84,6 +84,15 @@ def _collection(before: str = "", after: str = "", feature: str = _FEATURE) -> b
     ).encode()
 
 
+def _named_collection(crs: str) -> bytes:
+    """A document whose ``roads`` member is the collection GDAL reads as the
+    layer, with its own ``crs``."""
+    return (
+        '{"roads":{"type":"FeatureCollection","crs":%s,"features":[%s]}}'
+        % (crs, _FEATURE)
+    ).encode()
+
+
 # Where GDAL reads a layer's CRS from: a root member named ``crs``, however
 # the name is cased, escaped or quoted, and wherever it sits.
 _READ_PLACEMENTS = {
@@ -874,6 +883,33 @@ class TestAgainstRealGdal:
         ):
             assert (info["srid"], info.get("crs_unresolved")) == (srid, None)
 
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    @pytest.mark.parametrize(
+        ("crs", "unresolved"),
+        [
+            (_UNRESOLVED_DECLARATIONS["esri-code"][0], True),
+            (_UNRESOLVED_DECLARATIONS["proj-string"][0], True),
+            (_name("urn:ogc:def:crs:OGC::CRS84"), None),
+            (_name("OGC:CRS84h"), None),
+        ],
+        ids=["esri-code", "proj-string", "crs84", "crs84h"],
+    )
+    async def test_a_named_collection_with_no_epsg_code_is_judged_by_gdals_crs(
+        self, tmp_path, container, crs, unresolved
+    ):
+        """GDAL reads the CRS from the collection, below the root the scan
+        reads, and finds no EPSG code; only CRS84 is taken as WGS 84."""
+        path = _CONTAINERS[container](tmp_path, _named_collection(crs))
+
+        assert _declares(path) is False
+        assert await _gdal_srid(path) is None
+        for info in (
+            await ogr.run_ogrinfo(str(path)),
+            await ogr.run_ogrinfo_preview(str(path)),
+        ):
+            assert (info["layer_name"], info["srid"]) == ("roads", None)
+            assert info.get("crs_unresolved") is unresolved
+
 
 _SCANNED = {"driver": "GeoJSON", "geometry_type": "Point", "srid": 4326}
 
@@ -1523,22 +1559,112 @@ class TestTheDoors:
         await test_db_session.refresh(job)
         assert (job.status, job.error_code) == ("failed", "missing_crs_reupload")
 
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_named_collection_in_web_mercator_is_asked_for_at_each_door(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+        container,
+    ):
+        """The preview flags it, the import refuses it, and with an override
+        the coordinates are stored where the file has them."""
+        document = _named_collection(_UNRESOLVED_DECLARATIONS["esri-code"][0])
+        job = await _pending_job(
+            test_db_session, _CONTAINERS[container](tmp_path, document)
+        )
+        job_ids.append(job.id)
+
+        preview = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert (preview.json()["crs"], preview.json()["crs_unresolved"]) == (None, True)
+
+        refused = await _import(test_db_session, job)
+        assert (refused.status, refused.error_code) == ("failed", "missing_crs")
+        assert refused.dataset_id is None
+
+        job = await _pending_job(
+            test_db_session,
+            _CONTAINERS[container](tmp_path, document),
+            srid_override=27700,
+        )
+        job_ids.append(job.id)
+        finished = await _import(test_db_session, job)
+        assert (finished.status, finished.error_message) == ("complete", None)
+        assert await _stored_point(test_db_session, finished) == (
+            27700,
+            _EASTING,
+            _NORTHING,
+        )
+
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_named_collection_in_crs84_imports_with_no_prompt(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+        container,
+    ):
+        document = _named_collection(_name("urn:ogc:def:crs:OGC::CRS84")).replace(
+            b"[530000,180000]", b"[-0.1276,51.5072]"
+        )
+        job = await _pending_job(
+            test_db_session, _CONTAINERS[container](tmp_path, document)
+        )
+        job_ids.append(job.id)
+
+        preview = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["crs_unresolved"] is False
+
+        finished = await _import(test_db_session, job)
+        assert (finished.status, finished.error_message) == ("complete", None)
+        assert await _stored_point(test_db_session, finished) == (
+            4326,
+            pytest.approx(-0.1276),
+            pytest.approx(51.5072),
+        )
+
     @pytest.mark.parametrize(
-        ("crs", "srid"),
+        ("document", "srid"),
         [
-            (_name("urn:ogc:def:crs:OGC::CRS84"), 4326),
-            (_CRS84, 4326),
-            (_LINK, None),
-            (_UNRESOLVED_DECLARATIONS["esri-code"][0], None),
+            (_collection(before=f'"crs":{_name("urn:ogc:def:crs:OGC::CRS84")},'), 4326),
+            (_collection(before=f'"crs":{_CRS84},'), 4326),
+            (_named_collection(_name("urn:ogc:def:crs:OGC::CRS84")), 4326),
+            (_collection(before=f'"crs":{_LINK},'), None),
+            (
+                _collection(
+                    before=f'"crs":{_UNRESOLVED_DECLARATIONS["esri-code"][0]},'
+                ),
+                None,
+            ),
+            (_named_collection(_UNRESOLVED_DECLARATIONS["esri-code"][0]), None),
         ],
-        ids=["crs84-urn-no-version", "crs84-urn", "link", "esri-code"],
+        ids=[
+            "crs84-urn-no-version",
+            "crs84-urn",
+            "named-collection-crs84",
+            "link",
+            "esri-code",
+            "named-collection-esri-code",
+        ],
     )
     @pytest.mark.parametrize("container", _CONTAINERS)
     async def test_a_reupload_reads_a_zip_member_as_the_bare_file(
-        self, tmp_path, container, crs, srid
+        self, tmp_path, container, document, srid
     ):
         """WGS 84 by any listed name goes ahead as 4326; anything else asks."""
-        path = _CONTAINERS[container](tmp_path, _collection(before=f'"crs":{crs},'))
+        path = _CONTAINERS[container](tmp_path, document)
         detect = partial(
             _detect_reupload_crs,
             str(path),
