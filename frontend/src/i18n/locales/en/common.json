@@ -826,6 +826,12 @@
     "license": "Apache 2.0",
     "thirdPartyLicenses": "Third-party licenses"
   },
+  "framedRoute": {
+    "title": "This page opens outside the embed",
+    "description": "It can't be shown inside an embedded map or story.",
+    "open": "Open page",
+    "back": "Back to the embed"
+  },
   "notFound": {
     "title": "Page not found",
     "description": "The page you are looking for does not exist or has been moved.",

@@ -801,6 +801,12 @@
       "confirmDescription": "Cela remplace tous les paramètres actuels et est irréversible. Saisissez {{keyword}} pour confirmer."
     }
   },
+  "framedRoute": {
+    "title": "Cette page s'ouvre hors de l'intégration",
+    "description": "Elle ne peut pas s'afficher dans une carte ou un récit intégré.",
+    "open": "Ouvrir la page",
+    "back": "Revenir à l'intégration"
+  },
   "notFound": {
     "title": "Page introuvable",
     "description": "La page que vous recherchez n'existe pas ou a été déplacée.",
