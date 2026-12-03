@@ -36,6 +36,7 @@ from app.core.async_io import (
 )
 from app.modules.auth.dependencies import (
     get_current_active_user,
+    hold_preview_slot,
     require_mode_permission,
     require_permission,
 )
@@ -810,6 +811,7 @@ async def preview_file(
         None, description="Sheet/layer name for multi-layer files"
     ),
     user: Identity = Depends(require_permission("upload")),
+    _preview_slot: None = Depends(hold_preview_slot, scope="function"),
     db: AsyncSession = Depends(get_db),
 ) -> StagedPreviewResponse:
     """Run preview on a staged file and return preview data.

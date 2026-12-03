@@ -1385,7 +1385,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/sources/adapters/arcgis.py": 1084,
     # Source API router debt; each credential door judges its URL's scheme in
     # place. Split discovery, preview and dispatch endpoints before raising further.
-    "backend/app/modules/catalog/sources/router.py": 1722,
+    "backend/app/modules/catalog/sources/router.py": 1723,
     # STAC import door: per-item refusals, failure codes and quicklook draws sit
     # beside the batch loop.
     "backend/app/modules/catalog/sources/stac_router.py": 1058,
@@ -1412,8 +1412,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Ingest API router debt, including the commit door's token scheme check and the
     # commit doors' dataset-count check; split upload, import and registration
     # endpoints before raising further. Each upload door branches once per 3D upload
-    # kind: a 3D Tiles tileset and a COPC point cloud.
-    "backend/app/processing/ingest/router.py": 1699,
+    # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot.
+    "backend/app/processing/ingest/router.py": 1701,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1459,7 +1459,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/embeddings/backfill.py": 909,
     # Reupload preview, compatibility, the file and service review, and staged
     # commit share an endpoint lifecycle and the capability its jobs record.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1758,
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1760,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
@@ -1499,8 +1499,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # lifecycle.
     "backend/app/processing/analysis/tasks.py": 1426,
     # Every credential lane resolves here, with each key scope's route rule and
-    # the pending password change refused at the one chokepoint.
-    "backend/app/modules/auth/dependencies.py": 1060,
+    # the pending password change refused at the one chokepoint, and the
+    # per-account preview slot every preview route holds.
+    "backend/app/modules/auth/dependencies.py": 1069,
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, and the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling.

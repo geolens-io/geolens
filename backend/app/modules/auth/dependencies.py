@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from typing import Annotated, NoReturn
 
 import jwt
@@ -24,6 +24,7 @@ from app.core.statement_timeout import hold_if_anonymous_reads_bound
 from app.modules.auth.models import ApiKey, User
 from app.modules.auth.permissions import get_user_roles
 from app.platform.extensions import get_identity_extension, get_permission_extension
+from app.platform.preview_slots import preview_slot
 from app.platform.request_credential import (
     DATASET_KEY_SCOPE_ROUTES,
     MAP_AUTHOR_KEY_ROUTES,
@@ -940,6 +941,14 @@ async def get_current_active_user(
             detail="Inactive user",
         )
     return current_user
+
+
+async def hold_preview_slot(
+    current_user: Annotated[Identity, Depends(get_current_active_user)],
+) -> AsyncIterator[None]:
+    """Hold one of the caller's preview slots around the route; 429 when all are held."""
+    async with preview_slot(current_user.id):
+        yield
 
 
 async def require_session_credential(
