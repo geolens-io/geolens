@@ -20,6 +20,7 @@ from app.core.processing_port import PendingManifestDataset
 from app.modules.auth.schemas import GroupRef
 from app.modules.catalog.authorization import (
     RESTRICTED_MAP_VISIBILITY,
+    an_account_cannot_read,
     answers_audience_questions,
     groups_lacking_datasets,
     groups_lacking_planned_dataset,
@@ -46,7 +47,7 @@ from app.modules.catalog.maps.service_groups import (
     record_map_groups_change,
     set_map_groups,
 )
-from app.platform.extensions import get_permission_extension
+from app.platform.extensions import RecordAudienceQuery, get_permission_extension
 from app.platform.record_audience import audience_phrase
 
 
@@ -240,18 +241,31 @@ async def layer_sharing_gaps(
     read. The publish never widens a dataset it doesn't publish, and one it
     does publish is judged on the level, status and groups its entry leaves,
     owned by ``publisher_id`` when the entry creates it; either way those
-    readers see the map without the layer. A public map's datasets are
-    judged by the public rule instead."""
+    readers see the map without the layer. On a map shared with the
+    organization, the datasets the permission authority narrows get one
+    A056 for the map instead. A public map's datasets are judged by the
+    public rule instead."""
     messages = []
     if visibility == "internal":
+        # The organization reads only a published, internal or public
+        # dataset, and the permission authority may keep accounts from one.
+        reached = [
+            layer
+            for layer in shown
+            if layer.record_status == "published"
+            and layer.visibility in ("internal", "public")
+        ]
+        narrowed = await _narrowed_datasets(session, reached, publisher_id)
         for layer in shown:
-            # The organization reads only a published, internal or public
-            # dataset, as the permission check does.
-            organization_reads = layer.record_status == "published" and (
-                layer.visibility in ("internal", "public")
-            )
-            if not organization_reads:
+            if layer not in reached:
                 messages.append(_gap(layer, audience_phrase("internal")))
+        kept = dict.fromkeys(
+            dataset
+            for dataset in (replace(layer, key=None) for layer in reached)
+            if dataset in narrowed
+        )
+        if kept:
+            messages.append(_policy_gap([dataset.title for dataset in kept]))
     elif visibility == RESTRICTED_MAP_VISIBILITY and groups and shown:
         # An authority that can't answer would have every group lack every
         # layer.
@@ -286,16 +300,47 @@ async def layer_sharing_gaps(
     return messages
 
 
-def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
-    layer = (
-        f"Layer {short(shown.key)}"
-        if shown.key is not None
-        else "A layer added in GeoLens"
+async def _narrowed_datasets(
+    session: AsyncSession, layers: Sequence[ShownDataset], publisher_id: uuid.UUID
+) -> set[ShownDataset]:
+    """The datasets of ``layers``, without their keys, that the permission
+    authority keeps from some active account, each as the publish leaves it.
+    An empty set under an authority that can't answer, which would have
+    every layer count."""
+    if not answers_audience_questions(get_permission_extension()):
+        return set()
+    datasets = list(dict.fromkeys(replace(layer, key=None) for layer in layers))
+    kept_out = await an_account_cannot_read(
+        session,
+        [
+            (
+                RecordAudienceQuery(
+                    dataset_id=dataset.dataset_id,
+                    record_id=None,
+                    owner_id=publisher_id if dataset.planned else None,
+                    visibility=dataset.visibility,
+                    record_status=dataset.record_status,
+                    group_ids=dataset.groups,
+                ),
+                dataset.planned,
+            )
+            for dataset in datasets
+        ],
     )
+    return {dataset for dataset, out in zip(datasets, kept_out, strict=True) if out}
+
+
+def _layer_name(shown: ShownDataset) -> str:
+    if shown.key is not None:
+        return f"Layer {short(shown.key)}"
+    return "A layer added in GeoLens"
+
+
+def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
     return message(
         SHARING_KEPT,
         "warning",
-        f"{layer}: the dataset {short(shown.title)!r} isn't "
+        f"{_layer_name(shown)}: the dataset {short(shown.title)!r} isn't "
         f"shared with {audience}, so those who can't read it won't see the "
         "layer.",
         fix=(
@@ -305,6 +350,35 @@ def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
             else "Share the dataset in GeoLens, or lower the Sharing level."
         ),
         layer=shown.key,
+    )
+
+
+# Leaves room for the quotes inside the cut ``listed`` makes to each name. A
+# title dense with escaped characters can still lose its closing quote there;
+# it stays on one line either way.
+_QUOTED_TITLE_LENGTH = 48
+
+
+def _policy_gap(titles: Sequence[str]) -> dict[str, Any]:
+    """One map-level A056 naming, once per dataset, those already shared with
+    the organization that the permission authority doesn't admit every
+    account to. The authority answers per dataset, so the consequence is too."""
+    quoted = [repr(short(title, _QUOTED_TITLE_LENGTH)) for title in titles]
+    if len(quoted) == 1:
+        text = f"the dataset {listed(quoted)}, so they won't see its layers."
+        fix = "Check the dataset's access policy, or lower the map's Sharing level."
+    else:
+        text = (
+            f"the datasets {listed(quoted)}; an account kept from one of them "
+            "won't see its layers."
+        )
+        fix = "Check those datasets' access policy, or lower the map's Sharing level."
+    return message(
+        SHARING_KEPT,
+        "warning",
+        f"On this map, your organization's access policy may keep some accounts "
+        f"from {text}",
+        fix=fix,
     )
 
 

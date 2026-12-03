@@ -1546,12 +1546,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # extension's.
     "backend/app/modules/catalog/features/service.py": 2032,
     # Dataset visibility, the VRT member counts and extents each requester may
-    # see, which groups can't read a dataset, as stored or as a publish plans
-    # it, and whether one dataset's readers reach past another's, today or by
-    # its sharing rules, as stored or as a publish plans either end, share the
-    # permission extension's one audience; map reads, and which groups can't
-    # read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1620,
+    # see, which groups or accounts can't read a dataset, as stored or as a
+    # publish plans it, and whether one dataset's readers reach past another's,
+    # today or by its sharing rules, as stored or as a publish plans either
+    # end, share the permission extension's one audience; map reads, and which
+    # groups can't read a map, share the one map guard beside it.
+    "backend/app/modules/catalog/authorization.py": 1714,
 }
 
 
