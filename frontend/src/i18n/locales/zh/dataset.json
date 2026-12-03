@@ -259,6 +259,9 @@
     "system": "系统",
     "changed": "已更改：",
     "changedFields": "已更改：{{fields}}",
+    "retentionClearedMissing": "保留期限已关闭：列 {{column}} 不存在",
+    "retentionClearedNotTemporal": "保留期限已关闭：列 {{column}} 不再是日期或时间戳",
+    "retentionClearedOther": "保留期限已关闭：列 {{column}} 已无法使用",
     "actions": {
       "metadataEdit": "元数据已更新",
       "datasetDelete": "数据集已删除",
