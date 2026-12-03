@@ -305,8 +305,8 @@ async def _narrowed_datasets(
 ) -> set[ShownDataset]:
     """The datasets of ``layers``, without their keys, that the permission
     authority keeps from some active account, each as the publish leaves it.
-    None under an authority that can't answer, which would have every layer
-    count."""
+    An empty set under an authority that can't answer, which would have
+    every layer count."""
     if not answers_audience_questions(get_permission_extension()):
         return set()
     datasets = list(dict.fromkeys(replace(layer, key=None) for layer in layers))
@@ -353,8 +353,9 @@ def _gap(shown: ShownDataset, audience: str) -> dict[str, Any]:
     )
 
 
-# Short enough that a quoted title keeps its closing quote inside the cut
-# ``listed`` makes to each name.
+# Leaves room for the quotes inside the cut ``listed`` makes to each name. A
+# title dense with escaped characters can still lose its closing quote there;
+# it stays on one line either way.
 _QUOTED_TITLE_LENGTH = 48
 
 
