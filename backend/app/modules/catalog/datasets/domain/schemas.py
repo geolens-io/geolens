@@ -19,6 +19,7 @@ from app.platform.value_labels import (
     MAX_VALUE_LABELS,
     is_storable_text,
 )
+from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
 from app.core.text import normalize_nfc as _nfc
 from app.core.text import reject_html_markup as _reject_markup
 from app.modules.auth.schemas import GroupRef
@@ -545,6 +546,17 @@ class DatasetResponse(BaseModel):
         description=(
             "none, drifted, or unknown. Set at refresh commit from the "
             "schema diff; 'unknown' until a refresh has run."
+        ),
+    )
+    feature_id_issue: str | None = Field(
+        default=None,
+        description=(
+            f"{FEATURE_IDS_REPEAT} when rows of this dataset's view, "
+            "materialized view or foreign table share a gid or have none, so "
+            "reads by feature id can return the wrong row; "
+            f"{FEATURE_IDS_UNVERIFIED} when the check could not finish. Null "
+            "when no issue is recorded: a table, a view checked and found "
+            "unique, or a view not checked since this field was added."
         ),
     )
     # Computed at read time from last_refreshed_at, the record's

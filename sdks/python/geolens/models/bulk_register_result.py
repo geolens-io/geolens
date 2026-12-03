@@ -24,6 +24,8 @@ class BulkRegisterResult:
         dataset_id (None | Unset | UUID): ID of the created dataset on success.
         title (None | str | Unset): Title of the created dataset on success.
         error (None | str | Unset): Error message on failure.
+        refusal_code (None | str | Unset): Stable code for a known refusal, beside its English message:
+            source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.
     """
 
     table_name: str
@@ -31,6 +33,7 @@ class BulkRegisterResult:
     dataset_id: None | Unset | UUID = UNSET
     title: None | str | Unset = UNSET
     error: None | str | Unset = UNSET
+    refusal_code: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +61,12 @@ class BulkRegisterResult:
         else:
             error = self.error
 
+        refusal_code: None | str | Unset
+        if isinstance(self.refusal_code, Unset):
+            refusal_code = UNSET
+        else:
+            refusal_code = self.refusal_code
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -72,6 +81,8 @@ class BulkRegisterResult:
             field_dict["title"] = title
         if error is not UNSET:
             field_dict["error"] = error
+        if refusal_code is not UNSET:
+            field_dict["refusal_code"] = refusal_code
 
         return field_dict
 
@@ -117,12 +128,22 @@ class BulkRegisterResult:
 
         error = _parse_error(d.pop("error", UNSET))
 
+        def _parse_refusal_code(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        refusal_code = _parse_refusal_code(d.pop("refusal_code", UNSET))
+
         bulk_register_result = cls(
             table_name=table_name,
             status=status,
             dataset_id=dataset_id,
             title=title,
             error=error,
+            refusal_code=refusal_code,
         )
 
         bulk_register_result.additional_properties = d

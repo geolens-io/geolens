@@ -536,23 +536,41 @@ async def get_sample_values(
     union_sql = " UNION ALL ".join(union_branches)
     # BERNOULLI(10) for representative sampling on large tables; small
     # tables (<500 rows) may return 0 rows from it, so fall back to LIMIT.
+    # PostgreSQL refuses TABLESAMPLE on a view or foreign table, which gets
+    # the first rows instead.
     tbl = _qtable(table_name, schema=schema)
+    relkind = await session.scalar(
+        text(
+            "SELECT relkind::text FROM pg_class WHERE oid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:t AS text)))"
+        ),
+        {"schema": schema, "t": table_name},
+    )
+    samplable = relkind in ("r", "p", "m")
+    tablesample = (
+        "  TABLESAMPLE BERNOULLI ("
+        "    CASE WHEN (SELECT c.reltuples FROM pg_class c "
+        "      JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "      WHERE c.relname = :t AND n.nspname = :schema) > 500"
+        "         THEN 10 ELSE 100 END"
+        "  )"
+        if samplable
+        else ""
+    )
     query = (
         f"WITH sampled AS ("
         f"  SELECT {select_cols} FROM {tbl}"
-        f"  TABLESAMPLE BERNOULLI ("
-        f"    CASE WHEN (SELECT c.reltuples FROM pg_class c "
-        f"      JOIN pg_namespace n ON n.oid = c.relnamespace "
-        f"      WHERE c.relname = :t AND n.nspname = :schema) > 500"
-        f"         THEN 10 ELSE 100 END"
-        f"  ) LIMIT :sample_size"
+        f"{tablesample} LIMIT :sample_size"
         f") "
         f"{union_sql}"
     )
+    binds = {"sample_size": sample_size}
+    if samplable:
+        binds.update(t=table_name, schema=schema)
 
     rows = await session.execute(
         # codeql[py/sql-injection] table via _qtable, columns via quote_ident_for_text (metadata_sql.py)
-        text(query).bindparams(sample_size=sample_size, t=table_name, schema=schema)
+        text(query).bindparams(**binds)
     )
 
     result: dict[str, list[str]] = {}

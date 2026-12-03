@@ -35,6 +35,8 @@ from app.core.db.tenant_session import defer_async_with_tenant
 from app.platform.request_credential import refuse_publish_key
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.extensions import get_processing_port
+from app.core.db.feature_ids import FEATURE_IDS_REPEAT
+from app.processing.ingest.gid_uniqueness import feature_id_issue
 from app.processing.ingest.metadata import (
     GID_UNUSABLE_SQL,
     add_4326_column,
@@ -48,6 +50,7 @@ from app.processing.ingest.metadata import (
     probe_gid,
 )
 from app.processing.ingest.schemas import (
+    REPEATED_GID_CODE,
     UNDECLARED_SRID_CODE,
     UNUSABLE_GID_CODE,
     DiscoveredTable,
@@ -98,6 +101,20 @@ UNUSABLE_GID_REASON = (
     "inherits from. This table does not meet that. Add or fix the gid "
     "column, or rename one GeoLens can't use so it can add its own, then "
     "register the table."
+)
+
+
+class RepeatedGidRefusal(ValueError):
+    """Registration's refusal of a relation whose gid repeats or is missing."""
+
+    code = REPEATED_GID_CODE
+
+
+REPEATED_GID_REASON = (
+    "Some of its rows share a gid or have none, and GeoLens identifies "
+    "features by gid, so it would serve one feature in place of another. Give "
+    "every row a gid of its own that does not change, such as the key of its "
+    "base table or another persistent integer, then register it."
 )
 
 
@@ -738,15 +755,18 @@ async def create_ingest_job(
     return job
 
 
-def registration_failure_reason(exc: Exception, table_name: str) -> str:
-    """What a failed bulk registration item reports: its refusal or a code."""
+def registration_failure(exc: Exception, table_name: str) -> dict[str, str | None]:
+    """A failed bulk item's ``error`` (its refusal or a code) and ``refusal_code``."""
     if not is_composed_exception(exc):
         logger.error(
             "Unexpected error during bulk table registration",
             table_name=table_name,
             exc_info=exc,
         )
-    return redact_failure_reason(exc)
+    return {
+        "error": redact_failure_reason(exc),
+        "refusal_code": exc.code if isinstance(exc, RepeatedGidRefusal) else None,
+    }
 
 
 def _step_refusal(message: str, exc: Exception) -> ValueError:
@@ -763,13 +783,23 @@ def _step_refusal(message: str, exc: Exception) -> ValueError:
 
 async def _ensure_keyable_gid(
     session: AsyncSession, table_name: str, *, schema: str
-) -> None:
-    """Refuse a ``gid`` readers cannot key features on; add one where there is none."""
+) -> str | None:
+    """Refuse a ``gid`` readers cannot key features on; add one where there is none.
+
+    Returns the ``feature_id_issue`` a view's ``gid`` leaves on its dataset.
+    """
     keyable = await probe_gid(session, table_name, schema=schema)
     if keyable is False:
         raise ValueError(
             f"Table '{table_name}' cannot be registered. {UNUSABLE_GID_REASON}"
         )
+    if keyable:
+        issue = await feature_id_issue(session, table_name, schema=schema)
+        if issue == FEATURE_IDS_REPEAT:
+            raise RepeatedGidRefusal(
+                f"'{table_name}' cannot be registered. {REPEATED_GID_REASON}"
+            )
+        return issue
     if keyable is None:
         try:
             async with session.begin_nested():
@@ -778,6 +808,7 @@ async def _ensure_keyable_gid(
             raise _step_refusal(
                 f"Failed to add a gid column to '{table_name}'", exc
             ) from exc
+    return None
 
 
 async def register_existing_table(
@@ -942,7 +973,7 @@ async def register_existing_table(
             f"Table '{table_name}' cannot be registered. {UNDECLARED_SRID_REASON}"
         )
 
-    await _ensure_keyable_gid(session, table_name, schema=_schema)
+    gid_issue = await _ensure_keyable_gid(session, table_name, schema=_schema)
 
     if has_geom:
         if not has_4326:
@@ -1007,6 +1038,7 @@ async def register_existing_table(
         visibility=request.visibility,
         ingestion=ingestion,
     )
+    dataset.feature_id_issue = gid_issue
 
     # Registration serves from the live table, so the origin is that table:
     # schema-qualified name only, no host/port/DSN/credential.

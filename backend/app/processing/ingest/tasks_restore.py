@@ -21,6 +21,10 @@ from app.platform.catalog_locks import CATALOG_LOCK_CONFLICT_CODE, CatalogLockCo
 from app.platform.dataset_origin import KEEP, SourceBinding, classify_origin, restamp
 from app.platform.jobs.models import EXPECTED_PREVIOUS_VERSION_KEY
 from app.processing.ingest import catalog_projection
+from app.processing.ingest.gid_uniqueness import (
+    recheck_feature_id_issue,
+    store_feature_id_issue,
+)
 from app.processing.ingest.publication import (
     PUBLISH,
     Failure,
@@ -208,6 +212,15 @@ class _RestorePreviousVersion:
         # Restore keeps the current attribute metadata, titles and code labels alike.
         schema_diff = await catalog_projection.project(
             session, dataset, self.measurement, field_labels=None
+        )
+        # A replacement keeps a plain view as it keeps a table, so the
+        # relation restored can be a view whose gid repeats.
+        await store_feature_id_issue(
+            session,
+            dataset,
+            await recheck_feature_id_issue(
+                session, dataset.table_name, schema=_current_tenant_schema()
+            ),
         )
         await stamp_kept_versions(session, dataset, replaced)
         dataset.current_version = replaced + 1

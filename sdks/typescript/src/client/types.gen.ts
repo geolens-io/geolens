@@ -2244,6 +2244,12 @@ export type BulkRegisterResult = {
      * Error message on failure.
      */
     error?: string | null;
+    /**
+     * Refusal Code
+     *
+     * Stable code for a known refusal, beside its English message: source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.
+     */
+    refusal_code?: string | null;
 };
 
 /**
@@ -5065,6 +5071,12 @@ export type DatasetResponse = {
      * none, drifted, or unknown. Set at refresh commit from the schema diff; 'unknown' until a refresh has run.
      */
     schema_drift_status?: string;
+    /**
+     * Feature Id Issue
+     *
+     * feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
+     */
+    feature_id_issue?: string | null;
     /**
      * Source Freshness
      *

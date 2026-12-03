@@ -1346,5 +1346,11 @@
     "confirmDescription_other": "{{formattedCount}} rows are older than {{cutoff}}. Hourly runs delete them in batches, so a large backlog can take several runs. This cannot be undone.",
     "confirmDescription_many": "{{formattedCount}} rows are older than {{cutoff}}. Hourly runs delete them in batches, so a large backlog can take several runs. This cannot be undone.",
     "confirmAction": "Delete and save"
+  },
+  "featureIds": {
+    "repeatTitle": "Feature ids repeat or are missing",
+    "repeatDescription": "Some rows of this view share a gid or have none, so maps, feature lists and the OGC API can show one feature in place of another or leave one out. Give every row a gid of its own that does not change, such as the key of its base table, then refresh the dataset.",
+    "unverifiedTitle": "Feature ids not verified",
+    "unverifiedDescription": "GeoLens could not finish checking whether every row of this view has a gid of its own. If two rows share one, or a row has none, maps, feature lists and the OGC API can show one feature in place of another or leave one out."
   }
 }

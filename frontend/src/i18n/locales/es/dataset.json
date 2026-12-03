@@ -1346,5 +1346,11 @@
     "confirmDescription_other": "{{formattedCount}} filas son anteriores a {{cutoff}}. Las ejecuciones horarias las eliminan por lotes, así que un volumen grande puede llevar varias ejecuciones. No se puede deshacer.",
     "confirmDescription_many": "{{formattedCount}} filas son anteriores a {{cutoff}}. Las ejecuciones horarias las eliminan por lotes, así que un volumen grande puede llevar varias ejecuciones. No se puede deshacer.",
     "confirmAction": "Eliminar y guardar"
+  },
+  "featureIds": {
+    "repeatTitle": "Identificadores de entidad repetidos o ausentes",
+    "repeatDescription": "Algunas filas de esta vista comparten un gid o no tienen ninguno, por lo que los mapas, las listas de entidades y la API OGC pueden mostrar una entidad en lugar de otra u omitirla. Asigne a cada fila un gid propio que no cambie, como la clave de su tabla base, y luego actualice el conjunto de datos.",
+    "unverifiedTitle": "Identificadores de entidad sin verificar",
+    "unverifiedDescription": "GeoLens no pudo terminar de comprobar si cada fila de esta vista tiene un gid propio. Si dos filas comparten uno, o una fila no tiene ninguno, los mapas, las listas de entidades y la API OGC pueden mostrar una entidad en lugar de otra u omitirla."
   }
 }

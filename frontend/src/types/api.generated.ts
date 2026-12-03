@@ -8414,6 +8414,11 @@ export interface components {
              * @description Error message on failure.
              */
             error?: string | null;
+            /**
+             * Refusal Code
+             * @description Stable code for a known refusal, beside its English message: source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.
+             */
+            refusal_code?: string | null;
         };
         /** BulkRevokeRequest */
         BulkRevokeRequest: {
@@ -10513,6 +10518,11 @@ export interface components {
              * @default unknown
              */
             schema_drift_status: string;
+            /**
+             * Feature Id Issue
+             * @description feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
+             */
+            feature_id_issue?: string | null;
             /**
              * Source Freshness
              * @description fresh, due, overdue, or unknown, computed from last_refreshed_at against the declared update_frequency: due past one declared period, overdue past two. 'unknown' when the origin cannot be refreshed at all (created), when no cadence is declared (asNeeded, irregular, notPlanned, unknown), or when nothing has been refreshed yet. Advisory only; never blocks an operation. Distinct from the quality score's own freshness, which measures quality_detail.computed_at rather than the source.

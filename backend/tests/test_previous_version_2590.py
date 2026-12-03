@@ -2247,3 +2247,140 @@ async def test_a_raised_limit_holds_at_the_very_next_replacement(
         )
         await session.commit()
         await _cleanup(session, dataset)
+
+
+async def test_a_restore_clears_the_feature_id_flag(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """Restoring a kept table clears the feature id flag the live relation carried."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": "feature_ids_repeat", "id": dataset.id},
+        )
+        await session.commit()
+
+        await _restore(
+            client,
+            admin_auth_header,
+            session,
+            dataset,
+            1,
+            **{"app.processing.ingest.publication.run_publish_followups": AsyncMock()},
+        )
+
+        assert await _names(session, dataset.table_name) == ["New York"]
+        assert (
+            await session.scalar(
+                text("SELECT feature_id_issue FROM catalog.datasets WHERE id = :id"),
+                {"id": dataset.id},
+            )
+            is None
+        )
+    finally:
+        await _cleanup(session, dataset)
+
+
+async def test_a_restored_view_is_checked_for_repeated_feature_ids(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A nonspatial view a replacement kept, restored after its gid started repeating, is flagged."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    base = f"{dataset.table_name}_base"
+    await session.execute(
+        text(f'ALTER TABLE "data"."{dataset.table_name}" RENAME TO "{base}"')
+    )
+    await session.execute(
+        text(
+            f'CREATE VIEW "data"."{dataset.table_name}" AS '
+            f'SELECT 1 AS gid, name FROM "data"."{base}"'
+        )
+    )
+    await session.commit()
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        kept = previous_version_table(dataset.table_name, dataset.id, 1)
+        assert (
+            await session.scalar(
+                text("SELECT relkind::text FROM pg_class WHERE oid = to_regclass(:t)"),
+                {"t": f'"data"."{kept}"'},
+            )
+            == "v"
+        )
+        await session.execute(
+            text(
+                f'INSERT INTO "data"."{base}" (geom, geom_4326, name) SELECT geom, geom_4326, name FROM "data"."{base}"'
+            )
+        )
+        await session.commit()
+
+        await _restore(
+            client,
+            admin_auth_header,
+            session,
+            dataset,
+            1,
+            **{"app.processing.ingest.publication.run_publish_followups": AsyncMock()},
+        )
+
+        assert (
+            await session.scalar(
+                text("SELECT feature_id_issue FROM catalog.datasets WHERE id = :id"),
+                {"id": dataset.id},
+            )
+            == "feature_ids_repeat"
+        )
+    finally:
+        await session.rollback()
+        await session.execute(text(f'DROP TABLE IF EXISTS "data"."{base}" CASCADE'))
+        await session.commit()
+        await _cleanup(session, dataset)
+
+
+async def test_a_restored_table_whose_kind_cannot_be_read_stays_unflagged(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A restore whose feature id check cannot read the relation kind leaves the cleared flag cleared."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": "feature_ids_repeat", "id": dataset.id},
+        )
+        await session.commit()
+
+        async def _failing_lookup(session, table_name, *, schema):
+            await session.execute(text("SELECT 1 / 0"))
+
+        await _restore(
+            client,
+            admin_auth_header,
+            session,
+            dataset,
+            1,
+            **{
+                "app.processing.ingest.publication.run_publish_followups": AsyncMock(),
+                "app.processing.ingest.gid_uniqueness._relkind": _failing_lookup,
+            },
+        )
+
+        assert await _names(session, dataset.table_name) == ["New York"]
+        assert (
+            await session.scalar(
+                text("SELECT feature_id_issue FROM catalog.datasets WHERE id = :id"),
+                {"id": dataset.id},
+            )
+            is None
+        )
+    finally:
+        await _cleanup(session, dataset)

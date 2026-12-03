@@ -10,6 +10,7 @@ import { ApiError } from '@/api/client';
 import { useDataset, useUpdateDataset, useSetTargetStatus, useValidation, useDatasetRefreshWatch } from '@/components/dataset/hooks/use-dataset';
 import { useDatasetJobStatus } from '@/components/import/hooks/use-ingest';
 import { IngestWarningsBanner } from '@/components/import/IngestWarningsBanner';
+import { FeatureIdIssueBanner } from '@/components/dataset/FeatureIdIssueBanner';
 import { useDatasetEditCapabilities, EDITABLE_FIELDS, type DatasetEditField } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
 import { useFeatureGid } from '@/components/dataset/hooks/use-feature-gid';
@@ -630,6 +631,7 @@ export function DatasetPage() {
       {datasetJob?.status === 'complete' && (
         <IngestWarningsBanner key={datasetJob.id} job={datasetJob} compact className="mb-3" />
       )}
+      <FeatureIdIssueBanner issue={dataset.feature_id_issue} className="mb-3" />
 
       {/* Hero Data Grid for table datasets (no map) */}
       {isTable && <TableHero />}

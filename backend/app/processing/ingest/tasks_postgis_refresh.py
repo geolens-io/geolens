@@ -35,6 +35,10 @@ from app.platform.dataset_origin import (
     read_source,
 )
 from app.processing.ingest.catalog_projection import measure, project
+from app.processing.ingest.gid_uniqueness import (
+    recheck_feature_id_issue,
+    store_feature_id_issue,
+)
 from app.processing.ingest.publication import (
     PUBLISH,
     DatasetDeleted,
@@ -496,6 +500,7 @@ class _PostgisRefresh:
     task = "refresh_postgis"
     staging = False
     raster_row = False
+    keeps_relation = True
     catalog_event = "postgis_refresh_catalog"
 
     def __init__(self, *, dataset_id: str):
@@ -599,6 +604,12 @@ class _PostgisRefresh:
                         "refresh again.",
                         error_code=UNUSABLE_GID_CODE,
                     )
+                # Flagged, never refused: the relation is already served, and
+                # failing the refresh would keep stale counts too. The check
+                # rolls back its own savepoint, so the measurement still runs.
+                self.feature_id_issue = await recheck_feature_id_issue(
+                    session, table_name, schema=schema
+                )
                 self.measurement = await measure(
                     session, dataset, table=table_name, schema=schema
                 )
@@ -645,6 +656,7 @@ class _PostgisRefresh:
         # this strategy is the only writer of its origin kind's verdict.
         dataset.source_health = _HEALTHY
         dataset.source_health_detail = None
+        await store_feature_id_issue(session, dataset, self.feature_id_issue)
         dataset.last_refreshed_at = datetime.now(timezone.utc)
         # No data moved, so no version; the run dates the contact.
         return Published(

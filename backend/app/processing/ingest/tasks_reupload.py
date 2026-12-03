@@ -442,6 +442,11 @@ class _LiveComparison:
     def unchanged(self) -> bool:
         return bool(self.verification and self.verification.get("data_unchanged"))
 
+    @property
+    def keeps_relation(self) -> bool:
+        # An unchanged run installs nothing, so the live relation keeps its flag.
+        return self.unchanged
+
     async def _digest_staged(self, session, *, has_geometry: bool) -> None:
         """Digest the staged table in a savepoint; on an error nothing is compared."""
         from app.processing.ingest.metadata import compute_table_content_digest

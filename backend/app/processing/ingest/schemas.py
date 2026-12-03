@@ -593,6 +593,9 @@ UNDECLARED_SRID_CODE = "source_srid_undeclared"
 # refresh that finds one fails its run with the same code.
 UNUSABLE_GID_CODE = "source_gid_unusable"
 
+# Registration's refusal for a view whose gid repeats or is missing on a row.
+REPEATED_GID_CODE = "source_gid_repeated"
+
 
 class DiscoveredTable(BaseModel):
     table_name: str = Field(description="PostgreSQL table name in the `data` schema.")
@@ -654,6 +657,14 @@ class BulkRegisterResult(BaseModel):
         default=None, description="Title of the created dataset on success."
     )
     error: str | None = Field(default=None, description="Error message on failure.")
+    refusal_code: str | None = Field(
+        default=None,
+        description=(
+            f"Stable code for a known refusal, beside its English message: "
+            f"{REPEATED_GID_CODE} when a view's gid repeats or is missing on a "
+            "row. Null for any other outcome."
+        ),
+    )
 
 
 class BulkRegisterResponse(BaseModel):

@@ -58,6 +58,7 @@ from app.platform.refresh.service import (
     record_refresh_failure,
     record_refresh_success,
 )
+from app.processing.ingest.gid_uniqueness import store_feature_id_issue
 from app.processing.ingest.manifest_dataset_fields import (
     as_publish_key,
     load_submitter,
@@ -589,6 +590,11 @@ async def _publish(strategy: ReplacementStrategy, attempt: _Attempt) -> bool:
             job,
             capability=(job.user_metadata or {}).get(ADMITTED_CAPABILITY_METADATA_KEY),
         )
+        # The flag describes the relation being replaced. A strategy that
+        # publishes the relation it already served keeps it, and one whose
+        # relation can be a view stores its own check's verdict.
+        if not getattr(strategy, "keeps_relation", False):
+            await store_feature_id_issue(session, dataset, None)
         published = await strategy.write(session, dataset)
         if published.tiles_changed:
             await bump_tile_cache_version_on(session, dataset)

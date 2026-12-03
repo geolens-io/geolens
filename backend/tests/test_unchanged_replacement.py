@@ -356,3 +356,30 @@ async def test_a_live_write_after_the_digest_is_not_unchanged(test_db_session):
         await session.execute(text(f'DROP TABLE IF EXISTS "data"."{staged}"'))
         await session.commit()
         await _cleanup(session, seeded)
+
+
+async def test_an_unchanged_file_reupload_keeps_the_feature_id_flag(test_db_session):
+    """A re-upload that installs nothing leaves the live relation's flag; a real replacement clears it."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    flag = text("SELECT feature_id_issue FROM catalog.datasets WHERE id = :id")
+    try:
+        await _replace(session, dataset, admin_id, ["paris", "london"])
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": "feature_ids_repeat", "id": dataset.id},
+        )
+        await session.commit()
+
+        job = await _replace(session, dataset, admin_id, ["london", "paris"])
+
+        assert (await _run_of(session, job.id)).verification["data_unchanged"] is True
+        assert await session.scalar(flag, {"id": dataset.id}) == "feature_ids_repeat"
+
+        await _replace(session, dataset, admin_id, ["paris"])
+
+        assert await session.scalar(flag, {"id": dataset.id}) is None
+    finally:
+        await _cleanup(session, dataset)

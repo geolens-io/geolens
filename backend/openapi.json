@@ -3713,6 +3713,18 @@
             ],
             "description": "Error message on failure.",
             "title": "Error"
+          },
+          "refusal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable code for a known refusal, beside its English message: source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.",
+            "title": "Refusal Code"
           }
         },
         "required": [
@@ -8543,6 +8555,18 @@
             "description": "none, drifted, or unknown. Set at refresh commit from the schema diff; 'unknown' until a refresh has run.",
             "title": "Schema Drift Status",
             "type": "string"
+          },
+          "feature_id_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.",
+            "title": "Feature Id Issue"
           },
           "source_freshness": {
             "default": "unknown",

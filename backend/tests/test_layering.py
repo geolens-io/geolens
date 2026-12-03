@@ -1432,7 +1432,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # that lets a refresh or file re-upload of unchanged data publish nothing,
     # the rebuild of geometry from the columns a dataset's was built from, and
     # the task names that keep earlier workers off newer replacements.
-    "backend/app/processing/ingest/tasks_reupload.py": 2017,
+    "backend/app/processing/ingest/tasks_reupload.py": 2022,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under.
@@ -1485,16 +1485,17 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/admin/service.py": 1090,
     # Ingest admission, staging, job settlement and table registration share one
     # orchestration boundary. Registration creates geom_4326 as a stored
-    # generated column rather than filling it with a full-table UPDATE.
-    "backend/app/processing/ingest/service.py": 1607,
+    # generated column rather than filling it with a full-table UPDATE, and
+    # refuses a view whose gid repeats, with a code a client can localize.
+    "backend/app/processing/ingest/service.py": 1639,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
-    # its catalog writes.
-    "backend/app/processing/ingest/tasks_postgis_refresh.py": 704,
+    # its catalog writes, the feature id flag among them.
+    "backend/app/processing/ingest/tasks_postgis_refresh.py": 716,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2033,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2045,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
-    "backend/app/modules/catalog/datasets/domain/models.py": 1003,
+    "backend/app/modules/catalog/datasets/domain/models.py": 1011,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
     "backend/app/processing/analysis/tasks.py": 1426,

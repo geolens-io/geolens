@@ -44,3 +44,9 @@ GID_UNUSABLE_SQL = """(
         )
     )
 )"""
+
+# ``datasets.feature_id_issue`` values, for a view, materialized view or
+# foreign table whose ``gid`` no constraint proves present and unique. NULL
+# means no check has recorded a problem, which includes one not yet checked.
+FEATURE_IDS_REPEAT = "feature_ids_repeat"
+FEATURE_IDS_UNVERIFIED = "feature_ids_unverified"

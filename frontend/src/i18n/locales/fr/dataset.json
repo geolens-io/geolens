@@ -1346,5 +1346,11 @@
     "confirmDescription_other": "{{formattedCount}} lignes sont antérieures au {{cutoff}}. Les exécutions horaires les suppriment par lots, donc un gros volume peut demander plusieurs exécutions. Cette action est irréversible.",
     "confirmDescription_many": "{{formattedCount}} lignes sont antérieures au {{cutoff}}. Les exécutions horaires les suppriment par lots, donc un gros volume peut demander plusieurs exécutions. Cette action est irréversible.",
     "confirmAction": "Supprimer et enregistrer"
+  },
+  "featureIds": {
+    "repeatTitle": "Identifiants d'entité en double ou manquants",
+    "repeatDescription": "Certaines lignes de cette vue partagent un gid ou n'en ont pas : les cartes, les listes d'entités et l'API OGC peuvent afficher une entité à la place d'une autre ou l'omettre. Donnez à chaque ligne un gid qui lui est propre et ne change pas, comme la clé de sa table de base, puis actualisez le jeu de données.",
+    "unverifiedTitle": "Identifiants d'entité non vérifiés",
+    "unverifiedDescription": "GeoLens n'a pas pu terminer de vérifier que chaque ligne de cette vue a un gid qui lui est propre. Si deux lignes en partagent un, ou si une ligne n'en a pas, les cartes, les listes d'entités et l'API OGC peuvent afficher une entité à la place d'une autre ou l'omettre."
   }
 }
