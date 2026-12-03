@@ -24,7 +24,7 @@ async def test_detect_3d_metadata_uses_3d_extent_and_parses_z_bounds():
     session = AsyncMock()
 
     has_geom_result = Mock()
-    has_geom_result.scalar_one.return_value = True
+    has_geom_result.scalars.return_value = ["gid", "geom"]
 
     metadata_result = Mock()
     metadata_result.one_or_none.return_value = SimpleNamespace(
@@ -56,7 +56,7 @@ async def test_detect_3d_metadata_treats_a_measured_column_as_not_3d():
     session = AsyncMock()
 
     has_geom_result = Mock()
-    has_geom_result.scalar_one.return_value = True
+    has_geom_result.scalars.return_value = ["gid", "geom"]
 
     metadata_result = Mock()
     metadata_result.one_or_none.return_value = SimpleNamespace(
@@ -82,7 +82,7 @@ async def test_detect_3d_metadata_returns_2d_defaults_without_extent():
     session = AsyncMock()
 
     has_geom_result = Mock()
-    has_geom_result.scalar_one.return_value = True
+    has_geom_result.scalars.return_value = ["gid", "geom"]
 
     metadata_result = Mock()
     metadata_result.one_or_none.return_value = SimpleNamespace(

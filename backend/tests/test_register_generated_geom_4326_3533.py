@@ -31,7 +31,7 @@ from types import SimpleNamespace
 
 import asyncpg
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.modules.catalog.features.service import (
     get_features,
@@ -40,7 +40,9 @@ from app.modules.catalog.features.service import (
     update_feature,
 )
 from app.processing.ingest.metadata import add_4326_column
+from app.platform.extensions import get_processing_port
 from app.processing.ingest.metadata_projection import _geom_4326_expr
+from app.processing.ingest.service import VIEW_GEOM_4326_REASON, VIEW_GID_REASON
 from tests.factories import get_user_id
 
 pytestmark = [pytest.mark.anyio]
@@ -676,3 +678,185 @@ async def test_feature_edits_work_on_a_generated_geom_4326(test_db_session) -> N
         assert await _features_at(test_db_session, table_name, _THERE) == 1
     finally:
         await _drop(test_db_session, table_name)
+
+
+# ---------------------------------------------------------------------------
+# Views and materialized views, which take no added column or write
+# ---------------------------------------------------------------------------
+
+_VIEW_KINDS = {"VIEW": "view", "MATERIALIZED VIEW": "materialized view"}
+
+
+async def _create_view(session, kind: str, name: str, select: str) -> str:
+    """A base table of two named points and a view over it; returns the base."""
+    base = f"{name}_base"
+    await session.execute(
+        text(
+            f'CREATE TABLE data."{base}" ('
+            f"  gid integer PRIMARY KEY, name text, geom geometry(Point, 4326))"
+        )
+    )
+    await session.execute(
+        text(
+            f'INSERT INTO data."{base}" VALUES '
+            f"(1, 'a', ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)), "
+            f"(2, 'b', ST_SetSRID(ST_MakePoint(:lon, :lat), 4326))"
+        ),
+        {"lon": _HERE[0], "lat": _HERE[1]},
+    )
+    await session.execute(
+        text(f'CREATE {kind} data."{name}" AS {select.format(base=base)}')
+    )
+    await session.commit()
+    return base
+
+
+async def _drop_view(session, kind: str, name: str) -> None:
+    await session.rollback()
+    await session.execute(text(f'DROP {kind} IF EXISTS data."{name}"'))
+    await session.execute(text(f'DROP TABLE IF EXISTS data."{name}_base"'))
+    await session.commit()
+
+
+async def _relation_shape(session, name: str) -> tuple[list[str], int]:
+    """The relation's column names and how many indexes it has."""
+    await session.rollback()
+    columns = (
+        await session.scalars(
+            text(
+                "SELECT attname FROM pg_attribute "
+                "WHERE attrelid = to_regclass(:r) AND attnum > 0 "
+                "AND NOT attisdropped ORDER BY attnum"
+            ),
+            {"r": f"data.{name}"},
+        )
+    ).all()
+    indexes = await session.scalar(
+        text("SELECT count(*) FROM pg_index WHERE indrelid = to_regclass(:r)"),
+        {"r": f"data.{name}"},
+    )
+    return list(columns), indexes
+
+
+@pytest.mark.parametrize("kind", list(_VIEW_KINDS))
+async def test_a_view_that_selects_geom_4326_registers(test_db_session, kind) -> None:
+    """A view or materialized view with gid, geom and geom_4326 registers with its rows, columns and samples."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    name = f"view_reg_{uuid.uuid4().hex[:10]}"
+    await _create_view(
+        test_db_session,
+        kind,
+        name,
+        "SELECT gid, name, geom, ST_Transform(geom, 4326) AS geom_4326 FROM data.{base}",
+    )
+    try:
+        registered = await _register(test_db_session, name, admin_id)
+
+        dataset = await test_db_session.get(
+            get_processing_port().get_dataset_orm_class(), registered.id
+        )
+        assert dataset.feature_count == 2
+        assert [c["name"] for c in dataset.column_info] == ["name"]
+        assert sorted(dataset.sample_values["name"]) == ["a", "b"]
+        assert dataset.geometry_type == "POINT"
+        assert dataset.srid == 4326
+        assert dataset.feature_id_issue is None
+    finally:
+        await _drop_view(test_db_session, kind, name)
+
+
+@pytest.mark.parametrize("kind", list(_VIEW_KINDS))
+async def test_a_view_without_geom_4326_is_refused_untouched(
+    test_db_session, kind
+) -> None:
+    """A view or materialized view with geom and no geom_4326 is refused with what to select, and keeps its shape."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    name = f"view_no4326_{uuid.uuid4().hex[:10]}"
+    await _create_view(
+        test_db_session, kind, name, "SELECT gid, name, geom FROM data.{base}"
+    )
+    before = await _relation_shape(test_db_session, name)
+    try:
+        with pytest.raises(ValueError) as refused:
+            await _register(test_db_session, name, admin_id)
+
+        assert str(refused.value) == (
+            f"'{name}' cannot be registered. "
+            + VIEW_GEOM_4326_REASON.format(kind=_VIEW_KINDS[kind])
+        )
+        assert f"{_geom_4326_expr(3857)} AS geom_4326" in str(refused.value)
+        assert await _relation_shape(test_db_session, name) == before
+        assert (
+            await test_db_session.scalar(
+                select(get_processing_port().get_dataset_orm_class().id).where(
+                    get_processing_port().get_dataset_orm_class().table_name == name
+                )
+            )
+            is None
+        )
+    finally:
+        await _drop_view(test_db_session, kind, name)
+
+
+@pytest.mark.parametrize("kind", list(_VIEW_KINDS))
+async def test_a_view_without_gid_is_refused_untouched(test_db_session, kind) -> None:
+    """A view or materialized view with no gid is refused with what to select, and keeps its shape."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    name = f"view_nogid_{uuid.uuid4().hex[:10]}"
+    await _create_view(
+        test_db_session,
+        kind,
+        name,
+        "SELECT name, geom, geom AS geom_4326 FROM data.{base}",
+    )
+    before = await _relation_shape(test_db_session, name)
+    try:
+        with pytest.raises(ValueError) as refused:
+            await _register(test_db_session, name, admin_id)
+
+        assert str(refused.value) == (
+            f"'{name}' cannot be registered. "
+            + VIEW_GID_REASON.format(kind=_VIEW_KINDS[kind])
+        )
+        assert await _relation_shape(test_db_session, name) == before
+    finally:
+        await _drop_view(test_db_session, kind, name)
+
+
+@pytest.mark.parametrize("kind", list(_VIEW_KINDS))
+async def test_a_view_whose_geom_4326_is_curved_is_refused_and_its_base_kept(
+    test_db_session, kind
+) -> None:
+    """A curved geom_4326 on a view is refused, never linearized through the view into its base table."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    name = f"view_curve_{uuid.uuid4().hex[:10]}"
+    base = f"{name}_base"
+    await test_db_session.execute(
+        text(
+            f'CREATE TABLE data."{base}" (gid integer PRIMARY KEY, '
+            f"geom geometry(Geometry, 4326), geom_4326 geometry(Geometry, 4326))"
+        )
+    )
+    await test_db_session.execute(
+        text(
+            f'INSERT INTO data."{base}" VALUES (1, '
+            f"ST_GeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 4326), "
+            f"ST_GeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 4326))"
+        )
+    )
+    await test_db_session.execute(
+        text(f'CREATE {kind} data."{name}" AS SELECT * FROM data."{base}"')
+    )
+    await test_db_session.commit()
+    try:
+        with pytest.raises(
+            ValueError, match=f"Have the {_VIEW_KINDS[kind]} apply ST_CurveToLine"
+        ):
+            await _register(test_db_session, name, admin_id)
+
+        await test_db_session.rollback()
+        assert await test_db_session.scalar(
+            text(f'SELECT ST_HasArc(geom_4326) FROM data."{base}"')
+        )
+    finally:
+        await _drop_view(test_db_session, kind, name)

@@ -323,7 +323,11 @@ async def rederive_geom_4326(
 
 
 async def linearize_existing_4326(
-    session: AsyncSession, table_name: str, *, schema: str = "data"
+    session: AsyncSession,
+    table_name: str,
+    *,
+    schema: str = "data",
+    view_kind: str | None = None,
 ) -> None:
     """Enforce the geom_4326-is-always-linear invariant on a column we did not write.
 
@@ -344,6 +348,10 @@ async def linearize_existing_4326(
     Only the concrete curve typmods need it, since abstract CURVE/SURFACE
     accept their linear subtypes; rtrim(type,'M') matches M-suffixed
     variants, since no base curve name ends in M.
+
+    ``view_kind`` names a view, materialized view or foreign table, which is
+    only read: nothing is written to it, or through it to the table a view
+    reads, and curved rows are refused as they are for a generated column.
     """
     tref = _qtable(table_name, schema=schema)
     # A STORED GENERATED geom_4326 rejects any UPDATE at parse time, its
@@ -359,16 +367,16 @@ async def linearize_existing_4326(
             ).bindparams(schema=schema, table=table_name)
         )
     ).first()
-    if generated is not None:
-        # A generated column with currently curved rows would register a
-        # dataset broken on every surface with no later fix possible, so it
-        # is refused with the actionable cause. An empty or linear generated
-        # column registers fine; curves in future rows fall under the
-        # registered-table contract, like any external write. The test
-        # ("would linearization change the value", byte for byte) catches
-        # arcs, top-level curve types and curve containers nested in a
-        # GEOMETRYCOLLECTION in one comparison; a type list would miss the
-        # nested case or over-reject linear collections.
+    if generated is not None or view_kind is not None:
+        # Neither a generated column nor a relation other than a table can be
+        # written here, so currently curved rows are refused with the
+        # actionable cause rather than registering a dataset broken on every
+        # surface with no later fix possible. Empty or linear ones register;
+        # curves in later rows fall under the registered-table contract, like
+        # any external write. The test ("would linearization change the
+        # value", byte for byte) catches arcs, top-level curve types and curve
+        # containers nested in a GEOMETRYCOLLECTION in one comparison; a type
+        # list would miss the nested case or over-reject linear collections.
         curved = (
             await session.execute(
                 text(
@@ -380,6 +388,13 @@ async def linearize_existing_4326(
                 )
             )
         ).first()
+        if curved is not None and view_kind is not None:
+            raise ValueError(
+                f"'{table_name}' cannot be registered. Its geom_4326 column "
+                "holds curved geometries, which break tiles, feature reads "
+                f"and analysis. Have the {view_kind} apply ST_CurveToLine to "
+                "it, then register it."
+            )
         if curved is not None:
             raise ValueError(
                 "geom_4326 is a generated column whose expression yields "

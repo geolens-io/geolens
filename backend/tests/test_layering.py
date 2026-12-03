@@ -1408,7 +1408,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/schemas.py": 1638,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
-    "backend/app/processing/ingest/metadata.py": 167,
+    "backend/app/processing/ingest/metadata.py": 169,
     # Ingest API router debt, including the commit door's token scheme check and the
     # commit doors' dataset-count check; split upload, import and registration
     # endpoints before raising further. Each upload door branches once per 3D upload
@@ -1486,11 +1486,13 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Ingest admission, staging, job settlement and table registration share one
     # orchestration boundary. Registration creates geom_4326 as a stored
     # generated column rather than filling it with a full-table UPDATE, and
-    # refuses a view whose gid repeats, with a code a client can localize.
-    "backend/app/processing/ingest/service.py": 1639,
+    # refuses a view whose gid repeats, with a code a client can localize, or
+    # that lacks a gid or geom_4326, which only a table can be given.
+    "backend/app/processing/ingest/service.py": 1735,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
-    # its catalog writes, the feature id flag among them.
-    "backend/app/processing/ingest/tasks_postgis_refresh.py": 716,
+    # its catalog writes, the feature id flag among them. The repair writes only
+    # to a table, never to a view, materialized view or foreign table.
+    "backend/app/processing/ingest/tasks_postgis_refresh.py": 737,
     # Dataset request and verification response families share this public contract.
     "backend/app/modules/catalog/datasets/domain/schemas.py": 2045,
     # Records, datasets and their grant, translation and attribute children map

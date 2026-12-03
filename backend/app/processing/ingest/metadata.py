@@ -52,6 +52,7 @@ from app.processing.ingest.metadata_extent import (
     get_sample_values,  # noqa: F401
     get_table_srid,  # noqa: F401
     promote_z_to_elev,  # noqa: F401
+    relation_column_names,  # noqa: F401
 )
 from app.processing.ingest.metadata_digest import (  # noqa: F401
     compute_table_content_digest,
@@ -162,6 +163,7 @@ __all__ = [
     "promote_z_to_elev",
     "rederive_geom_4326",
     "refresh_attribute_metadata",
+    "relation_column_names",
     "rename_reserved_columns",
     "score_quality",
 ]
