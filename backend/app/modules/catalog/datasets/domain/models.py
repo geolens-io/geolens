@@ -548,7 +548,8 @@ class Dataset(Base):
     # staleness — because the pre-refresh schema is gone once the swap
     # commits, so drift has no live inputs to recompute from.
     schema_drift_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # Set only on a view or materialized view, whose gid no index proves unique.
+    # Set only on a view, materialized view or foreign table, whose gid no
+    # constraint proves present and unique.
     feature_id_issue: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # Dormant tenant_id — nullable, no FK enforcement.

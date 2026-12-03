@@ -513,6 +513,7 @@ class _PostgisRefresh:
 
         from app.core.db import async_session
         from app.platform.extensions import get_processing_port
+        from app.core.db.feature_ids import FEATURE_IDS_UNVERIFIED
         from app.processing.ingest.gid_uniqueness import feature_id_issue
         from app.processing.ingest.metadata import get_declared_srid, probe_gid
         from app.processing.ingest.schemas import (
@@ -600,11 +601,20 @@ class _PostgisRefresh:
                         "refresh again.",
                         error_code=UNUSABLE_GID_CODE,
                     )
-                # A repeat is flagged, not refused: the relation is already
-                # served, and failing the refresh would keep stale counts too.
-                self.feature_id_issue = await feature_id_issue(
-                    session, table_name, schema=schema
-                )
+                # Flagged, never refused: the relation is already served, and
+                # failing the refresh would keep stale counts too. The check
+                # rolls back its own savepoint, so the measurement still runs.
+                try:
+                    self.feature_id_issue = await feature_id_issue(
+                        session, table_name, schema=schema
+                    )
+                except DBAPIError:
+                    logger.warning(
+                        "feature id check failed",
+                        dataset_id=str(self.dataset_uuid),
+                        exc_info=True,
+                    )
+                    self.feature_id_issue = FEATURE_IDS_UNVERIFIED
                 self.measurement = await measure(
                     session, dataset, table=table_name, schema=schema
                 )

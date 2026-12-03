@@ -1348,9 +1348,9 @@
     "confirmAction": "删除并保存"
   },
   "featureIds": {
-    "repeatTitle": "要素 ID 重复",
-    "repeatDescription": "此视图中有两行或多行共用同一个 gid，因此地图、要素列表和 OGC API 可能会把一个要素显示成另一个。请为视图提供在每一行上都唯一的 gid，然后刷新数据集。",
+    "repeatTitle": "要素 ID 重复或缺失",
+    "repeatDescription": "此视图中有些行共用同一个 gid 或没有 gid，因此地图、要素列表和 OGC API 可能会把一个要素显示成另一个，或将其遗漏。请为每一行提供一个属于它自己且不会改变的 gid（例如其基表的主键），然后刷新数据集。",
     "unverifiedTitle": "要素 ID 未验证",
-    "unverifiedDescription": "GeoLens 未能及时检查此视图的每一行是否都有自己的 gid。如果两行共用一个 gid，地图、要素列表和 OGC API 可能会把一个要素显示成另一个。"
+    "unverifiedDescription": "GeoLens 未能完成检查此视图的每一行是否都有自己的 gid。如果两行共用一个 gid，或某一行没有 gid，地图、要素列表和 OGC API 可能会把一个要素显示成另一个，或将其遗漏。"
   }
 }

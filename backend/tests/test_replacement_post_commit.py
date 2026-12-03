@@ -1639,3 +1639,29 @@ async def test_a_vector_replacement_purges_its_tiles_after_the_commit(
         await replacement.run()
 
     assert seen == [(replacement.live_table, "complete")]
+
+
+@pytest.mark.parametrize("kind", ["file", "service"])
+async def test_a_replacement_clears_the_feature_id_flag(replace, kind: str) -> None:
+    """Publishing a replacement table clears the feature id flag the replaced relation carried."""
+    import app.core.db as db_module
+
+    replacement = await replace(kind)
+    async with db_module.async_session() as session:
+        await session.execute(
+            update(Dataset)
+            .where(Dataset.id == replacement.dataset_id)
+            .values(feature_id_issue="feature_ids_repeat")
+        )
+        await session.commit()
+
+    with _quiet_embedding():
+        await replacement.run()
+
+    await _assert_settled_published(replacement)
+    assert (
+        await _fresh_scalar(
+            select(Dataset.feature_id_issue).where(Dataset.id == replacement.dataset_id)
+        )
+        is None
+    )

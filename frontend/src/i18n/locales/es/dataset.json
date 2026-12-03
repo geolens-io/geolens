@@ -1348,9 +1348,9 @@
     "confirmAction": "Eliminar y guardar"
   },
   "featureIds": {
-    "repeatTitle": "Identificadores de entidad repetidos",
-    "repeatDescription": "Dos o más filas de esta vista comparten un gid, por lo que los mapas, las listas de entidades y la API OGC pueden mostrar una entidad en lugar de otra. Asigne a la vista un gid único en cada fila y luego actualice el conjunto de datos.",
+    "repeatTitle": "Identificadores de entidad repetidos o ausentes",
+    "repeatDescription": "Algunas filas de esta vista comparten un gid o no tienen ninguno, por lo que los mapas, las listas de entidades y la API OGC pueden mostrar una entidad en lugar de otra u omitirla. Asigne a cada fila un gid propio que no cambie, como la clave de su tabla base, y luego actualice el conjunto de datos.",
     "unverifiedTitle": "Identificadores de entidad sin verificar",
-    "unverifiedDescription": "GeoLens no pudo comprobar a tiempo si cada fila de esta vista tiene su propio gid. Si dos filas comparten uno, los mapas, las listas de entidades y la API OGC pueden mostrar una entidad en lugar de otra."
+    "unverifiedDescription": "GeoLens no pudo terminar de comprobar si cada fila de esta vista tiene un gid propio. Si dos filas comparten uno, o una fila no tiene ninguno, los mapas, las listas de entidades y la API OGC pueden mostrar una entidad en lugar de otra u omitirla."
   }
 }

@@ -10515,7 +10515,7 @@ export interface components {
             schema_drift_status: string;
             /**
              * Feature Id Issue
-             * @description feature_ids_repeat when two rows of this dataset's view or materialized view share a gid, so reads by feature id can return the wrong row; feature_ids_unverified when the check ran out of time. Null for a table, or for a view checked and found unique.
+             * @description feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
              */
             feature_id_issue?: string | null;
             /**

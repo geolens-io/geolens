@@ -81,6 +81,7 @@ def _make_mock_dataset(record_type: str, title: str = "Test Dataset") -> MagicMo
     ds.source_health = None
     ds.source_health_detail = None
     ds.schema_drift_status = None
+    ds.feature_id_issue = None
     ds.retention_column = None
     ds.retention_days = None
     # _build_raster_metadata reads this into the tile URL's `v=`.

@@ -103,10 +103,10 @@ UNUSABLE_GID_REASON = (
 )
 
 REPEATED_GID_REASON = (
-    "Two or more of its rows share a gid, and GeoLens identifies features by "
-    "gid, so it would serve one feature in place of another. Give the view a "
-    "gid that is unique on every row, for example row_number() over a stable "
-    "order or the key of its base table, then register it."
+    "Some of its rows share a gid or have none, and GeoLens identifies "
+    "features by gid, so it would serve one feature in place of another. Give "
+    "every row a gid of its own that does not change, such as the key of its "
+    "base table or another persistent integer, then register it."
 )
 
 
@@ -786,7 +786,7 @@ async def _ensure_keyable_gid(
         issue = await feature_id_issue(session, table_name, schema=schema)
         if issue == FEATURE_IDS_REPEAT:
             raise ValueError(
-                f"View '{table_name}' cannot be registered. {REPEATED_GID_REASON}"
+                f"'{table_name}' cannot be registered. {REPEATED_GID_REASON}"
             )
         return issue
     if keyable is None:

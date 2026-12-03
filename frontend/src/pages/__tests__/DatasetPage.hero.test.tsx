@@ -766,8 +766,8 @@ describe('DatasetPage feature id warning', () => {
   });
 
   it.each([
-    ['feature_ids_repeat', 'Feature ids repeat', /Give the view a gid that is unique on every row/],
-    ['feature_ids_unverified', 'Feature ids not verified', /could not check in time/],
+    ['feature_ids_repeat', 'Feature ids repeat or are missing', /share a gid or have none/],
+    ['feature_ids_unverified', 'Feature ids not verified', /could not finish checking/],
   ])('warns on a dataset flagged %s', async (issue, title, description) => {
     setup({ feature_id_issue: issue });
 
@@ -786,7 +786,7 @@ describe('DatasetPage feature id warning', () => {
       render(<DatasetPage />, { route: '/datasets/dataset-1' });
     });
 
-    expect(screen.queryByText('Feature ids repeat')).not.toBeInTheDocument();
+    expect(screen.queryByText('Feature ids repeat or are missing')).not.toBeInTheDocument();
     expect(screen.queryByText('Feature ids not verified')).not.toBeInTheDocument();
   });
 });

@@ -2247,3 +2247,40 @@ async def test_a_raised_limit_holds_at_the_very_next_replacement(
         )
         await session.commit()
         await _cleanup(session, dataset)
+
+
+async def test_a_restore_clears_the_feature_id_flag(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """Restoring a kept table clears the feature id flag the live relation carried."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": "feature_ids_repeat", "id": dataset.id},
+        )
+        await session.commit()
+
+        await _restore(
+            client,
+            admin_auth_header,
+            session,
+            dataset,
+            1,
+            **{"app.processing.ingest.publication.run_publish_followups": AsyncMock()},
+        )
+
+        assert await _names(session, dataset.table_name) == ["New York"]
+        assert (
+            await session.scalar(
+                text("SELECT feature_id_issue FROM catalog.datasets WHERE id = :id"),
+                {"id": dataset.id},
+            )
+            is None
+        )
+    finally:
+        await _cleanup(session, dataset)

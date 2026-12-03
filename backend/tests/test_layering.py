@@ -1490,12 +1490,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/service.py": 1628,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them.
-    "backend/app/processing/ingest/tasks_postgis_refresh.py": 711,
+    "backend/app/processing/ingest/tasks_postgis_refresh.py": 721,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2043,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2045,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
-    "backend/app/modules/catalog/datasets/domain/models.py": 1010,
+    "backend/app/modules/catalog/datasets/domain/models.py": 1011,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
     "backend/app/processing/analysis/tasks.py": 1426,

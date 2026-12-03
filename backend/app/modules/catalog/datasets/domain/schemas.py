@@ -551,10 +551,12 @@ class DatasetResponse(BaseModel):
     feature_id_issue: str | None = Field(
         default=None,
         description=(
-            f"{FEATURE_IDS_REPEAT} when two rows of this dataset's view or "
-            "materialized view share a gid, so reads by feature id can return "
-            f"the wrong row; {FEATURE_IDS_UNVERIFIED} when the check ran out of "
-            "time. Null for a table, or for a view checked and found unique."
+            f"{FEATURE_IDS_REPEAT} when rows of this dataset's view, "
+            "materialized view or foreign table share a gid or have none, so "
+            "reads by feature id can return the wrong row; "
+            f"{FEATURE_IDS_UNVERIFIED} when the check could not finish. Null "
+            "when no issue is recorded: a table, a view checked and found "
+            "unique, or a view not checked since this field was added."
         ),
     )
     # Computed at read time from last_refreshed_at, the record's

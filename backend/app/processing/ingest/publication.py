@@ -589,6 +589,9 @@ async def _publish(strategy: ReplacementStrategy, attempt: _Attempt) -> bool:
             job,
             capability=(job.user_metadata or {}).get(ADMITTED_CAPABILITY_METADATA_KEY),
         )
+        # The flag describes a registered view; every other publication puts a
+        # table GeoLens made in its place, and the PostGIS refresh writes its own.
+        dataset.feature_id_issue = None
         published = await strategy.write(session, dataset)
         if published.tiles_changed:
             await bump_tile_cache_version_on(session, dataset)

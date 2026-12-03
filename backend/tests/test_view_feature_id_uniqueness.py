@@ -1,4 +1,4 @@
-"""A view whose gid repeats is refused at registration and flagged on refresh and by the one-off check."""
+"""A view whose gid repeats or is missing is refused at registration and flagged on refresh and by the one-off check."""
 
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ from app.processing.ingest.tasks_postgis_refresh import (
 pytestmark = [
     pytest.mark.anyio,
     pytest.mark.usefixtures("_init_tile_pool_for_tests"),
+    # The one-off check writes every view dataset in the database.
+    pytest.mark.xdist_group("view_feature_ids"),
 ]
 
 _REPEATED = "SELECT * FROM (VALUES (1), (1), (2)) AS t(gid)"
@@ -78,9 +80,10 @@ async def test_a_view_whose_gid_repeats_is_refused(
 
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == (
-            f"View '{view}' cannot be registered. {REPEATED_GID_REASON}"
+            f"'{view}' cannot be registered. {REPEATED_GID_REASON}"
         )
-        assert "unique on every row" in REPEATED_GID_REASON
+        assert "key of its base table" in REPEATED_GID_REASON
+        assert "row_number" not in REPEATED_GID_REASON
         bulk = await client.post(
             "/ingest/register/bulk/",
             json={"tables": [{"table_name": view, "title": "Repeat"}]},
@@ -342,7 +345,7 @@ async def test_a_plain_view_with_an_attribute_and_a_repeated_gid_is_refused(
 
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == (
-            f"View '{view}' cannot be registered. {REPEATED_GID_REASON}"
+            f"'{view}' cannot be registered. {REPEATED_GID_REASON}"
         )
     finally:
         await _drop(test_db_session, view)
@@ -372,3 +375,159 @@ async def test_a_registered_plain_view_that_starts_repeating_is_flagged_on_refre
         assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_REPEAT
     finally:
         await _drop(test_db_session, view)
+
+
+@pytest.mark.parametrize(
+    ("rows", "status"),
+    [("(1), (NULL)", 400), ("(NULL), (NULL), (1)", 400), ("(1), (2)", 201)],
+    ids=["one_null", "two_nulls", "none"],
+)
+async def test_a_view_with_a_row_without_a_gid_is_refused(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, rows, status
+) -> None:
+    """A view with any row whose gid is NULL is refused; one with none registers."""
+    view = _name("null_gid")
+    await test_db_session.execute(
+        text(f"CREATE VIEW data.{view} AS SELECT * FROM (VALUES {rows}) AS t(gid)")
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+
+        assert response.status_code == status, response.text
+        if status == 400:
+            assert response.json()["detail"] == (
+                f"'{view}' cannot be registered. {REPEATED_GID_REASON}"
+            )
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_foreign_table_whose_gid_repeats_is_refused(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A foreign table with a repeated gid is refused like a view."""
+    table = _name("foreign_repeat")
+    try:
+        async with test_db_session.begin_nested():
+            await test_db_session.execute(
+                text("CREATE EXTENSION IF NOT EXISTS file_fdw")
+            )
+    except Exception as exc:  # broad: the extension or the privilege may be missing
+        pytest.skip(f"file_fdw is not available: {type(exc).__name__}")
+    await test_db_session.execute(
+        text(f"CREATE SERVER {table}_srv FOREIGN DATA WRAPPER file_fdw")
+    )
+    await test_db_session.execute(
+        text(
+            f"CREATE FOREIGN TABLE data.{table} (gid integer) SERVER {table}_srv "
+            "OPTIONS (program 'printf \"1\\n1\\n2\\n\"', format 'csv')"
+        )
+    )
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, table)
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == (
+            f"'{table}' cannot be registered. {REPEATED_GID_REASON}"
+        )
+    finally:
+        await test_db_session.rollback()
+        await test_db_session.execute(
+            text(f"DROP SERVER IF EXISTS {table}_srv CASCADE")
+        )
+        await test_db_session.commit()
+
+
+async def test_the_check_keeps_a_shorter_session_limit(test_db_session) -> None:
+    """A session limit shorter than the check's own still applies to the check."""
+    view = _name("short_limit")
+    await test_db_session.execute(
+        text(
+            f"CREATE VIEW data.{view} AS "
+            "SELECT g AS gid FROM generate_series(1, 3000000) AS g"
+        )
+    )
+    await test_db_session.commit()
+    try:
+        await test_db_session.execute(text("SET LOCAL statement_timeout = '100ms'"))
+        with patch.object(gid_uniqueness, "CHECK_TIMEOUT_MS", 600_000):
+            issue = await gid_uniqueness.feature_id_issue(
+                test_db_session, view, schema="data"
+            )
+
+        assert issue == FEATURE_IDS_UNVERIFIED
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_a_refresh_whose_check_fails_completes_flagged_unverified(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A database error from the check on refresh flags the dataset unverified and the refresh succeeds."""
+    view = _name("check_error")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+
+        with patch.object(
+            gid_uniqueness,
+            "_qtable",
+            lambda *args, **kwargs: '"data"."no_such_relation_for_this_check"',
+        ):
+            run = await _refresh(client, admin_auth_header, test_db_session, dataset_id)
+
+        assert (run.status, run.error_code) == ("succeeded", None)
+        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_UNVERIFIED
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_the_one_off_check_keeps_the_flag_of_a_view_that_is_gone(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A view dropped after the listing is reported as unreadable and keeps its flag."""
+    view = _name("gone_view")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": FEATURE_IDS_REPEAT, "id": uuid.UUID(dataset_id)},
+        )
+        await test_db_session.commit()
+        relkind = gid_uniqueness._relkind
+
+        async def _gone(session, table_name, *, schema):
+            if table_name == view:
+                return None
+            return await relkind(session, table_name, schema=schema)
+
+        with patch.object(gid_uniqueness, "_relkind", _gone):
+            report = await check_registered_views(test_db_session, schema="data")
+
+        assert dataset_id in report.failed
+        assert dataset_id not in report.unique
+        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_REPEAT
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_the_one_off_command_refuses_multi_tenant_mode(capsys) -> None:
+    """In multi-tenant mode the command exits before touching the database."""
+    import app.core.tenancy
+
+    with patch.object(app.core.tenancy, "is_multi_tenant", return_value=True):
+        code = gid_uniqueness.main([])
+
+    assert code == 2
+    assert "tenant id" in capsys.readouterr().err

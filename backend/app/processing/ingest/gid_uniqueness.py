@@ -1,22 +1,23 @@
-"""Whether a view's ``gid`` names one row, and a one-off check of every registered view.
+"""Whether a view's ``gid`` names one row each, and a one-off check of every registered view.
 
-A table's ``gid`` is proven unique by its unique index before registration
-accepts it. A view or materialized view has no index to prove it, so one
-grouped query looks for a repeat instead, under a statement time limit.
-Registration refuses a repeat, and a refresh or this command flags one on the
-dataset as ``feature_id_issue``.
+A table's ``gid`` is proven NOT NULL and unique by its constraints before
+registration accepts it. A view, materialized view or foreign table has none
+to prove it, so one grouped query looks for a repeated or missing ``gid``
+instead, under a statement time limit. Registration refuses one, and a
+refresh or this command flags it on the dataset as ``feature_id_issue``.
 
-Run once, from ``backend/``::
+Run once, from ``backend/``, in a single-organization deployment::
 
     python -m app.processing.ingest.gid_uniqueness
 
-It checks every dataset whose relation is a view or materialized view, sets
-or clears ``feature_id_issue`` on each in a transaction of its own, and prints
-what it found.
+It checks every dataset whose relation is one of those kinds, sets or clears
+``feature_id_issue`` on each in a transaction of its own, and prints what it
+found. A relation it cannot read, or that is gone, keeps its flag.
 """
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 
 from sqlalchemy import text, update
@@ -33,7 +34,7 @@ CHECK_TIMEOUT_MS = 10_000
 
 _STATEMENT_TIMEOUT_SQLSTATE = "57014"
 
-_VIEW_KINDS = ("v", "m")
+_VIEW_KINDS = ("v", "m", "f")
 
 
 async def _relkind(
@@ -53,9 +54,10 @@ async def feature_id_issue(
 ) -> str | None:
     """The ``feature_id_issue`` code for this relation, or None when there is none.
 
-    ``FEATURE_IDS_REPEAT`` when two rows of a view or materialized view share a
-    ``gid``, ``FEATURE_IDS_UNVERIFIED`` when the check ran out of time. Tables
-    are not checked. Leaves the session's transaction as it found it.
+    ``FEATURE_IDS_REPEAT`` when two rows of a view, materialized view or
+    foreign table share a ``gid`` or a row has none, ``FEATURE_IDS_UNVERIFIED``
+    when the check ran out of time. Tables are not checked. Leaves the
+    session's transaction as it found it.
     """
     if await _relkind(session, table_name, schema=schema) not in _VIEW_KINDS:
         return None
@@ -76,7 +78,7 @@ async def feature_id_issue(
                 text(
                     # codeql[py/sql-injection] identifiers validated by _qtable (metadata_sql.py)
                     f"SELECT 1 FROM {_qtable(table_name, schema)} "
-                    "GROUP BY gid HAVING count(*) > 1 LIMIT 1"
+                    "GROUP BY gid HAVING count(*) > 1 OR gid IS NULL LIMIT 1"
                 )
             )
         ).first() is not None
@@ -101,7 +103,7 @@ class ViewCheckReport:
     def format(self) -> str:
         lines = [
             f"{len(self.unique)} view(s) with unique feature ids",
-            f"{len(self.repeat)} view(s) whose feature ids repeat",
+            f"{len(self.repeat)} view(s) with a repeated or missing feature id",
             f"{len(self.unverified)} view(s) too slow to check",
             f"{len(self.failed)} view(s) that could not be read",
         ]
@@ -120,7 +122,8 @@ async def check_registered_views(
     """Set ``feature_id_issue`` on every dataset whose relation in ``schema`` is a view.
 
     Each dataset is checked and written in a transaction of its own, so one
-    view that cannot be read leaves its flag as it was and the rest go on.
+    view that cannot be read, or that was dropped since the listing, leaves
+    its flag as it was and the rest go on.
     """
     from app.platform.extensions import get_processing_port
 
@@ -131,7 +134,7 @@ async def check_registered_views(
                 "SELECT d.id, d.table_name FROM catalog.datasets d "
                 "JOIN pg_class c ON c.oid = to_regclass("
                 "format('%I.%I', CAST(:schema AS text), d.table_name)) "
-                "WHERE c.relkind IN ('v', 'm') ORDER BY d.id"
+                "WHERE c.relkind IN ('v', 'm', 'f') ORDER BY d.id"
             ),
             {"schema": schema},
         )
@@ -140,6 +143,10 @@ async def check_registered_views(
     report = ViewCheckReport()
     for dataset_id, table_name in rows:
         try:
+            if await _relkind(session, table_name, schema=schema) not in _VIEW_KINDS:
+                await session.rollback()
+                report.failed.append(str(dataset_id))
+                continue
             issue = await feature_id_issue(session, table_name, schema=schema)
             await session.execute(
                 update(Dataset)
@@ -160,16 +167,27 @@ async def check_registered_views(
     return report
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    """Run the check over the deployment's data schema and print the report."""
     import argparse
     import asyncio
 
+    from app.core.tenancy import is_multi_tenant
+
     argparse.ArgumentParser(
         description=(
-            "Check every registered view and materialized view for repeated "
-            "feature ids, and flag the datasets that have them."
+            "Check every registered view, materialized view and foreign table "
+            "for repeated or missing feature ids, and flag the datasets that "
+            "have them."
         )
-    ).parse_args()
+    ).parse_args(argv)
+    if is_multi_tenant():
+        print(
+            "This command needs a tenant id in multi-tenant mode, which it "
+            "does not support yet.",
+            file=sys.stderr,
+        )
+        return 2
 
     async def _run() -> None:
         from app.core.db import async_session
@@ -182,3 +200,8 @@ if __name__ == "__main__":
         print(report.format())
 
     asyncio.run(_run())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

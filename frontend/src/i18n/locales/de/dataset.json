@@ -1348,9 +1348,9 @@
     "confirmAction": "Löschen und speichern"
   },
   "featureIds": {
-    "repeatTitle": "Feature-IDs doppelt vergeben",
-    "repeatDescription": "Mehrere Zeilen dieser View teilen sich eine gid, daher können Karten, Feature-Listen und die OGC API ein Feature anstelle eines anderen anzeigen. Geben Sie der View eine gid, die in jeder Zeile eindeutig ist, und aktualisieren Sie dann den Datensatz.",
+    "repeatTitle": "Feature-IDs doppelt vergeben oder fehlend",
+    "repeatDescription": "Einige Zeilen dieser View teilen sich eine gid oder haben keine, daher können Karten, Feature-Listen und die OGC API ein Feature anstelle eines anderen anzeigen oder es auslassen. Geben Sie jeder Zeile eine eigene gid, die sich nicht ändert, etwa den Schlüssel ihrer Basistabelle, und aktualisieren Sie dann den Datensatz.",
     "unverifiedTitle": "Feature-IDs nicht geprüft",
-    "unverifiedDescription": "GeoLens konnte nicht rechtzeitig prüfen, ob jede Zeile dieser View eine eigene gid hat. Teilen sich zwei Zeilen eine, können Karten, Feature-Listen und die OGC API ein Feature anstelle eines anderen anzeigen."
+    "unverifiedDescription": "GeoLens konnte nicht vollständig prüfen, ob jede Zeile dieser View eine eigene gid hat. Teilen sich zwei Zeilen eine oder hat eine Zeile keine, können Karten, Feature-Listen und die OGC API ein Feature anstelle eines anderen anzeigen oder es auslassen."
   }
 }
