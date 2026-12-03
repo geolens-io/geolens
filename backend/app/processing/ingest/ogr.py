@@ -465,6 +465,7 @@ class OgrinfoResult(TypedDict, total=False):
     all_layers: list[dict] | None
     attachments_omitted: bool
     driver: str | None
+    crs_id: str | None
     crs_unresolved: bool
 
 
@@ -767,7 +768,8 @@ def _extract_common_layer_metadata(
     Returns ``(target_layer, metadata_dict)`` where metadata_dict carries
     the fields common to both ``run_ogrinfo`` and ``run_ogrinfo_preview``:
     srid, geometry_type, layer_name, feature_count, columns, all_layers,
-    attachments_omitted.
+    attachments_omitted, driver, and crs_id (the ``authority:code`` GDAL
+    gives the layer's CRS, None when it gives none).
 
     ``columns`` is a list of ``{"name": str, "type": str}`` mirroring the
     field definitions from the target layer, plus ``"subtype"`` when GDAL
@@ -811,6 +813,7 @@ def _extract_common_layer_metadata(
         if not coord_system:
             coord_system = geom_fields[0].get("coordinateSystem", {})
     srid = extract_srid_from_json(coord_system or {})
+    crs_ident = ((coord_system or {}).get("projjson") or {}).get("id") or {}
 
     columns = [
         {
@@ -843,6 +846,11 @@ def _extract_common_layer_metadata(
         "all_layers": all_layers,
         "attachments_omitted": len(layers) < len(all_found),
         "driver": data.get("driverShortName"),
+        "crs_id": (
+            f"{crs_ident['authority']}:{crs_ident['code']}"
+            if crs_ident.get("authority") and crs_ident.get("code") is not None
+            else None
+        ),
     }
 
 
@@ -915,8 +923,9 @@ async def run_ogrinfo(
     """Run ogrinfo to detect CRS and layer metadata.
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count, all_layers,
-    attachments_omitted, and crs_unresolved (True, with srid None, for a GeoJSON
-    file that declares a CRS GDAL could not resolve to an EPSG code).
+    attachments_omitted, driver, crs_id (the ``authority:code`` of the layer's
+    CRS, from JSON output only), and crs_unresolved (True, with srid None, for
+    a GeoJSON file that declares a CRS GDAL could not resolve to an EPSG code).
     When multiple layers exist and no layer_name is specified, all_layers lists them.
     Tries JSON output first (GDAL 3.7+), falls back to text parsing.
 
@@ -1017,8 +1026,8 @@ async def run_ogrinfo_preview(
     fallback lists no other layers when one is named.
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count,
-    columns, sample_rows, all_layers, and crs_unresolved as ``run_ogrinfo``
-    sets it. With ``layer_name`` the keys describe that layer, and all_layers
+    columns, sample_rows, all_layers, and driver, crs_id and crs_unresolved
+    as ``run_ogrinfo`` sets them. With ``layer_name`` the keys describe that layer, and all_layers
     still lists every layer of a multi-layer source.
     """
     if layer_name:

@@ -226,6 +226,7 @@ async def _detect_reupload_crs(
         detected_srid=srid,
         srid_override=srid_override,
         crs_unresolved=bool(info.get("crs_unresolved")),
+        driver=info.get("driver"),
     )
     if missing_crs:
         raise MissingCrsError(missing_crs)

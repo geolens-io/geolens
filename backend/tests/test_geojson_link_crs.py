@@ -16,10 +16,12 @@ import io
 import json
 import math
 import shutil
+import subprocess
 import threading
 import time
 import uuid
 import zipfile
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -43,6 +45,7 @@ from app.processing.ingest.tasks import (
     reupload_file,
 )
 from app.processing.ingest.tasks_common import check_missing_crs
+from app.processing.ingest.tasks_reupload import _detect_reupload_crs
 from tests.factories import create_dataset, get_user_id
 from tests.test_admin_dataset_list_after_publish import (  # noqa: F401 -- fixtures
     job_ids,
@@ -79,6 +82,15 @@ _FEATURE = (
 def _collection(before: str = "", after: str = "", feature: str = _FEATURE) -> bytes:
     return (
         '{"type":"FeatureCollection",%s"features":[%s]%s}' % (before, feature, after)
+    ).encode()
+
+
+def _named_collection(crs: str) -> bytes:
+    """A document whose ``roads`` member is the collection GDAL reads as the
+    layer, with its own ``crs``."""
+    return (
+        '{"roads":{"type":"FeatureCollection","crs":%s,"features":[%s]}}'
+        % (crs, _FEATURE)
     ).encode()
 
 
@@ -671,6 +683,20 @@ def test_the_missing_crs_gate_does_not_assume_wgs84_for_an_unresolved_crs():
     )
 
 
+def test_the_missing_crs_gate_reads_a_geojson_zip_member_as_the_bare_file():
+    gate = dict(
+        file_path="parcels.zip",
+        has_geometry=True,
+        detected_srid=None,
+        srid_override=None,
+    )
+    assert check_missing_crs(**gate, driver="GeoJSON") is None
+    assert "Missing CRS" in (
+        check_missing_crs(**gate, driver="GeoJSON", crs_unresolved=True) or ""
+    )
+    assert "Missing CRS" in (check_missing_crs(**gate, driver="ESRI Shapefile") or "")
+
+
 async def _gdal_srid(path: Path) -> int | None:
     """What GDAL itself reports, with the scan switched off."""
     with patch.object(geojson_crs, "declares_other_crs", lambda *args: False):
@@ -858,8 +884,94 @@ class TestAgainstRealGdal:
         ):
             assert (info["srid"], info.get("crs_unresolved")) == (srid, None)
 
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    @pytest.mark.parametrize(
+        ("crs", "unresolved"),
+        [
+            (_UNRESOLVED_DECLARATIONS["esri-code"][0], True),
+            (_UNRESOLVED_DECLARATIONS["proj-string"][0], True),
+            (_name("urn:ogc:def:crs:OGC::CRS84"), None),
+            (_name("OGC:CRS84h"), None),
+        ],
+        ids=["esri-code", "proj-string", "crs84", "crs84h"],
+    )
+    async def test_a_named_collection_with_no_epsg_code_is_judged_by_gdals_crs(
+        self, tmp_path, container, crs, unresolved
+    ):
+        """GDAL reads the CRS from the collection, below the root the scan
+        reads, and finds no EPSG code; only CRS84 is taken as WGS 84."""
+        path = _CONTAINERS[container](tmp_path, _named_collection(crs))
+
+        assert _declares(path) is False
+        assert await _gdal_srid(path) is None
+        for info in (
+            await ogr.run_ogrinfo(str(path)),
+            await ogr.run_ogrinfo_preview(str(path)),
+        ):
+            assert (info["layer_name"], info["srid"]) == ("roads", None)
+            assert info.get("crs_unresolved") is unresolved
+
+    async def test_the_text_report_leaves_a_layer_with_no_epsg_code_to_the_scan(
+        self, tmp_path
+    ):
+        """ogrinfo's text output names no CRS identifier, so a layer it gives
+        no EPSG code is judged by the scan alone, as the JSON path judges a
+        root ``crs``."""
+        crs84 = _geojson(
+            tmp_path,
+            _collection(before=f'"crs":{_name("urn:ogc:def:crs:OGC::CRS84")},'),
+        )
+        esri = _geojson(
+            tmp_path,
+            _collection(before=f'"crs":{_UNRESOLVED_DECLARATIONS["esri-code"][0]},'),
+        )
+        for path, unresolved in ((crs84, None), (esri, True)):
+            report = subprocess.run(
+                ["ogrinfo", "-so", str(path), path.stem],
+                capture_output=True,
+                text=True,
+            )
+            info = ogr._parse_text_ogrinfo(report.stdout)
+            assert (info["driver"], info["srid"]) == ("GeoJSON", None)
+            assert info["geometry_type"] == "Point"
+            assert "crs_id" not in info
+            info = await geojson_crs.flag_unresolved_crs(str(path), info)
+            assert info.get("crs_unresolved") is unresolved
+
 
 _SCANNED = {"driver": "GeoJSON", "geometry_type": "Point", "srid": 4326}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("crs_id", "scanned", "unresolved"),
+    [
+        ("ESRI:102100", False, True),
+        (None, False, True),
+        ("OGC:CRS84", True, None),
+        ("OGC:CRS84h", True, None),
+    ],
+    ids=["esri", "none", "crs84", "crs84h"],
+)
+async def test_only_a_reported_crs_id_settles_a_layer_without_the_scan(
+    monkeypatch, crs_id, scanned, unresolved
+):
+    """A ``crs_id`` that is not CRS84 flags the layer unscanned; a CRS84 one,
+    or no ``crs_id`` key at all, leaves the answer to the scan."""
+    scans: list[str] = []
+    monkeypatch.setattr(
+        geojson_crs,
+        "declares_other_crs",
+        lambda file_path, deadline: scans.append(file_path) or False,
+    )
+    reported = {**_SCANNED, "srid": None, "crs_id": crs_id}
+    info = await geojson_crs.flag_unresolved_crs("roads.geojson", reported)
+    assert (bool(scans), info.get("crs_unresolved")) == (scanned, unresolved)
+
+    scans.clear()
+    unreported = {**_SCANNED, "srid": None}
+    info = await geojson_crs.flag_unresolved_crs("roads.geojson", unreported)
+    assert (scans, info.get("crs_unresolved")) == (["roads.geojson"], None)
 
 
 class _Scans:
@@ -1233,14 +1345,18 @@ class TestTheDoors:
             _NORTHING,
         )
 
+    @pytest.mark.parametrize(
+        "case", ["name-not-a-code", "esri-code", "nad83-as-crs83", "proj-string"]
+    )
     async def test_a_zip_member_with_an_unknown_name_is_refused_without_an_override(
         self,
         test_db_session,
         tmp_path,
         store,  # noqa: F811
         job_ids,  # noqa: F811
+        case,
     ):
-        crs = _UNRESOLVED_DECLARATIONS["name-not-a-code"][0]
+        crs = _UNRESOLVED_DECLARATIONS[case][0]
         path = _zip(tmp_path, _collection(after=f',"crs":{crs}'))
         job = await _pending_job(test_db_session, path)
         job_ids.append(job.id)
@@ -1249,16 +1365,25 @@ class TestTheDoors:
 
         assert (finished.status, finished.error_code) == ("failed", "missing_crs")
 
+    @pytest.mark.parametrize("container", _CONTAINERS)
     @pytest.mark.parametrize(
         "crs",
         [
             _CRS84,
+            _name("urn:ogc:def:crs:OGC::CRS84"),
             _name("EPSG:4326"),
             _name("http://www.opengis.net/def/crs/OGC/1.3/CRS84"),
             '{"type":"EPSG","properties":{"code":4326}}',
             "null",
         ],
-        ids=["crs84-urn", "epsg-4326", "crs84-url", "epsg-type", "null"],
+        ids=[
+            "crs84-urn",
+            "crs84-urn-no-version",
+            "epsg-4326",
+            "crs84-url",
+            "epsg-type",
+            "null",
+        ],
     )
     async def test_a_declared_wgs84_imports_with_no_prompt(
         self,
@@ -1268,13 +1393,15 @@ class TestTheDoors:
         tmp_path,
         store,  # noqa: F811
         job_ids,  # noqa: F811
+        container,
         crs,
     ):
         document = _collection(
             before=f'"crs":{crs},',
             feature=_FEATURE.replace("[530000,180000]", "[-0.1276,51.5072]"),
         )
-        job = await _pending_job(test_db_session, _geojson(tmp_path, document))
+        path = _CONTAINERS[container](tmp_path, document)
+        job = await _pending_job(test_db_session, path)
         job_ids.append(job.id)
 
         preview = await client.post(
@@ -1491,3 +1618,125 @@ class TestTheDoors:
 
         await test_db_session.refresh(job)
         assert (job.status, job.error_code) == ("failed", "missing_crs_reupload")
+
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_named_collection_in_web_mercator_is_asked_for_at_each_door(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+        container,
+    ):
+        """The preview flags it, the import refuses it, and with an override
+        the coordinates are stored where the file has them."""
+        document = _named_collection(_UNRESOLVED_DECLARATIONS["esri-code"][0])
+        job = await _pending_job(
+            test_db_session, _CONTAINERS[container](tmp_path, document)
+        )
+        job_ids.append(job.id)
+
+        preview = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert (preview.json()["crs"], preview.json()["crs_unresolved"]) == (None, True)
+
+        refused = await _import(test_db_session, job)
+        assert (refused.status, refused.error_code) == ("failed", "missing_crs")
+        assert refused.dataset_id is None
+
+        job = await _pending_job(
+            test_db_session,
+            _CONTAINERS[container](tmp_path, document),
+            srid_override=27700,
+        )
+        job_ids.append(job.id)
+        finished = await _import(test_db_session, job)
+        assert (finished.status, finished.error_message) == ("complete", None)
+        assert await _stored_point(test_db_session, finished) == (
+            27700,
+            _EASTING,
+            _NORTHING,
+        )
+
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_named_collection_in_crs84_imports_with_no_prompt(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        store,  # noqa: F811
+        job_ids,  # noqa: F811
+        container,
+    ):
+        document = _named_collection(_name("urn:ogc:def:crs:OGC::CRS84")).replace(
+            b"[530000,180000]", b"[-0.1276,51.5072]"
+        )
+        job = await _pending_job(
+            test_db_session, _CONTAINERS[container](tmp_path, document)
+        )
+        job_ids.append(job.id)
+
+        preview = await client.post(
+            f"/ingest/preview/{job.id}", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["crs_unresolved"] is False
+
+        finished = await _import(test_db_session, job)
+        assert (finished.status, finished.error_message) == ("complete", None)
+        assert await _stored_point(test_db_session, finished) == (
+            4326,
+            pytest.approx(-0.1276),
+            pytest.approx(51.5072),
+        )
+
+    @pytest.mark.parametrize(
+        ("document", "srid"),
+        [
+            (_collection(before=f'"crs":{_name("urn:ogc:def:crs:OGC::CRS84")},'), 4326),
+            (_collection(before=f'"crs":{_CRS84},'), 4326),
+            (_named_collection(_name("urn:ogc:def:crs:OGC::CRS84")), 4326),
+            (_collection(before=f'"crs":{_LINK},'), None),
+            (
+                _collection(
+                    before=f'"crs":{_UNRESOLVED_DECLARATIONS["esri-code"][0]},'
+                ),
+                None,
+            ),
+            (_named_collection(_UNRESOLVED_DECLARATIONS["esri-code"][0]), None),
+        ],
+        ids=[
+            "crs84-urn-no-version",
+            "crs84-urn",
+            "named-collection-crs84",
+            "link",
+            "esri-code",
+            "named-collection-esri-code",
+        ],
+    )
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_reupload_reads_a_zip_member_as_the_bare_file(
+        self, tmp_path, container, document, srid
+    ):
+        """WGS 84 by any listed name goes ahead as 4326; anything else asks."""
+        path = _CONTAINERS[container](tmp_path, document)
+        detect = partial(
+            _detect_reupload_crs,
+            str(path),
+            None,
+            {},
+            record_type="vector_dataset",
+            dataset_geometry_type="POINT",
+        )
+
+        if srid is None:
+            with pytest.raises(ogr.MissingCrsError):
+                await detect()
+        else:
+            _, effective_srid, _ = await detect()
+            assert effective_srid == srid
