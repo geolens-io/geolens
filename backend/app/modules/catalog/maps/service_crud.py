@@ -542,9 +542,10 @@ async def update_map(
     map_obj = result.scalar_one_or_none()
     if map_obj is None:
         raise ValueError(f"Map {map_id} not found")
-    refuse_stale_write(map_obj.updated_at, expected_updated_at)
+    # First, so a stale save that sends a removed layer learns which.
     if layers is not None:
         await refuse_removed_layer_ids(session, map_id, layers)
+    refuse_stale_write(map_obj.updated_at, expected_updated_at)
     stored_visibility = None
     if visibility is not None:
         from app.modules.catalog.maps.service_groups import prepare_map_visibility

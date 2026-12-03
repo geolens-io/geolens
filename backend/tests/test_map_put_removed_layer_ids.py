@@ -6,10 +6,14 @@ Requirements: the docker database must be running with migrations applied.
 from __future__ import annotations
 
 import uuid
+from unittest.mock import patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.modules.catalog.maps import manifest_apply
+from app.modules.catalog.maps.manifest_messages import LAYER_REMOVED
 from app.modules.catalog.maps.models import Map
 from app.modules.catalog.maps.removed_layer_ids import (
     REMOVED_LAYER_IDS_KEPT,
@@ -17,7 +21,7 @@ from app.modules.catalog.maps.removed_layer_ids import (
 )
 from app.modules.catalog.maps.schemas import MapLayerInput
 from tests.test_manifest_maps_apply import _PARKS, _apply, _dataset
-from tests.test_manifest_maps_dry_run import _admin, _layer
+from tests.test_manifest_maps_dry_run import _admin, _layer, _person
 from tests.test_manifest_maps_dry_run import _map as _entry
 
 pytestmark = pytest.mark.anyio
@@ -83,6 +87,119 @@ async def test_a_stale_put_cannot_bring_back_a_layer_a_publish_removed(
     assert detail["layers"] == [removed_id]
     assert removed_id in detail["message"]
     assert await _read(client, admin_auth_header, map_id) == before
+
+
+async def test_a_stale_put_with_its_timestamp_still_names_the_removed_layer(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, stale, removed_id = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    kept = [layer for layer in stale["layers"] if layer["id"] != removed_id]
+
+    with_removed, timestamp_only = [
+        await client.put(
+            f"/maps/{map_id}",
+            json={"layers": _as_sent(sent), "expected_updated_at": stale["updated_at"]},
+            headers=admin_auth_header,
+        )
+        for sent in (stale["layers"], kept)
+    ]
+
+    assert with_removed.status_code == 409, with_removed.text
+    assert with_removed.json()["detail"]["layers"] == [removed_id]
+    assert timestamp_only.status_code == 409, timestamp_only.text
+    assert timestamp_only.json()["detail"]["code"] == "stale_write"
+    assert "layers" not in timestamp_only.json()["detail"]
+
+
+async def test_a_layer_still_on_the_map_is_never_refused(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    map_id, _, _ = await _published_then_dropped(
+        client, test_db_session, admin_auth_header
+    )
+    current = await _read(client, admin_auth_header, map_id)
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == map_id)
+        .values(
+            removed_layer_ids=[uuid.UUID(layer["id"]) for layer in current["layers"]]
+        )
+    )
+    await test_db_session.commit()
+
+    response = await client.put(
+        f"/maps/{map_id}",
+        json={"layers": _as_sent(current["layers"])},
+        headers=admin_auth_header,
+    )
+
+    assert response.status_code == 200, response.text
+
+
+async def _set_visibility(session, dataset_id, visibility: str) -> None:
+    await session.execute(
+        update(Record)
+        .where(
+            Record.id
+            == select(Dataset.record_id)
+            .where(Dataset.id == dataset_id)
+            .scalar_subquery()
+        )
+        .values(visibility=visibility)
+    )
+
+
+async def test_a_layer_the_publish_could_not_remove_is_not_recorded(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    editor, _ = await _person(client, test_db_session, admin_auth_header)
+    parks_dataset = await _dataset(test_db_session, admin.id)
+    names_dataset = await _dataset(test_db_session, admin.id)
+    parks = _layer("parks", dataset_id=str(parks_dataset), **_PARKS)
+    names = _layer("names", dataset_id=str(names_dataset))
+    [created] = (
+        await _apply(
+            test_db_session,
+            editor,
+            _entry("qgis-map-parks", parks, names, styling="replace"),
+        )
+    ).maps
+    await test_db_session.commit()
+    write_map = manifest_apply._write_map
+
+    async def lose_access_then_write(session, *args):
+        await _set_visibility(session, names_dataset, "private")
+        return await write_map(session, *args)
+
+    with patch.object(manifest_apply, "_write_map", lose_access_then_write):
+        [result] = (
+            await _apply(
+                test_db_session,
+                editor,
+                _entry("qgis-map-parks", parks, styling="replace"),
+            )
+        ).maps
+    await test_db_session.commit()
+    await _set_visibility(test_db_session, names_dataset, "public")
+    await test_db_session.commit()
+
+    assert result.action == "update", result.messages
+    assert result.removed_layers == []
+    assert LAYER_REMOVED not in [message.code for message in result.messages]
+    assert not await test_db_session.scalar(
+        select(Map.removed_layer_ids).where(Map.id == created.map_id)
+    )
+    current = await _read(client, admin_auth_header, created.map_id)
+    assert str(names_dataset) in [layer["dataset_id"] for layer in current["layers"]]
+    response = await client.put(
+        f"/maps/{created.map_id}",
+        json={"layers": _as_sent(current["layers"])},
+        headers=admin_auth_header,
+    )
+    assert response.status_code == 200, response.text
 
 
 async def test_the_same_put_without_the_removed_layer_saves(
