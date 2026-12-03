@@ -2341,3 +2341,46 @@ async def test_a_restored_view_is_checked_for_repeated_feature_ids(
         await session.execute(text(f'DROP TABLE IF EXISTS "data"."{base}" CASCADE'))
         await session.commit()
         await _cleanup(session, dataset)
+
+
+async def test_a_restored_table_whose_kind_cannot_be_read_stays_unflagged(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A restore whose feature id check cannot read the relation kind leaves the cleared flag cleared."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET feature_id_issue = :issue WHERE id = :id"
+            ),
+            {"issue": "feature_ids_repeat", "id": dataset.id},
+        )
+        await session.commit()
+
+        async def _failing_lookup(session, table_name, *, schema):
+            await session.execute(text("SELECT 1 / 0"))
+
+        await _restore(
+            client,
+            admin_auth_header,
+            session,
+            dataset,
+            1,
+            **{
+                "app.processing.ingest.publication.run_publish_followups": AsyncMock(),
+                "app.processing.ingest.gid_uniqueness._relkind": _failing_lookup,
+            },
+        )
+
+        assert await _names(session, dataset.table_name) == ["New York"]
+        assert (
+            await session.scalar(
+                text("SELECT feature_id_issue FROM catalog.datasets WHERE id = :id"),
+                {"id": dataset.id},
+            )
+            is None
+        )
+    finally:
+        await _cleanup(session, dataset)

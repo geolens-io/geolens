@@ -20,9 +20,10 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass, field
+from typing import Any
 
 import structlog
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,6 +44,10 @@ logger = structlog.get_logger(__name__)
 
 _VIEW_KINDS = ("v", "m", "f")
 
+# Never stored: the relation's kind could not be read, so whatever flag the
+# dataset carries is left as it is.
+FEATURE_IDS_UNKNOWN = "unknown"
+
 
 async def _relkind(
     session: AsyncSession, table_name: str, *, schema: str
@@ -57,13 +62,18 @@ async def _relkind(
 
 
 async def _scan(
-    session: AsyncSession, table_name: str, *, schema: str
+    session: AsyncSession,
+    table_name: str,
+    *,
+    schema: str,
+    errors_unverified: bool = False,
 ) -> tuple[str | None, str | None]:
     """The relation's kind and its ``feature_id_issue`` code, from one lookup.
 
-    Everything runs in a savepoint that is rolled back even on success, so a
-    failed statement leaves the caller's transaction usable and the local time
-    limit ends with it.
+    A view whose scan times out is unverified, as is one whose scan fails when
+    ``errors_unverified``; any other error raises. Everything runs in a
+    savepoint that is rolled back even on success, so a failed statement
+    leaves the caller's transaction usable and the local time limit ends with it.
     """
     kind = None
     savepoint = await session.begin_nested()
@@ -89,8 +99,11 @@ async def _scan(
             )
         ).first() is not None
     except DBAPIError as exc:
-        if sqlstate(exc) != _STATEMENT_TIMEOUT_SQLSTATE:
+        timed_out = sqlstate(exc) == _STATEMENT_TIMEOUT_SQLSTATE
+        if kind not in _VIEW_KINDS or not (timed_out or errors_unverified):
             raise
+        if not timed_out:
+            logger.warning("feature id check failed", table=table_name, exc_info=True)
         return kind, FEATURE_IDS_UNVERIFIED
     finally:
         await savepoint.rollback()
@@ -113,12 +126,39 @@ async def feature_id_issue(
 async def recheck_feature_id_issue(
     session: AsyncSession, table_name: str, *, schema: str
 ) -> str | None:
-    """:func:`feature_id_issue` for a relation already served: any database error records unverified."""
+    """:func:`feature_id_issue` for a relation already served, which never raises.
+
+    A view whose scan fails is unverified. ``FEATURE_IDS_UNKNOWN`` when the
+    relation's kind could not be read, for :func:`store_feature_id_issue`.
+    """
     try:
-        return await feature_id_issue(session, table_name, schema=schema)
+        return (
+            await _scan(session, table_name, schema=schema, errors_unverified=True)
+        )[1]
     except DBAPIError:
-        logger.warning("feature id check failed", table=table_name, exc_info=True)
-        return FEATURE_IDS_UNVERIFIED
+        logger.warning(
+            "feature id check could not read the relation",
+            table=table_name,
+            exc_info=True,
+        )
+        return FEATURE_IDS_UNKNOWN
+
+
+async def store_feature_id_issue(
+    session: AsyncSession, dataset: Any, issue: str | None
+) -> None:
+    """Write ``issue`` to the dataset's row; ``FEATURE_IDS_UNKNOWN`` leaves it as it is.
+
+    An UPDATE, not an attribute set: a flag committed since the dataset was
+    loaded is not in memory, so setting the loaded value would write nothing.
+    """
+    if issue == FEATURE_IDS_UNKNOWN:
+        return
+    await session.execute(
+        update(type(dataset))
+        .where(type(dataset).id == dataset.id)
+        .values(feature_id_issue=issue)
+    )
 
 
 @dataclass
@@ -129,6 +169,7 @@ class ViewCheckReport:
     repeat: list[str] = field(default_factory=list)
     unverified: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    changed: list[str] = field(default_factory=list)
 
     def format(self) -> str:
         lines = [
@@ -136,11 +177,13 @@ class ViewCheckReport:
             f"{len(self.repeat)} view(s) with a repeated or missing feature id",
             f"{len(self.unverified)} view(s) too slow to check",
             f"{len(self.failed)} view(s) that could not be read",
+            f"{len(self.changed)} view(s) republished during the check",
         ]
         for label, ids in (
             ("repeat", self.repeat),
             ("not verified", self.unverified),
             ("could not be read", self.failed),
+            ("republished during the check", self.changed),
         ):
             lines.extend(f"  {label}: dataset {dataset_id}" for dataset_id in ids)
         return "\n".join(lines)
@@ -154,7 +197,8 @@ async def check_registered_views(
     Each dataset is checked and written in a transaction of its own, so one
     view that cannot be read, that was dropped or changed since the listing,
     or whose dataset row stays locked, leaves its flag as it was and the rest
-    go on.
+    go on. A dataset republished between its scan and the write keeps the flag
+    the publication gave it.
     """
     from app.platform.extensions import get_processing_port
 
@@ -174,6 +218,10 @@ async def check_registered_views(
     report = ViewCheckReport()
     for dataset_id, table_name in rows:
         try:
+            # Every publication that can change the relation bumps it.
+            tiles = await session.scalar(
+                select(Dataset.tile_cache_version).where(Dataset.id == dataset_id)
+            )
             kind, issue = await _scan(session, table_name, schema=schema)
             if kind not in _VIEW_KINDS:
                 await session.rollback()
@@ -183,12 +231,21 @@ async def check_registered_views(
                 text("SELECT set_config('lock_timeout', :timeout, true)"),
                 {"timeout": UPDATE_LOCK_TIMEOUT},
             )
-            await session.execute(
+            written = await session.scalar(
                 update(Dataset)
-                .where(Dataset.id == dataset_id)
+                .where(
+                    Dataset.id == dataset_id,
+                    Dataset.table_name == table_name,
+                    Dataset.tile_cache_version == tiles,
+                )
                 .values(feature_id_issue=issue)
+                .returning(Dataset.id)
+                .execution_options(synchronize_session=False)
             )
             await session.commit()
+            if written is None:
+                report.changed.append(str(dataset_id))
+                continue
         except DBAPIError:
             await session.rollback()
             report.failed.append(str(dataset_id))
@@ -235,7 +292,8 @@ def main(argv: list[str] | None = None) -> int:
         print(report.format())
         return report
 
-    return 1 if asyncio.run(_run()).failed else 0
+    report = asyncio.run(_run())
+    return 1 if report.failed or report.changed else 0
 
 
 if __name__ == "__main__":

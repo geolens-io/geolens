@@ -571,6 +571,7 @@ async def test_the_one_off_command_exits_1_when_a_view_could_not_be_read(
 
     for report, code in (
         (gid_uniqueness.ViewCheckReport(failed=["a"]), 1),
+        (gid_uniqueness.ViewCheckReport(changed=["c"]), 1),
         (gid_uniqueness.ViewCheckReport(unique=["b"]), 0),
     ):
         with patch.object(
@@ -581,17 +582,14 @@ async def test_the_one_off_command_exits_1_when_a_view_could_not_be_read(
     assert "could not be read: dataset a" in capsys.readouterr().out
 
 
-async def test_a_refresh_whose_kind_lookup_fails_completes_flagged_unverified(
+async def test_a_refresh_whose_kind_lookup_fails_keeps_the_flag(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ) -> None:
-    """A database error on the check's first query still lets the refresh commit, flagged unverified."""
-    view = _name("kind_error")
-    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
-    await test_db_session.commit()
+    """A database error on the check's kind lookup lets the refresh commit and leaves the flag as it was."""
+    view, dataset_id = await _registered_flagged_view(
+        client, admin_auth_header, test_db_session, "kind_error"
+    )
     try:
-        response = await _register(client, admin_auth_header, view)
-        assert response.status_code == 201, response.text
-        dataset_id = response.json()["dataset_id"]
 
         async def _failing_lookup(session, table_name, *, schema):
             await session.execute(text("SELECT 1 / 0"))
@@ -600,7 +598,47 @@ async def test_a_refresh_whose_kind_lookup_fails_completes_flagged_unverified(
             run = await _refresh(client, admin_auth_header, test_db_session, dataset_id)
 
         assert (run.status, run.error_code) == ("succeeded", None)
-        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_UNVERIFIED
+        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_REPEAT
+    finally:
+        await _drop(test_db_session, view)
+
+
+async def test_the_one_off_check_keeps_a_verdict_published_during_its_scan(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """A refresh committed between the command's scan and its write keeps its own verdict."""
+    import app.core.db as db_module
+
+    view = _name("republished")
+    await test_db_session.execute(text(f"CREATE VIEW data.{view} AS {_UNIQUE}"))
+    await test_db_session.commit()
+    try:
+        response = await _register(client, admin_auth_header, view)
+        assert response.status_code == 201, response.text
+        dataset_id = response.json()["dataset_id"]
+        scan = gid_uniqueness._scan
+        refreshed = False
+
+        async def _refreshed_after_scan(session, table_name, **kwargs):
+            nonlocal refreshed
+            result = await scan(session, table_name, **kwargs)
+            if table_name == view and not refreshed:
+                refreshed = True
+                async with db_module.async_session() as other:
+                    await other.execute(
+                        text(f"CREATE OR REPLACE VIEW data.{view} AS {_REPEATED}")
+                    )
+                    await other.commit()
+                    run = await _refresh(client, admin_auth_header, other, dataset_id)
+                    assert run.status == "succeeded"
+            return result
+
+        with patch.object(gid_uniqueness, "_scan", _refreshed_after_scan):
+            report = await check_registered_views(test_db_session, schema="data")
+
+        assert dataset_id in report.changed
+        assert dataset_id not in report.unique
+        assert await _issue(test_db_session, dataset_id) == FEATURE_IDS_REPEAT
     finally:
         await _drop(test_db_session, view)
 
