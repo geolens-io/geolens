@@ -352,7 +352,10 @@
     "deleting": "Wird gelöscht...",
     "deleteDataset": "Datensatz löschen",
     "failed": "Datensatz konnte nicht gelöscht werden",
-    "dependentVrtMessage": "Dieser Datensatz wird als Quelle in den folgenden VRTs verwendet. Entfernen Sie ihn aus diesen VRTs, bevor Sie ihn löschen."
+    "dependentVrtMessage": "Dieser Datensatz wird als Quelle in den folgenden VRTs verwendet. Entfernen Sie ihn aus diesen VRTs, bevor Sie ihn löschen.",
+    "hiddenVrts_one": "{{count}} VRT, das Sie nicht sehen können",
+    "hiddenVrts_many": "{{count}} VRTs, die Sie nicht sehen können",
+    "hiddenVrts_other": "{{count}} VRTs, die Sie nicht sehen können"
   },
   "reupload": {
     "title": "Datensatz erneut hochladen",

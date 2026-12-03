@@ -352,7 +352,10 @@
     "deleting": "Eliminando...",
     "deleteDataset": "Eliminar conjunto de datos",
     "failed": "Error al eliminar el conjunto de datos",
-    "dependentVrtMessage": "Este conjunto de datos se utiliza como fuente en los siguientes VRTs. Elimínelo de estos VRTs antes de borrarlo."
+    "dependentVrtMessage": "Este conjunto de datos se utiliza como fuente en los siguientes VRTs. Elimínelo de estos VRTs antes de borrarlo.",
+    "hiddenVrts_one": "{{count}} VRT que no puede ver",
+    "hiddenVrts_many": "{{count}} VRTs que no puede ver",
+    "hiddenVrts_other": "{{count}} VRTs que no puede ver"
   },
   "reupload": {
     "title": "Volver a subir conjunto de datos",

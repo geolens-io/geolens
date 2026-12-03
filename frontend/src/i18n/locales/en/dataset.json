@@ -314,7 +314,10 @@
     "deleting": "Deleting...",
     "deleteDataset": "Delete Dataset",
     "failed": "Failed to delete dataset",
-    "dependentVrtMessage": "This dataset is used as a source in the following VRTs. Remove it from these VRTs before deleting."
+    "dependentVrtMessage": "This dataset is used as a source in the following VRTs. Remove it from these VRTs before deleting.",
+    "hiddenVrts_one": "{{count}} VRT you can't see",
+    "hiddenVrts_many": "{{count}} VRTs you can't see",
+    "hiddenVrts_other": "{{count}} VRTs you can't see"
   },
   "reupload": {
     "title": "Re-upload dataset",

@@ -891,8 +891,11 @@ async def generate_metadata_summary(
     """Generate an AI-drafted summary for a dataset."""
     await _check_ai_available(db)
     await _authorize_metadata_dataset(db, body.dataset_id, user, port)
+    user_roles = await port.get_user_roles(db, user)
     return await _call_llm_endpoint(
-        generate_summary_draft(db, body.dataset_id, port=port, user_id=user.id),
+        generate_summary_draft(
+            db, body.dataset_id, port=port, user=user, user_roles=user_roles
+        ),
         error_prefix="AI metadata summary generation",
     )
 
@@ -963,9 +966,10 @@ async def generate_metadata_quality_statement(
     """Generate an AI-drafted quality statement for a dataset."""
     await _check_ai_available(db)
     await _authorize_metadata_dataset(db, body.dataset_id, user, port)
+    user_roles = await port.get_user_roles(db, user)
     return await _call_llm_endpoint(
         generate_quality_statement_draft(
-            db, body.dataset_id, port=port, user_id=user.id
+            db, body.dataset_id, port=port, user=user, user_roles=user_roles
         ),
         error_prefix="AI metadata quality statement generation",
     )

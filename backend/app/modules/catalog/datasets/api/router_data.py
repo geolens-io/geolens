@@ -70,6 +70,7 @@ from app.core.persistent_config import (
     REQUIRE_METADATA_FOR_PUBLISH,
     get_cached_semantic_search_rate_limit,
 )
+from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.ratelimit import limiter
 from app.platform.extensions import get_catalog_port, get_workflow_extension
 from app.platform.extensions.defaults import DefaultWorkflowExtension
@@ -627,6 +628,7 @@ async def update_publication_status(
         db, dataset.record, dataset_id, actor=user
     )
     await db.commit()
+    await invalidate_catalog_cache()
     await db.refresh(dataset)
     return StatusUpdateResponse(
         id=str(dataset.id),
@@ -737,6 +739,7 @@ async def set_target_status(
         db, dataset.record, dataset_id, actor=user
     )
     await db.commit()
+    await invalidate_catalog_cache()
     await db.refresh(dataset)
     return StatusUpdateResponse(
         id=str(dataset.id),

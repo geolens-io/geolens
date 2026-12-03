@@ -15,6 +15,7 @@ from fastapi import (
     Response,
     status,
 )
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import inspect as sa_inspect
@@ -42,6 +43,7 @@ from app.modules.auth.dependencies import (
     require_permission,
 )
 from app.modules.catalog.authorization import (
+    apply_visibility_filter,
     can_view_dataset_provenance,
     check_dataset_access_or_anonymous,
     check_dataset_write_access,
@@ -57,6 +59,11 @@ from app.modules.catalog.datasets.domain.helpers import (
     WorkflowTransitionDenied,
     dataset_to_response,
     _load_actor_identities,
+)
+from app.modules.catalog.datasets.domain.models import (
+    Dataset,
+    DatasetGrant,
+    Record,
 )
 from app.modules.catalog.datasets.domain.schemas import (
     BulkDeleteRequest,
@@ -586,6 +593,29 @@ async def _purge_tiles_after_delete(table_name: str) -> None:
         await tile_cache.invalidate_table(table_name)
 
 
+async def _dependents_seen_by(
+    db: AsyncSession, exc: DependentVrtError, user: Identity
+) -> DependentVrtError:
+    """The refusal naming only the mosaics ``user`` may read, by their titles now.
+
+    If that lookup fails, every dependent is counted as hidden: the delete is
+    refused either way, and naming them is the optional part.
+    """
+    stmt = (
+        select(Dataset.id, Record.title)
+        .join(Record, Record.id == Dataset.record_id)
+        .where(Dataset.id.in_([d["vrt_dataset_id"] for d in exc.dependents]))
+    )
+    try:
+        roles = await get_user_roles(db, user)
+        stmt = apply_visibility_filter(stmt, user, roles, Record, DatasetGrant)
+        readable = {row.id: row.title for row in await db.execute(stmt)}
+    except Exception:  # broad: a failed lookup still answers the refusal, with every dependent counted as hidden
+        await _rollback_failed_item(db, user)
+        readable = {}
+    return exc.seen_by(readable)
+
+
 async def _rollback_failed_item(db: AsyncSession, user) -> None:
     """Roll back one failed bulk-delete item without breaking the next one.
 
@@ -725,7 +755,9 @@ async def bulk_delete_datasets_endpoint(
             code = shared_maps = None
             if isinstance(exc, DatasetInSharedMapsError):
                 detail, code, shared_maps = str(exc), exc.code, exc.shared_maps
-            elif isinstance(exc, (DependentVrtError, DatasetTitleMismatchError)):
+            elif isinstance(exc, DependentVrtError):
+                detail = str(await _dependents_seen_by(db, exc, user))
+            elif isinstance(exc, DatasetTitleMismatchError):
                 detail = str(exc)
             else:
                 logger.exception(
@@ -794,11 +826,13 @@ async def delete_dataset_endpoint(
         deletion = await delete_dataset(db, dataset_id, body.confirm_title)
         table_name = deletion.table_name
     except DependentVrtError as exc:
+        seen = await _dependents_seen_by(db, exc, user)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
-                "message": str(exc),
-                "dependent_vrts": exc.dependents,
+                "message": str(seen),
+                "dependent_vrts": seen.dependents,
+                "hidden_vrt_count": seen.hidden,
             },
         )
     except DatasetTitleMismatchError as exc:

@@ -50,6 +50,7 @@ from app.modules.catalog.maps.manifest_republish import (
     publish_line,
     store_manifest_thumbnail,
     styling_applies,
+    styling_edit_as_seen_by,
     styling_edited_since_publish,
     styling_kept_message,
     written_notes_digests,
@@ -691,9 +692,11 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                     STYLING_KEPT,
                     "info",
                     styling_kept_message(
-                        # The history route's own gate: edit_metadata on a map
-                        # the caller owns or administers.
-                        edited if request.may_edit_maps else None
+                        # The history route's gate (edit_metadata on a map the
+                        # caller owns or administers) and its redaction.
+                        await styling_edit_as_seen_by(edited, session, request.user)
+                        if request.may_edit_maps and edited is not None
+                        else None
                     ),
                     fix='Send styling "replace" to replace it.',
                 )

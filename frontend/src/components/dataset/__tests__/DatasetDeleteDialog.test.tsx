@@ -227,4 +227,43 @@ describe('DatasetDeleteDialog refusal', () => {
       ),
     ).toBeInTheDocument();
   });
+  it('links the mosaics that use the raster and counts the ones the caller cannot see', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        headers: new Headers(),
+        json: () =>
+          Promise.resolve({
+            type: 'about:blank',
+            title: 'Conflict',
+            status: 409,
+            detail: {
+              message:
+                "Cannot delete: this dataset is used as a source in 3 virtual raster(s): Open mosaic and 2 others you can't see",
+              dependent_vrts: [
+                {
+                  vrt_dataset_id: '00000000-0000-0000-0000-0000000000c1',
+                  vrt_dataset_title: 'Open mosaic',
+                },
+              ],
+              hidden_vrt_count: 2,
+            },
+          }),
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DatasetDeleteDialog dataset={makeDataset()} open onOpenChange={() => {}} />);
+
+    await user.type(screen.getByRole('textbox'), 'Parcels');
+    await user.click(screen.getByRole('button', { name: /delete dataset/i }));
+
+    expect(await screen.findByRole('link', { name: 'Open mosaic' })).toHaveAttribute(
+      'href',
+      '/datasets/00000000-0000-0000-0000-0000000000c1',
+    );
+    expect(screen.getByText("2 VRTs you can't see")).toBeInTheDocument();
+  });
 });
