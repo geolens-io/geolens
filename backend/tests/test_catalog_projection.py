@@ -950,10 +950,10 @@ async def test_a_projection_that_turns_retention_off_credits_no_editor(
         await _drop_with_record(session, table, record_id)
 
 
-async def test_a_retention_clear_whose_audit_row_fails_writes_nothing(
+async def test_a_retention_clear_is_kept_when_its_audit_row_fails(
     test_db_session, monkeypatch
 ) -> None:
-    """When the audit row for a retention clear can't be inserted, the projection raises and the setting and the record's editor stay as they were."""
+    """When the audit row for a retention clear can't be inserted, the projection still commits retention off and no editor on the record, without the row."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     real_log_action = audit_service.log_action
@@ -983,8 +983,7 @@ async def test_a_retention_clear_whose_audit_row_fails_writes_nothing(
         dataset = await _reload(session, dataset.id)
         monkeypatch.setattr(audit_service, "log_action", unknown_actor)
 
-        with pytest.raises(sa.exc.IntegrityError):
-            await _measure_and_project(session, dataset, dataset.table_name)
+        await _measure_and_project(session, dataset, dataset.table_name)
 
         monkeypatch.undo()
         async with db_module.async_session() as reader:
@@ -998,7 +997,8 @@ async def test_a_retention_clear_whose_audit_row_fails_writes_nothing(
                     {"id": record_id},
                 )
             ).one()
-        assert tuple(stored) == ("seen_at", 30, admin_id)
+        assert tuple(stored) == (None, None, None)
+        assert await _retention_audit(session, dataset.id) == []
     finally:
         await _drop_with_record(session, table, record_id)
 

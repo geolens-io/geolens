@@ -271,13 +271,12 @@ async def project(
             geometry_type=geometry_type,
         )
     if retention_lost is not None:
-        from app.platform.audit import audit_emit_required
+        from app.platform.audit import audit_emit
 
         # Last, since emitting flushes: the dataset row's changes above go out
-        # in one UPDATE. A failed audit row fails the publication with it.
-        await audit_emit_required(
-            session, retention_cleared_event(dataset.id, **retention_lost)
-        )
+        # in one UPDATE. Fail-open: a clear rolled back with a failed audit row
+        # would leave retention set on a column that may come back.
+        await audit_emit(session, retention_cleared_event(dataset.id, **retention_lost))
     return diff
 
 
