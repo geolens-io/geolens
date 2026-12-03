@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
 from app.core.db.sqlstate import sqlstate
+from app.platform.catalog_locks import CatalogLockConflict, bounded_row_lock
 from app.processing.ingest.metadata_sql import _qtable
 
 # Long enough for a view of a few million rows; a slower one registers and is
@@ -152,12 +153,13 @@ async def store_feature_id_issue(
     An UPDATE, not an attribute set: a flag committed since the dataset was
     loaded is not in memory, so setting the loaded value would write nothing.
     """
+    from app.platform.extensions import get_processing_port
+
     if issue == FEATURE_IDS_UNKNOWN:
         return
+    Dataset = get_processing_port().get_dataset_orm_class()
     await session.execute(
-        update(type(dataset))
-        .where(type(dataset).id == dataset.id)
-        .values(feature_id_issue=issue)
+        update(Dataset).where(Dataset.id == dataset.id).values(feature_id_issue=issue)
     )
 
 
@@ -227,26 +229,27 @@ async def check_registered_views(
                 await session.rollback()
                 report.failed.append(str(dataset_id))
                 continue
-            await session.execute(
-                text("SELECT set_config('lock_timeout', :timeout, true)"),
-                {"timeout": UPDATE_LOCK_TIMEOUT},
-            )
-            written = await session.scalar(
-                update(Dataset)
-                .where(
-                    Dataset.id == dataset_id,
-                    Dataset.table_name == table_name,
-                    Dataset.tile_cache_version == tiles,
+            written = (
+                await bounded_row_lock(
+                    session,
+                    update(Dataset)
+                    .where(
+                        Dataset.id == dataset_id,
+                        Dataset.table_name == table_name,
+                        Dataset.tile_cache_version == tiles,
+                    )
+                    .values(feature_id_issue=issue)
+                    .returning(Dataset.id)
+                    .execution_options(synchronize_session=False),
+                    message="The dataset row stayed locked.",
+                    lock_timeout=UPDATE_LOCK_TIMEOUT,
                 )
-                .values(feature_id_issue=issue)
-                .returning(Dataset.id)
-                .execution_options(synchronize_session=False)
-            )
+            ).scalar()
             await session.commit()
             if written is None:
                 report.changed.append(str(dataset_id))
                 continue
-        except DBAPIError:
+        except (DBAPIError, CatalogLockConflict):
             await session.rollback()
             report.failed.append(str(dataset_id))
             continue
