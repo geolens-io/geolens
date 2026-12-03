@@ -20,11 +20,14 @@ from app.core.identity import Identity
 
 from app.core.permissions import UPLOAD
 from app.platform.jobs.models import (
+    ACCEPTED_FROM_JOB_METADATA_KEY,
     ADMITTED_CAPABILITY_METADATA_KEY,
     ADMITTED_RAW_SOURCE_METADATA_KEY,
     ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
     ADMITTED_PUBLISH_KEY_METADATA_KEY,
+    MANIFEST_FINGERPRINT_METADATA_KEY,
     IngestJob,
+    held_run_submitter,
     publication_owner,
 )
 from app.platform.record_audience import (
@@ -292,6 +295,41 @@ async def in_flight_job_matches(
     await check_job_capabilities(db, user, metadata)
     await settle_job_groups(db, user, dataset, fields, existing, metadata)
     return True
+
+
+async def held_run_retried(
+    db: AsyncSession,
+    user: Identity,
+    fields: ManifestEntryFields | None,
+    fingerprint: str,
+    job: IngestJob,
+) -> IngestJob | None:
+    """The held job the in-flight ``job`` accepted, when ``user`` submitted
+    that held run and this apply repeats it; None otherwise.
+
+    Judged on what the held job stored: its entry fingerprint, its manifest
+    version and, in version 2, its public fallback. The caller's roles and
+    groups now are not judged."""
+    accepted_from = (job.user_metadata or {}).get(ACCEPTED_FROM_JOB_METADATA_KEY)
+    if held_run_submitter(job) != user.id or not isinstance(accepted_from, str):
+        return None
+    try:
+        held = await db.get(IngestJob, uuid.UUID(accepted_from))
+    except ValueError:
+        return None
+    if held is None:
+        return None
+    stored = held.user_metadata or {}
+    if (
+        stored.get(MANIFEST_FINGERPRINT_METADATA_KEY) != fingerprint
+        or is_version_2(stored) != (fields is not None)
+        or (
+            fields is not None
+            and stored.get(PUBLIC_FALLBACK_METADATA_KEY) != fields.public_fallback
+        )
+    ):
+        return None
+    return held
 
 
 async def held_job_matches(

@@ -28,6 +28,7 @@ from app.platform.jobs.defer_guard import (
 )
 from app.platform.jobs.models import (
     MANIFEST_VERSION_METADATA_KEY,
+    ACCEPTED_FROM_JOB_METADATA_KEY,
     ADMITTED_CAPABILITY_METADATA_KEY,
     ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
     ADMITTED_RAW_SOURCE_METADATA_KEY,
@@ -282,7 +283,7 @@ def _accepted_upload_metadata(
         ADMITTED_CAPABILITY_METADATA_KEY: EDIT_METADATA,
         "accepted_refresh_fingerprint": fingerprint,
         "accepted_refresh_run_id": str(run_id),
-        "accepted_from_job_id": str(blocked_job.id),
+        ACCEPTED_FROM_JOB_METADATA_KEY: str(blocked_job.id),
         "accepted_dataset_version": held_version,
     }
 

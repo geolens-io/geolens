@@ -57,6 +57,8 @@ class JobStatusBatchEntry:
             ManifestCollectionRefusedWarning | ManifestGroupsLeftOffWarning | ManifestPublicFallbackWarning |
             ManifestWideningKeptWarning | MercatorClipWarning | ReservedRenameWarning | ZmDroppedWarning] | Unset):
         can_retry (bool | Unset):  Default: False.
+        accepted_by_job_id (None | Unset | UUID): For a replacement held for review and since accepted: the job the
+            accept queued, which publishes it. Poll that id from here on. Null otherwise.
         refresh_run (JobRefreshRunSummary | None | Unset): The refresh run bound to a reupload or manifest update job.
     """
 
@@ -81,6 +83,7 @@ class JobStatusBatchEntry:
         | Unset
     ) = UNSET
     can_retry: bool | Unset = False
+    accepted_by_job_id: None | Unset | UUID = UNSET
     refresh_run: JobRefreshRunSummary | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -169,6 +172,14 @@ class JobStatusBatchEntry:
 
         can_retry = self.can_retry
 
+        accepted_by_job_id: None | str | Unset
+        if isinstance(self.accepted_by_job_id, Unset):
+            accepted_by_job_id = UNSET
+        elif isinstance(self.accepted_by_job_id, UUID):
+            accepted_by_job_id = str(self.accepted_by_job_id)
+        else:
+            accepted_by_job_id = self.accepted_by_job_id
+
         refresh_run: dict[str, Any] | None | Unset
         if isinstance(self.refresh_run, Unset):
             refresh_run = UNSET
@@ -197,6 +208,8 @@ class JobStatusBatchEntry:
             field_dict["warnings"] = warnings
         if can_retry is not UNSET:
             field_dict["can_retry"] = can_retry
+        if accepted_by_job_id is not UNSET:
+            field_dict["accepted_by_job_id"] = accepted_by_job_id
         if refresh_run is not UNSET:
             field_dict["refresh_run"] = refresh_run
 
@@ -422,6 +435,25 @@ class JobStatusBatchEntry:
 
         can_retry = d.pop("can_retry", UNSET)
 
+        def _parse_accepted_by_job_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                accepted_by_job_id_type_0 = UUID(data)
+
+                return accepted_by_job_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        accepted_by_job_id = _parse_accepted_by_job_id(
+            d.pop("accepted_by_job_id", UNSET)
+        )
+
         def _parse_refresh_run(data: object) -> JobRefreshRunSummary | None | Unset:
             if data is None:
                 return data
@@ -448,6 +480,7 @@ class JobStatusBatchEntry:
             error_code=error_code,
             warnings=warnings,
             can_retry=can_retry,
+            accepted_by_job_id=accepted_by_job_id,
             refresh_run=refresh_run,
         )
 

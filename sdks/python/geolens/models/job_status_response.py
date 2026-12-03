@@ -59,6 +59,8 @@ class JobStatusResponse:
         created_at (datetime.datetime):
         error_code (None | str | Unset): Stable code for a fixed failure reason, so a client can show it in the reader's
             language; `error_message` keeps its English text. Null when the reason is free text.
+        accepted_by_job_id (None | Unset | UUID): For a replacement held for review and since accepted: the job the
+            accept queued, which publishes it. Poll that id from here on. Null otherwise.
         warning_message (None | str | Unset):
         warnings (list[DbfTruncationCollisionWarning | ManifestAttributeUnmatchedWarning |
             ManifestCollectionRefusedWarning | ManifestGroupsLeftOffWarning | ManifestPublicFallbackWarning |
@@ -84,6 +86,7 @@ class JobStatusResponse:
     completed_at: datetime.datetime | None
     created_at: datetime.datetime
     error_code: None | str | Unset = UNSET
+    accepted_by_job_id: None | Unset | UUID = UNSET
     warning_message: None | str | Unset = UNSET
     warnings: (
         list[
@@ -169,6 +172,14 @@ class JobStatusResponse:
         else:
             error_code = self.error_code
 
+        accepted_by_job_id: None | str | Unset
+        if isinstance(self.accepted_by_job_id, Unset):
+            accepted_by_job_id = UNSET
+        elif isinstance(self.accepted_by_job_id, UUID):
+            accepted_by_job_id = str(self.accepted_by_job_id)
+        else:
+            accepted_by_job_id = self.accepted_by_job_id
+
         warning_message: None | str | Unset
         if isinstance(self.warning_message, Unset):
             warning_message = UNSET
@@ -253,6 +264,8 @@ class JobStatusResponse:
         )
         if error_code is not UNSET:
             field_dict["error_code"] = error_code
+        if accepted_by_job_id is not UNSET:
+            field_dict["accepted_by_job_id"] = accepted_by_job_id
         if warning_message is not UNSET:
             field_dict["warning_message"] = warning_message
         if warnings is not UNSET:
@@ -382,6 +395,25 @@ class JobStatusResponse:
             return cast(None | str | Unset, data)
 
         error_code = _parse_error_code(d.pop("error_code", UNSET))
+
+        def _parse_accepted_by_job_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                accepted_by_job_id_type_0 = UUID(data)
+
+                return accepted_by_job_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        accepted_by_job_id = _parse_accepted_by_job_id(
+            d.pop("accepted_by_job_id", UNSET)
+        )
 
         def _parse_warning_message(data: object) -> None | str | Unset:
             if data is None:
@@ -581,6 +613,7 @@ class JobStatusResponse:
             completed_at=completed_at,
             created_at=created_at,
             error_code=error_code,
+            accepted_by_job_id=accepted_by_job_id,
             warning_message=warning_message,
             warnings=warnings,
             progress=progress,

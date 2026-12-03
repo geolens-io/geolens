@@ -1351,10 +1351,11 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # apply workflow, including the settlement of a contended or refused admission,
     # the records of an admin's raw seed source, restricted public intent and a
     # publish key, where a version 2 entry's publication and groups are decided and
-    # a held or in-flight job is reused, the updates a publish key may not make,
-    # the maps section's results beside the datasets', and quota admission that
-    # credits a replacement with the bytes it supersedes.
-    "backend/app/processing/ingest/manifest_service.py": 1450,
+    # a held or in-flight job is reused, an accepted one by its held run's
+    # submitter too, the updates a publish key may not make, the maps section's
+    # results beside the datasets', and quota admission that credits a
+    # replacement with the bytes it supersedes.
+    "backend/app/processing/ingest/manifest_service.py": 1474,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the

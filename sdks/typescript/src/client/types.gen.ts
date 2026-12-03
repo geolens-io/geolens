@@ -7487,6 +7487,12 @@ export type JobStatusBatchEntry = {
      */
     can_retry?: boolean;
     /**
+     * Accepted By Job Id
+     *
+     * For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+     */
+    accepted_by_job_id?: string | null;
+    /**
      * The refresh run bound to a reupload or manifest update job.
      */
     refresh_run?: JobRefreshRunSummary | null;
@@ -7544,6 +7550,12 @@ export type JobStatusResponse = {
      * Stable code for a fixed failure reason, so a client can show it in the reader's language; `error_message` keeps its English text. Null when the reason is free text.
      */
     error_code?: string | null;
+    /**
+     * Accepted By Job Id
+     *
+     * For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+     */
+    accepted_by_job_id?: string | null;
     /**
      * Can Retry
      */

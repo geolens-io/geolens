@@ -60,7 +60,11 @@ from app.platform.jobs.schemas import (
     ManifestWideningKeptWarning,
     ZmDroppedWarning,
 )
-from app.platform.refresh.job_runs import latest_runs_for_jobs, stored_review_reasons
+from app.platform.refresh.job_runs import (
+    accepting_jobs,
+    latest_runs_for_jobs,
+    stored_review_reasons,
+)
 from app.platform.source_copies import retry_conflict
 from app.platform.jobs.originals_reconcile import reconcile_orphaned_originals
 from app.platform.jobs.quicklook_reconcile import reconcile_orphaned_quicklooks
@@ -417,13 +421,16 @@ async def get_job_statuses(
     await _settle_stale(db, list(readable.values()))
 
     runs = await latest_runs_for_jobs(db, list(readable))
+    accepted = await accepting_jobs(db, list(readable.values()))
     # A failed job's retry check probes storage; run the probes concurrently
     # with a bound so one slow store cannot serialize a hundred of them.
     gate = asyncio.Semaphore(_BATCH_STATUS_CONCURRENCY)
 
     async def _entry(job: IngestJob) -> JobStatusBatchEntry:
         async with gate:
-            full = await _job_to_status_response(job, include_detail=True)
+            full = await _job_to_status_response(
+                job, include_detail=True, accepted_by=accepted.get(job.id)
+            )
         entry = JobStatusBatchEntry.model_validate(full)
         run = runs.get(job.id)
         if run is not None:
@@ -487,10 +494,13 @@ async def get_job_status(
         )
 
     await _settle_stale(db, [job])
+    accepted = await accepting_jobs(db, [job])
 
     # This handler already refused non-creators without policy
     # access, so every caller here is entitled to the full payload.
-    return await _job_to_status_response(job, include_detail=True)
+    return await _job_to_status_response(
+        job, include_detail=True, accepted_by=accepted.get(job.id)
+    )
 
 
 # The "this kind of job is not an ordinary import" checks, as an ORDERED
@@ -690,7 +700,7 @@ _WARNING_MODELS: dict[str, Any] = {
 
 
 async def _job_to_status_response(
-    job: IngestJob, *, include_detail: bool
+    job: IngestJob, *, include_detail: bool, accepted_by: uuid.UUID | None = None
 ) -> JobStatusResponse:
     """Extract warnings + structured metadata from ``user_metadata``.
 
@@ -700,6 +710,8 @@ async def _job_to_status_response(
     ``include_detail`` is keyword-only with no default: every call site must
     settle who is reading before serializing a job. True yields the full
     payload, False the redacted projection on ``_redacted_job_status``.
+    ``accepted_by`` is the job that accepted a held ``job``, from
+    ``accepting_jobs``; the redacted projection leaves it out.
 
     Warnings validate through the ``IngestJobWarning`` discriminated union;
     a malformed entry (unknown ``kind``, missing fields) is logged and
@@ -773,6 +785,7 @@ async def _job_to_status_response(
         source_filename=job.source_filename,
         error_message=job.error_message,
         error_code=job.error_code,
+        accepted_by_job_id=accepted_by,
         can_retry=can_retry,
         retry_reason=retry_reason,
         quicklook_pending=isinstance(obligations, dict)
@@ -880,7 +893,10 @@ async def get_job_status_by_dataset(
     include_detail = job.created_by == user.id or (
         not is_publish_key(db) and can_view_dataset_provenance(record, user, user_roles)
     )
-    return await _job_to_status_response(job, include_detail=include_detail)
+    accepted = await accepting_jobs(db, [job]) if include_detail else {}
+    return await _job_to_status_response(
+        job, include_detail=include_detail, accepted_by=accepted.get(job.id)
+    )
 
 
 @router.post(
