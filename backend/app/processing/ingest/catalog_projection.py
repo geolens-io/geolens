@@ -287,9 +287,11 @@ async def _lost_retention(
 
     Lost when ``diff`` lists its column as removed, or as retyped to a type
     that is no date or timestamp, whatever the live table holds: a table
-    measured before the write can have the column back by now. Otherwise
-    judged on the live column's base type, as a retention save and the
-    retention run judge it. None without retention.
+    measured before the write can have the column back by now. A domain over
+    a domain is measured as ``user-defined`` and counts as lost even over a
+    timestamp: retention off is the safe direction. Otherwise judged on the
+    live column's base type, as a retention save and the retention run judge
+    it. None without retention.
     """
     column = dataset.retention_column
     if column is None:
