@@ -17,7 +17,10 @@ import structlog
 from sqlalchemy import (
     DateTime,
     Select,
+    String,
     and_,
+    any_,
+    bindparam,
     delete,
     func,
     literal,
@@ -27,7 +30,7 @@ from sqlalchemy import (
     text,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1756,7 +1759,17 @@ async def fail_stale_jobs(
         if deleted_paths:
             survivors = await db.execute(
                 select(IngestJob.file_path).where(
-                    IngestJob.file_path.in_(deleted_paths), needs_staged_input()
+                    # One array bind: a bind per path breaks past asyncpg's
+                    # 32767-argument ceiling on a large backlog.
+                    IngestJob.file_path
+                    == any_(
+                        bindparam(
+                            "deleted_paths",
+                            value=sorted(deleted_paths),
+                            type_=ARRAY(String),
+                        )
+                    ),
+                    needs_staged_input(),
                 )
             )
             deleted_paths -= set(survivors.scalars())

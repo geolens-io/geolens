@@ -32,7 +32,11 @@ from app.platform.config_ops.exceptions import (
 
 from app.core.config import settings as app_settings
 from app.core.db.models import AppSetting
-from app.modules.auth.oauth.schemas import OAuthProviderCreate, OAuthProviderUpdate
+from app.modules.auth.oauth.schemas import (
+    SAML_PROVIDER_FIELDS,
+    OAuthProviderCreate,
+    OAuthProviderUpdate,
+)
 from app.modules.auth.permissions import validate_permission_matrix
 from app.platform.config_ops.schemas import (
     ConnectivityResult,
@@ -413,6 +417,16 @@ def _validate_login_method_plan(
         )
 
 
+def _without_unset_saml_fields(provider: dict[str, Any]) -> dict[str, Any]:
+    """Drop SAML keys that are null: an export and the stored dry-run payload
+    carry them for an OIDC provider, and a present key trips the Community SAML gate."""
+    return {
+        key: value
+        for key, value in provider.items()
+        if key not in SAML_PROVIDER_FIELDS or value is not None
+    }
+
+
 def _normalize_provider_payload(
     raw_providers: list[Any],
     existing_by_slug: dict[str, Any],
@@ -445,7 +459,9 @@ def _normalize_provider_payload(
 
         try:
             if mode == "overwrite" or existing is None:
-                provider = OAuthProviderCreate.model_validate(raw)
+                provider = OAuthProviderCreate.model_validate(
+                    _without_unset_saml_fields(raw)
+                )
                 normalized_provider = oauth_service.normalize_provider_create(provider)
             else:
                 update_fields = {
@@ -1066,7 +1082,7 @@ async def _create_imported_provider(
             f"OAuth provider at index {index} requires client_secret{suffix}."
         )
     try:
-        data = OAuthProviderCreate(**provider)
+        data = OAuthProviderCreate(**_without_unset_saml_fields(provider))
         await oauth_service.create_provider(db, data)
     except (ValidationError, ValueError, TypeError) as exc:
         raise _sanitized_provider_apply_error(index, exc) from exc

@@ -471,6 +471,111 @@ async def test_overwrite_saml_uses_certificate_not_oauth_client_secret(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["merge", "overwrite"])
+async def test_community_import_of_an_exported_oidc_provider_dry_runs_and_applies(
+    mode, community_edition
+):
+    import secrets
+
+    from app.platform.config_ops.service import (
+        _apply_oauth_providers,
+        _normalize_provider_payload,
+        _provider_to_dict,
+    )
+
+    exported = _provider_to_dict(
+        SimpleNamespace(
+            slug="community-oidc",
+            display_name="Community OIDC",
+            provider_type="oidc",
+            client_id="client-id",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
+            authorize_url=None,
+            token_url=None,
+            userinfo_url=None,
+            scopes="openid email",
+            default_role="viewer",
+            group_claim=None,
+            group_role_mapping=None,
+            enabled=True,
+        )
+    )
+    exported["client_secret"] = secrets.token_urlsafe(24)
+
+    normalized, _changes = _normalize_provider_payload([exported], {}, mode)
+    db = AsyncMock()
+    db.scalar.return_value = 0
+
+    with (
+        patch(
+            "app.modules.auth.oauth.service.list_providers",
+            AsyncMock(return_value=[]),
+        ),
+        patch(
+            "app.modules.auth.oauth.service.create_provider",
+            AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())),
+        ) as create_provider,
+    ):
+        result = await _apply_oauth_providers(db, normalized, mode)
+
+    assert result[0] == 1
+    create_provider.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_community_dry_run_refuses_a_provider_that_sets_a_saml_field(
+    community_edition,
+):
+    from app.platform.config_ops.service import (
+        ConfigValidationError,
+        _normalize_provider_payload,
+    )
+
+    with pytest.raises(ConfigValidationError):
+        _normalize_provider_payload(
+            [
+                {
+                    "slug": "community-oidc",
+                    "display_name": "Community OIDC",
+                    "provider_type": "oidc",
+                    "client_id": "client-id",
+                    "client_secret": "x" * 24,
+                    "discovery_url": "https://idp.example.com/.well-known/x",
+                    "idp_entity_id": "https://idp.example.com/entity",
+                }
+            ],
+            {},
+            "merge",
+        )
+
+
+@pytest.mark.anyio
+async def test_community_import_still_refuses_a_provider_that_sets_a_saml_field(
+    community_edition,
+):
+    from app.platform.config_ops.service import (
+        ConfigValidationError,
+        _create_imported_provider,
+    )
+
+    with pytest.raises(ConfigValidationError):
+        await _create_imported_provider(
+            AsyncMock(),
+            {
+                "slug": "community-oidc",
+                "display_name": "Community OIDC",
+                "provider_type": "oidc",
+                "client_id": "client-id",
+                "client_secret": "x" * 24,
+                "discovery_url": "https://idp.example.com/.well-known/x",
+                "idp_entity_id": "https://idp.example.com/entity",
+            },
+            0,
+            overwrite=False,
+        )
+
+
+@pytest.mark.anyio
 async def test_import_result_and_audit_report_exact_account_link_deletions():
     """The exact cascade count reaches both the response and aggregate audit."""
     from app.platform.config_ops.service import ConfigImportPlan, import_config
