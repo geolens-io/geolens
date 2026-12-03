@@ -28,8 +28,11 @@ async def remember_removed_layers(
     """Append those of ``layer_ids`` no longer on the map to its removed ids,
     keeping the most recent ``REMOVED_LAYER_IDS_KEPT``, and return them. Call
     it after the save that removed them, holding the map's layer lock."""
+    new = list(dict.fromkeys(layer_ids))
+    if not new:
+        return set()
     on_map = await _layer_ids_on(session, map_id)
-    new = [layer_id for layer_id in dict.fromkeys(layer_ids) if layer_id not in on_map]
+    new = [layer_id for layer_id in new if layer_id not in on_map]
     if not new:
         return set()
     stored = await session.scalar(select(Map.removed_layer_ids).where(Map.id == map_id))

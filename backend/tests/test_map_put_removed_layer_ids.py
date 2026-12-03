@@ -319,6 +319,17 @@ async def test_an_id_removed_twice_is_stored_once_as_the_newest(
     assert stored == [other, uuid.UUID(removed_id)]
 
 
+class _NoQueries:
+    async def execute(self, *args, **kwargs):
+        raise AssertionError("no query expected")
+
+    scalar = scalars = execute
+
+
+async def test_a_publish_that_removed_nothing_reads_nothing():
+    assert await remember_removed_layers(_NoQueries(), uuid.uuid4(), []) == set()
+
+
 async def test_the_removed_ids_keep_only_the_most_recent(
     client, test_db_session, admin_auth_header, clean_tables
 ):
