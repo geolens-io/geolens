@@ -680,9 +680,20 @@ def _bind_task_log_context(*, task_name: str, job_id: str, **extra: object) -> N
 
 # File formats whose missing CRS declaration conventionally means EPSG:4326
 # (lon/lat). Anything else with geometry but no detectable CRS must fail (or
-# carry a user srid_override) instead of silently assuming 4326. Shared by
-# ingest_file and reupload_file, so a reupload cannot skip the gate.
+# carry a user srid_override) instead of silently assuming 4326.
 ASSUMES_4326_SUFFIXES = (".csv", ".geojson", ".json", ".xlsx", ".xls")
+
+
+def assumes_4326(file_path: str, *, driver: str | None, crs_unresolved: bool) -> bool:
+    """Whether a source with geometry and no detected CRS is read as EPSG:4326.
+
+    True for a file with one of ``ASSUMES_4326_SUFFIXES`` and for anything GDAL
+    opened as GeoJSON, a zip member included, unless ogrinfo flagged its
+    declared CRS as one it could not read (``crs_unresolved``).
+    """
+    if crs_unresolved:
+        return False
+    return file_path.lower().endswith(ASSUMES_4326_SUFFIXES) or driver == "GeoJSON"
 
 
 def check_missing_crs(
@@ -692,16 +703,17 @@ def check_missing_crs(
     detected_srid: int | None,
     srid_override: int | None,
     crs_unresolved: bool = False,
+    driver: str | None = None,
 ) -> str | None:
     """Missing-CRS gate: the error message when a spatial source declares no
     CRS and the user gave no override, or None when ingest may proceed.
 
-    ``crs_unresolved`` is ogrinfo's flag for a declared CRS that could not be
-    read. Such a file is not assumed to be EPSG:4326, whatever its suffix.
+    ``crs_unresolved`` and ``driver`` are ogrinfo's; ``assumes_4326`` decides
+    which sources with no CRS proceed as EPSG:4326.
     """
     if not has_geometry or detected_srid is not None or srid_override is not None:
         return None
-    if file_path.lower().endswith(ASSUMES_4326_SUFFIXES) and not crs_unresolved:
+    if assumes_4326(file_path, driver=driver, crs_unresolved=crs_unresolved):
         return None
     return (
         "Missing CRS: no coordinate system detected. "

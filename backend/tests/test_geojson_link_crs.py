@@ -20,6 +20,7 @@ import threading
 import time
 import uuid
 import zipfile
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -43,6 +44,7 @@ from app.processing.ingest.tasks import (
     reupload_file,
 )
 from app.processing.ingest.tasks_common import check_missing_crs
+from app.processing.ingest.tasks_reupload import _detect_reupload_crs
 from tests.factories import create_dataset, get_user_id
 from tests.test_admin_dataset_list_after_publish import (  # noqa: F401 -- fixtures
     job_ids,
@@ -671,6 +673,20 @@ def test_the_missing_crs_gate_does_not_assume_wgs84_for_an_unresolved_crs():
     )
 
 
+def test_the_missing_crs_gate_reads_a_geojson_zip_member_as_the_bare_file():
+    gate = dict(
+        file_path="parcels.zip",
+        has_geometry=True,
+        detected_srid=None,
+        srid_override=None,
+    )
+    assert check_missing_crs(**gate, driver="GeoJSON") is None
+    assert "Missing CRS" in (
+        check_missing_crs(**gate, driver="GeoJSON", crs_unresolved=True) or ""
+    )
+    assert "Missing CRS" in (check_missing_crs(**gate, driver="ESRI Shapefile") or "")
+
+
 async def _gdal_srid(path: Path) -> int | None:
     """What GDAL itself reports, with the scan switched off."""
     with patch.object(geojson_crs, "declares_other_crs", lambda *args: False):
@@ -1233,14 +1249,18 @@ class TestTheDoors:
             _NORTHING,
         )
 
+    @pytest.mark.parametrize(
+        "case", ["name-not-a-code", "esri-code", "nad83-as-crs83", "proj-string"]
+    )
     async def test_a_zip_member_with_an_unknown_name_is_refused_without_an_override(
         self,
         test_db_session,
         tmp_path,
         store,  # noqa: F811
         job_ids,  # noqa: F811
+        case,
     ):
-        crs = _UNRESOLVED_DECLARATIONS["name-not-a-code"][0]
+        crs = _UNRESOLVED_DECLARATIONS[case][0]
         path = _zip(tmp_path, _collection(after=f',"crs":{crs}'))
         job = await _pending_job(test_db_session, path)
         job_ids.append(job.id)
@@ -1249,16 +1269,25 @@ class TestTheDoors:
 
         assert (finished.status, finished.error_code) == ("failed", "missing_crs")
 
+    @pytest.mark.parametrize("container", _CONTAINERS)
     @pytest.mark.parametrize(
         "crs",
         [
             _CRS84,
+            _name("urn:ogc:def:crs:OGC::CRS84"),
             _name("EPSG:4326"),
             _name("http://www.opengis.net/def/crs/OGC/1.3/CRS84"),
             '{"type":"EPSG","properties":{"code":4326}}',
             "null",
         ],
-        ids=["crs84-urn", "epsg-4326", "crs84-url", "epsg-type", "null"],
+        ids=[
+            "crs84-urn",
+            "crs84-urn-no-version",
+            "epsg-4326",
+            "crs84-url",
+            "epsg-type",
+            "null",
+        ],
     )
     async def test_a_declared_wgs84_imports_with_no_prompt(
         self,
@@ -1268,13 +1297,15 @@ class TestTheDoors:
         tmp_path,
         store,  # noqa: F811
         job_ids,  # noqa: F811
+        container,
         crs,
     ):
         document = _collection(
             before=f'"crs":{crs},',
             feature=_FEATURE.replace("[530000,180000]", "[-0.1276,51.5072]"),
         )
-        job = await _pending_job(test_db_session, _geojson(tmp_path, document))
+        path = _CONTAINERS[container](tmp_path, document)
+        job = await _pending_job(test_db_session, path)
         job_ids.append(job.id)
 
         preview = await client.post(
@@ -1491,3 +1522,35 @@ class TestTheDoors:
 
         await test_db_session.refresh(job)
         assert (job.status, job.error_code) == ("failed", "missing_crs_reupload")
+
+    @pytest.mark.parametrize(
+        ("crs", "srid"),
+        [
+            (_name("urn:ogc:def:crs:OGC::CRS84"), 4326),
+            (_CRS84, 4326),
+            (_LINK, None),
+            (_UNRESOLVED_DECLARATIONS["esri-code"][0], None),
+        ],
+        ids=["crs84-urn-no-version", "crs84-urn", "link", "esri-code"],
+    )
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    async def test_a_reupload_reads_a_zip_member_as_the_bare_file(
+        self, tmp_path, container, crs, srid
+    ):
+        """WGS 84 by any listed name goes ahead as 4326; anything else asks."""
+        path = _CONTAINERS[container](tmp_path, _collection(before=f'"crs":{crs},'))
+        detect = partial(
+            _detect_reupload_crs,
+            str(path),
+            None,
+            {},
+            record_type="vector_dataset",
+            dataset_geometry_type="POINT",
+        )
+
+        if srid is None:
+            with pytest.raises(ogr.MissingCrsError):
+                await detect()
+        else:
+            _, effective_srid, _ = await detect()
+            assert effective_srid == srid

@@ -551,16 +551,17 @@ async def ingest_file(
 
             # CSV and GeoJSON default to EPSG:4326, unless the file declares a
             # CRS that could not be read; non-spatial files need no CRS.
-            from app.processing.ingest.tasks_common import ASSUMES_4326_SUFFIXES
+            from app.processing.ingest.tasks_common import assumes_4326
 
-            assumes_4326 = file_path.lower().endswith(
-                ASSUMES_4326_SUFFIXES
-            ) and not info.get("crs_unresolved")
             if (
                 has_geometry
                 and srid is None
-                and not assumes_4326
                 and srid_override is None
+                and not assumes_4326(
+                    file_path,
+                    driver=info.get("driver"),
+                    crs_unresolved=bool(info.get("crs_unresolved")),
+                )
             ):
                 await ledger.fail(
                     session,

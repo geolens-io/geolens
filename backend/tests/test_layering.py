@@ -1422,7 +1422,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload table swap and catalog write, and
     # the manifest fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1525,
+    "backend/app/processing/ingest/tasks_common.py": 1537,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1430,7 +1430,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # that lets a refresh or file re-upload of unchanged data publish nothing,
     # the rebuild of geometry from the columns a dataset's was built from, and
     # the task names that keep earlier workers off newer replacements.
-    "backend/app/processing/ingest/tasks_reupload.py": 2016,
+    "backend/app/processing/ingest/tasks_reupload.py": 2017,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under.
@@ -1468,7 +1468,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # File and remote-source imports own publication fencing, heartbeat phases
     # and failure settlement, and the task name that keeps earlier workers off
     # a manifest version 2 create.
-    "backend/app/processing/ingest/tasks_vector.py": 1239,
+    "backend/app/processing/ingest/tasks_vector.py": 1240,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary.
     "backend/app/processing/ingest/ogr.py": 1954,
