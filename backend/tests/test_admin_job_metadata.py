@@ -61,6 +61,7 @@ BOOKKEEPING = {
     "staged_at": "2026-09-25T00:00:00+00:00",
     "service_auth_required": True,
     "accepted_refresh_run_id": str(uuid.uuid4()),
+    "accepted_from_job_id": str(uuid.uuid4()),
     "accepted_refresh_fingerprint": "sha256:4567",
     "expected_previous_version": 2,
     "start_data_revision": 3,

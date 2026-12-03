@@ -59,8 +59,6 @@ class JobStatusResponse:
         created_at (datetime.datetime):
         error_code (None | str | Unset): Stable code for a fixed failure reason, so a client can show it in the reader's
             language; `error_message` keeps its English text. Null when the reason is free text.
-        accepted_by_job_id (None | Unset | UUID): For a replacement held for review and since accepted: the job the
-            accept queued, which publishes it. Poll that id from here on. Null otherwise.
         warning_message (None | str | Unset):
         warnings (list[DbfTruncationCollisionWarning | ManifestAttributeUnmatchedWarning |
             ManifestCollectionRefusedWarning | ManifestGroupsLeftOffWarning | ManifestPublicFallbackWarning |
@@ -73,6 +71,8 @@ class JobStatusResponse:
         quicklook_pending (bool | Unset): True while the dataset's quicklook image is still owed after publication, so a
             client showing the thumbnail can poll again until the image has been replaced. Default: False.
         temporal_parse_errors (JobStatusResponseTemporalParseErrors | Unset):
+        accepted_by_job_id (None | Unset | UUID): For a replacement held for review and since accepted: the job the
+            accept queued, which publishes it. Poll that id from here on. Null otherwise.
     """
 
     id: UUID
@@ -86,7 +86,6 @@ class JobStatusResponse:
     completed_at: datetime.datetime | None
     created_at: datetime.datetime
     error_code: None | str | Unset = UNSET
-    accepted_by_job_id: None | Unset | UUID = UNSET
     warning_message: None | str | Unset = UNSET
     warnings: (
         list[
@@ -109,6 +108,7 @@ class JobStatusResponse:
     archive_failed: bool | Unset = False
     quicklook_pending: bool | Unset = False
     temporal_parse_errors: JobStatusResponseTemporalParseErrors | Unset = UNSET
+    accepted_by_job_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -171,14 +171,6 @@ class JobStatusResponse:
             error_code = UNSET
         else:
             error_code = self.error_code
-
-        accepted_by_job_id: None | str | Unset
-        if isinstance(self.accepted_by_job_id, Unset):
-            accepted_by_job_id = UNSET
-        elif isinstance(self.accepted_by_job_id, UUID):
-            accepted_by_job_id = str(self.accepted_by_job_id)
-        else:
-            accepted_by_job_id = self.accepted_by_job_id
 
         warning_message: None | str | Unset
         if isinstance(self.warning_message, Unset):
@@ -246,6 +238,14 @@ class JobStatusResponse:
         if not isinstance(self.temporal_parse_errors, Unset):
             temporal_parse_errors = self.temporal_parse_errors.to_dict()
 
+        accepted_by_job_id: None | str | Unset
+        if isinstance(self.accepted_by_job_id, Unset):
+            accepted_by_job_id = UNSET
+        elif isinstance(self.accepted_by_job_id, UUID):
+            accepted_by_job_id = str(self.accepted_by_job_id)
+        else:
+            accepted_by_job_id = self.accepted_by_job_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -264,8 +264,6 @@ class JobStatusResponse:
         )
         if error_code is not UNSET:
             field_dict["error_code"] = error_code
-        if accepted_by_job_id is not UNSET:
-            field_dict["accepted_by_job_id"] = accepted_by_job_id
         if warning_message is not UNSET:
             field_dict["warning_message"] = warning_message
         if warnings is not UNSET:
@@ -284,6 +282,8 @@ class JobStatusResponse:
             field_dict["quicklook_pending"] = quicklook_pending
         if temporal_parse_errors is not UNSET:
             field_dict["temporal_parse_errors"] = temporal_parse_errors
+        if accepted_by_job_id is not UNSET:
+            field_dict["accepted_by_job_id"] = accepted_by_job_id
 
         return field_dict
 
@@ -395,25 +395,6 @@ class JobStatusResponse:
             return cast(None | str | Unset, data)
 
         error_code = _parse_error_code(d.pop("error_code", UNSET))
-
-        def _parse_accepted_by_job_id(data: object) -> None | Unset | UUID:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                accepted_by_job_id_type_0 = UUID(data)
-
-                return accepted_by_job_id_type_0
-            except (TypeError, ValueError, AttributeError, KeyError):
-                pass
-            return cast(None | Unset | UUID, data)
-
-        accepted_by_job_id = _parse_accepted_by_job_id(
-            d.pop("accepted_by_job_id", UNSET)
-        )
 
         def _parse_warning_message(data: object) -> None | str | Unset:
             if data is None:
@@ -601,6 +582,25 @@ class JobStatusResponse:
                 _temporal_parse_errors
             )
 
+        def _parse_accepted_by_job_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                accepted_by_job_id_type_0 = UUID(data)
+
+                return accepted_by_job_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        accepted_by_job_id = _parse_accepted_by_job_id(
+            d.pop("accepted_by_job_id", UNSET)
+        )
+
         job_status_response = cls(
             id=id,
             status=status,
@@ -613,7 +613,6 @@ class JobStatusResponse:
             completed_at=completed_at,
             created_at=created_at,
             error_code=error_code,
-            accepted_by_job_id=accepted_by_job_id,
             warning_message=warning_message,
             warnings=warnings,
             progress=progress,
@@ -623,6 +622,7 @@ class JobStatusResponse:
             archive_failed=archive_failed,
             quicklook_pending=quicklook_pending,
             temporal_parse_errors=temporal_parse_errors,
+            accepted_by_job_id=accepted_by_job_id,
         )
 
         job_status_response.additional_properties = d

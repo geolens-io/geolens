@@ -70,7 +70,8 @@ from app.processing.ingest.manifest_publication import (
     judge_update,
     in_flight_job_matches,
     held_job_matches,
-    held_run_retried,
+    accepted_run_retried,
+    settle_accepted_retry,
 )
 from app.processing.ingest.manifest_reservation import (
     RESERVATION_LOST_MESSAGE,
@@ -667,10 +668,9 @@ async def _classify_dataset(
         # Before the fingerprint comparison, so only the submitter of the run
         # an accept queued learns whether an entry matches someone else's job.
         if in_flight.created_by != user.id:
-            held = await held_run_retried(db, user, fields, fingerprint, in_flight)
-            if held is None:
+            if not accepted_run_retried(user, fields, fingerprint, in_flight):
                 raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED)
-            return "skip_accepted", prepared, in_flight, held, fingerprint
+            return "skip_accepted", prepared, in_flight, None, fingerprint
         in_flight_fingerprint = (in_flight.user_metadata or {}).get(
             MANIFEST_FINGERPRINT_METADATA_KEY
         )
@@ -1238,13 +1238,10 @@ async def _answer_accepted_retry(
     dataset: ManifestDataset,
     fields: ManifestEntryFields | None,
     job: IngestJob,
-    held: IngestJob,
 ) -> ManifestApplyEntryResult:
-    """Answer a held run's submitter for the job that accepted it, with the
-    visibility the held run answered with; nothing is judged again."""
-    visibility = (held.user_metadata or {}).get("visibility") if fields else None
-    if fields is not None:
-        fields.visibility = visibility
+    """Answer a held run's submitter for the job that accepted it, with what
+    that job publishes; the caller is not judged again."""
+    visibility = await settle_accepted_retry(db, fields, dataset, job)
     result = _skip_result_for_in_flight(dataset, job)
     result.mark_pending(visibility)
     await db.commit()
@@ -1279,7 +1276,7 @@ async def _reserve_or_settle_entry(
     if classification == "skip_in_flight" and job is not None:
         return await _answer_in_flight(db, request, user, dataset, fields, job)
     if classification == "skip_accepted" and job is not None:
-        return await _answer_accepted_retry(db, dataset, fields, job, existing_dataset)
+        return await _answer_accepted_retry(db, dataset, fields, job)
 
     if classification == "skip_complete" and job is not None:
         if existing_dataset is None:

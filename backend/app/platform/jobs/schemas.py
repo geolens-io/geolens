@@ -244,12 +244,6 @@ class JobStatusResponse(BaseModel):
         "it in the reader's language; `error_message` keeps its English text. "
         "Null when the reason is free text.",
     )
-    accepted_by_job_id: uuid.UUID | None = Field(
-        default=None,
-        description="For a replacement held for review and since accepted: the "
-        "job the accept queued, which publishes it. Poll that id from here on. "
-        "Null otherwise.",
-    )
     # Computed by ``_job_to_status_response``; required in OpenAPI so
     # generated clients match the hand-maintained frontend boundary type.
     can_retry: bool
@@ -283,6 +277,12 @@ class JobStatusResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+    accepted_by_job_id: uuid.UUID | None = Field(
+        default=None,
+        description="For a replacement held for review and since accepted: the "
+        "job the accept queued, which publishes it. Poll that id from here on. "
+        "Null otherwise.",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -350,15 +350,15 @@ class JobStatusBatchEntry(BaseModel):
     error_code: str | None = None
     warnings: list[IngestJobWarning] = Field(default_factory=list)
     can_retry: bool = False
+    refresh_run: JobRefreshRunSummary | None = Field(
+        default=None,
+        description="The refresh run bound to a reupload or manifest update job.",
+    )
     accepted_by_job_id: uuid.UUID | None = Field(
         default=None,
         description="For a replacement held for review and since accepted: the "
         "job the accept queued, which publishes it. Poll that id from here on. "
         "Null otherwise.",
-    )
-    refresh_run: JobRefreshRunSummary | None = Field(
-        default=None,
-        description="The refresh run bound to a reupload or manifest update job.",
     )
 
 

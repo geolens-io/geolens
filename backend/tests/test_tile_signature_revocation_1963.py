@@ -534,9 +534,6 @@ class TestEveryPublicationStateWriterIsAccountedFor:
         ``ManifestEntryFields`` when the job it answers for will be refused,
         and its other item write fills a copy of a queued job's metadata that
         only predicts what that job publishes; neither reaches a record.
-        ``manifest_service.py``'s sets a request's ``ManifestEntryFields`` to
-        the level stored by the held run an in-flight job accepted, which only
-        the apply's answer reports.
         """
         import pathlib
 
@@ -568,9 +565,9 @@ class TestEveryPublicationStateWriterIsAccountedFor:
             "processing/ingest/manifest_publication.py": [
                 "attr:visibility",
                 "attr:visibility",
+                "attr:visibility",
                 "item:visibility",
             ],
-            "processing/ingest/manifest_service.py": ["attr:visibility"],
             "processing/ingest/tasks_common.py": ["attr:record_status"],
         }
 

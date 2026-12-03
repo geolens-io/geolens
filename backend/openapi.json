@@ -12761,6 +12761,17 @@
             "title": "Can Retry",
             "type": "boolean"
           },
+          "refresh_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobRefreshRunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The refresh run bound to a reupload or manifest update job."
+          },
           "accepted_by_job_id": {
             "anyOf": [
               {
@@ -12773,17 +12784,6 @@
             ],
             "description": "For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.",
             "title": "Accepted By Job Id"
-          },
-          "refresh_run": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/JobRefreshRunSummary"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The refresh run bound to a reupload or manifest update job."
           }
         },
         "required": [
@@ -12893,19 +12893,6 @@
             ],
             "description": "Stable code for a fixed failure reason, so a client can show it in the reader's language; `error_message` keeps its English text. Null when the reason is free text.",
             "title": "Error Code"
-          },
-          "accepted_by_job_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.",
-            "title": "Accepted By Job Id"
           },
           "can_retry": {
             "title": "Can Retry",
@@ -13094,6 +13081,19 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "accepted_by_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.",
+            "title": "Accepted By Job Id"
           }
         },
         "required": [

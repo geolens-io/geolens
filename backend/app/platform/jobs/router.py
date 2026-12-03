@@ -186,6 +186,38 @@ async def _may_read_job(
     )
 
 
+def _publish_key_may_poll(db: AsyncSession, user: Identity, job: IngestJob) -> bool:
+    """A publish key polls only a job that publishes for its owner, which an
+    admin may have committed for the user who previewed it, or whose held
+    run its owner submitted."""
+    return not is_publish_key(db) or user.id in (
+        publication_owner(job),
+        held_run_submitter(job),
+    )
+
+
+async def _may_poll_job(
+    request: Request, db: AsyncSession, user: Identity, job: IngestJob
+) -> bool:
+    """Whether ``GET /jobs/{id}`` answers ``job`` to this caller."""
+    return _publish_key_may_poll(db, user, job) and await _may_read_job(
+        request, db, user, job, log_denial=False
+    )
+
+
+async def _accepted_by(
+    request: Request, db: AsyncSession, user: Identity, jobs: Sequence[IngestJob]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The job that accepted each held job among ``jobs``, where this caller
+    may poll it."""
+    accepting = await accepting_jobs(db, jobs)
+    return {
+        held_id: job.id
+        for held_id, job in accepting.items()
+        if await _may_poll_job(request, db, user, job)
+    }
+
+
 async def _settle_stale(db: AsyncSession, jobs: Sequence[IngestJob]) -> None:
     """Settle the jobs among ``jobs`` that are stale, then reload them.
 
@@ -421,7 +453,7 @@ async def get_job_statuses(
     await _settle_stale(db, list(readable.values()))
 
     runs = await latest_runs_for_jobs(db, list(readable))
-    accepted = await accepting_jobs(db, list(readable.values()))
+    accepted = await _accepted_by(request, db, user, list(readable.values()))
     # A failed job's retry check probes storage; run the probes concurrently
     # with a bound so one slow store cannot serialize a hundred of them.
     gate = asyncio.Semaphore(_BATCH_STATUS_CONCURRENCY)
@@ -476,13 +508,7 @@ async def get_job_status(
             detail="Job not found",
         )
 
-    # A job publishes for the account that committed it, which an admin may
-    # have done for the user who previewed it. An accepted file replacement's
-    # submitter reads its status whoever accepted it.
-    if is_publish_key(db) and user.id not in (
-        publication_owner(job),
-        held_run_submitter(job),
-    ):
+    if not _publish_key_may_poll(db, user, job):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Job not found",
@@ -494,7 +520,7 @@ async def get_job_status(
         )
 
     await _settle_stale(db, [job])
-    accepted = await accepting_jobs(db, [job])
+    accepted = await _accepted_by(request, db, user, [job])
 
     # This handler already refused non-creators without policy
     # access, so every caller here is entitled to the full payload.
@@ -893,10 +919,7 @@ async def get_job_status_by_dataset(
     include_detail = job.created_by == user.id or (
         not is_publish_key(db) and can_view_dataset_provenance(record, user, user_roles)
     )
-    accepted = await accepting_jobs(db, [job]) if include_detail else {}
-    return await _job_to_status_response(
-        job, include_detail=include_detail, accepted_by=accepted.get(job.id)
-    )
+    return await _job_to_status_response(job, include_detail=include_detail)
 
 
 @router.post(

@@ -12390,13 +12390,13 @@ export interface components {
              * @default false
              */
             can_retry: boolean;
+            /** @description The refresh run bound to a reupload or manifest update job. */
+            refresh_run?: components["schemas"]["JobRefreshRunSummary"] | null;
             /**
              * Accepted By Job Id
              * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
              */
             accepted_by_job_id?: string | null;
-            /** @description The refresh run bound to a reupload or manifest update job. */
-            refresh_run?: components["schemas"]["JobRefreshRunSummary"] | null;
         };
         /** JobStatusBatchRequest */
         JobStatusBatchRequest: {
@@ -12434,11 +12434,6 @@ export interface components {
              * @description Stable code for a fixed failure reason, so a client can show it in the reader's language; `error_message` keeps its English text. Null when the reason is free text.
              */
             error_code?: string | null;
-            /**
-             * Accepted By Job Id
-             * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
-             */
-            accepted_by_job_id?: string | null;
             /** Can Retry */
             can_retry: boolean;
             /** Retry Reason */
@@ -12479,6 +12474,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Accepted By Job Id
+             * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
+             */
+            accepted_by_job_id?: string | null;
         };
         /** KeywordCreate */
         KeywordCreate: {

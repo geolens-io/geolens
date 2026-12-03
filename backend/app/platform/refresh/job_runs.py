@@ -38,9 +38,10 @@ async def latest_runs_for_jobs(
 
 async def accepting_jobs(
     session: AsyncSession, jobs: Sequence[IngestJob]
-) -> dict[uuid.UUID, uuid.UUID]:
+) -> dict[uuid.UUID, IngestJob]:
     """The newest job that accepted each held file replacement among
-    ``jobs``, keyed by the held job's id."""
+    ``jobs``, keyed by the held job's id. A held job whose dataset was
+    deleted names none: the lookup goes through the dataset's jobs."""
     held = [
         job
         for job in jobs
@@ -50,11 +51,11 @@ async def accepting_jobs(
         return {}
     accepted_from = IngestJob.user_metadata[ACCEPTED_FROM_JOB_METADATA_KEY].astext
     rows = await session.execute(
-        select(accepted_from, IngestJob.id)
+        select(accepted_from, IngestJob)
         .where(
             IngestJob.dataset_id.in_({job.dataset_id for job in held}),
             accepted_from.in_([str(job.id) for job in held]),
         )
-        .order_by(IngestJob.created_at)
+        .order_by(IngestJob.created_at, IngestJob.id)
     )
-    return {uuid.UUID(source): job_id for source, job_id in rows}
+    return {uuid.UUID(source): job for source, job in rows}
