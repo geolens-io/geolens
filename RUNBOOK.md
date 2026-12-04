@@ -558,27 +558,46 @@ restore-test instance its own storage, or keep its worker stopped.
    that the target cluster is missing. This happens **before** anything
    destructive, because replaying globals is a pre-restore step. It is a
    warning, not a gate: a same-cluster restore already has its roles.
-3. Creates required extensions and schemas in the database.
-4. Stops `api` and `worker` to prevent write conflicts. If either is still
+3. Stops `api` and `worker` to prevent write conflicts. If either is still
    running afterwards (a `docker compose run` one-off survives the stop), or
-   Compose cannot say, the script exits nonzero before dropping anything.
-5. Runs `pg_restore --clean --if-exists --no-owner` against the bundled `db` container.
-6. Runs the same privileged role/grant reconciler as bootstrap. It re-applies
+   Compose cannot say, the script exits nonzero before creating anything.
+4. Creates a new, empty database, `<db>_restoring_<UTC timestamp>`, and copies
+   onto it what lives on the database object rather than in the dump: owner,
+   encoding and locale, tablespace, connection limit, comment, database grants,
+   and `ALTER DATABASE` and `ALTER ROLE ... IN DATABASE` settings. Then it
+   creates the required extensions and schemas there.
+5. Runs `pg_restore --clean --if-exists --no-owner` into that new database. The
+   database being replaced is not touched.
+6. Swaps the restored database in. It closes any session still open on the
+   original (the backup service, a connection pooler, an operator's `psql`) and,
+   in one transaction, renames the original to
+   `<db>_before_restore_<UTC timestamp>` and the restored one to `<db>`.
+7. Runs the same privileged role/grant reconciler as bootstrap. It re-applies
    `geolens_reader`; when `GEOLENS_RUNTIME_DB_ROLE` is set it also restores
    the database connection boundary, catalog runtime grants, and re-owns only
-   `data.*` runtime relations. `--clean` drops schema ACLs/default privileges
-   and `--no-owner` makes the restore login own every restored relation, so this
-   post-restore step is mandatory.
-7. Restarts `api` and `worker` on exit, but only after steps 5 and 6 both
-   succeed. Any nonzero `pg_restore` exit (an error, a killed or interrupted
-   `docker compose exec`, a Docker CLI failure) or a failed reconciliation
-   leaves them stopped and makes the script exit nonzero, because the database
-   has already been `--clean`-dropped and may be only partly restored. Fix the
-   cause and re-run the restore, or restore a different dump, before starting
-   them.
-8. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
-9. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
-   prints the exact manual object-storage extract command.
+   `data.*` runtime relations. `--no-acl` dumps carry no grants and
+   `--no-owner` makes the restore login own every restored relation, so this
+   post-restore step is mandatory. It runs after the swap because the runtime
+   role's marker names the database it serves.
+8. Restarts `api` and `worker` on exit, but only after steps 5 to 7 succeed.
+   On any failure (a nonzero `pg_restore` exit, a killed or interrupted
+   `docker compose exec`, a Docker CLI failure, a failed reconciliation or
+   check) the script drops the restored copy, renames the original back first
+   if the swap had happened, leaves `api` and `worker` stopped and exits
+   nonzero. The original database is then exactly as it was before the run.
+9. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
+10. Prints the name and size of the kept `<db>_before_restore_<UTC timestamp>`
+    database and the command that drops it.
+11. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
+    prints the exact manual object-storage extract command.
+
+The restore needs free disk for a second copy of the database while it runs,
+and the replaced database keeps that space until you drop it. Once the restored
+data checks out:
+
+```bash
+docker compose exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
+```
 
 **Never** use `psql < <dump>` on a custom-format (`-Fc`) dump file — it is binary,
 not plain SQL, and will fail.
@@ -591,9 +610,9 @@ not plain SQL, and will fail.
 
 PostgreSQL roles are cluster objects and are not included in a database-only
 `pg_dump`. A same-cluster restore normally retains the roles themselves — but
-not the ACLs on schemas that `--clean` drops and recreates: those (including
-default privileges) die with the schema and must be re-granted after the
-restore, which is why `restore.sh` re-applies the `geolens_reader` grants as a
+not the ACLs on the schemas the restore recreates: those (including default
+privileges) are not in the dump and must be re-granted after the restore,
+which is why `restore.sh` re-applies the `geolens_reader` grants as a
 post-restore step.
 
 Nothing about roles travels inside a GeoLens dump: `scripts/backup-entrypoint.sh`
@@ -1848,8 +1867,10 @@ docker compose pull   # or: docker compose build, if you build locally.
 docker compose up -d --wait --scale backup=0
 
 # 4. Restore the dump (canonical entry point: validates the file, stops
-#    api/worker, restores over the freshly migrated schema via
-#    --clean --if-exists, and restarts api/worker when done).
+#    api/worker, restores into a new database that replaces the freshly
+#    migrated one, and restarts api/worker when done). It keeps the replaced,
+#    empty database as <db>_before_restore_<timestamp>; drop it with the
+#    command it prints.
 #    If the shell that ran step 1 is gone, $DUMP is unset — pick the newest
 #    verified dump explicitly:
 #      ls -t ./backups/pre-upgrade/*.dump | head -1
@@ -2754,7 +2775,9 @@ restore that dump with `scripts/restore.sh` (§2), and bring the stack up with
 `restore.sh` restarts `api` and `worker`, which starts any new-release
 container it finds, `migrate` included through `depends_on`, and that would
 migrate the restored data forward again; a scheduled backup during the restore
-would dump a half-restored database. `alembic downgrade` is not a supported
+would dump the upgraded database as the newest backup. `restore.sh` keeps the
+upgraded database as `<db>_before_restore_<timestamp>` and prints the command
+that drops it. `alembic downgrade` is not a supported
 rollback; see §7 for why.
 
 Restore what the upgrade reported. When it printed a pre-upgrade dump path,
