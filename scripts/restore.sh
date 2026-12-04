@@ -219,9 +219,23 @@ _cleanup() {
     # job too rather than leaking the directory.
     _env_snapshot_cleanup 2>/dev/null || true
     echo ""
-    if [ "$RESTORE_SUCCEEDED" = "1" ]; then
-        echo "Restarting services..."
-        compose start api worker 2>/dev/null || true
+    if [ "$RESTORE_SUCCEEDED" = "1" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
+        # Starting both could start a restore-test instance's worker (below).
+        echo "Compose could not say which services were running before the restore,"
+        echo "so none were started. Start the ones you run with:"
+        echo "  docker compose start api worker"
+    elif [ "$RESTORE_SUCCEEDED" = "1" ]; then
+        # A restore-test instance keeps its worker stopped so its sweeps can't
+        # delete objects in shared storage; a restore must not start it.
+        if [ -n "$WRITERS_BEFORE" ]; then
+            echo "Restarting services..."
+            # shellcheck disable=SC2086 # one service name per word
+            compose start $WRITERS_BEFORE 2>/dev/null || true
+        fi
+        for _svc in api worker; do
+            printf '%s\n' "$WRITERS_BEFORE" | grep -qx "$_svc" \
+                || echo "Leaving $_svc stopped: it was not running before the restore."
+        done
     else
         echo "Leaving api/worker STOPPED: the database is in a partially-restored"
         echo "state (pg_restore failed, or the mandatory grant reconciliation below"

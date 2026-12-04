@@ -337,16 +337,71 @@ if [ -n "$target_pg_major" ] && [ -n "$current_pg_major" ] \
 fi
 
 # The database a URL names in its path and in a dbname= (libpq) or database=
-# (asyncpg) query parameter, one per line, undecoded. The credentials are
-# dropped first.
+# (asyncpg) query parameter, one per line, undecoded. The path starts at the
+# first `/` after the authority, so the userinfo is dropped and an `@` in the
+# database name kept. A `#` there is not parsed: SQLAlchemy keeps one in the
+# name and drops an empty fragment, so two lines that match no single name
+# stand in and the URL counts as another database.
 url_database_names() {
   _udn="${1#*://}"
-  _udn="${_udn%%#*}"
   _udn_query=""
   case "$_udn" in *\?*) _udn_query="${_udn#*\?}"; _udn="${_udn%%\?*}" ;; esac
-  _udn="${_udn##*@}"
-  case "$_udn" in */*) printf '%s\n' "${_udn#*/}" ;; esac
-  printf '%s' "$_udn_query" | tr '&' '\n' | sed -n -e 's/^dbname=//p' -e 's/^database=//p'
+  case "$_udn" in */*) _udn_names="${_udn#*/}" ;; *) _udn_names="" ;; esac
+  _udn_names="$_udn_names
+$(printf '%s' "$_udn_query" | tr '&' '\n' | sed -n -e 's/^dbname=//p' -e 's/^database=//p')"
+  case "$_udn_names" in *'#'*) printf '#\n##\n' ;; *) printf '%s\n' "$_udn_names" | sed '/^$/d' ;; esac
+}
+
+# The one database a URL names, for comparing two URLs; rc 1 when the path and
+# a query parameter name different databases, or a `#` leaves it unread, since
+# which one a driver connects to is then unknown.
+url_single_database_name() {
+  _usdn="$(url_database_names "$1" | sort -u)"
+  case "$_usdn" in ''|*'#'*|*"
+"*) return 1 ;; esac
+  printf '%s\n' "$_usdn"
+}
+
+trim_ws() {
+  printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# rc 0 when URL names a database other than POSTGRES_DB in the bundled db
+# container; an empty URL is the bundled default.
+url_names_external_db() {
+  [ -n "$1" ] || return 1
+  _named_dbs="$(url_database_names "$1" | sort -u)"
+  ! override_targets_bundled_db "$1" || [ "$_named_dbs" != "$POSTGRES_DB" ]
+}
+
+# The host[:port] a URL connects to, lowercased and with its credentials
+# dropped, for comparing two URLs; rc 1 when it can't be read. Never printed:
+# a credential can pass for a host or port.
+url_endpoint() {
+  _url="$1"
+  _rest="${_url#*://}"
+  [ "$_rest" != "$_url" ] || return 1
+  _authority="${_rest%%[/?#]*}"
+  # An `@` only past the cut means a raw `/`, `?` or `#` in the userinfo.
+  case "$_authority" in
+    *@*) ;;
+    *) case "${_rest#"$_authority"}" in *@*) return 1 ;; esac ;;
+  esac
+  _host_port="${_authority##*@}"
+
+  # libpq takes the host from a host= parameter when the authority has none.
+  if [ -z "$_host_port" ]; then
+    _query="${_url#*\?}"
+    if [ "$_query" != "$_url" ]; then
+      _host_port="$(printf '%s' "$_query" \
+        | tr '&' '\n' \
+        | sed -n 's/^host=\([^#]*\).*$/\1/p' \
+        | head -n 1)"
+    fi
+  fi
+
+  [ -n "$_host_port" ] || return 1
+  printf '%s\n' "$_host_port" | tr '[:upper:]' '[:lower:]'
 }
 
 # The pre-upgrade dump below reads POSTGRES_DB in the bundled db container,
@@ -358,14 +413,53 @@ url_database_names() {
 # not exist.
 effective_env_value_into _migration_override MIGRATION_DATABASE_URL_OVERRIDE .env || true
 effective_env_value_into _runtime_override DATABASE_URL_OVERRIDE .env || true
-: "${_migration_override:=}" "${_runtime_override:=}"
-_migration_db_url="${_migration_override:-$_runtime_override}"
+effective_env_value_into _api_run_migrations GEOLENS_API_RUN_MIGRATIONS .env || true
+effective_env_value_into _runtime_role GEOLENS_RUNTIME_DB_ROLE .env || true
+: "${_migration_override:=}" "${_runtime_override:=}" "${_api_run_migrations:=}" "${_runtime_role:=}"
+# Compose picks the migrate URL by emptiness; Settings then strips the URL it
+# gets, and reads a blank one as unset.
+_migration_db_url="$(trim_ws "${_migration_override:-$_runtime_override}")"
+_runtime_override="$(trim_ws "$_runtime_override")"
 EXTERNAL_DB=0
-if [ -n "$_migration_db_url" ]; then
-  _named_dbs="$(url_database_names "$_migration_db_url" | sort -u)"
-  if ! override_targets_bundled_db "$_migration_db_url" \
-     || [ "$_named_dbs" != "$POSTGRES_DB" ]; then
-    EXTERNAL_DB=1
+url_names_external_db "$_migration_db_url" && EXTERNAL_DB=1
+# The api then migrates DATABASE_URL_OVERRIDE on boot as well, unless its
+# entrypoint skips that (GEOLENS_API_RUN_MIGRATIONS=false, or a runtime role,
+# with which it refuses to migrate). One rollback cannot cover two databases.
+# Two external URLs may differ in host or credentials (a pooler and a direct
+# connection) but must each name one database, the same one; one URL used for
+# both is one database whatever it names.
+if [ "${_api_run_migrations:-true}" != "false" ] && [ -z "$_runtime_role" ]; then
+  _api_external=0
+  url_names_external_db "$_runtime_override" && _api_external=1
+  if [ "$_api_external" != "$EXTERNAL_DB" ] \
+     || { [ "$EXTERNAL_DB" = "1" ] \
+          && [ "$_runtime_override" != "$_migration_db_url" ] \
+          && { ! _api_db="$(url_single_database_name "$_runtime_override")" \
+               || ! _migrate_db="$(url_single_database_name "$_migration_db_url")" \
+               || [ "$_api_db" != "$_migrate_db" ]; }; }; then
+    say "The api migrates the database DATABASE_URL_OVERRIDE names when it starts,"
+    say "and that is not the one the migrate step uses (MIGRATION_DATABASE_URL_OVERRIDE),"
+    say "so this upgrade would change two databases. Point both at the same database,"
+    say "or set GEOLENS_API_RUN_MIGRATIONS=false."
+    say ""
+    say "Nothing was changed."
+    fail "Refusing to upgrade two databases at once."
+  fi
+  # The same name on two endpoints is one database behind a pooler, or two
+  # databases; only the operator knows which. Neither endpoint is printed.
+  if [ "$EXTERNAL_DB" = "1" ]; then
+    _migrate_endpoint="$(url_endpoint "$_migration_db_url" || true)"
+    _api_endpoint="$(url_endpoint "$_runtime_override" || true)"
+    if [ "$_migrate_endpoint" != "$_api_endpoint" ] || [ -z "$_migrate_endpoint" ]; then
+      say "The migrate step and the api, which migrates the database when it starts,"
+      say "reach it through different hosts or ports: check MIGRATION_DATABASE_URL_OVERRIDE"
+      say "and DATABASE_URL_OVERRIDE in .env. If those are two different databases, this"
+      say "upgrade migrates both and your backup has to cover both."
+      say "GEOLENS_API_RUN_MIGRATIONS=false leaves the migration to the migrate step."
+      say ""
+    fi
+    _migrate_endpoint=""
+    _api_endpoint=""
   fi
 fi
 _migration_override=""
@@ -731,10 +825,10 @@ report_restore() {
   warn "  docker compose $COMPOSE_FLAGS logs api"
   if [ "$EXTERNAL_DB" = "1" ]; then
     warn "If that is what happened, going back means restoring the external database"
-    warn "from your own backup (step 2 below), not restarting containers."
+    warn "from your own backup (step 3 below), not restarting containers."
   else
     warn "If that is what happened, going back means restoring the pre-upgrade dump"
-    warn "(step 2 below), not restarting containers."
+    warn "(step 3 below), not restarting containers."
   fi
 }
 
@@ -795,16 +889,42 @@ say ""
 print_rollback() {
   say ""
   say "=============================== ROLLBACK ==============================="
-  say "1. Re-pin the previous version in .env:"
+  # The project directory compose() passes, so these reach the same project
+  # whatever directory the files in COMPOSE_FILE sit in.
+  _rollback_compose="docker compose --project-directory $(shell_quote "$PROJECT_ROOT") $COMPOSE_FLAGS"
+  # Compose reads an exported GEOLENS_VERSION ahead of .env. Every command
+  # below, restore.sh's included, has to pick this run's project, whatever
+  # project name the recovery shell exports.
+  say "1. Re-pin the previous version in .env, and clear any exported value in the"
+  say "   shell you run the steps below from:"
   say "     GEOLENS_VERSION=${CURRENT_VERSION:-<previous-version>}"
-  if [ "$EXTERNAL_DB" = "1" ]; then
-    say "2. Restore the external database from the backup you took before this upgrade."
+  say "     unset GEOLENS_VERSION"
+  # An exported empty name differs from none: Compose then skips .env's name.
+  if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
+    say "     export COMPOSE_PROJECT_NAME=$(shell_quote "$COMPOSE_PROJECT_NAME")"
+  elif [ -n "${COMPOSE_PROJECT_NAME+set}" ]; then
+    say "     export COMPOSE_PROJECT_NAME=''"
   else
-    say "2. Restore the pre-upgrade database dump:"
+    say "     unset COMPOSE_PROJECT_NAME"
+  fi
+  case "${CURRENT_VERSION:-latest}" in
+    latest) say "   'latest' now names the new release: pin the exact version you ran before." ;;
+  esac
+  # Removed, not stopped: restore.sh restarts api and worker, which starts the
+  # new release's containers it finds and, through depends_on, its migrate
+  # one-shot; either would migrate the restored data forward again. A backup
+  # run during the restore would dump a half-restored database.
+  say "2. Remove the new release's migrate, api, worker and backup containers:"
+  say "     $_rollback_compose rm -sf migrate api worker backup"
+  if [ "$EXTERNAL_DB" = "1" ]; then
+    say "3. Stop any other writer to the external database, then restore it from"
+    say "   the backup you took before this upgrade."
+  else
+    say "3. Restore the pre-upgrade database dump:"
     say "     scripts/restore.sh \"$BACKUP_FILE\""
   fi
-  say "3. Bring the previous version back up:"
-  say "     docker compose $COMPOSE_FLAGS up -d"
+  say "4. Bring the previous version back up:"
+  say "     $_rollback_compose up -d"
   say ""
   if [ "$EXTERNAL_DB" = "1" ]; then
     say "Note: 'alembic downgrade' is NOT a supported rollback — restore your backup."

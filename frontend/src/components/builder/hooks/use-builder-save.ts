@@ -1076,6 +1076,9 @@ export function buildLayerDiff(
 
 interface SaveState {
   mapId: string | undefined;
+  /** From `hydratedRouteId`. A save waits until it is `mapId`: the builder
+   *  stays mounted while another map loads. */
+  hydratedRouteId?: string | null;
   localLayers: MapLayerResponse[];
   groupMeta?: Record<string, FolderGroupMeta>;
   localBasemap: string;
@@ -1084,9 +1087,10 @@ interface SaveState {
   terrainConfig: MapTerrainConfig | null;
   localName: string;
   localDescription: string;
-  /** The trimmed description last loaded or saved; a blank `localDescription`
-   *  is sent as '' (a clear) only when this isn't blank. Updated on a save. */
-  savedDescriptionRef?: React.MutableRefObject<string>;
+  /** The trimmed description last loaded or saved, a new object per visit; a
+   *  blank `localDescription` is sent as '' (a clear) only when this isn't
+   *  blank. A save updates the object of the visit it was sent from. */
+  savedDescriptionRef?: React.MutableRefObject<{ value: string }>;
   /** Custom map-level legend title. Null = no override. */
   legendTitle: string | null;
   /** Whether readers can open the Map data table. */
@@ -1278,6 +1282,7 @@ export function useBuilderSave(state: SaveState) {
     } = state;
     // Overlapping saves can land out of order and let the older snapshot win.
     if (!id || saveFence.inFlight(id)) return;
+    if (state.hydratedRouteId !== undefined && state.hydratedRouteId !== id) return;
     setLastSaveFailed(false);
     // The plugin set the payload below serializes, so the post-await
     // comparison can detect a mid-save toggle.
@@ -1379,6 +1384,7 @@ export function useBuilderSave(state: SaveState) {
     // it round-trips through the wholesale basemap_config pass-through below.
     // Legacy maps load it undefined and default to 'bottom' on the read path.
     const sentDescription = localDescription.trim();
+    const descriptionVisit = savedDescriptionRef?.current;
     // This map visit's counter: a save that finishes after the user left and
     // came back must not count for the new visit's edits.
     const notesVisit = notesEditsRef?.current;
@@ -1387,7 +1393,7 @@ export function useBuilderSave(state: SaveState) {
       name: localName || undefined,
       // The server keeps the stored description when sent null, so clearing
       // one sends ''. A blank the user didn't clear still sends null.
-      description: sentDescription || (savedDescriptionRef?.current ? '' : null),
+      description: sentDescription || (descriptionVisit?.value ? '' : null),
       notes: dockNotes.trim() || null,
       basemap_style: localBasemap,
       show_basemap_labels: showBasemapLabels,
@@ -1418,8 +1424,8 @@ export function useBuilderSave(state: SaveState) {
     const putMap = async (data: MapUpdateRequest) => {
       const saved = await updateMap.mutateAsync({ id, data });
       dashboardStored = true;
-      if (latestStateRef.current.mapId === id && savedDescriptionRef) {
-        savedDescriptionRef.current = sentDescription;
+      if (savedDescriptionRef && savedDescriptionRef.current === descriptionVisit) {
+        savedDescriptionRef.current.value = sentDescription;
       }
       if (notesEditsRef && notesEditsRef.current === notesVisit && sentNotesEdits !== undefined) {
         // Edits that put the text back to what was sent leave nothing unsaved.

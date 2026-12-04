@@ -73,6 +73,9 @@ if [ "$1" = "compose" ]; then
       # $RUNNING holds "service" for a regular container and "service oneoff"
       # for a `compose run` one-off; `--format` asks for the oneoff label.
       [ "${PS_FAIL:-0}" = "1" ] && exit 1
+      if [ "${PS_FAIL_FIRST:-0}" = "1" ] && [ ! -e "$RUNNING.ps-failed" ]; then
+        : > "$RUNNING.ps-failed"; exit 1
+      fi
       case "$*" in
         *--format*) awk '{ print $1, ($2 == "oneoff" ? "True" : "False") }' "$RUNNING" ;;
         *) awk '{ print $1 }' "$RUNNING" ;;
@@ -116,6 +119,7 @@ run_restore() {
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
   : > "$CALLLOG.start"
+  rm -f "$WORK/running.ps-failed"
   printf '%s' "${RUNNING_BEFORE-api worker}" | tr ' ' '\n' | grep . > "$WORK/running"
   [ -z "${ONEOFF:-}" ] || printf '%s oneoff\n' "$ONEOFF" >> "$WORK/running"
   ( cd "$WORK" && env "PATH=$SHIM:$PATH" \
@@ -126,6 +130,7 @@ run_restore() {
       RECONCILE_EXIT="${RECONCILE_EXIT:-0}" \
       STOP_EXIT="${STOP_EXIT:-0}" \
       RUNNING_FILE="$WORK/running" PS_FAIL="${PS_FAIL:-0}" SURVIVOR="${SURVIVOR:-}" \
+      PS_FAIL_FIRST="${PS_FAIL_FIRST:-0}" \
       ${RUNNING_AFTER_FAILED_STOP+RUNNING_AFTER_FAILED_STOP="$RUNNING_AFTER_FAILED_STOP"} \
       bash "$FAKE/scripts/restore.sh" "$BACKUP_FILE" </dev/null > "$WORK/out.txt" 2>&1 )
   echo $? > "$WORK/code.txt"
@@ -354,6 +359,43 @@ if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$r" ] && [ -n "$c" ] && [ "$c" -
   ok "clean pg_restore success reconciles grants THEN restarts api/worker ($c < $r)"
 else
   bad "clean pg_restore success did not reconcile-then-restart (exit=$(cat "$WORK/code.txt") reconcile=$c restart=$r)"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Only what was running before the restore starts again after it.
+RUNNING_BEFORE="api"
+export RUNNING_BEFORE
+run_restore
+unset RUNNING_BEFORE
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ "$(cat "$WORK/calls.log.start")" = "api" ] \
+   && grep -q 'Leaving worker stopped' "$WORK/out.txt"; then
+  ok "a worker stopped before the restore stays stopped and is named"
+else
+  bad "a successful restore started: $(tr '\n' ';' < "$WORK/calls.log.start")"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+RUNNING_BEFORE=""
+export RUNNING_BEFORE
+run_restore
+unset RUNNING_BEFORE
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ ! -s "$WORK/calls.log.start" ]; then
+  ok "nothing starts after a restore when neither service was running"
+else
+  bad "a restore with nothing running started: $(tr '\n' ';' < "$WORK/calls.log.start")"
+fi
+
+# Compose cannot say what ran before the stop but answers after it: the
+# restore goes ahead and starts nothing it cannot account for.
+PS_FAIL_FIRST=1
+export PS_FAIL_FIRST
+run_restore
+unset PS_FAIL_FIRST
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ ! -s "$WORK/calls.log.start" ] \
+   && grep -q 'none were started' "$WORK/out.txt"; then
+  ok "nothing starts after a restore when Compose could not say what was running"
+else
+  bad "an unknown running-before state started: $(tr '\n' ';' < "$WORK/calls.log.start")"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
