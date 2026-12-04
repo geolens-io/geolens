@@ -186,6 +186,27 @@ def _provider_endpoint_values(
     return values
 
 
+def has_authorization_endpoint(
+    provider_type: object, discovery_url: object, authorize_url: object
+) -> bool:
+    """Whether a sign-in can be sent somewhere: a generic OIDC provider has no
+    default endpoint, so it needs discovery or an explicit authorization URL."""
+    return provider_type != "oidc" or bool(discovery_url or authorize_url)
+
+
+def _require_authorization_endpoint(
+    values: Mapping[str, object], enabled: object
+) -> None:
+    if enabled and not has_authorization_endpoint(
+        values.get("provider_type"),
+        values.get("discovery_url"),
+        values.get("authorize_url"),
+    ):
+        raise OAuthProviderConfigurationError(
+            "An enabled OIDC provider needs a discovery URL or an authorization endpoint"
+        )
+
+
 def _credential_destination_changed(
     current: Mapping[str, object], updated: Mapping[str, object]
 ) -> bool:
@@ -240,6 +261,7 @@ def normalize_provider_create(data: OAuthProviderCreate) -> dict[str, object]:
         raise OAuthProviderConfigurationError(IDP_MAPPING_ERROR)
 
     endpoint_values = _provider_endpoint_values(normalized)
+    _require_authorization_endpoint(endpoint_values, data.enabled)
     for field in _OAUTH_ENDPOINT_FIELDS:
         normalized[field] = endpoint_values[field]
 
@@ -276,6 +298,10 @@ def normalize_provider_update(
 
     current_endpoints = _raw_provider_endpoint_values(provider)
     updated_endpoints = _provider_endpoint_values(provider, update_data)
+    enabled = update_data.get("enabled")
+    _require_authorization_endpoint(
+        updated_endpoints, provider.enabled if enabled is None else enabled
+    )
     destination_changed = _credential_destination_changed(
         current_endpoints, updated_endpoints
     )
@@ -507,16 +533,18 @@ async def lock_enabled_providers(
     if including is not None:
         wanted = or_(wanted, OAuthProvider.id == including)
     result = await db.execute(
-        select(OAuthProvider.id, OAuthProvider.provider_type, OAuthProvider.enabled)
+        select(
+            OAuthProvider.id,
+            OAuthProvider.provider_type,
+            OAuthProvider.enabled,
+            OAuthProvider.discovery_url,
+            OAuthProvider.authorize_url,
+        )
         .where(wanted)
         .order_by(OAuthProvider.id)
         .with_for_update()
     )
-    return [
-        provider_id
-        for provider_id, provider_type, enabled in result.all()
-        if enabled and offered_at_sign_in(provider_type)
-    ]
+    return [row.id for row in result.all() if row.enabled and offered_at_sign_in(row)]
 
 
 async def update_provider(

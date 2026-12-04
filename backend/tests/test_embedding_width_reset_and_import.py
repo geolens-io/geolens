@@ -877,7 +877,15 @@ async def test_a_reset_holds_the_embedding_lock_before_locking_providers(
     monkeypatch.setattr(
         oauth_service,
         "list_providers",
-        AsyncMock(return_value=[SimpleNamespace(provider_type="oidc")]),
+        AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    provider_type="oidc",
+                    discovery_url="https://idp.example.com/.well-known/openid-configuration",
+                    authorize_url=None,
+                )
+            ]
+        ),
     )
     provider_locks = AsyncMock(return_value=[uuid.uuid4()])
     monkeypatch.setattr(oauth_service, "lock_enabled_providers", provider_locks)

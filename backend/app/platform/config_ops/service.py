@@ -980,15 +980,16 @@ async def preflight_import(
         )
     else:
         final_password_login_enabled = bool(current_settings["password_login_enabled"])
-    # An import cannot create or retype a provider the sign-in page hides, so
-    # only stored providers can be hidden.
+    # Every enabled provider in the import passed validation and is offered, so
+    # only stored providers the import leaves alone can be hidden.
+    imported_slugs = {provider["slug"] for provider in normalized_providers}
     _validate_login_method_plan(
         password_login_enabled=final_password_login_enabled,
         existing_providers=existing_providers,
         hidden_slugs=frozenset(
             provider.slug
             for provider in existing_providers
-            if not offered_at_sign_in(provider.provider_type)
+            if provider.slug not in imported_slugs and not offered_at_sign_in(provider)
         ),
         normalized_providers=normalized_providers,
         mode=mode,

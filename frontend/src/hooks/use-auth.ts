@@ -72,8 +72,8 @@ export function useAuth() {
     // Revoke server-side BEFORE tearing down local state: the request needs
     // the bearer token storeLogout is about to clear, and only the server's
     // Set-Cookie can remove the refresh cookie. Dispatched, not awaited:
-    // logoutSession reads the token synchronously, so the request is in
-    // flight with its credential before teardown, and waiting would hold the
+    // logoutSession reads the token synchronously, so the request carries
+    // its credential whatever teardown does, and waiting would hold the
     // user on an authenticated screen while the network stalls.
     // Abandon any in-flight refresh first: its Set-Cookie would otherwise
     // overwrite a new session's cookie with the token being revoked.

@@ -169,7 +169,15 @@ class TestResetSettings:
         # An enabled provider exists, so only the lock can refuse the reset.
         monkeypatch.setattr(
             "app.modules.settings.router.oauth_service.list_providers",
-            AsyncMock(return_value=[SimpleNamespace(provider_type="oidc")]),
+            AsyncMock(
+                return_value=[
+                    SimpleNamespace(
+                        provider_type="oidc",
+                        discovery_url="https://idp.example.com/.well-known/openid-configuration",
+                        authorize_url=None,
+                    )
+                ]
+            ),
         )
         provider_lock = AsyncMock(return_value=[])
         monkeypatch.setattr(
@@ -310,6 +318,7 @@ class TestOAuthProviderCRUD:
                 "slug": "test",
                 "display_name": "Test",
                 "provider_type": "oidc",
+                "discovery_url": "https://idp.example.com/.well-known/openid-configuration",
                 "client_id": "x",
                 "client_secret": "x",
             },
@@ -326,6 +335,7 @@ class TestOAuthProviderCRUD:
                 "slug": slug,
                 "display_name": f"Update Test {slug}",
                 "provider_type": "oidc",
+                "discovery_url": "https://idp.example.com/.well-known/openid-configuration",
                 "client_id": "old-client-id",
                 "client_secret": "old-secret",
             },
@@ -355,6 +365,7 @@ class TestOAuthProviderCRUD:
                 "slug": slug,
                 "display_name": f"Delete Test {slug}",
                 "provider_type": "oidc",
+                "discovery_url": "https://idp.example.com/.well-known/openid-configuration",
                 "client_id": "x",
                 "client_secret": "x",
             },

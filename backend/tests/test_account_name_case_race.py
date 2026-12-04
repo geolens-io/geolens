@@ -59,6 +59,7 @@ async def _sso_first_sign_in(session, name: str, email: str | None = None):
             slug=f"race-{uuid.uuid4().hex[:8]}",
             display_name="Race",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{uuid.uuid4().hex[:8]}",
             client_secret="test-secret",
             enabled=True,

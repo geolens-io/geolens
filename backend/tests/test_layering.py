@@ -1441,7 +1441,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/api/router_refresh.py": 1392,
     # Config planning, signed dry runs, application and the embedding column
     # rebuild an applied width needs share one import workflow.
-    "backend/app/platform/config_ops/service.py": 1499,
+    "backend/app/platform/config_ops/service.py": 1500,
     # One settlement pass, its precheck and its reapers serve startup recovery, the
     # lifespan sweep, admin cleanup, the job status poll and manifest expiry. The
     # pass and a manifest's upload claim share its rule for an unclaimed upload.
@@ -1481,7 +1481,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/validation.py": 1206,
     # OAuth destination validation, account linking and role reconciliation share one
     # boundary.
-    "backend/app/modules/auth/oauth/service.py": 1184,
+    "backend/app/modules/auth/oauth/service.py": 1212,
     # Admin mutations share locking and audit outcomes; the catalog stats measure
     # live and kept-version storage.
     "backend/app/modules/admin/service.py": 1099,
