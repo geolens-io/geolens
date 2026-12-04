@@ -337,9 +337,12 @@ the new release: set the exact version you ran before in step 1.
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
 
 `restore.sh` never restores over the upgraded database. It restores into a new
-one and renames it into place only once the restore and its grant checks
-succeed; if anything fails, the upgraded database is left exactly as it was.
-The upgraded database stays as `<db>_before_restore_<timestamp>`, so the
+one, swaps it in once the restore succeeds, and then reapplies and checks the
+database grants. If anything fails, it puts the upgraded database back under
+its name, exactly as it was; a copy that was already swapped in is kept, with
+the command to drop it, since a client may have written to it. If putting the
+upgraded database back fails too, the script prints what to run next
+(RUNBOOK.md, "Canonical restore entry point", step 8). The upgraded database stays as `<db>_before_restore_<timestamp>`, so the
 restore needs free disk for a second copy of the database, and that copy keeps
 its space until you drop it. Once the previous version runs on the restored
 data, drop it with the command `restore.sh` prints:

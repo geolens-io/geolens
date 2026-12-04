@@ -560,7 +560,9 @@ restore-test instance its own storage, or keep its worker stopped.
    warning, not a gate: a same-cluster restore already has its roles.
 3. Stops `api` and `worker` to prevent write conflicts. If either is still
    running afterwards (a `docker compose run` one-off survives the stop), or
-   Compose cannot say, the script exits nonzero before creating anything.
+   Compose cannot say, the script exits nonzero before creating anything. It
+   refuses a `POSTGRES_DB` of `postgres`, `template0` or `template1` before
+   this step, since it renames the target from the `postgres` database.
 4. Creates a new, empty database, `<db>_restoring_<UTC timestamp>`, and copies
    onto it what lives on the database object rather than in the dump: owner,
    encoding and locale, tablespace, connection limit, comment, database grants,
@@ -568,10 +570,12 @@ restore-test instance its own storage, or keep its worker stopped.
    creates the required extensions and schemas there.
 5. Runs `pg_restore --clean --if-exists --no-owner` into that new database. The
    database being replaced is not touched.
-6. Swaps the restored database in. It closes any session still open on the
-   original (the backup service, a connection pooler, an operator's `psql`) and,
-   in one transaction, renames the original to
-   `<db>_before_restore_<UTC timestamp>` and the restored one to `<db>`.
+6. Swaps the restored database in. It first checks that `<db>` is still the
+   database it started from, by OID. If not, it renames nothing, drops its
+   copy and leaves `<db>` to whatever now holds it. It closes any session still open on the original (the backup
+   service, a connection pooler, an operator's `psql`) and, in one
+   transaction, renames the original to `<db>_before_restore_<UTC timestamp>`
+   and the restored one to `<db>`.
 7. Runs the same privileged role/grant reconciler as bootstrap. It re-applies
    `geolens_reader`; when `GEOLENS_RUNTIME_DB_ROLE` is set it also restores
    the database connection boundary, catalog runtime grants, and re-owns only
@@ -582,17 +586,36 @@ restore-test instance its own storage, or keep its worker stopped.
 8. Restarts `api` and `worker` on exit, but only after steps 5 to 7 succeed.
    On any failure (a nonzero `pg_restore` exit, a killed or interrupted
    `docker compose exec`, a Docker CLI failure, a failed reconciliation or
-   check, an interrupt or a closed terminal) the script drops the restored
-   copy, renames the original back first if the swap had happened, leaves
-   `api` and `worker` stopped and exits nonzero. The original database is
-   then exactly as it was before the run. A second Ctrl-C while it does this
-   doesn't stop it. If putting the original back fails too, the script says
-   which database now holds which name and prints the next safe command.
+   check, an interrupt or a closed terminal) the script leaves `api` and
+   `worker` stopped, exits nonzero and puts the original back under `<db>`,
+   exactly as it was before the run. A second Ctrl-C while it does this
+   doesn't stop it. What happens to the restored copy depends on how far the
+   run got:
+   - Before the swap, it drops the copy.
+   - After the swap, a client may already have written to the copy under
+     `<db>`, so the script renames it back to `<db>_restoring_<UTC timestamp>`,
+     keeps it and prints the command that drops it.
+   - If `CREATE DATABASE` itself fails or is interrupted, it drops nothing
+     and prints no drop command, since the name may belong to another run.
+     If a `<db>_restoring_<UTC timestamp>` database exists afterwards, check
+     that it is empty and that no other restore is using it before you drop
+     it.
+
+   If putting the original back fails, the script looks up which database
+   now holds which name and prints the next safe command. If that lookup
+   fails or is interrupted, it prints only the OIDs of the original and the
+   restored copy and the `psql` command to inspect them, and says to drop
+   nothing until `<db>` names the original again.
 9. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
 10. Prints the name and size of the kept `<db>_before_restore_<UTC timestamp>`
     database and the command that drops it.
 11. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
     prints the exact manual object-storage extract command.
+
+Every command the script prints carries the same `-f` and
+`--project-directory` arguments as its own Compose calls, so it works from any
+directory. Run one restore of a database at a time: two at once can each take
+the other's database for the original.
 
 The restore needs free disk for a second copy of the database while it runs,
 and the replaced database keeps that space until you drop it. Once the restored
