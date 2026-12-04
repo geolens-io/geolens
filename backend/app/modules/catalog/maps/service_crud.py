@@ -532,6 +532,7 @@ async def update_map(
         layers is not None
         or dashboard_config is not _UNSET
         or expected_updated_at is not None
+        or visibility is not None
     ):
         await lock_map_layers(session, map_id)
     # The caller loaded this map before any lock; the merges below need the

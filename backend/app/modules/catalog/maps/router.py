@@ -923,7 +923,7 @@ async def store_map_image(
         image_format or "", "jpg" if "jpeg" in header else "png"
     )
     # A fresh key per write, never one of two names per map. It records the
-    # datasets the map draws now; the read gate withholds it once they change.
+    # datasets and mosaic sources drawn now; the read gate withholds it on change.
     fingerprint = await current_image_fingerprint(db, map_id)
     storage_key = new_map_asset_key(
         spec.storage_prefix, map_id, ext, fingerprint=fingerprint

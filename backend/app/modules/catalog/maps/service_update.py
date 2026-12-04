@@ -207,10 +207,11 @@ async def apply_map_update(
     changed_fields = list(body.model_dump(exclude_unset=True).keys())
     compares_view = any(getattr(body, f) is not None for f in VIEW_FIELDS)
     compares_layers = body.layers is not None
-    if record_history and (compares_view or compares_layers):
+    compares_stored = compares_view or body.visibility is not None
+    if record_history and (compares_stored or compares_layers):
         # The values compared with are read under the lock the save holds.
         await lock_map_layers(db, map_id)
-    if record_history and compares_view:
+    if record_history and compares_stored:
         await db.refresh(map_obj, attribute_names=[*_HISTORY_FIELDS, *VIEW_FIELDS])
     previous = {f: getattr(map_obj, f) for f in (*_HISTORY_FIELDS, *VIEW_FIELDS)}
     keyed_before = (

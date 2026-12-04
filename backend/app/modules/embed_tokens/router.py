@@ -232,7 +232,8 @@ async def update_embed_token_endpoint(
 ) -> EmbedTokenResponse:
     """Update embed token allowed_origins.
 
-    Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+    Null or an empty list clears restrictions; omitting the field leaves them
+    unchanged. Non-empty origin restrictions require advanced sharing controls.
     """
     map_obj = await get_map(db, map_id)
     if map_obj is None:
@@ -245,11 +246,14 @@ async def update_embed_token_endpoint(
     # Existence check comes before the deployment-level domain-lock
     # precondition, so a stale/revoked token id gets the real 404 rather than
     # advice to reconfigure PUBLIC_APP_URL.
-    if await get_active_embed_token(db, token_id, map_id) is None:
+    current = await get_active_embed_token(db, token_id, map_id)
+    if current is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Embed token not found",
         )
+    if "allowed_origins" not in body.model_fields_set:
+        return EmbedTokenResponse.model_validate(current)
 
     # Same gate as the POST handler. Clearing a lock (allowed_origins=None) is
     # unaffected.

@@ -10,10 +10,23 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from sqlalchemy import any_, func, literal, or_, select
+from sqlalchemy import (
+    Text,
+    Uuid,
+    any_,
+    cast,
+    column,
+    func,
+    literal,
+    or_,
+    select,
+    union,
+    values,
+)
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -24,6 +37,7 @@ from app.modules.auth.permissions import user_standing_columns
 from app.modules.catalog.authorization import (
     ANONYMOUS_MAP_VISIBILITIES,
     RESTRICTED_MAP_VISIBILITY,
+    _VRT_SOURCE_LINKS,
     apply_visibility_filter,
     get_user_roles,
     vrt_links_beyond_audience,
@@ -47,16 +61,27 @@ class MapEmbedScope(NamedTuple):
     tenant_id: uuid.UUID | None
 
 
-# The stamp a stored image's key carries: its map's dataset set at upload.
+# The stamp a stored image's key carries: the datasets its map drew at
+# upload, with the sources of each mosaic among them.
 _FINGERPRINT_LENGTH = 16
 _KEY_FINGERPRINT = re.compile(
     rf"-[0-9a-f]{{32}}-([0-9a-f]{{{_FINGERPRINT_LENGTH}}})\.[a-z]+$"
 )
 
 
-def image_fingerprint(dataset_ids: Iterable[uuid.UUID]) -> str:
-    """A short, order-independent digest of a map's dataset set."""
-    joined = ",".join(sorted(str(dataset_id) for dataset_id in dataset_ids))
+def image_fingerprint(
+    dataset_ids: Iterable[uuid.UUID],
+    source_digests: Mapping[uuid.UUID, str] | None = None,
+) -> str:
+    """A short, order-independent digest of a map's dataset set and, for each
+    mosaic in it, the digest of its sources. A set with no mosaic hashes its
+    ids alone."""
+    parts = [",".join(sorted(str(dataset_id) for dataset_id in dataset_ids))]
+    for mosaic, digest in sorted(
+        (source_digests or {}).items(), key=lambda m: str(m[0])
+    ):
+        parts.append(f"{mosaic}:{digest}")
+    joined = ";".join(parts)
     return hashlib.sha256(joined.encode()).hexdigest()[:_FINGERPRINT_LENGTH]
 
 
@@ -67,47 +92,88 @@ def captured_fingerprint(storage_key: str) -> str | None:
     return match.group(1) if match else None
 
 
+class _Drawn(NamedTuple):
+    datasets: set[uuid.UUID]
+    source_digests: dict[uuid.UUID, str]
+
+    @property
+    def fingerprint(self) -> str:
+        return image_fingerprint(self.datasets, self.source_digests)
+
+
 async def _datasets_drawn(
     session: AsyncSession, terrain_by_map: dict[uuid.UUID, object]
-) -> dict[uuid.UUID, set[uuid.UUID]]:
-    """Each map's layer datasets plus its enabled terrain DEM, keyed by map id."""
-    drawn: dict[uuid.UUID, set[uuid.UUID]] = {
-        map_id: set() for map_id in terrain_by_map
-    }
-    layer_rows = await session.execute(
-        select(MapLayer.map_id, MapLayer.dataset_id).where(MapLayer.map_id.in_(drawn))
-    )
-    for map_id, dataset_id in layer_rows.all():
-        drawn[map_id].add(dataset_id)
+) -> dict[uuid.UUID, _Drawn]:
+    """Each map's layer datasets plus its enabled terrain DEM, and an md5 of
+    the sorted source ids of each mosaic among them, keyed by map id.
+
+    A mosaic keeps its id when its sources change, so an image of it shows
+    the sources it had when stored. A mosaic may have any number of sources,
+    so they are digested in the database: one row per dataset a map draws.
+    """
+    drawn = {map_id: _Drawn(set(), {}) for map_id in terrain_by_map}
+    shown = select(
+        MapLayer.map_id.label("map_id"), MapLayer.dataset_id.label("dataset_id")
+    ).where(MapLayer.map_id.in_(drawn))
+    shown = shown.distinct()
+    dems = []
     for map_id, terrain in terrain_by_map.items():
         terrain = terrain if isinstance(terrain, dict) else {}
         if terrain.get("enabled") and terrain.get("source_dataset_id"):
-            drawn[map_id].add(uuid.UUID(str(terrain["source_dataset_id"])))
+            dems.append((map_id, uuid.UUID(str(terrain["source_dataset_id"]))))
+    if dems:
+        dem_rows = values(
+            column("map_id", Uuid), column("dataset_id", Uuid), name="dems"
+        ).data(dems)
+        shown = union(shown, select(dem_rows.c.map_id, dem_rows.c.dataset_id))
+    shown_rows = shown.subquery()
+    links = _VRT_SOURCE_LINKS
+    # NULL for a dataset with no sources. Ordered as uuids, which is the order
+    # of their text forms, whatever the database collation.
+    digest = func.md5(
+        func.string_agg(
+            cast(links.c.source_dataset_id, Text),
+            aggregate_order_by(literal(","), links.c.source_dataset_id),
+        )
+    )
+    rows = await session.execute(
+        select(shown_rows.c.map_id, shown_rows.c.dataset_id, digest)
+        .select_from(
+            shown_rows.outerjoin(
+                links, links.c.vrt_dataset_id == shown_rows.c.dataset_id
+            )
+        )
+        .group_by(shown_rows.c.map_id, shown_rows.c.dataset_id)
+    )
+    for map_id, dataset_id, sources in rows.all():
+        drawn[map_id].datasets.add(dataset_id)
+        if sources is not None:
+            drawn[map_id].source_digests[dataset_id] = sources
     return drawn
 
 
 async def current_image_fingerprint(session: AsyncSession, map_id: uuid.UUID) -> str:
-    """The fingerprint of the dataset set ``map_id`` draws now.
+    """The fingerprint of the datasets ``map_id`` draws now, with the
+    sources of each mosaic among them.
 
     Reads terrain as a column, so an instance loaded earlier in the session
     can't stand in for the row.
     """
     terrain = await session.scalar(select(Map.terrain_config).where(Map.id == map_id))
     drawn = await _datasets_drawn(session, {map_id: terrain})
-    return image_fingerprint(drawn[map_id])
+    return drawn[map_id].fingerprint
 
 
 StoredImage = Literal["thumbnail_uri", "og_image_uri"]
 _STORED_IMAGES: tuple[StoredImage, ...] = ("thumbnail_uri", "og_image_uri")
 
 
-def _current_images(map_obj: Map, dataset_ids: set[uuid.UUID]) -> frozenset[str]:
-    """The map's stored images whose key names its current dataset set.
+def _current_images(map_obj: Map, current: str) -> frozenset[str]:
+    """The map's stored images whose key names its ``current`` fingerprint.
 
     A key stored before images were stamped passes too, unless the other
     image's stale stamp shows the set changed after it was stored.
     """
-    current = image_fingerprint(dataset_ids)
     stamps = {
         image: captured_fingerprint(key)
         for image in _STORED_IMAGES
@@ -174,9 +240,9 @@ async def readable_stored_images_by_map(
     """The stored images, by map id and column, that ``user`` may fetch.
 
     An image shows the datasets its map drew when it was stored, so each one
-    is served only while the map draws that same set, terrain included, and
-    ``user`` can read every dataset in it and every mosaic among them still
-    serves its tiles. Maps with none are left out. A fixed number of queries
+    is served only while the map draws that same set, terrain included, with
+    the same sources in each mosaic, and ``user`` can read every dataset in it
+    and every mosaic among them still serves its tiles. Maps with none are left out. A fixed number of queries
     answers a whole page of maps.
     """
     if not maps:
@@ -187,16 +253,16 @@ async def readable_stored_images_by_map(
     current = {
         map_obj.id: images
         for map_obj in maps
-        if (images := _current_images(map_obj, drawn[map_obj.id]))
+        if (images := _current_images(map_obj, drawn[map_obj.id].fingerprint))
     }
-    dataset_ids = set().union(*(drawn[map_id] for map_id in current))
+    dataset_ids = set().union(*(drawn[map_id].datasets for map_id in current))
     if not dataset_ids:
         return current
     readable = await _datasets_serving_images(session, dataset_ids, user)
     return {
         map_id: images
         for map_id, images in current.items()
-        if drawn[map_id] <= readable
+        if drawn[map_id].datasets <= readable
     }
 
 

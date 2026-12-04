@@ -170,6 +170,9 @@ def _sse_error_event(
 # Shared permission handle so the availability probe and the budget gate below
 # resolve the same `use_ai_chat` check exactly once.
 _require_ai_chat = require_permission("use_ai_chat")
+# Generation creates a map, which POST /maps/ allows only with edit_metadata.
+# Route dependencies run before the budget gate and the handler.
+_CREATES_A_MAP = [Depends(require_permission("edit_metadata"))]
 
 
 class AIAvailabilityResponse(BaseModel):
@@ -429,6 +432,7 @@ async def _validate_chat_layers(
     response_model=MapGenerateResponse,
     responses={502: BAD_GATEWAY_RESPONSE},
     summary="Generate a map from a prompt",
+    dependencies=_CREATES_A_MAP,
 )
 @limiter.limit(_AI_GENERATE_LIMIT)
 async def generate_map_endpoint(
@@ -461,6 +465,7 @@ async def generate_map_endpoint(
     response_class=EventSourceResponse,
     responses=_MAP_STREAM_RESPONSES,
     summary="Generate a map from a prompt as a stream",
+    dependencies=_CREATES_A_MAP,
 )
 @limiter.limit(_AI_GENERATE_LIMIT)
 async def generate_map_stream_endpoint(

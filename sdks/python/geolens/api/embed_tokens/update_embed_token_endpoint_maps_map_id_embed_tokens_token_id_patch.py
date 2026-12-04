@@ -119,7 +119,8 @@ def sync_detailed(
 
      Update embed token allowed_origins.
 
-    Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+    Null or an empty list clears restrictions; omitting the field leaves them
+    unchanged. Non-empty origin restrictions require advanced sharing controls.
 
     Args:
         map_id (UUID):
@@ -158,7 +159,8 @@ def sync(
 
      Update embed token allowed_origins.
 
-    Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+    Null or an empty list clears restrictions; omitting the field leaves them
+    unchanged. Non-empty origin restrictions require advanced sharing controls.
 
     Args:
         map_id (UUID):
@@ -192,7 +194,8 @@ async def asyncio_detailed(
 
      Update embed token allowed_origins.
 
-    Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+    Null or an empty list clears restrictions; omitting the field leaves them
+    unchanged. Non-empty origin restrictions require advanced sharing controls.
 
     Args:
         map_id (UUID):
@@ -229,7 +232,8 @@ async def asyncio(
 
      Update embed token allowed_origins.
 
-    Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+    Null or an empty list clears restrictions; omitting the field leaves them
+    unchanged. Non-empty origin restrictions require advanced sharing controls.
 
     Args:
         map_id (UUID):
