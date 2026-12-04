@@ -41457,7 +41457,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "minimum": 0,
                   "type": "integer"
                 },
                 {

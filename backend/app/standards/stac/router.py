@@ -1874,18 +1874,20 @@ def _apply_datetime_filter(stmt, datetime_str: str):
         YEAR_ZERO,
         open_start_temporal,
         parse_ogc_datetime,
-        utc_midnight,
+        parse_ogc_timestamps,
     )
 
     datetime_str = validate_rfc3339_datetime(datetime_str.strip())
     start, end = parse_ogc_datetime(datetime_str)
+    window_start, window_end = parse_ogc_timestamps(datetime_str)
     if end is YEAR_ZERO:
         stmt = stmt.where(open_start_temporal())
         end = None
 
     # For records without temporal bounds, filter by created_at, matching the
-    # datetime advertised by dataset_to_ogc_record. parse_ogc_datetime truncates
-    # to days, so each bound includes any created_at within that day.
+    # datetime advertised by dataset_to_ogc_record. The date-typed columns match
+    # on each bound's UTC day; created_at, a timestamp, on the bound's instant
+    # (a bare date bound spans its day).
     null_temporal = Record.temporal_start.is_(None) & Record.temporal_end.is_(None)
     if "/" in datetime_str:
         if start is not None:
@@ -1895,21 +1897,22 @@ def _apply_datetime_filter(stmt, datetime_str: str):
                 # missing temporal_start so interval and instant queries agree.
                 | (Record.temporal_end.is_(None) & Record.temporal_start.isnot(None))
                 | (Record.temporal_start >= start)
-                | (null_temporal & (Record.created_at >= utc_midnight(start)))
+                | (null_temporal & (Record.created_at >= window_start))
             )
         if end is not None:
             stmt = stmt.where(
                 (Record.temporal_start <= end)
                 # temporal_start NULL with temporal_end set = open start (-inf);
                 # always within any end bound. Null-null uses created_at,
-                # day-inclusive on the end bound.
+                # through the end bound's instant.
                 | (Record.temporal_start.is_(None) & Record.temporal_end.isnot(None))
-                | (null_temporal & (Record.created_at < utc_midnight(end, 1)))
+                | (null_temporal & (Record.created_at < window_end))
             )
     elif start is not None:
-        # Single instant (day-granular) — match records whose temporal range
-        # contains it. Null-temporal records advertise datetime=created_at, so
-        # they match when created_at falls anywhere on the requested day.
+        # Single instant: match records whose temporal range contains its UTC
+        # day. Null-temporal records advertise datetime=created_at, so they
+        # match when created_at falls within the instant (a bare date spans
+        # its day).
         range_contains = (
             (Record.temporal_start <= start) | (Record.temporal_start.is_(None))
         ) & ((Record.temporal_end >= start) | (Record.temporal_end.is_(None)))
@@ -1917,8 +1920,8 @@ def _apply_datetime_filter(stmt, datetime_str: str):
             (range_contains & ~null_temporal)
             | (
                 null_temporal
-                & (Record.created_at >= utc_midnight(start))
-                & (Record.created_at < utc_midnight(start, 1))
+                & (Record.created_at >= window_start)
+                & (Record.created_at < window_end)
             )
         )
     return stmt

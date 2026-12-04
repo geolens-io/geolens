@@ -46,7 +46,10 @@ from app.modules.catalog.sources.adapters.stac import (
     list_stac_collections,
     search_stac_items,
 )
-from app.modules.catalog.sources.stac_resolve_asset_gate import _MAX_STORED_URI_CHARS
+from app.modules.catalog.sources.stac_resolve_asset_gate import (
+    _MAX_STORED_URI_CHARS,
+    _horizontal_bbox,
+)
 from app.modules.catalog.sources.stac_next_page import (
     StacNextPage,
     issue_cursor,
@@ -881,8 +884,9 @@ async def stac_import(
                 async with db.begin_nested():
                     await reserve_dataset_slot(db, user.id)
                     spatial_extent = None
-                    if item.bbox and len(item.bbox) >= 4:
-                        w, s, e, n = item.bbox[:4]
+                    horizontal = _horizontal_bbox(item.bbox)
+                    if horizontal is not None:
+                        w, s, e, n = horizontal
                         # RFC 7946 §5.2 mandates west > east for a bbox crossing
                         # the antimeridian; bbox_to_extent_wkt splits those at
                         # ±180 rather than building the wrong 340° ring.

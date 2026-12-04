@@ -98,6 +98,19 @@ def test_request_origin_prefers_origin_then_referer_then_forwarded_host() -> Non
     )
 
 
+def test_request_origin_takes_the_first_element_of_chained_proxy_headers() -> None:
+    request = _make_request(
+        headers={
+            "x-forwarded-proto": "https, http",
+            "x-forwarded-host": "public.example.com, internal.local:8080",
+        }
+    )
+
+    assert (
+        public_urls._request_origin_decision(request)[0] == "https://public.example.com"
+    )
+
+
 def test_request_origin_returns_none_without_host() -> None:
     assert (
         public_urls._request_origin_decision(

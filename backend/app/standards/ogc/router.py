@@ -789,7 +789,6 @@ async def get_collection_items(
     ),
     after_gid: int | None = Query(
         None,
-        ge=0,
         description=(
             "Keyset cursor: returns features with gid > after_gid. The preferred "
             "pagination path; use the rel=next link for follow-up pages. Not "

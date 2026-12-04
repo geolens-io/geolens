@@ -257,12 +257,19 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
     ``allow_date`` also accepts a bare RFC 3339 full-date as an endpoint.
     """
 
-    def _parse_side(part: str) -> tuple[timedelta, Decimal] | None:
+    def _end_of_day(midnight: tuple[timedelta, Decimal]) -> tuple[timedelta, Decimal]:
+        # A date end spans its day, so it sorts at the next midnight, before
+        # any instant that begins that day.
+        return midnight[0] + timedelta(days=1), Decimal(-2)
+
+    def _parse_side(
+        part: str, *, end: bool = False
+    ) -> tuple[timedelta, Decimal] | None:
         if part in ("", ".."):
             return None
         sent = part
-        if allow_date and _FULL_DATE_RE.match(part):
-            # Midnight UTC keeps the start/end comparison below tz-aware.
+        bare_date = allow_date and bool(_FULL_DATE_RE.match(part))
+        if bare_date:
             part += "T00:00:00Z"
         if not _RFC3339_DATETIME_RE.match(part):
             raise HTTPException(
@@ -282,7 +289,8 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
             leap = re.search(r"T\d{2}:\d{2}:60", normalized)
             if not leap:
                 parsed = datetime.fromisoformat(normalized)
-                return _utc_position(parsed, year_zero), Decimal(-1)
+                result = _utc_position(parsed, year_zero), Decimal(-1)
+                return _end_of_day(result) if bare_date and end else result
             fraction = re.search(r":60(\.\d+)", normalized)
             normalized = re.sub(r"(T\d{2}:\d{2}:)60(\.\d+)?", r"\g<1>59", normalized)
             parsed = datetime.fromisoformat(normalized).replace(microsecond=999999)
@@ -303,7 +311,7 @@ def validate_rfc3339_datetime(datetime_str: str, *, allow_date: bool = False) ->
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid datetime interval: expected exactly one '/'",
             )
-        start, end = (_parse_side(p) for p in parts)
+        start, end = _parse_side(parts[0]), _parse_side(parts[1], end=True)
         if start is None and end is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

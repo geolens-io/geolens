@@ -302,6 +302,6 @@ async def test_date_to_includes_the_whole_utc_day(client: AsyncClient, test_db_s
 
 
 def test_utc_midnight_saturates_at_the_maximum_date():
-    from app.modules.catalog.search.service_filters import utc_midnight
+    from app.modules.catalog.search.temporal_bounds import utc_midnight
 
     assert utc_midnight(date.max, 1).year == 9999

@@ -367,3 +367,30 @@ def test_backup_stage_bakes_every_script_it_sources():
         "if restore.sh's sourcing style changed, update source_line's regex "
         "instead of silently passing with nothing checked"
     )
+
+
+def _forwarded_proto(peer_trusted: str, header: str) -> str:
+    """What the entrypoint's ``geolens_fwd_proto`` map yields, entry by entry."""
+    block = re.search(
+        r"map [^\n]*\$geolens_fwd_proto \{\n(?P<body>.*?)\n\}",
+        FRONTEND_ENTRYPOINT.read_text(encoding="utf-8"),
+        re.S,
+    )
+    assert block is not None
+    key = f"{peer_trusted}:{header}"
+    for pattern, value in re.findall(r'"([^"]+)"\s+(\w+);', block.group("body")):
+        pattern = pattern.rstrip("\\").replace("\\$", "$")
+        if pattern.startswith("~"):
+            if re.search(pattern[1:], key):
+                return value
+        elif pattern == key:
+            return value
+    return "scheme"
+
+
+def test_forwarded_proto_map_takes_the_first_value_of_a_trusted_chain():
+    assert _forwarded_proto("1", "https") == "https"
+    assert _forwarded_proto("1", "https, http") == "https"
+    assert _forwarded_proto("1", "http,https") == "http"
+    assert _forwarded_proto("1", "httpx") == "scheme"
+    assert _forwarded_proto("0", "https, http") == "scheme"
