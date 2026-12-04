@@ -82,6 +82,11 @@ from app.processing.tiles.cache_key import (
     tile_cache_entry,
     tile_cache_key,
 )
+from app.processing.tiles.public_access import (
+    batch_caller_roles,
+    capability_cache_scope,
+    public_dataset_cache_scope,
+)
 from app.processing.tiles.pool import (
     TILE_POOL_ACQUIRE_TIMEOUT_SECONDS,
     get_tile_pool,
@@ -1106,8 +1111,9 @@ async def _resolve_raster_access(
     request: Request,
     user: Identity | None,
     requested_version: str | None = None,
-) -> tuple[_RasterMeta, str]:
-    """Validate RBAC access to a raster dataset and return row metadata + storage backend.
+) -> tuple[_RasterMeta, str, str]:
+    """Validate RBAC access to a raster dataset and return row metadata, storage
+    backend and the response's cache scope.
 
     Looks up the dataset (cached), validates raster type, and runs the 3
     auth priority branches (embed token / signed template / user RBAC).
@@ -1125,6 +1131,7 @@ async def _resolve_raster_access(
         capability_declined(request, user, exc)
 
     storage_backend = meta.storage_backend
+    cache_scope = "private"
 
     # Auth priority 1: embed token.
     embed_token_header = request.headers.get("X-Embed-Token")
@@ -1134,13 +1141,18 @@ async def _resolve_raster_access(
         )
         if not is_valid:
             capability_declined(request, user, _raster_embed_token_refused())
+        cache_scope = await capability_cache_scope(
+            db, dataset_id, meta.visibility, meta.record_status
+        )
     elif await _tile_signature_authorizes(
         request, db, dataset_id, meta.publication_version
     ):
         # Auth priority 2: a signed template, as on the vector path, since
         # MapLibre attaches no header. Checked ahead of the visibility split
         # because the mint endpoint issues one for a draft too.
-        pass
+        cache_scope = await capability_cache_scope(
+            db, dataset_id, meta.visibility, meta.record_status
+        )
     else:
         # Neither capability authorized the request, so what remains is decided
         # by who is asking, and an unresolvable credential earns the
@@ -1149,9 +1161,12 @@ async def _resolve_raster_access(
 
         # Auth priority 3: the caller's own access. Anonymous callers read only
         # public, published rasters; authenticated non-owners no unpublished one.
-        if user is None:
-            if meta.visibility != "public" or meta.record_status != "published":
+        if is_publicly_cacheable(meta.visibility, meta.record_status):
+            cache_scope = await public_dataset_cache_scope(db, dataset_id, user)
+            if cache_scope is None:
                 _refuse_unseen_tile(request)
+        elif user is None:
+            _refuse_unseen_tile(request)
         else:
             await _check_raster_reader(db, dataset_id, user, meta)
 
@@ -1166,7 +1181,7 @@ async def _resolve_raster_access(
     # 30s timeout. Read-only, so the rollback discards nothing.
     await db.rollback()
 
-    return meta, storage_backend
+    return meta, storage_backend, cache_scope
 
 
 # Excluded from the API contract, but the handler is load-bearing:
@@ -1196,7 +1211,7 @@ async def raster_auth_check(
     # case-insensitively; `QueryParams.get()` returns the last occurrence of an
     # exact-case name. Read once, because two decisions below use it.
     v_values = _cache_key_arg_values(request, "v")
-    meta, storage_backend = await _resolve_raster_access(
+    meta, storage_backend, cache_status = await _resolve_raster_access(
         db,
         dataset_id,
         request,
@@ -1207,11 +1222,6 @@ async def raster_auth_check(
     tenant_id = _require_tile_tenant_context()
     open_path = await remote_sources.titiler_open_path(meta, dataset_id, tenant_id)
 
-    cache_status = (
-        "public"
-        if is_publicly_cacheable(meta.visibility, meta.record_status)
-        else "private"
-    )
     # A shared-cache entry may only be written under the current version, or a
     # caller pre-warms the next key with pre-replace bytes: exactly one
     # case-insensitive `v`, or served no-store. The same holds for the
@@ -1845,6 +1855,7 @@ async def _enforce_tile_token_access(
     dataset_id: uuid.UUID,
     user: Identity | None,
     port: Any,
+    user_roles: set[str] | None = None,
 ) -> None:
     """Status-aware access gate for the tile-token endpoints.
 
@@ -1853,8 +1864,9 @@ async def _enforce_tile_token_access(
     - non-public + anonymous -> 404
     - non-public + authenticated -> full RBAC (404 if denied)
     - public + unpublished + non-owner -> 404 (closes the anon egress leak)
-    - public + published -> allowed
+    - public + published -> as the permission extension decides (404 if denied)
 
+    ``user_roles`` saves the role lookup when the caller already holds them.
     Raises HTTPException on denial; returns None on allow.
     """
     record = dataset.record
@@ -1863,7 +1875,9 @@ async def _enforce_tile_token_access(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
             )
-        await port.check_dataset_access(db, dataset, dataset_id, user)
+        await port.check_dataset_access(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
         return
 
     # Public dataset: still block non-published for non-owners.
@@ -1872,11 +1886,21 @@ async def _enforce_tile_token_access(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
             )
-        user_roles = await port.get_user_roles(db, user)
+        if user_roles is None:
+            user_roles = await port.get_user_roles(db, user)
         if "admin" not in user_roles and record.created_by != user.id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
             )
+    elif (
+        await public_dataset_cache_scope(
+            db, dataset_id, user, dataset, user_roles=user_roles
+        )
+        is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+        )
 
 
 @router.get(
@@ -1996,6 +2020,8 @@ async def get_tile_tokens_batch(
             asset.dataset_id: asset for asset in raster_asset_result.scalars().all()
         }
 
+    user_roles = await batch_caller_roles(db, user, datasets_by_id.values())
+
     # This handler resolves many ids, so "did a capability authorize this
     # request" is answerable only after the loop: the token authorizes a scope,
     # and the loop works out which ids.
@@ -2013,7 +2039,9 @@ async def get_tile_tokens_batch(
             continue
 
         try:
-            await _enforce_tile_token_access(db, dataset, dataset_id, user, port)
+            await _enforce_tile_token_access(
+                db, dataset, dataset_id, user, port, user_roles
+            )
         except HTTPException as exc:
             # Embed-token capability fallback (fail-closed).
             accepted = (
@@ -2604,8 +2632,10 @@ async def _authorize_vector_tile_request(
 
     A valid signature authorizes ahead of the visibility split, so it carries
     the minter's access to an unpublished draft as the raster route does. A
-    non-public dataset then admits a resolved caller with access to it. The
-    dataset alone decides cache scope: only public + published is shared.
+    non-public dataset then admits a resolved caller with access to it, and a
+    public, published one a caller the permission extension admits. Only
+    public + published is shared, and only when an anonymous caller would be
+    admitted.
     """
     embed_token_header = request.headers.get("X-Embed-Token")
     if embed_token_header:
@@ -2628,10 +2658,8 @@ async def _authorize_vector_tile_request(
         # Ahead of the visibility split, as on the raster route. Every minter
         # gates a draft to its owner or an admin, so a signature for one
         # delegates access its holder already had.
-        return (
-            "public"
-            if is_publicly_cacheable(meta.visibility, meta.record_status)
-            else "private"
+        return await capability_cache_scope(
+            db, meta.dataset_id, meta.visibility, meta.record_status
         )
 
     if meta.visibility != "public":
@@ -2670,7 +2698,10 @@ async def _authorize_vector_tile_request(
         # cache or they would replay to anonymous callers.
         return "private"
 
-    return "public"
+    cache_scope = await public_dataset_cache_scope(db, meta.dataset_id, user)
+    if cache_scope is None:
+        _refuse_unseen_tile(request)
+    return cache_scope
 
 
 def _is_point_geometry(geometry_type: str | None) -> bool:
