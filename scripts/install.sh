@@ -343,6 +343,29 @@ prompt_value() {
   printf '%s\n' "$default"
 }
 
+# SHA-256 hex digest of $1; "true" when the host has no hashing tool.
+password_digest() {
+  _digest=""
+  if command -v openssl >/dev/null 2>&1; then
+    _digest="$(printf '%s' "$1" | openssl dgst -sha256 | awk '{print $NF}')"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    _digest="$(printf '%s' "$1" | sha256sum | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    _digest="$(printf '%s' "$1" | shasum -a 256 | awk '{print $1}')"
+  fi
+  printf '%s\n' "${_digest:-true}"
+}
+
+# The marker for a generated admin password. A release whose settings read the
+# marker as a boolean would fail to start on a digest, so it gets `true`.
+admin_password_marker() {
+  if grep -q 'geolens_admin_password_generated: str' backend/app/core/config.py 2>/dev/null; then
+    password_digest "$1"
+  else
+    printf 'true\n'
+  fi
+}
+
 # Admin credentials: set only if either is empty. Honors GEOLENS_ADMIN_USERNAME /
 # GEOLENS_ADMIN_PASSWORD env vars for non-interactive installs. Sets admin_user and
 # generated_admin_pw for the closing banner.
@@ -369,7 +392,9 @@ ensure_admin_credentials() {
     if [ "$generated_admin_pw" = "true" ] && [ "${GEOLENS_DEV_INSTALL:-}" != 1 ]; then
       # The admin created from it must choose a new password at first sign-in.
       # `make dev-init` skips this: smoke and e2e sign-ins use the .env password.
-      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED true
+      # Record which password was generated: seeding ignores a marker whose
+      # digest no longer matches the password in .env.
+      update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED "$(admin_password_marker "$admin_password")"
     elif [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ]; then
       # A value left from an earlier generated password no longer describes this one.
       update_env_value GEOLENS_ADMIN_PASSWORD_GENERATED false

@@ -591,6 +591,45 @@ else
   bad "failed migrate did not print the rollback recipe"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
+# restore.sh restarts the api/worker containers it finds, so the new release's
+# have to be gone before it runs, or their boot migration redoes the upgrade.
+_rm_line="$(grep -n 'rm -sf migrate api worker backup' "$WORK/out.txt" | head -n 1 | cut -d: -f1)"
+_restore_line="$(grep -n 'scripts/restore.sh' "$WORK/out.txt" | tail -n 1 | cut -d: -f1)"
+if [ -n "$_rm_line" ] && [ -n "$_restore_line" ] && [ "$_rm_line" -lt "$_restore_line" ]; then
+  ok "the rollback removes the migrate/api/worker/backup containers before restore.sh"
+else
+  bad "the rollback does not remove the migrate/api/worker/backup containers before restore.sh"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+# compose() passes --project-directory, so the printed rollback commands do too.
+if grep -qF -- "docker compose --project-directory $FAKE -f docker-compose.prod.yml rm -sf migrate api worker backup" "$WORK/out.txt" \
+   && grep -qF -- "docker compose --project-directory $FAKE -f docker-compose.prod.yml up -d" "$WORK/out.txt"; then
+  ok "the rollback's rm and up -d name the install's project directory"
+else
+  bad "the rollback's rm or up -d leaves out the project directory"
+  sed 's/^/    # /' "$WORK/out.txt" | grep 'docker compose'
+fi
+# Compose reads an exported GEOLENS_VERSION ahead of the re-pinned .env.
+if grep -q 'unset GEOLENS_VERSION' "$WORK/out.txt"; then
+  ok "the rollback clears an exported GEOLENS_VERSION"
+else
+  bad "the rollback leaves an exported GEOLENS_VERSION in force"
+fi
+# Run with no project name, so the rollback clears one the recovery shell may
+# export for another project.
+_unset_line="$(grep -n 'unset COMPOSE_PROJECT_NAME' "$WORK/out.txt" | head -n 1 | cut -d: -f1)"
+_rm_line="$(grep -n 'rm -sf migrate api worker backup' "$WORK/out.txt" | head -n 1 | cut -d: -f1)"
+if [ -n "$_unset_line" ] && [ -n "$_rm_line" ] && [ "$_unset_line" -lt "$_rm_line" ] \
+   && ! grep -q 'export COMPOSE_PROJECT_NAME' "$WORK/out.txt"; then
+  ok "a rollback from a run with no project name unsets it before removing containers"
+else
+  bad "a rollback from a run with no project name leaves the shell's project name in force"
+fi
+if ! grep -q "'latest' now names the new release" "$WORK/out.txt"; then
+  ok "a rollback to an exact version adds no latest warning"
+else
+  bad "a rollback to an exact version warned about latest"
+fi
 # Backup must still have happened before the abort (data is safe).
 if [ -n "$(pos_of backup)" ] && [ -z "$(pos_of app_up)" ]; then
   ok "backup was taken before the failed migrate (data safe)"
@@ -1080,7 +1119,7 @@ printf 'services: {}\n' > "$FAKE/my overrides/o.yml"
 seed_prod_env
 printf 'COMPOSE_FILE=docker-compose.prod.yml:my overrides/o.yml\nGEOLENS_VERSION=1.2.3\n' > "$FAKE/.env"
 STOP_MODE=ok MIGRATE_FAIL_ON_PURPOSE=1 run_upgrade fail 1.2.4
-if grep -q "docker compose -f docker-compose.prod.yml -f 'my overrides/o.yml' up -d" "$WORK/out.txt"; then
+if grep -q -- "-f docker-compose.prod.yml -f 'my overrides/o.yml' up -d" "$WORK/out.txt"; then
   ok "recovery commands quote compose paths that contain spaces"
 else
   bad "recovery commands did not quote a path with a space"
@@ -1370,6 +1409,258 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of migrate_up)" ]; then
   ok "an exported external DATABASE_URL_OVERRIDE outranks a bundled one in .env"
 else
   bad "an exported external DATABASE_URL_OVERRIDE was ignored (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# The api migrates DATABASE_URL_OVERRIDE on boot, so a bundled migration URL
+# does not make an external runtime URL safe to upgrade.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://geolens:pw@db:5432/geolens
+DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of backup)" ] && [ -z "$(pos_of migrate_up)" ] \
+   && ! grep -q -e 'S3cretPW' -e 'managed.example.com' "$WORK/out.txt"; then
+  ok "an external runtime URL the api migrates on boot refuses beside a bundled migration URL"
+else
+  bad "the api's boot migration of an external database went unchecked (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# With boot migrations off, only the migrate step's database changes.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://geolens:pw@db:5432/geolens
+DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens
+GEOLENS_API_RUN_MIGRATIONS=false
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of backup)" ] && [ -n "$(pos_of migrate_up)" ]; then
+  ok "a bundled migration URL with api boot migrations off dumps and upgrades"
+else
+  bad "a bundled migration URL with api boot migrations off did not upgrade (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Settings strips a URL's surrounding whitespace, so a quoted trailing space
+# still names the bundled database the migrate step uses.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://geolens:pw@db:5432/geolens
+DATABASE_URL_OVERRIDE="postgresql://geolens:pw@db:5432/geolens "
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of backup)" ] && [ -n "$(pos_of migrate_up)" ]; then
+  ok "a bundled runtime URL with a trailing space matches the bundled migration URL"
+else
+  bad "a trailing space in the runtime URL split one database in two (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Two external URLs naming different databases are two databases to restore.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/catalog_a
+DATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@managed.example.com:5432/catalog_b
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "external migration and runtime URLs naming different databases refuse"
+else
+  bad "two external databases were upgraded under one backup (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Two names that each carry a `#` are two unread names, not one database.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/catalog_a#archive
+DATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@managed.example.com:5432/catalog_b#archive
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "external URLs whose database names carry a # refuse"
+else
+  bad "two database names with a # were taken for one database (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A path and a database= parameter that disagree leave the database unknown,
+# even when the two URLs name the same pair.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/catalog_a?database=catalog_b
+DATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@managed.example.com:5432/catalog_b?database=catalog_a
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "external URLs whose path and database= disagree refuse"
+else
+  bad "swapped path and database= names were taken for one database (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A pooler and a direct connection to the same external database are one.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@direct.example.com:5432/geolens
+DATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@pooler.example.com:6432/geolens
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of migrate_up)" ] && [ -z "$(pos_of backup)" ]; then
+  ok "external URLs on different hosts naming the same database upgrade with the confirmation"
+else
+  bad "a pooler and a direct URL to one database were refused (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+# ...but the operator hears that the api migrates through another endpoint,
+# without either URL's host, port or credentials.
+if grep -q 'different hosts or ports' "$WORK/out.txt" && grep -q 'GEOLENS_API_RUN_MIGRATIONS=false' "$WORK/out.txt" \
+   && ! grep -q -e 'S3cretPW' -e 'example.com' -e '5432' -e '6432' "$WORK/out.txt"; then
+  ok "external URLs on different endpoints are flagged without printing either"
+else
+  bad "external URLs on different endpoints were not flagged, or part of a URL was printed"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Shapes whose host or port can be a piece of a credential: a password in a
+# pathless URL's query, a raw `?` in a password, and a userinfo with a `/`
+# whose prefix reads as host:port.
+for _mig_url in \
+  'postgresql://pg1.example.com?dbname=geolens&password=Marker123' \
+  'postgresql://admin:4711?Marker123@pg1.example.com' \
+  'postgresql://svc@example.org:27519/rest@direct.example.net/geolens'; do
+  seed_prod_env
+  printf 'MIGRATION_DATABASE_URL_OVERRIDE=%s\nDATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@pg2.example.com/geolens\n' "$_mig_url" >> "$FAKE/.env"
+  PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+  if ! grep -q -e 'Marker123' -e '4711' -e 'admin' -e '27519' -e 'example.org' -e 'example.net' \
+       -e 'pg1.example.com' -e 'pg2.example.com' -e 'S3cretPW' "$WORK/out.txt"; then
+    ok "no host, port or credential of either URL is printed ($_mig_url)"
+  else
+    bad "part of a database URL reached the output ($_mig_url)"
+    sed 's/^/    # /' "$WORK/out.txt"
+  fi
+done
+
+# An `@` inside a query parameter leaves the host, db, the bundled one: the
+# bundled dump is taken.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://db/geolens?user=geolens&password=Pw4x@example\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of backup)" ] && [ -n "$(pos_of migrate_up)" ]; then
+  ok "a bundled URL with an @ in a query parameter is dumped as the bundled database"
+else
+  bad "a bundled URL with an @ in a query parameter was treated as external (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A project name the run got from its environment is gone in a new shell, so
+# the rollback exports it for rm, restore.sh and up alike.
+seed_prod_env
+export COMPOSE_PROJECT_NAME="blue team's"
+run_upgrade fail 1.2.4
+unset COMPOSE_PROJECT_NAME
+_export_line="$(grep -n "export COMPOSE_PROJECT_NAME='blue team'\\\\''s'" "$WORK/out.txt" | head -n 1 | cut -d: -f1)"
+_rm_line="$(grep -n 'rm -sf migrate api worker backup' "$WORK/out.txt" | head -n 1 | cut -d: -f1)"
+if [ -n "$_export_line" ] && [ -n "$_rm_line" ] && [ "$_export_line" -lt "$_rm_line" ] \
+   && ! grep -q 'unset COMPOSE_PROJECT_NAME' "$WORK/out.txt"; then
+  ok "the rollback exports the run's COMPOSE_PROJECT_NAME, quoted, before removing containers"
+else
+  bad "the rollback does not export the run's COMPOSE_PROJECT_NAME before rm"
+  sed 's/^/    # /' "$WORK/out.txt" | tail -20
+fi
+
+# An `@` in the database name is part of the path, not of the userinfo.
+seed_prod_env
+sed 's/^POSTGRES_DB=.*/POSTGRES_DB=catalog@prod/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+printf 'MIGRATION_DATABASE_URL_OVERRIDE=postgresql://geolens:Pw4x@db:5432/catalog@prod\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of backup)" ] && [ -n "$(pos_of migrate_up)" ]; then
+  ok "a bundled database name with an @ is dumped as the bundled database"
+else
+  bad "a bundled database name with an @ was read as another database (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# An exported empty project name is not an unset one: Compose then ignores the
+# name in .env, so the rollback exports the empty value rather than unsetting.
+seed_prod_env
+printf 'COMPOSE_PROJECT_NAME=green\n' >> "$FAKE/.env"
+export COMPOSE_PROJECT_NAME=
+run_upgrade fail 1.2.4
+unset COMPOSE_PROJECT_NAME
+if grep -qx "     export COMPOSE_PROJECT_NAME=''" "$WORK/out.txt" && ! grep -q 'unset COMPOSE_PROJECT_NAME' "$WORK/out.txt"; then
+  ok "a rollback from a run with an empty project name exports it empty"
+else
+  bad "a rollback from a run with an empty project name did not export it empty"
+  sed 's/^/    # /' "$WORK/out.txt" | grep COMPOSE_PROJECT_NAME
+fi
+
+# SQLAlchemy keeps a `#` in the database name, so this is not POSTGRES_DB.
+seed_prod_env
+sed 's/^POSTGRES_DB=.*/POSTGRES_DB=catalog@prod/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+printf 'DATABASE_URL_OVERRIDE=postgresql://operator@db/catalog@prod#archive\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of backup)" ] && [ -z "$(pos_of migrate_up)" ] \
+   && grep -q -- '--external-db-backup-taken' "$WORK/out.txt"; then
+  ok "a database name with a # is not dumped as the bundled database"
+else
+  bad "a database name with a # was dumped as POSTGRES_DB (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# SQLAlchemy drops an empty fragment, so `postgres#` migrates `postgres`; a
+# database name with a `#` is never taken for POSTGRES_DB.
+seed_prod_env
+sed "s/^POSTGRES_DB=.*/POSTGRES_DB='postgres#'/" "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+printf "DATABASE_URL_OVERRIDE='postgresql://operator@db/postgres#'\n" >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of backup)" ] && [ -z "$(pos_of migrate_up)" ] \
+   && grep -q -- '--external-db-backup-taken' "$WORK/out.txt"; then
+  ok "a database name ending in # asks for the external backup"
+else
+  bad "a database name ending in # was dumped as POSTGRES_DB (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A `latest` pin moved to the new release, so the rollback can't re-pin it.
+seed_prod_env
+sed 's/^GEOLENS_VERSION=.*/GEOLENS_VERSION=latest/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+run_upgrade fail 1.2.4
+if grep -q 'ROLLBACK' "$WORK/out.txt" && grep -q "'latest' now names the new release" "$WORK/out.txt"; then
+  ok "a rollback from a latest pin says to pin the exact previous version"
+else
+  bad "a rollback from a latest pin re-pins latest without a warning"
+  sed 's/^/    # /' "$WORK/out.txt" | tail -20
+fi
+
+# With a runtime role the api entrypoint refuses to migrate, so only the
+# migrate step's database changes.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://geolens:pw@db:5432/geolens
+DATABASE_URL_OVERRIDE=postgresql://geolens_app:S3cretPW@managed.example.com:5432/geolens
+GEOLENS_RUNTIME_DB_ROLE=geolens_app
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of backup)" ] && [ -n "$(pos_of migrate_up)" ]; then
+  ok "a runtime role leaves the api's URL out of the two-database check"
+else
+  bad "a runtime role install was refused over the api's URL (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# An external migrate URL beside no runtime URL: the api migrates the bundled
+# default on boot, which the confirmed external backup does not cover.
+seed_prod_env
+printf 'MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "an external migration URL with the api migrating the bundled db refuses"
+else
+  bad "an external migration URL upgraded while the api migrates the bundled db (exit=$(cat "$WORK/code.txt"))"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
