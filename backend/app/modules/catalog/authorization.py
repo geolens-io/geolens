@@ -914,9 +914,13 @@ def _own_binds(predicate: Any, prefix: str) -> Any:
     """A copy of an authority's audience ``predicate`` whose named bind
     parameters carry ``prefix``, so that two predicates binding one fixed
     name to different values can share a statement. Anonymous binds are
-    unique already and keep their names."""
+    unique already and keep their names. An expanding bind's ``callable_``
+    is resolved here, once, so the count and the execution see one value."""
 
     def rename(bind: Any) -> None:
+        if bind.expanding and bind.callable is not None:
+            bind.value = bind.callable()
+            bind.callable = None
         if not bind.unique:
             bind.key = f"{prefix}{bind.key}"
 
@@ -925,15 +929,21 @@ def _own_binds(predicate: Any, prefix: str) -> Any:
 
 def _bound_parameters(arm: Any) -> int:
     """An upper bound on the parameters ``arm`` sends, without compiling it:
-    one per bind, and one per value of an expanding ``IN`` list."""
+    one per bind, one per value of an expanding ``IN`` list, and one per
+    column of each row of an expanding tuple ``IN``, a row given as a tuple
+    or a list."""
     count = 0
     for element in visitors.iterate(arm):
         if element.__visit_name__ != "bindparam":
             continue
         values = element.effective_value if element.expanding else None
         if isinstance(values, (list, tuple)):
+            rows_are_tuples = element.type._is_tuple_type or element.type._isnull
             count += sum(
-                len(value) if isinstance(value, tuple) else 1 for value in values
+                len(value)
+                if rows_are_tuples and isinstance(value, (list, tuple))
+                else 1
+                for value in values
             )
         else:
             count += 1

@@ -181,3 +181,35 @@ def test_bound_parameters_counts_each_value_of_an_in_list():
         == 4
     )
     assert authorization._bound_parameters(column("a").in_([])) == 0
+
+
+def test_bound_parameters_counts_each_column_of_a_list_row():
+    from sqlalchemy import column, tuple_
+
+    assert (
+        authorization._bound_parameters(
+            tuple_(column("a"), column("b")).in_([[1, 2], [3, 4], [5, 6]])
+        )
+        == 6
+    )
+
+
+def test_own_binds_resolves_an_expanding_callable_once():
+    from sqlalchemy import column
+
+    calls = []
+
+    def values():
+        calls.append(1)
+        return [1, 2, 3]
+
+    predicate = column("a").in_(bindparam("ids", callable_=values, expanding=True))
+    owned = authorization._own_binds(predicate, "p_")
+
+    assert authorization._bound_parameters(owned) == 3
+    compiled = owned.compile(
+        dialect=postgresql.asyncpg.dialect(),
+        compile_kwargs={"render_postcompile": True},
+    )
+    assert sorted(compiled.params.values()) == [1, 2, 3]
+    assert len(calls) == 1
