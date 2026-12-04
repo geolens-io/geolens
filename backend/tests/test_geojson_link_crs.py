@@ -1993,3 +1993,17 @@ def test_a_layer_key_too_long_to_read_is_followed():
         scan.feed(document[at : at + 3000])
 
     assert scan.answer() is True
+
+
+def test_every_crs_member_of_the_layers_object_counts():
+    """A WGS 84 repeat after a link in the layer's object doesn't cancel the
+    link, so the import is refused rather than read in a CRS it may not mean."""
+    document = (
+        '{"wrap":{"type":"FeatureCollection","crs":%s,"crs":%s,"features":[]}}'
+        % (_LINK, _name("EPSG:4326"))
+    ).encode()
+
+    scan = geojson_crs._RootScan(len(document), "wrap")
+    scan.feed(document)
+
+    assert scan.answer() is True

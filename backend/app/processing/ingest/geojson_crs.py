@@ -11,12 +11,13 @@ and none of its text reaches PROJ or another process: a declaration is only
 compared with the spellings of WGS 84 listed here. The first read looks for
 text that could spell a ``crs`` member name; a file with none is answered
 there. Otherwise the second read follows the document as far as the last such
-text and keeps the root object's ``crs`` members, and those of a root member's
-object that holds the layer ogrinfo reported, read as GDAL reads them:
+text and keeps the root object's ``crs`` members, read as GDAL reads them:
 names match without regard to ASCII case and end at an escaped NUL, a
 repeated name keeps its first position and its last value, and the first
-match is the one used. Text GDAL would take as a comment is not followed;
-such a document counts as declaring another CRS.
+match is the one used. In a root member's object that holds the layer ogrinfo
+reported, every ``crs`` member counts, so one that declares another CRS does
+even when a later repeat declares WGS 84. Text GDAL would take as a comment is
+not followed; such a document counts as declaring another CRS.
 """
 
 from __future__ import annotations
