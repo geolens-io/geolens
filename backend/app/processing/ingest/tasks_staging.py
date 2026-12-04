@@ -433,8 +433,8 @@ async def _cleanup_staging_on_failure(
 
     The terminal-write site for the import tasks: applies the
     ``redact_failure_reason`` backstop, the ``pending``-inclusive attempt
-    fence (a worker-time refusal that raises before the claim must still
-    finalize the job it owns rather than leave it for the stale sweep), and
+    fence (a failure that raises before the claim must still finalize the
+    job it owns rather than leave it for the stale sweep), and
     the ``ingest_failed`` notification.
 
     ``staging_table`` is "" for paths with none (the VRT tail reaps its
@@ -479,8 +479,8 @@ async def _cleanup_staging_on_failure(
         # UPDATE, the statement that blocks on a contended job row; inside the
         # guard because arming can fail on a lost connection too.
         await arm_job_error_write_budget(session)
-        # `pending` too: a failure before the claim, such as the worker-time
-        # SSRF refusal, must still end the job this attempt owns.
+        # `pending` too: a failure before the claim must still end the job
+        # this attempt owns.
         landed = await ledger.fail(
             session,
             job_id,

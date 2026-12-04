@@ -915,16 +915,6 @@ async def ingest_service(
     from app.processing.ingest.service import generate_table_name
     from app.platform.refresh.credentials import resolve_worker_credential
 
-    # Revalidated at fetch time: the commit route's check covers the
-    # preview-to-commit TOCTOU, but manifest jobs skip that route, and every
-    # service fetch should see fresh DNS.
-    try:
-        await validate_url_for_ssrf(source_url)
-    except SSRFError as exc:
-        raise SourceURLRefused(
-            f"source_url failed safety check at worker fetch time: {exc}"
-        ) from exc
-
     port = get_processing_port()
     resolved = await resolve_ingest_attempt_or_skip(
         job_id, attempt_id, task_label="ingest"
@@ -977,6 +967,16 @@ async def ingest_service(
                     "collision_warning": collision_warning,
                 }
                 await session.commit()
+
+        # Revalidated after the claim, so a refusal fails the job, and before the
+        # credential is redeemed. The commit route's check misses manifest jobs,
+        # and every service fetch should see fresh DNS.
+        try:
+            await validate_url_for_ssrf(source_url)
+        except SSRFError as exc:
+            raise SourceURLRefused(
+                f"source_url failed safety check at worker fetch time: {exc}"
+            ) from exc
 
         # Redeemed after phase 1: a single-use secret is spent only on an
         # attempt that will run (the claim returns None for a superseded one),
