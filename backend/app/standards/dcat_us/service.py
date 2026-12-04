@@ -15,6 +15,7 @@ from app.standards.distributions import (
     RASTER_TILES_DISTRIBUTION_TYPE,
     TILESET_DISTRIBUTION_TYPE,
     PublishedDistribution,
+    is_uri_template,
     published_distributions,
 )
 from app.standards.text import has_text, required_description
@@ -270,7 +271,7 @@ def _distribution_to_dcat_us3(
     url = distribution.url
     # A URI template is not an IRI: point at the dataset and keep the template
     # readable in the description.
-    is_template = "{" in url
+    is_template = is_uri_template(url)
     access_url = landing_iri if is_template else url
     description = distribution.description
     if is_template:

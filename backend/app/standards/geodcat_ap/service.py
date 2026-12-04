@@ -29,6 +29,7 @@ from app.standards.distributions import (
     RASTER_TILES_DISTRIBUTION_TYPE,
     TILESET_DISTRIBUTION_TYPE,
     PublishedDistribution,
+    is_uri_template,
     published_distributions,
 )
 from app.standards.ogc.utils import normalize_language_tag
@@ -343,7 +344,7 @@ def _distribution_to_geodcat_ap(
     """Serialize a published distribution to a dcat:Distribution dict."""
     # A URI template is not an IRI: point at the dataset and keep the template
     # readable in the description.
-    is_template = "{" in dist.url or "}" in dist.url
+    is_template = is_uri_template(dist.url)
     url = landing_iri if is_template else dist.url
     description = dist.description
     if is_template:

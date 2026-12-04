@@ -202,8 +202,8 @@ async def _create_dcat_raster_dataset(
 def _access_urls(document: object, key: str = "dcat:accessURL") -> list[str]:
     """Every access URL anywhere in a JSON-LD document.
 
-    Handles both spellings the profiles use: a bare string (DCAT 3, DCAT-US)
-    and a ``{"@id": ...}`` node reference (GeoDCAT-AP).
+    Handles both spellings the profiles use: a bare string (DCAT-US) and a
+    ``{"@id": ...}`` node reference (DCAT 3, GeoDCAT-AP).
     """
     found: list[str] = []
 

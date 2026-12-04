@@ -28,3 +28,18 @@ def test_anything_else_is_a_labelled_license_document(value):
         "@type": "dcterms:LicenseDocument",
         "rdfs:label": value.strip(),
     }
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://x.test/tiles/{z}/{x}/{y}.png", True),
+        ("https://x.test/tiles/}", True),
+        ("https://x.test/tiles/{z", True),
+        ("https://x.test/tiles/1/2/3.png", False),
+    ],
+)
+def test_is_uri_template(url, expected):
+    from app.standards.distributions import is_uri_template
+
+    assert is_uri_template(url) is expected

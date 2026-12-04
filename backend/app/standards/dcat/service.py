@@ -16,6 +16,7 @@ from app.core.geo import shown_extent
 from app.modules.catalog.records.localization import select_localized_record_text
 from app.standards.distributions import (
     PublishedDistribution,
+    is_uri_template,
     published_distributions,
 )
 from app.standards.text import has_text, license_node, required_description
@@ -429,7 +430,7 @@ def _distribution_to_dcat(dist: PublishedDistribution, landing_iri: str) -> dict
     url = dist.url
     # A URI template is not an IRI: point at the dataset and keep the template
     # readable in the description.
-    if "{" in url or "}" in url:
+    if is_uri_template(url):
         note = f"Tile URL template: {url}"
         description = f"{note} {description}" if description else note
         url = landing_iri
