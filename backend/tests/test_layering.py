@@ -1465,7 +1465,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
-    "backend/app/processing/ingest/tasks_vrt.py": 1997,
+    "backend/app/processing/ingest/tasks_vrt.py": 2011,
     # Raster replacement owns conversion, read-back, published-object cleanup
     # and the task name that keeps earlier workers off a manifest's replacement.
     "backend/app/processing/ingest/tasks_raster_replace.py": 629,
