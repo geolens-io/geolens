@@ -599,6 +599,12 @@ async def register(
         emit_event_safe,
     )
 
+    # Outcome depends on CONFIG + submitted email only, never on whether this
+    # was a genuine signup or a swallowed collision (enumeration safety). Read
+    # before registering, so both paths read it on the connection the request
+    # already holds, not the collision after its rollback below.
+    verification_required = await EMAIL_VERIFICATION_REQUIRED.get_uncached(db)
+
     service = AuthService(db)
     # On a collision the service raises ValueError without creating a
     # duplicate row; it is swallowed and the response is the SAME one a
@@ -613,10 +619,10 @@ async def register(
         )
     except ValueError:
         collision = True
+        # Releases the names the attempt holds, so a sign-up claiming one of
+        # them doesn't wait on the decoy email below.
+        await db.rollback()
 
-    # Outcome depends on CONFIG + submitted email only, never on whether this
-    # was a genuine signup or a swallowed collision (enumeration safety).
-    verification_required = await EMAIL_VERIFICATION_REQUIRED.get_uncached(db)
     smtp_configured = bool(settings.smtp_host)
     wants_email_verification = bool(
         verification_required and body.email and smtp_configured

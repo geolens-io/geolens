@@ -16,6 +16,7 @@ from app.modules.admin.schemas import (
     EmbeddingStatsResponse,
     UserUpdate,
 )
+from app.modules.auth.account_names import lock_account_names
 from app.modules.auth.models import ApiKey, Role, User, UserRole
 from app.modules.auth.oauth.models import OAuthAccount, OAuthProvider
 from app.modules.auth.providers.local import hash_password_async
@@ -282,6 +283,10 @@ class AdminService:
         TOCTOU window (role deleted between check and insert) is accepted: the
         FK constraint catches it.
         """
+        # Hashed before the names are held, so a concurrent claim never waits
+        # on bcrypt.
+        password_hash = await hash_password_async(password)
+        await lock_account_names(self.db, username=username, email=email)
         await self._ensure_unique_user_field(
             User.username, username, "Username already taken"
         )
@@ -297,7 +302,7 @@ class AdminService:
 
         user = User(
             username=username,
-            password_hash=await hash_password_async(password),
+            password_hash=password_hash,
             email=email,
             status="active",
             is_active=True,
@@ -385,6 +390,10 @@ class AdminService:
         current_user_id: uuid.UUID | None = None,
     ) -> tuple[User, dict[str, Any], dict[str, Any]]:
         """Update a user and return stable before/after audit snapshots."""
+        # Before the lifecycle lock: an SSO sign-in holds the address and may
+        # then take that lock to reconcile a linked account's role.
+        if "email" in updates.model_fields_set:
+            await lock_account_names(self.db, email=updates.email)
         user = await self._get_lifecycle_user(user_id)
         before = self._user_audit_snapshot(user)
 

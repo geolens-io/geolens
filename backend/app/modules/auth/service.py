@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.identity import Identity
 from app.core.tenancy import is_multi_tenant
+from app.modules.auth.account_names import lock_account_names
 from app.modules.auth.dependencies import DOWNLOAD_TOKEN_VERSION_CLAIM
 from app.modules.auth.models import ApiKey, RefreshToken, Role, User, UserRole
 from app.modules.auth.providers import AuthenticatedIdentity
@@ -588,6 +589,7 @@ class AuthService:
         # the same bcrypt time as a new account and the timing can't tell
         # them apart.
         password_hash = await hash_password_async(password)
+        await lock_account_names(self.db, username=username, email=email)
         existing = await self.db.execute(
             select(User).where(func.lower(User.username) == func.lower(username))
         )

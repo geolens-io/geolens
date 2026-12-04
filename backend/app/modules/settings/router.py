@@ -16,6 +16,7 @@ from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.identity import Identity
 from app.modules.auth.dependencies import require_mode_permission
 from app.modules.auth.oauth import service as oauth_service
+from app.modules.auth.oauth.sign_in_methods import get_public_providers
 from app.modules.auth.oauth.schemas import (
     OAuthProviderCreate,
     OAuthProviderResponse,
@@ -325,7 +326,7 @@ _RESET_LOCKOUT_DETAIL = (
 async def _refuse_password_lockout(
     db: AsyncSession, detail: str, *, lock_rows: bool
 ) -> None:
-    """422 when no OAuth provider is enabled.
+    """422 when no provider the sign-in page offers is enabled.
 
     ``lock_rows`` row-locks the enabled providers (FOR UPDATE) for the rest of
     the transaction; without it this is a read-only early answer.
@@ -333,7 +334,7 @@ async def _refuse_password_lockout(
     if lock_rows:
         enabled = await oauth_service.lock_enabled_providers(db)
     else:
-        enabled = await oauth_service.list_providers(db, enabled_only=True)
+        enabled = await get_public_providers(db)
     if not enabled:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail
@@ -1154,11 +1155,15 @@ async def update_oauth_provider(
     # decision consistent. See oauth_service.lock_enabled_providers.
     update_data = body.model_dump(exclude_unset=True)
     if update_data.get("enabled") is False:
-        locked_provider_ids = await oauth_service.lock_enabled_providers(db)
+        locked_provider_ids = await oauth_service.lock_enabled_providers(
+            db, including=provider_id
+        )
         # Cache-bypass read: a concurrent password-disable invalidates the cache
         # before its commit, so a stale `true` could be repopulated by another
         # reader; reading the committed DB value under the held lock avoids it.
-        if not await PASSWORD_LOGIN_ENABLED.get_uncached(db):
+        if provider_id in locked_provider_ids and not (
+            await PASSWORD_LOGIN_ENABLED.get_uncached(db)
+        ):
             enabled_others = [pid for pid in locked_provider_ids if pid != provider_id]
             if len(enabled_others) == 0:
                 raise HTTPException(
@@ -1248,10 +1253,12 @@ async def delete_oauth_provider(
 
     # Lockout guard for delete, same policy and serialization as the update
     # guard above: deleting the last enabled SSO provider while password login
-    # is disabled would lock everyone out. Only applies when the target is
-    # currently enabled.
-    if provider.enabled:
-        locked_provider_ids = await oauth_service.lock_enabled_providers(db)
+    # is disabled would lock everyone out. Only applies when the target, as
+    # locked, is enabled and offered at sign-in.
+    locked_provider_ids = await oauth_service.lock_enabled_providers(
+        db, including=provider_id
+    )
+    if provider_id in locked_provider_ids:
         # Cache-bypass read (see update_oauth_provider): observe the committed
         # password_login_enabled under the held provider lock, not a stale cache.
         if not await PASSWORD_LOGIN_ENABLED.get_uncached(db):

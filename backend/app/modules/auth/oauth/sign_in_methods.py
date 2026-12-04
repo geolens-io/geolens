@@ -10,14 +10,18 @@ from app.modules.auth.oauth.models import OAuthProvider
 from app.modules.auth.oauth.service import get_enabled_providers
 
 
+def offered_at_sign_in(provider_type: str) -> bool:
+    """Whether a sign-in page offers an enabled provider of ``provider_type``."""
+    # The SAML sign-in route ships with the Enterprise runtime only.
+    return provider_type != "saml" or is_enterprise()
+
+
 async def get_public_providers(db: AsyncSession) -> list[OAuthProvider]:
     """Enabled providers a sign-in page may offer."""
-    # The SAML sign-in route ships with the Enterprise runtime only.
-    saml_available = is_enterprise()
     return [
         p
         for p in await get_enabled_providers(db)
-        if p.provider_type != "saml" or saml_available
+        if offered_at_sign_in(p.provider_type)
     ]
 
 

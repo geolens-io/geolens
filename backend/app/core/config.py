@@ -3,7 +3,7 @@ import sys
 import re
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import idna
 from pydantic import (
@@ -1295,6 +1295,19 @@ class Settings(
             (parts.scheme, parts.netloc, parts.path, new_query, parts.fragment)
         )
 
+    def _postgres_url(self, driver: str, database: str) -> str:
+        """URL for ``database`` from the POSTGRES_* settings.
+
+        The user name and password are percent-encoded, since an ``@``, ``:``,
+        ``/`` or ``%`` in either would otherwise change where the URL points or
+        what password it sends.
+        """
+        return (
+            f"postgresql+{driver}://{quote(self.postgres_user, safe='')}"
+            f":{quote(self.postgres_password.get_secret_value(), safe='')}"
+            f"@{self.postgres_host}:{self.postgres_port}/{database}"
+        )
+
     @property
     def database_url(self) -> str:
         if self.database_url_override:
@@ -1306,10 +1319,7 @@ class Settings(
             elif url.startswith("postgres://"):
                 url = url.replace("postgres://", "postgresql+asyncpg://", 1)
             return self._strip_ssl_from_url(url)
-        return (
-            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return self._postgres_url("asyncpg", self.postgres_db)
 
     @property
     def tile_database_url(self) -> str:
@@ -1361,24 +1371,15 @@ class Settings(
             elif url.startswith("postgres://"):
                 url = url.replace("postgres://", "postgresql+psycopg://", 1)
             return url
-        return (
-            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return self._postgres_url("psycopg", self.postgres_db)
 
     @property
     def test_database_url(self) -> str:
-        return (
-            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db_test}"
-        )
+        return self._postgres_url("asyncpg", self.postgres_db_test)
 
     @property
     def test_database_url_sync(self) -> str:
-        return (
-            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db_test}"
-        )
+        return self._postgres_url("psycopg", self.postgres_db_test)
 
     @property
     def procrastinate_conninfo(self) -> str:
