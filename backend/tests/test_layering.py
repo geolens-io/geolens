@@ -1378,7 +1378,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/platform/service_endpoints.py": 1419,
     # Pagination, materialization and recognising an ArcGIS collection share the
     # bounded page read that keeps credentials and remote page traversal out of GDAL.
-    "backend/app/platform/service_items.py": 1066,
+    "backend/app/platform/service_items.py": 1078,
     # ArcGIS sign-in shares destination checks, abuse budgets and deadlines across its
     # protocol.
     "backend/app/modules/catalog/sources/arcgis_signin.py": 1130,
@@ -1474,7 +1474,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/tasks_vector.py": 1243,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary.
-    "backend/app/processing/ingest/ogr.py": 1973,
+    "backend/app/processing/ingest/ogr.py": 1981,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1206,

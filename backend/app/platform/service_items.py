@@ -549,6 +549,14 @@ async def _resolve_items_url(
         raise ItemFetchFailedError("unparseable items link") from None
 
 
+def _service_says_more(document: dict) -> bool:
+    """Whether an ArcGIS page says the collection did not fit in it."""
+    properties = document.get("properties")
+    return (
+        isinstance(properties, dict) and properties.get("exceededTransferLimit") is True
+    )
+
+
 def _sample_truncated(
     document: dict,
     *,
@@ -564,7 +572,7 @@ def _sample_truncated(
     unparseable link) rather than `_next_href`, since this link is never
     going to be followed either way. `None` when the page proves neither.
     """
-    if landed_mid_page:
+    if landed_mid_page or _service_says_more(document):
         return True
     complete = _page_proves_complete(
         document,
@@ -603,7 +611,7 @@ def _page_proves_complete(
     raises — refusing a preview over a link it was never going to use
     would turn "preview complete" into a failure.
     """
-    if has_next:
+    if has_next or _service_says_more(document):
         return False
     if "links" in document:
         return True
@@ -642,10 +650,14 @@ def _end_of_chain(
         # The page chose the next address; it doesn't get to choose a
         # different service to be paid with this credential.
         raise ItemFetchFailedError("next page leaves the origin")
-    if following is None and feature_limit is None and pages == 1:
-        # A FULL walk ending on the FIRST page with no `next`
-        # must PROVE it — see `_page_proves_complete`. `has_next=False`:
-        # this branch needs `following is None`.
+    if (
+        following is None
+        and feature_limit is None
+        and (pages == 1 or _service_says_more(document))
+    ):
+        # A FULL walk ending on the FIRST page with no `next`, or on a page
+        # that says more exists, must PROVE it — see `_page_proves_complete`.
+        # `has_next=False`: this branch needs `following is None`.
         provably_complete = _page_proves_complete(
             document, has_next=False, observed=observed, number_matched=number_matched
         )
