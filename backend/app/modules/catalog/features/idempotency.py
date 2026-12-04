@@ -140,9 +140,9 @@ async def current_row_version(
         {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
     )
     if relkind == "v":
-        version = (
-            "hashtextextended(row_to_json(t)::text, 0) | (-9223372036854775807 - 1)"
-        )
+        # A row's text form carries geometry as hex EWKB, so a change to any
+        # coordinate, including Z or M, changes the hash.
+        version = "hashtextextended(t::text, 0) | (-9223372036854775807 - 1)"
     else:
         version = "t.xmin::text::bigint"
     sql = f"SELECT {version} FROM {quoted} AS t WHERE t.gid = :gid"
