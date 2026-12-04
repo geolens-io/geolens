@@ -108,7 +108,9 @@ def _write_tif(
         profile["nodata"] = nodata
 
     buf = io.BytesIO()
-    with MemoryFile() as mem:
+    # Only the main file is copied out of the MemoryFile, so the mask has to
+    # be inside it, whatever GDAL_TIFF_INTERNAL_MASK the process inherited.
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True), MemoryFile() as mem:
         with mem.open(**profile) as ds:
             ds.write(np.full((height, width), fill, dtype="uint8"), 1)
             if mask:
