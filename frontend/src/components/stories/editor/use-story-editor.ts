@@ -63,6 +63,18 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   // Bumped when the working copy is replaced from the server; the page keys
   // the chapter editor on it, which drops a map choice still loading.
   const [generation, setGeneration] = useState(0);
+  // What the author has now, current before the next render: an edit queued
+  // from a promise (an upload finishing) is in it while an operation is still
+  // awaiting the server.
+  const working = useRef({ chapters, settings });
+  const putChapters = useCallback((next: typeof chapters) => {
+    working.current.chapters = next;
+    setChapters(next);
+  }, []);
+  const putSettings = useCallback((next: typeof settings) => {
+    working.current.settings = next;
+    setSettings(next);
+  }, []);
   // Every adopted draft and every edit makes a new chapters array, so a
   // reference check is the dirty test; it costs nothing per keystroke.
   const dirty = chapters !== saved.document.chapters || settings !== saved.document.settings;
@@ -78,14 +90,14 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   const edit = useCallback((change: DraftEdit) => {
     if (refuseEdits.current) return;
     setFailed(false);
-    setChapters((c) => applyDraftEdit(c, change));
-  }, []);
+    putChapters(applyDraftEdit(working.current.chapters, change));
+  }, [putChapters]);
 
   const editSettings = useCallback((change: SettingsEdit) => {
     if (refuseEdits.current) return;
     setFailed(false);
-    setSettings((current) => applySettingsEdit(current, change));
-  }, []);
+    putSettings(applySettingsEdit(working.current.settings, change));
+  }, [putSettings]);
 
   /** Runs one operation with `busy` set; the page disables every trigger while one runs. */
   async function run(kind: Exclude<EditorBusy, null>, body: (same: () => boolean) => Promise<void>) {
@@ -109,14 +121,14 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   function adopt(draft: StoryDraftResponse, sent?: Sent) {
     setSaved(draft);
     if (sent) {
-      setChapters((current) => (current === sent.chapters ? draft.document.chapters : current));
-      setSettings((current) => (current === sent.settings ? draft.document.settings : current));
+      if (working.current.chapters === sent.chapters) putChapters(draft.document.chapters);
+      if (working.current.settings === sent.settings) putSettings(draft.document.settings);
     } else {
       // An upload still running would land its image in the replacement.
       uploads.cancelAll();
       setFailed(false);
-      setChapters(draft.document.chapters);
-      setSettings(draft.document.settings);
+      putChapters(draft.document.chapters);
+      putSettings(draft.document.settings);
       setGeneration((g) => g + 1);
     }
   }
@@ -215,8 +227,17 @@ export function useStoryEditor(initial: StoryDraftResponse) {
         // revision, so read the draft back.
         const draft = await getStoryDraft(id);
         if (!same()) return;
-        adopt(draft, expected);
         toast.success(i18n.t(confirm ? 'stories:editor.publishedSharingMaps' : 'stories:editor.published'));
+        // Another tab saved since the publish, and this one has typed on:
+        // adopting its revision would let the next autosave overwrite it.
+        if (
+          draft.revision > revision &&
+          (working.current.chapters !== expected.chapters || working.current.settings !== expected.settings)
+        ) {
+          setConflict({ code: 'stale_revision', revision: draft.revision });
+          return;
+        }
+        adopt(draft, expected);
       } catch (err) {
         fail(err, 'stories:editor.publishFailed', same);
       }

@@ -109,21 +109,43 @@ async def widget_filter_refusals(
     sent: DashboardConfigInput | None,
     layers: Sequence[MapLayer],
     hidden_layer_ids: Collection[uuid.UUID],
+    stored: Any = None,
+    before: Mapping[uuid.UUID, tuple[uuid.UUID, Any]] | None = None,
 ) -> dict[str, str]:
     """Why each sent widget's filter can't be saved, by widget id.
 
     Widgets on hidden layers are left to ``merge_dashboard``'s layer check.
+    A sent widget with no filter that the ``stored`` dashboard already holds
+    unfiltered on the same layer is left as stored: the editor resends it
+    unchanged. It is checked again when this save changes its layer's filter
+    (``before`` holds each layer's dataset and filter before a layer
+    replacement, None when the layers were left alone).
     ``filter_invalid`` is the aggregate compiler's refusal: a literal its
     column's type can't hold, an invalid date, a column CQL2 can't filter, or
     an operator the type doesn't take.
     """
     by_id = {layer.id: layer for layer in layers}
+    refiltered_ids = {
+        layer.id
+        for layer in refiltered(
+            layers, {layer_id: flt for layer_id, (_, flt) in (before or {}).items()}
+        )
+    }
+    unchanged = {
+        (str(widget.id), getattr(widget, "layer_id", None))
+        for widget in stored_widgets(stored)
+        if getattr(widget, "filter", None) is None
+    }
     widgets = [
         (widget, by_id[widget.layer_id])
         for widget in (sent.widgets if sent is not None else [])
-        if getattr(widget, "filter", None) is not None
-        and widget.layer_id in by_id
+        if getattr(widget, "layer_id", None) in by_id
         and widget.layer_id not in hidden_layer_ids
+        and (
+            getattr(widget, "filter", None) is not None
+            or (before is not None and widget.layer_id in refiltered_ids)
+            or (str(widget.id), widget.layer_id) not in unchanged
+        )
     ]
     if not widgets:
         return {}
@@ -135,17 +157,24 @@ async def widget_filter_refusals(
         )
     }
     refusals: dict[str, str] = {}
+    layer_compiles: dict[uuid.UUID, bool] = {}
     for widget, layer in widgets:
         dataset = datasets.get(layer.dataset_id)
         types = column_types(dataset.column_info if dataset is not None else None)
         layer_part = None
         if dataset is not None:
             layer_part = layer_cql2(layer.filter, dataset.column_info)
-            if layer_part is not None and not await _compiles(
-                session, dataset, layer_part
-            ):
-                layer_part = None
         reason, cql2 = composed_filter(widget.filter, layer_part, types)
+        if reason is None and layer_part is not None and dataset is not None:
+            if layer.id not in layer_compiles:
+                layer_compiles[layer.id] = await _compiles(session, dataset, layer_part)
+            compiles = layer_compiles[layer.id]
+        else:
+            compiles = True
+        # A layer filter the aggregate can't compile is sent without it, but
+        # one past the size limit is refused above, before it is compiled.
+        if not compiles:
+            reason, cql2 = composed_filter(widget.filter, None, types)
         if reason is None and cql2 is not None:
             if dataset is None or not await _compiles(session, dataset, cql2):
                 reason = "filter_invalid"
