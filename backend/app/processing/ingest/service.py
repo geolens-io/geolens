@@ -371,7 +371,8 @@ async def admit_import_commit(
 
     The row lock orders concurrent commits of one upload, and the dispatch
     marker rides this commit, so a later one finds the job taken. It also
-    refuses when a cancel or retry moved the status or attempt.
+    refuses when a cancel or retry moved the status or attempt, and when the
+    job has no file_path and no source_url yet, leaving it committable.
     """
     await db.refresh(job, with_for_update=True)
     if (
@@ -383,6 +384,15 @@ async def admit_import_commit(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Job already processed",
+        )
+    # A presigned upload has no file_path until its completion call. Marking
+    # it committed now would leave nothing to dispatch and refuse every later
+    # commit, and completion takes this same row lock to bind the path.
+    if not job.file_path and not job.source_url:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Job has no file_path and no source_url — complete the upload before committing",
         )
     # Service jobs already carry service_type and layer_id from preview.
     job.user_metadata = {

@@ -300,3 +300,49 @@ async def test_presigned_vector_upload_is_not_stamped_raster(
         )
     ).scalar_one()
     assert "file_type" not in job.user_metadata
+
+
+async def test_commit_before_completion_leaves_the_upload_committable(
+    client, admin_auth_header, s3_mode
+) -> None:
+    """A commit that arrives before completion is refused, and the upload commits after it."""
+    payload = _geotiff_bytes()
+    resp = await client.post(
+        "/ingest/upload/presigned",
+        json={
+            "filename": "early.tif",
+            "file_size": len(payload),
+            "content_type": "image/tiff",
+        },
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    job_id = body["job_id"]
+    s3_mode.objects[body["s3_key"]] = payload
+
+    defer = AsyncMock()
+    with patch("app.processing.ingest.service.defer_async_with_tenant", defer):
+        early = await client.post(
+            f"/ingest/commit/{job_id}",
+            json={"title": "Early"},
+            headers=admin_auth_header,
+        )
+        assert early.status_code == 400, early.text
+        assert "complete the upload" in early.json()["detail"]
+
+        resp = await client.post(
+            f"/ingest/upload/presigned/{job_id}/complete",
+            json={},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 200, resp.text
+
+        resp = await client.post(
+            f"/ingest/commit/{job_id}",
+            json={"title": "Early"},
+            headers=admin_auth_header,
+        )
+
+    assert resp.status_code == 202, resp.text
+    defer.assert_awaited_once()
