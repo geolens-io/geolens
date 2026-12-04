@@ -206,13 +206,13 @@ async def test_command_clears_an_image_in_a_fresh_process(test_db_session):
         test_db_session, thumbnail=False, og_image=None
     )
     backend_dir = Path(__file__).resolve().parents[1]
-    # A URL override would take precedence over the test database and point
-    # the run at another database, such as the dev one inside the container.
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.endswith("DATABASE_URL_OVERRIDE")
-    }
+    # A URL override, from a value in the environment or the root .env, would
+    # take precedence over the test database and point the run at another
+    # database, such as the dev one inside the container. An empty value
+    # beats the .env file and reads as unset.
+    env = dict(os.environ)
+    env["DATABASE_URL_OVERRIDE"] = ""
+    env["TILE_DATABASE_URL_OVERRIDE"] = ""
     env["PYTHONPATH"] = str(backend_dir)
     # The command reads settings.database_url, not the test URL, and its
     # own storage settings, so point both at this test's.
