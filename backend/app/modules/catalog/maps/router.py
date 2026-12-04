@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from PIL import UnidentifiedImageError
+from pydantic_core import to_jsonable_python
 
 import structlog
 from fastapi import (
@@ -1132,6 +1133,8 @@ _EXPECTED_UPDATED_AT = Query(
         "`detail.code` `stale_write`. Omit it to write unconditionally."
     ),
 )
+# Header values use the JSON encoder, so a client can compare them with a
+# body's `updated_at` as strings.
 MAP_UPDATED_AT_HEADER = "X-GeoLens-Map-Updated-At"
 
 
@@ -1239,7 +1242,7 @@ async def add_layer_endpoint(
     )
     updated_at = await map_updated_at(db, map_id)
     await db.commit()
-    response.headers[MAP_UPDATED_AT_HEADER] = updated_at.isoformat()
+    response.headers[MAP_UPDATED_AT_HEADER] = to_jsonable_python(updated_at)
 
     extents = await visible_vrt_extents(db, [body.dataset_id], user, user_roles)
     if meta is not None and body.dataset_id in extents:
@@ -1323,7 +1326,7 @@ async def remove_layer_endpoint(
     await db.commit()
     return Response(
         status_code=status.HTTP_204_NO_CONTENT,
-        headers={MAP_UPDATED_AT_HEADER: updated_at.isoformat()},
+        headers={MAP_UPDATED_AT_HEADER: to_jsonable_python(updated_at)},
     )
 
 

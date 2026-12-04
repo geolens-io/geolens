@@ -113,6 +113,31 @@ describe('useBuilderLayers map write version', () => {
     expect(mapWriteVersion('map-1')).toBe('2026-12-03T10:00:09Z');
   });
 
+  it('keeps a layer whose delete is in flight hidden when the builder reopens the map', async () => {
+    const removals = deferredRemovals();
+    const { result, show } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleRemove('b'));
+    // A save in flight holds back the clean sync, so hydration alone sets the layers.
+    act(() => result.current.saveFence.begin('map-1'));
+
+    await act(async () => show(mapAt('2026-12-03T11:00:00Z', ['x'], 'map-2')));
+    await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['a', 'b'])));
+
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['a']);
+  });
+
+  it('follows a clean refetch that spells its own write\'s version another way', async () => {
+    const { show } = render({ ...mapAt('2026-12-03T10:00:00Z', ['a']), name: 'Before' });
+    await act(async () => {});
+    await runMapWrite('map-1', async () => {}, () => '2026-12-03T10:00:05.123456+00:00');
+
+    await act(async () => show({ ...mapAt('2026-12-03T10:00:05.123456Z', ['a', 'b']), name: 'Saved here' }));
+    await act(async () => show({ ...mapAt('2026-12-03T10:00:09Z', ['a', 'b', 'c']), name: 'Saved here' }));
+
+    expect(mapWriteVersion('map-1')).toBe('2026-12-03T10:00:09Z');
+  });
+
   it('takes no version from a cache write that leaves updated_at as it was', async () => {
     const { show } = render(mapAt('2026-12-03T10:00:00Z', ['a']));
     await act(async () => {});

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from datetime import datetime
 from urllib.parse import quote
 
 import pytest
@@ -417,12 +416,10 @@ def _layers(detail: dict) -> list:
     return [(layer["id"], layer["opacity"]) for layer in detail["layers"]]
 
 
-def _returned_version(resp, edit: str) -> datetime:
+def _returned_version(resp, edit: str) -> str:
     if edit in ("add", "remove"):
-        value = resp.headers["X-GeoLens-Map-Updated-At"]
-    else:
-        value = resp.json()["updated_at"]
-    return datetime.fromisoformat(value)
+        return resp.headers["X-GeoLens-Map-Updated-At"]
+    return resp.json()["updated_at"]
 
 
 @pytest.mark.parametrize("edit", _LAYER_WRITES)
@@ -460,9 +457,8 @@ async def test_a_layer_write_honors_expected_updated_at(
     else:
         assert resp.status_code < 300, resp.text
         assert _layers(after) != _layers(current)
-        assert _returned_version(resp, edit) == datetime.fromisoformat(
-            after["updated_at"]
-        )
+        # Spelled as the detail spells it, so clients can compare strings.
+        assert _returned_version(resp, edit) == after["updated_at"]
 
 
 @pytest.mark.parametrize("edit", _LAYER_WRITES)

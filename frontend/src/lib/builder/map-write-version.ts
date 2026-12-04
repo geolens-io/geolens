@@ -20,7 +20,9 @@ const key = (mapId: string) => mapId.toLowerCase();
 // Only maps open in the builder are listed, so writes from anywhere else stay
 // unconditional.
 const versions = new Map<string, string | undefined>();
-const tails = new Map<string, Promise<string | undefined>>();
+// Settles with the version the queue's last write leaves, and whether it failed.
+type Settled = { version: string | undefined; failed: boolean };
+const tails = new Map<string, Promise<Settled>>();
 // The version the builder showed while writes were in flight, for when the
 // last of them is refused: it, not that write's precondition, is what the
 // user's next action is based on.
@@ -60,22 +62,24 @@ export function runMapWrite<T>(
 ): Promise<T> {
   const k = key(mapId);
   const epoch = useAuthStore.getState().sessionEpoch;
-  const precondition = tails.get(k) ?? Promise.resolve(versions.get(k));
+  // A write that failed changed nothing, so the next one keeps its
+  // precondition, unless the builder showed a version when that one was
+  // queued: the action is based on what it showed.
+  const prior = tails.get(k);
+  const shownAtEnqueue = shownWhileQueued.get(k);
+  const precondition = prior
+    ? prior.then(({ version, failed }) => (failed && shownAtEnqueue ? shownAtEnqueue : version))
+    : Promise.resolve(versions.get(k));
   const result = precondition.then((expected) => {
     if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
     return write(expected);
   });
-  // A write that failed changed nothing, so the next one keeps its precondition.
-  let failed = false;
-  const after = result.then(
-    (value) => returned(value) ?? undefined,
-    () => {
-      failed = true;
-      return precondition;
-    },
+  const after: Promise<Settled> = result.then(
+    (value) => ({ version: returned(value) ?? undefined, failed: false }),
+    () => precondition.then((version) => ({ version, failed: true })),
   );
   tails.set(k, after);
-  const settled = after.then((version) => {
+  const settled = after.then(({ version, failed }) => {
     if (tails.get(k) !== after) return;
     tails.delete(k);
     const shown = shownWhileQueued.get(k);
@@ -83,6 +87,14 @@ export function runMapWrite<T>(
     if (versions.has(k)) versions.set(k, failed && shown ? shown : version);
   });
   return settled.then(() => result);
+}
+
+/** Whether two `updated_at` values name the same instant, to the microsecond,
+ *  however each spells UTC. */
+export function sameMapVersion(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return a === b;
+  const subMillis = (v: string) => (/\.\d{3}(\d*)/.exec(v)?.[1] ?? '').padEnd(3, '0');
+  return Date.parse(a) === Date.parse(b) && subMillis(a) === subMillis(b);
 }
 
 /** True for the 409 a write answers when its map changed since the version it sent. */

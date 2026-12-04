@@ -23,7 +23,7 @@ import {
 import { deepEqual } from '@/lib/deep-equal';
 import type { MapBasemapConfig, MapBookmark, MapLayerResponse, MapResponse, MapTerrainConfig, StyleConfig } from '@/types/api';
 import { toastMapWriteFailed, type useAddLayer, type useRemoveLayer } from '@/hooks/use-maps';
-import { adoptMapWriteVersion, forgetMapWriteVersion, mapWriteVersion } from '@/lib/builder/map-write-version';
+import { adoptMapWriteVersion, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
@@ -95,6 +95,10 @@ const SAVE_FIELDS = [
   'terrain_config', 'center_lng', 'center_lat', 'zoom', 'bearing', 'pitch', 'plugins',
   'legend_title', 'show_attribute_table', 'dashboard_config', 'bookmarks',
 ] as const satisfies readonly (keyof MapResponse)[];
+
+function withoutPendingRemovals(layers: MapLayerResponse[], pending: Set<string>): MapLayerResponse[] {
+  return pending.size === 0 ? layers : pruneEmptyFolderGroups(layers.filter((l) => !pending.has(l.id)));
+}
 
 function saveFieldsDiffer(before: MapResponse | undefined, after: MapResponse): boolean {
   if (!before) return true;
@@ -427,7 +431,7 @@ export function useBuilderLayers(
       adoptedDetailRef.current = mapData;
       adoptMapWriteVersion(mapData.id, mapData.updated_at);
       acceptedLayersRef.current = hydrated.layers;
-      setLocalLayers(hydrated.layers);
+      setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
       layersMapIdRef.current = mapData.id;
       setLayersMapId(mapData.id);
       savedLayerBaselineRef.current = hydrated.layers;
@@ -480,18 +484,15 @@ export function useBuilderLayers(
     // value under the new version; keeping the old version gets it refused.
     if (
       mapData &&
-      mapData.updated_at !== adoptedUpdatedAtRef.current &&
-      (mapData.updated_at === mapWriteVersion(mapData.id) || !saveFieldsDiffer(adoptedDetailRef.current, mapData))
+      !sameMapVersion(mapData.updated_at, adoptedUpdatedAtRef.current) &&
+      (sameMapVersion(mapData.updated_at, mapWriteVersion(mapData.id)) || !saveFieldsDiffer(adoptedDetailRef.current, mapData))
     ) {
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
       adoptMapWriteVersion(mapData.id, mapData.updated_at);
     }
     acceptedLayersRef.current = hydrated.layers;
-    const pending = pendingRemovalsRef.current;
-    setLocalLayers(
-      pending.size === 0 ? hydrated.layers : pruneEmptyFolderGroups(hydrated.layers.filter((l) => !pending.has(l.id))),
-    );
+    setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
     layersMapIdRef.current = mapData?.id ?? null;
     setLayersMapId(mapData?.id ?? null);
     setGroupMeta({

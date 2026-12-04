@@ -1511,7 +1511,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the map_author key's limits on the routes it may write, the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling, and
     # the map version layer writes check and return.
-    "backend/app/modules/catalog/maps/router.py": 1414,
+    "backend/app/modules/catalog/maps/router.py": 1417,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.

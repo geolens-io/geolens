@@ -5,6 +5,7 @@ import {
   mapWriteVersion,
   resetMapWriteVersions,
   runMapWrite,
+  sameMapVersion,
 } from '../map-write-version';
 import { ApiError } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -126,6 +127,30 @@ describe('map write version', () => {
     await runMapWrite('map-1', async (expected) => { sent = expected; }, () => V3);
 
     expect(sent).toBe(V2);
+  });
+
+  it('bases a write queued behind a failing one on the version the builder showed when it was queued', async () => {
+    const first = gate();
+    const failing = runMapWrite('map-1', async () => {
+      await first.opened;
+      throw new Error('offline');
+    }, () => undefined);
+    await flush();
+    adoptMapWriteVersion('map-1', V1);
+    let sent: string | undefined;
+    const queued = runMapWrite('map-1', async (expected) => { sent = expected; }, () => V2);
+
+    first.open();
+    await expect(failing).rejects.toThrow('offline');
+    await queued;
+
+    expect(sent).toBe(V1);
+  });
+
+  it('compares versions as instants, however UTC is spelled', () => {
+    expect(sameMapVersion('2026-12-04T10:00:00.123456Z', '2026-12-04T10:00:00.123456+00:00')).toBe(true);
+    expect(sameMapVersion('2026-12-04T10:00:00Z', '2026-12-04T10:00:00+00:00')).toBe(true);
+    expect(sameMapVersion('2026-12-04T10:00:00.123456Z', '2026-12-04T10:00:00.123457Z')).toBe(false);
   });
 
   it('takes the version the builder shows as given, even an earlier one', async () => {
