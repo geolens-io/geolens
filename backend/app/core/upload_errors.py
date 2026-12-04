@@ -46,6 +46,16 @@ def geometry_loss_refusal(
     return _GEOMETRY_LOSS_MESSAGE
 
 
+#: A replacement, from a file or a service, moves the live relation aside
+#: under a previous-version name, which for a registered table would move the
+#: operator's own table off the name their other tools still write to.
+REGISTERED_TABLE_REUPLOAD_MESSAGE = (
+    "This dataset reads a table registered from the database, so its data "
+    "can't be replaced from a file or a service. Change the data in that "
+    "table, or add the new data as a new dataset."
+)
+
+
 class CodedRefusal(ValueError):
     """A refusal carrying a stable ``code`` and the ``values`` its message
     interpolated, for a door to put on the wire instead of raw English.
@@ -57,6 +67,13 @@ class CodedRefusal(ValueError):
         super().__init__(message)
         self.code = code
         self.values: dict[str, str | int] = dict(values) if values else {}
+
+
+def registered_table_reupload_refusal() -> CodedRefusal:
+    """The refusal of a replacement over a registered table's dataset."""
+    return CodedRefusal(
+        REGISTERED_TABLE_REUPLOAD_MESSAGE, code="registered_table_reupload_unsupported"
+    )
 
 
 class IngestCeilingError(CodedRefusal):

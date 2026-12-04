@@ -19,6 +19,9 @@ from app.core.permissions import EDIT_METADATA
 from app.core.db.tenant_session import defer_async_with_tenant
 from app.core.identity import Identity
 from app.modules.catalog.datasets.domain.models import Dataset
+from app.modules.catalog.datasets.api.router_reupload import (
+    refuse_registered_table_replace,
+)
 from app.modules.catalog.datasets.domain.schemas import DatasetRefreshResponse
 from app.platform.extensions import get_catalog_port
 from app.platform.jobs import ledger
@@ -362,6 +365,7 @@ async def dispatch_upload_acceptance(
     Refuses with 409 ``review_superseded`` when the dataset's data was
     replaced after the run was held.
     """
+    await refuse_registered_table_replace(db, dataset)
     if token:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

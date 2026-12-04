@@ -60,6 +60,7 @@ async def test_reupload_commit_failure_cleans_owned_staged_file(tmp_path):
     with (
         patch.object(router_reupload, "get_dataset", AsyncMock(return_value=dataset)),
         patch.object(router_reupload, "check_dataset_write_access", AsyncMock()),
+        patch.object(router_reupload, "refuse_registered_table_replace", AsyncMock()),
         patch.object(
             router_reupload,
             "get_allowed_extensions_list",

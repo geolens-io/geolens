@@ -48,6 +48,9 @@ from app.modules.catalog.datasets.api.router_refresh_database import (
     AcceptedRun,
     dispatch_database_refresh,
 )
+from app.modules.catalog.datasets.api.router_reupload import (
+    refuse_registered_table_replace,
+)
 from app.modules.catalog.datasets.domain.schemas import (
     DatasetRefreshRequest,
     DatasetRefreshResponse,
@@ -1077,6 +1080,9 @@ async def refresh_dataset(
     # swap and would answer a refresh with advice about a different feature.
     if origin_kind != "service":
         raise _refresh_not_applicable(origin_kind, _NO_SERVICE_ORIGIN)
+    # A service binding left over an operator's table would have the swap
+    # rename that table; refused before the run row, as the worker refuses it.
+    await refuse_registered_table_replace(db, dataset)
 
     #
     # This read is a PRE-CHECK, not what gets dispatched --

@@ -424,6 +424,7 @@
     "jobFailureSourceCountMismatch": "The refresh read a different number of features than the source states it holds, so nothing was published.",
     "reuploadOriginChanged": "This dataset's source changed while the replacement was being prepared, so nothing was queued. Check the dataset's source before replacing its data.",
     "reuploadPointCloudUnsupported": "Point cloud datasets don't support re-upload. Upload the new point cloud as a new dataset instead.",
+    "reuploadRegisteredTableUnsupported": "This dataset reads a table registered from the database, so its data can't be replaced from a file or a service. Change the data in that table, or add the new data as a new dataset.",
     "reuploadTilesetUnsupported": "3D Tiles datasets don't support re-upload. Upload the new tileset as a new dataset instead.",
     "reuploadUnsupported": "Datasets of this type don't support re-upload. Upload the new data as a new dataset instead.",
     "unknownLayers": "These layers were not found in the uploaded file: {{layers}}.",

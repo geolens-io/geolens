@@ -163,6 +163,8 @@ class Failure:
     notify: bool = True
     # Stored in place of the exception's own text.
     reason: str | None = None
+    # A refusal the task makes by design, logged without a traceback.
+    expected: bool = False
 
 
 class DatasetDeleted(Exception):
@@ -436,7 +438,15 @@ async def settle_replacement(
             failure = _WRITE_ACCESS_REVOKED
         else:
             failure = strategy.classify(exc)
-        logger.exception("Ingest task failed", job_id=job_id, task=strategy.task)
+        if failure.expected:
+            logger.warning(
+                "Ingest task refused",
+                job_id=job_id,
+                task=strategy.task,
+                error_code=failure.error_code,
+            )
+        else:
+            logger.exception("Ingest task failed", job_id=job_id, task=strategy.task)
         await _record_failure(strategy.task, attempt, exc, failure)
         if failure.refused:
             return

@@ -211,6 +211,7 @@ const UPLOAD_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   preview_failed: 'errors.uploadPreviewFailed',
   raster_preview_failed: 'errors.uploadRasterPreviewFailed',
   raster_too_large: 'errors.uploadRasterTooLarge',
+  registered_table_reupload_unsupported: 'errors.reuploadRegisteredTableUnsupported',
   reupload_unsupported: 'errors.reuploadUnsupported',
   service_preview_failed: 'errors.uploadServicePreviewFailed',
   service_preview_timeout: 'errors.uploadServicePreviewTimeout',

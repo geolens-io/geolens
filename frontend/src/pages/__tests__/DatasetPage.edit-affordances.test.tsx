@@ -92,7 +92,7 @@ vi.mock('@/components/dataset/DatasetDeleteDialog', () => ({
 }));
 
 vi.mock('@/components/dataset/ReuploadDialog', () => ({
-  ReuploadDialog: () => null,
+  ReuploadDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="reupload-dialog" /> : null),
 }));
 
 vi.mock('@/components/dataset/DatasetDetailSkeleton', () => ({
@@ -596,6 +596,65 @@ describe('DatasetPage editable affordance integration', () => {
     expect(screen.getByRole('button', { name: 'Connect' }).parentElement).toBe(
       downloadCog.parentElement,
     );
+  });
+
+  it.each([
+    ['a registered table', { kind: 'postgis', table_name: 'data.roads' }],
+    ['no readable binding', null],
+  ])('disables Re-upload for %s, and says why', async (_label, originRef) => {
+    setUser(EDITOR_USER);
+    mockUseDataset.mockReturnValue({
+      data: {
+        ...makeDataset(),
+        source_format: null,
+        origin: 'postgis',
+        origin_ref: originRef,
+      },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useDataset>);
+    const user = userEvent.setup();
+
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+
+    const reupload = await screen.findByRole('menuitem', { name: 'Re-upload' });
+    expect(reupload).toHaveAttribute('aria-disabled', 'true');
+    expect(reupload).toHaveAccessibleDescription(/registered from the database/);
+    expect(reupload).toHaveTextContent(/registered from the database/);
+
+    await user.click(reupload);
+    expect(screen.queryByTestId('reupload-dialog')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['an upload', {}],
+    [
+      'an analysis output GeoLens created',
+      {
+        source_format: null,
+        origin: 'postgis',
+        origin_ref: { kind: 'postgis', table_name: 'data.buffers', managed: true },
+      },
+    ],
+  ])('offers Re-upload for %s', async (_label, fields) => {
+    setUser(EDITOR_USER);
+    mockUseDataset.mockReturnValue({
+      data: { ...makeDataset(), ...fields },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useDataset>);
+    const user = userEvent.setup();
+
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+
+    const reupload = await screen.findByRole('menuitem', { name: 'Re-upload' });
+    expect(reupload).not.toHaveAttribute('aria-disabled');
+    expect(reupload).not.toHaveAccessibleDescription(/registered from the database/);
+
+    await user.click(reupload);
+    expect(await screen.findByTestId('reupload-dialog')).toBeInTheDocument();
   });
 
   // VRT stays on the regenerate flow — it never gets a reupload action,
