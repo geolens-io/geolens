@@ -821,7 +821,6 @@ _B2 = {"min": 20, "max": 300, "mean": 95}
 _B3 = {"min": 30, "max": 400, "mean": 99}
 _B4 = {"min": 40, "max": 500, "mean": 99}
 _NO_RANGE = {"mean": 99}
-_UINT16_X3 = "rescale=0,65535&rescale=0,65535&rescale=0,65535"
 
 
 class TestRemoteStatisticsRescaleAuthCheck:
