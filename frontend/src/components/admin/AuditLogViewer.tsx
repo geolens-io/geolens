@@ -78,6 +78,7 @@ const CURRENT_AUDIT_ACTIONS = [
   'config_import',
   'connector.discover',
   'connector.ingest_dispatch',
+  'dataset.binding_repair',
   'dataset.create',
   'dataset.delete',
   'dataset.download_cog',

@@ -264,6 +264,49 @@ stored by 1.36 are kept, so the command is safe to run again; add `--dry-run`
 to count what it would clear first. A map that another change holds is named
 and skipped: run the command again to clear it.
 
+After upgrading to 1.36, run this once in a single-organization deployment:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings
+```
+
+A table you registered, replaced from a file and then restored to its
+registered version on 1.35 or earlier is still bound as an upload, so OGC,
+aggregate and export reads treat it as a copy GeoLens made. The command binds
+each such dataset as registered again when its version rows and the restore's
+audit entry agree, leaves any other dataset as it is, and prints how many
+datasets it checked, repaired and skipped, by reason. Each repair records a
+`dataset.binding_repair` audit event. It is safe to run again. It exits with
+status 1 when another change held a dataset or changed its binding during the
+run (`locked`, `changed`); run it again to pick those up. It also exits with
+status 1 when a dataset's repair failed (`error`). It goes on to the other
+datasets. A rerun may fail on that one again, so check the logged exception
+for that dataset's id first.
+
+Some skips need you to decide:
+
+- `restore_audit_missing`: the restore's audit entry is gone, which an audit
+  retention setting can cause.
+- `restored_version_unrecorded`: the version the dataset was restored from
+  doesn't record whether it came from a registration. Versions kept before
+  1.27, and rows an earlier migration wrote, look like this.
+
+  For either, open the dataset's version history. If the version it was
+  restored from is a table you registered, you can leave the dataset as it is,
+  read as a copy, or delete it and register the table again. The delete leaves
+  your table in place, but it also discards the dataset's metadata, map layers,
+  collection memberships, shares and kept versions, and the new dataset gets a
+  new id.
+- `relation_missing`: nothing holds the dataset's table name any more. Delete
+  the dataset, or put the table back and run the command again.
+- `analysis_output`: the dataset is an analysis result that was replaced and
+  restored. GeoLens made its table, but deleting the dataset now leaves that
+  table in place. The delete's audit entry names it under
+  `detached_relations`, so you can drop it yourself.
+- `binding_not_upload`: a registered table replaced from a service URL or a
+  database import and then restored keeps that binding. The command leaves it
+  as it is.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose

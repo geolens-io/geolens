@@ -33,6 +33,9 @@ AUDIT_ACTIONS: frozenset[str] = frozenset(
         "config_import",
         "connector.discover",
         "connector.ingest_dispatch",
+        # A registered table a restore left bound as an upload, bound as
+        # registered again by the one-off repair command, so it has no user.
+        "dataset.binding_repair",
         # Emitted once inside create_dataset() (service_create.py), which
         # every creation path funnels through.
         "dataset.create",
