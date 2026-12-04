@@ -309,8 +309,9 @@ def run_alembic(
     env["PYTHONPATH"] = str(_BACKEND_DIR)
     env["POSTGRES_DB"] = settings.postgres_db_test
     # An override in the parent environment or the root .env would beat
-    # POSTGRES_DB, and a database role set there needs that override, so
-    # Settings would refuse to start; it reads an empty string as unset.
+    # POSTGRES_DB, and a database role set there must match the connection
+    # user that override supplies, so Settings could refuse to start; it
+    # reads an empty string as unset.
     env["DATABASE_URL_OVERRIDE"] = ""
     env["TILE_DATABASE_URL_OVERRIDE"] = ""
     env["GEOLENS_RUNTIME_DB_ROLE"] = ""
