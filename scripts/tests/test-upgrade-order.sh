@@ -1226,7 +1226,7 @@ fi
 # the new major, so the check is skipped entirely in that mode.
 seed_prod_env
 printf 'DATABASE_URL_OVERRIDE=postgresql://u:p@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
-PG_NUM=170005 TARGET_PG=18 run_upgrade ok 1.2.4
+PG_NUM=170005 TARGET_PG=18 run_upgrade ok --external-db-backup-taken 1.2.4
 if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of app_up)" ]; then
   ok "external database (DATABASE_URL_OVERRIDE) skips the bundled PG major check"
 else
@@ -1237,6 +1237,186 @@ if [ -z "$(pos_of probe_pg)" ]; then
   ok "external database mode does not probe the bundled db container"
 else
   bad "external database mode still probed the bundled db"
+fi
+
+# The pre-upgrade dump reads the bundled `db` container, so it is no copy of an
+# external database the migration changes. Without the operator's confirmation
+# that they hold their own backup, the upgrade stops before anything changes.
+# Earlier cases leave PG_NUM/TARGET_PG set, so each run below names matching majors.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && [ -z "$(pos_of pull)" ] && [ -z "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of backup)" ] && [ -z "$(pos_of migrate_up)" ] \
+   && grep -q '^GEOLENS_VERSION=1.2.3$' "$FAKE/.env"; then
+  ok "external database without --external-db-backup-taken refuses before any change"
+else
+  bad "external database upgraded without a confirmed backup (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+if grep -q -- '--external-db-backup-taken' "$WORK/out.txt"; then
+  ok "the external-database refusal names the confirmation flag"
+else
+  bad "the external-database refusal does not say how to confirm"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+if ! grep -q -e 'S3cretPW' -e 'managed.example.com' "$WORK/out.txt"; then
+  ok "the external-database refusal does not print the database URL"
+else
+  bad "the external-database refusal printed the database URL"
+fi
+
+# MIGRATION_DATABASE_URL_OVERRIDE is what the migrate one-shot connects with,
+# so an external migration URL needs the same confirmation even when the
+# runtime URL names the bundled db.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@db:5432/geolens
+GEOLENS_RUNTIME_DB_ROLE=geolens_app
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/geolens
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of migrate_up)" ]; then
+  ok "an external MIGRATION_DATABASE_URL_OVERRIDE needs the backup confirmation"
+else
+  bad "an external migration URL upgraded without a confirmed backup (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Confirmed: the upgrade proceeds, dumps nothing from the bundled db, and never
+# points the operator at a dump or a restore of a database it did not migrate.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of app_up)" ] \
+   && [ -z "$(pos_of backup)" ] && [ -z "$(pos_of verify_backup)" ]; then
+  ok "confirmed external database upgrades without dumping the bundled db"
+else
+  bad "confirmed external database upgrade (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+if ! grep -q -e 'restore.sh' -e 'backup OK' -e 'Pre-upgrade backup kept' "$WORK/out.txt" \
+   && ! ls "$FAKE"/backups/pre-upgrade/*.dump >/dev/null 2>&1; then
+  ok "confirmed external database upgrade claims no dump and prints no restore.sh rollback"
+else
+  bad "confirmed external database upgrade still claims a bundled-db dump"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+if ! grep -q -e 'S3cretPW' -e 'managed.example.com' "$WORK/out.txt"; then
+  ok "confirmed external database upgrade does not print the database URL"
+else
+  bad "confirmed external database upgrade printed the database URL"
+fi
+
+# A failed migration on an external database: the rollback points at the
+# operator's own backup, not at a dump of the bundled db.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade fail --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && grep -q 'ROLLBACK' "$WORK/out.txt" \
+   && ! grep -q -e 'restore.sh' -e 'data is safe in' "$WORK/out.txt"; then
+  ok "external database rollback names no bundled-db dump"
+else
+  bad "external database rollback points at the wrong database"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# The refusal comes while the old release is still serving, so it says to
+# stop the writers before the backup, with the command to do it.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if grep -q 'stop api worker' "$WORK/out.txt" && grep -qi 'point-in-time' "$WORK/out.txt"; then
+  ok "the external-database refusal says to stop api/worker first or use point-in-time recovery"
+else
+  bad "the external-database refusal does not say to stop the writers first"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A confirmed external upgrade's closing rollback note names no dump.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && ! grep -qi 'restore the dump' "$WORK/out.txt"; then
+  ok "confirmed external database rollback note does not mention a dump"
+else
+  bad "confirmed external database rollback note still says to restore the dump"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Compose hands the migrate service an exported override ahead of .env, so a
+# shell value with nothing in .env still targets the external database.
+seed_prod_env
+export MIGRATION_DATABASE_URL_OVERRIDE='postgresql://admin:S3cretPW@managed.example.com:5432/geolens'
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+unset MIGRATION_DATABASE_URL_OVERRIDE
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of migrate_up)" ] && ! grep -q 'S3cretPW' "$WORK/out.txt"; then
+  ok "an exported external MIGRATION_DATABASE_URL_OVERRIDE needs the backup confirmation"
+else
+  bad "an exported external migration URL upgraded without a confirmed backup (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# ...and an exported value wins over the one in .env.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@db:5432/geolens\n' >> "$FAKE/.env"
+export DATABASE_URL_OVERRIDE='postgresql://u:S3cretPW@managed.example.com:5432/geolens'
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+unset DATABASE_URL_OVERRIDE
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "an exported external DATABASE_URL_OVERRIDE outranks a bundled one in .env"
+else
+  bad "an exported external DATABASE_URL_OVERRIDE was ignored (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# The dump covers POSTGRES_DB only; another database on the bundled server is
+# no more covered by it than an external one.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@db:5432/otherdb
+GEOLENS_RUNTIME_DB_ROLE=geolens_app
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of migrate_up)" ] && grep -q -- '--external-db-backup-taken' "$WORK/out.txt"; then
+  ok "a bundled-host URL naming another database needs the backup confirmation"
+else
+  bad "a bundled-host URL naming another database was dumped as POSTGRES_DB (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A driver reads the database from a database= query parameter too.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@db:5432/geolens?database=otherdb
+GEOLENS_RUNTIME_DB_ROLE=geolens_app
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "a database= query parameter naming another database needs the backup confirmation"
+else
+  bad "a database= query parameter was ignored (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# The bundled runtime-role URL still names the bundled db, so the dump is a
+# real backup and no confirmation is asked for.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@db:5432/geolens
+GEOLENS_RUNTIME_DB_ROLE=geolens_app
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of backup)" ] \
+   && [ -n "$(pos_of app_up)" ]; then
+  ok "bundled runtime-role mode still dumps the bundled db without a confirmation"
+else
+  bad "bundled runtime-role mode was treated as external (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
 fi
 
 # The single-tenant runtime role ALSO uses DATABASE_URL_OVERRIDE, but its
@@ -1291,7 +1471,7 @@ cat >> "$FAKE/.env" <<'ENV'
 DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@/geolens?host=managed.example.com
 GEOLENS_RUNTIME_DB_ROLE=geolens_app
 ENV
-PG_NUM=170005 TARGET_PG=18 run_upgrade ok 1.2.4
+PG_NUM=170005 TARGET_PG=18 run_upgrade ok --external-db-backup-taken 1.2.4
 if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of app_up)" ]; then
   ok "query-host managed runtime mode skips the bundled PostgreSQL major check"
 else
@@ -1312,7 +1492,7 @@ cat >> "$FAKE/.env" <<'ENV'
 DATABASE_URL_OVERRIDE=postgresql://geolens_app:runtime@managed.example.com:5432/geolens
 GEOLENS_RUNTIME_DB_ROLE=geolens_app
 ENV
-PG_NUM=170005 TARGET_PG=18 run_upgrade ok 1.2.4
+PG_NUM=170005 TARGET_PG=18 run_upgrade ok --external-db-backup-taken 1.2.4
 if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of app_up)" ]; then
   ok "managed runtime-role mode skips the bundled PostgreSQL major check"
 else

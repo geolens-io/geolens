@@ -111,7 +111,7 @@ class TestVectorRejectionMessage:
 
 
 # ---------------------------------------------------------------------------
-# write_stac_to_file (atomic write, mode 0o644)
+# write_stac_to_file (atomic write, file mode)
 # ---------------------------------------------------------------------------
 
 
@@ -121,9 +121,42 @@ class TestWriteStacToFile:
         from geolens_cli.export_stac import write_stac_to_file
 
         target = tmp_path / "out.stac.json"
-        write_stac_to_file(SAMPLE_STAC, target)
+        previous = os.umask(0o022)
+        try:
+            write_stac_to_file(SAMPLE_STAC, target)
+        finally:
+            os.umask(previous)
         actual = stat.S_IMODE(target.stat().st_mode)
         assert actual == 0o644, f"got {oct(actual)}"
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+    def test_new_file_follows_the_umask(self, tmp_path: Path) -> None:
+        from geolens_cli.export_stac import write_stac_to_file
+
+        target = tmp_path / "out.stac.json"
+        previous = os.umask(0o077)
+        try:
+            write_stac_to_file(SAMPLE_STAC, target)
+        finally:
+            os.umask(previous)
+        actual = stat.S_IMODE(target.stat().st_mode)
+        assert actual == 0o600, f"got {oct(actual)}"
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+    def test_overwrite_keeps_a_stricter_existing_mode(self, tmp_path: Path) -> None:
+        from geolens_cli.export_stac import write_stac_to_file
+
+        target = tmp_path / "out.stac.json"
+        target.write_text("{}\n")
+        target.chmod(0o600)
+        previous = os.umask(0o022)
+        try:
+            write_stac_to_file(SAMPLE_STAC, target)
+        finally:
+            os.umask(previous)
+        actual = stat.S_IMODE(target.stat().st_mode)
+        assert actual == 0o600, f"got {oct(actual)}"
+        assert json.loads(target.read_text())["id"] == "ds-1"
 
     def test_pretty_content(self, tmp_path: Path) -> None:
         from geolens_cli.export_stac import write_stac_to_file

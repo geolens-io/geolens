@@ -4,7 +4,7 @@ An upgrade pulls the new images, backs up the database, runs the migrations
 (fail-closed), and brings the stack up behind a health gate. A failure before
 the migrations leaves the database untouched; fix it and re-run. If you need to
 roll back after the migrations ran, re-pin the old version and restore the
-pre-upgrade dump. The
+pre-upgrade dump, or your own backup of an external database. The
 [upgrade guide](https://docs.getgeolens.com/guides/quickstart/upgrade/) has the
 full procedure, the manual and source-build flows, and the notes for each release.
 
@@ -50,6 +50,14 @@ The script pulls the images while the app keeps serving, stops `api` and
 migrations, pins the new `GEOLENS_VERSION` in `.env`, and starts the stack. Those
 last steps are an outage. [RUNBOOK.md § 10](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 covers how long it lasts and what to do if the script dies part-way.
+
+That dump reads only `POSTGRES_DB` in the bundled `db` container. When
+`MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE`, from your shell or
+`.env`, points the migration at another server or database, the script takes no
+dump and stops before changing anything. Stop `api` and `worker`, back that
+database up (or rely on your provider's point-in-time recovery), then rerun with
+`--external-db-backup-taken`; a rollback restores from that backup. The script
+does not see either variable when a Compose override file sets it.
 
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
@@ -284,7 +292,8 @@ them.
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
 Migrations move forward only, and `alembic downgrade` is **not** a supported
-rollback.
+rollback. An upgrade run with `--external-db-backup-taken` took no dump: restore
+the backup you took before it instead of step 2, then carry on with step 3.
 
 ```bash
 # 1. Set GEOLENS_VERSION in .env back to the version you upgraded from.

@@ -43,6 +43,8 @@ RESTORE_EXIT="${RESTORE_EXIT:-0}"
 RESTORE_STDERR_TEXT="${RESTORE_STDERR_TEXT:-}"
 READER_USAGE_OUT="${READER_USAGE_OUT:-t}"
 RECONCILE_EXIT="${RECONCILE_EXIT:-0}"
+STOP_EXIT="${STOP_EXIT:-0}"
+RUNNING="${RUNNING_FILE:?}"
 
 if [ "$1" = "compose" ]; then
   shift
@@ -52,8 +54,30 @@ if [ "$1" = "compose" ]; then
   # whichever order compose() sends them, before checking the subcommand.
   while [ "$1" = "-f" ] || [ "$1" = "--project-directory" ]; do shift 2; done
   case "$1" in
-    stop)  echo "stop_app" >> "$LOG"; exit 0 ;;
-    start) echo "restart_app" >> "$LOG"; exit 0 ;;
+    stop)
+      echo "stop_app" >> "$LOG"
+      if [ "$STOP_EXIT" = "0" ]; then
+        grep -vxE 'api|worker' "$RUNNING" > "$RUNNING.tmp"; mv "$RUNNING.tmp" "$RUNNING"
+        # A `compose run -d` one-off is not stopped by `compose stop`.
+        [ -n "${SURVIVOR:-}" ] && printf '%s\n' "$SURVIVOR" >> "$RUNNING"
+      else
+        printf '%s' "${RUNNING_AFTER_FAILED_STOP-api worker}" | tr ' ' '\n' > "$RUNNING"
+      fi
+      exit "$STOP_EXIT" ;;
+    start)
+      echo "restart_app" >> "$LOG"
+      shift
+      printf '%s\n' "$*" >> "$LOG.start"
+      exit 0 ;;
+    ps)
+      # $RUNNING holds "service" for a regular container and "service oneoff"
+      # for a `compose run` one-off; `--format` asks for the oneoff label.
+      [ "${PS_FAIL:-0}" = "1" ] && exit 1
+      case "$*" in
+        *--format*) awk '{ print $1, ($2 == "oneoff" ? "True" : "False") }' "$RUNNING" ;;
+        *) awk '{ print $1 }' "$RUNNING" ;;
+      esac
+      exit 0 ;;
     exec)
       shift  # drop "exec"
       case "$*" in
@@ -91,12 +115,18 @@ chmod +x "$SHIM/docker"
 run_restore() {
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
+  : > "$CALLLOG.start"
+  printf '%s' "${RUNNING_BEFORE-api worker}" | tr ' ' '\n' | grep . > "$WORK/running"
+  [ -z "${ONEOFF:-}" ] || printf '%s oneoff\n' "$ONEOFF" >> "$WORK/running"
   ( cd "$WORK" && env "PATH=$SHIM:$PATH" \
       DOCKER_LOG="$CALLLOG" \
       RESTORE_EXIT="${RESTORE_EXIT:-0}" \
       RESTORE_STDERR_TEXT="${RESTORE_STDERR_TEXT:-}" \
       READER_USAGE_OUT="${READER_USAGE_OUT:-t}" \
       RECONCILE_EXIT="${RECONCILE_EXIT:-0}" \
+      STOP_EXIT="${STOP_EXIT:-0}" \
+      RUNNING_FILE="$WORK/running" PS_FAIL="${PS_FAIL:-0}" SURVIVOR="${SURVIVOR:-}" \
+      ${RUNNING_AFTER_FAILED_STOP+RUNNING_AFTER_FAILED_STOP="$RUNNING_AFTER_FAILED_STOP"} \
       bash "$FAKE/scripts/restore.sh" "$BACKUP_FILE" </dev/null > "$WORK/out.txt" 2>&1 )
   echo $? > "$WORK/code.txt"
 }
@@ -197,7 +227,125 @@ do
 done
 
 # ============================================================================
-# CASE 4 — clean pg_restore success reconciles grants, then restarts
+# CASE 4 — api/worker could not be stopped: restoring under running writers
+# could interleave their commits with the --clean replay, so nothing is dropped.
+# ============================================================================
+STOP_EXIT=1
+run_restore
+STOP_EXIT=0
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -n "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of restore)" ] && [ -z "$(pos_of reconcile)" ]; then
+  ok "a failed api/worker stop aborts before pg_restore"
+else
+  bad "restore ran after a failed api/worker stop (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+if grep -q 'Nothing was dropped or restored' "$WORK/out.txt"; then
+  ok "a failed api/worker stop says nothing was dropped"
+else
+  bad "a failed api/worker stop did not say nothing was dropped"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A worker the operator left stopped stays stopped when the refused restore
+# restarts what it had stopped.
+STOP_EXIT=1 RUNNING_BEFORE="api" RUNNING_AFTER_FAILED_STOP="api"
+export STOP_EXIT RUNNING_BEFORE RUNNING_AFTER_FAILED_STOP
+run_restore
+unset STOP_EXIT RUNNING_BEFORE RUNNING_AFTER_FAILED_STOP
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ] \
+   && ! grep -q worker "$WORK/calls.log.start"; then
+  ok "a refused restore restarts only the writers that were running before"
+else
+  bad "a refused restore started a writer that was not running (starts: $(tr '\n' ';' < "$WORK/calls.log.start"))"
+fi
+
+# A stop that errors because the Compose file has no api or worker service
+# leaves no writer running, so the restore goes ahead.
+STOP_EXIT=1 RUNNING_BEFORE="" RUNNING_AFTER_FAILED_STOP=""
+export STOP_EXIT RUNNING_BEFORE RUNNING_AFTER_FAILED_STOP
+run_restore
+unset STOP_EXIT RUNNING_BEFORE RUNNING_AFTER_FAILED_STOP
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of restore)" ]; then
+  ok "a failed stop with no writer left running still restores"
+else
+  bad "a failed stop with no writer running refused the restore (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# When Compose cannot say what is running after a failed stop, nothing is
+# dropped.
+STOP_EXIT=1 RUNNING_AFTER_FAILED_STOP="" PS_FAIL=1
+export STOP_EXIT RUNNING_AFTER_FAILED_STOP PS_FAIL
+run_restore
+unset STOP_EXIT RUNNING_AFTER_FAILED_STOP PS_FAIL
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ]; then
+  ok "a failed stop whose result cannot be checked refuses the restore"
+else
+  bad "a failed stop with an unreadable service state restored anyway"
+fi
+
+# A one-off `compose run -d worker` survives a successful stop and still writes.
+SURVIVOR=worker
+export SURVIVOR
+run_restore
+unset SURVIVOR
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ]; then
+  ok "a writer still running after a successful stop refuses the restore"
+else
+  bad "restore ran with a writer still running (exit=$(cat "$WORK/code.txt"))"
+fi
+
+# A successful stop whose result Compose cannot report drops nothing either.
+PS_FAIL=1
+export PS_FAIL
+run_restore
+unset PS_FAIL
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ]; then
+  ok "an unreadable service state after a successful stop refuses the restore"
+else
+  bad "restore ran although Compose could not say what is running"
+fi
+
+# A one-off `compose run -d worker` keeps running through the stop. The refusal
+# must not start the regular worker service the operator had stopped.
+RUNNING_BEFORE="" ONEOFF=worker
+export RUNNING_BEFORE ONEOFF
+run_restore
+unset RUNNING_BEFORE ONEOFF
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ] \
+   && [ ! -s "$WORK/calls.log.start" ]; then
+  ok "a refusal over a one-off worker starts no service"
+else
+  bad "a refusal over a one-off worker started: $(tr '\n' ';' < "$WORK/calls.log.start") (exit=$(cat "$WORK/code.txt"))"
+fi
+
+RUNNING_BEFORE="api" ONEOFF=worker
+export RUNNING_BEFORE ONEOFF
+run_restore
+unset RUNNING_BEFORE ONEOFF
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ "$(cat "$WORK/calls.log.start")" = "api" ]; then
+  ok "a refusal over a one-off worker restarts only the regular api it stopped"
+else
+  bad "a refusal over a one-off worker started: $(tr '\n' ';' < "$WORK/calls.log.start")"
+fi
+
+# With the state before the stop unknown, the refusal says api/worker may be
+# stopped and how to start them.
+PS_FAIL=1
+export PS_FAIL
+run_restore
+unset PS_FAIL
+if grep -q 'may have been stopped' "$WORK/out.txt" \
+   && grep -q 'docker compose start api worker' "$WORK/out.txt"; then
+  ok "an unknown prior state names the possible stop and the start command"
+else
+  bad "an unknown prior state does not say api/worker may be stopped"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# ============================================================================
+# CASE 5 — clean pg_restore success reconciles grants, then restarts
 # api/worker.
 # ============================================================================
 run_restore

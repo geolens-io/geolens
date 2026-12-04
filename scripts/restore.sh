@@ -165,8 +165,48 @@ CREATE SCHEMA IF NOT EXISTS data;
 
 EOSQL
 
+# The api/worker services with a running container, one per line, including
+# `compose run` one-offs, which `ps` lists only with -a; nonzero when Compose
+# cannot answer.
+running_writers() {
+    local _services
+    _services="$(compose ps -a --services --filter status=running 2>/dev/null)" || return 1
+    printf '%s\n' "$_services" | grep -xE 'api|worker' | sort -u || true
+}
+
+# The same for regular service containers only: a `compose run` one-off was
+# not started as the service, so restarting the service would start something
+# the operator had stopped.
+running_writer_services() {
+    local _rows
+    _rows="$(compose ps -a --filter status=running \
+        --format '{{.Service}} {{.Label "com.docker.compose.oneoff"}}' 2>/dev/null)" || return 1
+    printf '%s\n' "$_rows" | awk '$2 != "True" && ($1 == "api" || $1 == "worker") { print $1 }' | sort -u
+}
+
 echo "Stopping API to prevent write conflicts during restore..."
+WRITERS_BEFORE_KNOWN=1
+WRITERS_BEFORE="$(running_writer_services)" || { WRITERS_BEFORE=""; WRITERS_BEFORE_KNOWN=0; }
+# A writer still running during the --clean replay commits into a database
+# that is being dropped and reloaded. The stop can fail with none left running
+# (a Compose file without these services) and succeed with one left (a
+# `compose run -d worker` one-off), so what decides is whether Compose still
+# reports one running, or cannot say. Only what was running before restarts.
 compose stop api worker 2>/dev/null || true
+if ! _still_running="$(running_writers)" || [ -n "$_still_running" ]; then
+    if [ -n "$WRITERS_BEFORE" ]; then
+        # shellcheck disable=SC2086 # one service name per word
+        compose start $WRITERS_BEFORE >/dev/null 2>&1 || true
+    fi
+    echo "ERROR: api/worker are still running or Compose cannot say; refusing to" >&2
+    echo "restore under running writers. Nothing was dropped or restored." >&2
+    if [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
+        echo "Compose could not say which were running before the stop, so api and" >&2
+        echo "worker may have been stopped. Start them with:" >&2
+        echo "  docker compose start api worker" >&2
+    fi
+    exit 1
+fi
 
 # The EXIT trap restarts api/worker only after the restore and the grant
 # reconciliation below both succeed; before that the database is --clean-dropped

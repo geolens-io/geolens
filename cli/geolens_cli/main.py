@@ -973,6 +973,14 @@ def logout(ctx: typer.Context) -> None:
             "update it. Fix or move the file, then try again."
         )
         raise typer.Exit(EXIT_GENERIC) from exc
+    except _auth.KeyringCredentialUndeletable as exc:
+        state.output.error(
+            f"Could not remove the stored credentials for {instance} from the "
+            "OS keyring, which may be locked or unavailable in this session, "
+            "so they are still stored. Unlock the keyring, or run "
+            "`geolens logout` where it is available, and try again."
+        )
+        raise typer.Exit(EXIT_GENERIC) from exc
     # Only clear config.toml when we are logging out of the DEFAULT
     # instance it stores. With a --instance / GEOLENS_INSTANCE override active,
     # the resolved instance may differ from config.instance — unlinking then
@@ -1927,7 +1935,8 @@ def export_stac(
     Output:
       * Default — pretty-printed JSON (indent=2, sorted keys, trailing
         newline) emitted to stdout.
-      * ``-o FILE`` — atomic write (tempfile + os.replace) at mode 0o644.
+      * ``-o FILE`` — atomic write (tempfile + os.replace) with the mode the
+        umask gives a new file, never looser than a file it replaces.
       * ``--compact`` — single-line JSON suitable for piping into ``jq``
         or ``curl --data @-``.
 

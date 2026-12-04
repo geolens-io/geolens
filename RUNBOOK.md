@@ -559,7 +559,9 @@ restore-test instance its own storage, or keep its worker stopped.
    destructive, because replaying globals is a pre-restore step. It is a
    warning, not a gate: a same-cluster restore already has its roles.
 3. Creates required extensions and schemas in the database.
-4. Stops `api` and `worker` to prevent write conflicts.
+4. Stops `api` and `worker` to prevent write conflicts. If either is still
+   running afterwards (a `docker compose run` one-off survives the stop), or
+   Compose cannot say, the script exits nonzero before dropping anything.
 5. Runs `pg_restore --clean --if-exists --no-owner` against the bundled `db` container.
 6. Runs the same privileged role/grant reconciler as bootstrap. It re-applies
    `geolens_reader`; when `GEOLENS_RUNTIME_DB_ROLE` is set it also restores
@@ -2736,6 +2738,11 @@ ls -t ./backups/pre-upgrade/*.dump | head -1
 Re-pin the previous `GEOLENS_VERSION` in `.env`, restore that dump with
 `scripts/restore.sh` (§2), and bring the stack up. `alembic downgrade` is not a
 supported rollback; see §7 for why.
+
+When `MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE` names a
+database other than `POSTGRES_DB` in the bundled `db`, the script takes no dump
+and runs only with `--external-db-backup-taken`. Restore that database from the
+backup you took before the upgrade instead.
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 
