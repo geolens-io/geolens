@@ -41,7 +41,10 @@ AUDIT_ACTIONS: frozenset[str] = frozenset(
         "dataset.export",
         "dataset.pointcloud_read",
         # A dataset's retained previous version: dropped on request, or
-        # published again as its live data.
+        # published again as its live data. A relation a registration brought
+        # is detached instead and left under its kept name; a detach past the
+        # kept limit is system-emitted, so it has no user.
+        "dataset.previous_version_detached",
         "dataset.previous_version_dropped",
         "dataset.restore",
         # One row per dataset per retention run, with the number of rows the

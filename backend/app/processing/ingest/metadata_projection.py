@@ -466,12 +466,18 @@ async def ensure_geom_4326_gist_index(
     The no-geom_4326 early return is defensive: add_4326_column has just
     added the column, and the swap call is gated on a geometry_type
     extract_metadata can't report without geom_4326.
+
+    A relation that can hold no index of its own, a plain view or a foreign
+    table a registration brought, reads as having no column to index.
     """
     has_col = await session.execute(
         text(
-            "SELECT 1 FROM information_schema.columns "
-            "WHERE table_schema = :schema AND table_name = :tn "
-            "AND column_name = 'geom_4326'"
+            "SELECT 1 FROM information_schema.columns col "
+            "JOIN pg_class c ON c.relname = col.table_name "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "AND n.nspname = col.table_schema "
+            "WHERE col.table_schema = :schema AND col.table_name = :tn "
+            "AND col.column_name = 'geom_4326' AND c.relkind IN ('r', 'p', 'm')"
         ).bindparams(schema=schema, tn=table_name)
     )
     if has_col.first() is None:

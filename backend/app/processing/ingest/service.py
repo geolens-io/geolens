@@ -1015,9 +1015,9 @@ async def register_existing_table(
         )
     if is_previous_version_table(table_name):
         raise ValueError(
-            f"Table '{table_name}' holds one of a dataset's kept previous "
-            "versions, which GeoLens drops once the dataset keeps more than its "
-            "limit or is deleted. Rename the table if you mean to keep it."
+            f"Table '{table_name}' is named as a dataset's kept previous version, "
+            "a name GeoLens leaves on a registered table it stopped keeping. "
+            "Rename the table to a new name, then register it again."
         )
 
     kind = await _registrable_kind(session, table_name, schema=_schema)
