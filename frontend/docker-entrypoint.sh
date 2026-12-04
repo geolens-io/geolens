@@ -89,8 +89,8 @@ geo \$realip_remote_addr \$geolens_peer_trusted {
     default 0;
 ${geo_entries}}
 map \"\$geolens_peer_trusted:\$http_x_forwarded_proto\" \$geolens_fwd_proto {
-    \"~^1:https(,|\$)\" https;
-    \"~^1:http(,|\$)\" http;
+    \"~^1:https[ \t]*(,|\$)\" https;
+    \"~^1:http[ \t]*(,|\$)\" http;
     default \$scheme;
 }
 # A proxy without a usable forwarded address must not share one site-wide bucket.

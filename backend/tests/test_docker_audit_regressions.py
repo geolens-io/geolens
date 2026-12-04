@@ -392,5 +392,7 @@ def test_forwarded_proto_map_takes_the_first_value_of_a_trusted_chain():
     assert _forwarded_proto("1", "https") == "https"
     assert _forwarded_proto("1", "https, http") == "https"
     assert _forwarded_proto("1", "http,https") == "http"
+    assert _forwarded_proto("1", "https , http") == "https"
+    assert _forwarded_proto("1", "http\t,https") == "http"
     assert _forwarded_proto("1", "httpx") == "scheme"
     assert _forwarded_proto("0", "https, http") == "scheme"
