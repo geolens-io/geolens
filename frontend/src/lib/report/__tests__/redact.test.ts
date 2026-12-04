@@ -53,6 +53,11 @@ describe('redact', () => {
     expect(out).toContain('/m/[redacted]');
   });
 
+  it('strips a path share token that carries percent-encoded characters', () => {
+    const out = redact('https://geolens.io/m/2fXkR9m3%2DpL8qW4vN7tY/card');
+    expect(out).toBe('https://geolens.io/m/[redacted]/card');
+  });
+
   it('strips the raw embed token query param (fix #1778)', () => {
     const out = redact('https://geolens.io/m/2fXkR9m3pL8qW4vN7tY?embed=true&et=et_9abf3c1d2e5f6071');
     expect(out).not.toContain('et_9abf3c1d2e5f6071');

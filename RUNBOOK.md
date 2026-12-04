@@ -2658,13 +2658,22 @@ is nothing to do.
 The last row of the table is the one case where the script deliberately does not
 act. Once migrations have committed, starting the previous release's containers
 is not a rollback; it is old code on a new schema. Rolling back from there means
-restoring the dump (§2) and then re-pinning the previous version.
+re-pinning the previous version and restoring the dump, in the order under
+"You want out" below.
 
 ### If the script itself dies mid-way
 
 A closed terminal, a dropped SSH session, or a host reboot can leave the upgrade
 half-finished. The automatic restore lives in the script's own shell, so when
 that shell is gone, put the instance back by hand.
+
+Run every command below from the install directory, with the Compose files the
+install uses. The examples pass `-f docker-compose.prod.yml`; when `.env` sets
+`COMPOSE_FILE`, leave the `-f` out so Compose reads that list, or pass each file
+in it, and add `--project-directory .` as `scripts/upgrade.sh` does, or the
+commands can reach another Compose project. Export the `COMPOSE_PROJECT_NAME`
+the upgrade ran with first, or `unset COMPOSE_PROJECT_NAME` if it ran without
+one. The rollback the script printed already carries the right flags.
 
 Find out where it got to first:
 
@@ -2735,14 +2744,23 @@ prunes that directory, so the newest file there belongs to this attempt:
 ls -t ./backups/pre-upgrade/*.dump | head -1
 ```
 
-Re-pin the previous `GEOLENS_VERSION` in `.env`, restore that dump with
-`scripts/restore.sh` (§2), and bring the stack up. `alembic downgrade` is not a
-supported rollback; see §7 for why.
+Re-pin the previous `GEOLENS_VERSION` in `.env` and run `unset GEOLENS_VERSION`,
+since Compose reads an exported value ahead of `.env`. If the pin was `latest`,
+set the exact version you ran before: `latest` now names the new release.
+Remove the new release's containers with
+`docker compose --project-directory . -f docker-compose.prod.yml rm -sf migrate api worker backup`,
+restore that dump with `scripts/restore.sh` (§2), and bring the stack up with
+`docker compose --project-directory . -f docker-compose.prod.yml up -d`.
+`restore.sh` restarts `api` and `worker`, which starts any new-release
+container it finds, `migrate` included through `depends_on`, and that would
+migrate the restored data forward again; a scheduled backup during the restore
+would dump a half-restored database. `alembic downgrade` is not a supported
+rollback; see §7 for why.
 
-When `MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE` names a
-database other than `POSTGRES_DB` in the bundled `db`, the script takes no dump
-and runs only with `--external-db-backup-taken`. Restore that database from the
-backup you took before the upgrade instead.
+Restore what the upgrade reported. When it printed a pre-upgrade dump path,
+restore that dump. When it said it took no dump because the database is
+external, stop any other writer to that database after removing the containers,
+then restore it from the backup you took before the upgrade.
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 
