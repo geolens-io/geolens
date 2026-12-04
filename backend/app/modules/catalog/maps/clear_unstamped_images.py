@@ -18,6 +18,9 @@ are read again under that lock, so an upload that stamped the image after
 the batch was read is kept. A map another change holds is skipped and
 named, and the command then exits with status 1; run it again to clear
 it. With ``--dry-run`` it counts what it would clear and writes nothing.
+
+Object deletes are best effort: an image counts as cleared once its row is,
+and the periodic map image sweep reclaims an object whose delete failed.
 """
 
 from __future__ import annotations
