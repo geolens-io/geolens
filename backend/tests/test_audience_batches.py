@@ -1,0 +1,183 @@
+"""Batched audience checks keep each authority predicate's own bound values
+and stay under the driver's bound-parameter limit."""
+
+import uuid
+
+import pytest
+from sqlalchemy import bindparam
+from sqlalchemy.dialects import postgresql
+
+from app.modules.catalog import authorization
+from app.platform.extensions import (
+    DefaultPermissionExtension,
+    RecordAudience,
+    RecordAudienceQuery,
+)
+
+A = uuid.UUID("00000000-0000-0000-0000-00000000000a")
+B = uuid.UUID("00000000-0000-0000-0000-00000000000b")
+C = uuid.UUID("00000000-0000-0000-0000-00000000000c")
+D = uuid.UUID("00000000-0000-0000-0000-00000000000d")
+
+
+class _Recording:
+    """Stands in for the session: records each statement and returns no rows."""
+
+    def __init__(self):
+        self.params = []
+
+    def _record(self, statement):
+        compiled = statement.compile(
+            dialect=postgresql.asyncpg.dialect(),
+            compile_kwargs={"render_postcompile": True},
+        )
+        self.params.append(compiled.params)
+        return self
+
+    async def execute(self, statement):
+        return self._record(statement)
+
+    async def scalars(self, statement):
+        return self._record(statement)
+
+    def all(self):
+        return []
+
+
+class _FixedBindName(DefaultPermissionExtension):
+    """Admits the query's owner through a bind name every dataset shares."""
+
+    async def record_audience(self, query, user_cls, *, grant_cls=None):
+        return RecordAudience(
+            users=user_cls.id == bindparam("owner", query.owner_id),
+            includes_anonymous=False,
+        )
+
+
+class _LargeInList(DefaultPermissionExtension):
+    """Admits 300 accounts per dataset through an ``IN`` list."""
+
+    async def record_audience(self, query, user_cls, *, grant_cls=None):
+        return RecordAudience(
+            users=user_cls.id.in_([uuid.uuid4() for _ in range(300)]),
+            includes_anonymous=False,
+        )
+
+
+def _question(owner_id):
+    return RecordAudienceQuery(
+        dataset_id=None,
+        record_id=None,
+        owner_id=owner_id,
+        visibility="internal",
+        record_status="published",
+    )
+
+
+def _bound(db):
+    return [value for params in db.params for value in params.values()]
+
+
+@pytest.mark.asyncio
+async def test_an_account_cannot_read_keeps_each_predicates_fixed_bind(
+    monkeypatch,
+):
+    monkeypatch.setattr(authorization, "get_permission_extension", _FixedBindName)
+    db = _Recording()
+
+    await authorization.an_account_cannot_read(
+        db, [(_question(A), False), (_question(B), False)]
+    )
+
+    assert len(db.params) == 1
+    bound = _bound(db)
+    assert A in bound
+    assert B in bound
+
+
+@pytest.mark.asyncio
+async def test_audiences_exceeded_keeps_each_predicates_fixed_bind(monkeypatch):
+    monkeypatch.setattr(authorization, "get_permission_extension", _FixedBindName)
+    db = _Recording()
+
+    await authorization._audiences_exceeded(
+        db, [(_question(A), _question(B)), (_question(C), _question(D))]
+    )
+
+    assert len(db.params) == 1
+    bound = _bound(db)
+    for owner in (A, B, C, D):
+        assert owner in bound
+
+
+@pytest.mark.asyncio
+async def test_an_account_cannot_read_splits_a_batch_by_bound_parameters(
+    monkeypatch,
+):
+    monkeypatch.setattr(authorization, "get_permission_extension", _LargeInList)
+    db = _Recording()
+
+    # 200 arms of about 300 parameters each: 60,000 in all.
+    await authorization.an_account_cannot_read(
+        db, [(_question(None), False) for _ in range(200)]
+    )
+
+    assert len(db.params) >= 2
+    assert all(len(params) <= 30_000 for params in db.params)
+    assert sum(len(params) for params in db.params) > 60_000
+
+
+@pytest.mark.asyncio
+async def test_audiences_exceeded_splits_a_batch_by_bound_parameters(monkeypatch):
+    monkeypatch.setattr(authorization, "get_permission_extension", _LargeInList)
+    db = _Recording()
+
+    await authorization._audiences_exceeded(
+        db, [(_question(None), _question(None)) for _ in range(100)]
+    )
+
+    assert len(db.params) >= 2
+    assert all(len(params) <= 30_000 for params in db.params)
+    assert sum(len(params) for params in db.params) > 60_000
+
+
+@pytest.mark.asyncio
+async def test_a_batch_still_closes_at_the_arm_limit(monkeypatch):
+    monkeypatch.setattr(authorization, "get_permission_extension", _FixedBindName)
+    db = _Recording()
+
+    await authorization.an_account_cannot_read(
+        db, [(_question(A), False) for _ in range(501)]
+    )
+
+    assert len(db.params) == 2
+
+
+@pytest.mark.asyncio
+async def test_audiences_exceeded_closes_a_batch_at_500_pairs_not_arms(
+    monkeypatch,
+):
+    """A pair whose VRT and member share an owner adds an "o" arm to its "x"
+    arm; the two count as one pair toward the statement's limit."""
+    monkeypatch.setattr(authorization, "get_permission_extension", _FixedBindName)
+    db = _Recording()
+
+    await authorization._audiences_exceeded(
+        db, [(_question(A), _question(A)) for _ in range(501)]
+    )
+
+    assert len(db.params) == 2
+
+
+def test_bound_parameters_counts_each_value_of_an_in_list():
+    from sqlalchemy import column, literal, select, tuple_
+
+    assert authorization._bound_parameters(select(literal(1))) == 1
+    assert authorization._bound_parameters(column("a").in_([1, 2, 3])) == 3
+    assert (
+        authorization._bound_parameters(
+            tuple_(column("a"), column("b")).in_([(1, 2), (3, 4)])
+        )
+        == 4
+    )
+    assert authorization._bound_parameters(column("a").in_([])) == 0
