@@ -1372,7 +1372,36 @@ class TestRetryJob:
         assert details["next_attempt_id"] != "None"
         queued.assert_awaited_once()
 
-    async def test_retry_waits_for_the_failed_attempts_staging_table(
+    async def _failed_job_with_staging_table(
+        self, session, tmp_path
+    ) -> tuple[IngestJob, str]:
+        from app.platform.jobs.heartbeat import attempt_scoped_staging_table
+
+        admin_id = await get_user_id(session, "admin")
+        staged_file = tmp_path / "staged-retry.geojson"
+        staged_file.write_text("{}")
+        job = await _create_job(
+            session,
+            created_by=admin_id,
+            status="failed",
+            file_path=str(staged_file),
+            error_message="Worker failure",
+        )
+        staging = attempt_scoped_staging_table(
+            f"retry_{uuid.uuid4().hex[:8]}", job.attempt_id
+        )
+        await session.execute(text(f'CREATE TABLE data."{staging}" (gid int)'))
+        await session.commit()
+        return job, staging
+
+    async def _table_exists(self, session, name: str) -> bool:
+        found = await session.scalar(
+            text("SELECT to_regclass(:name)"), {"name": f'data."{name}"'}
+        )
+        await session.commit()
+        return found is not None
+
+    async def test_retry_drops_the_failed_attempts_staging_table(
         self,
         client: AsyncClient,
         admin_auth_header: dict,
@@ -1380,41 +1409,94 @@ class TestRetryJob:
         tmp_path,
         monkeypatch,
     ):
-        """A failed job whose attempt still has a staging table is refused 409 and stays failed."""
-        from app.platform.jobs.heartbeat import attempt_scoped_staging_table
+        """A retry drops the staging table its failed attempt left, then re-queues."""
+        job, staging = await self._failed_job_with_staging_table(
+            test_db_session, tmp_path
+        )
+        queued = AsyncMock()
+        monkeypatch.setattr("app.platform.jobs.router.queue_ingest_job", queued)
 
-        admin_id = await get_user_id(test_db_session, "admin")
-        staged_file = tmp_path / "staged-retry.geojson"
-        staged_file.write_text("{}")
-        job = await _create_job(
-            test_db_session,
-            created_by=admin_id,
-            status="failed",
-            file_path=str(staged_file),
-            error_message="Worker failure",
+        resp = await client.post(f"/jobs/{job.id}/retry", headers=admin_auth_header)
+
+        assert resp.status_code == 202, resp.text
+        assert not await self._table_exists(test_db_session, staging)
+        queued.assert_awaited_once()
+
+    async def test_retry_refuses_while_the_staging_table_cannot_be_dropped(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        tmp_path,
+        monkeypatch,
+    ):
+        """A staging table a view depends on is kept, and the retry answers 409 and logs it."""
+        import structlog
+
+        job, staging = await self._failed_job_with_staging_table(
+            test_db_session, tmp_path
         )
         attempt = job.attempt_id
-        staging = attempt_scoped_staging_table(f"retry_{uuid.uuid4().hex[:8]}", attempt)
-        await test_db_session.execute(text(f'CREATE TABLE data."{staging}" (gid int)'))
+        view = f"view_{uuid.uuid4().hex[:8]}"
+        await test_db_session.execute(
+            text(f'CREATE VIEW data."{view}" AS SELECT gid FROM data."{staging}"')
+        )
         await test_db_session.commit()
         queued = AsyncMock()
         monkeypatch.setattr("app.platform.jobs.router.queue_ingest_job", queued)
 
         try:
-            refused = await client.post(
-                f"/jobs/{job.id}/retry", headers=admin_auth_header
-            )
+            with structlog.testing.capture_logs() as captured:
+                resp = await client.post(
+                    f"/jobs/{job.id}/retry", headers=admin_auth_header
+                )
             await test_db_session.refresh(job)
-            assert refused.status_code == 409, refused.text
+            assert resp.status_code == 409, resp.text
             assert (job.status, job.attempt_id) == ("failed", attempt)
+            assert await self._table_exists(test_db_session, staging)
             queued.assert_not_awaited()
+            warnings = [
+                entry
+                for entry in captured
+                if entry["log_level"] == "warning" and entry.get("table") == staging
+            ]
+            assert warnings and warnings[0]["job_id"] == str(job.id)
+        finally:
+            await test_db_session.execute(text(f'DROP TABLE data."{staging}" CASCADE'))
+            await test_db_session.commit()
+
+    async def test_retry_of_a_job_purged_mid_request_is_not_found(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        tmp_path,
+        monkeypatch,
+    ):
+        """A job deleted before the retry locks it answers 404."""
+        from sqlalchemy import delete
+
+        job, staging = await self._failed_job_with_staging_table(
+            test_db_session, tmp_path
+        )
+        job_id = job.id
+
+        async def _purge(*_args, **_kwargs):
+            await test_db_session.execute(
+                delete(IngestJob).where(IngestJob.id == job_id)
+            )
+            await test_db_session.commit()
+
+        monkeypatch.setattr(
+            "app.modules.quota.service.check_dataset_count_quota", _purge
+        )
+        try:
+            resp = await client.post(f"/jobs/{job_id}/retry", headers=admin_auth_header)
+            assert resp.status_code == 404, resp.text
+            assert resp.json()["detail"] == "Job not found"
         finally:
             await test_db_session.execute(text(f'DROP TABLE data."{staging}"'))
             await test_db_session.commit()
-
-        resp = await client.post(f"/jobs/{job.id}/retry", headers=admin_auth_header)
-        assert resp.status_code == 202, resp.text
-        queued.assert_awaited_once()
 
     async def test_authenticated_service_job_requires_fresh_credentials(
         self,
