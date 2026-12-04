@@ -154,6 +154,35 @@ describe('LoginPage — password_login_enabled conditional render (SSO-03)', () 
     expect(screen.queryByText(/or continue with/i)).not.toBeInTheDocument();
   });
 
+  it('tells a visitor that signing in creates an account when registration is open', async () => {
+    mockGetAuthConfig.mockResolvedValue({
+      registration_enabled: true,
+      password_login_enabled: false,
+    });
+
+    const { Wrapper } = makeWrapper();
+    render(<LoginPage />, { wrapper: Wrapper });
+
+    expect(await screen.findByText(/signing in for the first time creates your account/i)).toBeInTheDocument();
+    expect(screen.queryByText(/sign in with your organization/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the administrator password button after the provider buttons', async () => {
+    mockGetAuthConfig.mockResolvedValue({
+      registration_enabled: false,
+      password_login_enabled: false,
+    });
+
+    const { Wrapper } = makeWrapper();
+    render(<LoginPage />, { wrapper: Wrapper });
+
+    const provider = await screen.findByRole('button', { name: /sign in with github/i });
+    const admin = screen.getByRole('button', { name: /sign in with an administrator password/i });
+    expect(
+      provider.compareDocumentPosition(admin) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('reveals the password form via the admin break-glass link in SSO-only mode', async () => {
     // A manage_settings admin retains a server-side password break-glass
     // even when password_login_enabled is false; the UI must keep it reachable.

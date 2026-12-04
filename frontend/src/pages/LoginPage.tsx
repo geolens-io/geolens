@@ -315,24 +315,15 @@ export function LoginPage() {
                   )}
                 </>
               ) : (
-                <div className="flex flex-col items-center gap-1 text-center">
-                  <p className="text-sm text-muted-foreground">{t('ssoOnly.signInWithProvider')}</p>
-                  {/* Admin break-glass: reveal the password form so a manage_settings
-                      admin can sign in if SSO is unavailable (server enforces the gate). */}
-                  <Button
-                    variant="link"
-                    className="h-auto p-0 text-xs text-muted-foreground"
-                    onClick={() => setShowBreakGlass(true)}
-                  >
-                    {t('ssoOnly.adminPasswordSignIn')}
-                  </Button>
-                </div>
+                <p className="text-center text-sm text-muted-foreground">
+                  {t(config?.registration_enabled === true ? 'ssoOnly.signInOrCreate' : 'ssoOnly.signInWithProvider')}
+                </p>
               )}
 
-              {/* Adaptive OAuth: 0 → nothing; 1 → labeled; 2-3 → icon row. The
-                  divider shows only when a password form sits above. */}
+              {/* Adaptive OAuth: 0 → nothing; 1 → labeled; 2-3 → icon row only
+                  when a password form sits above, otherwise labeled. */}
               <div className="mt-5">
-                <OAuthButtons showDivider={showPasswordForm} />
+                <OAuthButtons belowPasswordForm={showPasswordForm} />
               </div>
 
               {/* Legal */}
@@ -349,6 +340,20 @@ export function LoginPage() {
                   </a>
                   {t('consentNoteSuffix')}
                 </p>
+              )}
+
+              {/* Admin break-glass: reveal the password form so a manage_settings
+                  admin can sign in if SSO is unavailable (server enforces the gate). */}
+              {!showPasswordForm && (
+                <div className="mt-4 text-center">
+                  <Button
+                    variant="link"
+                    className="h-auto p-0 text-xs text-muted-foreground"
+                    onClick={() => setShowBreakGlass(true)}
+                  >
+                    {t('ssoOnly.adminPasswordSignIn')}
+                  </Button>
+                </div>
               )}
 
               {/* showSignup falls back to registration_enabled on older servers. */}
