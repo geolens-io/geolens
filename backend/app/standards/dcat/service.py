@@ -238,6 +238,7 @@ def _lang_to_uri(code: str | None) -> dict | None:
 DCAT_CONTEXT = {
     "dcat": "http://www.w3.org/ns/dcat#",
     "dcterms": "http://purl.org/dc/terms/",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
     "dqv": "http://www.w3.org/ns/dqv#",
     "foaf": "http://xmlns.com/foaf/0.1/",
     "oa": "http://www.w3.org/ns/oa#",
@@ -354,7 +355,9 @@ def record_to_dcat(
         has_raster_asset=has_raster_asset,
     )
     if distributions:
-        result["dcat:distribution"] = [_distribution_to_dcat(d) for d in distributions]
+        result["dcat:distribution"] = [
+            _distribution_to_dcat(d, result["@id"]) for d in distributions
+        ]
 
     if record.temporal_start or record.temporal_end:
         temporal: dict = {"@type": "dcterms:PeriodOfTime"}
@@ -417,12 +420,22 @@ def _contact_to_dcat(contact: RecordContact) -> dict:
     return {k: v for k, v in result.items() if v is not None}
 
 
-def _distribution_to_dcat(dist: PublishedDistribution) -> dict:
+def _distribution_to_dcat(dist: PublishedDistribution, landing_iri: str) -> dict:
     """Serialize a published distribution to a dcat:Distribution dict."""
     result: dict = {"@type": "dcat:Distribution"}
     if dist.title is not None:
         result["dcterms:title"] = dist.title
-    result["dcat:accessURL"] = {"@id": dist.url}
+    description = dist.description
+    url = dist.url
+    # A URI template is not an IRI: point at the dataset and keep the template
+    # readable in the description.
+    if "{" in url or "}" in url:
+        note = f"Tile URL template: {url}"
+        description = f"{note} {description}" if description else note
+        url = landing_iri
+    if description is not None:
+        result["dcterms:description"] = description
+    result["dcat:accessURL"] = {"@id": url}
     if dist.media_type is not None:
         result["dcat:mediaType"] = dist.media_type
     if dist.format is not None:

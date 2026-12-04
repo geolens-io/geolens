@@ -14,12 +14,16 @@ def required_description(title: str, summary: str | None) -> str:
     return title.strip() or "Untitled dataset"
 
 
-def license_node(value: str) -> str | dict[str, str]:
-    """A license URL as a JSON-LD node reference, anything else as the literal.
+def license_node(value: str) -> dict[str, str]:
+    """A license as a JSON-LD node: a bare ``http(s)`` URL is an IRI reference.
 
-    ``dcterms:license`` has a resource range, but a free-text license name such
-    as ``MIT`` would become a relative IRI under ``@id``.
+    Anything else, such as a license name, is a ``dcterms:LicenseDocument``
+    labelled with the text, since ``dcterms:license`` has a resource range and
+    a name under ``@id`` would become a relative IRI.
     """
-    if value.lower().startswith(("http://", "https://")):
-        return {"@id": value}
-    return value
+    text = value.strip()
+    if text.lower().startswith(("http://", "https://")) and not any(
+        c.isspace() for c in text
+    ):
+        return {"@id": text}
+    return {"@type": "dcterms:LicenseDocument", "rdfs:label": text}

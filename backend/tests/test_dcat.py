@@ -938,8 +938,7 @@ def _raster_tile_distributions(entry: dict, dataset_id: uuid.UUID) -> list[dict]
     return [
         d
         for d in entry.get("dcat:distribution", [])
-        if f"/raster-tiles/{dataset_id}/tiles/"
-        in d.get("dcat:accessURL", {}).get("@id", "")
+        if f"/raster-tiles/{dataset_id}/tiles/" in d.get("dcterms:description", "")
     ]
 
 
@@ -1051,8 +1050,8 @@ async def test_dcat_raster_advertises_the_tile_template(
     assert len(tiles) == 1, resp.json().get("dcat:distribution")
     assert tiles[0]["dcterms:title"] == "Raster Tiles"
     assert tiles[0]["dcat:mediaType"] == "image/png"
-    assert tiles[0]["dcat:accessURL"]["@id"].startswith("http")
-    assert "{z}/{x}/{y}.png" in tiles[0]["dcat:accessURL"]["@id"]
+    assert tiles[0]["dcat:accessURL"] == {"@id": f"http://test/api/datasets/{ds.id}"}
+    assert "{z}/{x}/{y}.png" in tiles[0]["dcterms:description"]
 
 
 def _cog_download_distributions(entry: dict, dataset_id: uuid.UUID) -> list[dict]:
@@ -1138,7 +1137,13 @@ async def test_dcat_public_raster_without_asset_omits_the_cog_url(
             ]
             assert any("/raster-tiles/" in d for d in descriptions), path
         else:
-            assert any("/raster-tiles/" in u for u in urls), path
+            descriptions = [
+                d["dcterms:description"]
+                for d in resp.json()["dcat:distribution"]
+                if "dcterms:description" in d
+            ]
+            assert any("/raster-tiles/" in d for d in descriptions), path
+            assert not any("{" in u for u in urls), path
 
 
 @pytest.mark.anyio
@@ -1516,7 +1521,7 @@ async def test_dcat_urls_are_iri_nodes_not_literals(
     admin_auth_header: dict,
     test_db_session,
 ):
-    """accessURL and a URL license are {"@id"} nodes; a license name stays a literal."""
+    """accessURL and a URL license are {"@id"} nodes; a license name is a LicenseDocument."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     url_ds = await _create_dcat_dataset(
@@ -1531,7 +1536,7 @@ async def test_dcat_urls_are_iri_nodes_not_literals(
     for suffix in ("dcat", "geodcat-ap"):
         for ds, expected in (
             (url_ds, {"@id": "https://creativecommons.org/licenses/by/4.0/"}),
-            (name_ds, "CC-BY-4.0"),
+            (name_ds, {"@type": "dcterms:LicenseDocument", "rdfs:label": "CC-BY-4.0"}),
         ):
             resp = await client.get(
                 f"/datasets/{ds.id}/{suffix}/", headers=admin_auth_header
@@ -1542,3 +1547,36 @@ async def test_dcat_urls_are_iri_nodes_not_literals(
                 assert isinstance(dist["dcat:accessURL"], dict), suffix
                 if "dcterms:license" in dist:
                     assert dist["dcterms:license"] == expected, suffix
+
+
+@pytest.mark.anyio
+async def test_no_feed_puts_a_uri_template_inside_an_iri_node(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+):
+    """A tile template is not an IRI: both feeds point accessURL at the dataset
+    and keep the template in the description."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    ds = await _create_dcat_raster_dataset(
+        session, created_by=admin_id, name="Templated", storage_key=_STORAGE_KEY
+    )
+
+    for suffix in ("dcat", "geodcat-ap"):
+        resp = await client.get(
+            f"/datasets/{ds.id}/{suffix}/", headers=admin_auth_header
+        )
+        assert resp.status_code == 200, suffix
+        body = resp.json()
+        assert not [u for u in _access_urls(body) if "{" in u or "}" in u], suffix
+        tiles = [
+            d
+            for d in body["dcat:distribution"]
+            if "{z}/{x}/{y}.png" in d.get("dcterms:description", "")
+        ]
+        assert len(tiles) == 1, suffix
+        assert tiles[0]["dcat:accessURL"] == {"@id": body["@id"]}, suffix
+        service = tiles[0].get("dcat:accessService")
+        if service is not None:
+            assert service["dcat:endpointURL"] == {"@id": body["@id"]}, suffix

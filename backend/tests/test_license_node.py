@@ -1,0 +1,30 @@
+"""license_node: a bare http(s) URL is an IRI node, anything else a LicenseDocument."""
+
+import pytest
+
+from app.standards.text import license_node
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["https://example.org/l", "HTTPS://Example.org/l", "http://example.org/l"],
+)
+def test_a_bare_http_url_is_an_iri_node(value):
+    assert license_node(value) == {"@id": value}
+
+
+def test_surrounding_whitespace_is_stripped():
+    assert license_node("  https://example.org/l \n") == {
+        "@id": "https://example.org/l"
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["urn:license:x", " CC-BY-4.0", "https://example.org/a license", "MIT"],
+)
+def test_anything_else_is_a_labelled_license_document(value):
+    assert license_node(value) == {
+        "@type": "dcterms:LicenseDocument",
+        "rdfs:label": value.strip(),
+    }
