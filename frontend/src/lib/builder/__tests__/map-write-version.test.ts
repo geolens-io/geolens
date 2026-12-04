@@ -147,7 +147,46 @@ describe('map write version', () => {
     expect(sent).toBe(V1);
   });
 
+  it('never bases a write on a version shown before this tab\'s own later write succeeded', async () => {
+    const V0 = '2026-12-03T09:59:00.000001Z';
+    adoptMapWriteVersion('map-1', V0);
+    const first = gate();
+    const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
+    await flush();
+    // The builder reopens the map while A is in flight and shows V0.
+    forgetMapWriteVersion('map-1');
+    adoptMapWriteVersion('map-1', V0);
+    const sent: (string | undefined)[] = [];
+    const b = runMapWrite('map-1', async (expected) => { sent.push(expected); throw new Error('503'); }, () => undefined);
+    const c = runMapWrite('map-1', async (expected) => { sent.push(expected); }, () => V3);
+
+    first.open();
+    await a;
+    await expect(b).rejects.toThrow('503');
+    await c;
+
+    expect(sent).toEqual([V2, V2]);
+  });
+
+  it('leaves the version of this tab\'s own success when a later write fails, not one shown before it', async () => {
+    const V0 = '2026-12-03T09:59:00.000001Z';
+    adoptMapWriteVersion('map-1', V0);
+    const first = gate();
+    const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
+    await flush();
+    forgetMapWriteVersion('map-1');
+    adoptMapWriteVersion('map-1', V0);
+    const b = runMapWrite('map-1', async () => { throw new Error('503'); }, () => undefined);
+
+    first.open();
+    await a;
+    await expect(b).rejects.toThrow('503');
+
+    expect(mapWriteVersion('map-1')).toBe(V2);
+  });
+
   it('compares versions as instants, however UTC is spelled', () => {
+    expect(sameMapVersion('not a date', 'not a date')).toBe(true);
     expect(sameMapVersion('2026-12-04T10:00:00.123456Z', '2026-12-04T10:00:00.123456+00:00')).toBe(true);
     expect(sameMapVersion('2026-12-04T10:00:00Z', '2026-12-04T10:00:00+00:00')).toBe(true);
     expect(sameMapVersion('2026-12-04T10:00:00.123456Z', '2026-12-04T10:00:00.123457Z')).toBe(false);

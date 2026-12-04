@@ -20,13 +20,21 @@ const key = (mapId: string) => mapId.toLowerCase();
 // Only maps open in the builder are listed, so writes from anywhere else stay
 // unconditional.
 const versions = new Map<string, string | undefined>();
-// Settles with the version the queue's last write leaves, and whether it failed.
-type Settled = { version: string | undefined; failed: boolean };
+// Orders the versions the builder shows against this tab's successful writes.
+let clock = 0;
+// Settles with the version the queue's last write leaves, whether it failed,
+// and when the queue last saw a write succeed.
+type Settled = { version: string | undefined; failed: boolean; successAt: number };
 const tails = new Map<string, Promise<Settled>>();
-// The version the builder showed while writes were in flight, for when the
-// last of them is refused: it, not that write's precondition, is what the
-// user's next action is based on.
-const shownWhileQueued = new Map<string, string>();
+// The version the builder showed while writes were in flight. After a failed
+// write the next action is based on it, not on that write's precondition,
+// unless one of this tab's writes succeeded since it was shown.
+type Shown = { version: string; at: number };
+const shownWhileQueued = new Map<string, Shown>();
+
+function basedOn(settled: Settled, shown: Shown | undefined): string | undefined {
+  return settled.failed && shown && shown.at > settled.successAt ? shown.version : settled.version;
+}
 
 /** The version the open builder's next write to `mapId` would name, if any. */
 export function mapWriteVersion(mapId: string): string | undefined {
@@ -41,7 +49,7 @@ export function adoptMapWriteVersion(mapId: string, updatedAt: string | null | u
   const k = key(mapId);
   if (tails.has(k)) {
     if (!versions.has(k)) versions.set(k, undefined);
-    if (updatedAt) shownWhileQueued.set(k, updatedAt);
+    if (updatedAt) shownWhileQueued.set(k, { version: updatedAt, at: ++clock });
     return;
   }
   if (updatedAt) versions.set(k, updatedAt);
@@ -63,28 +71,28 @@ export function runMapWrite<T>(
   const k = key(mapId);
   const epoch = useAuthStore.getState().sessionEpoch;
   // A write that failed changed nothing, so the next one keeps its
-  // precondition, unless the builder showed a version when that one was
-  // queued: the action is based on what it showed.
+  // precondition, or the version the builder showed when that one was queued:
+  // the action is based on what it showed.
   const prior = tails.get(k);
   const shownAtEnqueue = shownWhileQueued.get(k);
-  const precondition = prior
-    ? prior.then(({ version, failed }) => (failed && shownAtEnqueue ? shownAtEnqueue : version))
-    : Promise.resolve(versions.get(k));
-  const result = precondition.then((expected) => {
+  const base: Promise<Settled> = prior
+    ? prior.then((s) => ({ ...s, version: basedOn(s, shownAtEnqueue) }))
+    : Promise.resolve({ version: versions.get(k), failed: false, successAt: 0 });
+  const result = base.then(({ version }) => {
     if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
-    return write(expected);
+    return write(version);
   });
   const after: Promise<Settled> = result.then(
-    (value) => ({ version: returned(value) ?? undefined, failed: false }),
-    () => precondition.then((version) => ({ version, failed: true })),
+    (value) => ({ version: returned(value) ?? undefined, failed: false, successAt: ++clock }),
+    () => base.then(({ version, successAt }) => ({ version, failed: true, successAt })),
   );
   tails.set(k, after);
-  const settled = after.then(({ version, failed }) => {
+  const settled = after.then((s) => {
     if (tails.get(k) !== after) return;
     tails.delete(k);
     const shown = shownWhileQueued.get(k);
     shownWhileQueued.delete(k);
-    if (versions.has(k)) versions.set(k, failed && shown ? shown : version);
+    if (versions.has(k)) versions.set(k, basedOn(s, shown));
   });
   return settled.then(() => result);
 }
@@ -92,7 +100,8 @@ export function runMapWrite<T>(
 /** Whether two `updated_at` values name the same instant, to the microsecond,
  *  however each spells UTC. */
 export function sameMapVersion(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return a === b;
+  if (a === b) return true;
+  if (!a || !b) return false;
   const subMillis = (v: string) => (/\.\d{3}(\d*)/.exec(v)?.[1] ?? '').padEnd(3, '0');
   return Date.parse(a) === Date.parse(b) && subMillis(a) === subMillis(b);
 }
