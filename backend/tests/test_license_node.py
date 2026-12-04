@@ -21,7 +21,15 @@ def test_surrounding_whitespace_is_stripped():
 
 @pytest.mark.parametrize(
     "value",
-    ["urn:license:x", " CC-BY-4.0", "https://example.org/a license", "MIT"],
+    [
+        "urn:license:x",
+        " CC-BY-4.0",
+        "https://example.org/a license",
+        "MIT",
+        "https://example.org/licenses/{version}",
+        'https://example.org/l"x',
+        "https://example.org/a|b",
+    ],
 )
 def test_anything_else_is_a_labelled_license_document(value):
     assert license_node(value) == {

@@ -14,16 +14,21 @@ def required_description(title: str, summary: str | None) -> str:
     return title.strip() or "Untitled dataset"
 
 
+# Characters RFC 3987 doesn't allow anywhere in an IRI.
+_NOT_IN_IRI = frozenset('<>"{}|\\^`')
+
+
 def license_node(value: str) -> dict[str, str]:
     """A license as a JSON-LD node: a bare ``http(s)`` URL is an IRI reference.
 
-    Anything else, such as a license name, is a ``dcterms:LicenseDocument``
-    labelled with the text, since ``dcterms:license`` has a resource range and
-    a name under ``@id`` would become a relative IRI.
+    Anything else, such as a license name or a URL with a character an IRI
+    can't hold, is a ``dcterms:LicenseDocument`` labelled with the text, since
+    ``dcterms:license`` has a resource range and a name under ``@id`` would
+    become a relative IRI.
     """
     text = value.strip()
     if text.lower().startswith(("http://", "https://")) and not any(
-        c.isspace() for c in text
+        c.isspace() or c in _NOT_IN_IRI for c in text
     ):
         return {"@id": text}
     return {"@type": "dcterms:LicenseDocument", "rdfs:label": text}
