@@ -1479,7 +1479,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/validation.py": 1206,
     # OAuth destination validation, account linking and role reconciliation share one
     # boundary.
-    "backend/app/modules/auth/oauth/service.py": 1130,
+    "backend/app/modules/auth/oauth/service.py": 1161,
     # Admin mutations share locking and audit outcomes; the catalog stats measure
     # live and kept-version storage.
     "backend/app/modules/admin/service.py": 1090,

@@ -375,6 +375,16 @@ class OAuthAccountInactiveError(Exception):
     """
 
 
+class OAuthSubjectMissingError(Exception):
+    """Raised when an identity has no usable subject.
+
+    That is a ``sub`` that is missing, blank, of an unusable type, or whose
+    storage key is longer than the link column. The subject keys the account
+    link, so a missing one would match whichever account was linked first.
+    Router redirects with ``error=oauth_failed``.
+    """
+
+
 async def create_provider(
     db: AsyncSession,
     data: OAuthProviderCreate,
@@ -589,8 +599,15 @@ async def _resolve_github_identity(
         emails_resp.raise_for_status()
         emails_data = emails_resp.json()
 
+    # GitHub sends an integer id. Anything but an integer or its text is
+    # refused here: ``True`` would become the shared subject "True".
     github_id = user_data.get("id")
-    if not github_id:
+    if (
+        isinstance(github_id, bool)
+        or not isinstance(github_id, (int, str))
+        or not str(github_id).strip()
+        or github_id == 0
+    ):
         raise ValueError("GitHub /user response missing id")
 
     primary_verified = next(
@@ -800,6 +817,9 @@ def is_azure_multitenant(provider_type: str, discovery_url: str | None) -> bool:
     return any(authority in disco for authority in _AZURE_MULTITENANT_AUTHORITIES)
 
 
+_SUBJECT_MAX_LENGTH: int = OAuthAccount.__table__.c.subject.type.length
+
+
 def oauth_account_subject(
     provider_type: str, discovery_url: str | None, userinfo: dict
 ) -> str:
@@ -809,14 +829,25 @@ def oauth_account_subject(
     across tenants, so two users in different tenants sharing a ``sub`` would
     collide on ``(provider_id, subject)``: a cross-tenant account takeover.
     Prefixes with tenant id for multitenant Microsoft; every other provider
-    keeps the bare ``sub``.
+    keeps the bare ``sub``. A non-blank string is kept as sent and an integer
+    (some OAuth2 servers send one) as its decimal text; anything else, or a
+    key longer than the link column, raises ``OAuthSubjectMissingError``.
     """
-    sub = str(userinfo.get("sub", ""))
+    sub = userinfo.get("sub")
+    if isinstance(sub, int) and not isinstance(sub, bool):
+        sub = str(sub)
+    if not isinstance(sub, str) or not sub.strip():
+        raise OAuthSubjectMissingError("OAuth identity has no subject")
+    key = sub
     if is_azure_multitenant(provider_type, discovery_url):
         tid = str(userinfo.get("tid", "")).strip()
         if tid:
-            return f"{tid}:{sub}"
-    return sub
+            key = f"{tid}:{sub}"
+    # PostgreSQL stores an overlong varchar by dropping trailing spaces, so a
+    # longer key could be stored as, and later match, a shorter one.
+    if len(key) > _SUBJECT_MAX_LENGTH:
+        raise OAuthSubjectMissingError("OAuth identity subject is too long")
+    return key
 
 
 class OAuthIssuerError(ValueError):
