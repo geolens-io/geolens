@@ -1782,6 +1782,122 @@ describe('useBuilderSave', () => {
     expect(payload.data.plugins).toBeUndefined();
   });
 
+  it('sends an empty description when the user clears the one the input loaded', async () => {
+    const state = makeSaveState({ localDescription: '   ', savedDescriptionRef: { current: 'Old description' } });
+    const { result } = renderHook(() => useBuilderSave(state));
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate.mock.calls[0][0].data.description).toBe('');
+  });
+
+  it('keeps sending no description while the input stays blank, whatever a refetch brought', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    queryClient.setQueryData(queryKeys.maps.detail('map-1'), { description: 'Another editor wrote this' });
+    const state = makeSaveState({ localDescription: '', savedDescriptionRef: { current: '' } });
+    const { result } = renderHookWithQueryClient(state, queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate.mock.calls[0][0].data.description).toBeNull();
+  });
+
+  it('clears a description this session saved before the refetch lands', async () => {
+    const savedDescriptionRef = { current: '' };
+    let state = makeSaveState({ localDescription: 'First description', savedDescriptionRef });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    state = makeSaveState({ localDescription: '', savedDescriptionRef });
+    rerender();
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate.mock.calls.map(([payload]) => payload.data.description)).toEqual(['First description', '']);
+  });
+
+  /** Starts a save whose PUT waits for the returned resolver. */
+  function deferPut() {
+    let resolvePut: (value: unknown) => void = () => {};
+    mockUpdateMapMutateAsync.mockImplementationOnce((payload) => {
+      mockMutate(payload);
+      return new Promise((resolve) => { resolvePut = resolve; });
+    });
+    return () => resolvePut({ id: 'map-1', layers: [] });
+  }
+
+  it('records the notes edit count a save sent once the server stores it', async () => {
+    const notesEditsRef = { current: { edits: 3, saved: 0 } };
+    const finishPut = deferPut();
+    let state = makeSaveState({ notesEditsRef, dockNotes: 'sent' });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // Typed while the save is in flight.
+    notesEditsRef.current.edits = 5;
+    state = makeSaveState({ notesEditsRef, dockNotes: 'sent and more' });
+    rerender();
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+
+    expect(notesEditsRef.current).toEqual({ edits: 5, saved: 3 });
+  });
+
+  it('counts notes typed and deleted during a save as saved', async () => {
+    const notesEditsRef = { current: { edits: 3, saved: 0 } };
+    const finishPut = deferPut();
+    const { result } = renderHook(() => useBuilderSave(makeSaveState({ notesEditsRef, dockNotes: 'sent' })));
+
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // A character typed and deleted: the text is what was sent.
+    notesEditsRef.current.edits = 5;
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+
+    expect(notesEditsRef.current).toEqual({ edits: 5, saved: 5 });
+  });
+
+  it('records a save on the notes counter of the map visit it was sent from', async () => {
+    const sentFrom = { edits: 1, saved: 0 };
+    const notesEditsRef = { current: sentFrom };
+    const finishPut = deferPut();
+    let state = makeSaveState({ notesEditsRef, dockNotes: 'first visit' });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // Away to another map and back while the PUT is in flight, then one edit.
+    const returned = { edits: 1, saved: 0 };
+    notesEditsRef.current = returned;
+    state = makeSaveState({ notesEditsRef, dockNotes: 'second visit' });
+    rerender();
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+
+    expect(returned).toEqual({ edits: 1, saved: 0 });
+  });
+
   it('sends plugins null when active plugins return to client defaults from explicit state', () => {
     usePluginStore.getState().open('legend');
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });

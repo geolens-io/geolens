@@ -1084,11 +1084,18 @@ interface SaveState {
   terrainConfig: MapTerrainConfig | null;
   localName: string;
   localDescription: string;
+  /** The trimmed description last loaded or saved; a blank `localDescription`
+   *  is sent as '' (a clear) only when this isn't blank. Updated on a save. */
+  savedDescriptionRef?: React.MutableRefObject<string>;
   /** Custom map-level legend title. Null = no override. */
   legendTitle: string | null;
   /** Whether readers can open the Map data table. */
   showAttributeTable?: boolean;
   dockNotes: string;
+  /** This map visit's notes edit count, a new object per visit. Once stored, a
+   *  save from the same visit records in `saved` the count it sent, or every
+   *  edit when the notes are back to what it sent. */
+  notesEditsRef?: React.MutableRefObject<{ edits: number; saved: number }>;
   /** The Builder's dashboard; a save sends it only when `dashboardEdited`. */
   dashboard: DashboardDraft;
   savedDashboard: DashboardDraft;
@@ -1251,9 +1258,11 @@ export function useBuilderSave(state: SaveState) {
       mapInstanceRef,
       localName,
       localDescription,
+      savedDescriptionRef,
       legendTitle,
       showAttributeTable,
       dockNotes,
+      notesEditsRef,
       dashboard,
       savedDashboard,
       dashboardEdited: sendDashboard,
@@ -1369,9 +1378,16 @@ export function useBuilderSave(state: SaveState) {
     // basemap_position is a field of basemapConfig (MapBasemapConfig jsonb), so
     // it round-trips through the wholesale basemap_config pass-through below.
     // Legacy maps load it undefined and default to 'bottom' on the read path.
+    const sentDescription = localDescription.trim();
+    // This map visit's counter: a save that finishes after the user left and
+    // came back must not count for the new visit's edits.
+    const notesVisit = notesEditsRef?.current;
+    const sentNotesEdits = notesVisit?.edits;
     const metadataPayload: MapUpdateRequest = {
       name: localName || undefined,
-      description: localDescription.trim() || null,
+      // The server keeps the stored description when sent null, so clearing
+      // one sends ''. A blank the user didn't clear still sends null.
+      description: sentDescription || (savedDescriptionRef?.current ? '' : null),
       notes: dockNotes.trim() || null,
       basemap_style: localBasemap,
       show_basemap_labels: showBasemapLabels,
@@ -1402,6 +1418,14 @@ export function useBuilderSave(state: SaveState) {
     const putMap = async (data: MapUpdateRequest) => {
       const saved = await updateMap.mutateAsync({ id, data });
       dashboardStored = true;
+      if (latestStateRef.current.mapId === id && savedDescriptionRef) {
+        savedDescriptionRef.current = sentDescription;
+      }
+      if (notesEditsRef && notesEditsRef.current === notesVisit && sentNotesEdits !== undefined) {
+        // Edits that put the text back to what was sent leave nothing unsaved.
+        notesEditsRef.current.saved =
+          latestStateRef.current.dockNotes === dockNotes ? notesEditsRef.current.edits : sentNotesEdits;
+      }
       return saved;
     };
     // The server stores added layers under new ids, so reconcile from the

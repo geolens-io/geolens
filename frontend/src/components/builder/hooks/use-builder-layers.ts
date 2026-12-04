@@ -176,6 +176,9 @@ export function useBuilderLayers(
   const [groupMeta, setGroupMeta] = useState<Record<string, { expanded: boolean }>>({});
   const [localName, setLocalName] = useState('');
   const [localDescription, setLocalDescription] = useState('');
+  // The trimmed description the input last loaded or saved (useBuilderSave
+  // updates it): a blank input clears the description only when this isn't.
+  const savedDescriptionRef = useRef('');
   // Map-level custom legend title. Null means no override.
   const [localLegendTitle, setLocalLegendTitle] = useState<string | null>(null);
   // Whether readers can open the Map data table.
@@ -394,6 +397,7 @@ export function useBuilderLayers(
       });
       setLocalName(mapData.name);
       setLocalDescription(mapData.description ?? '');
+      savedDescriptionRef.current = (mapData.description ?? '').trim();
       setLocalLegendTitle(mapData.legend_title ?? null);
       setLocalShowAttributeTable(mapData.show_attribute_table ?? true);
       initializedRef.current = true;
@@ -1272,7 +1276,7 @@ export function useBuilderLayers(
 
   return {
     localName, setLocalName,
-    localDescription, setLocalDescription,
+    localDescription, setLocalDescription, savedDescriptionRef,
     localLegendTitle, setLocalLegendTitle,
     handleLegendTitleChange,
     handleLegendLabelChange,

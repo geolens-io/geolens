@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { LifeBuoy } from 'lucide-react';
 import { countDistinctFailures, useReportDialog, useReportEntries } from '@/lib/report';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/stores/auth-store';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ReportProblemWizard } from './ReportProblemWizard';
 
@@ -23,6 +24,7 @@ export function ReportProblemHost() {
   const { t } = useTranslation('report');
   const open = useReportDialog((s) => s.open);
   const setOpen = useReportDialog((s) => s.setOpen);
+  const sessionEpoch = useAuthStore((s) => s.sessionEpoch);
 
   // Distinct failures, not rows — one unrecovered map error writes
   // both a `maplibre` row and a `console` row, and counting rows would read "2".
@@ -60,7 +62,10 @@ export function ReportProblemHost() {
           <TooltipContent side="left">{t('button.tooltip')}</TooltipContent>
         </Tooltip>
       )}
-      <ReportProblemWizard open={open} onOpenChange={setOpen} entries={entries} />
+      {/* Keyed on the session: this host outlives a sign-out, which doesn't
+          reload the page, and an unsent draft can name the previous account's
+          private data. A token refresh or profile load keeps the session. */}
+      <ReportProblemWizard key={sessionEpoch} open={open} onOpenChange={setOpen} entries={entries} />
     </>
   );
 }

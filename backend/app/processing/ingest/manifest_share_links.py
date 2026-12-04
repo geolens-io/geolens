@@ -67,8 +67,8 @@ def embed_snippet(share_url: str, title: str) -> str:
     src = _escape_attribute(f"{share_url}?embed=true")
     return (
         f'<iframe src="{src}" title="{_escape_attribute(title)}"'
-        ' width="100%" height="600" sandbox="allow-scripts allow-same-origin"'
-        ' style="border:none;"></iframe>'
+        ' width="100%" height="600" sandbox="allow-scripts allow-same-origin'
+        ' allow-popups allow-popups-to-escape-sandbox" style="border:none;"></iframe>'
     )
 
 

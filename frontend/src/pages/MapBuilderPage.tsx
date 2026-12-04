@@ -225,9 +225,23 @@ export function MapBuilderPage() {
     }),
   );
 
+  // A refetch, such as the one after a save, replaces the notes only when
+  // every edit has been saved, so text typed since isn't erased.
+  const notesEditsRef = useRef({ edits: 0, saved: 0 });
+  const notesMapIdRef = useRef<string | undefined>(undefined);
+  const handleNotesChange = useCallback((value: string) => {
+    notesEditsRef.current.edits += 1;
+    setDockNotes(value);
+  }, []);
   useEffect(() => {
     if (!mapData) return;
-    setDockNotes(mapData.notes ?? '');
+    if (notesMapIdRef.current !== id) {
+      notesMapIdRef.current = id;
+      // A new object, so a save still in flight from an earlier visit records on its own.
+      notesEditsRef.current = { edits: 0, saved: 0 };
+    }
+    const { edits, saved } = notesEditsRef.current;
+    if (edits === saved) setDockNotes(mapData.notes ?? '');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when mapData loads
   }, [mapData?.notes, id]);
 
@@ -315,9 +329,11 @@ export function MapBuilderPage() {
     terrainConfig: basemapState.terrainConfig,
     localName: layers.localName,
     localDescription: layers.localDescription,
+    savedDescriptionRef: layers.savedDescriptionRef,
     legendTitle: layers.localLegendTitle,
     showAttributeTable: layers.localShowAttributeTable,
     dockNotes,
+    notesEditsRef,
     dashboard: layers.dashboard,
     savedDashboard: layers.savedDashboard,
     dashboardEdited: layers.dashboardEdited,
@@ -1008,7 +1024,7 @@ export function MapBuilderPage() {
     onPanelChange: setRailPanel,
     aiAvailable: !!aiAvailable,
     notes: dockNotes,
-    onNotesChange: setDockNotes,
+    onNotesChange: handleNotesChange,
     dashboard: layers.dashboard,
     onDashboardChange: layers.handleDashboardChange,
     bookmarks: layers.bookmarks,
@@ -1030,7 +1046,7 @@ export function MapBuilderPage() {
     onAnalysisJobChange: handleAnalysisJobChange,
     onMarkDirty: handleMarkDirty,
     viewport,
-  }), [railPanel, aiAvailable, dockNotes, layers.dashboard, layers.handleDashboardChange, layers.bookmarks, layers.handleBookmarksChange, mapInstance, id, layers.localLayers, layers.layersMapId, layers.expandedLayerId, layers.chatLayerActions, layers.handleQueryResult, layers.handleDismissEphemeral, layers.ephemeralResult, analysisPrefill, mapInstanceRef, handleMarkDirty, viewport, handleAnalysisJobChange]);
+  }), [railPanel, aiAvailable, dockNotes, handleNotesChange, layers.dashboard, layers.handleDashboardChange, layers.bookmarks, layers.handleBookmarksChange, mapInstance, id, layers.localLayers, layers.layersMapId, layers.expandedLayerId, layers.chatLayerActions, layers.handleQueryResult, layers.handleDismissEphemeral, layers.ephemeralResult, analysisPrefill, mapInstanceRef, handleMarkDirty, viewport, handleAnalysisJobChange]);
 
   const mobileRailButtons = useMemo(() => [
     {

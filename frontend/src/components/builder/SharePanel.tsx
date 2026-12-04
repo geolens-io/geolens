@@ -50,7 +50,7 @@ import { normalizeOrigin, WildcardOriginError } from '@/lib/builder/url-normaliz
 import { isLayerHiddenFromMapAudience } from '@/components/builder/map-stack';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
 import { MapGroupShare } from '@/components/builder/MapGroupShare';
-import type { GroupRef, MapLayerResponse, MapVisibility } from '@/types/api';
+import type { EmbedTokenResponse, GroupRef, MapLayerResponse, MapVisibility } from '@/types/api';
 import { Textarea } from '@/components/ui/textarea';
 
 /**
@@ -65,6 +65,17 @@ function isDomainLockUnenforceable(err: unknown): err is ApiError {
     err.status === 422 &&
     classifyApiError(err.body, err.status).key === 'errors.embedDomainLockUnenforceable'
   );
+}
+
+/** The active, unexpired embed token in a map's list, if any. */
+function findActiveEmbedToken(tokens: EmbedTokenResponse[] | undefined): EmbedTokenResponse | undefined {
+  return tokens?.find((token) => token.is_active && new Date(token.expires_at) > new Date());
+}
+
+/** The domain lock a token minted to replace `token` must carry, or undefined for none. */
+function replacementOrigins(token: EmbedTokenResponse | undefined): string[] | undefined {
+  const origins = token?.allowed_origins;
+  return origins && origins.length > 0 ? [...origins] : undefined;
 }
 
 /**
@@ -105,7 +116,10 @@ function escapeHtmlAttribute(value: string): string {
 /**
  * Generate the iframe embed snippet for a shared map.
  *
- * Emits `sandbox="allow-scripts allow-same-origin"`. Without
+ * Emits `sandbox="allow-scripts allow-same-origin allow-popups
+ * allow-popups-to-escape-sandbox"`. The two popup tokens let a link open a new
+ * tab that works as an ordinary page: with `allow-popups` alone the new tab
+ * inherits the sandbox, and a sign-in form there cannot submit. Without
  * `allow-same-origin` the frame gets an OPAQUE origin, so the shell's `<script
  * type="module" crossorigin>` fetch and every later `/api/` call are
  * cross-origin with `Origin: null`: the viewer renders "Map not found" while
@@ -118,7 +132,7 @@ function escapeHtmlAttribute(value: string): string {
  * never is, so the pair cannot be used to escape from there; the warning
  * belongs to a FIRST-PARTY frame of your own origin. An iframe with no
  * `sandbox` attribute, which most embed snippets ship, additionally permits
- * forms, popups, top-level navigation, downloads and pointer lock.
+ * forms, top-level navigation, downloads and pointer lock.
  *
  * The cost: the frame regains the GeoLens origin, and with it the viewer's
  * persisted session. So embed mode is deliberately anonymous: `isEmbedViewer`
@@ -147,7 +161,7 @@ export function generateEmbedCode({
 }): string {
   if (!shareToken) return '';
   const url = buildEmbedSrc({ shareToken, embedTokenRaw, origin, dashboardCollapsed });
-  return `<iframe src="${url}" title="${escapeHtmlAttribute(title)}" width="100%" height="600" sandbox="allow-scripts allow-same-origin" style="border:none;"></iframe>`;
+  return `<iframe src="${url}" title="${escapeHtmlAttribute(title)}" width="100%" height="600" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" style="border:none;"></iframe>`;
 }
 
 const VISIBILITY_OPTIONS: Array<{
@@ -689,7 +703,7 @@ function EmbedPreviewPane({ shareToken, embedTokenRaw, origin, dashboardCollapse
                 key={reloadKey}
                 data-testid="share-preview-iframe"
                 src={src}
-                sandbox="allow-scripts allow-same-origin"
+                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 title={t('share.iframePreviewTitle', { defaultValue: 'Map embed preview' })}
                 loading="lazy"
                 style={{ border: 'none' }}
@@ -787,9 +801,25 @@ function useShareTokens({
   const isExpired = shareExpires ? new Date(shareExpires) < new Date() : false;
 
   const embedTokensQuery = useMapEmbedTokens(open && (hasShareToken || probeEmbedTokens) ? mapId : undefined);
-  const activeEmbedToken = embedTokensQuery.data?.tokens?.find(
-    token => token.is_active && new Date(token.expires_at) > new Date()
-  );
+  const activeEmbedToken = findActiveEmbedToken(embedTokensQuery.data?.tokens);
+  // The domains of an embed token this panel revoked to replace, kept until a
+  // replacement is minted, so a retry after a failed rotation keeps the lock.
+  // A reload in between loses them.
+  const pendingOriginsRef = useRef<string[] | undefined>(undefined);
+
+  /**
+   * The embed token the server lists now as not revoked, or null when the list
+   * can't be read. No browser-clock expiry check: a fast clock must not hide a
+   * still-valid locked token whose policy a replacement has to keep.
+   */
+  async function readActiveEmbedToken(): Promise<{ token: EmbedTokenResponse | undefined } | null> {
+    try {
+      const { data } = await embedTokensQuery.refetch({ throwOnError: true });
+      return data ? { token: data.tokens.find((token) => token.is_active) } : null;
+    } catch {
+      return null;
+    }
+  }
   const resolvedEmbedTokenId = activeEmbedToken?.id ?? null;
   // Memoized so the array reference only changes when the data does: `?? []`
   // would produce a new [] each render, firing the sync useEffect in
@@ -834,10 +864,11 @@ function useShareTokens({
     }
     try {
       // Allowed origins are managed via the chip input in ShareLinkSettings;
-      // none at creation time.
-      const promise = createEmbedToken.mutateAsync({ mapId });
+      // none at creation time unless this replaces a token the panel revoked.
+      const promise = createEmbedToken.mutateAsync({ mapId, allowedOrigins: pendingOriginsRef.current });
       inflightEmbedCreate.current = promise;
       const tokenResult = await promise;
+      pendingOriginsRef.current = undefined;
       setEmbedTokenRaw(tokenResult.raw_token);
     } catch {
       toast.error(t('share.embedTokenFailed'));
@@ -849,30 +880,44 @@ function useShareTokens({
   async function getLink() {
     if (hasShareToken) {
       const check = await runVisibilityCheck();
-      if (check?.has_non_public) await createEmbed();
+      if (check?.has_non_public || pendingOriginsRef.current) await createEmbed();
       return;
     }
     try {
       const created = await createShareToken.mutateAsync({ mapId });
       setRawShareToken(created.share_url ? created.token : null);
       const check = await runVisibilityCheck();
-      if (check?.has_non_public) await createEmbed();
+      if (check?.has_non_public || pendingOriginsRef.current) await createEmbed();
     } catch {
       toast.error(t('toasts.shareLinkFailed'));
     }
   }
 
   async function regenerateLink() {
+    // Revoking the share link also revokes the embed token. The list is read
+    // again because another tab may have locked it since; without it the
+    // replacement's lock is unknown, and minting it unlocked would make a
+    // domain-locked embed frameable anywhere.
+    const current = await readActiveEmbedToken();
+    if (!current) {
+      toast.error(t('toasts.shareLinkFailed'));
+      return;
+    }
+    // A token still listed is the one being replaced, so its domains as they
+    // are now win, even none. The kept ones apply only when an earlier revoke
+    // already committed and left no token.
+    const allowedOrigins = current.token ? replacementOrigins(current.token) : pendingOriginsRef.current;
+    // Before the DELETE: its response can be lost after the revoke commits.
+    pendingOriginsRef.current = allowedOrigins;
     try {
       await revokeShareToken.mutateAsync(mapId);
       setEmbedTokenRaw(null);
       const created = await createShareToken.mutateAsync({ mapId });
       setRawShareToken(created.share_url ? created.token : null);
       const check = await runVisibilityCheck();
-      if (check?.has_non_public) {
-        // Allowed origins are managed via the chip input in ShareLinkSettings;
-        // none at creation time.
-        const tokenResult = await createEmbedToken.mutateAsync({ mapId });
+      if (check?.has_non_public || allowedOrigins) {
+        const tokenResult = await createEmbedToken.mutateAsync({ mapId, allowedOrigins });
+        pendingOriginsRef.current = undefined;
         setEmbedTokenRaw(tokenResult.raw_token);
       }
       toast.success(t('toasts.shareLinkCreated', { defaultValue: 'Share link created' }));
@@ -881,10 +926,13 @@ function useShareTokens({
     }
   }
 
+  // A revoke or a reset ends sharing and the domain lock with it, so a later
+  // Generate starts unlocked as it would without a failed rotation before.
   function onRevoked() {
     setRawShareToken(null);
     setEmbedTokenRaw(null);
     setHasNonPublic(false);
+    pendingOriginsRef.current = undefined;
   }
 
   /** Clear all locally-held token state — used when a map leaves public visibility. */
@@ -892,16 +940,29 @@ function useShareTokens({
     setHasNonPublic(false);
     setEmbedTokenRaw(null);
     setRawShareToken(null);
+    pendingOriginsRef.current = undefined;
   }
 
   // Regenerate embed token when the raw value was lost.
   async function regenerateEmbed() {
     if (!activeEmbedToken) return;
+    // Read again: another tab may have changed the token's domains since.
+    const current = await readActiveEmbedToken();
+    // No active token left (another tab revoked it) means no domains to copy,
+    // and minting one without them would drop the lock.
+    if (!current?.token) {
+      toast.error(t('share.embedTokenFailed'));
+      return;
+    }
+    // The token's domains as they are now, even none, not ones kept from an
+    // earlier attempt that never revoked it.
+    const allowedOrigins = replacementOrigins(current.token);
+    // Before the DELETE: its response can be lost after the revoke commits.
+    pendingOriginsRef.current = allowedOrigins;
     try {
-      await revokeEmbedToken.mutateAsync({ mapId, tokenId: activeEmbedToken.id });
-      // Allowed origins are managed via the chip input in ShareLinkSettings;
-      // none at creation time.
-      const tokenResult = await createEmbedToken.mutateAsync({ mapId });
+      await revokeEmbedToken.mutateAsync({ mapId, tokenId: current.token.id });
+      const tokenResult = await createEmbedToken.mutateAsync({ mapId, allowedOrigins });
+      pendingOriginsRef.current = undefined;
       setEmbedTokenRaw(tokenResult.raw_token);
       toast.success(t('share.embedTokenRegenerated', { defaultValue: 'Embed token regenerated' }));
     } catch {

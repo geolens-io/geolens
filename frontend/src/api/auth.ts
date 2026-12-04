@@ -286,14 +286,14 @@ export async function getMyUsage(): Promise<UserQuotaUsage> {
   return apiFetch<UserQuotaUsage>('/auth/me/usage/');
 }
 
+/**
+ * The enabled sign-in providers. Rejects when the list can't be read, so the
+ * sign-in page says single sign-on is unavailable instead of showing none.
+ */
 export async function getOAuthProviders(): Promise<OAuthProviderPublic[]> {
-  try {
-    const response = await fetch(`${API_BASE}/auth/oauth/providers/`);
-    if (!response.ok) return [];
-    return (await response.json()) as OAuthProviderPublic[];
-  } catch {
-    return [];
-  }
+  const response = await fetch(`${API_BASE}/auth/oauth/providers/`);
+  if (!response.ok) throw new Error(translateApiErrorDetail(undefined, response.status));
+  return (await response.json()) as OAuthProviderPublic[];
 }
 
 export async function verifyEmail(token: string): Promise<MessageResponse> {

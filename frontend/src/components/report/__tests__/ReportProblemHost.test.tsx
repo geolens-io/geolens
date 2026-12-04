@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@/test/test-utils';
+import { act, render, screen, fireEvent } from '@/test/test-utils';
 import { ReportProblemHost } from '../ReportProblemHost';
 import { useAuthStore } from '@/stores/auth-store';
 import { clearReportEntries, pushReportEntry, useReportDialog } from '@/lib/report';
@@ -77,5 +77,48 @@ describe('ReportProblemHost', () => {
     render(<ReportProblemHost />);
     useReportDialog.getState().openReport();
     expect(await screen.findByText('What happened?')).toBeInTheDocument();
+  });
+
+  function typeDraft(text: string) {
+    act(() => useReportDialog.getState().openReport());
+    fireEvent.change(screen.getByLabelText(/what went wrong\?/i), { target: { value: text } });
+    act(() => useReportDialog.getState().closeReport());
+  }
+
+  function reopenedDraft() {
+    act(() => useReportDialog.getState().openReport());
+    return screen.getByLabelText(/what went wrong\?/i);
+  }
+
+  it('starts the next account on a clean report after a sign-out in the same tab', () => {
+    act(() => useAuthStore.getState().setAuth('tok-a', 'r', 900, { id: 'user-a' } as never));
+    render(<ReportProblemHost />);
+    typeDraft('Private parcels layer went blank');
+
+    act(() => useAuthStore.getState().logout());
+    act(() => useAuthStore.getState().setAuth('tok-b', 'r', 900, { id: 'user-b' } as never));
+
+    expect(reopenedDraft()).toHaveValue('');
+  });
+
+  it('drops the draft of a session whose profile never loaded when it signs out', () => {
+    act(() => useAuthStore.getState().setAuth('tok-a', 'r', 900, null));
+    render(<ReportProblemHost />);
+    typeDraft('Private parcels layer went blank');
+
+    act(() => useAuthStore.getState().logout());
+
+    expect(reopenedDraft()).toHaveValue('');
+  });
+
+  it('keeps the draft through a profile load and a token refresh', () => {
+    act(() => useAuthStore.getState().setAuth('tok-a', 'r', 900, null));
+    render(<ReportProblemHost />);
+    typeDraft('The map went blank');
+
+    act(() => useAuthStore.setState({ user: { id: 'user-a' } as never }));
+    act(() => useAuthStore.getState().setTokens('tok-a2', 'r2', 900));
+
+    expect(reopenedDraft()).toHaveValue('The map went blank');
   });
 });

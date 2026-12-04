@@ -25,6 +25,7 @@ const SENSITIVE_KEYS = [
   'passwd',
   'pwd',
   'api_key',
+  'api-key',
   'apikey',
   'access_token',
   'refresh_token',
@@ -71,9 +72,15 @@ const RULES: RedactionRule[] = [
     replacement: '$1$2[redacted]',
   },
   // Share / embed tokens that live in the URL PATH, not a query param:
-  // /m/<token>, /embed/<token>, /share/<token>. These are bearer-equivalent
-  // access secrets for public/shared maps.
-  { pattern: /\/(m|embed|share)\/[A-Za-z0-9._~-]+/gi, replacement: '/$1/[redacted]' },
+  // /m/<token>, /embed/<token>, /share/<token>, and the share card's
+  // /maps/shared/<token>/card. These are bearer-equivalent access secrets for
+  // public/shared maps.
+  { pattern: /\/(m|embed|share|shared)\/[A-Za-z0-9._~-]+/gi, replacement: '/$1/[redacted]' },
+  // GeoLens API keys (`glk_` + a urlsafe token), wherever they appear. No
+  // leading `\b`: Markdown `_glk_…_` and an escaped `\nglk_…` in a JSON detail
+  // put a word character right before the key. After the key rules, so a keyed
+  // value reads `[redacted]` like any other secret.
+  { pattern: /glk_[A-Za-z0-9_-]{20,}/g, replacement: '[redacted-api-key]' },
   // Email addresses.
   { pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, replacement: '[redacted-email]' },
 ];
