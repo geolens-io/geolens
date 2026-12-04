@@ -5074,7 +5074,7 @@ export type DatasetResponse = {
     /**
      * Feature Id Issue
      *
-     * feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
+     * feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row, and feature writes are refused with 409 until a refresh clears it; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
      */
     feature_id_issue?: string | null;
     /**

@@ -2615,7 +2615,10 @@ export interface paths {
          *
          *     Either every listed feature is deleted or none is. If any gid does not
          *     exist, the request is refused with 404, `detail.code` `feature_not_found`
-         *     and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+         *     and the missing ids in `detail.gids`. Otherwise, if any gid names more
+         *     than one row, as a view's can, nothing is deleted and the request is
+         *     refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+         *     `detail.gids`. A gid listed twice is deleted once.
          *     Takes the checks and the `table_id` a single delete takes, and writes one
          *     `feature.bulk_delete` audit entry.
          */
@@ -10520,7 +10523,7 @@ export interface components {
             schema_drift_status: string;
             /**
              * Feature Id Issue
-             * @description feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
+             * @description feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row, and feature writes are refused with 409 until a refresh clears it; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
              */
             feature_id_issue?: string | null;
             /**
