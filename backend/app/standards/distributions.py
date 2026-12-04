@@ -77,6 +77,11 @@ def is_publishable_url(url: str) -> bool:
     return urlsplit(url).scheme in _PUBLISHABLE_SCHEMES
 
 
+def is_uri_template(url: str) -> bool:
+    """Whether *url* holds a ``{variable}`` placeholder, so it is not an IRI."""
+    return "{" in url or "}" in url
+
+
 def _absolute(url: str, base_url: str) -> str:
     return base_url + url if url.startswith("/") else url
 

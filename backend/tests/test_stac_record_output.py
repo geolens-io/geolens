@@ -147,7 +147,7 @@ class TestStacDatetime:
         props = result["properties"]
         assert props["datetime"] is None
         assert props["start_datetime"] == "2024-01-01T00:00:00Z"
-        assert props["end_datetime"] == "2024-12-31T00:00:00Z"
+        assert props["end_datetime"] == "2024-12-31T23:59:59Z"
 
 
 # ---------------------------------------------------------------------------

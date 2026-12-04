@@ -56,6 +56,7 @@ async def _create_dcat_dataset(
     with_distribution: bool = True,
     with_spatial: bool = True,
     with_temporal: bool = True,
+    license: str = "CC-BY-4.0",
 ) -> Dataset:
     """Insert a Record + Dataset with full metadata for DCAT tests."""
     table_name = f"ds_{uuid.uuid4().hex[:12]}"
@@ -65,7 +66,7 @@ async def _create_dcat_dataset(
         visibility=visibility,
         record_status="published",
         created_by=created_by,
-        license="CC-BY-4.0",
+        license=license,
         lineage_summary="Derived from open data sources",
         update_frequency="annually",
         access_constraints="Public access",
@@ -201,8 +202,8 @@ async def _create_dcat_raster_dataset(
 def _access_urls(document: object, key: str = "dcat:accessURL") -> list[str]:
     """Every access URL anywhere in a JSON-LD document.
 
-    Handles both spellings the profiles use: a bare string (DCAT 3, DCAT-US)
-    and a ``{"@id": ...}`` node reference (GeoDCAT-AP).
+    Handles both spellings the profiles use: a bare string (DCAT-US) and a
+    ``{"@id": ...}`` node reference (DCAT 3, GeoDCAT-AP).
     """
     found: list[str] = []
 
@@ -470,8 +471,9 @@ async def test_single_record_dcat_has_distributions(
     assert len(dists) >= 1
     d = dists[0]
     assert d["@type"] == "dcat:Distribution"
-    assert d["dcat:accessURL"].startswith("http"), "Distribution URL must be absolute"
-    assert str(ds.id) in d["dcat:accessURL"]
+    assert set(d["dcat:accessURL"]) == {"@id"}, "accessURL must be an IRI node"
+    assert d["dcat:accessURL"]["@id"].startswith("http"), "URL must be absolute"
+    assert str(ds.id) in d["dcat:accessURL"]["@id"]
 
 
 @pytest.mark.anyio
@@ -936,7 +938,7 @@ def _raster_tile_distributions(entry: dict, dataset_id: uuid.UUID) -> list[dict]
     return [
         d
         for d in entry.get("dcat:distribution", [])
-        if f"/raster-tiles/{dataset_id}/tiles/" in d.get("dcat:accessURL", "")
+        if f"/raster-tiles/{dataset_id}/tiles/" in d.get("dcterms:description", "")
     ]
 
 
@@ -1048,15 +1050,17 @@ async def test_dcat_raster_advertises_the_tile_template(
     assert len(tiles) == 1, resp.json().get("dcat:distribution")
     assert tiles[0]["dcterms:title"] == "Raster Tiles"
     assert tiles[0]["dcat:mediaType"] == "image/png"
-    assert tiles[0]["dcat:accessURL"].startswith("http")
-    assert "{z}/{x}/{y}.png" in tiles[0]["dcat:accessURL"]
+    assert tiles[0]["dcat:accessURL"] == {"@id": f"http://test/api/datasets/{ds.id}"}
+    assert "{z}/{x}/{y}.png" in tiles[0]["dcterms:description"]
 
 
 def _cog_download_distributions(entry: dict, dataset_id: uuid.UUID) -> list[dict]:
     return [
         d
         for d in entry.get("dcat:distribution", [])
-        if d.get("dcat:accessURL", "").endswith(f"/datasets/{dataset_id}/download/cog")
+        if d.get("dcat:accessURL", {})
+        .get("@id", "")
+        .endswith(f"/datasets/{dataset_id}/download/cog")
     ]
 
 
@@ -1080,10 +1084,10 @@ async def test_dcat_public_raster_advertises_the_cog_download(
     assert len(_raster_tile_distributions(entry, ds.id)) == 1
     cogs = _cog_download_distributions(entry, ds.id)
     assert len(cogs) == 1, entry.get("dcat:distribution")
-    assert cogs[0]["dcat:accessURL"].startswith("http")
+    assert cogs[0]["dcat:accessURL"]["@id"].startswith("http")
     assert cogs[0]["dcat:mediaType"].endswith("profile=cloud-optimized")
 
-    cog_url = cogs[0]["dcat:accessURL"]
+    cog_url = cogs[0]["dcat:accessURL"]["@id"]
     for path, key in (
         ("/datasets/dcat-us/3.0/", "downloadURL"),
         ("/datasets/geodcat-ap/", "dcat:downloadURL"),
@@ -1133,7 +1137,13 @@ async def test_dcat_public_raster_without_asset_omits_the_cog_url(
             ]
             assert any("/raster-tiles/" in d for d in descriptions), path
         else:
-            assert any("/raster-tiles/" in u for u in urls), path
+            descriptions = [
+                d["dcterms:description"]
+                for d in resp.json()["dcat:distribution"]
+                if "dcterms:description" in d
+            ]
+            assert any("/raster-tiles/" in d for d in descriptions), path
+            assert not any("{" in u for u in urls), path
 
 
 @pytest.mark.anyio
@@ -1503,3 +1513,70 @@ async def test_catalog_invalidation_drops_cached_feeds(
     await invalidate_catalog_cache()
 
     assert str((await client.get("/datasets/dcat/")).text).count(str(ds.id)) >= 1
+
+
+@pytest.mark.anyio
+async def test_dcat_urls_are_iri_nodes_not_literals(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+):
+    """accessURL and a URL license are {"@id"} nodes; a license name is a LicenseDocument."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    url_ds = await _create_dcat_dataset(
+        session,
+        created_by=admin_id,
+        license="https://creativecommons.org/licenses/by/4.0/",
+    )
+    name_ds = await _create_dcat_dataset(
+        session, created_by=admin_id, name="Named license", license="CC-BY-4.0"
+    )
+
+    for suffix in ("dcat", "geodcat-ap"):
+        for ds, expected in (
+            (url_ds, {"@id": "https://creativecommons.org/licenses/by/4.0/"}),
+            (name_ds, {"@type": "dcterms:LicenseDocument", "rdfs:label": "CC-BY-4.0"}),
+        ):
+            resp = await client.get(
+                f"/datasets/{ds.id}/{suffix}/", headers=admin_auth_header
+            )
+            assert resp.status_code == 200, suffix
+            assert resp.json()["dcterms:license"] == expected, suffix
+            for dist in resp.json()["dcat:distribution"]:
+                assert isinstance(dist["dcat:accessURL"], dict), suffix
+                if "dcterms:license" in dist:
+                    assert dist["dcterms:license"] == expected, suffix
+
+
+@pytest.mark.anyio
+async def test_no_feed_puts_a_uri_template_inside_an_iri_node(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+):
+    """A tile template is not an IRI: both feeds point accessURL at the dataset
+    and keep the template in the description."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    ds = await _create_dcat_raster_dataset(
+        session, created_by=admin_id, name="Templated", storage_key=_STORAGE_KEY
+    )
+
+    for suffix in ("dcat", "geodcat-ap"):
+        resp = await client.get(
+            f"/datasets/{ds.id}/{suffix}/", headers=admin_auth_header
+        )
+        assert resp.status_code == 200, suffix
+        body = resp.json()
+        assert not [u for u in _access_urls(body) if "{" in u or "}" in u], suffix
+        tiles = [
+            d
+            for d in body["dcat:distribution"]
+            if "{z}/{x}/{y}.png" in d.get("dcterms:description", "")
+        ]
+        assert len(tiles) == 1, suffix
+        assert tiles[0]["dcat:accessURL"] == {"@id": body["@id"]}, suffix
+        service = tiles[0].get("dcat:accessService")
+        if service is not None:
+            assert service["dcat:endpointURL"] == {"@id": body["@id"]}, suffix
