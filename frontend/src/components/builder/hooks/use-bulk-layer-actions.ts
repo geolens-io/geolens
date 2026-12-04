@@ -94,17 +94,19 @@ interface UseBulkLayerActionsParams {
 // recompute from current state: re-insert only the rows whose deletes failed
 // (at their old relative positions when cheap), plus any pruned group container
 // a failed child still points at, and leave every other row untouched.
-/** Of the layers a refused removal would restore, those still on the server:
- *  all of them unless a detail accepted since it started (`latest`, no longer
- *  `since`) dropped some, which another session deleted meanwhile. Rows that
- *  detail lists go back into the save baseline, which it now stands for. */
+/** What a refused removal puts back: the rows as `previous` held them, unless
+ *  a detail was accepted since it started (`latest`, no longer `since`). Then
+ *  it is that detail's rows, so another session's changes to them stand, and
+ *  only those it still lists; those go into the save baseline, which it now
+ *  stands for. */
 export function layersStillOnServer(
   ids: Set<string>,
+  previous: MapLayerResponse[],
   since: MapLayerResponse[],
   latest: MapLayerResponse[],
   saveBaseline: SaveBaselineSync | undefined,
-): Set<string> {
-  if (latest === since) return ids;
+): { ids: Set<string>; from: MapLayerResponse[] } {
+  if (latest === since) return { ids, from: previous };
   const rows = new Map(latest.map((l) => [l.id, l] as const));
   const kept = new Set<string>();
   for (const id of ids) {
@@ -113,7 +115,7 @@ export function layersStillOnServer(
     kept.add(id);
     saveBaseline?.add(row);
   }
-  return kept;
+  return { ids: kept, from: latest };
 }
 
 export function restoreFailedLayers(
@@ -470,7 +472,7 @@ export function useBulkLayerActions({
     const issuedIn = visitRef.current;
     const acceptedAtStart = acceptedLayersRef.current;
     const stillOnServer = (ids: Set<string>) =>
-      layersStillOnServer(ids, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current);
+      layersStillOnServer(ids, previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current);
     for (const id of idsToDelete) pendingRemovalsRef.current.add(id);
     try {
       let result: Awaited<ReturnType<typeof bulkDeleteLayersApi>> | null = null;
@@ -509,7 +511,7 @@ export function useBulkLayerActions({
 
       if (!result) {
         const restore = stillOnServer(idsToDeleteSet);
-        setLocalLayers((current) => restoreFailedLayers(current, previousLayers, restore));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids));
         if (clearedTerrainOnBulk) restoreTerrain();
         return false;
       }
@@ -520,7 +522,7 @@ export function useBulkLayerActions({
         // survive, or the next save diff would DELETE the just-added layer.
         const restore = stillOnServer(idsToDeleteSet);
         setLocalLayers((current) =>
-          restoreFailedLayers(current, previousLayers, restore),
+          restoreFailedLayers(current, restore.from, restore.ids),
         );
         // Nothing was actually deleted, so restore terrain_config too.
         if (clearedTerrainOnBulk) restoreTerrain();
@@ -550,8 +552,8 @@ export function useBulkLayerActions({
       setLocalLayers((current) =>
         restoreFailedLayers(
           current.filter((l) => !deletedIds.has(l.id)),
-          previousLayers,
-          restore,
+          restore.from,
+          restore.ids,
         ),
       );
       // The optimistic terrain clear assumed the whole batch was deleted.

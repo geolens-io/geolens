@@ -773,9 +773,9 @@ export function useBuilderLayers(
         // DELETE was in flight) must survive, or the next save diff would ask
         // the server to DELETE the just-added layer.
         const restore = layersStillOnServer(
-          new Set([layerId]), acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
+          new Set([layerId]), previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
         );
-        setLocalLayers((current) => restoreFailedLayers(current, previousLayers, restore));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids));
         // Restore terrain_config if the optimistic delete cleared it and
         // the user hasn't set terrain since.
         if (clearedTerrainOnRemove) {

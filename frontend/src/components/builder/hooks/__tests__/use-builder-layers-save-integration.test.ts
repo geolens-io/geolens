@@ -404,6 +404,65 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
     expect(data.name === 'Renamed elsewhere' || precondition === '2026-12-04T10:00:00Z').toBe(true);
   });
 
+  describe('a refused removal after another session restyled the layer', () => {
+    const S1 = { 'fill-color': '#111111' };
+    const S2 = { 'fill-color': '#222222' };
+    const styled = { ...doomed, paint: S1 } as MapLayerResponse;
+
+    function renderRestyled() {
+      const removeMutate = vi.fn();
+      const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+      const removeLayerMutation = removeMutationFrom(removeMutate);
+      const out = renderHook(
+        ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+        { initialProps: { data: makeBuilderMap([keep, styled]) } },
+      );
+      const restyleElsewhere = async () => {
+        await act(async () => {
+          out.rerender({
+            data: { ...makeBuilderMap([{ ...keep }, { ...styled, paint: S2 }]), updated_at: '2026-12-04T10:00:03Z' },
+          });
+        });
+      };
+      return { ...out, removeMutate, restyleElsewhere };
+    }
+
+    async function expectServerStyleKept(result: Rendered) {
+      expect(result.current.localLayers.find((l) => l.id === 'doomed')?.paint).toEqual(S2);
+      act(() => { result.current.handleOpacityChange('keep', 0.4); });
+      await act(async () => { await result.current.handleSave(); });
+      const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+      expect((diff.updated ?? []).some((u: { id: string }) => u.id === 'doomed')).toBe(false);
+    }
+
+    it('restores the server row on a single removal', async () => {
+      const { result, removeMutate, restyleElsewhere } = renderRestyled();
+      await act(async () => {});
+      act(() => { result.current.handleRemove('doomed'); });
+      await restyleElsewhere();
+      const [, handlers] = removeMutate.mock.calls[0];
+      await act(async () => { handlers.onError(new ApiError('stale', 409, { code: 'stale_write' })); });
+
+      await expectServerStyleKept(result);
+    });
+
+    it('restores the server row on a bulk removal', async () => {
+      let refuse!: (err: unknown) => void;
+      mockBulkDeleteLayers.mockReturnValueOnce(new Promise((_resolve, reject) => { refuse = reject; }));
+      const { result, restyleElsewhere } = renderRestyled();
+      await act(async () => {});
+      let deleting!: Promise<boolean>;
+      act(() => { deleting = result.current.handleBulkDelete(new Set(['doomed'])); });
+      await restyleElsewhere();
+      await act(async () => {
+        refuse(new ApiError('stale', 409, { code: 'stale_write' }));
+        await deleting;
+      });
+
+      await expectServerStyleKept(result);
+    });
+  });
+
   // The baseline prune used to run only when the
   // WHOLE batch succeeded. On a partial success the confirmed-deleted rows left
   // local state anyway, so they stayed in both baselines, the next Save
