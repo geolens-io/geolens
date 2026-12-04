@@ -308,6 +308,10 @@ def run_alembic(
     env = os.environ.copy()
     env["PYTHONPATH"] = str(_BACKEND_DIR)
     env["POSTGRES_DB"] = settings.postgres_db_test
+    # An override in the parent environment or the root .env would beat
+    # POSTGRES_DB; Settings reads an empty string as unset.
+    env["DATABASE_URL_OVERRIDE"] = ""
+    env["TILE_DATABASE_URL_OVERRIDE"] = ""
     # Stripped for determinism — migration 0012's dims fallback
     # reads these from the subprocess env, and every caller should see exactly
     # what its test injects via extra_env, never ambient shell state.
