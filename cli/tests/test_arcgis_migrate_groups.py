@@ -1976,6 +1976,49 @@ def test_a_member_still_listed_but_unresolved_is_not_removed(
     assert _state(plan_file)["groups"]["g1"]["joined"] == {BOB: ["agol_bob"]}
 
 
+def _remap(plan_file: Path, name: str, to: str) -> None:
+    plan = json.loads(plan_file.read_text())
+    plan["owner_map"][name] = to
+    plan_file.write_text(json.dumps(plan))
+
+
+def test_a_corrected_owner_map_entry_moves_the_membership(
+    runner, tmp_path, team, up_to_date
+):
+    service = _service(team)
+    api = GroupsApi(team, service, existing=[])
+    plan_file = _write(tmp_path, members=["agol_bob"])
+    assert _run(runner, plan_file)[0].exit_code == 0
+    _remap(plan_file, "agol_bob", "agol_eve")
+
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    assert api.removed == [BOB]
+    assert api.members[CREATED] == [EVE]
+    assert _state(plan_file)["groups"]["g1"]["joined"] == {EVE: ["agol_bob"]}
+
+
+def test_a_user_added_for_two_names_stays_while_one_still_resolves_to_them(
+    runner, tmp_path, team, up_to_date
+):
+    service = _service(team)
+    api = GroupsApi(team, service, existing=[])
+    plan_file = _write(tmp_path, members=["agol_bob", "agol_bob2"])
+    _remap(plan_file, "agol_bob2", "bob")
+    assert _run(runner, plan_file)[0].exit_code == 0
+    assert _state(plan_file)["groups"]["g1"]["joined"] == {
+        BOB: ["agol_bob", "agol_bob2"]
+    }
+    _remap(plan_file, "agol_bob", "agol_eve")
+
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    assert api.removed == []
+    assert sorted(api.members[CREATED]) == [BOB, EVE]
+
+
 def test_a_member_added_in_geolens_stays_after_leaving_the_arcgis_group(
     runner, tmp_path, team, up_to_date
 ):

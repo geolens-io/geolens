@@ -250,6 +250,8 @@ jobs:
               - 'scripts/seed-showcase.py'
               # test_prepare_showcase_tiles3d.py imports this script.
               - 'scripts/prepare-showcase-tiles3d.py'
+              # test_benchmark_shard_capacity_report.py imports this script.
+              - 'scripts/benchmark-shard-capacity.py'
               - '.gitignore'
               # Frontend files that backend parity/drift tests read by literal
               # path (fe-sdk type drift, basemap/capability/paint-key drift,

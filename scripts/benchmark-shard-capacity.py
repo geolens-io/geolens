@@ -389,6 +389,7 @@ def _write_findings(
     inflection: dict,
     args: argparse.Namespace,
     run_ts: str,
+    db_name: str,
 ) -> None:
     """Write the findings doc to output_path — always to disk, not stdout-only."""
     ceiling = inflection["ceiling_tables"]
@@ -420,7 +421,7 @@ def _write_findings(
         "**Script:** `scripts/benchmark-shard-capacity.py`",
         f"**Run parameters:** `--max-tables {args.max_tables} --step {args.step}`",
         f"**Schema under test:** `{_BENCH_SCHEMA}` (synthetic per-tenant data schema)",
-        f"**DB:** local Postgres at `{args.dsn.split('dbname=')[-1].split()[0]}`",
+        f"**DB:** local Postgres at `{db_name}`",
         "",
         "## Recommended Per-Shard Ceiling",
         "",
@@ -592,6 +593,7 @@ def main() -> None:
     print()
 
     conn = _connect(dsn)
+    db_name = conn.info.dbname
     steps: list[dict] = []
 
     try:
@@ -678,7 +680,7 @@ def main() -> None:
 
     # Always write the findings doc — this is the critical deliverable.
     print(f"\n[output] Writing findings doc to {args.output!r}...")
-    _write_findings(args.output, steps, inflection, args, run_ts)
+    _write_findings(args.output, steps, inflection, args, run_ts, db_name)
 
     print("\n" + "=" * 60)
     print(f"  RESULT: Measured ceiling = {ceiling} tables per shard")
