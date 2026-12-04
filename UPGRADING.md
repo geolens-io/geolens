@@ -243,6 +243,20 @@ Overlay authors: `EXTENSION_API_VERSION` is 28. `ProcessingPort` gains
 required methods, and `apply_manifest_maps` takes new arguments and can return
 a minted share link under `MINTED_SHARE_KEY`; see the changelog.
 
+From 1.36, a map's thumbnail and share image are withheld once the datasets
+the map draws change. An image stored before 1.36, or by an instance still on
+1.35 during a rolling upgrade, doesn't record its datasets and keeps being
+served. Once every instance is on 1.36, clear those images once:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m app.modules.catalog.maps.clear_unstamped_images
+```
+
+The map builder stores a new image the next time each map is opened. Images
+stored by 1.36 are kept, so the command is safe to run again; add `--dry-run`
+to count what it would clear first. A map that another change holds is named
+and skipped: run the command again to clear it.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose
