@@ -63,13 +63,20 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   // Bumped when the working copy is replaced from the server; the page keys
   // the chapter editor on it, which drops a map choice still loading.
   const [generation, setGeneration] = useState(0);
+  // What the author has now, current before the next render: an edit queued
+  // from a promise (an upload finishing) is in it while an operation is still
+  // awaiting the server.
+  const working = useRef({ chapters, settings });
+  const putChapters = useCallback((next: typeof chapters) => {
+    working.current.chapters = next;
+    setChapters(next);
+  }, []);
+  const putSettings = useCallback((next: typeof settings) => {
+    working.current.settings = next;
+    setSettings(next);
+  }, []);
   // Every adopted draft and every edit makes a new chapters array, so a
   // reference check is the dirty test; it costs nothing per keystroke.
-  // What the author has now, for an operation that finishes after they typed on.
-  const working = useRef({ chapters, settings });
-  useEffect(() => {
-    working.current = { chapters, settings };
-  });
   const dirty = chapters !== saved.document.chapters || settings !== saved.document.settings;
 
   const missingAlt = useMemo(() => imagesMissingAlt(chapters), [chapters]);
@@ -83,14 +90,14 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   const edit = useCallback((change: DraftEdit) => {
     if (refuseEdits.current) return;
     setFailed(false);
-    setChapters((c) => applyDraftEdit(c, change));
-  }, []);
+    putChapters(applyDraftEdit(working.current.chapters, change));
+  }, [putChapters]);
 
   const editSettings = useCallback((change: SettingsEdit) => {
     if (refuseEdits.current) return;
     setFailed(false);
-    setSettings((current) => applySettingsEdit(current, change));
-  }, []);
+    putSettings(applySettingsEdit(working.current.settings, change));
+  }, [putSettings]);
 
   /** Runs one operation with `busy` set; the page disables every trigger while one runs. */
   async function run(kind: Exclude<EditorBusy, null>, body: (same: () => boolean) => Promise<void>) {
@@ -114,14 +121,14 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   function adopt(draft: StoryDraftResponse, sent?: Sent) {
     setSaved(draft);
     if (sent) {
-      setChapters((current) => (current === sent.chapters ? draft.document.chapters : current));
-      setSettings((current) => (current === sent.settings ? draft.document.settings : current));
+      if (working.current.chapters === sent.chapters) putChapters(draft.document.chapters);
+      if (working.current.settings === sent.settings) putSettings(draft.document.settings);
     } else {
       // An upload still running would land its image in the replacement.
       uploads.cancelAll();
       setFailed(false);
-      setChapters(draft.document.chapters);
-      setSettings(draft.document.settings);
+      putChapters(draft.document.chapters);
+      putSettings(draft.document.settings);
       setGeneration((g) => g + 1);
     }
   }
