@@ -24,8 +24,12 @@ class BulkRegisterResult:
         dataset_id (None | Unset | UUID): ID of the created dataset on success.
         title (None | str | Unset): Title of the created dataset on success.
         error (None | str | Unset): Error message on failure.
-        refusal_code (None | str | Unset): Stable code for a known refusal, beside its English message:
-            source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.
+        refusal_code (None | str | Unset): Stable code for a known refusal, beside its English message: one of
+            source_geometry_misnamed, source_gid_repeated, source_gid_unusable, source_matview_unpopulated,
+            source_prepare_failed, source_srid_undeclared, source_table_missing, source_table_name_invalid,
+            source_table_name_retired, source_table_previous_version, source_table_registered, source_table_staging,
+            source_view_geom_4326_curved, source_view_geom_4326_missing, source_view_gid_missing,
+            source_view_srid_undeclared. Null for any other outcome.
     """
 
     table_name: str

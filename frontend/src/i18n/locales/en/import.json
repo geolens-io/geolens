@@ -429,7 +429,29 @@
     "successToast_other": "{{count}} tables registered successfully",
     "registerFailed": "Failed to register tables",
     "internalFailure": "Registration failed for a reason the server could not report safely. Ask an operator to check the server log.",
-    "repeatedGidFailure": "'{{table}}' cannot be registered. Some of its rows share a gid or have none, so GeoLens would show one feature in place of another. Give every row a gid of its own that does not change, such as the key of its base table, then register it.",
+    "failure": {
+      "source_table_name_invalid": "'{{table}}' is not a valid table name. Use only lowercase letters, digits and underscores.",
+      "source_table_staging": "'{{table}}' is an import staging table. It belongs to a single import attempt and is dropped when that attempt ends, so a dataset registered against it would lose its rows. Rename the table if you mean to keep it.",
+      "source_table_previous_version": "'{{table}}' is named like a dataset's kept previous version. Rename the table to a new name, then register it again.",
+      "source_table_missing": "'{{table}}' does not exist in the data schema, or the database user cannot see it.",
+      "source_matview_unpopulated": "'{{table}}' cannot be registered. It is a materialized view that has not been populated, so it has no rows to read. Run REFRESH MATERIALIZED VIEW on it, then register it.",
+      "source_table_registered": "'{{table}}' is already registered as a dataset.",
+      "source_table_name_retired": "'{{table}}' carries the name of a deleted dataset and cannot be registered. Rename the table and register it again.",
+      "source_geometry_misnamed": "'{{table}}' stores its geometry in a column that is not named geom, and GeoLens reads geometry from geom. Rename the column, or re-export the table with -lco GEOMETRY_NAME=geom.",
+      "source_srid_undeclared": "'{{table}}' cannot be registered. Its geom column declares no SRID, so GeoLens cannot tell where its coordinates are. Set the SRID, for example with UpdateGeometrySRID, then register it.",
+      "source_view_geom_4326_missing": "'{{table}}' cannot be registered. A view, materialized view or foreign table has to select a geom_4326 column of its own, because GeoLens can add one only to a table.",
+      "source_view_gid_missing": "'{{table}}' cannot be registered. GeoLens identifies features by a column named gid and can add one only to a table. Have it select an integer gid that names one row each and does not change, such as the key of its base table, then register it.",
+      "source_gid_unusable": "'{{table}}' cannot be registered. GeoLens identifies features by a column named gid: an integer that is NOT NULL and unique, such as a primary key, in a table no other table inherits from. Add or fix the gid column, or rename one GeoLens can't use so it can add its own, then register the table.",
+      "source_gid_repeated": "'{{table}}' cannot be registered. Some of its rows share a gid or have none, so GeoLens would show one feature in place of another. Give every row a gid of its own that does not change, such as the key of its base table, then register it.",
+      "source_prepare_failed": "GeoLens could not prepare '{{table}}' for registration. The server reported:",
+      "source_view_geom_4326_curved": "'{{table}}' cannot be registered. Its geom_4326 column holds curved geometries, which break tiles, feature reads and analysis. Have it apply ST_CurveToLine to the column, then register it.",
+      "source_view_srid_undeclared": "'{{table}}' cannot be registered. Its geom column declares no SRID, so GeoLens cannot tell where its coordinates are. Cast the column in the SELECT, for example geom::geometry(Point, 4326), then register it."
+    },
+    "kind": {
+      "view": "View",
+      "materializedView": "Materialized view",
+      "foreignTable": "Foreign table"
+    },
     "refusal": {
       "source_srid_undeclared": "Its geom column declares no SRID, so GeoLens cannot tell where its coordinates are. Set the SRID, for example with UpdateGeometrySRID, then register the table.",
       "source_gid_unusable": "GeoLens identifies features by a column named gid: an integer that is NOT NULL and unique, such as a primary key, in a table no other table inherits from. This table does not meet that. Add or fix the gid column, or rename one GeoLens can't use so it can add its own, then register the table."

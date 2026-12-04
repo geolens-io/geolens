@@ -429,7 +429,29 @@
     "successToast_other": "{{count}} 张表注册成功",
     "registerFailed": "表注册失败",
     "internalFailure": "注册失败的原因服务器无法安全报告。请让运维人员检查服务器日志。",
-    "repeatedGidFailure": "无法注册“{{table}}”。其中有些行共用同一个 gid 或没有 gid，因此 GeoLens 会把一个要素显示成另一个。请为每一行提供一个属于它自己且不会改变的 gid（例如其基表的主键），然后再注册。",
+    "failure": {
+      "source_table_name_invalid": "“{{table}}”不是有效的表名。只能使用小写字母、数字和下划线。",
+      "source_table_staging": "“{{table}}”是导入的暂存表。它只属于一次导入尝试，该尝试结束时会被删除，因此注册在它上面的数据集会丢失全部行。如果想保留，请先重命名该表。",
+      "source_table_previous_version": "“{{table}}”的名称与某个数据集保留的上一版本相同。请为该表改一个新名称，然后重新注册。",
+      "source_table_missing": "data 模式中不存在“{{table}}”，或数据库用户看不到它。",
+      "source_matview_unpopulated": "无法注册“{{table}}”。它是尚未填充的物化视图，没有可读取的行。请先对其执行 REFRESH MATERIALIZED VIEW，然后再注册。",
+      "source_table_registered": "“{{table}}”已注册为数据集。",
+      "source_table_name_retired": "“{{table}}”使用了已删除数据集的名称，无法注册。请重命名该表后重新注册。",
+      "source_geometry_misnamed": "“{{table}}”的几何存放在名称不是 geom 的列中，而 GeoLens 从 geom 列读取几何。请重命名该列，或使用 -lco GEOMETRY_NAME=geom 重新导出该表。",
+      "source_srid_undeclared": "无法注册“{{table}}”。其 geom 列没有声明 SRID，GeoLens 无法确定坐标所在位置。请先设置 SRID（例如使用 UpdateGeometrySRID），然后再注册。",
+      "source_view_geom_4326_missing": "无法注册“{{table}}”。视图、物化视图或外部表必须自行选出 geom_4326 列，因为 GeoLens 只能向表中添加该列。",
+      "source_view_gid_missing": "无法注册“{{table}}”。GeoLens 通过名为 gid 的列识别要素，且只能向表中添加该列。请让它选出一个整数 gid，每个值对应一行且不会改变（例如其基表的主键），然后再注册。",
+      "source_gid_unusable": "无法注册“{{table}}”。GeoLens 通过名为 gid 的列识别要素：它必须是 NOT NULL 且唯一的整数（例如主键），并且没有其他表继承该表。请添加或修正 gid 列，或将 GeoLens 无法使用的同名列改名以便其添加自己的列，然后再注册该表。",
+      "source_gid_repeated": "无法注册“{{table}}”。其中有些行共用同一个 gid 或没有 gid，因此 GeoLens 会把一个要素显示成另一个。请为每一行提供一个属于它自己且不会改变的 gid（例如其基表的主键），然后再注册。",
+      "source_prepare_failed": "GeoLens 无法为注册准备“{{table}}”。服务器报告：",
+      "source_view_geom_4326_curved": "无法注册“{{table}}”。其 geom_4326 列包含曲线几何，会破坏切片、要素读取和分析。请让它对该列应用 ST_CurveToLine，然后再注册。",
+      "source_view_srid_undeclared": "无法注册“{{table}}”。其 geom 列没有声明 SRID，GeoLens 无法确定坐标所在位置。请在 SELECT 中转换该列（例如 geom::geometry(Point, 4326)），然后再注册。"
+    },
+    "kind": {
+      "view": "视图",
+      "materializedView": "物化视图",
+      "foreignTable": "外部表"
+    },
     "refusal": {
       "source_srid_undeclared": "其 geom 列未声明 SRID，GeoLens 无法确定其坐标所在的位置。请先设置 SRID（例如使用 UpdateGeometrySRID），然后再注册该表。",
       "source_gid_unusable": "GeoLens 通过名为 gid 的列来识别要素：该列必须是 NOT NULL 且唯一的整数（例如主键），并且所在的表没有被其他表继承。此表不满足该条件。请添加或修正 gid 列，或将无法使用的 gid 列重命名以便 GeoLens 添加自己的 gid 列，然后再注册该表。"

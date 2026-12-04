@@ -357,7 +357,29 @@
     "successToast_other": "{{count}} Tabellen erfolgreich registriert",
     "registerFailed": "Tabellen konnten nicht registriert werden",
     "internalFailure": "Die Registrierung ist aus einem Grund fehlgeschlagen, den der Server nicht sicher melden konnte. Bitten Sie einen Betreiber, das Server-Protokoll zu prüfen.",
-    "repeatedGidFailure": "„{{table}}“ kann nicht registriert werden. Einige Zeilen teilen sich eine gid oder haben keine, daher würde GeoLens ein Feature anstelle eines anderen anzeigen. Geben Sie jeder Zeile eine eigene gid, die sich nicht ändert, etwa den Schlüssel ihrer Basistabelle, und registrieren Sie sie dann.",
+    "failure": {
+      "source_table_name_invalid": "„{{table}}“ ist kein gültiger Tabellenname. Verwenden Sie nur Kleinbuchstaben, Ziffern und Unterstriche.",
+      "source_table_staging": "„{{table}}“ ist eine Staging-Tabelle des Imports. Sie gehört zu einem einzelnen Importversuch und wird gelöscht, wenn dieser endet, sodass ein darauf registrierter Datensatz seine Zeilen verlöre. Benennen Sie die Tabelle um, wenn Sie sie behalten möchten.",
+      "source_table_previous_version": "„{{table}}“ heißt wie die aufbewahrte Vorversion eines Datensatzes. Geben Sie der Tabelle einen neuen Namen und registrieren Sie sie dann erneut.",
+      "source_table_missing": "„{{table}}“ existiert im Schema data nicht, oder der Datenbankbenutzer kann sie nicht sehen.",
+      "source_matview_unpopulated": "„{{table}}“ kann nicht registriert werden. Es ist eine materialisierte Sicht, die noch nicht befüllt wurde und daher keine Zeilen zum Lesen hat. Führen Sie REFRESH MATERIALIZED VIEW darauf aus und registrieren Sie sie dann.",
+      "source_table_registered": "„{{table}}“ ist bereits als Datensatz registriert.",
+      "source_table_name_retired": "„{{table}}“ trägt den Namen eines gelöschten Datensatzes und kann nicht registriert werden. Benennen Sie die Tabelle um und registrieren Sie sie erneut.",
+      "source_geometry_misnamed": "„{{table}}“ speichert ihre Geometrie in einer Spalte, die nicht geom heißt, und GeoLens liest die Geometrie aus geom. Benennen Sie die Spalte um oder exportieren Sie die Tabelle erneut mit -lco GEOMETRY_NAME=geom.",
+      "source_srid_undeclared": "„{{table}}“ kann nicht registriert werden. Ihre Spalte geom deklariert keine SRID, daher weiß GeoLens nicht, wo ihre Koordinaten liegen. Setzen Sie die SRID, etwa mit UpdateGeometrySRID, und registrieren Sie sie dann.",
+      "source_view_geom_4326_missing": "„{{table}}“ kann nicht registriert werden. Eine Sicht, materialisierte Sicht oder Fremdtabelle muss eine eigene Spalte geom_4326 auswählen, denn GeoLens kann sie nur einer Tabelle hinzufügen.",
+      "source_view_gid_missing": "„{{table}}“ kann nicht registriert werden. GeoLens identifiziert Features über eine Spalte namens gid und kann sie nur einer Tabelle hinzufügen. Lassen Sie eine ganzzahlige gid auswählen, die jeweils eine Zeile benennt und sich nicht ändert, etwa den Schlüssel der Basistabelle, und registrieren Sie sie dann.",
+      "source_gid_unusable": "„{{table}}“ kann nicht registriert werden. GeoLens identifiziert Features über eine Spalte namens gid: eine ganze Zahl, die NOT NULL und eindeutig ist, etwa ein Primärschlüssel, in einer Tabelle, von der keine andere erbt. Fügen Sie die Spalte gid hinzu oder korrigieren Sie sie, oder benennen Sie eine unbrauchbare um, damit GeoLens eine eigene anlegen kann, und registrieren Sie die Tabelle dann.",
+      "source_gid_repeated": "„{{table}}“ kann nicht registriert werden. Einige Zeilen teilen sich eine gid oder haben keine, daher würde GeoLens ein Feature anstelle eines anderen anzeigen. Geben Sie jeder Zeile eine eigene gid, die sich nicht ändert, etwa den Schlüssel ihrer Basistabelle, und registrieren Sie sie dann.",
+      "source_prepare_failed": "GeoLens konnte „{{table}}“ nicht für die Registrierung vorbereiten. Der Server meldete:",
+      "source_view_geom_4326_curved": "„{{table}}“ kann nicht registriert werden. Ihre Spalte geom_4326 enthält gekrümmte Geometrien, die Kacheln, das Lesen von Features und Analysen stören. Lassen Sie ST_CurveToLine auf die Spalte anwenden und registrieren Sie sie dann.",
+      "source_view_srid_undeclared": "„{{table}}“ kann nicht registriert werden. Ihre Spalte geom deklariert keine SRID, daher weiß GeoLens nicht, wo ihre Koordinaten liegen. Wandeln Sie die Spalte im SELECT um, etwa geom::geometry(Point, 4326), und registrieren Sie sie dann."
+    },
+    "kind": {
+      "view": "Sicht",
+      "materializedView": "Materialisierte Sicht",
+      "foreignTable": "Fremdtabelle"
+    },
     "refusal": {
       "source_srid_undeclared": "Die geom-Spalte deklariert keine SRID, daher kann GeoLens nicht erkennen, wo ihre Koordinaten liegen. Legen Sie die SRID fest, zum Beispiel mit UpdateGeometrySRID, und registrieren Sie die Tabelle dann.",
       "source_gid_unusable": "GeoLens identifiziert Features über eine Spalte namens gid: eine eindeutige Ganzzahl mit NOT NULL, etwa ein Primärschlüssel, in einer Tabelle, von der keine andere Tabelle erbt. Diese Tabelle erfüllt das nicht. Fügen Sie die Spalte gid hinzu oder korrigieren Sie sie, oder benennen Sie eine unbrauchbare um, damit GeoLens eine eigene hinzufügen kann, und registrieren Sie die Tabelle dann."
