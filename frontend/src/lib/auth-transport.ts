@@ -1,4 +1,5 @@
 import { API_BASE } from '@/lib/constants';
+import { randomId } from '@/lib/random-id';
 import { readStorage, removeStorage, writeStorage } from '@/lib/storage';
 
 /**
@@ -151,7 +152,7 @@ let ordersShared: boolean | undefined;
 function ordersSharedAcrossTabs(): boolean {
   if (ordersShared === undefined) {
     const probeKey = 'geolens-auth-order-probe';
-    const probe = String(Math.random());
+    const probe = randomId();
     writeStorage(probeKey, probe);
     ordersShared = readStorage(probeKey) === probe;
     removeStorage(probeKey);
