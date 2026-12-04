@@ -40,6 +40,7 @@ import {
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 import type { MapLayerDiffRequest, MapLayerInput, MapLayerResponse, MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 type MaplibreMap = import('maplibre-gl').Map;
 
@@ -55,6 +56,7 @@ vi.mock('@/hooks/use-maps', async (importOriginal) => ({
   useUpdateMap: () => ({ mutateAsync: mockUpdateMapMutateAsync, isPending: false }),
   usePatchMapLayers: () => ({ mutateAsync: mockPatchMapLayersMutateAsync, isPending: false }),
   useDuplicateMap: () => ({ mutateAsync: mockDuplicateMapMutateAsync, isPending: false }),
+  toastMapWriteFailed: vi.fn(),
 }));
 
 vi.mock('@/hooks/use-settings', () => ({
@@ -146,7 +148,7 @@ function renderCombined(mapData: MapResponse, mapId = 'map-1') {
   const mutate = vi.fn();
   const removeMutate = vi.fn();
   const addLayerMutation = { mutate } as unknown as Parameters<typeof useBuilderLayers>[3];
-  const removeLayerMutation = { mutate: removeMutate } as unknown as Parameters<typeof useBuilderLayers>[4];
+  const removeLayerMutation = removeMutationFrom(removeMutate);
 
   const out = renderHook(() => useCombinedBuilder(mapData, mapId, addLayerMutation, removeLayerMutation));
   return { ...out, mutate, removeMutate };
@@ -312,7 +314,7 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
     act(() => { result.current.handleRemove('doomed'); });
     expect(removeMutate).toHaveBeenCalledOnce();
     const [, handlers] = removeMutate.mock.calls[0];
-    act(() => { handlers.onSuccess(); });
+    await act(async () => { handlers.onSuccess(); });
 
     await act(async () => { await result.current.handleSave(); });
 
@@ -321,6 +323,58 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
     expect(diff.removed).toBeUndefined();
     // The real edit still goes out.
     expect(diff.updated).toEqual([{ id: 'keep', opacity: 0.4 }]);
+  });
+
+  it('keeps a layer whose delete is in flight hidden through a refetch, so the next save adds nothing', async () => {
+    const removeMutate = vi.fn();
+    const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = removeMutationFrom(removeMutate);
+    const { result, rerender } = renderHook(
+      ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+      { initialProps: { data: makeBuilderMap([keep, doomed]) } },
+    );
+    await act(async () => {});
+
+    act(() => { result.current.handleRemove('doomed'); });
+    // A detail GET that left before the DELETE committed still lists the row.
+    await act(async () => {
+      rerender({ data: { ...makeBuilderMap([{ ...keep }, { ...doomed }]), updated_at: '2026-12-04T10:00:01Z' } });
+    });
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep']);
+
+    const [, handlers] = removeMutate.mock.calls[0];
+    await act(async () => { handlers.onSuccess(); });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    await act(async () => { await result.current.handleSave(); });
+
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    expect(diff.added).toBeUndefined();
+  });
+
+  it('does not bring back a refused removal of a layer another session deleted meanwhile', async () => {
+    const removeMutate = vi.fn();
+    const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = removeMutationFrom(removeMutate);
+    const { result, rerender } = renderHook(
+      ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+      { initialProps: { data: makeBuilderMap([keep, doomed]) } },
+    );
+    await act(async () => {});
+
+    act(() => { result.current.handleRemove('doomed'); });
+    await act(async () => {
+      rerender({ data: { ...makeBuilderMap([{ ...keep }]), updated_at: '2026-12-04T10:00:01Z' } });
+    });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    const [, handlers] = removeMutate.mock.calls[0];
+    await act(async () => {
+      handlers.onError(new ApiError('stale', 409, { code: 'stale_write' }));
+    });
+    await act(async () => { await result.current.handleSave(); });
+
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep']);
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    expect(diff.added).toBeUndefined();
   });
 
   // The baseline prune used to run only when the

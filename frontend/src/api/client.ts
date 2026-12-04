@@ -518,6 +518,19 @@ export async function apiFetchHeader(
   return response?.headers.get(headerName) ?? null;
 }
 
+/** As apiFetch, and also one response header: for a JSON route that carries
+ *  more data on a header. */
+export async function apiFetchWithHeader<T>(
+  path: string,
+  headerName: string,
+  options: RequestInit & { timeoutMs?: number } = {},
+): Promise<{ body: T; header: string | null }> {
+  const response = await apiFetchResponse(path, options);
+  if (response === null) return { body: null as T, header: null };
+  const body = (response.status === 204 ? undefined : await response.json()) as T;
+  return { body, header: response.headers.get(headerName) };
+}
+
 export async function apiFetchBlob(
   path: string,
   options: RequestInit = {},

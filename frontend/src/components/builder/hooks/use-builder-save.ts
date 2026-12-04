@@ -15,6 +15,7 @@ import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
 import { demChipGlyph, getLayerColors } from '@/components/map/layer-icons';
 import { getMap, uploadThumbnail, uploadOgImage } from '@/api/maps';
+import { isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
 import { extractPlaceholders, validatePlaceholders } from '@/lib/popup-template';
 import type { MapBasemapConfig, MapBookmark, MapLayerDiffRequest, MapLayerInput, MapLayerPatch, MapLayerResponse, MapResponse, MapTerrainConfig, MapUpdateRequest } from '@/types/api';
 import { usePluginStore } from '@/stores/map-plugin-store';
@@ -215,12 +216,6 @@ function isCanvasFrameBlank(src: HTMLCanvasElement): boolean {
   } catch {
     return false;
   }
-}
-
-function isStaleWriteError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 409) return false;
-  if (!error.body || typeof error.body !== 'object') return false;
-  return (error.body as { code?: unknown }).code === 'stale_write';
 }
 
 /** True when the server's returned layer set matches `localLayers` (accounting
@@ -883,7 +878,8 @@ type BuilderSaveStatus = 'saved' | 'unsaved' | 'saving' | 'failed';
 export interface SaveFence {
   inFlight: (mapId: string) => boolean;
   begin: (mapId: string) => void;
-  settle: (mapId: string) => void;
+  /** `refetch: false` leaves the detail cache as it is. */
+  settle: (mapId: string, options?: { refetch?: boolean }) => void;
 }
 
 export interface SaveBaselineSync {
@@ -1438,6 +1434,7 @@ export function useBuilderSave(state: SaveState) {
     };
     saveFence.begin(id);
     inFlightRegistrationsRef.current.add(registrations);
+    let conflicted = false;
     try {
       const { diff } = buildLayerDiff(baselineLayersRef.current, localLayers, groupMeta);
       // A layer PATCH that commits before its metadata PUT fails leaves, say,
@@ -1509,8 +1506,13 @@ export function useBuilderSave(state: SaveState) {
       // The layers changed in another session and the diff could not be
       // reconciled. Say so rather than report a generic failure or overwrite
       // the map with this session's stale snapshot.
-      if (err instanceof StaleLayerDiffError) {
-        toast.error(t('toasts.saveConflictReload'));
+      if (err instanceof StaleLayerDiffError || isStaleWriteError(err)) {
+        // The other session's map, fetched now or already on its way, would
+        // replace this tab's unsaved notes and plugins; Reload is how the user
+        // takes it.
+        conflicted = true;
+        void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
+        toastMapWriteConflict(t('toasts.saveConflictReload'));
         return;
       }
       // Surface a FastAPI 422 popup_config rejection as a structured toast.
@@ -1541,7 +1543,7 @@ export function useBuilderSave(state: SaveState) {
       settleDashboard?.(dashboardStored);
       settleBookmarks?.(dashboardStored);
       inFlightRegistrationsRef.current.delete(registrations);
-      saveFence.settle(id);
+      saveFence.settle(id, { refetch: !conflicted });
     }
   }
 

@@ -24,6 +24,7 @@ import {
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import type { MapLayerResponse, MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 // ---------------------------------------------------------------------------
 // Selective vi.mock — preserve everything in @/api/maps except the one
@@ -80,7 +81,7 @@ function renderBuilderLayers(
   mapData: MapResponse | undefined,
   mapRef: ReturnType<typeof makeMapRef> = makeMapRef(),
   removeLayerMutationOverride?: {
-    mutate?: ReturnType<typeof vi.fn>;
+    mutate?: Parameters<typeof removeMutationFrom>[0];
   },
 ) {
   const addLayerMutation = {
@@ -90,13 +91,12 @@ function renderBuilderLayers(
 
   // Default removeLayerMutation: capture mutate calls and synchronously invoke
   // onSuccess. Tests can override to simulate onError or async timing.
-  const removeLayerMutation = {
-    mutate: removeLayerMutationOverride?.mutate ?? vi.fn((_vars, opts) => {
+  const removeLayerMutation = removeMutationFrom(
+    removeLayerMutationOverride?.mutate ?? vi.fn((_vars, opts) => {
       // Default: success path. Tests that want error path supply their own mutate.
       opts?.onSuccess?.();
     }),
-    mutateAsync: vi.fn(),
-  } as unknown as Parameters<typeof useBuilderLayers>[4];
+  );
 
   const typedRef = mapRef as unknown as React.RefObject<import('maplibre-gl').Map | null>;
 
@@ -237,7 +237,7 @@ describe('useBuilderLayers — handleRemove (BUG-02)', () => {
 
     expect(result.current.localLayers).toHaveLength(2);
 
-    act(() => {
+    await act(async () => {
       result.current.handleRemove('a');
     });
 

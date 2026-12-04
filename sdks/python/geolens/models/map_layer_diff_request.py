@@ -8,8 +8,10 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from dateutil.parser import isoparse
 from typing import cast
 from uuid import UUID
+import datetime
 
 if TYPE_CHECKING:
     from ..models.map_layer_input import MapLayerInput
@@ -28,6 +30,9 @@ class MapLayerDiffRequest:
         removed (list[UUID] | Unset):
         order (list[UUID] | None | Unset): Optional stable layer ID order for existing layers
         fallback_full_replace (bool | Unset): Client hint only; PATCH never performs full replacement Default: False.
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller read. When set and the
+            map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to
+            write unconditionally.
     """
 
     added: list[MapLayerInput] | Unset = UNSET
@@ -35,6 +40,7 @@ class MapLayerDiffRequest:
     removed: list[UUID] | Unset = UNSET
     order: list[UUID] | None | Unset = UNSET
     fallback_full_replace: bool | Unset = False
+    expected_updated_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -73,6 +79,14 @@ class MapLayerDiffRequest:
 
         fallback_full_replace = self.fallback_full_replace
 
+        expected_updated_at: None | str | Unset
+        if isinstance(self.expected_updated_at, Unset):
+            expected_updated_at = UNSET
+        elif isinstance(self.expected_updated_at, datetime.datetime):
+            expected_updated_at = self.expected_updated_at.isoformat()
+        else:
+            expected_updated_at = self.expected_updated_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -86,6 +100,8 @@ class MapLayerDiffRequest:
             field_dict["order"] = order
         if fallback_full_replace is not UNSET:
             field_dict["fallback_full_replace"] = fallback_full_replace
+        if expected_updated_at is not UNSET:
+            field_dict["expected_updated_at"] = expected_updated_at
 
         return field_dict
 
@@ -146,12 +162,34 @@ class MapLayerDiffRequest:
 
         fallback_full_replace = d.pop("fallback_full_replace", UNSET)
 
+        def _parse_expected_updated_at(
+            data: object,
+        ) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                expected_updated_at_type_0 = isoparse(data)
+
+                return expected_updated_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        expected_updated_at = _parse_expected_updated_at(
+            d.pop("expected_updated_at", UNSET)
+        )
+
         map_layer_diff_request = cls(
             added=added,
             updated=updated,
             removed=removed,
             order=order,
             fallback_full_replace=fallback_full_replace,
+            expected_updated_at=expected_updated_at,
         )
 
         map_layer_diff_request.additional_properties = d

@@ -510,3 +510,67 @@ describe('useLayersHiddenFromMapGroups', () => {
     expect(mockCheckMapVisibility).not.toHaveBeenCalled();
   });
 });
+
+describe('a sharing change refused because the map changed elsewhere', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const stale = () =>
+    new ApiError('This changed after it was read', 409, { code: 'stale_write', message: 'This changed after it was read.' });
+  const wrapper = (qc: QueryClient) =>
+    function Wrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    };
+  const makeQc = () =>
+    new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+
+  it('offers a reload for a visibility change', async () => {
+    mockPublishMap.mockRejectedValueOnce(stale());
+    const { result } = renderHookWithWrapper(() => usePublishMap(), { wrapper: wrapper(makeQc()) });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ id: 'map-1', visibility: 'public' })).rejects.toThrow();
+    });
+
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: 'map-write-conflict' }));
+  });
+
+  it('writes the version a visibility change returned into the cached map', async () => {
+    mockPublishMap.mockResolvedValueOnce({ id: 'map-1', visibility: 'public', updated_at: '2026-12-04T10:00:07Z' } as never);
+    // Kept past the write: no observer holds it.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
+    qc.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', visibility: 'private', updated_at: '2026-12-04T10:00:00Z' });
+    const { result } = renderHookWithWrapper(() => usePublishMap(), { wrapper: wrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'map-1', visibility: 'public' });
+    });
+
+    expect(qc.getQueryData(queryKeys.maps.detail('map-1'))).toMatchObject({ visibility: 'public', updated_at: '2026-12-04T10:00:07Z' });
+  });
+
+  it('writes the version a group change returned into the cached map', async () => {
+    mockSetMapGroups.mockResolvedValueOnce({ visibility: 'restricted', groups: [], updated_at: '2026-12-04T10:00:07Z' } as never);
+    // Kept past the write: no observer holds it.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
+    qc.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', visibility: 'private', updated_at: '2026-12-04T10:00:00Z' });
+    const { result } = renderHookWithWrapper(() => useSetMapGroups('map-1'), { wrapper: wrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync({ mapId: 'map-1', groupIds: [] });
+    });
+
+    expect(qc.getQueryData(queryKeys.maps.detail('map-1'))).toMatchObject({ visibility: 'restricted', updated_at: '2026-12-04T10:00:07Z' });
+  });
+
+  it('offers a reload for a group change', async () => {
+    mockSetMapGroups.mockRejectedValueOnce(stale());
+    const { result } = renderHookWithWrapper(() => useSetMapGroups('map-1'), { wrapper: wrapper(makeQc()) });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ mapId: 'map-1', groupIds: ['g-1'] })).rejects.toThrow();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: 'map-write-conflict' }));
+  });
+});

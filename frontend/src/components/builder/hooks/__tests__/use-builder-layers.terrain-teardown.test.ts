@@ -25,6 +25,7 @@ import {
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import type { MapLayerResponse, MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 const toastSuccess = vi.fn();
 const toastInfo = vi.fn();
@@ -94,13 +95,12 @@ function renderBuilderLayers(mapData: MapResponse, opts?: { removeFails?: boolea
   // Default removeLayerMutation: synchronously invoke onSuccess (success path).
   // When removeFails is set, synchronously invoke onError (rollback path) — used
   // by the failure-rollback tests.
-  const removeLayerMutation = {
-    mutate: vi.fn((_vars, mutOpts) => {
+  const removeLayerMutation = removeMutationFrom(
+    vi.fn((_vars, mutOpts) => {
       if (opts?.removeFails) { mutOpts?.onError?.(new Error('delete failed')); }
       else { mutOpts?.onSuccess?.(); }
     }),
-    mutateAsync: vi.fn(),
-  } as unknown as Parameters<typeof useBuilderLayers>[4];
+  );
 
   // 6th positional param bridging into useBuilderSave's Save-diff baseline.
   const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
@@ -153,7 +153,7 @@ describe('useBuilderLayers — terrain teardown on handleRemove (D-05/A2)', () =
     );
     await waitForInit();
 
-    act(() => {
+    await act(async () => {
       result.current.handleRemove('dem-b');
     });
 
@@ -218,7 +218,7 @@ describe('useBuilderLayers — terrain teardown on handleRemove (D-05/A2)', () =
 
     expect(result.current.localTerrainConfig?.enabled).toBe(true);
 
-    act(() => {
+    await act(async () => {
       result.current.handleRemove('dem-a');
     });
 
@@ -342,5 +342,35 @@ describe('useBuilderLayers — terrain teardown on handleBulkDelete (D-05/A2)', 
     expect(result.current.localLayers.some((l) => l.id === 'dem-a')).toBe(true);
     expect(result.current.localTerrainConfig?.enabled).toBe(true);
     expect(result.current.localTerrainConfig?.source_dataset_id).toBe('dem-ds-a');
+  });
+
+  it('a retry takes the terrain binding set since the first attempt', async () => {
+    let answer!: (value: unknown) => void;
+    bulkDeleteSpy.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const demA = makeDemLayer({ id: 'dem-a', dataset_id: 'dem-ds-a', sort_order: 0 });
+    const demB = makeDemLayer({ id: 'dem-b', dataset_id: 'dem-ds-b', sort_order: 1 });
+    const vector = makeBuilderLayer({ id: 'vec-1', dataset_id: 'vec-ds', sort_order: 2 });
+    const { result } = renderBuilderLayers(makeMapWithTerrain([demA, demB, vector], 'dem-ds-a'));
+    await waitForInit();
+
+    let deleting!: Promise<boolean>;
+    act(() => { deleting = result.current.handleBulkDelete(new Set(['dem-a', 'vec-1'])); });
+    const onB = { enabled: true, source_dataset_id: 'dem-ds-b', exaggeration: 1.5 };
+    act(() => { result.current.setLocalTerrainConfig(onB); });
+    await act(async () => {
+      answer({ deleted: ['vec-1'], failed: [{ id: 'dem-a', reason: 'server error' }] });
+      await deleting;
+    });
+    expect(result.current.localTerrainConfig).toEqual(onB);
+
+    bulkDeleteSpy.mockResolvedValueOnce({ deleted: [], failed: [{ id: 'dem-a', reason: 'server error' }] });
+    const retry = toastError.mock.calls.at(-1)?.[1]?.action?.onClick as () => void;
+    await act(async () => {
+      retry();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(bulkDeleteSpy).toHaveBeenCalledTimes(2);
+    expect(result.current.localTerrainConfig).toEqual(onB);
   });
 });

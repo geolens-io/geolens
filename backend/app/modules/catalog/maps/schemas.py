@@ -828,6 +828,14 @@ class MapLayerDiffRequest(BaseModel):
         default=False,
         description="Client hint only; PATCH never performs full replacement",
     )
+    expected_updated_at: datetime | None = Field(
+        default=None,
+        description=(
+            "The map's `updated_at` the caller read. When set and the map has "
+            "changed since, nothing is written and the answer is 409 with "
+            "`detail.code` `stale_write`. Omit it to write unconditionally."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_unique_ids(self) -> "MapLayerDiffRequest":
@@ -1615,6 +1623,14 @@ class BulkDeleteLayersRequest(BaseModel):
             "(matches _MAX_LAYERS_PER_MAP)."
         ),
     )
+    expected_updated_at: datetime | None = Field(
+        default=None,
+        description=(
+            "The map's `updated_at` the caller read. When set and the map has "
+            "changed since, nothing is written and the answer is 409 with "
+            "`detail.code` `stale_write`. Omit it to write unconditionally."
+        ),
+    )
 
     @field_validator("layer_ids")
     @classmethod
@@ -1636,3 +1652,10 @@ class BulkDeleteLayersResponse(BaseModel):
 
     deleted: list[str]
     failed: list[BulkDeleteLayersFailure]
+    updated_at: datetime | None = Field(
+        default=None,
+        description=(
+            "The map's `updated_at` after the request, to send as "
+            "`expected_updated_at` with the next write."
+        ),
+    )

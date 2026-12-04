@@ -5,17 +5,34 @@ from urllib.parse import quote
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 from uuid import UUID
+import datetime
 
 
 def _get_kwargs(
     map_id: UUID,
     layer_id: UUID,
+    *,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    json_expected_updated_at: None | str | Unset
+    if isinstance(expected_updated_at, Unset):
+        json_expected_updated_at = UNSET
+    elif isinstance(expected_updated_at, datetime.datetime):
+        json_expected_updated_at = expected_updated_at.isoformat()
+    else:
+        json_expected_updated_at = expected_updated_at
+    params["expected_updated_at"] = json_expected_updated_at
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "delete",
@@ -23,6 +40,7 @@ def _get_kwargs(
             map_id=quote(str(map_id), safe=""),
             layer_id=quote(str(layer_id), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -102,6 +120,7 @@ def sync_detailed(
     layer_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> Response[Any | ProblemDetail]:
     """Remove a layer from a map
 
@@ -110,6 +129,9 @@ def sync_detailed(
     Args:
         map_id (UUID):
         layer_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -122,6 +144,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         map_id=map_id,
         layer_id=layer_id,
+        expected_updated_at=expected_updated_at,
     )
 
     response = client.get_httpx_client().request(
@@ -136,6 +159,7 @@ def sync(
     layer_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> Any | ProblemDetail | None:
     """Remove a layer from a map
 
@@ -144,6 +168,9 @@ def sync(
     Args:
         map_id (UUID):
         layer_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -157,6 +184,7 @@ def sync(
         map_id=map_id,
         layer_id=layer_id,
         client=client,
+        expected_updated_at=expected_updated_at,
     ).parsed
 
 
@@ -165,6 +193,7 @@ async def asyncio_detailed(
     layer_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> Response[Any | ProblemDetail]:
     """Remove a layer from a map
 
@@ -173,6 +202,9 @@ async def asyncio_detailed(
     Args:
         map_id (UUID):
         layer_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -185,6 +217,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         map_id=map_id,
         layer_id=layer_id,
+        expected_updated_at=expected_updated_at,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -197,6 +230,7 @@ async def asyncio(
     layer_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> Any | ProblemDetail | None:
     """Remove a layer from a map
 
@@ -205,6 +239,9 @@ async def asyncio(
     Args:
         map_id (UUID):
         layer_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -219,5 +256,6 @@ async def asyncio(
             map_id=map_id,
             layer_id=layer_id,
             client=client,
+            expected_updated_at=expected_updated_at,
         )
     ).parsed

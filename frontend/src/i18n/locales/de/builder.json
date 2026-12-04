@@ -916,6 +916,7 @@
     "mapSaved": "Karte gespeichert",
     "mapSavedAfterRemoteChange": "Gespeichert. Einige Layer wurden bereits in einer anderen Sitzung geändert, diese Änderungen wurden übersprungen.",
     "saveConflictReload": "Diese Karte wurde in einer anderen Sitzung geändert. Laden Sie die Karte neu, um die aktuelle Version zu erhalten, und speichern Sie erneut.",
+    "layerChangeConflictReload": "Diese Karte wurde in einer anderen Sitzung geändert. Laden Sie die Karte neu, um die aktuelle Version zu erhalten, und versuchen Sie es erneut.",
     "saveFailed": "Karte konnte nicht gespeichert werden",
     "saveFailedWithDetail": "Karte konnte nicht gespeichert werden: {{detail}}",
     "layerRemoved": "Layer entfernt",

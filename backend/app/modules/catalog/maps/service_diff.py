@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
+from datetime import datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, select
@@ -30,6 +31,7 @@ from app.modules.catalog.maps.service_layers import (
     bulk_check_dataset_access,
     lock_map_layers,
     lock_new_layer_datasets,
+    refuse_stale_map,
     touch_map,
 )
 from app.modules.catalog.maps.service_shared import (
@@ -151,10 +153,12 @@ async def apply_layer_diff(
     order: list[uuid.UUID] | None,
     user: Identity,
     user_roles: set[str],
+    expected_updated_at: datetime | None = None,
 ) -> tuple[Map, list[LayerRow], str | None, str | None]:
     """Apply an incremental layer diff. Flushes but does NOT commit.
 
-    Refuses (422) a filter that puts a dashboard widget past the aggregate's
+    With ``expected_updated_at``, a map changed since that value raises 409
+    ``stale_write`` before anything is written. Refuses (422) a filter that puts a dashboard widget past the aggregate's
     limits. Raises ValueError for a layer id outside the map, including one a
     dataset delete cascaded away after the diff read the layers; that case
     rolls the session back first.
@@ -169,6 +173,7 @@ async def apply_layer_diff(
             order=order,
             user=user,
             user_roles=user_roles,
+            expected_updated_at=expected_updated_at,
         )
     except StaleDataError:
         await session.rollback()
@@ -185,8 +190,10 @@ async def _apply_layer_diff(
     order: list[uuid.UUID] | None,
     user: Identity,
     user_roles: set[str],
+    expected_updated_at: datetime | None,
 ) -> tuple[Map, list[LayerRow], str | None, str | None]:
     await lock_map_layers(session, map_id)
+    await refuse_stale_map(session, map_id, expected_updated_at)
     # A diff can't repoint a layer, so only the added layers reference a
     # dataset anew.
     added_dataset_ids = [layer_data["dataset_id"] for layer_data in added]

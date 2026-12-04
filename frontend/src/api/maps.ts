@@ -1,4 +1,4 @@
-import { apiFetch, ApiError, authenticatedRawFetch } from './client';
+import { apiFetch, apiFetchHeader, apiFetchWithHeader, ApiError, authenticatedRawFetch } from './client';
 import type {
   MapResponse,
   MapVisibility,
@@ -36,6 +36,7 @@ import { translateApiErrorDetail } from '@/lib/error-map';
 import i18n from '@/i18n/i18n';
 import { normalizeLayerStyleState } from '@/lib/normalize-style-config';
 import { normalizeSavedMap } from '@/lib/normalize-saved-map';
+import { runMapWrite } from '@/lib/builder/map-write-version';
 
 type ShareExpirationPresetDays = 1 | 7 | 30 | 90;
 
@@ -127,20 +128,42 @@ export async function updateMap(
   id: string,
   data: MapUpdateRequest,
 ): Promise<MapResponse> {
-  return apiFetch<MapResponse>(`/maps/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(data),
-  });
+  return runMapWrite(
+    id,
+    (expectedUpdatedAt) =>
+      apiFetch<MapResponse>(`/maps/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(withExpected(data, expectedUpdatedAt)),
+      }),
+    (saved) => saved?.updated_at,
+  );
+}
+
+const MAP_UPDATED_AT_HEADER = 'X-GeoLens-Map-Updated-At';
+
+function withExpected<B extends object>(body: B, expectedUpdatedAt: string | undefined): B {
+  return expectedUpdatedAt === undefined ? body : { ...body, expected_updated_at: expectedUpdatedAt };
+}
+
+function expectedQuery(expectedUpdatedAt: string | undefined): string {
+  return expectedUpdatedAt === undefined
+    ? ''
+    : `?${new URLSearchParams({ expected_updated_at: expectedUpdatedAt })}`;
 }
 
 export async function patchMapLayers(
   id: string,
   diff: MapLayerDiffRequest,
 ): Promise<MapResponse> {
-  const resp = await apiFetch<MapResponse>(`/maps/${encodeURIComponent(id)}/layers`, {
-    method: 'PATCH',
-    body: JSON.stringify(diff),
-  });
+  const resp = await runMapWrite(
+    id,
+    (expectedUpdatedAt) =>
+      apiFetch<MapResponse>(`/maps/${encodeURIComponent(id)}/layers`, {
+        method: 'PATCH',
+        body: JSON.stringify(withExpected(diff, expectedUpdatedAt)),
+      }),
+    (patched) => patched?.updated_at,
+  );
   if (resp.layers) {
     for (const l of resp.layers) {
       const normalized = normalizeLayerStyleState(l.style_config, l.paint, l.dataset_geometry_type, {
@@ -169,10 +192,16 @@ export async function addLayerToMapApi(
   mapId: string,
   data: MapLayerInput,
 ): Promise<MapLayerResponse> {
-  const layer = await apiFetch<MapLayerResponse>(`/maps/${encodeURIComponent(mapId)}/layers`, {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
+  const { body: layer } = await runMapWrite(
+    mapId,
+    (expectedUpdatedAt) =>
+      apiFetchWithHeader<MapLayerResponse>(
+        `/maps/${encodeURIComponent(mapId)}/layers${expectedQuery(expectedUpdatedAt)}`,
+        MAP_UPDATED_AT_HEADER,
+        { method: 'POST', body: JSON.stringify(data) },
+      ),
+    (added) => added.header,
+  );
   const normalized = normalizeLayerStyleState(layer.style_config, layer.paint, layer.dataset_geometry_type, {
     isDem: layer.is_dem,
   });
@@ -185,9 +214,27 @@ export async function removeLayerFromMapApi(
   mapId: string,
   layerId: string,
 ): Promise<void> {
-  await apiFetch(`/maps/${encodeURIComponent(mapId)}/layers/${encodeURIComponent(layerId)}`, {
-    method: 'DELETE',
-  });
+  await runMapWrite(
+    mapId,
+    async (expectedUpdatedAt) => {
+      try {
+        return await apiFetchHeader(
+          `/maps/${encodeURIComponent(mapId)}/layers/${encodeURIComponent(layerId)}${expectedQuery(expectedUpdatedAt)}`,
+          MAP_UPDATED_AT_HEADER,
+          { method: 'DELETE' },
+        );
+      } catch (err) {
+        // The layer is already gone, so the removal is done and the map is
+        // as the precondition left it. Restoring the row would make the next
+        // save add it back.
+        if (err instanceof ApiError && err.status === 404 && err.body === 'Layer not found') {
+          return expectedUpdatedAt ?? null;
+        }
+        throw err;
+      }
+    },
+    (updatedAt) => updatedAt,
+  );
 }
 
 /**
@@ -201,10 +248,15 @@ export async function bulkDeleteLayersApi(
   mapId: string,
   layerIds: string[],
 ): Promise<MapLayerBulkDeleteResponse> {
-  return apiFetch(`/maps/${encodeURIComponent(mapId)}/layers/bulk-delete`, {
-    method: 'POST',
-    body: JSON.stringify({ layer_ids: layerIds }),
-  });
+  return runMapWrite(
+    mapId,
+    (expectedUpdatedAt) =>
+      apiFetch<MapLayerBulkDeleteResponse>(`/maps/${encodeURIComponent(mapId)}/layers/bulk-delete`, {
+        method: 'POST',
+        body: JSON.stringify(withExpected({ layer_ids: layerIds }, expectedUpdatedAt)),
+      }),
+    (result) => result?.updated_at,
+  );
 }
 
 /**
@@ -286,10 +338,15 @@ export async function setMapGroups(
   groupIds: string[],
   confirm?: MapGroupsConfirm,
 ): Promise<MapGroupsResponse> {
-  return apiFetch<MapGroupsResponse>(`/maps/${encodeURIComponent(id)}/groups/`, {
-    method: 'PUT',
-    body: JSON.stringify({ group_ids: groupIds, ...(confirm && { confirm }) }),
-  });
+  return runMapWrite(
+    id,
+    (expectedUpdatedAt) =>
+      apiFetch<MapGroupsResponse>(`/maps/${encodeURIComponent(id)}/groups/`, {
+        method: 'PUT',
+        body: JSON.stringify(withExpected({ group_ids: groupIds, ...(confirm && { confirm }) }, expectedUpdatedAt)),
+      }),
+    (result) => result?.updated_at,
+  );
 }
 
 /** The layers a 409 from `setMapGroups` lists, or undefined for any other failure. */
@@ -304,10 +361,15 @@ export function layersHiddenFromGroups(err: unknown): MapLayerAccessGap[] | unde
 }
 
 export async function publishMap(id: string, visibility: MapVisibility): Promise<MapResponse> {
-  return apiFetch<MapResponse>(`/maps/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ visibility }),
-  });
+  return runMapWrite(
+    id,
+    (expectedUpdatedAt) =>
+      apiFetch<MapResponse>(`/maps/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(withExpected({ visibility }, expectedUpdatedAt)),
+      }),
+    (published) => published?.updated_at,
+  );
 }
 
 /**

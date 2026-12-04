@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
 import { groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
 import { formatMutationError } from '@/lib/error-map';
+import { isStaleWriteError } from '@/lib/builder/map-write-version';
 import type { GroupRef, MapGroupsConfirm, MapGroupsResponse, MapLayerAccessGap } from '@/types/api';
 
 interface MapGroupShareProps {
@@ -87,9 +88,10 @@ export function MapGroupShare({
     );
   }
 
-  // The 409 asking for confirmation is not a failure; anything else is.
+  // The 409 asking for confirmation is not a failure, and a map changed
+  // elsewhere has its own reload offer; anything else is.
   const errorText =
-    save.error && !layersHiddenFromGroups(save.error)
+    save.error && !layersHiddenFromGroups(save.error) && !isStaleWriteError(save.error)
       ? formatMutationError('builder:share.groups.failed', save.error)
       : null;
 

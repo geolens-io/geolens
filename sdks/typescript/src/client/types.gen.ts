@@ -2078,6 +2078,12 @@ export type BulkDeleteLayersRequest = {
      * UUIDs of layers to delete. Must be 1–200 elements (matches _MAX_LAYERS_PER_MAP).
      */
     layer_ids: Array<string>;
+    /**
+     * Expected Updated At
+     *
+     * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_updated_at?: string | null;
 };
 
 /**
@@ -2094,6 +2100,12 @@ export type BulkDeleteLayersResponse = {
      * Failed
      */
     failed: Array<BulkDeleteLayersFailure>;
+    /**
+     * Updated At
+     *
+     * The map's `updated_at` after the request, to send as `expected_updated_at` with the next write.
+     */
+    updated_at?: string | null;
 };
 
 /**
@@ -9235,6 +9247,12 @@ export type MapLayerDiffRequest = {
      * Client hint only; PATCH never performs full replacement
      */
     fallback_full_replace?: boolean;
+    /**
+     * Expected Updated At
+     *
+     * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_updated_at?: string | null;
 };
 
 /**
@@ -31285,7 +31303,14 @@ export type AddLayerEndpointMapsMapIdLayersPostData = {
          */
         map_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Updated At
+         *
+         * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+         */
+        expected_updated_at?: string | null;
+    };
     url: '/maps/{map_id}/layers';
 };
 
@@ -31413,7 +31438,14 @@ export type RemoveLayerEndpointMapsMapIdLayersLayerIdDeleteData = {
          */
         layer_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Updated At
+         *
+         * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+         */
+        expected_updated_at?: string | null;
+    };
     url: '/maps/{map_id}/layers/{layer_id}';
 };
 

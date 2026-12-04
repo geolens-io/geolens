@@ -5,27 +5,44 @@ from urllib.parse import quote
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.map_layer_input import MapLayerInput
 from ...models.map_layer_response import MapLayerResponse
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 from uuid import UUID
+import datetime
 
 
 def _get_kwargs(
     map_id: UUID,
     *,
     body: MapLayerInput,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    json_expected_updated_at: None | str | Unset
+    if isinstance(expected_updated_at, Unset):
+        json_expected_updated_at = UNSET
+    elif isinstance(expected_updated_at, datetime.datetime):
+        json_expected_updated_at = expected_updated_at.isoformat()
+    else:
+        json_expected_updated_at = expected_updated_at
+    params["expected_updated_at"] = json_expected_updated_at
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/maps/{map_id}/layers".format(
             map_id=quote(str(map_id), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -111,6 +128,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: MapLayerInput,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> Response[MapLayerResponse | ProblemDetail]:
     """Add a layer to a map
 
@@ -127,6 +145,9 @@ def sync_detailed(
 
     Args:
         map_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
         body (MapLayerInput):
 
     Raises:
@@ -140,6 +161,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         map_id=map_id,
         body=body,
+        expected_updated_at=expected_updated_at,
     )
 
     response = client.get_httpx_client().request(
@@ -154,6 +176,7 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: MapLayerInput,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> MapLayerResponse | ProblemDetail | None:
     """Add a layer to a map
 
@@ -170,6 +193,9 @@ def sync(
 
     Args:
         map_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
         body (MapLayerInput):
 
     Raises:
@@ -184,6 +210,7 @@ def sync(
         map_id=map_id,
         client=client,
         body=body,
+        expected_updated_at=expected_updated_at,
     ).parsed
 
 
@@ -192,6 +219,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: MapLayerInput,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> Response[MapLayerResponse | ProblemDetail]:
     """Add a layer to a map
 
@@ -208,6 +236,9 @@ async def asyncio_detailed(
 
     Args:
         map_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
         body (MapLayerInput):
 
     Raises:
@@ -221,6 +252,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         map_id=map_id,
         body=body,
+        expected_updated_at=expected_updated_at,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -233,6 +265,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: MapLayerInput,
+    expected_updated_at: datetime.datetime | None | Unset = UNSET,
 ) -> MapLayerResponse | ProblemDetail | None:
     """Add a layer to a map
 
@@ -249,6 +282,9 @@ async def asyncio(
 
     Args:
         map_id (UUID):
+        expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller
+            read. When set and the map has changed since, nothing is written and the answer is 409
+            with `detail.code` `stale_write`. Omit it to write unconditionally.
         body (MapLayerInput):
 
     Raises:
@@ -264,5 +300,6 @@ async def asyncio(
             map_id=map_id,
             client=client,
             body=body,
+            expected_updated_at=expected_updated_at,
         )
     ).parsed

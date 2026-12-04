@@ -604,7 +604,7 @@ describe('useBuilderLayers — handleBulkUngroup (POL-09)', () => {
 describe('useBuilderLayers — handleBulkDelete (POL-09)', () => {
   it('Test 14: Success path: fires bulkDeleteLayersApi (not N separate calls)', async () => {
     const mockedBulk = vi.mocked(bulkDeleteLayersApi);
-    mockedBulk.mockResolvedValue({ deleted: ['a', 'b', 'c'], failed: [] });
+    mockedBulk.mockResolvedValue({ deleted: ['a', 'b', 'c'], failed: [], updated_at: '2026-01-01T00:00:00Z' });
 
     const layerA = makeMockLayer({ id: 'a', sort_order: 0 });
     const layerB = makeMockLayer({ id: 'b', sort_order: 1 });
@@ -625,7 +625,7 @@ describe('useBuilderLayers — handleBulkDelete (POL-09)', () => {
 
   it('Test 15: Success path: optimistically removes layers from localLayers', async () => {
     const mockedBulk = vi.mocked(bulkDeleteLayersApi);
-    mockedBulk.mockResolvedValue({ deleted: ['a', 'b'], failed: [] });
+    mockedBulk.mockResolvedValue({ deleted: ['a', 'b'], failed: [], updated_at: '2026-01-01T00:00:00Z' });
 
     const layerA = makeMockLayer({ id: 'a', sort_order: 0 });
     const layerB = makeMockLayer({ id: 'b', sort_order: 1 });
@@ -647,7 +647,7 @@ describe('useBuilderLayers — handleBulkDelete (POL-09)', () => {
 
   it('Test 16: Success path: clears expandedLayerId if it was in the selection', async () => {
     const mockedBulk = vi.mocked(bulkDeleteLayersApi);
-    mockedBulk.mockResolvedValue({ deleted: ['a'], failed: [] });
+    mockedBulk.mockResolvedValue({ deleted: ['a'], failed: [], updated_at: '2026-01-01T00:00:00Z' });
 
     const layerA = makeMockLayer({ id: 'a', sort_order: 0 });
     const layerB = makeMockLayer({ id: 'b', sort_order: 1 });
@@ -671,6 +671,7 @@ describe('useBuilderLayers — handleBulkDelete (POL-09)', () => {
     const mockedBulk = vi.mocked(bulkDeleteLayersApi);
     mockedBulk.mockResolvedValue({
       deleted: [],
+      updated_at: '2026-01-01T00:00:00Z',
       failed: [
         { id: 'a', reason: 'not_found' },
         { id: 'b', reason: 'not_found' },
@@ -704,6 +705,7 @@ describe('useBuilderLayers — handleBulkDelete (POL-09)', () => {
     const mockedBulk = vi.mocked(bulkDeleteLayersApi);
     mockedBulk.mockResolvedValue({
       deleted: [],
+      updated_at: '2026-01-01T00:00:00Z',
       failed: [
         { id: 'a', reason: 'not_found' },
         { id: 'b', reason: 'not_found' },
@@ -753,7 +755,7 @@ describe('useBuilderLayers — handleBulkDelete (POL-09)', () => {
 describe('useBuilderLayers — handleBulkDelete batched (PERF-03)', () => {
   it('Test 20: Issues exactly ONE network call for N selected layers', async () => {
     const mockedBulkDelete = vi.mocked(bulkDeleteLayersApi);
-    mockedBulkDelete.mockResolvedValue({ deleted: ['a', 'b', 'c'], failed: [] });
+    mockedBulkDelete.mockResolvedValue({ deleted: ['a', 'b', 'c'], failed: [], updated_at: '2026-01-01T00:00:00Z' });
 
     const layers = [
       makeMockLayer({ id: 'a', sort_order: 0 }),
@@ -774,7 +776,7 @@ describe('useBuilderLayers — handleBulkDelete batched (PERF-03)', () => {
 
   it('Test 21: Full success path: layers removed and toast.success fires', async () => {
     const mockedBulkDelete = vi.mocked(bulkDeleteLayersApi);
-    mockedBulkDelete.mockResolvedValue({ deleted: ['a', 'b'], failed: [] });
+    mockedBulkDelete.mockResolvedValue({ deleted: ['a', 'b'], failed: [], updated_at: '2026-01-01T00:00:00Z' });
     const successSpy = vi.spyOn(toast, 'success');
 
     const layers = [
@@ -802,6 +804,7 @@ describe('useBuilderLayers — handleBulkDelete batched (PERF-03)', () => {
     const mockedBulkDelete = vi.mocked(bulkDeleteLayersApi);
     mockedBulkDelete.mockResolvedValue({
       deleted: [],
+      updated_at: '2026-01-01T00:00:00Z',
       failed: [
         { id: 'a', reason: 'not_found' },
         { id: 'b', reason: 'not_found' },
@@ -835,6 +838,7 @@ describe('useBuilderLayers — handleBulkDelete batched (PERF-03)', () => {
     const mockedBulkDelete = vi.mocked(bulkDeleteLayersApi);
     mockedBulkDelete.mockResolvedValue({
       deleted: ['a'],
+      updated_at: '2026-01-01T00:00:00Z',
       failed: [{ id: 'b', reason: 'not_found' }],
     });
     const errorSpy = vi.spyOn(toast, 'error');
@@ -870,7 +874,7 @@ describe('useBuilderLayers — handleBulkDelete batched (PERF-03)', () => {
     mockedBulkDelete.mockImplementation(async () => {
       // Capture isDeleting value inside the async call (it should be true here)
       isDeletingDuringCall = true;
-      return { deleted: ['a'], failed: [] };
+      return { deleted: ['a'], failed: [], updated_at: '2026-01-01T00:00:00Z' };
     });
 
     const layers = [makeMockLayer({ id: 'a', sort_order: 0 })];
@@ -903,6 +907,7 @@ describe('useBuilderLayers — handleBulkDelete survivor position and group rows
     const mockedBulkDelete = vi.mocked(bulkDeleteLayersApi);
     mockedBulkDelete.mockResolvedValue({
       deleted: ['a'],
+      updated_at: '2026-01-01T00:00:00Z',
       failed: [{ id: 'b', reason: 'concurrent_edit' }],
     });
 
@@ -928,7 +933,7 @@ describe('useBuilderLayers — handleBulkDelete survivor position and group rows
 
   it('bulk-deleting every child of a folder group prunes the empty group row (fix #767)', async () => {
     const mockedBulkDelete = vi.mocked(bulkDeleteLayersApi);
-    mockedBulkDelete.mockResolvedValue({ deleted: ['child-a', 'child-b'], failed: [] });
+    mockedBulkDelete.mockResolvedValue({ deleted: ['child-a', 'child-b'], failed: [], updated_at: '2026-01-01T00:00:00Z' });
 
     const marker = {
       builder: { folderGroupId: 'g1', folderGroupName: 'Group 1' },

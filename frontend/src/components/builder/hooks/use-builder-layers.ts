@@ -22,7 +22,8 @@ import {
 } from '@/components/builder/builder-camera';
 import { deepEqual } from '@/lib/deep-equal';
 import type { MapBasemapConfig, MapBookmark, MapLayerResponse, MapResponse, MapTerrainConfig, StyleConfig } from '@/types/api';
-import type { useAddLayer, useRemoveLayer } from '@/hooks/use-maps';
+import { toastMapWriteFailed, type useAddLayer, type useRemoveLayer } from '@/hooks/use-maps';
+import { adoptMapWriteVersion, forgetMapWriteVersion, mapWriteVersion } from '@/lib/builder/map-write-version';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
@@ -43,7 +44,7 @@ import {
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 // Cohesive handler clusters live in focused hooks; this hook composes them.
 import { useFolderGroupLayers } from '@/components/builder/hooks/use-folder-group-layers';
-import { useBulkLayerActions, restoreFailedLayers } from '@/components/builder/hooks/use-bulk-layer-actions';
+import { useBulkLayerActions, layersStillOnServer, restoreFailedLayers } from '@/components/builder/hooks/use-bulk-layer-actions';
 import { useTerrainLayers } from '@/components/builder/hooks/use-terrain-layers';
 import { useRenderModeLayers } from '@/components/builder/hooks/use-render-mode-layers';
 import { useLayerStyleClipboard } from '@/components/builder/hooks/use-layer-style-clipboard';
@@ -143,6 +144,27 @@ export function useBuilderLayers(
   const liveCameraRef = useRef<CameraSample | null>(null);
   const mapDataRef = useRef(mapData);
   mapDataRef.current = mapData;
+  // The cached updated_at last taken as the write version. A cache write that
+  // leaves it unchanged (a visibility or group answer without one) carries no
+  // version, so the one this tab's own write returned stands.
+  const adoptedUpdatedAtRef = useRef<string | undefined>(undefined);
+  // Layers whose DELETE is in flight. A detail fetched before it commits
+  // still lists them, and showing them again would let the next save add
+  // them back.
+  const pendingRemovalsRef = useRef(new Set<string>());
+  // The layers of the latest detail the builder took as its base: a refused
+  // removal restores only rows it still lists.
+  const acceptedLayersRef = useRef<MapLayerResponse[]>([]);
+  // A new object per map visit, so a write that settles after the builder
+  // left its map, or left and came back, leaves the draft alone.
+  const visit = useMemo(() => ({ mapId }), [mapId]);
+  const visitRef = useRef(visit);
+  visitRef.current = visit;
+  // Leaving the builder ends the visit too.
+  useEffect(() => {
+    visitRef.current = visit;
+    return () => { visitRef.current = { mapId: undefined }; };
+  }, [visit]);
   const [cameraUnsaved, setCameraUnsaved] = useState<boolean | null>(null);
   const hasUnsavedChanges = hasUnsavedEdits || cameraUnsaved === true;
   // The camera the current map opened at, until the camera leaves it: its
@@ -237,9 +259,9 @@ export function useBuilderLayers(
       // Taken after the save's own cache write, so only data delivered later
       // lifts the fence. The refetch makes sure some arrives, even after a
       // failure, without restarting one already in flight.
-      settle: (id) => {
+      settle: (id, { refetch = true } = {}) => {
         saveFenceRef.current.set(id, detailDataVersion(queryClient, id));
-        void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(id) }, { cancelRefetch: false });
+        if (refetch) void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(id) }, { cancelRefetch: false });
       },
     }),
     [queryClient],
@@ -310,6 +332,8 @@ export function useBuilderLayers(
     savedLayerBaselineRef,
     saveBaselineSyncRef,
     copiedStyleRef,
+    pendingRemovalsRef,
+    acceptedLayersRef,
   });
 
   // Folder-group handlers (create / rename / ungroup / toggle-vis /
@@ -383,6 +407,9 @@ export function useBuilderLayers(
   useEffect(() => {
     if (mapData && !initializedRef.current) {
       const hydrated = hydrateFolderGroupLayers(mapData.layers ?? []);
+      adoptedUpdatedAtRef.current = mapData.updated_at;
+      adoptMapWriteVersion(mapData.id, mapData.updated_at);
+      acceptedLayersRef.current = hydrated.layers;
       setLocalLayers(hydrated.layers);
       layersMapIdRef.current = mapData.id;
       setLayersMapId(mapData.id);
@@ -404,6 +431,16 @@ export function useBuilderLayers(
     }
   }, [mapData]);
 
+  // Builder writes name a version only while the builder shows their map.
+  const openMapId = mapData?.id;
+  useEffect(() => {
+    if (!openMapId) return;
+    if (mapWriteVersion(openMapId) === undefined) {
+      adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at);
+    }
+    return () => forgetMapWriteVersion(openMapId);
+  }, [openMapId]);
+
   // Clean up the freshLayerId timeout on unmount.
   useEffect(() => () => {
     if (freshLayerTimeoutRef.current) clearTimeout(freshLayerTimeoutRef.current);
@@ -419,7 +456,18 @@ export function useBuilderLayers(
     savedLayerBaselineRef.current = hydrated.layers;
     // A dirty map keeps its edits; only the clean check learns the saved layers.
     if (hasUnsavedChanges) return;
-    setLocalLayers(hydrated.layers);
+    // The edits now start from this version, so writes name it. Taken as
+    // given, never compared: a transaction that started first can commit last
+    // with an earlier timestamp.
+    if (mapData && mapData.updated_at !== adoptedUpdatedAtRef.current) {
+      adoptedUpdatedAtRef.current = mapData.updated_at;
+      adoptMapWriteVersion(mapData.id, mapData.updated_at);
+    }
+    acceptedLayersRef.current = hydrated.layers;
+    const pending = pendingRemovalsRef.current;
+    setLocalLayers(
+      pending.size === 0 ? hydrated.layers : pruneEmptyFolderGroups(hydrated.layers.filter((l) => !pending.has(l.id))),
+    );
     layersMapIdRef.current = mapData?.id ?? null;
     setLayersMapId(mapData?.id ?? null);
     setGroupMeta({
@@ -658,12 +706,13 @@ export function useBuilderLayers(
     const previousTerrainConfig = localTerrainConfig;
     const remainingAfterRemove = previousLayers.filter((l) => l.id !== layerId);
     const clearedTerrainOnRemove = shouldClearTerrainOnDelete(remainingAfterRemove, localTerrainConfig);
+    const clearedTerrain: MapTerrainConfig = {
+      enabled: false,
+      source_dataset_id: null,
+      exaggeration: normalizeTerrainExaggeration(localTerrainConfig?.exaggeration),
+    };
     if (clearedTerrainOnRemove) {
-      setLocalTerrainConfig((prev) => ({
-        enabled: false,
-        source_dataset_id: null,
-        exaggeration: normalizeTerrainExaggeration(prev?.exaggeration),
-      }));
+      setLocalTerrainConfig(clearedTerrain);
       setHasUnsavedChanges(true);
       toast.success(t('toasts.terrainDisabledSourceRemoved'));
     }
@@ -672,36 +721,47 @@ export function useBuilderLayers(
     // before the mutation so they disappear with the user action. Deduped
     // sources stay for the next syncFromState to prune by reference count.
     removePerLayerCompanions(mapInstanceRef.current, [layerId]);
-    removeLayerMutation.mutate(
-      { mapId, layerId },
-      {
-        onSuccess: () => {
-          // Keep a stale savedLayerBaselineRef from blocking a React-Query refetch.
-          savedLayerBaselineRef.current = savedLayerBaselineRef.current.filter(
-            (l) => l.id !== layerId,
-          );
-          // Prune the save-diff baseline even while dirty so the next save
-          // doesn't request removal of a row the server already dropped.
-          saveBaselineSyncRef.current?.remove([layerId]);
-          toast.success(t('toasts.layerRemoved'));
-        },
-        onError: () => {
-          // Rollback: re-insert the failed layer. Not previousLayers wholesale:
-          // a concurrent edit (e.g. handleAddDataset onSuccess landing while the
-          // DELETE was in flight) must survive, or the next save diff would ask
-          // the server to DELETE the just-added layer.
-          setLocalLayers((current) =>
-            restoreFailedLayers(current, previousLayers, new Set([layerId])),
-          );
-          // Restore terrain_config if the optimistic delete cleared it.
-          if (clearedTerrainOnRemove) {
-            setLocalTerrainConfig(previousTerrainConfig);
-          }
-          toast.error(t('toasts.layerRemoveFailed'));
-        },
+    const issuedIn = visitRef.current;
+    const acceptedAtStart = acceptedLayersRef.current;
+    pendingRemovalsRef.current.add(layerId);
+    // Each removal settles on its own promise: a second mutate() call replaces
+    // the first one's per-call callbacks.
+    removeLayerMutation.mutateAsync({ mapId, layerId }).finally(() => {
+      pendingRemovalsRef.current.delete(layerId);
+    }).then(
+      () => {
+        // Keep a stale savedLayerBaselineRef from blocking a React-Query refetch.
+        savedLayerBaselineRef.current = savedLayerBaselineRef.current.filter(
+          (l) => l.id !== layerId,
+        );
+        // Prune the save-diff baseline even while dirty so the next save
+        // doesn't request removal of a row the server already dropped.
+        saveBaselineSyncRef.current?.remove([layerId]);
+        toast.success(t('toasts.layerRemoved'));
+      },
+      (err) => {
+        toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed');
+        // The builder moved to another map; refetch this one when reopened.
+        if (visitRef.current !== issuedIn) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
+          return;
+        }
+        // Rollback: re-insert the failed layer. Not previousLayers wholesale:
+        // a concurrent edit (e.g. handleAddDataset onSuccess landing while the
+        // DELETE was in flight) must survive, or the next save diff would ask
+        // the server to DELETE the just-added layer.
+        const restore = layersStillOnServer(
+          new Set([layerId]), acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
+        );
+        setLocalLayers((current) => restoreFailedLayers(current, previousLayers, restore));
+        // Restore terrain_config if the optimistic delete cleared it and
+        // the user hasn't set terrain since.
+        if (clearedTerrainOnRemove) {
+          setLocalTerrainConfig((current) => (current === clearedTerrain ? previousTerrainConfig : current));
+        }
       },
     );
-  }, [mapId, mapInstanceRef, removeLayerMutation, localTerrainConfig, saveBaselineSyncRef, t]);
+  }, [mapId, mapInstanceRef, removeLayerMutation, localTerrainConfig, saveBaselineSyncRef, t, queryClient]);
 
   const handleAddDataset = useCallback(
     (
@@ -828,11 +888,11 @@ export function useBuilderLayers(
               }, 200);
             }
           },
-          onError: () => {
+          onError: (err) => {
             // The analysis add-to-map guard settles in useAddLayer's global
             // callbacks (use-maps.ts); per-call callbacks are dropped when a
             // second add overlaps on the shared mutation observer.
-            toast.error(t('toasts.layerAddFailed'));
+            toastMapWriteFailed(err, 'builder:toasts.layerAddFailed');
           },
         },
       );
@@ -968,8 +1028,8 @@ export function useBuilderLayers(
           }
           toast.success(t('toasts.layerDuplicated'));
         },
-        onError: () => {
-          toast.error(t('toasts.layerAddFailed'));
+        onError: (err) => {
+          toastMapWriteFailed(err, 'builder:toasts.layerAddFailed');
         },
       },
     );

@@ -13,6 +13,8 @@ from contextvars import ContextVar
 from typing import Any, Optional
 from urllib.parse import quote
 
+import httpx
+
 from . import styles
 from .client import APIError, GeoLensReadOnlyAPI, _id_segment
 
@@ -21,6 +23,7 @@ AUTHOR_KEY_NEEDED = (
     "GEOLENS_API_KEY, and that key can change only the maps it created."
 )
 BLANK_BASEMAP = "blank"
+MAP_UPDATED_AT_HEADER = "X-GeoLens-Map-Updated-At"
 # Set by the tool wrapper when the MCP request is cancelled; the worker thread
 # carries on, so every write checks it first.
 CANCELLED: ContextVar[Optional[threading.Event]] = ContextVar(
@@ -44,6 +47,14 @@ def _columns(column_info: Any) -> dict[str, str]:
     }
 
 
+def _expecting(updated_at: Any, body: dict[str, Any]) -> dict[str, Any]:
+    """*body* naming the map version the call read, so a map changed since
+    answers 409 rather than losing that change; unchanged without one."""
+    if not isinstance(updated_at, str):
+        return body
+    return {**body, "expected_updated_at": updated_at}
+
+
 class GeoLensAPI(GeoLensReadOnlyAPI):
     """The read calls plus map authoring.
 
@@ -55,10 +66,15 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
     _author_key: Optional[bool] = None
 
     def _write(self, method: str, path: str, body: dict[str, Any]) -> Any:
+        return self._write_response(method, path, body).json()
+
+    def _write_response(
+        self, method: str, path: str, body: dict[str, Any]
+    ) -> httpx.Response:
         event = CANCELLED.get()
         if event is not None and event.is_set():
             raise RuntimeError("The request was cancelled; nothing more was written.")
-        return self._request(method, path, json=body, denied=AUTHOR_KEY_NEEDED)
+        return self._send(method, path, json=body, denied=AUTHOR_KEY_NEEDED)
 
     def _require_author_key(self) -> None:
         """Refuse unless the configured credential is a map_author API key."""
@@ -231,7 +247,8 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
         body: dict[str, Any] = {"dataset_id": dataset_segment}
         if popup_fields is not None:
             body["popup_config"] = styles.popup_config(popup_fields, columns, None)
-        layer = self._write("POST", f"/maps/{map_segment}/layers", body)
+        added = self._write_response("POST", f"/maps/{map_segment}/layers", body)
+        layer = added.json()
         result = {
             "map_id": map_segment,
             "layer_id": layer.get("id"),
@@ -246,7 +263,13 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
         )
         patch = {"id": layer.get("id"), "paint": paint, "style_config": config}
         try:
-            self._write("PATCH", f"/maps/{map_segment}/layers", {"updated": [patch]})
+            self._write(
+                "PATCH",
+                f"/maps/{map_segment}/layers",
+                _expecting(
+                    added.headers.get(MAP_UPDATED_AT_HEADER), {"updated": [patch]}
+                ),
+            )
         except RuntimeError as exc:
             raise RuntimeError(
                 f"Layer {layer.get('id')} was added, but its style was not set: {exc}"
@@ -291,7 +314,11 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
             patch["popup_config"] = styles.popup_config(
                 popup_fields, columns, layer.get("popup_config")
             )
-        self._write("PATCH", f"/maps/{map_segment}/layers", {"updated": [patch]})
+        self._write(
+            "PATCH",
+            f"/maps/{map_segment}/layers",
+            _expecting(detail.get("updated_at"), {"updated": [patch]}),
+        )
         return {
             "map_id": map_segment,
             "layer_id": layer_segment,
