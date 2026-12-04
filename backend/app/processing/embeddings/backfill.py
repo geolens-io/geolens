@@ -407,12 +407,9 @@ async def _raise_on_pin_drift(
     pinned_column_dims: int | None,
     error: type[RuntimeError] = RuntimeError,
 ) -> None:
-    """Stop the run if AI was switched off or the pinned configuration moved."""
+    """Stop the run if the pinned configuration moved."""
     drift = await _pinned_config_drift(session, pinned, pinned_column_dims)
     if drift is None:
-        # Last, after every await the drift check makes, so nothing but the
-        # provider call follows this read.
-        await _raise_if_ai_disabled(session, processed)
         return
     logger.error("backfill_aborted_pin_drift", detail=drift, processed=processed)
     raise error(
@@ -458,6 +455,9 @@ async def _retry_batch_per_record(
                 pinned_column_dims=pinned_column_dims,
                 error=_PinDrift,
             )
+            # After the drift check's awaits, so only the provider call follows.
+            # Not repeated after the call: a vector already paid for is kept.
+            await _raise_if_ai_disabled(session, created + made)
             [vector] = await generate_embeddings_batch(
                 [content],
                 session,
@@ -809,6 +809,9 @@ async def backfill_embeddings(
         await _raise_on_pin_drift(
             session, pinned, created, pinned_column_dims=pinned_column_dims
         )
+        # After the drift check's awaits, so only the provider call follows.
+        # Not repeated after the call: a batch already paid for is committed.
+        await _raise_if_ai_disabled(session, created)
 
         batch = items[start : start + _BATCH_SIZE]
         try:

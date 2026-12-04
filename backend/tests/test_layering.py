@@ -1457,7 +1457,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/persistent_config.py": 1256,
     # Backfill batches share vector/model validation and progress/cancellation
     # semantics.
-    "backend/app/processing/embeddings/backfill.py": 934,
+    "backend/app/processing/embeddings/backfill.py": 937,
     # Reupload preview, compatibility, the file and service review, and staged
     # commit share an endpoint lifecycle and the capability its jobs record.
     "backend/app/modules/catalog/datasets/api/router_reupload.py": 1787,
