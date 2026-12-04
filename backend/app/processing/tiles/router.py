@@ -746,20 +746,32 @@ def _apply_stretch_rescale(render_params: str, rescale_parts: list[str]) -> str:
     return "&".join(kept + rescale_parts)
 
 
-def _data_range_rescale(bands: list[dict], n_bands: int) -> list[str]:
+def _data_range_rescale(
+    bands: list[dict], n_bands: int, dtype: str | None = None
+) -> list[str]:
     """Return ``rescale=min,max`` fragments over each band's data range.
 
-    Empty when any of the first ``n_bands`` has no usable range, so the caller
-    keeps the dtype rescale for every band rather than mixing the two.
+    A band without a usable range makes the result empty, so the caller keeps
+    the dtype rescale for every band. With an integer ``dtype`` that band
+    instead takes the dtype's own range and the others keep theirs, because
+    Titiler stretches every band to the first range when given fewer values.
     """
+    dt = (dtype or "").lower()
+    fallback = None if dt in _FLOAT_DTYPES or dt not in _DTYPE_MAX else _DTYPE_MAX[dt]
     parts: list[str] = []
-    for b in bands[:n_bands]:
+    measured = 0
+    for i in range(n_bands):
+        b = bands[i] if i < len(bands) else {}
         lo, hi = b.get("min"), b.get("max")
         if lo is None or hi is None or not (lo < hi):
-            return []
+            if fallback is None:
+                return []
+            lo, hi = 0, fallback
+        else:
+            measured += 1
         # A literal "+" in an exponent would be read as a space in the query.
         parts.append(f"rescale={quote(str(lo))},{quote(str(hi))}")
-    return parts if len(parts) == n_bands else []
+    return parts if measured else []
 
 
 def _require_tile_tenant_context() -> str | None:
@@ -1246,7 +1258,9 @@ async def raster_auth_check(
             render_params = f"{render_params}&nodata={nodata_param}"
     elif storage_backend == "remote" and (
         stats_rescale := _data_range_rescale(
-            meta.band_info or [], 3 if (meta.band_count or 1) >= 3 else 1
+            meta.band_info or [],
+            3 if (meta.band_count or 1) >= 3 else 1,
+            meta.dtype,
         )
     ):
         # A remote STAC import rescales to the actual data min/max instead of
