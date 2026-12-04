@@ -121,6 +121,76 @@ async def test_a_patch_that_changes_nothing_leaves_the_version_alone(
     assert other_tab.status_code == 200, other_tab.text
 
 
+async def test_an_attribute_edit_waiting_on_the_catalog_lock_keeps_the_other_marker(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
+    attribute = AttributeMetadata(
+        dataset_id=dataset.id, field_name="depth", data_type="integer"
+    )
+    test_db_session.add(attribute)
+    await test_db_session.commit()
+    attribute_id = attribute.id
+    record_id = dataset.record_id
+
+    await test_db_session.execute(
+        update(Record).where(Record.id == record_id).values(title="held")
+    )
+    write = asyncio.create_task(
+        client.patch(
+            f"/datasets/{dataset.id}/attributes/{attribute_id}",
+            json={"units": "m"},
+            headers=admin_auth_header,
+        )
+    )
+    try:
+        await _wait_for_a_blocked_writer(test_db_session)
+        await test_db_session.execute(
+            update(AttributeMetadata)
+            .where(AttributeMetadata.id == attribute_id)
+            .values(title="Depth", user_modified_fields=["title"])
+        )
+        await test_db_session.commit()
+    finally:
+        await test_db_session.rollback()
+    resp = await asyncio.wait_for(write, timeout=20)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["title"] == "Depth"
+    assert sorted(resp.json()["user_modified_fields"]) == ["title", "units"]
+
+
+async def test_a_patch_repeating_a_stale_value_waits_for_the_lock_and_writes(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
+    await test_db_session.execute(
+        update(Dataset).where(Dataset.id == dataset.id).values(quality_statement="A")
+    )
+    await test_db_session.commit()
+
+    await test_db_session.execute(
+        update(Dataset).where(Dataset.id == dataset.id).values(quality_statement="B")
+    )
+    write = asyncio.create_task(
+        client.patch(
+            f"/datasets/{dataset.id}",
+            json={"quality_statement": "A"},
+            headers=admin_auth_header,
+        )
+    )
+    try:
+        await _wait_for_a_blocked_writer(test_db_session)
+        await test_db_session.commit()
+    finally:
+        await test_db_session.rollback()
+    resp = await asyncio.wait_for(write, timeout=20)
+
+    assert resp.status_code == 200, resp.text
+    read = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+    assert read.json()["quality_statement"] == "A"
+
+
 async def test_a_write_without_an_expected_version_is_unconditional(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ) -> None:
@@ -552,73 +622,3 @@ async def test_a_map_image_upload_held_before_a_layer_move_is_refused_after(
     assert resp.json()["detail"]["code"] == "stale_write"
     image = await client.get(f"/maps/{map_id}/{endpoint}/", headers=admin_auth_header)
     assert image.status_code == 404
-
-
-async def test_an_attribute_edit_waiting_on_the_catalog_lock_keeps_the_other_marker(
-    client: AsyncClient, admin_auth_header: dict, test_db_session
-) -> None:
-    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
-    attribute = AttributeMetadata(
-        dataset_id=dataset.id, field_name="depth", data_type="integer"
-    )
-    test_db_session.add(attribute)
-    await test_db_session.commit()
-    attribute_id = attribute.id
-    record_id = dataset.record_id
-
-    await test_db_session.execute(
-        update(Record).where(Record.id == record_id).values(title="held")
-    )
-    write = asyncio.create_task(
-        client.patch(
-            f"/datasets/{dataset.id}/attributes/{attribute_id}",
-            json={"units": "m"},
-            headers=admin_auth_header,
-        )
-    )
-    try:
-        await _wait_for_a_blocked_writer(test_db_session)
-        await test_db_session.execute(
-            update(AttributeMetadata)
-            .where(AttributeMetadata.id == attribute_id)
-            .values(title="Depth", user_modified_fields=["title"])
-        )
-        await test_db_session.commit()
-    finally:
-        await test_db_session.rollback()
-    resp = await asyncio.wait_for(write, timeout=20)
-
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["title"] == "Depth"
-    assert sorted(resp.json()["user_modified_fields"]) == ["title", "units"]
-
-
-async def test_a_patch_repeating_a_stale_value_waits_for_the_lock_and_writes(
-    client: AsyncClient, admin_auth_header: dict, test_db_session
-) -> None:
-    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
-    await test_db_session.execute(
-        update(Dataset).where(Dataset.id == dataset.id).values(quality_statement="A")
-    )
-    await test_db_session.commit()
-
-    await test_db_session.execute(
-        update(Dataset).where(Dataset.id == dataset.id).values(quality_statement="B")
-    )
-    write = asyncio.create_task(
-        client.patch(
-            f"/datasets/{dataset.id}",
-            json={"quality_statement": "A"},
-            headers=admin_auth_header,
-        )
-    )
-    try:
-        await _wait_for_a_blocked_writer(test_db_session)
-        await test_db_session.commit()
-    finally:
-        await test_db_session.rollback()
-    resp = await asyncio.wait_for(write, timeout=20)
-
-    assert resp.status_code == 200, resp.text
-    read = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
-    assert read.json()["quality_statement"] == "A"
