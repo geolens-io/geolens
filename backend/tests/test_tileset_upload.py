@@ -51,6 +51,7 @@ from app.processing.ingest.tasks_tileset import unpack_tileset
 from app.processing.ingest.tileset import Tileset, TilesetLayout, inspect_tileset
 from app.processing.raster.models import DatasetAsset
 from tests.factories import create_user
+from tests.test_import_commit_admission import read_before_the_upload_was_bound
 from tests.test_publish_followups import followups as followups
 from tests.test_raster_replace_1221 import _ack_lost_on_publish, _publish_commit_lost
 from tests.tiles3d_archives import (
@@ -755,6 +756,25 @@ async def test_the_unpacked_total_is_checked_again_at_commit(
     assert resp.status_code == 413, resp.text
     assert queued == []
     assert (await load_job(test_db_session, job_id)).status == "pending"
+
+
+async def test_a_commit_that_read_the_job_before_its_file_was_bound_is_refused(
+    client: AsyncClient, test_db_session, uploader, queued
+) -> None:
+    """The commit is refused and the job stays pending; a retry checks the unpacked total."""
+    headers, _ = uploader
+    job_id = (await upload(client, headers, compressible_zip())).json()["job_id"]
+
+    with _quota(400_000):
+        with read_before_the_upload_was_bound():
+            raced = await commit(client, headers, job_id)
+        assert raced.status_code == 400, raced.text
+        assert (await load_job(test_db_session, job_id)).status == "pending"
+
+        retried = await commit(client, headers, job_id)
+
+    assert retried.status_code == 413, retried.text
+    assert queued == []
 
 
 async def test_the_publish_reservation_refuses_an_overshoot(

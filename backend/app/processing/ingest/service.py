@@ -362,12 +362,15 @@ async def admit_import_commit(
     db: AsyncSession,
     job: IngestJob,
     attempt_id: uuid.UUID | None,
+    file_path: str | None,
     commit_metadata: dict,
     publisher: uuid.UUID,
 ) -> None:
     """Commit an import commit's metadata onto its job, or raise 400 when another writer took it.
 
-    ``publisher`` is the committing account, which the dataset will belong to.
+    ``file_path`` is the path the caller read, and sized any quota check
+    from, before this lock. ``publisher`` is the committing account, which
+    the dataset will belong to.
 
     The row lock orders concurrent commits of one upload, and the dispatch
     marker rides this commit, so a later one finds the job taken. It also
@@ -387,8 +390,10 @@ async def admit_import_commit(
         )
     # A presigned upload has no file_path until its completion call. Marking
     # it committed now would leave nothing to dispatch and refuse every later
-    # commit, and completion takes this same row lock to bind the path.
-    if not job.file_path and not job.source_url:
+    # commit, and completion takes this same row lock to bind the path. A
+    # path bound after the caller's read was never sized against the quota;
+    # a retry reads and sizes it.
+    if job.file_path != file_path or (not job.file_path and not job.source_url):
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
