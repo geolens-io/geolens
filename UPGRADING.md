@@ -276,9 +276,17 @@ run (`locked`, `changed`); run it again to pick those up.
 Some skips need you to decide:
 
 - `restore_audit_missing`: the restore's audit entry is gone, which an audit
-  retention setting can cause. Open the dataset's version history. If the
-  version it was restored from is a table you registered, delete the dataset
-  and register the table again. The delete leaves your table in place.
+  retention setting can cause.
+- `restored_version_unrecorded`: the version the dataset was restored from
+  doesn't record whether it came from a registration. Versions kept before
+  1.27, and rows an earlier migration wrote, look like this.
+
+  For either, open the dataset's version history. If the version it was
+  restored from is a table you registered, you can leave the dataset as it is,
+  read as a copy, or delete it and register the table again. The delete leaves
+  your table in place, but it also discards the dataset's metadata, map layers,
+  collection memberships, shares and kept versions, and the new dataset gets a
+  new id.
 - `relation_missing`: nothing holds the dataset's table name any more. Delete
   the dataset, or put the table back and run the command again.
 - `analysis_output`: the dataset is an analysis result that was replaced and
