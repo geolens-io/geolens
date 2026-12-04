@@ -128,3 +128,67 @@ async def test_the_oauth_client_dials_the_pinned_ip(monkeypatch):
 
     assert connected == [("93.184.216.34", "idp.example.com")]
     assert response.url.host == "idp.example.com"
+
+
+@pytest.mark.anyio
+@_GUARDS
+async def test_second_hostname_at_same_ip_opens_its_own_connection(
+    monkeypatch, guard, http
+):
+    """Two hostnames resolving to one address never share a pooled connection."""
+    import asyncio
+
+    accepted = 0
+
+    async def _serve(reader, writer):
+        nonlocal accepted
+        accepted += 1
+        try:
+            while await reader.readuntil(b"\r\n\r\n"):
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(_serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+
+    async def _resolve(host, port):
+        return "127.0.0.1"
+
+    monkeypatch.setattr(sec, "_resolve_and_validate", _resolve)
+    try:
+        async with guard() as transport:
+            for name in ("first.example.test", "second.example.test"):
+                req = http.Request("GET", f"http://{name}:{port}/")
+                resp = await transport.handle_async_request(req)
+                await resp.aread()
+                await resp.aclose()
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert accepted == 2
+
+
+def _pool(transport):
+    return transport._pool
+
+
+@pytest.mark.anyio
+async def test_safe_client_and_httpx2_transport_keep_no_idle_connections():
+    client = sec.make_safe_client()
+    assert _pool(client._transport)._max_keepalive_connections == 0
+    await client.aclose()
+    assert _pool(sec.make_safe_httpx2_transport())._max_keepalive_connections == 0
+
+
+@pytest.mark.anyio
+async def test_relay_client_keeps_connections_alive():
+    from app.platform.http import remote_raster
+
+    client = remote_raster._client()
+    assert _pool(client._transport)._max_keepalive_connections == 20
+    await client.aclose()
+    remote_raster._clients.clear()
