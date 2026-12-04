@@ -180,7 +180,7 @@ class TestConvertToCogCrsAssignment:
         )
         # The flag must precede the positional input/output pair, or GDAL reads
         # it as a file name.
-        assert cmd.index("-a_srs") < cmd.index(str(dst))
+        assert cmd.index("-a_srs") < cmd.index(str(src))
         # The clamps ride on whichever process carries the work.
         _assert_clamps(env)
 

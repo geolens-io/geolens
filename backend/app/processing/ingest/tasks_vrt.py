@@ -716,6 +716,7 @@ async def ingest_vrt(
             vrt_path,
             resolution_strategy,
             is_dem=_vrt_members_are_dem(ordered_assets),
+            member_names=[str(asset.dataset_id) for asset in ordered_assets],
         )
         overview_paths = await asyncio.to_thread(add_vrt_overview, vrt_path)
         overview_paths = await keep_overview_if_it_fits(
@@ -1311,6 +1312,7 @@ async def _build_regenerated_vrt(
         vrt_path,
         plan.resolution_strategy,
         is_dem=plan.is_dem,
+        member_names=[str(asset.dataset_id) for asset in plan.ordered_assets],
     )
     overview_paths = await asyncio.to_thread(add_vrt_overview, vrt_path)
     async with async_session() as session:

@@ -15,6 +15,7 @@ export const INTERNAL_FAILURE_REASON = 'internal_error';
 const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   abandoned: 'errors.jobFailureRefreshAbandoned',
   analysis_worker_shutdown: 'errors.jobFailureAnalysisWorkerShutdown',
+  arcgis_layer_too_large: 'errors.jobFailureArcgisLayerTooLarge',
   arcgis_wfs_count_unavailable: 'errors.jobFailureArcgisWfsCountUnavailable',
   arcgis_wfs_repeated: 'errors.jobFailureArcgisWfsRepeated',
   arcgis_wfs_short: 'errors.jobFailureArcgisWfsShort',
@@ -46,6 +47,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   pointcloud_no_crs: 'errors.uploadPointCloudNoCrs',
   pointcloud_not_copc: 'errors.uploadPointCloudNotCopc',
   public_visibility_restricted: 'errors.jobFailurePublicVisibilityRestricted',
+  raster_multiple_images: 'errors.jobFailureRasterMultipleImages',
   refresh_origin_unsupported: 'errors.jobFailureRefreshOriginUnsupported',
   review_required: 'errors.jobFailureReviewRequired',
   scheduled_claim_expired: 'errors.jobFailureScheduledClaimExpired',
@@ -59,14 +61,24 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   stale_never_queued: 'errors.jobFailureStaleNeverQueued',
   upload_abandoned: 'errors.jobFailureUploadAbandoned',
   user_cancelled: 'errors.jobFailureUserCancelled',
+  vrt_member_band_count_differs: 'errors.jobFailureVrtMemberBandCountDiffers',
+  vrt_member_below_one_pixel: 'errors.jobFailureVrtMemberBelowOnePixel',
+  vrt_member_color_interpretation_differs: 'errors.jobFailureVrtMemberColorInterpretationDiffers',
+  vrt_member_color_table_differs: 'errors.jobFailureVrtMemberColorTableDiffers',
+  vrt_member_crs_differs: 'errors.jobFailureVrtMemberCrsDiffers',
+  vrt_member_data_type_differs: 'errors.jobFailureVrtMemberDataTypeDiffers',
+  vrt_member_not_north_up: 'errors.jobFailureVrtMemberNotNorthUp',
+  vrt_member_rejected: 'errors.jobFailureVrtMemberRejected',
+  vrt_member_unreadable: 'errors.jobFailureVrtMemberUnreadable',
   wfs_short: 'errors.jobFailureWfsShort',
   worker_lost: 'errors.jobFailureWorkerLost',
 };
 
 /**
  * The server's sentences that carry values (`GEOMETRY_BUILD_SENTENCES` in
- * backend/app/core/geometry_build_errors.py, `{name}` there, `{{name}}` here),
- * so the values can be read back out of a stored reason.
+ * backend/app/core/geometry_build_errors.py and the `FixedReason` templates the
+ * backend fills in, `{name}` there, `{{name}}` here), so the values can be read
+ * back out of a stored reason.
  */
 const FIXED_FAILURE_SENTENCES: Record<string, string> = {
   geometry_columns_missing:
@@ -81,6 +93,28 @@ const FIXED_FAILURE_SENTENCES: Record<string, string> = {
   geometry_wkt_invalid: "{{rows}} row(s) contain invalid WKT geometry or coordinates outside finite values",
   geometry_wkt_mixed_dimensions:
     "The WKT column mixes coordinate dimensions ({{dimensions}}), so no geometry was built. Give every row the same dimensions.",
+  arcgis_layer_too_large:
+    "The ArcGIS layer reports {{count}} features, more than an import can hold ({{limit}}).",
+  raster_multiple_images:
+    "The file holds {{images}} images (TIFF pages, a thumbnail page included, or subdatasets), so it was not imported: save each image you need as its own file and upload it on its own.",
+  vrt_member_band_count_differs:
+    "The VRT was not built: member {{first}} has a different number of bands from member(s) {{members}}.",
+  vrt_member_below_one_pixel:
+    "The VRT was not built: member(s) {{members}} would be left out of it, as a member smaller than one pixel at the chosen resolution is.",
+  vrt_member_color_interpretation_differs:
+    "The VRT was not built: member {{first}} has a different band color interpretation from member(s) {{members}}.",
+  vrt_member_color_table_differs:
+    "The VRT was not built: member {{first}} has a different color table from member(s) {{members}}.",
+  vrt_member_crs_differs:
+    "The VRT was not built: member {{first}} has a different coordinate reference system from member(s) {{members}}.",
+  vrt_member_data_type_differs:
+    "The VRT was not built: member {{first}} has a different band data type from member(s) {{members}}.",
+  vrt_member_not_north_up:
+    "The VRT was not built: member(s) {{members}} are not georeferenced north-up without rotation, as every member of a mosaic must be.",
+  vrt_member_rejected:
+    "The VRT was not built: member(s) {{members}} can't be combined with member {{first}}.",
+  vrt_member_unreadable:
+    "The VRT was not built: member(s) {{members}} could not be opened.",
 };
 
 /** The values ``template`` names, read out of ``reason``, or undefined when it doesn't match. */

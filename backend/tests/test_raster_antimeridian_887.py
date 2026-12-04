@@ -558,6 +558,12 @@ class TestSeamDecisionOpensNothing:
     _STALL_SECONDS = 6.0
     _ELAPSED_BUDGET = 2.0
 
+    @pytest.fixture(autouse=True)
+    def _canned_xml_names_no_member(self, monkeypatch):
+        """The stand-in gdalbuildvrt writes fixed XML that names none of the
+        requested sources, which the build would refuse as members left out."""
+        monkeypatch.setattr(vrt_module, "_absent_members", lambda *_args: [])
+
     def _stalling_server(self, requested: list[str]):
         stall = self._STALL_SECONDS
 
@@ -729,6 +735,12 @@ class TestSeamFrameRewrite:
     Rebuilding the seam case by hand instead would lose what GDAL writes into
     each source: nodata, colour interpretation and masks.
     """
+
+    @pytest.fixture(autouse=True)
+    def _canned_xml_names_no_member(self, monkeypatch):
+        """The stand-in gdalbuildvrt writes fixed XML that names none of the
+        requested sources, which the build would refuse as members left out."""
+        monkeypatch.setattr(vrt_module, "_absent_members", lambda *_args: [])
 
     def _tiles(self, tmp_path, lon_pairs, *, epsg=4326):
         return [

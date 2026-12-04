@@ -1463,14 +1463,14 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
-    "backend/app/processing/ingest/tasks_vrt.py": 1995,
+    "backend/app/processing/ingest/tasks_vrt.py": 1997,
     # Raster replacement owns conversion, read-back, published-object cleanup
     # and the task name that keeps earlier workers off a manifest's replacement.
     "backend/app/processing/ingest/tasks_raster_replace.py": 629,
     # File and remote-source imports own publication fencing, heartbeat phases
     # and failure settlement, and the task name that keeps earlier workers off
     # a manifest version 2 create.
-    "backend/app/processing/ingest/tasks_vector.py": 1240,
+    "backend/app/processing/ingest/tasks_vector.py": 1243,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary.
     "backend/app/processing/ingest/ogr.py": 1973,

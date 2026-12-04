@@ -180,3 +180,49 @@ def test_every_fixed_failure_key_exists_in_every_locale():
     assert not missing_keys, (
         f"FIXED_FAILURE_CODE_KEYS entries with no locale key: {missing_keys}"
     )
+
+
+def _fixed_reason_templates(path: Path) -> dict[str, str]:
+    """Each literal ``FixedReason`` sentence that names a value, by code."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    constants = _module_string_constants(tree)
+    templates: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _call_name(node.func) != "FixedReason":
+            continue
+        text = _as_str(node.args[0] if node.args else None, {})
+        code = _as_str(_kwarg(node, "code"), constants)
+        if text and code and re.search(r"\{\w+\}", text):
+            templates[code] = text
+    return templates
+
+
+def test_every_fixed_reason_template_is_read_back_by_the_frontend():
+    """A literal FixedReason sentence with values must match its
+    ``FIXED_FAILURE_SENTENCES`` copy, or the frontend can't read the values
+    back and shows the stored English.
+
+    Counterfactual: change a word in one such sentence on either side and
+    this test fails.
+    """
+    source = _FAILURE_REASON_TS.read_text(encoding="utf-8")
+    match = re.search(
+        r"FIXED_FAILURE_SENTENCES[^=]*=\s*\{(?P<body>.*?)\n\};", source, re.DOTALL
+    )
+    assert match, "FIXED_FAILURE_SENTENCES table not found in failure-reason.ts"
+    frontend = {
+        code: json.loads(text)
+        for code, text in re.findall(r"(\w+):\s*(\"(?:[^\"\\]|\\.)*\")", match["body"])
+    }
+    templates: dict[str, str] = {}
+    for path in sorted((BACKEND_ROOT / "app").rglob("*.py")):
+        templates |= _fixed_reason_templates(path)
+    assert templates, "no FixedReason template found"
+    mismatched = sorted(
+        code
+        for code, text in templates.items()
+        if frontend.get(code) != re.sub(r"\{(\w+)\}", r"{{\1}}", text)
+    )
+    assert not mismatched, (
+        f"FixedReason templates with no matching FIXED_FAILURE_SENTENCES entry: {mismatched}"
+    )

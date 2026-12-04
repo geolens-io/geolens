@@ -784,6 +784,89 @@ async def test_staged_source_deleted_mid_flight_fails_the_run_cleanly(
     assert vrt_asset.status == "failed"
 
 
+async def test_a_member_the_build_would_skip_fails_the_run_naming_it(
+    test_db_session,
+    vrt_db_state: dict,
+    tmp_path: Path,
+    local_storage,
+    quicklook_stub,
+    clean_tables,
+):
+    """A staged palette member beside gray ones fails the run by its dataset id."""
+    import numpy as np
+    from rasterio.transform import from_bounds
+
+    from app.platform.jobs.models import IngestJob
+    from app.processing.ingest.tasks import regenerate_vrt_staged
+    from app.processing.raster.models import RasterAsset
+    from app.processing.raster.vrt import VrtMemberRejected
+
+    session = test_db_session
+    vrt_id = vrt_db_state["vrt_dataset_id"]
+    original_ids = list(vrt_db_state["source_dataset_ids"])
+
+    asset_uri = "rasters/src-palette/source.cog.tif"
+    dest = tmp_path / "storage" / asset_uri
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(
+        dest,
+        "w",
+        driver="GTiff",
+        width=64,
+        height=64,
+        count=1,
+        dtype="uint8",
+        crs="EPSG:4326",
+        transform=from_bounds(0, 0, 1, 1, 64, 64),
+    ) as dst:
+        dst.write(np.ones((1, 64, 64), dtype="uint8"))
+        dst.write_colormap(1, {0: (0, 0, 0, 255), 1: (255, 0, 0, 255)})
+    added_id = await _add_extra_source(session, asset_uri)
+    generation_id = await _stage_generation(
+        session, vrt_db_state, [*original_ids, added_id]
+    )
+    served = (
+        await session.execute(
+            select(RasterAsset.asset_uri).where(
+                RasterAsset.id == vrt_db_state["vrt_asset_id"]
+            )
+        )
+    ).scalar_one()
+
+    with pytest.raises(VrtMemberRejected, match=str(added_id)):
+        await regenerate_vrt_staged.func(
+            job_id=vrt_db_state["job_id"],
+            attempt_id=vrt_db_state["attempt_id"],
+            vrt_dataset_id=vrt_id,
+            generation_id=str(generation_id),
+        )
+
+    assert await _linked_source_ids(session, vrt_id) == original_ids
+    vrt_asset = (
+        await session.execute(
+            select(RasterAsset).where(RasterAsset.id == vrt_db_state["vrt_asset_id"])
+        )
+    ).scalar_one()
+    await session.refresh(vrt_asset)
+    assert vrt_asset.status == "failed"
+    assert vrt_asset.asset_uri == served
+    # The fixture's VRT has no stored object, so a failed run writing one there
+    # would show as a file.
+    assert not (tmp_path / "storage" / served).exists()
+    job = (
+        await session.execute(
+            select(IngestJob).where(IngestJob.id == uuid.UUID(vrt_db_state["job_id"]))
+        )
+    ).scalar_one()
+    await session.refresh(job)
+    assert job.status == "failed"
+    assert job.error_code == "vrt_member_color_interpretation_differs"
+    assert job.error_message == (
+        f"The VRT was not built: member {original_ids[0]} has a different band "
+        f"color interpretation from member(s) {added_id}."
+    )
+
+
 async def test_null_staged_set_builds_from_live_links_and_applies_nothing(
     test_db_session,
     vrt_db_state: dict,

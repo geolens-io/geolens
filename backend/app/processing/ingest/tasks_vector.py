@@ -347,6 +347,7 @@ async def _fetch_arcgis_import_page_info(
     )
     from app.core.url_redaction import redact_exception_text
     from app.platform.security import CredentialRedirectError, make_safe_client
+    from app.processing.ingest.tasks_arcgis import refuse_oversized_arcgis_count
 
     # A failed count must not discard what the layer metadata already said.
     max_record_count, supports_pagination = None, False
@@ -367,7 +368,6 @@ async def _fetch_arcgis_import_page_info(
             feature_count = await fetch_arcgis_feature_count(
                 source_url, layer_id, client, token=token
             )
-            return feature_count, max_record_count, supports_pagination, order_field
     except (ArcGISTokenError, CredentialRedirectError):
         # GDAL would follow the same redirect with the token in its URL.
         raise
@@ -379,6 +379,9 @@ async def _fetch_arcgis_import_page_info(
             error=redact_exception_text(exc),
         )
         return None, max_record_count, supports_pagination, order_field
+    # Before an import or refresh picks how to fetch, so every way is held to it.
+    refuse_oversized_arcgis_count(feature_count)
+    return feature_count, max_record_count, supports_pagination, order_field
 
 
 async def _fetch_arcgis_field_labels(
