@@ -450,9 +450,12 @@ async def save_story_draft_endpoint(
                 "map_ids": [str(map_id) for map_id in exc.map_ids],
             },
         ) from exc
-    await commit_pruning(db, story, draft_ids=draft_ids, released=image_ids(before))
+    # Answered from this transaction: after the commit, another editor's save
+    # can land before the response is read.
     await db.refresh(story)
-    return await _draft_response(db, story, user, roles)
+    response = await _draft_response(db, story, user, roles)
+    await commit_pruning(db, story, draft_ids=draft_ids, released=image_ids(before))
+    return response
 
 
 @router.patch(

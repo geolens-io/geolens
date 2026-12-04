@@ -359,6 +359,25 @@ it('saves unsaved edits before publishing, then publishes that revision', async 
   expect(toast.success).toHaveBeenCalledWith('Story published');
 });
 
+it('pauses saving when another tab saved while a publish ran and edits were typed meanwhile', async () => {
+  vi.mocked(publishStory).mockResolvedValue(published());
+  const readBack = deferred<StoryDraftResponse>();
+  vi.mocked(getStoryDraft).mockResolvedValueOnce(draft()).mockReturnValueOnce(readBack.promise);
+  const user = userEvent.setup();
+  renderEditor();
+  await ready();
+  await user.type(screen.getByLabelText('Chapter title'), '!');
+  await user.click(screen.getByRole('button', { name: 'Publish' }));
+  await waitFor(() => expect(getStoryDraft).toHaveBeenCalledTimes(2));
+  await user.type(screen.getByLabelText('Chapter title'), '?');
+
+  await act(async () => readBack.resolve(draft({ revision: 6 })));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('changed somewhere else');
+  saveNow();
+  expect(saveStoryDraft).toHaveBeenCalledTimes(1);
+});
+
 it('names the maps that keep the story from publishing', async () => {
   vi.mocked(getStory).mockResolvedValue(published([CHAPTERS[0]]));
   vi.mocked(publishStory).mockRejectedValue(

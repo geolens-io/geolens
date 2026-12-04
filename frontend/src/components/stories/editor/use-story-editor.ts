@@ -65,6 +65,11 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   const [generation, setGeneration] = useState(0);
   // Every adopted draft and every edit makes a new chapters array, so a
   // reference check is the dirty test; it costs nothing per keystroke.
+  // What the author has now, for an operation that finishes after they typed on.
+  const working = useRef({ chapters, settings });
+  useEffect(() => {
+    working.current = { chapters, settings };
+  });
   const dirty = chapters !== saved.document.chapters || settings !== saved.document.settings;
 
   const missingAlt = useMemo(() => imagesMissingAlt(chapters), [chapters]);
@@ -215,6 +220,15 @@ export function useStoryEditor(initial: StoryDraftResponse) {
         // revision, so read the draft back.
         const draft = await getStoryDraft(id);
         if (!same()) return;
+        // Another tab saved since the publish, and this one has typed on:
+        // adopting its revision would let the next autosave overwrite it.
+        if (
+          draft.revision > revision &&
+          (working.current.chapters !== expected.chapters || working.current.settings !== expected.settings)
+        ) {
+          setConflict({ code: 'stale_revision', revision: draft.revision });
+          return;
+        }
         adopt(draft, expected);
         toast.success(i18n.t(confirm ? 'stories:editor.publishedSharingMaps' : 'stories:editor.published'));
       } catch (err) {

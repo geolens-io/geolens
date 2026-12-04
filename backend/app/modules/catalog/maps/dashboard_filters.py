@@ -121,8 +121,7 @@ async def widget_filter_refusals(
     widgets = [
         (widget, by_id[widget.layer_id])
         for widget in (sent.widgets if sent is not None else [])
-        if getattr(widget, "filter", None) is not None
-        and widget.layer_id in by_id
+        if getattr(widget, "layer_id", None) in by_id
         and widget.layer_id not in hidden_layer_ids
     ]
     if not widgets:
@@ -141,11 +140,16 @@ async def widget_filter_refusals(
         layer_part = None
         if dataset is not None:
             layer_part = layer_cql2(layer.filter, dataset.column_info)
-            if layer_part is not None and not await _compiles(
-                session, dataset, layer_part
-            ):
-                layer_part = None
         reason, cql2 = composed_filter(widget.filter, layer_part, types)
+        # A layer filter the aggregate can't compile is sent without it, but
+        # one past the size limit is refused above, before it is compiled.
+        if (
+            reason is None
+            and layer_part is not None
+            and dataset is not None
+            and not await _compiles(session, dataset, layer_part)
+        ):
+            reason, cql2 = composed_filter(widget.filter, None, types)
         if reason is None and cql2 is not None:
             if dataset is None or not await _compiles(session, dataset, cql2):
                 reason = "filter_invalid"

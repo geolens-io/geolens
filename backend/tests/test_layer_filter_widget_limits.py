@@ -164,6 +164,24 @@ async def test_a_layer_with_no_widgets_saves_a_filter_past_the_limits(
         assert await _layer_filter(test_db_session, layer_id) == _listing(1001)
 
 
+async def test_a_dashboard_only_save_refuses_a_filterless_widget_on_an_oversized_layer_filter(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    async with _dropped(test_db_session) as dataset:
+        map_id, (layer_id,) = await _map_with_layers(client, admin_auth_header, dataset)
+        resp = await _patch(client, admin_auth_header, map_id, layer_id, _listing(1001))
+        assert resp.status_code == 200, resp.text
+        widget = _widget("indicator", layer_id)
+
+        resp = await client.put(
+            f"/maps/{map_id}",
+            json={"dashboard_config": {"readable": READS, "widgets": [widget]}},
+            headers=admin_auth_header,
+        )
+
+        _refused(resp, widget)
+
+
 async def test_a_save_that_keeps_a_layer_filter_is_not_refused_for_it(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ):

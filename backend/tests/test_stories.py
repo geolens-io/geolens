@@ -489,6 +489,29 @@ async def test_stale_revision_is_refused(client: AsyncClient, people):
     assert _detail(stale)["code"] == "stale_revision"
 
 
+async def test_a_draft_save_answers_the_revision_it_wrote(
+    client: AsyncClient, people, test_db_session, monkeypatch
+):
+    from app.modules.catalog.stories import router as stories_router
+
+    story = await _story(client, people["owner"])
+    commit_pruning = stories_router.commit_pruning
+
+    async def commit_then_other_editor_saves(db, story_row, **kwargs):
+        await commit_pruning(db, story_row, **kwargs)
+        await _store(
+            test_db_session, story["id"], draft_revision=Story.draft_revision + 1
+        )
+
+    monkeypatch.setattr(
+        stories_router, "commit_pruning", commit_then_other_editor_saves
+    )
+
+    saved = await _saved(client, people["owner"], story, [_chapter()])
+
+    assert saved["revision"] == story["revision"] + 1
+
+
 async def test_discard_reverts_to_the_published_document(client: AsyncClient, people):
     owner = people["owner"]
     story = await _story(client, owner)
