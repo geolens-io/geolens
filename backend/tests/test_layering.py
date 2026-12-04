@@ -1414,8 +1414,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Ingest API router debt, including the commit door's token scheme check and the
     # commit doors' dataset-count check; split upload, import and registration
     # endpoints before raising further. Each upload door branches once per 3D upload
-    # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot.
-    "backend/app/processing/ingest/router.py": 1710,
+    # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
+    # and passes a raster's size refusal through with its code.
+    "backend/app/processing/ingest/router.py": 1715,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1450,8 +1451,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # abandoned-run sweep stay domain-neutral.
     "backend/app/platform/refresh/service.py": 1201,
     # Central settings and boot-validation debt, including the service-credential
-    # http allowlist; split by configuration domain before raising further.
-    "backend/app/core/config.py": 1554,
+    # http allowlist and the upload size limits; split by configuration domain before
+    # raising further.
+    "backend/app/core/config.py": 1558,
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.

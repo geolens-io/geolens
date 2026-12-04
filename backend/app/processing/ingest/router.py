@@ -765,6 +765,11 @@ async def _preview_raster(
             file_size = os.path.getsize(file_path)
         except OSError:
             pass
+    except CodedRefusal as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=refusal_detail(exc),
+        ) from None
     except Exception as exc:  # broad: any failed probe is a failed preview
         kind = exc.kind if isinstance(exc, probe.RasterProbeError) else None
         logger.warning("raster_preview failed", job_id=str(job.id), kind=kind)

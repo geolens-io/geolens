@@ -378,6 +378,10 @@ class Settings(
     # unpacked, so they bound a zip bomb as well as an honest large tileset.
     max_tileset_unpacked_mb: int = Field(default=20480, gt=0)
     max_tileset_entries: int = Field(default=100_000, gt=0)
+    # Width x height x bands x bytes per sample, from the raster's header. A
+    # tiled TIFF with empty tiles can declare a huge grid in a few MB, and the
+    # COG conversion's time follows the grid, not the file.
+    max_raster_uncompressed_mb: int = Field(default=20480, gt=0)
     upload_staging_dir: str = "/app/staging"
     # NOTE: this is a PersistentConfig default — deployments where an admin
     # has stored an override keep their stored list and must add new

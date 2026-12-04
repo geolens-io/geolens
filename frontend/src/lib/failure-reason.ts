@@ -48,6 +48,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   pointcloud_not_copc: 'errors.uploadPointCloudNotCopc',
   public_visibility_restricted: 'errors.jobFailurePublicVisibilityRestricted',
   raster_multiple_images: 'errors.jobFailureRasterMultipleImages',
+  raster_too_large: 'errors.uploadRasterTooLarge',
   refresh_origin_unsupported: 'errors.jobFailureRefreshOriginUnsupported',
   review_required: 'errors.jobFailureReviewRequired',
   scheduled_claim_expired: 'errors.jobFailureScheduledClaimExpired',
@@ -97,6 +98,8 @@ const FIXED_FAILURE_SENTENCES: Record<string, string> = {
     "The ArcGIS layer reports {{count}} features, more than an import can hold ({{limit}}).",
   raster_multiple_images:
     "The file holds {{images}} images (TIFF pages, a thumbnail page included, or subdatasets), so it was not imported: save each image you need as its own file and upload it on its own.",
+  raster_too_large:
+    "The raster is {{size_mb}} MB uncompressed, from its declared width, height, bands and data type, which is more than the {{limit_mb}} MB this server accepts, so it was not imported.",
   vrt_member_band_count_differs:
     "The VRT was not built: member {{first}} has a different number of bands from member(s) {{members}}.",
   vrt_member_below_one_pixel:
