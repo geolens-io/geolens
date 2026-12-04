@@ -162,9 +162,17 @@ fi
 
 # Statements about whole databases run from the postgres maintenance database:
 # PostgreSQL renames or drops a database only while nobody is connected to it.
+# The application name lets the cleanup find and end a statement that is still
+# running in the container after this script's docker client was killed.
+RESTORE_APP="geolens-restore-${_restore_ts}"
+ORIG_OID=""
+NEW_OID=""
 cluster_psql() {
-    compose exec -T db psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
-        -v "target_db=${POSTGRES_DB}" -v "new_db=${NEW_DB}" -v "kept_db=${KEPT_DB}" "$@"
+    compose exec -T db psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" \
+        -d "dbname=postgres application_name=${RESTORE_APP}" \
+        -v "app_name=${RESTORE_APP}" -v "target_db=${POSTGRES_DB}" \
+        -v "new_db=${NEW_DB}" -v "kept_db=${KEPT_DB}" \
+        -v "orig_oid=${ORIG_OID}" -v "new_oid=${NEW_OID}" "$@"
 }
 
 # The api/worker services with a running container, one per line, including
@@ -211,25 +219,53 @@ if ! _still_running="$(running_writers)" || [ -n "$_still_running" ]; then
     exit 1
 fi
 
-# Puts the database named POSTGRES_DB back to what it was before this run and
-# drops the restored copy. The state is read from the cluster rather than from
-# shell flags, so it is right whichever step failed: KEPT_DB exists only once
-# the swap below has committed. ON_ERROR_STOP keeps the restored copy when the
-# swap back fails, since it then still holds the name POSTGRES_DB.
+# Puts the original database back under POSTGRES_DB and drops the restored
+# copy. Both databases are found by OID, not name, so the undo is right however
+# far the swap got, including a swap that committed in the container after the
+# docker client running it was killed. Any statement of this run still running
+# there is ended first, so the state cannot change under the undo. Without the
+# new database's OID the swap cannot have started, and the copy is dropped by
+# name. ON_ERROR_STOP keeps the restored copy when the swap back fails, since it
+# then still holds the name POSTGRES_DB.
 _undo_restore() {
     cluster_psql -q <<'EOSQL'
-SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'kept_db') AS swapped
+SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+WHERE application_name = :'app_name' AND pid <> pg_backend_pid()
+\g /dev/null
+SELECT :'new_oid' <> '' AS new_oid_known
+\gset
+\if :new_oid_known
+SELECT
+    COALESCE((SELECT datname::text FROM pg_database WHERE oid = :'orig_oid'::oid), '')
+        AS orig_name,
+    COALESCE((SELECT datname::text FROM pg_database WHERE oid = :'new_oid'::oid), '')
+        AS restored_name
+\gset
+SELECT :'restored_name' = :'target_db' AS swapped, :'orig_name' <> '' AS orig_present
 \gset
 \if :swapped
+\if :orig_present
 BEGIN;
 SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
 WHERE datname = :'target_db' AND pid <> pg_backend_pid()
 \g /dev/null
 ALTER DATABASE :"target_db" RENAME TO :"new_db";
-ALTER DATABASE :"kept_db" RENAME TO :"target_db";
+ALTER DATABASE :"orig_name" RENAME TO :"target_db";
 COMMIT;
+\else
+DO $error$
+BEGIN
+    RAISE EXCEPTION 'the original database is gone; leaving the restored copy in place.';
+END
+$error$;
 \endif
+\endif
+SELECT format('DROP DATABASE %I WITH (FORCE)', datname)
+FROM pg_database WHERE oid = :'new_oid'::oid
+\gexec
+\else
 DROP DATABASE IF EXISTS :"new_db" WITH (FORCE);
+\endif
 EOSQL
 }
 
@@ -237,14 +273,23 @@ EOSQL
 # reconciliation below both succeed. On any other exit it puts the original
 # database back and leaves api/worker stopped: the run may be a rollback whose
 # previous release must not boot against the database it was restoring over.
+# The undo runs first and with errors ignored, so a closed terminal or a
+# broken pipe, which makes every later write fail, cannot stop it.
 RESTORE_SUCCEEDED=0
 NEW_DB_CREATED=0
 _cleanup() {
+    set +e
+    trap '' INT TERM HUP PIPE
     # `trap` holds one handler per signal, so this trap (set below)
     # replaces common.sh's EXIT trap, which cleans up its env-snapshot
     # directory (see the top of common.sh). This cleanup takes over that
     # job too rather than leaking the directory.
-    _env_snapshot_cleanup 2>/dev/null || true
+    _env_snapshot_cleanup 2>/dev/null
+    local _undo_rc=0 _undo_out=""
+    if [ "$RESTORE_SUCCEEDED" != "1" ] && [ "$NEW_DB_CREATED" = "1" ]; then
+        _undo_out="$(_undo_restore 2>&1)"
+        _undo_rc=$?
+    fi
     echo ""
     if [ "$RESTORE_SUCCEEDED" = "1" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
         # Starting both could start a restore-test instance's worker (below).
@@ -257,21 +302,25 @@ _cleanup() {
         if [ -n "$WRITERS_BEFORE" ]; then
             echo "Restarting services..."
             # shellcheck disable=SC2086 # one service name per word
-            compose start $WRITERS_BEFORE 2>/dev/null || true
+            compose start $WRITERS_BEFORE 2>/dev/null
         fi
         for _svc in api worker; do
             printf '%s\n' "$WRITERS_BEFORE" | grep -qx "$_svc" \
                 || echo "Leaving $_svc stopped: it was not running before the restore."
         done
-    elif [ "$NEW_DB_CREATED" = "1" ] && ! _undo_restore; then
+    elif [ "$NEW_DB_CREATED" = "0" ]; then
+        echo "Leaving api/worker STOPPED: the restore stopped before it created a"
+        echo "database, so no database was changed. Fix the cause and run the restore"
+        echo "again."
+    elif [ "$_undo_rc" -ne 0 ]; then
+        printf '%s\n' "$_undo_out" >&2
         echo "ERROR: the restore failed and putting the original database back failed" >&2
-        echo "too. Leaving api/worker STOPPED. Check which database now holds the" >&2
-        echo "name ${POSTGRES_DB}:" >&2
-        echo "  - if ${KEPT_DB} exists, it is the original database and" >&2
-        echo "    ${POSTGRES_DB} is the restored copy, whose grants did not verify;" >&2
-        echo "  - otherwise ${POSTGRES_DB} is the untouched original, and" >&2
-        echo "    ${NEW_DB}, if it exists, is a partial restore to drop." >&2
-        echo "Close every session on ${POSTGRES_DB} before renaming it back:" >&2
+        echo "too. Leaving api/worker STOPPED. In psql, check which database holds the" >&2
+        echo "name ${POSTGRES_DB} (SELECT oid, datname FROM pg_database):" >&2
+        echo "  - the original database has OID ${ORIG_OID:-unknown};" >&2
+        echo "  - the restored copy, whose grants did not verify, has OID ${NEW_OID:-unknown}." >&2
+        echo "Close every session on both, rename the original back to ${POSTGRES_DB}" >&2
+        echo "and drop the restored copy:" >&2
         echo "  docker compose exec -T db psql -U ${POSTGRES_USER} -d postgres" >&2
     else
         echo "Leaving api/worker STOPPED: the restore did not complete. The database"
@@ -280,9 +329,13 @@ _cleanup() {
     fi
 }
 trap _cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
 
 echo "Creating the empty database ${NEW_DB} to restore into..."
-cluster_psql -q <<'EOSQL'
+ORIG_OID="$(cluster_psql -q -tA <<'EOSQL'
 SELECT NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'target_db')
     AS target_missing,
     EXISTS (
@@ -303,7 +356,13 @@ SELECT NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'target_db')
     END
     $error$;
 \endif
+SELECT oid AS restore_oid FROM pg_database WHERE datname = :'target_db';
 EOSQL
+)"
+ORIG_OID="$(printf '%s' "$ORIG_OID" | tr -d '[:space:]')"
+case "$ORIG_OID" in
+    "" | *[!0-9]*) echo "ERROR: could not read the OID of ${POSTGRES_DB}." >&2; exit 1 ;;
+esac
 NEW_DB_CREATED=1
 
 # The dump carries the schema objects but nothing that lives on the database
@@ -313,7 +372,7 @@ NEW_DB_CREATED=1
 # A setting is copied with SET ... FROM CURRENT after loading its stored text
 # with set_config, so PostgreSQL parses it as it did when it was set (list
 # values such as search_path included).
-cluster_psql -q <<'EOSQL'
+NEW_OID="$(cluster_psql -q -tA <<'EOSQL'
 SELECT format(
     'CREATE DATABASE %I WITH TEMPLATE template0 OWNER %I ENCODING %L'
     ' LOCALE_PROVIDER %s LC_COLLATE %L LC_CTYPE %L%s TABLESPACE %I'
@@ -334,7 +393,15 @@ FROM pg_database AS d
 JOIN pg_tablespace AS t ON t.oid = d.dattablespace
 WHERE d.datname = :'target_db'
 \gexec
+SELECT oid AS restore_oid FROM pg_database WHERE datname = :'new_db';
+EOSQL
+)"
+NEW_OID="$(printf '%s' "$NEW_OID" | tr -d '[:space:]')"
+case "$NEW_OID" in
+    "" | *[!0-9]*) echo "ERROR: could not read the OID of ${NEW_DB}." >&2; exit 1 ;;
+esac
 
+cluster_psql -q <<'EOSQL'
 SELECT format(
     'COMMENT ON DATABASE %I IS %L', :'new_db', shobj_description(d.oid, 'pg_database')
 )

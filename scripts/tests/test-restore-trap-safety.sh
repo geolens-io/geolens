@@ -104,8 +104,11 @@ if [ "$1" = "compose" ]; then
           exit 0 ;;
         *)
           # DDL setup (heredoc stdin) and the final post-restore validation
-          # query — neither is asserted on here.
-          cat > /dev/null 2>/dev/null
+          # query — neither is asserted on here. The database OID lookups
+          # need a number back.
+          case "$(cat 2>/dev/null)" in
+            *restore_oid*) echo 16384 ;;
+          esac
           exit 0 ;;
       esac ;;
     *) exit 0 ;;

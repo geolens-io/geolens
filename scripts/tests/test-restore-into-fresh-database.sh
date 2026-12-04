@@ -154,6 +154,56 @@ restore_databases() {
 }
 has_story_grants() { value "$1" "SELECT to_regclass('catalog.story_grants') IS NOT NULL;"; }
 
+# A dump whose data load fails partway: a CHECK constraint calls a function
+# that reads a table loaded after the checked one.
+seed_failing_load() {
+    seed_original
+    psql_db -d geolens <<'EOSQL'
+CREATE TABLE public.z_lookup (v int PRIMARY KEY);
+INSERT INTO public.z_lookup SELECT generate_series(1, 5);
+CREATE FUNCTION public.in_lookup(int) RETURNS boolean LANGUAGE plpgsql STABLE
+AS $$ BEGIN RETURN EXISTS (SELECT 1 FROM public.z_lookup WHERE v = $1); END $$;
+CREATE TABLE public.a_checked (v int CHECK (public.in_lookup(v)));
+INSERT INTO public.a_checked SELECT generate_series(1, 5);
+EOSQL
+    take_dump
+}
+
+# A dump that restores cleanly but carries an event trigger refusing the
+# reconciler's GRANT, so the grant step fails after the swap.
+seed_refusing_grants() {
+    seed_original
+    psql_db -d geolens <<'EOSQL'
+CREATE FUNCTION public.refuse_grants() RETURNS event_trigger LANGUAGE plpgsql
+AS $$ BEGIN RAISE EXCEPTION 'grants refused by the restore test'; END $$;
+CREATE EVENT TRIGGER refuse_grants ON ddl_command_start WHEN TAG IN ('GRANT')
+EXECUTE FUNCTION public.refuse_grants();
+EOSQL
+    take_dump
+}
+
+# The original must hold its name with the same OID and rows, and no restore
+# database may be left.
+assert_original_kept() {
+    if [ "$(db_oid geolens)" = "$OID_BEFORE" ] && [ "$(snapshot geolens)" = "$UPGRADED" ] \
+        && [ "$(has_story_grants geolens)" = "t" ] && [ -z "$(restore_databases)" ]; then
+        ok "$1: the original database is back, unchanged, and no restore database is left"
+    else
+        bad "$1: original oid $(db_oid geolens) (was $OID_BEFORE), databases left: '$(restore_databases)'"
+        show_output
+    fi
+}
+
+# Runs restore.sh with its output going to a reader that stops reading at the
+# first line starting with $1, so every later write hits a closed pipe.
+run_restore_into_closed_pipe() {
+    ( cd "$WORK" && bash "$FAKE/scripts/restore.sh" "$DUMP" </dev/null 2>&1 ) \
+        | { while IFS= read -r line; do
+                printf '%s\n' "$line" >> "$WORK/out.txt"
+                case "$line" in "$1"*) exit 0 ;; esac
+            done; } || true
+}
+
 run_restore() {
     RC=0
     ( cd "$WORK" && bash "$FAKE/scripts/restore.sh" "$DUMP" ) </dev/null > "$WORK/out.txt" 2>&1 || RC=$?
@@ -164,7 +214,7 @@ show_output() { sed 's/^/    # /' "$WORK/out.txt"; }
 # 1. Rolling back over an upgraded database restores the dump exactly and
 #    keeps the upgraded database under the printed name.
 # ============================================================================
-echo "[1/3] restore over an upgraded database"
+echo "[1/7] restore over an upgraded database"
 seed_original
 DUMPED="$(snapshot geolens)"
 take_dump
@@ -236,17 +286,8 @@ fi
 #    A CHECK constraint calls a function that reads a table loaded after the
 #    checked one, so loading the checked table's data fails.
 # ============================================================================
-echo "[2/3] pg_restore fails partway"
-seed_original
-psql_db -d geolens <<'EOSQL'
-CREATE TABLE public.z_lookup (v int PRIMARY KEY);
-INSERT INTO public.z_lookup SELECT generate_series(1, 5);
-CREATE FUNCTION public.in_lookup(int) RETURNS boolean LANGUAGE plpgsql STABLE
-AS $$ BEGIN RETURN EXISTS (SELECT 1 FROM public.z_lookup WHERE v = $1); END $$;
-CREATE TABLE public.a_checked (v int CHECK (public.in_lookup(v)));
-INSERT INTO public.a_checked SELECT generate_series(1, 5);
-EOSQL
-take_dump
+echo "[2/7] pg_restore fails partway"
+seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
 OID_BEFORE="$(db_oid geolens)"
@@ -274,15 +315,8 @@ fi
 # 3. A grant step that fails after the swap puts the original back. An event
 #    trigger restored with the dump refuses the reconciler's GRANT.
 # ============================================================================
-echo "[3/3] grant reconciliation fails after the swap"
-seed_original
-psql_db -d geolens <<'EOSQL'
-CREATE FUNCTION public.refuse_grants() RETURNS event_trigger LANGUAGE plpgsql
-AS $$ BEGIN RAISE EXCEPTION 'grants refused by the restore test'; END $$;
-CREATE EVENT TRIGGER refuse_grants ON ddl_command_start WHEN TAG IN ('GRANT')
-EXECUTE FUNCTION public.refuse_grants();
-EOSQL
-take_dump
+echo "[3/7] grant reconciliation fails after the swap"
+seed_refusing_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
 OID_BEFORE="$(db_oid geolens)"
@@ -301,6 +335,73 @@ else
     bad "the original database was not put back after a failed grant step"
 fi
 if [ -z "$(restore_databases)" ]; then ok "no temporary or kept database is left after a failed grant step"; else bad "databases left: $(restore_databases)"; fi
+
+# ============================================================================
+# 4. A closed pipe on stdout while pg_restore fails: the cleanup still drops
+#    the restored copy.
+# ============================================================================
+echo "[4/7] stdout closes before a failed pg_restore"
+seed_failing_load
+upgrade_original
+UPGRADED="$(snapshot geolens)"
+OID_BEFORE="$(db_oid geolens)"
+: > "$WORK/out.txt"
+run_restore_into_closed_pipe "Restoring from:"
+assert_original_kept "closed stdout, failed pg_restore"
+
+# ============================================================================
+# 5. A closed pipe on stdout after the swap: the cleanup swaps the original
+#    back.
+# ============================================================================
+echo "[5/7] stdout closes after the swap"
+seed_original
+take_dump
+upgrade_original
+UPGRADED="$(snapshot geolens)"
+OID_BEFORE="$(db_oid geolens)"
+: > "$WORK/out.txt"
+run_restore_into_closed_pipe "Swapping the restored database in"
+if grep -q 'Swapping the restored database in' "$WORK/out.txt"; then
+    assert_original_kept "closed stdout after the swap"
+else
+    bad "closed stdout after the swap: the restore never reached the swap"; show_output
+fi
+
+# ============================================================================
+# 6. SIGTERM during the restore: the cleanup still runs and exits nonzero.
+# ============================================================================
+echo "[6/7] SIGTERM during the restore"
+seed_original
+take_dump
+upgrade_original
+UPGRADED="$(snapshot geolens)"
+OID_BEFORE="$(db_oid geolens)"
+( cd "$WORK" && exec bash "$FAKE/scripts/restore.sh" "$DUMP" ) </dev/null > "$WORK/out.txt" 2>&1 &
+RESTORE_PID=$!
+for _ in $(seq 1 600); do
+    grep -q 'Creating the empty database' "$WORK/out.txt" && break
+    sleep 0.1
+done
+kill -TERM "$RESTORE_PID"
+RC=0
+wait "$RESTORE_PID" || RC=$?
+if [ "$RC" != "0" ]; then ok "SIGTERM makes restore.sh exit nonzero ($RC)"; else bad "SIGTERM: restore.sh exited 0"; fi
+assert_original_kept "SIGTERM"
+
+# ============================================================================
+# 7. A POSTGRES_DB that does not exist: nothing is created or changed, and the
+#    message says so.
+# ============================================================================
+echo "[7/7] POSTGRES_DB does not exist"
+RC=0
+( cd "$WORK" && POSTGRES_DB=geolens_restore_test_missing bash "$FAKE/scripts/restore.sh" "$DUMP" ) \
+    </dev/null > "$WORK/out.txt" 2>&1 || RC=$?
+if [ "$RC" != "0" ] && grep -q 'no database was changed' "$WORK/out.txt" \
+    && ! grep -q 'exactly as it was' "$WORK/out.txt"; then
+    ok "a missing POSTGRES_DB exits nonzero and says no database was changed"
+else
+    bad "a missing POSTGRES_DB exited $RC"; show_output
+fi
 
 echo "# ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]
