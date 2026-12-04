@@ -1372,6 +1372,50 @@ class TestRetryJob:
         assert details["next_attempt_id"] != "None"
         queued.assert_awaited_once()
 
+    async def test_retry_waits_for_the_failed_attempts_staging_table(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        tmp_path,
+        monkeypatch,
+    ):
+        """A failed job whose attempt still has a staging table is refused 409 and stays failed."""
+        from app.platform.jobs.heartbeat import attempt_scoped_staging_table
+
+        admin_id = await get_user_id(test_db_session, "admin")
+        staged_file = tmp_path / "staged-retry.geojson"
+        staged_file.write_text("{}")
+        job = await _create_job(
+            test_db_session,
+            created_by=admin_id,
+            status="failed",
+            file_path=str(staged_file),
+            error_message="Worker failure",
+        )
+        attempt = job.attempt_id
+        staging = attempt_scoped_staging_table(f"retry_{uuid.uuid4().hex[:8]}", attempt)
+        await test_db_session.execute(text(f'CREATE TABLE data."{staging}" (gid int)'))
+        await test_db_session.commit()
+        queued = AsyncMock()
+        monkeypatch.setattr("app.platform.jobs.router.queue_ingest_job", queued)
+
+        try:
+            refused = await client.post(
+                f"/jobs/{job.id}/retry", headers=admin_auth_header
+            )
+            await test_db_session.refresh(job)
+            assert refused.status_code == 409, refused.text
+            assert (job.status, job.attempt_id) == ("failed", attempt)
+            queued.assert_not_awaited()
+        finally:
+            await test_db_session.execute(text(f'DROP TABLE data."{staging}"'))
+            await test_db_session.commit()
+
+        resp = await client.post(f"/jobs/{job.id}/retry", headers=admin_auth_header)
+        assert resp.status_code == 202, resp.text
+        queued.assert_awaited_once()
+
     async def test_authenticated_service_job_requires_fresh_credentials(
         self,
         client: AsyncClient,

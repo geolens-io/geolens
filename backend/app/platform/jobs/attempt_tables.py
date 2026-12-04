@@ -25,9 +25,11 @@ import re
 import uuid
 
 import structlog
-from sqlalchemy import false, text
+from sqlalchemy import false, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.platform.jobs.heartbeat import ATTEMPT_STAGING_NAME_PATTERN
+from app.platform.jobs.models import IngestJob
 
 log = structlog.get_logger()
 
@@ -116,6 +118,25 @@ def owns_no_staging_table():
     return text(_OWNS_NO_STAGING_TABLE_SQL).bindparams(
         staging_schema=schema, staging_pattern=_OWNED_NAME_PATTERN
     )
+
+
+async def lock_job_holding_staging_table(
+    session: AsyncSession, job_id: uuid.UUID
+) -> bool:
+    """Lock the job row, then report whether a staging table still carries its attempt.
+
+    Takes the lock the reaper holds while it drops, and reads in a statement
+    after it, so a drop that committed while this waited is seen. True when
+    the schema can't be resolved or the row is gone. Does not commit or
+    release the lock.
+    """
+    await session.execute(
+        select(IngestJob.id).where(IngestJob.id == job_id).with_for_update()
+    )
+    clear = await session.scalar(
+        select(IngestJob.id).where(IngestJob.id == job_id, owns_no_staging_table())
+    )
+    return clear is None
 
 
 async def reap_settled_attempt_tables() -> int:
