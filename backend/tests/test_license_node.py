@@ -29,6 +29,9 @@ def test_surrounding_whitespace_is_stripped():
         "https://example.org/licenses/{version}",
         'https://example.org/l"x',
         "https://example.org/a|b",
+        "https://example.org/a\x01b",
+        "https://example.org/a\x7fb",
+        "https://example.org/a\x85b",
     ],
 )
 def test_anything_else_is_a_labelled_license_document(value):
