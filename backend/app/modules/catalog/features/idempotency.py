@@ -141,8 +141,9 @@ async def current_row_version(
     )
     if relkind == "v":
         # A row's text form carries geometry as hex EWKB, so a change to any
-        # coordinate, including Z or M, changes the hash.
-        version = "hashtextextended(t::text, 0) | (-9223372036854775807 - 1)"
+        # coordinate, including Z or M, changes the hash. ROW(t.*), because a
+        # bare t would name a view column called t before the row.
+        version = "hashtextextended(ROW(t.*)::text, 0) | (-9223372036854775807 - 1)"
     else:
         version = "t.xmin::text::bigint"
     sql = f"SELECT {version} FROM {quoted} AS t WHERE t.gid = :gid"

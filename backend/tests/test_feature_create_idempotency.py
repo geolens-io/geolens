@@ -742,6 +742,34 @@ async def test_a_row_version_is_negative_on_a_view_and_xmin_on_a_table(
     assert on_table == xmin >= 0
 
 
+async def test_a_views_row_version_covers_every_column_when_one_is_named_t(
+    test_db_session,
+):
+    from app.modules.catalog.features.idempotency import current_row_version
+
+    base = f"idem_tcol_{uuid.uuid4().hex[:8]}"
+    view = f"idem_tview_{uuid.uuid4().hex[:8]}"
+    await test_db_session.execute(
+        text(f'CREATE TABLE "data"."{base}" (gid int PRIMARY KEY, name text, t text)')
+    )
+    await test_db_session.execute(
+        text(f'CREATE VIEW "data"."{view}" AS SELECT * FROM "data"."{base}"')
+    )
+    try:
+        await test_db_session.execute(
+            text(f"INSERT INTO \"data\".\"{base}\" VALUES (1, 'a', 'same')")
+        )
+        before = await current_row_version(test_db_session, view, 1)
+        await test_db_session.execute(
+            text(f'UPDATE "data"."{base}" SET name = \'b\' WHERE gid = 1')
+        )
+        after = await current_row_version(test_db_session, view, 1)
+    finally:
+        await test_db_session.rollback()
+
+    assert before != after
+
+
 async def test_an_edit_to_another_feature_does_not_block_a_later_attempt(
     client: AsyncClient, admin_auth_header, admin_dataset, test_db_session
 ):
