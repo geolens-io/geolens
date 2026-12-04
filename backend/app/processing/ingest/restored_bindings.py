@@ -47,6 +47,8 @@ BATCH_SIZE = 500
 REPAIRED = "repaired"
 # Skips a rerun can resolve.
 TRANSIENT_SKIPS = frozenset({"changed", "locked"})
+# A dataset whose repair raised; the exception is logged with its id.
+ERROR = "error"
 _FEATURE_TABLE_TYPES = [t for t in RECORD_TYPES if capabilities(t).feature_table]
 
 
@@ -241,7 +243,14 @@ async def repair_restored_bindings(
         await session.rollback()
         for candidate in batch:
             report.checked += 1
-            outcome = await _repair_one(session, candidate, schema=schema)
+            try:
+                outcome = await _repair_one(session, candidate, schema=schema)
+            except Exception:  # broad: one dataset must not stop the rest
+                await session.rollback()
+                logger.exception(
+                    "restored_binding_repair_failed", dataset_id=str(candidate.id)
+                )
+                outcome = ERROR
             if outcome == REPAIRED:
                 report.repaired.append(candidate.id)
             else:
@@ -249,3 +258,8 @@ async def repair_restored_bindings(
         if len(batch) < batch_size:
             return report
         after = batch[-1].id
+
+
+def exit_status(report: BindingRepairReport) -> int:
+    """1 when a dataset was skipped for a change in progress or its repair raised, else 0."""
+    return 1 if (TRANSIENT_SKIPS | {ERROR}) & report.skipped.keys() else 0

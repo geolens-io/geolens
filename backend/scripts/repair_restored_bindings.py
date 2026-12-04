@@ -14,7 +14,8 @@ Behaviour:
   restore runs there. Exits 2 when that startup check fails, or in
   multi-tenant mode.
 - Prints one summary line. Exits 1 when another change held a dataset or
-  changed its binding during the run; a rerun picks those up.
+  changed its binding during the run, which a rerun picks up, or when a
+  dataset's repair raised, which is logged with its id and goes on to the rest.
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ async def _run() -> int:
     import app.modules.catalog.datasets.domain.models  # noqa: F401
     import app.processing.embeddings.models  # noqa: F401
     from app.processing.ingest.restored_bindings import (
-        TRANSIENT_SKIPS,
+        exit_status,
         repair_restored_bindings,
     )
 
@@ -62,7 +63,7 @@ async def _run() -> int:
     async with db_module.async_session() as db:
         report = await repair_restored_bindings(db, schema=tenant_data_schema(None))
     print(report.format())
-    return 1 if TRANSIENT_SKIPS & report.skipped.keys() else 0
+    return exit_status(report)
 
 
 def main(argv: list[str] | None = None) -> int:

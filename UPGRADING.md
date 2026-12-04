@@ -271,7 +271,10 @@ audit entry agree, leaves any other dataset as it is, and prints how many
 datasets it checked, repaired and skipped, by reason. Each repair records a
 `dataset.binding_repair` audit event. It is safe to run again. It exits with
 status 1 when another change held a dataset or changed its binding during the
-run (`locked`, `changed`); run it again to pick those up.
+run (`locked`, `changed`); run it again to pick those up. It also exits with
+status 1 when a dataset's repair failed (`error`). It goes on to the other
+datasets, but a rerun won't clear that one: check the logged exception for
+that dataset's id.
 
 Some skips need you to decide:
 

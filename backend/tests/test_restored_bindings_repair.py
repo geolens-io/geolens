@@ -403,3 +403,39 @@ async def test_the_command_exits_1_when_a_dataset_is_held(
         assert (binding.source_format, binding.origin_ref) == ("geojson", _UPLOAD_REF)
     finally:
         await _drop_all(session, table, *kept)
+
+
+async def test_a_dataset_whose_repair_raises_does_not_stop_the_rest(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A repair that raises is counted as an error and the next dataset is still repaired."""
+    from unittest.mock import patch
+
+    from app.processing.ingest import restored_bindings
+    from app.processing.ingest.restored_bindings import exit_status
+
+    session = test_db_session
+    one = await _restored_under_upload(client, admin_auth_header, session, "repair_err")
+    two = await _restored_under_upload(client, admin_auth_header, session, "repair_err")
+    failing, other = sorted([one, two], key=lambda made: made[0].id)
+    real = restored_bindings.relation_kind
+
+    async def relation_kind(session, schema, name):
+        if name == failing[1]:
+            raise RuntimeError("relation read failed")
+        return await real(session, schema, name)
+
+    try:
+        with patch.object(restored_bindings, "relation_kind", relation_kind):
+            report = await _repair()
+
+        assert _outcome(report, failing[0].id) == "error"
+        assert _outcome(report, other[0].id) == "repaired"
+        assert "error: 1" in report.format()
+        assert exit_status(report) == 1
+        await session.rollback()
+        binding = await _binding(session, failing[0].id)
+        assert (binding.source_format, binding.origin_ref) == ("geojson", _UPLOAD_REF)
+    finally:
+        await _drop_all(session, one[1], *one[2])
+        await _drop_all(session, two[1], *two[2])
