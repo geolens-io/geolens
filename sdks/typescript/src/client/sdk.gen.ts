@@ -4957,7 +4957,8 @@ export const revokeEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdDelete = <ThrowO
  *
  * Update embed token allowed_origins.
  *
- * Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+ * Null or an empty list clears restrictions; omitting the field leaves them
+ * unchanged. Non-empty origin restrictions require advanced sharing controls.
  */
 export const updateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatch = <ThrowOnError extends boolean = false>(options: Options<UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchData, ThrowOnError>): RequestResult<UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses, UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchErrors, ThrowOnError> => (options.client ?? client).patch<UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses, UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchErrors, ThrowOnError>({
     security: [

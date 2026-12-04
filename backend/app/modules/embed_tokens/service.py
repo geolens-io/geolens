@@ -626,14 +626,17 @@ async def get_active_embed_token(
 
     Shared by the router's initial 404 check and update_embed_token's
     write-time check, so "which token does this PATCH mean" cannot drift
-    between them.
+    between them. Reloads an instance the session already holds, so the
+    write-time check sees what another writer committed in between.
     """
     result = await db.execute(
-        select(EmbedToken).where(
+        select(EmbedToken)
+        .where(
             EmbedToken.id == token_id,
             EmbedToken.map_id == map_id,
             EmbedToken.is_active.is_(True),
         )
+        .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 

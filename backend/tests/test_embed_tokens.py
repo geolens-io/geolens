@@ -1608,6 +1608,105 @@ class TestUpdateEmbedToken:
         data = patch_resp.json()
         assert data["allowed_origins"] == ["https://example.com"]
 
+    @pytest.mark.parametrize(
+        ("body", "expected", "audited"),
+        [
+            ({}, ["https://a.example"], 0),
+            ({"allowed_origins": None}, None, 1),
+            ({"allowed_origins": []}, None, 1),
+            ({"allowed_origins": ["https://b.example"]}, ["https://b.example"], 1),
+        ],
+    )
+    async def test_patch_embed_token_leaves_omitted_origins_alone(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        body: dict,
+        expected: list[str] | None,
+        audited: int,
+    ):
+        """A PATCH that omits allowed_origins keeps the stored list and records no update."""
+        from app.modules.audit.models import AuditLog
+
+        user_id = await get_user_id(test_db_session, settings.geolens_admin_username)
+        dataset = await _create_private_dataset(test_db_session, created_by=user_id)
+        map_obj, _ = await _create_map_with_layer(
+            test_db_session, client, admin_auth_header, dataset, created_by=user_id
+        )
+        create_resp = await client.post(
+            f"/maps/{map_obj.id}/embed-tokens/",
+            json={"name": "Keep Test", "allowed_origins": ["https://a.example"]},
+            headers=admin_auth_header,
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        token_id = create_resp.json()["id"]
+
+        patch_resp = await client.patch(
+            f"/maps/{map_obj.id}/embed-tokens/{token_id}/",
+            json=body,
+            headers=admin_auth_header,
+        )
+
+        assert patch_resp.status_code == 200, patch_resp.text
+        assert patch_resp.json()["allowed_origins"] == expected
+        stored = await test_db_session.scalar(
+            select(EmbedToken.allowed_origins)
+            .where(EmbedToken.id == uuid.UUID(token_id))
+            .execution_options(populate_existing=True)
+        )
+        assert stored == expected
+        updates = await test_db_session.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.action == "embed_token.update",
+                AuditLog.resource_id == uuid.UUID(token_id),
+            )
+        )
+        assert updates == audited
+
+    async def test_update_writes_origins_committed_away_since_the_token_was_read(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+    ):
+        """An update re-reads the token, so origins equal to a stale copy still land."""
+        import app.core.db as db_module
+        from app.modules.embed_tokens.service import get_active_embed_token
+
+        user_id = await get_user_id(test_db_session, settings.geolens_admin_username)
+        dataset = await _create_private_dataset(test_db_session, created_by=user_id)
+        map_obj, _ = await _create_map_with_layer(
+            test_db_session, client, admin_auth_header, dataset, created_by=user_id
+        )
+        origins = ["https://a.example"]
+        create_resp = await client.post(
+            f"/maps/{map_obj.id}/embed-tokens/",
+            json={"name": "Reload Test", "allowed_origins": origins},
+            headers=admin_auth_header,
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        token_id = uuid.UUID(create_resp.json()["id"])
+        map_id = map_obj.id
+
+        held = await get_active_embed_token(test_db_session, token_id, map_id)
+        assert held is not None and held.allowed_origins == origins
+        async with db_module.async_session() as other:
+            await other.execute(
+                update(EmbedToken)
+                .where(EmbedToken.id == token_id)
+                .values(allowed_origins=None)
+            )
+            await other.commit()
+
+        await update_embed_token(test_db_session, token_id, map_id, origins)
+        await test_db_session.commit()
+
+        async with db_module.async_session() as reader:
+            stored = await reader.scalar(
+                select(EmbedToken.allowed_origins).where(EmbedToken.id == token_id)
+            )
+        assert stored == origins
+
     async def test_patch_embed_token_not_found(
         self, client: AsyncClient, admin_auth_header: dict, test_db_session
     ):

@@ -6058,7 +6058,7 @@ export type EmbedTokenUpdate = {
     /**
      * Allowed Origins
      *
-     * Updated list of allowed embedding origins. Null clears restrictions; non-empty origin restrictions require advanced sharing controls.
+     * Updated list of allowed embedding origins. Null or an empty list clears restrictions; omitting the field leaves them unchanged. Non-empty origin restrictions require advanced sharing controls.
      */
     allowed_origins?: Array<string> | null;
 };

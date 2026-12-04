@@ -10436,7 +10436,7 @@
                 "type": "null"
               }
             ],
-            "description": "Updated list of allowed embedding origins. Null clears restrictions; non-empty origin restrictions require advanced sharing controls.",
+            "description": "Updated list of allowed embedding origins. Null or an empty list clears restrictions; omitting the field leaves them unchanged. Non-empty origin restrictions require advanced sharing controls.",
             "title": "Allowed Origins"
           }
         },
@@ -63145,7 +63145,7 @@
         ]
       },
       "patch": {
-        "description": "Update embed token allowed_origins.\n\nNull clears restrictions. Non-empty origin restrictions require advanced sharing controls.",
+        "description": "Update embed token allowed_origins.\n\nNull or an empty list clears restrictions; omitting the field leaves them\nunchanged. Non-empty origin restrictions require advanced sharing controls.",
         "operationId": "update_embed_token_endpoint_maps__map_id__embed_tokens__token_id___patch",
         "parameters": [
           {

@@ -4612,7 +4612,8 @@ export interface paths {
          * Update an embed token
          * @description Update embed token allowed_origins.
          *
-         *     Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+         *     Null or an empty list clears restrictions; omitting the field leaves them
+         *     unchanged. Non-empty origin restrictions require advanced sharing controls.
          */
         patch: operations["update_embed_token_endpoint_maps__map_id__embed_tokens__token_id___patch"];
         trace?: never;
@@ -11243,7 +11244,7 @@ export interface components {
         EmbedTokenUpdate: {
             /**
              * Allowed Origins
-             * @description Updated list of allowed embedding origins. Null clears restrictions; non-empty origin restrictions require advanced sharing controls.
+             * @description Updated list of allowed embedding origins. Null or an empty list clears restrictions; omitting the field leaves them unchanged. Non-empty origin restrictions require advanced sharing controls.
              */
             allowed_origins?: string[] | null;
         };
