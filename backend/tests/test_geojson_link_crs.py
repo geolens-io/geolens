@@ -1930,3 +1930,47 @@ async def test_a_geojson_source_is_refused_when_only_the_text_report_is_readable
 
     with pytest.raises(ogr.IngestionError):
         await ogr.run_ogrinfo(str(path))
+
+
+def test_the_layer_check_reads_a_bounded_tail_however_many_members_precede(
+    monkeypatch,
+):
+    """Each object opening at the root looks back over a bounded context, so
+    a chunk full of root members costs time in proportion to its size."""
+    contexts: list[int] = []
+    real = geojson_crs._RootScan._is_layer
+
+    def spy(self, context):
+        contexts.append(len(context))
+        return real(self, context)
+
+    monkeypatch.setattr(geojson_crs._RootScan, "_is_layer", spy)
+    members = ",".join(f'"k{n}":{{}}' for n in range(3000))
+    document = ('{"crs":null,%s,"type":"FeatureCollection"}' % members).encode()
+
+    scan = geojson_crs._RootScan(len(document), "roads")
+    scan.feed(document)
+
+    assert len(contexts) == 3000
+    assert max(contexts) <= 2 * geojson_crs._HISTORY_BYTES
+
+
+@needs_gdal
+@pytest.mark.anyio
+async def test_only_the_reported_layers_collection_decides_the_flag(tmp_path):
+    """With two collections, the one ogrinfo reports is the one whose ``crs``
+    counts."""
+    document = (
+        '{"wrap":{"type":"FeatureCollection","crs":%s,"features":[%s]},'
+        '"x":{"type":"FeatureCollection","features":[%s]}}'
+        % (_name("NAD83 / UTM zone 18N"), _FEATURE, _FEATURE)
+    ).encode()
+    path = _geojson(tmp_path, document)
+
+    for layer, unresolved in (("wrap", True), ("x", None)):
+        for info in (
+            await ogr.run_ogrinfo(str(path), layer_name=layer),
+            await ogr.run_ogrinfo_preview(str(path), layer_name=layer),
+        ):
+            assert info["layer_name"] == layer
+            assert info.get("crs_unresolved") is unresolved

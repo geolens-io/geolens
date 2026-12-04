@@ -335,7 +335,8 @@ class _RootScan:
 
     def _open_object(self, data: bytes, start: int) -> None:
         if self.depth == 1:
-            self.layer_object = self.capture_key is None and self._is_layer(data, start)
+            context = self.history + data[max(0, start - _HISTORY_BYTES) : start]
+            self.layer_object = self.capture_key is None and self._is_layer(context)
         self.depth += 1
 
     def _reads_members(self) -> bool:
@@ -347,13 +348,13 @@ class _RootScan:
         else:
             self.nested.append(other)
 
-    def _is_layer(self, data: bytes, start: int) -> bool:
-        """Whether the object opening at ``start`` is the value of a root
+    def _is_layer(self, context: bytes) -> bool:
+        """Whether the object opening after ``context`` is the value of a root
         member that may be the layer: one named ``layer_name``, or any when
         the name is unknown or can't be read."""
         if self.layer_name is None:
             return True
-        before = (self.history + data[:start]).rstrip()
+        before = context.rstrip()
         if not before.endswith(b":"):
             return True
         before = before[:-1].rstrip()
