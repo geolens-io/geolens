@@ -335,7 +335,11 @@ class _RootScan:
 
     def _open_object(self, data: bytes, start: int) -> None:
         if self.depth == 1:
-            context = self.history + data[max(0, start - _HISTORY_BYTES) : start]
+            context = (
+                data[start - _HISTORY_BYTES : start]
+                if start >= _HISTORY_BYTES
+                else self.history + data[:start]
+            )
             self.layer_object = self.capture_key is None and self._is_layer(context)
         self.depth += 1
 

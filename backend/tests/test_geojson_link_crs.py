@@ -1974,3 +1974,22 @@ async def test_only_the_reported_layers_collection_decides_the_flag(tmp_path):
         ):
             assert info["layer_name"] == layer
             assert info.get("crs_unresolved") is unresolved
+
+
+def test_a_layer_key_too_long_to_read_is_followed():
+    """A key longer than the lookback can't be matched to the layer, so the
+    object it names is followed rather than skipped."""
+    key = "a" * 1100
+    pad = '"pad":{"type":"FeatureCollection","features":[]},' + "".join(
+        f'"m{n}":1,' for n in range(400)
+    )
+    document = (
+        '{%s"%s":{"type":"FeatureCollection","crs":%s,"features":[]}}'
+        % (pad, key, _LINK)
+    ).encode()
+
+    scan = geojson_crs._RootScan(len(document), key)
+    for at in range(0, len(document), 3000):
+        scan.feed(document[at : at + 3000])
+
+    assert scan.answer() is True
