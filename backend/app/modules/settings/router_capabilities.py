@@ -27,7 +27,10 @@ from app.modules.settings.basemaps import list_public_basemaps
 from app.modules.settings.router_public import get_feature_flags
 from app.modules.settings.schemas import FeatureFlagsResponse
 from app.platform.extensions import get_workflow_extension
-from app.platform.request_credential import api_key_credential, is_publish_key
+from app.platform.request_credential import (
+    api_key_credential,
+    withholds_admin_reads,
+)
 from app.processing.ingest.schemas import UploadConfigResponse
 from app.processing.ingest.upload_limits import (
     build_upload_config,
@@ -166,8 +169,9 @@ async def _me(
 ) -> CapabilitiesMe:
     credential = api_key_credential(db)
     permissions = await get_user_effective_permissions(db, user)
-    # A publish key acts only on its owner's own objects, so it isn't admin.
-    is_admin = not is_publish_key(db) and "admin" in await get_user_roles(db, user)
+    is_admin = not withholds_admin_reads(db) and "admin" in await get_user_roles(
+        db, user
+    )
     groups, _ = await list_groups(
         db, skip=0, limit=None, member_id=None if is_admin else user.id
     )

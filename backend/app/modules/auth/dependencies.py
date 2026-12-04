@@ -30,11 +30,11 @@ from app.platform.request_credential import (
     DATASET_KEY_SCOPE_ROUTES,
     MAP_AUTHOR_KEY_ROUTES,
     ApiKeyCredential,
+    api_key_credential,
     api_key_scope_refusal,
     mark_header_api_key_evaluated,
     mark_query_api_key,
     record_api_key,
-    refuse_publish_key,
 )
 
 oauth2_scheme_optional = OAuth2PasswordBearer(
@@ -192,9 +192,8 @@ _PUBLISH_KEY_ROUTES: frozenset[tuple[str, str]] = frozenset(
 )
 
 
-# Admin-only reads outside ``/admin/``, which a publish key is refused like
-# every admin route.
-_PUBLISH_KEY_REFUSED_READS: frozenset[str] = frozenset(
+# Admin-only reads outside ``/admin/``.
+_ADMIN_READS_OUTSIDE_ADMIN: frozenset[str] = frozenset(
     {
         "/settings/all",
         "/settings/all/",
@@ -288,20 +287,30 @@ def _read_only_key_may_call(
     return value.strip().lower() in _FALSEY_QUERY_VALUES
 
 
+def _is_admin_or_key_route(route_template: str) -> bool:
+    """Whether a route is an admin route or an API key route."""
+    return (
+        route_template.startswith("/admin/")
+        or "/api-keys" in route_template
+        or route_template in _ADMIN_READS_OUTSIDE_ADMIN
+    )
+
+
 def _publish_key_may_call(
     method: str,
     route_template: str,
     query_params: Mapping[str, str] | None = None,
 ) -> bool:
-    if (
-        route_template.startswith("/admin/")
-        or "/api-keys" in route_template
-        or route_template in _PUBLISH_KEY_REFUSED_READS
-    ):
+    if _is_admin_or_key_route(route_template):
         return False
     return (method, route_template) in _PUBLISH_KEY_ROUTES or _read_only_key_may_call(
         method, route_template, query_params
     )
+
+
+# The caller's own keys. The MCP server reads this list with its map_author key
+# to confirm the key's scope before it offers map authoring.
+_OWN_KEY_LIST_ROUTES: frozenset[str] = frozenset({"/auth/api-keys", "/auth/api-keys/"})
 
 
 def _map_author_key_may_call(
@@ -311,6 +320,11 @@ def _map_author_key_may_call(
 ) -> bool:
     if (method, route_template) in MAP_AUTHOR_KEY_ROUTES:
         return True
+    if (
+        _is_admin_or_key_route(route_template)
+        and route_template not in _OWN_KEY_LIST_ROUTES
+    ):
+        return False
     return _read_only_key_may_call(method, route_template, query_params)
 
 
@@ -319,8 +333,9 @@ _PUBLISH_REFUSAL = (
     "update a map, write features or reach admin and key routes"
 )
 # A route needing one of these is an admin route, wherever it is mounted, so a
-# publish key is refused it.
+# key with one of these scopes is refused it.
 _ADMIN_CAPABILITIES = frozenset({"manage_settings", "manage_users", "manage_tenants"})
+_ADMIN_REFUSED_SCOPES = frozenset({"publish", "map_author"})
 
 # Each restricted scope's rule and the ``detail`` its 403 carries. The
 # read-only detail stays the bare string clients already match. A full key may
@@ -342,6 +357,16 @@ _SCOPE_RULES = {
     ),
 }
 _UNRESTRICTED_SCOPES = frozenset({"full", *DATASET_KEY_SCOPE_ROUTES})
+
+
+def _refuse_key_admin_capability(db: AsyncSession) -> None:
+    """403 with the scope's own detail when its key reaches an admin capability."""
+    credential = api_key_credential(db)
+    if credential is not None and credential.scope in _ADMIN_REFUSED_SCOPES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_SCOPE_RULES[credential.scope][1],
+        )
 
 
 def _dataset_key_may_call(
@@ -1044,7 +1069,7 @@ def require_permission(*capabilities: str):
             request.state._effective_permissions = matrix
 
         if _ADMIN_CAPABILITIES.intersection(capabilities):
-            refuse_publish_key(db, _PUBLISH_REFUSAL)
+            _refuse_key_admin_capability(db)
 
         permission_ext = get_permission_extension()
 

@@ -1,4 +1,4 @@
-"""map_author API keys: read like read_only, create maps, and style only the maps the key created."""
+"""map_author API keys: read as their owner would without admin rights, create maps, and style only the maps the key created."""
 
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from sqlalchemy import select, text
 from app.core.config import settings
 from app.core.identity import Identity
 from app.modules.audit.models import AuditLog
+from app.modules.auth import dependencies
 from app.modules.auth.dependencies import (
     _READ_ONLY_KEY_EXEMPT_ROUTES,
     _READ_ONLY_SAFE_METHODS,
+    _is_admin_or_key_route,
     _map_author_key_may_call,
     _read_only_key_may_call,
     get_current_active_user,
@@ -27,6 +29,7 @@ from app.modules.catalog.maps.author_key import (
     MAP_AUTHOR_SETTABLE_FIELDS,
 )
 from app.modules.catalog.maps.models import Map
+from app.modules.catalog.maps.service_layers import MAP_WRITE_DENIED
 from app.modules.catalog.maps.schemas import (
     MapCreate,
     MapLayerDiffRequest,
@@ -37,12 +40,48 @@ from app.modules.catalog.maps.schemas import (
 from app.platform.request_credential import MAP_AUTHOR_KEY_ROUTES
 from tests import test_api_key_dataset_scope as _dataset_scope
 from tests.factories import create_map_via_api, create_user
+from tests.test_api_key_publish_scope import _admin_only_reads
 from tests.test_api_key_scope_875 import _mounted_route_pairs
 from tests.test_maps import _valid_png_data_uri
 
 owner = _dataset_scope.owner
 datasets = _dataset_scope.datasets
 _remove_keys_minted_by_the_test = _dataset_scope._remove_keys_minted_by_the_test
+
+
+@pytest.fixture
+async def admins_datasets(client: AsyncClient, admin_auth_header, test_db_session):
+    """Two private point datasets owned by the admin."""
+    me = await client.get("/auth/me/", headers=admin_auth_header)
+    admin_id = uuid.UUID(me.json()["id"])
+    made = [
+        await _dataset_scope._feature_dataset(test_db_session, owner_id=admin_id)
+        for _ in range(2)
+    ]
+    yield made
+    for dataset in made:
+        await test_db_session.execute(
+            text(f"DROP TABLE IF EXISTS data.{dataset.table_name}")
+        )
+        await test_db_session.execute(
+            text("DELETE FROM catalog.records WHERE id = :id"),
+            {"id": dataset.record_id},
+        )
+    await test_db_session.commit()
+
+
+async def _set_visibility(
+    session, record_id, visibility: str, record_status: str = "published"
+) -> None:
+    await session.execute(
+        text(
+            "UPDATE catalog.records SET visibility = :visibility, "
+            "record_status = :record_status WHERE id = :id"
+        ),
+        {"id": record_id, "visibility": visibility, "record_status": record_status},
+    )
+    await session.commit()
+
 
 SCOPE_REFUSAL = {
     "code": "api_key_scope",
@@ -180,7 +219,11 @@ def test_only_the_listed_writes_pass_and_reads_follow_read_only():
     for method, template in mounted:
         allowed = _map_author_key_may_call(method, template)
         if method in _READ_ONLY_SAFE_METHODS:
-            assert allowed == _read_only_key_may_call(method, template), template
+            expected = _read_only_key_may_call(method, template) and (
+                not _is_admin_or_key_route(template)
+                or template in {"/auth/api-keys", "/auth/api-keys/"}
+            )
+            assert allowed == expected, template
         else:
             expected = (method, template) in (
                 MAP_AUTHOR_KEY_ROUTES | _READ_ONLY_KEY_EXEMPT_ROUTES
@@ -197,6 +240,27 @@ def test_the_allowlist_holds_only_map_and_layer_authoring():
     assert {method for method, _ in MAP_AUTHOR_KEY_ROUTES} <= {"POST", "PUT", "PATCH"}
     assert ("PUT", "/maps/{map_id}") in MAP_AUTHOR_KEY_ROUTES
     assert ("DELETE", "/maps/{map_id}") not in MAP_AUTHOR_KEY_ROUTES
+
+
+def test_every_admin_only_read_is_refused():
+    reads = _admin_only_reads()
+    assert "/settings/all" in reads and "/admin/users" in reads
+    allowed = sorted(t for t in reads if _map_author_key_may_call("GET", t))
+    assert not allowed, allowed
+
+
+def test_key_routes_are_refused_except_the_owners_own_list():
+    for template in (
+        "/admin/api-keys/",
+        "/datasets/{dataset_id}/api-keys",
+        "/admin/users/export.csv",
+        "/admin/audit-logs/",
+        "/config-ops/export",
+        "/ingest/discover/",
+    ):
+        assert not _map_author_key_may_call("GET", template), template
+    assert _map_author_key_may_call("GET", "/auth/api-keys/")
+    assert not _map_author_key_may_call("POST", "/auth/api-keys/")
 
 
 def test_every_field_of_each_request_body_is_classified():
@@ -229,6 +293,147 @@ async def test_both_mint_surfaces_accept_the_scope(
     listing = await client.get("/admin/api-keys/", headers=admin_auth_header)
     listed = {item["id"]: item["scope"] for item in listing.json()["items"]}
     assert listed[resp.json()["id"]] == "map_author"
+
+
+@pytest.mark.anyio
+async def test_an_admins_key_reads_no_admin_route_but_lists_its_keys_and_authors(
+    client: AsyncClient, admin_auth_header, datasets
+):
+    author = _key_header(await _mint(client, admin_auth_header, "map_author"))
+    for url in (
+        "/admin/users/",
+        "/admin/users/export.csv",
+        "/admin/audit-logs/",
+        "/admin/api-keys/",
+        f"/datasets/{datasets[0].id}/api-keys",
+        "/config-ops/export",
+        "/settings/all/",
+        "/ingest/discover/",
+    ):
+        resp = await client.get(url, headers=author)
+        assert (resp.status_code, resp.json()["detail"]) == (403, SCOPE_REFUSAL), url
+
+    assert (await client.get("/auth/api-keys/", headers=author)).status_code == 200
+    created = await client.post("/maps/", json={"name": "Admin agent"}, headers=author)
+    assert created.status_code == 201, created.text
+    await client.delete(f"/maps/{created.json()['id']}", headers=admin_auth_header)
+
+
+@pytest.mark.anyio
+async def test_an_admins_key_reads_only_its_owners_own_jobs(
+    client: AsyncClient, admin_auth_header, owner, datasets, test_db_session
+):
+    from app.platform.jobs.models import IngestJob
+
+    _, owner_id = owner
+    author = _key_header(await _mint(client, admin_auth_header, "map_author"))
+    full = _key_header(await _mint(client, admin_auth_header, "full"))
+    job = IngestJob(
+        status="pending",
+        created_by=owner_id,
+        dataset_id=datasets[0].id,
+        attempt_id=uuid.uuid4(),
+        source_filename="someone-elses.geojson",
+    )
+    test_db_session.add(job)
+    await test_db_session.commit()
+    await _set_visibility(test_db_session, datasets[0].record_id, "internal")
+    try:
+        read = await client.get(f"/jobs/{job.id}", headers=author)
+        assert read.status_code == 404, read.text
+        body = {"job_ids": [str(job.id)]}
+        batch = await client.post("/jobs/status/", json=body, headers=author)
+        assert batch.json()["jobs"][0]["status"] == "not_found", batch.text
+        assert (await client.get(f"/jobs/{job.id}", headers=full)).status_code == 200
+        latest = f"/jobs/by-dataset/{datasets[0].id}"
+        redacted = (await client.get(latest, headers=author)).json()
+        assert redacted["id"] == str(job.id)
+        assert redacted["source_filename"] is None
+        whole = (await client.get(latest, headers=full)).json()
+        assert whole["source_filename"] == "someone-elses.geojson"
+    finally:
+        await test_db_session.delete(job)
+        await test_db_session.commit()
+
+
+@pytest.mark.anyio
+async def test_an_admins_key_reads_another_users_datasets_as_a_non_admin(
+    client: AsyncClient, admin_auth_header, datasets, test_db_session
+):
+    author = _key_header(await _mint(client, admin_auth_header, "map_author"))
+    full = _key_header(await _mint(client, admin_auth_header, "full"))
+    private, draft = datasets
+    await _set_visibility(test_db_session, draft.record_id, "internal", "draft")
+
+    for dataset in (private, draft):
+        url = f"/datasets/{dataset.id}"
+        assert (await client.get(url, headers=author)).status_code == 404, url
+        assert (await client.get(url, headers=full)).status_code == 200, url
+
+
+@pytest.mark.anyio
+async def test_an_admins_key_is_refused_another_users_change_feed_and_embed_tokens(
+    client: AsyncClient, admin_auth_header, owner, datasets, test_db_session
+):
+    headers, _ = owner
+    author = _key_header(await _mint(client, admin_auth_header, "map_author"))
+    full = _key_header(await _mint(client, admin_auth_header, "full"))
+    dataset = datasets[0]
+    await _set_visibility(test_db_session, dataset.record_id, "internal")
+    map_id = (await create_map_via_api(client, headers))["id"]
+    shared = await client.put(
+        f"/maps/{map_id}", json={"visibility": "internal"}, headers=headers
+    )
+    assert shared.status_code == 200, shared.text
+    try:
+        assert (
+            await client.get(f"/datasets/{dataset.id}", headers=author)
+        ).status_code == 200
+        assert (await client.get(f"/maps/{map_id}", headers=author)).status_code == 200
+        for url in (
+            f"/audit/datasets/{dataset.id}/column-ddl",
+            f"/maps/{map_id}/embed-tokens/",
+        ):
+            refused = await client.get(url, headers=author)
+            assert refused.status_code == 403, (url, refused.text)
+            assert (await client.get(url, headers=full)).status_code == 200, url
+    finally:
+        await client.delete(f"/maps/{map_id}", headers=headers)
+
+
+@pytest.mark.anyio
+async def test_an_admins_key_authors_from_its_owners_and_shared_datasets(
+    client: AsyncClient, admin_auth_header, admins_datasets, datasets, test_db_session
+):
+    key = await _mint(client, admin_auth_header, "map_author")
+    await _set_visibility(test_db_session, datasets[0].record_id, "internal")
+    map_id, _ = await _authored_map(client, key, admins_datasets[0])
+    try:
+        shared = await client.post(
+            f"/maps/{map_id}/layers",
+            json={"dataset_id": str(datasets[0].id), "paint": PAINT},
+            headers=_key_header(key),
+        )
+        assert shared.status_code == 201, shared.text
+    finally:
+        await client.delete(f"/maps/{map_id}", headers=admin_auth_header)
+
+
+@pytest.mark.anyio
+async def test_an_admin_capability_refuses_the_key_wherever_mounted(
+    client: AsyncClient, admin_auth_header, monkeypatch
+):
+    """The capability check backs up the route list, so a new admin read is covered."""
+    author = _key_header(await _mint(client, admin_auth_header, "map_author"))
+    monkeypatch.setitem(
+        dependencies._SCOPE_RULES,
+        "map_author",
+        (lambda *_a, **_k: True, SCOPE_REFUSAL),
+    )
+
+    for url in ("/settings/all/", "/admin/users/"):
+        resp = await client.get(url, headers=author)
+        assert (resp.status_code, resp.json()["detail"]) == (403, SCOPE_REFUSAL), url
 
 
 @pytest.mark.anyio
@@ -474,23 +679,28 @@ async def test_a_revoked_key_and_its_reissue_lose_the_map(
 
 @pytest.mark.anyio
 async def test_a_map_transferred_away_is_no_longer_the_keys(
-    client: AsyncClient, admin_auth_header, owner, datasets
+    client: AsyncClient, admin_auth_header, owner, admins_datasets, test_db_session
 ):
     """A map moved to another owner is refused to the key that created it, an admin's key included."""
     _, new_owner = owner
     key = await _mint(client, admin_auth_header, "map_author")
-    map_id, layer_id = await _authored_map(client, key, datasets[0])
+    # The new owner must read the map's dataset for the transfer to go through.
+    await _set_visibility(test_db_session, admins_datasets[0].record_id, "internal")
+    map_id, layer_id = await _authored_map(client, key, admins_datasets[0])
+    # Readable after the move, so the key is refused for authorship, not sight.
+    shared = await client.put(
+        f"/maps/{map_id}", json={"visibility": "internal"}, headers=admin_auth_header
+    )
+    assert shared.status_code == 200, shared.text
     moved = await client.patch(
         f"/maps/{map_id}", json={"owner_id": str(new_owner)}, headers=admin_auth_header
     )
     assert moved.status_code == 200, moved.text
 
-    for method, url, body in _writes(map_id, layer_id, datasets[1].id):
+    for method, url, body in _writes(map_id, layer_id, admins_datasets[1].id):
         resp = await client.request(method, url, json=body, headers=_key_header(key))
-        assert (resp.status_code, resp.json()["detail"]) == (403, NOT_ITS_MAP), (
-            method,
-            url,
-        )
+        assert resp.status_code == 403, (method, url, resp.text)
+        assert resp.json()["detail"] in (NOT_ITS_MAP, MAP_WRITE_DENIED), (method, url)
 
 
 def _refused_actions(map_id, layer_id, dataset_id) -> list[tuple[str, str, object]]:
@@ -694,15 +904,15 @@ def transfer_after_precheck(owner):
 @pytest.mark.anyio
 @pytest.mark.parametrize("write", range(3), ids=["put", "post_layer", "patch_layers"])
 async def test_a_transfer_after_the_precheck_is_caught_under_the_lock(
-    client: AsyncClient, admin_auth_header, owner, datasets, write, request
+    client: AsyncClient, admin_auth_header, owner, admins_datasets, write, request
 ):
     """An admin's key loses a map transferred between its pre-check and the write."""
     key = await _mint(client, admin_auth_header, "map_author")
-    map_id, layer_id = await _authored_map(client, key, datasets[0])
+    map_id, layer_id = await _authored_map(client, key, admins_datasets[0])
     before = (await client.get(f"/maps/{map_id}", headers=admin_auth_header)).json()
 
     request.getfixturevalue("transfer_after_precheck")
-    method, url, body = _writes(map_id, layer_id, datasets[1].id)[write]
+    method, url, body = _writes(map_id, layer_id, admins_datasets[1].id)[write]
     resp = await client.request(method, url, json=body, headers=_key_header(key))
 
     assert (resp.status_code, resp.json()["detail"]) == (403, NOT_ITS_MAP)

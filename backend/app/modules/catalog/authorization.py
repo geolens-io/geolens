@@ -56,6 +56,7 @@ from app.platform.request_credential import (
     api_key_credential,
     is_publish_key,
     refuse_publish_key,
+    withholds_admin_reads,
 )
 from app.platform.extensions import (
     DefaultPermissionExtension,
@@ -112,11 +113,12 @@ async def get_user_roles(db: AsyncSession, user: Identity) -> set[str]:
     reads this file's ``async def get_user_roles`` as a block boundary, and
     callers that patch ``catalog.authorization.get_user_roles`` need a real def.
 
-    A publish key acts only on its owner's own objects, so a request it
-    authenticates is judged without the owner's admin role.
+    A request that a publish or map_author key authenticates is judged
+    without the owner's admin role, so the key reads the catalog as its owner
+    would without admin rights.
     """
     roles = await _get_user_roles(db, user)
-    if is_publish_key(db):
+    if withholds_admin_reads(db):
         roles.discard("admin")
     return roles
 

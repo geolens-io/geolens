@@ -82,6 +82,8 @@ _Avoid_: Migration on its own (that is a database schema migration), AGOL import
 **Manifest key**: The name a manifest (a declared list of datasets and maps to create or update) gives a dataset, a map or a layer in a map. A dataset's or map's key is unique on the server and a layer's is unique within its map, so applying the manifest again updates the same item instead of making another.
 _Avoid_: Publish key, which is a credential.
 
+**Map author key**: An API key for an agent that builds maps. It reads the catalog as its owner would without admin rights, creates private maps and changes only the maps it created. It can't delete anything, share a map or reach admin routes.
+
 **Publish key**: An API key that can only add content or make changes that can be undone, such as uploading, applying a manifest, or replacing a dataset's data while keeping its previous version. It can't delete anything, edit features or make anything public; those take a full key or a signed-in user.
 _Avoid_: Manifest key.
 

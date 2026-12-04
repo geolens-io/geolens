@@ -187,11 +187,13 @@ async def test_capabilities_lists_the_groups_each_caller_may_share_with(
     assert {str(mine.id), str(theirs.id), str(admins.id)} <= await groups(
         admin_auth_header
     )
-    # A publish key shares as its owner without the admin role.
-    key = await _mint_key(client, admin_auth_header, "publish")
-    as_key = await groups(key)
-    assert str(admins.id) in as_key
-    assert not {str(mine.id), str(theirs.id)} & as_key
+    # A publish or map_author key lists as its owner without the admin role.
+    for scope in ("publish", "map_author"):
+        as_key = await groups(await _mint_key(client, admin_auth_header, scope))
+        assert str(admins.id) in as_key, scope
+        assert not {str(mine.id), str(theirs.id)} & as_key, scope
+    full = await groups(await _mint_key(client, admin_auth_header, "full"))
+    assert {str(mine.id), str(theirs.id), str(admins.id)} <= full
 
 
 # ---------------------------------------------------------------------------

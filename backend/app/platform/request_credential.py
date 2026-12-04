@@ -155,6 +155,16 @@ def is_publish_key(session: AsyncSession) -> bool:
     return credential is not None and credential.scope == "publish"
 
 
+def withholds_admin_reads(session: AsyncSession) -> bool:
+    """Whether a publish or map_author key authenticated this session's request.
+
+    Neither scope reaches admin routes or admin capabilities, so a read that
+    only the owner's admin rights would widen answers as if they had none.
+    """
+    credential = api_key_credential(session)
+    return credential is not None and credential.scope in {"publish", "map_author"}
+
+
 def publish_key_id(session: AsyncSession) -> uuid.UUID | None:
     """The id of the publish-scoped key that authenticated this session, if one did."""
     credential = api_key_credential(session)
