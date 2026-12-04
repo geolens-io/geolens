@@ -3446,6 +3446,19 @@
             "minItems": 1,
             "title": "Layer Ids",
             "type": "array"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "title": "Expected Updated At"
           }
         },
         "required": [
@@ -3470,6 +3483,19 @@
             },
             "title": "Failed",
             "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The map's `updated_at` after the request, to send as `expected_updated_at` with the next write.",
+            "title": "Updated At"
           }
         },
         "required": [
@@ -16034,6 +16060,19 @@
             "description": "Client hint only; PATCH never performs full replacement",
             "title": "Fallback Full Replace",
             "type": "boolean"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "title": "Expected Updated At"
           }
         },
         "title": "MapLayerDiffRequest",
@@ -63805,6 +63844,25 @@
               "title": "Map Id",
               "type": "string"
             }
+          },
+          {
+            "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+              "title": "Expected Updated At"
+            }
           }
         ],
         "requestBody": {
@@ -63826,7 +63884,16 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-GeoLens-Map-Updated-At": {
+                "description": "The map's `updated_at` after the add, to send as `expected_updated_at` with the next write.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -64123,11 +64190,39 @@
               "title": "Layer Id",
               "type": "string"
             }
+          },
+          {
+            "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+              "title": "Expected Updated At"
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-GeoLens-Map-Updated-At": {
+                "description": "The map's `updated_at` after the removal, to send as `expected_updated_at` with the next write.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

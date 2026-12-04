@@ -1309,10 +1309,81 @@ describe('useBuilderSave', () => {
       await result.current.handleSave();
     });
 
-    expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload');
+    expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload', expect.objectContaining({ id: 'map-write-conflict' }));
     expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
     expect(state.setHasUnsavedChanges).not.toHaveBeenCalledWith(false);
     expect(result.current.saveStatus).toBe('failed');
+  });
+
+  it('offers a reload when the layer PATCH is refused because the map changed elsewhere', async () => {
+    const { toast } = await import('sonner');
+    mockPatchMapLayersMutateAsync.mockRejectedValueOnce(
+      new ApiError('This changed after it was read', 409, {
+        code: 'stale_write',
+        message: 'This changed after it was read, so nothing was written. Read it again and retry.',
+      }),
+    );
+
+    const saveFence = { inFlight: () => false, begin: vi.fn(), settle: vi.fn() };
+    let state = makeSaveState({ localLayers: [makeLayer({ id: 'layer-1' }), makeLayer({ id: 'layer-2' })], saveFence });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    state = makeSaveState({ localLayers: [makeLayer({ id: 'layer-1' })], hasUnsavedChanges: true, saveFence });
+    rerender();
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload', expect.objectContaining({ id: 'map-write-conflict' }));
+    expect(mockGetMap).not.toHaveBeenCalled();
+    expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
+    // The other session's map stays off screen until the user reloads.
+    expect(state.saveFence.settle).toHaveBeenCalledWith(state.mapId, { refetch: false });
+    expect(state.setHasUnsavedChanges).not.toHaveBeenCalledWith(false);
+    expect(result.current.saveStatus).toBe('failed');
+  });
+
+  it('keeps the draft from a detail fetch already in flight when a metadata save is refused', async () => {
+    mockUpdateMapMutateAsync.mockRejectedValueOnce(
+      new ApiError('This changed after it was read', 409, { code: 'stale_write', message: 'This changed after it was read.' }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    queryClient.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', notes: 'draft base', layers: [] });
+    let deliver!: (map: unknown) => void;
+    const inFlight = queryClient
+      .fetchQuery({ queryKey: queryKeys.maps.detail('map-1'), queryFn: () => new Promise((resolve) => { deliver = resolve; }) })
+      .catch(() => undefined);
+    const state = makeSaveState({ localLayers: [], dockNotes: 'my unsaved note', hasUnsavedChanges: true });
+    const { result } = renderHookWithQueryClient(state, queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+    deliver({ id: 'map-1', notes: 'the other tab\'s note', layers: [] });
+    await inFlight;
+
+    expect(queryClient.getQueryData(queryKeys.maps.detail('map-1'))).toMatchObject({ notes: 'draft base' });
+  });
+
+  it('lets the group visibility check finish when a save is refused', async () => {
+    mockUpdateMapMutateAsync.mockRejectedValueOnce(
+      new ApiError('This changed after it was read', 409, { code: 'stale_write', message: 'This changed after it was read.' }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    let deliver!: (gaps: unknown) => void;
+    const gaps = queryClient.fetchQuery({
+      queryKey: queryKeys.maps.groupGaps('map-1'),
+      queryFn: () => new Promise((resolve) => { deliver = resolve; }),
+    });
+    const state = makeSaveState({ localLayers: [], dockNotes: 'my unsaved note', hasUnsavedChanges: true });
+    const { result } = renderHookWithQueryClient(state, queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+    deliver([{ layer_id: 'layer-1' }]);
+
+    await expect(gaps).resolves.toEqual([{ layer_id: 'layer-1' }]);
   });
 
   // There is no 404 for a stale layer id; the backend raises 400.

@@ -167,7 +167,10 @@ _PUBLIC_EXPOSE_HEADERS = (
     # Marks a vector tile the feature cap sampled.
     "X-GeoLens-Tile-Sampled"
 )
-_EXPOSE_HEADERS = "X-Total-Count, Content-Disposition, " + _PUBLIC_EXPOSE_HEADERS
+_EXPOSE_HEADERS = (
+    "X-Total-Count, Content-Disposition, X-GeoLens-Map-Updated-At, "
+    + _PUBLIC_EXPOSE_HEADERS
+)
 
 # A header-key answer exists only because a key came, so it varies on the
 # credential headers too. Answers that don't depend on a credential (a public

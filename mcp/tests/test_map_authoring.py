@@ -99,8 +99,8 @@ def _key_list(scope, key=AUTHOR_KEY, is_active=True):
 class Stack:
     """A stub GeoLens API that records every request.
 
-    A route answers ``(status, body)`` or a callable of the request that
-    returns one. The
+    A route answers ``(status, body)``, ``(status, body, headers)`` or a
+    callable of the request that returns one. The
     key list names the configured key a map_author key unless a test says
     otherwise.
     """
@@ -115,8 +115,10 @@ class Stack:
         if key not in self.routes:
             return httpx.Response(404, json={"detail": f"no route {key}"})
         answer = self.routes[key]
-        status, body = answer(request) if callable(answer) else answer
-        return httpx.Response(status, json=body)
+        status, body, *headers = answer(request) if callable(answer) else answer
+        return httpx.Response(
+            status, json=body, headers=headers[0] if headers else None
+        )
 
     def api(self, headers=None) -> GeoLensAPI:
         http = httpx.Client(
@@ -1107,3 +1109,72 @@ def test_a_colour_replaces_a_line_pattern(style):
     assert "line-pattern" not in paint
     assert paint["line-width"] == 2
     assert paint["line-color"] != "#3b82f6"
+
+
+# --- map version ---
+
+
+def test_add_layer_styles_it_on_the_version_its_add_returned():
+    routes = _layer_routes()
+    routes[("POST", f"/api/maps/{MAP}/layers")] = (
+        201,
+        DEFAULT_POLYGON_LAYER,
+        {"X-GeoLens-Map-Updated-At": "2026-12-03T10:00:00.123456Z"},
+    )
+    stack = Stack(routes)
+
+    stack.api().add_layer(MAP, DS, style={"type": "single", "color": "#FF0000"})
+
+    (patch,) = [b for m, _, b in stack.writes() if m == "PATCH"]
+    assert patch["expected_updated_at"] == "2026-12-03T10:00:00.123456Z"
+    stack.assert_scope()
+
+
+def test_update_layer_style_writes_on_the_version_it_read():
+    stack = Stack(
+        {
+            ("GET", f"/api/maps/{MAP}"): (
+                200,
+                {
+                    "id": MAP,
+                    "updated_at": "2026-12-03T10:00:00Z",
+                    "layers": [DEFAULT_POLYGON_LAYER],
+                },
+            ),
+            ("PATCH", f"/api/maps/{MAP}/layers"): (200, {}),
+        }
+    )
+
+    stack.api().update_layer_style(MAP, LAYER, popup_fields=[])
+
+    (patch,) = [b for m, _, b in stack.writes() if m == "PATCH"]
+    assert patch["expected_updated_at"] == "2026-12-03T10:00:00Z"
+    stack.assert_scope()
+
+
+def test_a_style_refused_as_stale_says_the_map_changed():
+    stack = Stack(
+        {
+            ("GET", f"/api/maps/{MAP}"): (
+                200,
+                {
+                    "id": MAP,
+                    "updated_at": "2026-12-03T10:00:00Z",
+                    "layers": [DEFAULT_POLYGON_LAYER],
+                },
+            ),
+            ("PATCH", f"/api/maps/{MAP}/layers"): (
+                409,
+                {
+                    "detail": {
+                        "code": "stale_write",
+                        "message": "This changed after it was read, so nothing "
+                        "was written. Read it again and retry.",
+                    }
+                },
+            ),
+        }
+    )
+
+    with pytest.raises(RuntimeError, match="changed after it was read"):
+        stack.api().update_layer_style(MAP, LAYER, popup_fields=[])

@@ -361,7 +361,20 @@ class GeoLensReadOnlyAPI:
         json: Optional[dict[str, Any]] = None,
         denied: Optional[str] = None,
     ) -> Any:
-        """Send one request. ``denied`` leads the error for a 401 or 403."""
+        """Send one request and return its JSON body. ``denied`` leads the
+        error for a 401 or 403."""
+        return self._send(method, path, params=params, json=json, denied=denied).json()
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        json: Optional[dict[str, Any]] = None,
+        denied: Optional[str] = None,
+    ) -> httpx.Response:
+        """As ``_request``, returning the response."""
         try:
             resp = self._http.request(
                 method, path, params=params, json=json, timeout=DEFAULT_TIMEOUT
@@ -391,7 +404,7 @@ class GeoLensReadOnlyAPI:
             ) from exc
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Could not reach GeoLens API at {path}: {exc}") from exc
-        return resp.json()
+        return resp
 
     def _get(self, path: str, params: Optional[dict[str, Any]] = None) -> Any:
         return self._request("GET", path, params=params or {})

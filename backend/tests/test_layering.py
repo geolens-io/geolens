@@ -1219,7 +1219,7 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 142,
+        "backend/app/modules/catalog/maps/service.py": 144,
         "backend/app/modules/catalog/search/service.py": 80,
         "backend/app/modules/catalog/datasets/domain/service.py": 153,
         "backend/app/processing/ai/chat_service.py": 487,
@@ -1250,9 +1250,10 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
-        "backend/app/modules/catalog/maps/service_diff.py": 545,
-        # A layer write takes the map row, then the datasets it adds layers on, before any layer row.
-        "backend/app/modules/catalog/maps/service_layers.py": 379,
+        "backend/app/modules/catalog/maps/service_diff.py": 552,
+        # A layer write takes the map row, checks the version its caller read,
+        # then takes the datasets it adds layers on, before any layer row.
+        "backend/app/modules/catalog/maps/service_layers.py": 418,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
@@ -1406,7 +1407,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/api/main.py": 1298,
     # Map request validation and published response contracts share this module,
     # including the visibility a client that hasn't opted in reads.
-    "backend/app/modules/catalog/maps/schemas.py": 1638,
+    "backend/app/modules/catalog/maps/schemas.py": 1661,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
@@ -1507,9 +1508,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # per-account preview slot every preview route holds.
     "backend/app/modules/auth/dependencies.py": 1093,
     # Map endpoints share response assembly, visibility and ownership checks,
-    # the map_author key's limits on the routes it may write, and the image
-    # upload's recheck of its stamp and clearing of a stale legacy sibling.
-    "backend/app/modules/catalog/maps/router.py": 1369,
+    # the map_author key's limits on the routes it may write, the image
+    # upload's recheck of its stamp and clearing of a stale legacy sibling, and
+    # the map version layer writes check and return.
+    "backend/app/modules/catalog/maps/router.py": 1417,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.

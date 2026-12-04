@@ -20,6 +20,7 @@ import {
   makeMapLibreMock,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import type { MapLayerResponse, MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 type MaplibreMap = import('maplibre-gl').Map;
 
@@ -44,7 +45,7 @@ function createMockMap(initial?: { sources?: string[]; layers?: string[] }) {
 
 function renderBuilder(mapData: MapResponse, mapRef: React.RefObject<MaplibreMap | null>) {
   const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
-  const removeLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[4];
+  const removeLayerMutation = removeMutationFrom(vi.fn());
   // 6th positional param bridging into useBuilderSave's Save-diff baseline.
   const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
   return renderHook(() =>

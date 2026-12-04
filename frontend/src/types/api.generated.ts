@@ -8301,6 +8301,11 @@ export interface components {
              * @description UUIDs of layers to delete. Must be 1–200 elements (matches _MAX_LAYERS_PER_MAP).
              */
             layer_ids: string[];
+            /**
+             * Expected Updated At
+             * @description The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+             */
+            expected_updated_at?: string | null;
         };
         /**
          * BulkDeleteLayersResponse
@@ -8311,6 +8316,11 @@ export interface components {
             deleted: string[];
             /** Failed */
             failed: components["schemas"]["BulkDeleteLayersFailure"][];
+            /**
+             * Updated At
+             * @description The map's `updated_at` after the request, to send as `expected_updated_at` with the next write.
+             */
+            updated_at?: string | null;
         };
         /** BulkDeleteRequest */
         BulkDeleteRequest: {
@@ -13655,6 +13665,11 @@ export interface components {
              * @default false
              */
             fallback_full_replace: boolean;
+            /**
+             * Expected Updated At
+             * @description The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+             */
+            expected_updated_at?: string | null;
         };
         /** MapLayerInput */
         MapLayerInput: {
@@ -42374,7 +42389,10 @@ export interface operations {
     };
     add_layer_endpoint_maps__map_id__layers_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally. */
+                expected_updated_at?: string | null;
+            };
             header?: never;
             path: {
                 map_id: string;
@@ -42390,6 +42408,8 @@ export interface operations {
             /** @description Successful Response */
             201: {
                 headers: {
+                    /** @description The map's `updated_at` after the add, to send as `expected_updated_at` with the next write. */
+                    "X-GeoLens-Map-Updated-At"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -42701,7 +42721,10 @@ export interface operations {
     };
     remove_layer_endpoint_maps__map_id__layers__layer_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally. */
+                expected_updated_at?: string | null;
+            };
             header?: never;
             path: {
                 map_id: string;
@@ -42714,6 +42737,8 @@ export interface operations {
             /** @description Successful Response */
             204: {
                 headers: {
+                    /** @description The map's `updated_at` after the removal, to send as `expected_updated_at` with the next write. */
+                    "X-GeoLens-Map-Updated-At"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;

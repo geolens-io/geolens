@@ -36,7 +36,7 @@ MAP_AUTHOR_SETTABLE_FIELDS: dict[type[BaseModel], frozenset[str]] = {
     ),
     MapLayerInput: frozenset({"dataset_id"}) | _LAYER_STYLE_FIELDS,
     MapLayerPatch: frozenset({"id"}) | _LAYER_STYLE_FIELDS,
-    MapLayerDiffRequest: frozenset({"added", "updated"}),
+    MapLayerDiffRequest: frozenset({"added", "updated", "expected_updated_at"}),
 }
 
 # Bodies where an unlisted field sent at its default passes: a new layer or a

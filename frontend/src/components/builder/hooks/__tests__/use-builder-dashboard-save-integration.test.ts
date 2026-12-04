@@ -12,6 +12,7 @@ import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers'
 import { useBuilderSave, __resetThumbnailDebounceForTests, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
 import { makeBuilderLayer, makeBuilderMap } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import type { MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 type MaplibreMap = import('maplibre-gl').Map;
 
@@ -57,7 +58,7 @@ function useCombinedBuilder(mapData: MapResponse) {
     mapInstanceRef,
     'map-1',
     { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3],
-    { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[4],
+    removeMutationFrom(vi.fn()),
     saveBaselineSyncRef,
   );
   const save = useBuilderSave({
