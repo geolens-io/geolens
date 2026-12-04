@@ -1659,3 +1659,17 @@ def test_tile_rescale_float_band_without_range_keeps_dtype_rescale():
         {"min": 0.0, "max": 3.0},
     ]
     assert _data_range_rescale(bands, 3, "float32") == []
+
+
+def test_tile_rescale_uint8_band_without_range_keeps_no_rescale():
+    from app.platform.storage.remote_quicklook import _render_query
+    from app.processing.tiles.router import _data_range_rescale
+
+    band_info = [
+        {"min": 10, "max": 200},
+        {"min": 7, "max": 7},
+        {"min": 30, "max": 180},
+    ]
+    described = {"band_count": 3, "dtype": "uint8", "band_info": band_info}
+    assert not [k for k, _ in _render_query(described) if k == "rescale"]
+    assert _data_range_rescale(band_info, 3, "uint8") == []

@@ -752,12 +752,18 @@ def _data_range_rescale(
     """Return ``rescale=min,max`` fragments over each band's data range.
 
     A band without a usable range makes the result empty, so the caller keeps
-    the dtype rescale for every band. With an integer ``dtype`` that band
-    instead takes the dtype's own range and the others keep theirs, because
-    Titiler stretches every band to the first range when given fewer values.
+    the dtype rescale for every band. With an integer ``dtype`` other than
+    uint8 that band instead takes the dtype's own range and the others keep
+    theirs, because Titiler stretches every band to the first range when given
+    fewer values. A uint8 preview draws without a rescale, so uint8 keeps the
+    empty result.
     """
     dt = (dtype or "").lower()
-    fallback = None if dt in _FLOAT_DTYPES or dt not in _DTYPE_MAX else _DTYPE_MAX[dt]
+    fallback = (
+        None
+        if dt in _FLOAT_DTYPES or dt == "uint8" or dt not in _DTYPE_MAX
+        else _DTYPE_MAX[dt]
+    )
     parts: list[str] = []
     measured = 0
     for i in range(n_bands):
