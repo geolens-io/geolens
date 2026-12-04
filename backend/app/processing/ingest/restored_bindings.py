@@ -8,8 +8,11 @@ runs :func:`repair_restored_bindings` once.
 It checks every dataset bound as an upload whose live version row records no
 format, the mark a restore of a registered version leaves, and binds it as
 registered when the version rows and the restore's audit entry agree: the
-live version was restored from a version recorded while the dataset was
-registered. Anything else is left as it is and counted as skipped, by reason.
+live version was restored, through any chain of restores, from a version
+recorded while the dataset was registered. An analysis output, which GeoLens
+made and registered as its own, and anything else is left as it is and
+counted as skipped, by reason. Each repair records a ``dataset.binding_repair``
+audit event with no user.
 Each dataset is repaired in a transaction of its own, under the job and
 catalog row locks a restore and a delete take, and is skipped when its
 binding changed since it was listed or another change holds it. Running it
@@ -35,6 +38,7 @@ from app.platform.catalog_locks import (
 )
 from app.platform.dataset_origin import classify_origin
 from app.platform.relations import relation_kind
+from app.processing.ingest.previous_version import restores_a_registration
 
 logger = structlog.get_logger(__name__)
 
@@ -136,18 +140,26 @@ async def _unproven(session: AsyncSession, dataset: Any, *, schema: str) -> str 
     """Why the evidence does not show a restored registered table, or None when it does."""
     if classify_origin(dataset.source_format) != "upload":
         return "binding_not_upload"
+    # Only an analysis writes derived_from. Its output was registered as
+    # GeoLens's own, which a version row can't record, so binding it as an
+    # operator's table would leave it behind on delete.
+    if await session.scalar(
+        text("SELECT derived_from IS NOT NULL FROM catalog.records WHERE id = :id"),
+        {"id": dataset.record_id},
+    ):
+        return "analysis_output"
     live = await _version(session, dataset.id, dataset.current_version)
     if live is None or live.source_format is not None:
         return "changed"
     if live.restored_from_version is None:
         return "not_restored"
     source = await _version(session, dataset.id, live.restored_from_version)
-    # A row a migration wrote for a version kept before rows recorded its
-    # source has no columns, and can't show whether a file brought it.
-    if source is None or source.column_info is None:
-        return "restored_version_unrecorded"
-    if source.source_format is not None:
+    if source is not None and source.source_format is not None:
         return "restored_version_not_registered"
+    if not await restores_a_registration(
+        session, dataset.id, live.restored_from_version
+    ):
+        return "restored_version_unrecorded"
     audited = await _restore_audits(session, dataset.id, dataset.current_version)
     if not audited:
         return "restore_audit_missing"
@@ -160,6 +172,7 @@ async def _unproven(session: AsyncSession, dataset: Any, *, schema: str) -> str 
 
 async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> str:
     """Bind one candidate as registered and commit, or roll back and say why not."""
+    from app.platform.audit import AuditEvent, audit_emit
     from app.platform.extensions import get_processing_port
     from app.platform.jobs.models import IngestJob
     from app.processing.ingest.tasks_restore import bind_registered
@@ -195,8 +208,22 @@ async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> 
     if reason := await _unproven(session, dataset, schema=schema):
         await session.rollback()
         return reason
-    bind_registered(
-        dataset, await _version(session, dataset.id, dataset.current_version)
+    live = await _version(session, dataset.id, dataset.current_version)
+    bind_registered(dataset, live)
+    # The command runs on no one's behalf, so the event has no user.
+    await audit_emit(
+        session,
+        AuditEvent(
+            user_id=None,
+            action="dataset.binding_repair",
+            resource_type="dataset",
+            resource_id=dataset.id,
+            details={
+                "relation": f"{schema}.{dataset.table_name}",
+                "version_number": dataset.current_version,
+                "restored_from_version": live.restored_from_version,
+            },
+        ),
     )
     await session.commit()
     logger.info("restored_binding_repaired", dataset_id=str(candidate.id))

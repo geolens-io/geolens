@@ -35,6 +35,7 @@ from app.processing.ingest.publication import (
 )
 from app.processing.ingest.previous_version import (
     record_live_version,
+    restores_a_registration,
     version_geometry_columns,
     stamp_kept_versions,
 )
@@ -58,22 +59,26 @@ _CHANGED = "previous_version_changed"
 _NOT_APPLICABLE = "restore_not_applicable"
 
 
-def _reinstate_source(dataset, source, geometry_fields: dict | None) -> None:
+def _reinstate_source(
+    dataset, source, geometry_fields: dict | None, *, registered: bool
+) -> None:
     """Point the dataset's source fields back at the kept version's.
 
     The source CRS always follows the kept data. The binding follows it for
     an upload, a layer drawn in the app and a registered relation, which a
     version row records with no format, so a delete detaches it again rather
-    than dropping it. Version fields cannot describe another origin, so that
-    binding is left as it is, less any columns an upload's geometry was built
-    from, which the restored data was not. A version kept before its row was
-    recorded has none to read, and changes nothing.
+    than dropping it. ``registered`` says whether the version's history shows
+    a registration: a row with no format that a migration wrote can't, and is
+    treated as another origin. Version fields cannot describe another origin,
+    so that binding is left as it is, less any columns an upload's geometry
+    was built from, which the restored data was not. A version kept before
+    its row was recorded has none to read, and changes nothing.
     """
     if source is None:
         return
     dataset.original_srid = source.original_srid
     kind = classify_origin(source.source_format)
-    if kind == "postgis":
+    if kind == "postgis" and registered:
         bind_registered(dataset, source)
         return
     if kind not in ("upload", "created"):
@@ -246,7 +251,12 @@ class _RestorePreviousVersion:
             else selection_fields(source.geometry_columns)
             or await version_geometry_columns(session, dataset.id, restored)
         )
-        _reinstate_source(dataset, source, geometry_fields)
+        _reinstate_source(
+            dataset,
+            source,
+            geometry_fields,
+            registered=await restores_a_registration(session, dataset.id, restored),
+        )
 
         version = DatasetVersion(
             dataset_id=dataset.id,

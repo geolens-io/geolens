@@ -254,6 +254,41 @@ _RECORD_LIVE_VERSION = text(
     """
 )
 
+_VERSION_ORIGIN = text(
+    "SELECT source_format, column_info IS NOT NULL AS recorded, "
+    "restored_from_version FROM catalog.dataset_versions "
+    "WHERE dataset_id = :dataset_id AND version_number = :version"
+)
+
+
+async def restores_a_registration(
+    session: AsyncSession, dataset_id: Any, version_number: int
+) -> bool:
+    """Whether a version's data is a registered relation, followed back through restores.
+
+    The version that first held the data must record no format and the
+    dataset's columns: a row a migration wrote for a version kept before rows
+    recorded their source also has no format, and could be a file's. A
+    restore copies its source's format and the dataset's columns, so only that
+    first row can tell. A broken or looping chain answers no.
+    """
+    seen: set[int] = set()
+    number: int | None = version_number
+    while number is not None and number not in seen:
+        seen.add(number)
+        row = (
+            await session.execute(
+                _VERSION_ORIGIN, {"dataset_id": dataset_id, "version": number}
+            )
+        ).first()
+        if row is None or row.source_format is not None:
+            return False
+        if row.restored_from_version is None:
+            return row.recorded
+        number = row.restored_from_version
+    return False
+
+
 _VERSION_GEOMETRY_COLUMNS = text(
     "SELECT geometry_columns, restored_from_version FROM catalog.dataset_versions "
     "WHERE dataset_id = :dataset_id AND version_number = :version"

@@ -17,6 +17,7 @@ from tests.factories import get_user_id
 from tests.test_previous_version_2590 import _names, _replace, _restore
 from tests.test_registered_relation_versions import (
     _FOLLOWUPS,
+    _audits,
     _binding,
     _delete,
     _drop_all,
@@ -82,6 +83,13 @@ async def test_a_restored_registered_table_is_bound_as_registered(
         binding = await _binding(session, dataset.id)
         assert binding.source_format is None
         assert binding.origin_ref == {"kind": "postgis", "table_name": f"data.{table}"}
+        [audit] = await _audits(session, dataset.id, "dataset.binding_repair")
+        assert audit.user_id is None
+        assert audit.details == {
+            "relation": f"data.{table}",
+            "version_number": 3,
+            "restored_from_version": 1,
+        }
 
         await _delete(client, admin_auth_header, session, dataset)
         assert await _names(session, table) == ["New York"]
@@ -135,6 +143,11 @@ async def test_a_restored_upload_is_left_alone(
 
 
 _EVIDENCE = {
+    "analysis_output": (
+        "UPDATE catalog.records SET derived_from = "
+        'CAST(\'{"operation": "buffer"}\' AS jsonb) '
+        "WHERE id = (SELECT record_id FROM catalog.datasets WHERE id = :id)"
+    ),
     "restore_audit_missing": (
         "DELETE FROM catalog.audit_logs WHERE resource_id = :id "
         "AND action = 'dataset.restore'"
@@ -288,5 +301,105 @@ async def test_the_command_leaves_an_upload_in_a_fresh_process(
         assert "dataset(s) checked" in result.stdout
         assert await _binding(session, dataset.id) == before
         assert before.source_format == "geojson"
+    finally:
+        await _drop_all(session, table, *kept)
+
+
+async def test_a_dataset_whose_table_is_gone_is_skipped(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """With no relation under the dataset's name there is nothing to bind."""
+    session = test_db_session
+    dataset, table, kept = await _restored_under_upload(
+        client, admin_auth_header, session, "repair_gone"
+    )
+    moved = f"{table}_moved"
+    try:
+        await session.execute(text(f'ALTER TABLE "data"."{table}" RENAME TO "{moved}"'))
+        await session.commit()
+
+        assert _outcome(await _repair(), dataset.id) == "relation_missing"
+        await session.rollback()
+        binding = await _binding(session, dataset.id)
+        assert (binding.source_format, binding.origin_ref) == ("geojson", _UPLOAD_REF)
+    finally:
+        await _drop_all(session, table, moved, *kept)
+
+
+async def test_a_restore_chain_rooted_in_a_migrated_row_is_not_registered(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A version first recorded by a migration, with no format and no columns, is never taken for a registration."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    table = _name("repair_legacy")
+    await _operator_table(session, table)
+    dataset = await _register(client, admin_auth_header, table)
+    kept = _kept_names(dataset, 1, 2, 3, 4, 5)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        # The row migration 0088 wrote for a version kept before rows
+        # recorded their source, as an upload's would read.
+        await session.execute(
+            text(
+                "UPDATE catalog.dataset_versions SET source_filename = NULL, "
+                "feature_count = NULL, srid = NULL, geometry_type = NULL, "
+                "column_info = NULL, geometry_columns = NULL, "
+                "original_srid = NULL, is_3d = NULL, n_dims = NULL "
+                "WHERE dataset_id = :id AND version_number = 1"
+            ),
+            {"id": dataset.id},
+        )
+        await session.commit()
+
+        await _restore(client, admin_auth_header, session, dataset, 1, **_FOLLOWUPS)
+        await session.rollback()
+        assert (await _binding(session, dataset.id)).source_format == "geojson"
+
+        await _replace(session, dataset, admin_id, ["london"])
+        await _restore(client, admin_auth_header, session, dataset, 3, **_FOLLOWUPS)
+        await session.rollback()
+        assert (await _binding(session, dataset.id)).source_format == "geojson"
+
+        # The upload binding 1.35 left, whatever the restore above kept.
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET origin_uri = NULL, "
+                "origin_ref = CAST(:ref AS jsonb) WHERE id = :id"
+            ),
+            {
+                "ref": '{"kind": "upload", "filename": "update.geojson"}',
+                "id": dataset.id,
+            },
+        )
+        await session.commit()
+        assert _outcome(await _repair(), dataset.id) == "restored_version_unrecorded"
+        await session.rollback()
+        binding = await _binding(session, dataset.id)
+        assert (binding.source_format, binding.origin_ref) == ("geojson", _UPLOAD_REF)
+    finally:
+        await _drop_all(session, table, *kept)
+
+
+async def test_the_command_exits_1_when_a_dataset_is_held(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A dataset another transaction holds is skipped as locked, and the command asks for a rerun."""
+    session = test_db_session
+    dataset, table, kept = await _restored_under_upload(
+        client, admin_auth_header, session, "repair_held"
+    )
+    try:
+        await session.execute(
+            text("SELECT id FROM catalog.datasets WHERE id = :id FOR UPDATE"),
+            {"id": dataset.id},
+        )
+        result = _run_command()
+        await session.rollback()
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "locked: " in result.stdout
+        binding = await _binding(session, dataset.id)
+        assert (binding.source_format, binding.origin_ref) == ("geojson", _UPLOAD_REF)
     finally:
         await _drop_all(session, table, *kept)
