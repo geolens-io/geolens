@@ -108,9 +108,8 @@ PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet"
 # writes an arbitrarily large temp file and holds a worker for the duration. A
 # tautological filter (where=1=1) cannot bypass the cap, since oversized
 # datasets get a bounded COUNT with the caller's filters applied. The
-# subprocess timeout bounds runtime regardless. The router skips its cap when a
-# dataset's feature_count is NULL (legacy/registered rows), so the parquet path
-# enforces the same bound itself.
+# subprocess timeout bounds runtime regardless. Parquet never reaches that
+# check, so its path enforces the same bound itself.
 MAX_EXPORT_FEATURES = 5_000_000
 
 # Formats whose output is the same with or without the source layer's GDAL

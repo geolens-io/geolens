@@ -379,6 +379,26 @@ class _PinDrift(RuntimeError):
     """
 
 
+class AIDisabledDuringRun(_PinDrift):
+    """AI features were switched off while a run was in progress."""
+
+    def __init__(self, processed: int) -> None:
+        super().__init__(
+            f"Embedding backfill stopped after {processed} records because AI "
+            "features were switched off. The vectors already written are kept; "
+            "enable AI and re-run to cover the rest."
+        )
+
+
+async def _raise_if_ai_disabled(session: AsyncSession, processed: int) -> None:
+    """Stop the run once AI is off, before another request reaches the provider."""
+    # Uncached: the admin toggle writes the setting and touches no running job,
+    # so this read is the only way a run learns about it.
+    if not await AI_ENABLED.get_uncached(session):
+        logger.warning("backfill_stopped_ai_disabled", processed=processed)
+        raise AIDisabledDuringRun(processed)
+
+
 async def _raise_on_pin_drift(
     session: AsyncSession,
     pinned: tuple[str, int | None, str | None],
@@ -387,9 +407,12 @@ async def _raise_on_pin_drift(
     pinned_column_dims: int | None,
     error: type[RuntimeError] = RuntimeError,
 ) -> None:
-    """Stop the run if the configuration it pinned is no longer the active one."""
+    """Stop the run if AI was switched off or the pinned configuration moved."""
     drift = await _pinned_config_drift(session, pinned, pinned_column_dims)
     if drift is None:
+        # Last, after every await the drift check makes, so nothing but the
+        # provider call follows this read.
+        await _raise_if_ai_disabled(session, processed)
         return
     logger.error("backfill_aborted_pin_drift", detail=drift, processed=processed)
     raise error(
@@ -681,6 +704,8 @@ async def backfill_embeddings(
 
         # A comparison guard is blind to a pair that is wrong, committed and
         # stable; one real embedding tests the property itself.
+        # The gate above reads the cached flag, which can lag an admin switch.
+        await _raise_if_ai_disabled(session, 0)
         await _preflight_embedding(session, pinned, pinned_column_dims)
 
         # Deletion is per batch, inside the transaction that writes the

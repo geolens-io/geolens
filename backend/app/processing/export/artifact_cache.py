@@ -113,11 +113,15 @@ def selection_key(
     where: str | None,
     exporter_version: str,
     xy: bool = False,
+    xy_requested: bool = False,
 ) -> str:
     """Identity of the requested bytes, as a storage path segment.
 
-    ``xy`` (CSV with coordinate columns) joins the URL identity only when set,
-    so every key written without it stays as it was.
+    ``xy_requested`` (a CSV request for coordinate columns) joins the URL
+    identity and ``xy`` (whether they were added) the version, each only when
+    it changes something, so every key written without them stays as it was.
+    A replace that adds a longitude or latitude column turns ``xy`` off under
+    the same URL, and the splice guard reads only that URL's prefix.
 
     Includes ``table_name`` (a replace swaps the physical table) and
     ``dataset_title`` (names the file ogr2ogr writes). ``tile_cache_version`` is
@@ -130,13 +134,13 @@ def selection_key(
     # Two segments (URL identity, then version) so every artifact of one URL
     # shares a prefix for `url_answered_other_bytes_recently`.
     url_fields = [str(dataset_id), str(format_key), target_crs, bbox, where]
-    if xy:
+    if xy or xy_requested:
         url_fields.append("xy")
+    version_fields = [table_name, dataset_title, tile_cache_version, exporter_version]
+    if xy_requested and not xy:
+        version_fields.append("xy-not-added")
     url_payload = json.dumps(url_fields, separators=(",", ":"))
-    version_payload = json.dumps(
-        [table_name, dataset_title, tile_cache_version, exporter_version],
-        separators=(",", ":"),
-    )
+    version_payload = json.dumps(version_fields, separators=(",", ":"))
     url_part = hashlib.sha256(url_payload.encode()).hexdigest()[:20]
     version_part = hashlib.sha256(version_payload.encode()).hexdigest()[:20]
     return f"{url_part}/{version_part}"

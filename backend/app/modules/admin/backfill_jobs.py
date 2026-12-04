@@ -633,7 +633,10 @@ async def run_embedding_backfill(
     so failures stay terminal and the operator restarts explicitly.
     """
     from app.core.db import async_session
-    from app.processing.embeddings.backfill import backfill_embeddings
+    from app.processing.embeddings.backfill import (
+        AIDisabledDuringRun,
+        backfill_embeddings,
+    )
 
     # Every `return` below closes the audit trail: the route already committed
     # a "requested" entry, so a path that skips a terminal one leaves the
@@ -719,6 +722,9 @@ async def run_embedding_backfill(
                         session, job_uuid, attempt_uuid, metadata
                     ),
                 )
+            except AIDisabledDuringRun as exc:
+                await session.rollback()
+                state.decide_failed(error_code="ai_disabled", message=str(exc))
             except Exception:  # broad: the backfill spans the embedding SDK and DB writes; every failure ends the run the same way
                 logger.exception(
                     "embedding_backfill_failed",

@@ -1457,7 +1457,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/persistent_config.py": 1256,
     # Backfill batches share vector/model validation and progress/cancellation
     # semantics.
-    "backend/app/processing/embeddings/backfill.py": 909,
+    "backend/app/processing/embeddings/backfill.py": 934,
     # Reupload preview, compatibility, the file and service review, and staged
     # commit share an endpoint lifecycle and the capability its jobs record.
     "backend/app/modules/catalog/datasets/api/router_reupload.py": 1787,
@@ -1501,7 +1501,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
-    "backend/app/processing/analysis/tasks.py": 1426,
+    "backend/app/processing/analysis/tasks.py": 1465,
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
@@ -1534,7 +1534,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/api/router_export.py": 1642,
     # Artifact selection, atomic publication, range reads and eviction share one cache
     # protocol.
-    "backend/app/processing/export/artifact_cache.py": 620,
+    "backend/app/processing/export/artifact_cache.py": 624,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
     "backend/app/modules/embed_tokens/service.py": 1195,

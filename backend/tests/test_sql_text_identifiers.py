@@ -34,7 +34,7 @@ HAND_QUOTED_ALLOWLIST: dict[str, int] = {
     "app/processing/ai/chat_dataset.py": 1,
     "app/processing/ai/chat_service.py": 1,
     "app/processing/analysis/provenance.py": 1,
-    "app/processing/analysis/tasks.py": 7,
+    "app/processing/analysis/tasks.py": 4,
     "app/processing/export/artifact_cache.py": 1,
     "app/processing/export/ogr.py": 2,
     "app/processing/export/service.py": 2,

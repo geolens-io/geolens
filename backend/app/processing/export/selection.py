@@ -107,8 +107,13 @@ def artifact_selection(
     where: str | None,
     exporter_version: str,
     xy: bool,
+    xy_requested: bool,
 ) -> ArtifactSelection:
-    """The cache key for this request and its download name, without touching the DB."""
+    """The cache key for this request and its download name, without touching the DB.
+
+    ``xy`` is whether the coordinate columns are added; ``xy_requested`` is the
+    request's flag, which only a CSV export reads.
+    """
     key = artifact_cache.selection_key(
         dataset_id=dataset_id,
         table_name=dataset.table_name,
@@ -120,6 +125,7 @@ def artifact_selection(
         where=where,
         exporter_version=exporter_version,
         xy=xy,
+        xy_requested=xy_requested and format == ExportFormat.csv,
     )
     filename, media_type = export_descriptor(dataset.record.title, str(format))
     return ArtifactSelection(key=key, filename=filename, media_type=media_type)
@@ -295,14 +301,22 @@ async def _enforce_feature_cap(
 ) -> None:
     """Refuse an ogr2ogr export whose selection is over the cap.
 
-    Only a dataset recorded over the cap is counted, and only when a filter
-    could narrow it.
+    A recorded count decides alone only on a table GeoLens owns. A NULL count,
+    or a registered table that may have grown since it was counted, is counted
+    live and bounded, filtered or not.
     """
-    if dataset.feature_count is None or dataset.feature_count <= _MAX_EXPORT_FEATURES:
+    recorded = dataset.feature_count
+    # Registration counts the operator's table once, and the operator keeps
+    # writing to it directly.
+    trusted = recorded is not None and geolens_owns_table(
+        dataset.source_format, dataset.record.record_type, dataset.origin_ref
+    )
+    if trusted and recorded <= _MAX_EXPORT_FEATURES:
         return
-    if bbox is None and where is None:
+    unfiltered = bbox is None and where is None
+    if trusted and unfiltered:
         raise SelectionTooLargeError(
-            f"Dataset has {dataset.feature_count} features, exceeding the "
+            f"Dataset has {recorded} features, exceeding the "
             f"{_MAX_EXPORT_FEATURES} unfiltered-export limit; narrow the "
             "export with a bbox or attribute filter."
         )
@@ -315,6 +329,12 @@ async def _enforce_feature_cap(
         has_geometry=dataset.geometry_type is not None,
         schema=schema,
     )
+    if selected > _MAX_EXPORT_FEATURES and unfiltered:
+        raise SelectionTooLargeError(
+            f"Dataset has more than {_MAX_EXPORT_FEATURES} features, exceeding "
+            "the unfiltered-export limit; narrow the export with a bbox or "
+            "attribute filter."
+        )
     if selected > _MAX_EXPORT_FEATURES:
         raise SelectionTooLargeError(
             f"Export filter still selects more than "
