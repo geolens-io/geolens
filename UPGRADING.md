@@ -308,6 +308,12 @@ docker compose up -d
 
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
 
+An install whose admin password `install.sh` generated from 1.36 on keeps a
+digest in `GEOLENS_ADMIN_PASSWORD_GENERATED`. 1.35 and earlier read that
+setting as true or false and refuse to start with a digest, so before step 3
+set it to `false` in `.env`. It only matters while the first admin account is
+created.
+
 If you downgrade the schema anyway, the downgrade of
 `0087_publish_api_keys` stops while any active API key has the Publish scope,
 because the older schema could only keep it as a full-access key. Revoke those
