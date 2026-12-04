@@ -357,7 +357,30 @@
     "successToast_other": "{{count}} tablas registradas correctamente",
     "registerFailed": "Error al registrar las tablas",
     "internalFailure": "No se pudo registrar la tabla por un motivo que el servidor no pudo comunicar de forma segura. Pide a un operador que revise el registro del servidor.",
-    "repeatedGidFailure": "No se puede registrar '{{table}}'. Algunas de sus filas comparten un gid o no tienen ninguno, por lo que GeoLens mostraría una entidad en lugar de otra. Asigne a cada fila un gid propio que no cambie, como la clave de su tabla base, y luego regístrela.",
+    "failure": {
+      "source_table_name_invalid": "«{{table}}» no es un nombre de tabla válido. Use solo letras minúsculas, dígitos y guiones bajos.",
+      "source_table_staging": "«{{table}}» es una tabla temporal de importación. Pertenece a un único intento de importación y se elimina cuando este termina, por lo que un conjunto de datos registrado sobre ella perdería sus filas. Cambie el nombre de la tabla si quiere conservarla.",
+      "source_table_previous_version": "«{{table}}» tiene el nombre de la versión anterior conservada de un conjunto de datos. Asigne un nombre nuevo a la tabla y regístrela de nuevo.",
+      "source_table_missing": "«{{table}}» no existe en el esquema data, o el usuario de la base de datos no puede verla.",
+      "source_matview_unpopulated": "No se puede registrar «{{table}}». Es una vista materializada que no se ha rellenado, así que no tiene filas que leer. Ejecute REFRESH MATERIALIZED VIEW sobre ella y luego regístrela.",
+      "source_table_registered": "«{{table}}» ya está registrada como conjunto de datos.",
+      "source_table_name_retired": "«{{table}}» lleva el nombre de un conjunto de datos eliminado y no se puede registrar. Cambie el nombre de la tabla y regístrela de nuevo.",
+      "source_geometry_misnamed": "«{{table}}» guarda su geometría en una columna que no se llama geom, y GeoLens lee la geometría de geom. Cambie el nombre de la columna o vuelva a exportar la tabla con -lco GEOMETRY_NAME=geom.",
+      "source_srid_undeclared": "No se puede registrar «{{table}}». Su columna geom no declara ningún SRID, por lo que GeoLens no sabe dónde están sus coordenadas. Defina el SRID, por ejemplo con UpdateGeometrySRID, y luego regístrela.",
+      "source_view_geom_4326_missing": "No se puede registrar «{{table}}». Una vista, vista materializada o tabla foránea debe seleccionar su propia columna geom_4326, porque GeoLens solo puede añadirla a una tabla.",
+      "source_view_gid_missing": "No se puede registrar «{{table}}». GeoLens identifica las entidades por una columna llamada gid y solo puede añadirla a una tabla. Haga que seleccione un gid entero que nombre una fila cada uno y no cambie, como la clave de su tabla base, y luego regístrela.",
+      "source_view_gid_unusable": "No se puede registrar «{{table}}». GeoLens identifica las entidades por una columna llamada gid, que en una vista, vista materializada o tabla foránea debe ser un entero. Haga que seleccione un gid entero que nombre una fila cada uno y no cambie, y luego regístrela.",
+      "source_gid_unusable": "No se puede registrar «{{table}}». GeoLens identifica las entidades por una columna llamada gid: un entero NOT NULL y único, como una clave primaria, en una tabla de la que no hereda ninguna otra. Añada o corrija la columna gid, o cambie el nombre de una que GeoLens no pueda usar para que añada la suya, y luego registre la tabla.",
+      "source_gid_repeated": "No se puede registrar '{{table}}'. Algunas de sus filas comparten un gid o no tienen ninguno, por lo que GeoLens mostraría una entidad en lugar de otra. Asigne a cada fila un gid propio que no cambie, como la clave de su tabla base, y luego regístrela.",
+      "source_prepare_failed": "GeoLens no pudo preparar «{{table}}» para el registro. El servidor informó:",
+      "source_geom_4326_curved": "No se puede registrar «{{table}}». Su columna geom_4326 contiene geometrías curvas, que rompen las teselas, la lectura de entidades y el análisis. Haga lineal la columna, por ejemplo con ST_CurveToLine, y luego regístrela.",
+      "source_view_srid_undeclared": "No se puede registrar «{{table}}». Su columna geom no declara ningún SRID, por lo que GeoLens no sabe dónde están sus coordenadas. Convierta la columna en el SELECT, por ejemplo geom::geometry(Point, 4326), y luego regístrela."
+    },
+    "kind": {
+      "view": "Vista",
+      "materializedView": "Vista materializada",
+      "foreignTable": "Tabla foránea"
+    },
     "refusal": {
       "source_srid_undeclared": "Su columna geom no declara ningún SRID, así que GeoLens no puede saber dónde están sus coordenadas. Define el SRID, por ejemplo con UpdateGeometrySRID, y luego registra la tabla.",
       "source_gid_unusable": "GeoLens identifica las entidades por una columna llamada gid: un entero NOT NULL y único, como una clave primaria, en una tabla de la que no hereda ninguna otra. Esta tabla no lo cumple. Añade o corrige la columna gid, o cambia el nombre de una que GeoLens no pueda usar para que añada la suya, y luego registra la tabla."
