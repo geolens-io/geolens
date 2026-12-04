@@ -25,7 +25,7 @@ async def _keywords(client: AsyncClient, headers: dict) -> list[str]:
 
 
 async def test_publish_key_does_not_read_its_admins_cached_summaries(
-    client: AsyncClient, admin_auth_header: dict, test_db_session
+    client: AsyncClient, admin_auth_header: dict, test_db_session, clean_tables
 ):
     _, editor_id = await create_user(client, admin_auth_header, "editor")
     keyword = f"secret-{uuid.uuid4().hex[:8]}"
