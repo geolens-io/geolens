@@ -503,8 +503,8 @@ async def plan_parquet_export(
         clauses.append(f"({sql_for_text(safe_where)})")
     where_sql = " AND ".join(clauses) if clauses else "TRUE"
 
-    # The router's feature_count cap is skipped when NULL, so count the actual
-    # selection here (LIMIT stops the scan at cap+1) before streaming it.
+    # Parquet skips the ogr2ogr cap check, so count the actual selection here
+    # (LIMIT stops the scan at cap+1) before streaming it.
     count_sql = (
         f"SELECT COUNT(*) FROM (SELECT 1 FROM "
         f"{_qtable(table_name, schema=schema)} t "

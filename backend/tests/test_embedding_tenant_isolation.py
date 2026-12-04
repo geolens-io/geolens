@@ -449,6 +449,10 @@ async def test_force_backfill_deletes_only_active_tenant_embeddings(
         monkeypatch.setattr(
             backfill_module.AI_ENABLED, "get", AsyncMock(return_value=True)
         )
+        # Each batch re-reads the gate uncached.
+        monkeypatch.setattr(
+            backfill_module.AI_ENABLED, "get_uncached", AsyncMock(return_value=True)
+        )
         monkeypatch.setattr(
             backfill_module,
             "generate_embeddings_batch",

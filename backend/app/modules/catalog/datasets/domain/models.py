@@ -977,7 +977,7 @@ class DetachedRelation(Base):
     the operator later drops it, the name goes free unrecorded. Separate
     table rather than a flag on retired_table_names, because that table's
     API is set membership (a name in it is never handed out again) and a
-    still-standing relation is not a prohibition. Nothing reads this yet.
+    still-standing relation is not a prohibition. Analysis cleanup reads it.
     """
 
     __tablename__ = "detached_relations"

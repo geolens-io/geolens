@@ -33,6 +33,9 @@ def _dataset(**overrides):
         "table_name": "t_points",
         "column_info": [{"name": "pop", "type": "integer"}],
         "geometry_type": "Point",
+        "source_format": "geojson",
+        "record": SimpleNamespace(record_type="vector_dataset"),
+        "origin_ref": None,
     }
     fields.update(overrides)
     return SimpleNamespace(**fields)
@@ -243,12 +246,6 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
     assert (
         await selection.check_selection(
             None, _dataset(feature_count=5), bbox=None, where=None, **common
-        )
-        is None
-    )
-    assert (
-        await selection.check_selection(
-            None, _dataset(feature_count=None), bbox=None, where=None, **common
         )
         is None
     )
