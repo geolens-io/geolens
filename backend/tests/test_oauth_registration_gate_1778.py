@@ -49,6 +49,7 @@ async def _provider(db):
             slug=f"gate-provider-{suffix}",
             display_name="Gate Provider",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret="test-secret",
             enabled=True,

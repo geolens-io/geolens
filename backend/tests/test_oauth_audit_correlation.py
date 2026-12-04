@@ -82,6 +82,7 @@ async def _create_test_provider(db, **overrides):
         slug=f"audit-cor-{suffix}",
         display_name="Audit Correlation Provider",
         provider_type="oidc",
+        discovery_url="https://idp.example.com/.well-known/openid-configuration",
         client_id=f"client-{suffix}",
         client_secret="test-secret",
         enabled=True,

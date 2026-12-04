@@ -183,6 +183,7 @@ async def _sign_in(client, db, monkeypatch, *, userinfo, allowlist):
             slug=f"okta-{suffix}",
             display_name="Okta",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret="test-secret",
             enabled=True,

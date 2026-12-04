@@ -83,6 +83,17 @@ export function withCookieWrite<T>(request: () => Promise<T>, signal?: AbortSign
   return locks.request(COOKIE_WRITE_LOCK, signal ? { signal } : {}, request);
 }
 
+/**
+ * Run `held` under the cookie lock when no tab holds it, and `busy` without it
+ * when one does. Neither waits for another tab. Where Web Locks are
+ * unavailable `held` runs unguarded.
+ */
+export function withCookieWriteIfFree<T>(held: () => Promise<T>, busy: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks) return held();
+  return locks.request(COOKIE_WRITE_LOCK, { ifAvailable: true }, (lock) => (lock ? held() : busy()));
+}
+
 const SIGN_IN_ORDER_KEY = 'geolens-auth-order';
 let latestSignInOrder = 0;
 

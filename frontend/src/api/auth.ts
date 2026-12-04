@@ -1,6 +1,14 @@
 import { API_BASE } from '@/lib/constants';
 import { signalWithTimeout } from '@/lib/abort';
-import { AUTH_MODE_HEADER, cookieAuthAvailable, cookieAuthHeaders, takeSignInOrder, withCookieWrite } from '@/lib/auth-transport';
+import {
+  AUTH_MODE_HEADER,
+  cookieAuthAvailable,
+  cookieAuthHeaders,
+  readCsrfCookie,
+  takeSignInOrder,
+  withCookieWrite,
+  withCookieWriteIfFree,
+} from '@/lib/auth-transport';
 import { useAuthStore } from '@/stores/auth-store';
 import { abortInflightRefresh, apiFetch, isCredentialRejected, retryAfterMs, safeFetch, ApiError } from './client';
 import { translateApiErrorDetail } from '@/lib/error-map';
@@ -131,23 +139,11 @@ export async function getMe(): Promise<UserResponse> {
 const LOGOUT_TIMEOUT_MS = 3_000;
 
 /**
- * End the session on the server, not just in this tab. The endpoint revokes the
- * refresh-token rows and bumps token_version; the refresh credential is an
- * httpOnly cookie JS cannot touch, so a client-side logout would leave a live
- * cookie and server row behind. Only the server's `Set-Cookie` can clear it.
- *
- * Deliberately a plain fetch rather than `apiFetch`, reading the bearer token
- * synchronously so the request is in flight before the caller tears down local
- * state. `apiFetch` awaits a proactive refresh BEFORE dispatching when the
- * access token is near expiry; if the caller stopped waiting, that refresh would
- * install a rotated cookie while the logout POST went out with no Authorization
- * header, leaving exactly the live credential this call exists to revoke.
- */
-/**
- * The in-flight revocation, tracked so a new login cannot overtake it. Logout
- * revokes every refresh token for the user and deletes the cookies, so a request
- * landing after a fresh login would revoke the new session's row and a delayed
- * response would erase its cookie.
+ * The in-flight revocation, tracked so a new login in this tab cannot overtake
+ * it. Logout revokes every refresh token for the user and deletes the cookies,
+ * so a request landing after a fresh login would revoke the new session's row
+ * and a delayed response would erase its cookie. Other tabs are held off by
+ * the cookie lock instead.
  */
 // A Set, not a single slot: concurrent teardown paths (a terminal getMe 401 and
 // a login-catch, say) can each dispatch a revocation, and last-write-wins would
@@ -162,26 +158,15 @@ export async function awaitPendingLogout(): Promise<void> {
   }
 }
 
-export async function logoutSession(): Promise<void> {
-  const { token, refreshToken } = useAuthStore.getState();
-  // Carry the cookie-mode headers too: when the access token has aged out, the
-  // refresh credential authenticates this call and the cookie transport requires
-  // the double-submit CSRF token.
-  const headers: Record<string, string> = { ...cookieAuthHeaders() };
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  // A split-origin deployment has no usable cookie and keeps its refresh token
-  // in the store, so present that instead — otherwise an expired access token
-  // means logout 401s and the session outlives it there.
-  const body = !cookieAuthAvailable() && refreshToken
-    ? JSON.stringify({ refresh_token: refreshToken })
-    : undefined;
-  if (body) headers['Content-Type'] = 'application/json';
-
-  const request = safeFetch(`${API_BASE}/auth/logout/`, {
+function postLogout(
+  headers: Record<string, string>,
+  credentials: RequestCredentials,
+  body?: string,
+): Promise<Response> {
+  return safeFetch(`${API_BASE}/auth/logout/`, {
     method: 'POST',
     headers,
-    credentials: 'same-origin',
+    credentials,
     signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
     // Callers dispatch this without awaiting, so a user who clicks Logout and
     // closes the tab would otherwise have the request cancelled at unload, leaving
@@ -190,6 +175,59 @@ export async function logoutSession(): Promise<void> {
     keepalive: true,
     ...(body ? { body } : {}),
   });
+}
+
+/**
+ * End the session on the server, not just in this tab. The endpoint revokes the
+ * refresh-token rows and bumps token_version; the refresh credential is an
+ * httpOnly cookie JS cannot touch, so a client-side logout would leave a live
+ * cookie and server row behind. Only the server's `Set-Cookie` can clear it.
+ *
+ * Deliberately a plain fetch rather than `apiFetch`, reading the bearer token
+ * and cookie headers synchronously so the caller can tear down local state at
+ * once. `apiFetch` awaits a proactive refresh BEFORE dispatching when the
+ * access token is near expiry; if the caller stopped waiting, that refresh would
+ * install a rotated cookie while the logout POST went out with no Authorization
+ * header, leaving exactly the live credential this call exists to revoke.
+ *
+ * In cookie mode the request holds the cookie lock, so a sign-in in another tab
+ * cannot land its cookie before this response clears the cookies. When another
+ * tab already holds the lock, its write may replace the cookie at any moment:
+ * the bearer alone goes out at once, with no cookies, so neither the request
+ * nor its response touches the new cookie. Only without a usable bearer does
+ * it wait for the lock, and then sends the cookie only if it is still the one
+ * this logout started with.
+ */
+export async function logoutSession(): Promise<void> {
+  const { token, refreshToken } = useAuthStore.getState();
+  const bearer: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
+  let request: Promise<Response | null>;
+  if (cookieAuthAvailable()) {
+    // When the access token has aged out, the refresh cookie authenticates this
+    // call and the cookie transport requires the double-submit CSRF token.
+    const cookieHeaders = cookieAuthHeaders();
+    // Every cookie write sets a fresh CSRF cookie, so an unchanged one means
+    // the refresh cookie is still the one this logout started with.
+    const csrf = readCsrfCookie();
+    const cookieUnchanged = () => readCsrfCookie() === csrf;
+    const revokeWithCookie = () => postLogout({ ...cookieHeaders, ...bearer }, 'same-origin');
+    const revokeWithBearer = () => (token ? postLogout(bearer, 'omit') : Promise.resolve(null));
+    request = withCookieWriteIfFree(
+      () => (cookieUnchanged() ? revokeWithCookie() : revokeWithBearer()),
+      async () => {
+        const response = await revokeWithBearer();
+        if (response?.ok) return response;
+        return withCookieWrite(() => (cookieUnchanged() ? revokeWithCookie() : Promise.resolve(response)));
+      },
+    );
+  } else {
+    // A split-origin deployment has no usable cookie and keeps its refresh token
+    // in the store, so present that instead — otherwise an expired access token
+    // means logout 401s and the session outlives it there.
+    const body = refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : undefined;
+    request = postLogout(body ? { ...bearer, 'Content-Type': 'application/json' } : bearer, 'same-origin', body);
+  }
 
   // Callers dispatch without awaiting, so this is what lets a subsequent login
   // wait for the revocation to settle rather than race it.

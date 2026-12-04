@@ -154,6 +154,7 @@ async def test_sso_user_is_never_asked(
             slug=f"sso-{suffix}",
             display_name="SSO",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret="test-secret",
             enabled=True,

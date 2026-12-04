@@ -151,6 +151,7 @@ def test_oauth_preflight_requires_secret_when_endpoint_destination_changes():
         authorize_url="https://idp.example.com/authorize",
         token_url="https://idp.example.com/token",
         userinfo_url="https://idp.example.com/userinfo",
+        enabled=True,
     )
 
     with pytest.raises(ConfigValidationError, match="client_secret must be provided"):
