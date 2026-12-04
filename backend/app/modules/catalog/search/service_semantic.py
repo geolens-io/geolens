@@ -45,6 +45,10 @@ _EXACT_SEMANTIC_COUNT_MAX_ROWS = 5000
 # a first page of any size agrees with the facet counts.
 _APPROXIMATE_CANDIDATE_WINDOW = 200
 
+# How many full-text matches the fusion ranks, whatever the page, so every page
+# slices one order.
+_FTS_CANDIDATE_DEPTH = 1000
+
 # Search-as-you-type would spend one paid embedding call per keystroke prefix
 # ("u", "us", "usa"), each missing the 0.7 cutoff and falling back to FTS
 # anyway, and the 300s cache can't help since every prefix is a distinct key.
@@ -416,22 +420,23 @@ async def resolve_semantic_arm(
                 )
             ).scalar_one()
             exact = emb_rows <= _EXACT_SEMANTIC_COUNT_MAX_ROWS
-            window = min(
-                depth if exact else max(depth, _APPROXIMATE_CANDIDATE_WINDOW),
-                INT8_MAX,
-            )
+            # Above the gate the window ignores the page, so every page ranks
+            # the same candidates.
+            window = min(depth, INT8_MAX) if exact else _APPROXIMATE_CANDIDATE_WINDOW
             await get_catalog_port().set_hnsw_recall(session)
             distance = RecordEmbedding.embedding.cosine_distance(query_vector)
             # Restricting to the vetted set BEFORE the top-k cut keeps a nearer
             # private or filtered-out row from displacing a valid match.
-            vector_stmt = (
-                select(RecordEmbedding.record_id)
-                .where(usable, distance <= 0.7, RecordEmbedding.record_id.in_(vet_stmt))
-                .order_by(distance)
+            vector_stmt = select(RecordEmbedding.record_id).where(
+                usable, distance <= 0.7, RecordEmbedding.record_id.in_(vet_stmt)
             )
             # Exact: every match, bounded by the row gate. The one scan per request.
-            if not exact:
-                vector_stmt = vector_stmt.limit(window)
+            # The id tiebreak would keep the HNSW index from ordering the
+            # approximate scan, so only the exact scan carries it.
+            if exact:
+                vector_stmt = vector_stmt.order_by(distance, RecordEmbedding.record_id)
+            else:
+                vector_stmt = vector_stmt.order_by(distance).limit(window)
             rows = (await session.execute(vector_stmt)).all()
     except Exception as exc:  # broad: pgvector/HNSW failures are diverse; degrade to FTS rather than 500 the search
         if is_query_canceled(exc):
@@ -463,7 +468,8 @@ def _compute_rrf_scores(
 ) -> list[str]:
     """Merge FTS and vector results using Reciprocal Rank Fusion.
 
-    Returns record IDs sorted by RRF score descending.
+    Returns record IDs sorted by RRF score descending, ties broken by id so
+    every page slices the same order.
     """
     scores: dict[str, float] = {}
 
@@ -473,7 +479,7 @@ def _compute_rrf_scores(
     for record_id, v_rank in vector_ranks.items():
         scores[record_id] = scores.get(record_id, 0.0) + 1.0 / (k + v_rank)
 
-    return sorted(scores.keys(), key=lambda rid: scores[rid], reverse=True)
+    return sorted(scores.keys(), key=lambda rid: (-scores[rid], rid))
 
 
 async def _run_rrf_merge(
@@ -493,14 +499,13 @@ async def _run_rrf_merge(
     is left off the page.
     """
     page_end = filters.skip + filters.limit
-    vector_ranks = semantic.ranks(page_end)
+    # The whole arm, not the page's depth, so every page ranks the same set.
+    vector_ranks = semantic.ranks(len(semantic.ordered_ids))
 
-    # FTS-ranked ids, deep enough to cover the requested page plus RRF headroom.
-    fts_cap = min(max(page_end * 3, 100), INT8_MAX)
     fts_stmt = (
         stmt.with_only_columns(Dataset.record_id)
-        .order_by(rank_col.desc())
-        .limit(fts_cap)
+        .order_by(rank_col.desc(), Dataset.record_id)
+        .limit(_FTS_CANDIDATE_DEPTH)
     )
     fts_result = await session.execute(fts_stmt)
     fts_ids = [str(row[0]) for row in fts_result.all()]

@@ -11,7 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, text, update
 
 from app.modules.audit.models import AuditLog
-from app.modules.catalog.datasets.domain.models import Record
+from app.modules.catalog.datasets.domain.models import AttributeMetadata, Record
 from app.modules.catalog.maps.models import Map
 from tests.factories import (
     create_dataset as _create_dataset,
@@ -65,6 +65,56 @@ async def test_a_write_naming_an_older_version_is_refused(
     assert resp.json()["detail"]["code"] == "stale_write"
     after = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
     assert after.json()["summary"] == "Edited in GeoLens"
+
+
+async def test_a_dataset_row_field_edit_by_the_last_editor_moves_the_version(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
+    first = await client.patch(
+        f"/datasets/{dataset.id}",
+        json={"quality_statement": "zero"},
+        headers=admin_auth_header,
+    )
+    assert first.status_code == 200, first.text
+    updated_at = first.json()["updated_at"]
+
+    for statement, expected in (("one", 200), ("two", 409)):
+        edit = await client.patch(
+            f"/datasets/{dataset.id}",
+            json={"quality_statement": statement, "expected_updated_at": updated_at},
+            headers=admin_auth_header,
+        )
+        assert edit.status_code == expected, edit.text
+
+
+async def test_a_patch_that_changes_nothing_leaves_the_version_alone(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
+    first = await client.patch(
+        f"/datasets/{dataset.id}",
+        json={"quality_statement": "same"},
+        headers=admin_auth_header,
+    )
+    assert first.status_code == 200, first.text
+    updated_at = first.json()["updated_at"]
+
+    echo = await client.patch(
+        f"/datasets/{dataset.id}",
+        json={"quality_statement": "same", "expected_updated_at": updated_at},
+        headers=admin_auth_header,
+    )
+    assert echo.status_code == 200, echo.text
+    read = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+    assert read.json()["updated_at"] == updated_at
+
+    other_tab = await client.patch(
+        f"/datasets/{dataset.id}",
+        json={"quality_statement": "other", "expected_updated_at": updated_at},
+        headers=admin_auth_header,
+    )
+    assert other_tab.status_code == 200, other_tab.text
 
 
 async def test_a_write_without_an_expected_version_is_unconditional(
@@ -498,3 +548,42 @@ async def test_a_map_image_upload_held_before_a_layer_move_is_refused_after(
     assert resp.json()["detail"]["code"] == "stale_write"
     image = await client.get(f"/maps/{map_id}/{endpoint}/", headers=admin_auth_header)
     assert image.status_code == 404
+
+
+async def test_an_attribute_edit_waiting_on_the_catalog_lock_keeps_the_other_marker(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
+    attribute = AttributeMetadata(
+        dataset_id=dataset.id, field_name="depth", data_type="integer"
+    )
+    test_db_session.add(attribute)
+    await test_db_session.commit()
+    attribute_id = attribute.id
+    record_id = dataset.record_id
+
+    await test_db_session.execute(
+        update(Record).where(Record.id == record_id).values(title="held")
+    )
+    write = asyncio.create_task(
+        client.patch(
+            f"/datasets/{dataset.id}/attributes/{attribute_id}",
+            json={"units": "m"},
+            headers=admin_auth_header,
+        )
+    )
+    try:
+        await _wait_for_a_blocked_writer(test_db_session)
+        await test_db_session.execute(
+            update(AttributeMetadata)
+            .where(AttributeMetadata.id == attribute_id)
+            .values(title="Depth", user_modified_fields=["title"])
+        )
+        await test_db_session.commit()
+    finally:
+        await test_db_session.rollback()
+    resp = await asyncio.wait_for(write, timeout=20)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["title"] == "Depth"
+    assert sorted(resp.json()["user_modified_fields"]) == ["title", "units"]

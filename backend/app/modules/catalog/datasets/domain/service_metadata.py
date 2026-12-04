@@ -202,8 +202,9 @@ def _apply_simple_field_assignments(
             value = getattr(meta, meta_field)
             if value is None and meta_field in _NON_CLEARABLE_FIELDS:
                 continue
-            setattr(target, attr, value)
-            mutated = True
+            if getattr(target, attr) != value:
+                setattr(target, attr, value)
+                mutated = True
     return mutated
 
 
@@ -534,6 +535,9 @@ async def update_user_metadata(
 
     if actor_id is not None and any(mutated_flags):
         record.updated_by = actor_id
+        # The last editor's updated_by is unchanged, so no UPDATE would fire the
+        # version trigger; advance the token explicitly.
+        record.updated_at = func.now()
 
     await session.flush()
     return dataset
@@ -576,7 +580,15 @@ async def update_attribute(
     Tracks which fields the user has modified in user_modified_fields.
     Raises ValueError if attribute not found.
     """
-    attr = await get_attribute(session, attribute_id)
+    # The caller may have loaded this row before taking the catalog lock; reload
+    # so the marker list merged below includes edits committed while it waited.
+    attr = (
+        await session.execute(
+            select(AttributeMetadata)
+            .where(AttributeMetadata.id == attribute_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if attr is None:
         raise ValueError("Attribute not found")
 

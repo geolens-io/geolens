@@ -537,6 +537,149 @@ async def test_short_query_skips_embedding_call(
         mock_embed.assert_awaited_once()
 
 
+@pytest.mark.anyio
+async def test_rrf_paging_lists_every_result_once():
+    """Full text ranks A, B and vector ranks C, B: one-row pages cover A, B, C once."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.modules.catalog.search import service_semantic
+    from app.modules.catalog.search.service_semantic import (
+        SemanticArm,
+        _run_rrf_merge,
+    )
+    from app.modules.catalog.search.service_filters import SearchFilters
+
+    ids = {name: uuid.UUID(int=i + 1) for i, name in enumerate("ABC")}
+    datasets = [SimpleNamespace(record_id=rid) for rid in ids.values()]
+    arm = SemanticArm(
+        query_vector=[],
+        model_name="m",
+        config_fingerprint="f",
+        ordered_ids=(str(ids["C"]), str(ids["B"])),
+        window=10,
+        exact=True,
+    )
+
+    fetch = object()
+    page_stmt = MagicMock()
+    page_stmt.where.return_value = fetch
+
+    class _Session:
+        async def execute(self, stmt):
+            result = MagicMock()
+            if stmt is fetch:
+                result.unique.return_value.scalars.return_value.all.return_value = (
+                    datasets
+                )
+            else:
+                result.all.return_value = [(ids["A"],), (ids["B"],)]
+            return result
+
+    async def _noop(*_a, **_k):
+        return None
+
+    seen = []
+    session = _Session()
+    original = service_semantic._attach_updated_actor_identities
+    service_semantic._attach_updated_actor_identities = _noop
+    try:
+        for skip in range(3):
+            page, _ = await _run_rrf_merge(
+                session,
+                SearchFilters(q="x", skip=skip, limit=1),
+                MagicMock(),
+                page_stmt,
+                MagicMock(),
+                3,
+                arm,
+            )
+            seen += [d.record_id for d in page]
+    finally:
+        service_semantic._attach_updated_actor_identities = original
+
+    assert sorted(seen) == sorted(ids.values())
+
+
+@pytest.mark.anyio
+async def test_rrf_paging_across_the_full_text_cutoff_lists_every_result_once():
+    """Pages of ten over 150 full-text matches and a short vector arm repeat nothing."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from sqlalchemy import literal_column, select
+
+    from app.modules.catalog.search import service_semantic
+    from app.modules.catalog.search.service_filters import SearchFilters
+    from app.modules.catalog.search.service_semantic import (
+        SemanticArm,
+        _run_rrf_merge,
+    )
+
+    fts = [str(uuid.UUID(int=i)) for i in range(1, 151)]
+    # Match 120 sits past the old full-text cutoff and 40th in the vector arm.
+    vector = tuple(str(uuid.UUID(int=1000 + i)) for i in range(39)) + (
+        str(uuid.UUID(int=120)),
+    )
+    everyone = {
+        rid: SimpleNamespace(record_id=uuid.UUID(rid)) for rid in {*fts, *vector}
+    }
+    arm = SemanticArm(
+        query_vector=[],
+        model_name="m",
+        config_fingerprint="f",
+        ordered_ids=vector,
+        window=200,
+        exact=False,
+    )
+    fetch = object()
+    page_stmt = MagicMock()
+    page_stmt.where.return_value = fetch
+
+    class _Session:
+        async def execute(self, stmt):
+            result = MagicMock()
+            if stmt is fetch:
+                result.unique.return_value.scalars.return_value.all.return_value = list(
+                    everyone.values()
+                )
+            else:
+                # The statement's own limit decides how deep the arm reads.
+                result.all.return_value = [(uuid.UUID(r),) for r in fts[: stmt._limit]]
+            return result
+
+    async def _noop(*_a, **_k):
+        return None
+
+    from app.modules.catalog.datasets.domain.models import Dataset
+
+    seen = []
+    original = service_semantic._attach_updated_actor_identities
+    service_semantic._attach_updated_actor_identities = _noop
+    try:
+        for skip in range(0, 200, 10):
+            page, _ = await _run_rrf_merge(
+                _Session(),
+                SearchFilters(q="x", skip=skip, limit=10),
+                select(Dataset.record_id),
+                page_stmt,
+                literal_column("1").label("rank"),
+                len(everyone),
+                arm,
+            )
+            seen += [d.record_id for d in page]
+    finally:
+        service_semantic._attach_updated_actor_identities = original
+
+    assert len(seen) == len(set(seen)) == len(everyone)
+
+
+def test_compute_rrf_scores_breaks_ties_by_id():
+    from app.modules.catalog.search.service import _compute_rrf_scores
+
+    assert _compute_rrf_scores(["b"], {"a": 1}) == ["a", "b"]
+
+
 # ---------------------------------------------------------------------------
 # Tests: unit test for _compute_rrf_scores
 # ---------------------------------------------------------------------------
@@ -878,7 +1021,7 @@ async def test_semantic_approximate_count_keeps_next_link(
         )
     await session.commit()
 
-    async def _page(offset: int) -> tuple[int, int]:
+    async def _page(offset: int, window: int) -> tuple[int, int]:
         with (
             patch(
                 "app.modules.catalog.search.service_semantic.generate_embedding",
@@ -890,11 +1033,11 @@ async def test_semantic_approximate_count_keeps_next_link(
                 "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
                 0,
             ),
-            # The shared window floor would hold all five matches;
-            # drop it so the window is the page and the sentinel is exercised.
+            # Shrink the fixed window below the five matches so the sentinel
+            # is exercised.
             patch(
                 "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
-                0,
+                window,
             ),
         ):
             r = await client.get(
@@ -905,14 +1048,14 @@ async def test_semantic_approximate_count_keeps_next_link(
         body = r.json()
         return len(body["features"]), body.get("numberMatched", 0)
 
-    returned1, matched1 = await _page(0)
+    returned1, matched1 = await _page(0, 2)
     assert returned1 == 2
     # Full window (2 fetched for page_end=2): the sentinel must push the total
     # past offset+limit so rel="next" is emitted.
     assert matched1 > 2, f"full-window total must exceed the page, got {matched1}"
 
-    # Deep page: window (page_end=6) is NOT full for 5 matches — exact tail.
-    returned3, matched3 = await _page(4)
+    # A window holding all five matches is NOT full — exact tail.
+    returned3, matched3 = await _page(4, 6)
     assert returned3 == 1
     assert matched3 == 5, (
         f"non-full window should report the exact tail, got {matched3}"
@@ -984,7 +1127,7 @@ async def test_records_collections_follow_a_short_full_window_page(
             ),
             patch(
                 "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
-                0,
+                2,
             ),
             patch(
                 "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
@@ -1134,7 +1277,7 @@ async def test_records_refills_a_full_window_that_loses_a_row(
             ),
             patch(
                 "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
-                0,
+                3,
             ),
             patch(
                 "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
