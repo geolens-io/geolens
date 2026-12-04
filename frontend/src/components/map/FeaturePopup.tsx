@@ -450,20 +450,32 @@ function ValueDisplay({
   if (isUrl(value)) {
     const { kind, srcUrl } = classifyUrl(value);
 
-    if (kind === 'image') {
+    if (kind === 'image' || kind === 'video') {
       return (
         <span className="block space-y-1">
-          {/* A plain image avoids requiring CORS from hosts whose pixels are never
-              read through a canvas. The thumbnail has no derivable caption, so
-              an empty alt keeps screen readers from announcing its raw URL. */}
-          <img
-            src={srcUrl}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="max-h-32 max-w-full rounded-sm object-contain"
-          />
+          {kind === 'image' ? (
+            // A plain image avoids requiring CORS from hosts whose pixels are never
+            // read through a canvas. The thumbnail has no derivable caption, so
+            // an empty alt keeps screen readers from announcing its raw URL.
+            <img
+              src={srcUrl}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="max-h-32 max-w-full rounded-sm object-contain"
+            />
+          ) : (
+            // The page policy has no media-src, so a video on another host stays
+            // empty; the link below is how the reader still reaches it.
+            // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
+            <video
+              src={srcUrl}
+              controls
+              preload="metadata"
+              className="max-h-32 max-w-full rounded-sm"
+            />
+          )}
           <a
             href={srcUrl}
             target="_blank"
@@ -477,20 +489,6 @@ function ValueDisplay({
           >
             {truncateGraphemes(srcUrl, MAX_VALUE_LENGTH)}
           </a>
-        </span>
-      );
-    }
-
-    if (kind === 'video') {
-      return (
-        <span className="block">
-          {/* eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track */}
-          <video
-            src={srcUrl}
-            controls
-            preload="metadata"
-            className="max-h-32 max-w-full rounded-sm"
-          />
         </span>
       );
     }
