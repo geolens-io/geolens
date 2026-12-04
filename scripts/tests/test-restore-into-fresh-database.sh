@@ -182,6 +182,42 @@ EOSQL
     take_dump
 }
 
+# A dump that restores cleanly but carries an event trigger that holds the
+# reconciler's GRANT in pg_sleep, so a test can act while the grant step runs
+# after the swap.
+seed_slow_grants() {
+    seed_original
+    psql_db -d geolens <<'EOSQL'
+CREATE FUNCTION public.slow_grants() RETURNS event_trigger LANGUAGE plpgsql
+AS $$ BEGIN PERFORM pg_sleep(300); END $$;
+CREATE EVENT TRIGGER slow_grants ON ddl_command_start WHEN TAG IN ('GRANT')
+EXECUTE FUNCTION public.slow_grants();
+EOSQL
+    take_dump
+}
+
+# Polls a query on the postgres database until it returns t.
+wait_until() {
+    local _i
+    for _i in $(seq 1 240); do
+        [ "$(value postgres "$1")" = "t" ] && return 0
+        sleep 0.25
+    done
+    return 1
+}
+GRANT_SLEEPING="SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+    WHERE datname = 'geolens' AND wait_event = 'PgSleep');"
+
+# Starts restore.sh as a job in its own process group, as a terminal runs it,
+# so `kill -INT -- -$RESTORE_PID` acts as a Ctrl-C.
+start_restore_in_group() {
+    : > "$WORK/out.txt"
+    set -m
+    ( cd "$WORK" && exec bash "$FAKE/scripts/restore.sh" "$DUMP" ) </dev/null > "$WORK/out.txt" 2>&1 &
+    RESTORE_PID=$!
+    set +m
+}
+
 # The original must hold its name with the same OID and rows, and no restore
 # database may be left.
 assert_original_kept() {
@@ -214,7 +250,7 @@ show_output() { sed 's/^/    # /' "$WORK/out.txt"; }
 # 1. Rolling back over an upgraded database restores the dump exactly and
 #    keeps the upgraded database under the printed name.
 # ============================================================================
-echo "[1/7] restore over an upgraded database"
+echo "[1/11] restore over an upgraded database"
 seed_original
 DUMPED="$(snapshot geolens)"
 take_dump
@@ -286,7 +322,7 @@ fi
 #    A CHECK constraint calls a function that reads a table loaded after the
 #    checked one, so loading the checked table's data fails.
 # ============================================================================
-echo "[2/7] pg_restore fails partway"
+echo "[2/11] pg_restore fails partway"
 seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -315,7 +351,7 @@ fi
 # 3. A grant step that fails after the swap puts the original back. An event
 #    trigger restored with the dump refuses the reconciler's GRANT.
 # ============================================================================
-echo "[3/7] grant reconciliation fails after the swap"
+echo "[3/11] grant reconciliation fails after the swap"
 seed_refusing_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -340,7 +376,7 @@ if [ -z "$(restore_databases)" ]; then ok "no temporary or kept database is left
 # 4. A closed pipe on stdout while pg_restore fails: the cleanup still drops
 #    the restored copy.
 # ============================================================================
-echo "[4/7] stdout closes before a failed pg_restore"
+echo "[4/11] stdout closes before a failed pg_restore"
 seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -353,7 +389,7 @@ assert_original_kept "closed stdout, failed pg_restore"
 # 5. A closed pipe on stdout after the swap: the cleanup swaps the original
 #    back.
 # ============================================================================
-echo "[5/7] stdout closes after the swap"
+echo "[5/11] stdout closes after the swap"
 seed_original
 take_dump
 upgrade_original
@@ -370,7 +406,7 @@ fi
 # ============================================================================
 # 6. SIGTERM during the restore: the cleanup still runs and exits nonzero.
 # ============================================================================
-echo "[6/7] SIGTERM during the restore"
+echo "[6/11] SIGTERM during the restore"
 seed_original
 take_dump
 upgrade_original
@@ -392,7 +428,7 @@ assert_original_kept "SIGTERM"
 # 7. A POSTGRES_DB that does not exist: nothing is created or changed, and the
 #    message says so.
 # ============================================================================
-echo "[7/7] POSTGRES_DB does not exist"
+echo "[7/11] POSTGRES_DB does not exist"
 RC=0
 ( cd "$WORK" && POSTGRES_DB=geolens_restore_test_missing bash "$FAKE/scripts/restore.sh" "$DUMP" ) \
     </dev/null > "$WORK/out.txt" 2>&1 || RC=$?
@@ -402,6 +438,150 @@ if [ "$RC" != "0" ] && grep -q 'no database was changed' "$WORK/out.txt" \
 else
     bad "a missing POSTGRES_DB exited $RC"; show_output
 fi
+
+# ============================================================================
+# 8. Ctrl-C during the grant step and again while the original is put back:
+#    the undo still finishes. A SHARE lock on pg_database holds the undo at its
+#    first rename, which lets the second Ctrl-C arrive while it runs.
+# ============================================================================
+echo "[8/11] a second Ctrl-C while the original is put back"
+seed_slow_grants
+upgrade_original
+UPGRADED="$(snapshot geolens)"
+OID_BEFORE="$(db_oid geolens)"
+start_restore_in_group
+if wait_until "$GRANT_SLEEPING"; then
+    APP="$(value postgres "SELECT application_name FROM pg_stat_activity
+        WHERE datname = 'geolens' AND wait_event = 'PgSleep' LIMIT 1;")"
+    case "$APP" in
+        geolens-restore-*) ok "the grant step's session carries the restore's application name" ;;
+        *) bad "the grant step's session is named '$APP', so the undo cannot end it" ;;
+    esac
+    dc exec -T -e PGAPPNAME=restore-test-lock db psql -X -q -U "$POSTGRES_USER" -d postgres \
+        -c "BEGIN; LOCK TABLE pg_database IN SHARE MODE; SELECT pg_sleep(300);" >/dev/null 2>&1 &
+    LOCK_PID=$!
+    wait_until "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'pg_database'::regclass
+        AND mode = 'ShareLock' AND granted);" || bad "the test could not lock pg_database"
+    kill -INT -- "-$RESTORE_PID"
+    if wait_until "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+            WHERE application_name LIKE 'geolens-restore-%' AND wait_event_type = 'Lock'
+              AND query LIKE 'ALTER DATABASE%');"; then
+        kill -INT -- "-$RESTORE_PID"
+        sleep 2
+    else
+        bad "the undo never reached its rename"
+    fi
+    value postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE application_name = 'restore-test-lock';" >/dev/null
+    wait "$LOCK_PID" || true
+else
+    bad "the grant step never started"
+    kill -INT -- "-$RESTORE_PID"
+fi
+RC=0
+wait "$RESTORE_PID" || RC=$?
+if [ "$RC" != "0" ] && grep -q 'is the original, exactly as it was before this run' "$WORK/out.txt"; then
+    ok "two Ctrl-Cs exit nonzero and say the original is back"
+else
+    bad "two Ctrl-Cs exited $RC"; show_output
+fi
+assert_original_kept "a second Ctrl-C during the undo"
+
+# ============================================================================
+# 9. The original is dropped while the grant step runs: the undo fails, and
+#    the message keeps the restored copy, the only one left.
+# ============================================================================
+echo "[9/11] the original is gone when the undo runs"
+seed_slow_grants
+DUMPED="$(snapshot geolens)"
+upgrade_original
+OID_BEFORE="$(db_oid geolens)"
+start_restore_in_group
+if wait_until "$GRANT_SLEEPING"; then
+    KEPT_NOW="$(value postgres "SELECT datname FROM pg_database WHERE oid = ${OID_BEFORE};")"
+    psql_db -d postgres -c "DROP DATABASE \"${KEPT_NOW}\" WITH (FORCE)" >/dev/null \
+        || bad "the test could not drop the original"
+else
+    bad "the grant step never started"
+fi
+kill -INT -- "-$RESTORE_PID"
+RC=0
+wait "$RESTORE_PID" || RC=$?
+if [ "$RC" != "0" ] && grep -q 'the only one left: do not drop it' "$WORK/out.txt" \
+    && grep -q '^  scripts/restore.sh ' "$WORK/out.txt" \
+    && ! grep -qiE 'dropdb|drop the' "$WORK/out.txt"; then
+    ok "with the original gone, the message keeps the restored copy and suggests no drop"
+else
+    bad "the message for a missing original (exit $RC)"; show_output
+fi
+if [ -n "$(db_oid geolens)" ] && [ "$(snapshot geolens)" = "$DUMPED" ]; then
+    ok "the restored copy is left under the name geolens"
+else
+    bad "the restored copy is not under the name geolens"
+fi
+
+# ============================================================================
+# 10. A database squatting the restore name blocks the swap back: the message
+#     names both databases, and its commands put the original back once the
+#     name is free.
+# ============================================================================
+echo "[10/11] the swap back fails"
+seed_slow_grants
+upgrade_original
+UPGRADED="$(snapshot geolens)"
+OID_BEFORE="$(db_oid geolens)"
+start_restore_in_group
+NEW_NAME=""
+if wait_until "$GRANT_SLEEPING"; then
+    NEW_NAME="$(sed -n 's/^Creating the empty database \(.*\) to restore into\.\.\.$/\1/p' "$WORK/out.txt")"
+    psql_db -d postgres -c "CREATE DATABASE \"${NEW_NAME}\"" >/dev/null \
+        || bad "the test could not take the name ${NEW_NAME}"
+else
+    bad "the grant step never started"
+fi
+kill -INT -- "-$RESTORE_PID"
+RC=0
+wait "$RESTORE_PID" || RC=$?
+if [ "$RC" != "0" ] && grep -q 'geolens is the restored copy, and the original database is' "$WORK/out.txt" \
+    && grep -q 'Only once geolens is the original again, drop the copy' "$WORK/out.txt"; then
+    ok "a failed swap back says which database holds which name"
+else
+    bad "the message for a failed swap back (exit $RC)"; show_output
+fi
+[ -z "$NEW_NAME" ] || psql_db -d postgres -c "DROP DATABASE \"${NEW_NAME}\"" >/dev/null
+SWAP_CMD="$(sed -n 's/^  \(docker compose exec -T db psql .* -c .*\)$/\1/p' "$WORK/out.txt")"
+DROP_CMD="$(sed -n 's/^  \(docker compose exec -T db dropdb .*\)$/\1/p' "$WORK/out.txt")"
+if [ -n "$SWAP_CMD" ] && [ -n "$DROP_CMD" ] \
+    && (cd "$FAKE" && eval "$SWAP_CMD" && eval "$DROP_CMD") >/dev/null 2>&1; then
+    assert_original_kept "the printed commands after a failed swap back"
+else
+    bad "the printed commands did not run: '$SWAP_CMD' / '$DROP_CMD'"
+fi
+
+# ============================================================================
+# 11. SIGQUIT (Ctrl-\) to restore.sh during the grant step after the swap: the
+#     cleanup still puts the original back. Bash runs the trap once the grant
+#     step's client returns, which ending its session makes happen.
+# ============================================================================
+echo "[11/11] SIGQUIT after the swap"
+seed_slow_grants
+upgrade_original
+UPGRADED="$(snapshot geolens)"
+OID_BEFORE="$(db_oid geolens)"
+start_restore_in_group
+if wait_until "$GRANT_SLEEPING"; then
+    kill -QUIT "$RESTORE_PID"
+    sleep 1
+    value postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE datname = 'geolens' AND wait_event = 'PgSleep';" >/dev/null
+else
+    bad "the grant step never started"
+    kill -INT -- "-$RESTORE_PID"
+fi
+RC=0
+wait "$RESTORE_PID" || RC=$?
+if [ "$RC" != "0" ]; then ok "SIGQUIT makes restore.sh exit nonzero ($RC)"; else bad "SIGQUIT: restore.sh exited 0"; fi
+assert_original_kept "SIGQUIT after the swap"
 
 echo "# ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

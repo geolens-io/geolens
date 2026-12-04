@@ -160,16 +160,22 @@ if [ "$(($(printf '%s' "$KEPT_DB" | LC_ALL=C wc -c)))" -gt 63 ]; then
     KEPT_DB="geolens_before_restore_${_restore_ts}"
 fi
 
+# Every session this run opens carries its application name, which lets the
+# cleanup find and end one still running in the container after this script's
+# docker client was killed: killing the client leaves the process inside
+# running, and it could otherwise connect again after the original was put
+# back.
+RESTORE_APP="geolens-restore-${_restore_ts}"
+db_exec() {
+    compose exec -T -e "PGAPPNAME=${RESTORE_APP}" db "$@"
+}
+
 # Statements about whole databases run from the postgres maintenance database:
 # PostgreSQL renames or drops a database only while nobody is connected to it.
-# The application name lets the cleanup find and end a statement that is still
-# running in the container after this script's docker client was killed.
-RESTORE_APP="geolens-restore-${_restore_ts}"
 ORIG_OID=""
 NEW_OID=""
 cluster_psql() {
-    compose exec -T db psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" \
-        -d "dbname=postgres application_name=${RESTORE_APP}" \
+    db_exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
         -v "app_name=${RESTORE_APP}" -v "target_db=${POSTGRES_DB}" \
         -v "new_db=${NEW_DB}" -v "kept_db=${KEPT_DB}" \
         -v "orig_oid=${ORIG_OID}" -v "new_oid=${NEW_OID}" "$@"
@@ -269,6 +275,89 @@ DROP DATABASE IF EXISTS :"new_db" WITH (FORCE);
 EOSQL
 }
 
+# Where the original and the restored copy are now, as "<original> <copy>":
+# each is target (named POSTGRES_DB), kept, new, other or gone.
+_restore_state() {
+    cluster_psql -q -tA <<'EOSQL'
+SELECT COALESCE((
+        SELECT CASE datname WHEN :'target_db' THEN 'target' WHEN :'kept_db' THEN 'kept'
+                            ELSE 'other' END
+        FROM pg_database WHERE oid = :'orig_oid'::oid
+    ), 'gone') || ' ' || COALESCE((
+        SELECT CASE datname WHEN :'target_db' THEN 'target' WHEN :'new_db' THEN 'new'
+                            ELSE 'other' END
+        FROM pg_database
+        WHERE oid = NULLIF(:'new_oid', '')::oid OR (:'new_oid' = '' AND datname = :'new_db')
+    ), 'gone');
+EOSQL
+}
+
+# Runs a command as a background job under job control, which gives it its own
+# process group. A Ctrl-C signals the terminal's whole foreground group, and
+# docker compose turns SIGINT and SIGTERM back on even when started with them
+# ignored, so in the foreground a second Ctrl-C would kill the undo's client
+# partway through.
+_in_own_group() {
+    local rc=0
+    set -m
+    "$@" &
+    wait "$!" || rc=$?
+    set +m
+    return "$rc"
+}
+
+# A double-quoted SQL identifier, for the commands printed to the operator.
+_sql_ident() {
+    printf '"%s"' "${1//\"/\"\"}"
+}
+
+# Says where each database is after a failed undo and the next safe step. It
+# never suggests dropping a database unless the original holds POSTGRES_DB.
+# The lookup runs in the foreground after the header is printed: if it hangs,
+# a Ctrl-C ends only its client, and the report falls back to the message that
+# drops nothing.
+_report_failed_undo() {
+    local _state _psql _new_q _drop_new
+    _psql="docker compose exec -T db psql -U $(printf '%q' "$POSTGRES_USER") -d postgres"
+    _new_q="$(printf '%q' "$NEW_DB")"
+    _drop_new="docker compose exec -T db dropdb -U $(printf '%q' "$POSTGRES_USER") ${_new_q}"
+    echo "ERROR: the restore failed and putting the original database back failed" >&2
+    echo "too. Leaving api/worker STOPPED. Checking which database holds which name..." >&2
+    _state="$(_restore_state 2>/dev/null | tr -d '\r')" || _state=""
+    case "$_state" in
+        "target gone")
+            echo "${POSTGRES_DB} is the original database, and the restored copy is gone." >&2
+            echo "Nothing is left to undo." >&2
+            ;;
+        "target new")
+            echo "${POSTGRES_DB} is the original database. The restored copy is" >&2
+            echo "left as ${NEW_DB}; drop it with:" >&2
+            echo "  ${_drop_new}" >&2
+            ;;
+        "kept target")
+            echo "${POSTGRES_DB} is the restored copy, and the original database is" >&2
+            echo "${KEPT_DB}." >&2
+            echo "With nothing else connected to either, rename them back in one transaction:" >&2
+            echo "  ${_psql} -c $(printf '%q' "BEGIN; ALTER DATABASE $(_sql_ident "$POSTGRES_DB") RENAME TO $(_sql_ident "$NEW_DB"); ALTER DATABASE $(_sql_ident "$KEPT_DB") RENAME TO $(_sql_ident "$POSTGRES_DB"); COMMIT;")" >&2
+            echo "Only once ${POSTGRES_DB} is the original again, drop the copy with:" >&2
+            echo "  ${_drop_new}" >&2
+            ;;
+        "gone target")
+            echo "The original database no longer exists. ${POSTGRES_DB} is the restored" >&2
+            echo "copy and the only one left: do not drop it. Fix the cause and run the" >&2
+            echo "restore again, which keeps this copy as the database it replaces:" >&2
+            echo "  scripts/restore.sh $(printf '%q' "$BACKUP_FILE")" >&2
+            ;;
+        *)
+            echo "Could not tell which database holds which name. In psql, run" >&2
+            echo "SELECT oid, datname FROM pg_database: the original database has OID" >&2
+            echo "${ORIG_OID} and the restored copy OID ${NEW_OID:-unknown} (named ${NEW_DB} when" >&2
+            echo "it was created). Drop nothing until ${POSTGRES_DB} names the original again." >&2
+            echo "  ${_psql}" >&2
+            ;;
+    esac
+}
+
 # The EXIT trap restarts api/worker only after the restore and the grant
 # reconciliation below both succeed. On any other exit it puts the original
 # database back and leaves api/worker stopped: the run may be a rollback whose
@@ -279,7 +368,7 @@ RESTORE_SUCCEEDED=0
 NEW_DB_CREATED=0
 _cleanup() {
     set +e
-    trap '' INT TERM HUP PIPE
+    trap '' INT TERM HUP PIPE QUIT
     # `trap` holds one handler per signal, so this trap (set below)
     # replaces common.sh's EXIT trap, which cleans up its env-snapshot
     # directory (see the top of common.sh). This cleanup takes over that
@@ -287,7 +376,7 @@ _cleanup() {
     _env_snapshot_cleanup 2>/dev/null
     local _undo_rc=0 _undo_out=""
     if [ "$RESTORE_SUCCEEDED" != "1" ] && [ "$NEW_DB_CREATED" = "1" ]; then
-        _undo_out="$(_undo_restore 2>&1)"
+        _undo_out="$(_in_own_group _undo_restore 2>&1)"
         _undo_rc=$?
     fi
     echo ""
@@ -314,14 +403,7 @@ _cleanup() {
         echo "again."
     elif [ "$_undo_rc" -ne 0 ]; then
         printf '%s\n' "$_undo_out" >&2
-        echo "ERROR: the restore failed and putting the original database back failed" >&2
-        echo "too. Leaving api/worker STOPPED. In psql, check which database holds the" >&2
-        echo "name ${POSTGRES_DB} (SELECT oid, datname FROM pg_database):" >&2
-        echo "  - the original database has OID ${ORIG_OID:-unknown};" >&2
-        echo "  - the restored copy, whose grants did not verify, has OID ${NEW_OID:-unknown}." >&2
-        echo "Close every session on both, rename the original back to ${POSTGRES_DB}" >&2
-        echo "and drop the restored copy:" >&2
-        echo "  docker compose exec -T db psql -U ${POSTGRES_USER} -d postgres" >&2
+        _report_failed_undo
     else
         echo "Leaving api/worker STOPPED: the restore did not complete. The database"
         echo "${POSTGRES_DB} is the original, exactly as it was before this run, and the"
@@ -331,6 +413,7 @@ _cleanup() {
 trap _cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 131' QUIT
 trap 'exit 141' PIPE
 trap 'exit 143' TERM
 
@@ -466,7 +549,7 @@ echo "Running pre-restore setup..."
 
 # ON_ERROR_STOP: a silently failed CREATE EXTENSION/SCHEMA here must abort the
 # restore, not surface later as a half-restored DB (init-db.sh sets it too).
-compose exec -T db \
+db_exec \
     psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$NEW_DB" <<EOSQL
 -- Extensions
 CREATE EXTENSION IF NOT EXISTS postgis;
@@ -487,7 +570,7 @@ echo "Restoring from: $BACKUP_FILE"
 # reports nothing while leaving the database partly restored. --clean
 # --if-exists clears the schemas and extensions the setup above created.
 RESTORE_RC=0
-compose exec -T db \
+db_exec \
     pg_restore -U "$POSTGRES_USER" -d "$NEW_DB" --clean --if-exists --no-owner \
     < "$BACKUP_FILE" || RESTORE_RC=$?
 
@@ -533,13 +616,12 @@ EOSQL
 # name. A failure here or in the checks below swaps the original back.
 echo ""
 echo "Re-applying database runtime grants..."
-compose exec -T db \
-    /usr/local/bin/configure-runtime-db-role
+db_exec /usr/local/bin/configure-runtime-db-role
 
 # Assert the grant actually took — a restore that leaves the reader role
 # without schema access breaks every read-only consumer until someone
 # notices, so fail loudly here instead.
-READER_USAGE="$(compose exec -T db \
+READER_USAGE="$(db_exec \
     psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
     "SELECT has_schema_privilege('geolens_reader', 'data', 'USAGE');" | tr -d '[:space:]')"
 if [ "$READER_USAGE" != "t" ]; then
@@ -549,7 +631,7 @@ fi
 echo "geolens_reader grants verified."
 
 if [ -n "${GEOLENS_RUNTIME_DB_ROLE:-}" ]; then
-    RUNTIME_ROLE_SAFE="$(compose exec -T db \
+    RUNTIME_ROLE_SAFE="$(db_exec \
         psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
         "SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole
                 AND NOT rolcreatedb AND NOT rolreplication

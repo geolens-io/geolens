@@ -105,9 +105,17 @@ if [ "$1" = "compose" ]; then
         *)
           # DDL setup (heredoc stdin) and the final post-restore validation
           # query — neither is asserted on here. The database OID lookups
-          # need a number back.
+          # need a number back. UNDO_EXIT fails the undo; STATE_HANG_PID
+          # makes the state lookup after it hang like a wedged docker client,
+          # which turns SIGINT back on.
           case "$(cat 2>/dev/null)" in
             *restore_oid*) echo 16384 ;;
+            *new_oid_known*) exit "${UNDO_EXIT:-0}" ;;
+            *"'gone')"*)
+              if [ -n "${STATE_HANG_PID:-}" ]; then
+                echo $$ > "$STATE_HANG_PID"
+                exec perl -e '$SIG{INT} = "DEFAULT"; sleep 60'
+              fi ;;
           esac
           exit 0 ;;
       esac ;;
@@ -399,6 +407,45 @@ if [ "$(cat "$WORK/code.txt")" = "0" ] && [ ! -s "$WORK/calls.log.start" ] \
   ok "nothing starts after a restore when Compose could not say what was running"
 else
   bad "an unknown running-before state started: $(tr '\n' ';' < "$WORK/calls.log.start")"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# ============================================================================
+# CASE 6 — the undo fails and the lookup of where each database is hangs: the
+# error header comes first, and a Ctrl-C (INT to the process group, as a
+# terminal sends it) ends the lookup and leaves the message that drops nothing.
+# ============================================================================
+: > "$WORK/calls.log"
+printf 'api\nworker\n' > "$WORK/running"
+rm -f "$WORK/state.pid" "$WORK/running.ps-failed"
+( cd "$WORK" && exec env "PATH=$SHIM:$PATH" DOCKER_LOG="$WORK/calls.log" \
+    RUNNING_FILE="$WORK/running" RESTORE_EXIT=1 UNDO_EXIT=1 \
+    STATE_HANG_PID="$WORK/state.pid" \
+    perl -e 'setpgrp(0, 0); exec @ARGV' bash "$FAKE/scripts/restore.sh" "$BACKUP_FILE" \
+    </dev/null > "$WORK/out.txt" 2>&1 ) &
+GROUP_PID=$!
+i=0
+while [ ! -s "$WORK/state.pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+if [ -s "$WORK/state.pid" ] && grep -q 'putting the original database back failed' "$WORK/out.txt"; then
+  ok "a failed undo prints its error before looking up the databases"
+else
+  bad "no error before the database lookup"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+kill -INT -"$GROUP_PID" 2>/dev/null
+i=0
+while kill -0 "$GROUP_PID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 "$GROUP_PID" 2>/dev/null; then
+  kill -KILL -"$GROUP_PID" 2>/dev/null
+  [ -s "$WORK/state.pid" ] && kill -KILL "$(cat "$WORK/state.pid")" 2>/dev/null
+  bad "a Ctrl-C did not end a hung database lookup"
+fi
+wait "$GROUP_PID"
+code=$?
+if [ "$code" != "0" ] && grep -q 'Drop nothing until' "$WORK/out.txt"; then
+  ok "a Ctrl-C during a hung lookup falls back to the message that drops nothing"
+else
+  bad "a Ctrl-C during a hung lookup exited $code without the fallback message"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 

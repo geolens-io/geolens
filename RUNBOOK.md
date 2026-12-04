@@ -584,7 +584,10 @@ restore-test instance its own storage, or keep its worker stopped.
    `docker compose exec`, a Docker CLI failure, a failed reconciliation or
    check, an interrupt or a closed terminal) the script drops the restored
    copy, renames the original back first if the swap had happened, leaves
-   `api` and `worker` stopped and exits nonzero. The original database is then exactly as it was before the run.
+   `api` and `worker` stopped and exits nonzero. The original database is
+   then exactly as it was before the run. A second Ctrl-C while it does this
+   doesn't stop it. If putting the original back fails too, the script says
+   which database now holds which name and prints the next safe command.
 9. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
 10. Prints the name and size of the kept `<db>_before_restore_<UTC timestamp>`
     database and the command that drops it.
