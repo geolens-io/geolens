@@ -365,6 +365,26 @@ async def _table_columns(
     ]
 
 
+async def _source_geom_is_geometry(db: AsyncSession, table_name: str) -> bool:
+    """True when the table's `geom` column is a PostGIS geometry (not geography)."""
+    from app.core.db.tenant_schema import tenant_data_schema
+    from app.core.db.tenant_session import current_tenant_var
+
+    return bool(
+        await db.scalar(
+            text(
+                "SELECT a.atttypid = 'geometry'::regtype FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid = a.attrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = :schema AND c.relname = :tn "
+                "AND a.attname = 'geom' AND a.attnum > 0 AND NOT a.attisdropped"
+            ).bindparams(
+                schema=tenant_data_schema(current_tenant_var.get()), tn=table_name
+            )
+        )
+    )
+
+
 async def live_column_names(db: AsyncSession, table_name: str) -> set[str]:
     """The data table's live column names, any relation kind; empty when it's missing."""
     return {name for name, _, _ in await _table_columns(db, table_name)}
@@ -962,14 +982,28 @@ async def get_features_geojson_z(
     cached_feature_count is ignored — always uses authoritative count.
     ``property_columns``, when given, limits ``properties`` to those columns.
     """
-    select_cols = (
-        "gid, ST_AsGeoJSON(geom_4326, 6)::json AS geometry, "
-        "to_jsonb(t.*) - 'gid' - 'geom_4326' AS properties"
+    # geom_4326 is forced 2D, so a row whose source geometry has Z is read from
+    # the source column instead. The GeoJSON is built inside the subquery under
+    # the geom_4326 name, which keeps the raw geometry (curves raise in
+    # to_jsonb) out of the properties.
+    geometry_json = "ST_AsGeoJSON(geom_4326, 6)"
+    if await _source_geom_is_geometry(db, table_name):
+        geometry_json = (
+            "CASE WHEN ST_HasZ(geom) THEN ST_AsGeoJSON(ST_Transform(ST_CurveToLine("
+            "CASE WHEN ST_SRID(geom) = 0 THEN ST_SetSRID(geom, 4326) ELSE geom END"
+            "), 4326), 6) ELSE ST_AsGeoJSON(geom_4326, 6) END"
+        )
+    prop_cols = await live_property_columns(db, table_name, only=property_columns)
+    prop_sel = f", {prop_cols}" if prop_cols else ""
+    row_source = (
+        f"(SELECT gid, {geometry_json}::json AS geom_4326{prop_sel} "
+        f"FROM {get_catalog_port().quote_table(table_name)} t)"
     )
-    row_source = await _projected_row_source(
-        db, table_name, with_geometry=True, only=property_columns
+    data_sql = (
+        "SELECT gid, geom_4326 AS geometry, "
+        "to_jsonb(t.*) - 'gid' - 'geom_4326' AS properties "
+        f"FROM {row_source} t ORDER BY gid LIMIT :limit"
     )
-    data_sql = f"SELECT {select_cols} FROM {row_source} t ORDER BY gid LIMIT :limit"
     result = await db.execute(text(data_sql).bindparams(limit=cap + 1))
     rows = [dict(row._mapping) for row in result.all()]
 

@@ -202,8 +202,9 @@ def _apply_simple_field_assignments(
             value = getattr(meta, meta_field)
             if value is None and meta_field in _NON_CLEARABLE_FIELDS:
                 continue
-            setattr(target, attr, value)
-            mutated = True
+            if getattr(target, attr) != value:
+                setattr(target, attr, value)
+                mutated = True
     return mutated
 
 
@@ -466,7 +467,21 @@ async def update_user_metadata(
     # Loaded before the lock: judge the row as committed. The flush keeps an
     # ownership transfer this request already applied.
     await session.flush()
-    await session.refresh(record, ["visibility", "record_status", "created_by"])
+    # The fields the body names are refreshed too, so the no-change comparison
+    # in `_apply_simple_field_assignments` sees what another request committed.
+    named = meta.model_fields_set
+    await session.refresh(
+        record,
+        [
+            "visibility",
+            "record_status",
+            "created_by",
+            *(a for f, a in _RECORD_FIELD_MAP.items() if f in named),
+        ],
+    )
+    named_dataset_attrs = [a for f, a in _DATASET_FIELD_MAP.items() if f in named]
+    if named_dataset_attrs:
+        await session.refresh(dataset, named_dataset_attrs)
     await refuse_publish_key_widening(
         session, record.id, visibility=meta.visibility, record_status=meta.record_status
     )
@@ -534,6 +549,9 @@ async def update_user_metadata(
 
     if actor_id is not None and any(mutated_flags):
         record.updated_by = actor_id
+        # The last editor's updated_by is unchanged, so no UPDATE would fire the
+        # version trigger; advance the token explicitly.
+        record.updated_at = func.now()
 
     await session.flush()
     return dataset
@@ -576,7 +594,15 @@ async def update_attribute(
     Tracks which fields the user has modified in user_modified_fields.
     Raises ValueError if attribute not found.
     """
-    attr = await get_attribute(session, attribute_id)
+    # The caller may have loaded this row before taking the catalog lock; reload
+    # so the marker list merged below includes edits committed while it waited.
+    attr = (
+        await session.execute(
+            select(AttributeMetadata)
+            .where(AttributeMetadata.id == attribute_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if attr is None:
         raise ValueError("Attribute not found")
 

@@ -432,10 +432,14 @@ async def _upsert_managed_asset_rows(
             )
         )
 
+    # The managed row holds a storage key; a URL-valued geotiff row was added
+    # by hand (a mirror, say) and is not the replaced file.
     await session.execute(
         sa_delete(RecordDistribution).where(
             RecordDistribution.record_id == record_id,
             RecordDistribution.format == "geotiff",
+            RecordDistribution.url.not_ilike("http://%"),
+            RecordDistribution.url.not_ilike("https://%"),
         )
     )
     session.add(

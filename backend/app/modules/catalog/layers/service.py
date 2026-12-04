@@ -578,7 +578,8 @@ async def alter_column_type(
         new_col = next((c for c in column_info if c["name"] == column_name), None)
         if new_col:
             am.data_type = new_col.get("type", am.data_type)
-            am.domain_type = get_catalog_port().infer_domain_type(am.data_type)
+            if "domain_type" not in (am.user_modified_fields or []):
+                am.domain_type = get_catalog_port().infer_domain_type(am.data_type)
 
     await session.flush()
     return column_info
