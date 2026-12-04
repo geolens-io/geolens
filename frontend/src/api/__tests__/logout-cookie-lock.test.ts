@@ -164,6 +164,61 @@ describe('logout and the cross-tab cookie lock', () => {
     expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-r2', 'X-GeoLens-Auth-Mode': 'cookie' });
   });
 
+  it('still revokes with the cookie when a migrating refresh moved the session into it', async () => {
+    installLocks();
+    const tabB = await openTab();
+    let finishRefresh!: (r: Response) => void;
+    mockFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => { finishRefresh = resolve; }));
+    mockFetch.mockResolvedValueOnce(response(204));
+    const refresh = tabB.refreshAccessToken('legacy-refresh');
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+    const tabA = await openTab();
+    tabA.useAuthStore.setState({ token: null });
+    const logout = tabA.logoutSession();
+    await tick();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    document.cookie = 'geolens_csrf=csrf-m; path=/';
+    finishRefresh(response(200, { access_token: 'm1', refresh_token: null, expires_in: 900 }));
+    await expect(refresh).resolves.toMatchObject({ order: expect.any(Number) });
+    await logout;
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    const [url, init] = mockFetch.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('/api/auth/logout/');
+    expect(init.credentials).toBe('same-origin');
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-m' });
+  });
+
+  it('leaves a cookie another tab replaced while it waited when storage cannot share sign-ins', async () => {
+    const denied = () => {
+      throw new DOMException('Storage is disabled', 'SecurityError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denied);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied);
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(denied);
+    try {
+      const holdLock = installLocks();
+      const release = await holdLock();
+
+      const tabA = await openTab();
+      tabA.useAuthStore.setState({ token: null });
+      const logout = tabA.logoutSession();
+      await tick();
+
+      // Another tab's sign-in, numbered only in that tab's memory.
+      await openTab();
+      const { takeSignInOrder } = await import('@/lib/auth-transport');
+      takeSignInOrder();
+      document.cookie = 'geolens_csrf=csrf-b; path=/';
+      release();
+      await logout;
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('falls back to the cookie when the bearer-only request fails on the network', async () => {
     const holdLock = installLocks();
     const release = await holdLock();

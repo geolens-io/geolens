@@ -1,5 +1,5 @@
 import { API_BASE } from '@/lib/constants';
-import { readStorage, writeStorage } from '@/lib/storage';
+import { readStorage, removeStorage, writeStorage } from '@/lib/storage';
 
 /**
  * How this browser talks to /auth/login and /auth/refresh/.
@@ -95,11 +95,27 @@ export function withCookieWriteIfFree<T>(held: () => Promise<T>, busy: () => Pro
 }
 
 const SIGN_IN_ORDER_KEY = 'geolens-auth-order';
+const NEW_SESSION_ORDER_KEY = 'geolens-auth-new-session-order';
 let latestSignInOrder = 0;
+let latestNewSessionOrder = 0;
+
+function storedOrder(key: string): number {
+  const stored = Number(readStorage(key));
+  return Number.isFinite(stored) ? stored : 0;
+}
 
 function storedSignInOrder(): number {
-  const stored = Number(readStorage(SIGN_IN_ORDER_KEY));
-  return Number.isFinite(stored) ? stored : 0;
+  return storedOrder(SIGN_IN_ORDER_KEY);
+}
+
+function numberCookieWrite(newSession: boolean): number {
+  latestSignInOrder = Math.max(storedSignInOrder() + 1, latestSignInOrder + 1, Date.now());
+  writeStorage(SIGN_IN_ORDER_KEY, String(latestSignInOrder));
+  if (newSession) {
+    latestNewSessionOrder = latestSignInOrder;
+    writeStorage(NEW_SESSION_ORDER_KEY, String(latestNewSessionOrder));
+  }
+  return latestSignInOrder;
 }
 
 /**
@@ -109,19 +125,60 @@ function storedSignInOrder(): number {
  * where storage is unavailable.
  */
 export function takeSignInOrder(): number {
-  latestSignInOrder = Math.max(storedSignInOrder() + 1, latestSignInOrder + 1, Date.now());
-  writeStorage(SIGN_IN_ORDER_KEY, String(latestSignInOrder));
-  return latestSignInOrder;
+  return numberCookieWrite(true);
 }
 
-/** The number of the latest sign-in any tab has recorded, 0 for none. */
-export function latestSignInRecorded(): number {
-  return Math.max(storedSignInOrder(), latestSignInOrder);
+/**
+ * Number a refresh that moves a session's body token into the cookie, as
+ * takeSignInOrder does, so other tabs adopt it. The cookie keeps the session.
+ */
+export function takeMigrationOrder(): number {
+  return numberCookieWrite(false);
 }
 
 /** Whether any tab has numbered a sign-in after the one numbered `order`. */
 export function newerSignInRecorded(order: number): boolean {
-  return latestSignInRecorded() > order;
+  return Math.max(storedSignInOrder(), latestSignInOrder) > order;
+}
+
+function latestNewSession(): number {
+  return Math.max(storedOrder(NEW_SESSION_ORDER_KEY), latestNewSessionOrder);
+}
+
+let ordersShared: boolean | undefined;
+
+/** Whether storage carries the numbers between tabs. Probed once. */
+function ordersSharedAcrossTabs(): boolean {
+  if (ordersShared === undefined) {
+    const probeKey = 'geolens-auth-order-probe';
+    const probe = String(Math.random());
+    writeStorage(probeKey, probe);
+    ordersShared = readStorage(probeKey) === probe;
+    removeStorage(probeKey);
+  }
+  return ordersShared;
+}
+
+/** The refresh cookie's session as of now, for cookieSessionReplacedSince. */
+export interface CookieSessionMark {
+  order: number;
+  csrf: string | null;
+}
+
+export function markCookieSession(): CookieSessionMark {
+  return { order: latestNewSession(), csrf: readCsrfCookie() };
+}
+
+/**
+ * Whether a sign-in has put another session in the refresh cookie since
+ * `mark` was taken. Call it while holding the cookie lock. A refresh keeps the
+ * session, a migrating one included. Where storage can't carry the numbers,
+ * another tab's sign-in can't be seen until its notice arrives, after the lock
+ * is released, so any cookie write since counts, a refresh's too.
+ */
+export function cookieSessionReplacedSince(mark: CookieSessionMark): boolean {
+  if (latestNewSession() > mark.order) return true;
+  return !ordersSharedAcrossTabs() && readCsrfCookie() !== mark.csrf;
 }
 
 /**

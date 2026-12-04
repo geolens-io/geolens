@@ -4,8 +4,9 @@ import {
   AUTH_MODE_HEADER,
   cookieAuthAvailable,
   cookieAuthHeaders,
-  latestSignInRecorded,
-  newerSignInRecorded,
+  cookieSessionReplacedSince,
+  markCookieSession,
+  takeMigrationOrder,
   takeSignInOrder,
   withCookieWrite,
   withCookieWriteIfFree,
@@ -198,8 +199,9 @@ function postLogout(
  * the bearer alone goes out at once, with no cookies, so neither the request
  * nor its response touches the new cookie. Only without a usable bearer does
  * it wait for the lock, and then sends the cookie unless a sign-in has replaced
- * it since. A refresh in the meantime rotates the same session's cookie, so the
- * cookie still goes out then, with the CSRF token that refresh set.
+ * its session since (see cookieSessionReplacedSince). A refresh in the
+ * meantime keeps the session, so the cookie still goes out then, with the CSRF
+ * token that refresh set.
  */
 export async function logoutSession(): Promise<void> {
   const { token, refreshToken } = useAuthStore.getState();
@@ -207,10 +209,8 @@ export async function logoutSession(): Promise<void> {
 
   let request: Promise<Response | null>;
   if (cookieAuthAvailable()) {
-    // Sign-ins number their cookie writes and refreshes don't, so a later
-    // number means the cookie now holds another session.
-    const order = latestSignInRecorded();
-    const signedInSince = () => newerSignInRecorded(order);
+    const mark = markCookieSession();
+    const signedInSince = () => cookieSessionReplacedSince(mark);
     // When the access token has aged out, the refresh cookie authenticates this
     // call and the cookie transport requires the double-submit CSRF token, read
     // when the request goes out since a refresh rotates it.
@@ -433,7 +433,7 @@ export async function refreshAccessToken(
   const response = await withCookieWrite(async () => {
     const sent = await send();
     // A migrating session's refresh announces it to other tabs like a sign-in.
-    if (refreshToken && sent.ok) order = takeSignInOrder();
+    if (refreshToken && sent.ok) order = takeMigrationOrder();
     return sent;
   }, abortSignal);
 
