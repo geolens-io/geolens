@@ -220,6 +220,7 @@ export function useStoryEditor(initial: StoryDraftResponse) {
         // revision, so read the draft back.
         const draft = await getStoryDraft(id);
         if (!same()) return;
+        toast.success(i18n.t(confirm ? 'stories:editor.publishedSharingMaps' : 'stories:editor.published'));
         // Another tab saved since the publish, and this one has typed on:
         // adopting its revision would let the next autosave overwrite it.
         if (
@@ -230,7 +231,6 @@ export function useStoryEditor(initial: StoryDraftResponse) {
           return;
         }
         adopt(draft, expected);
-        toast.success(i18n.t(confirm ? 'stories:editor.publishedSharingMaps' : 'stories:editor.published'));
       } catch (err) {
         fail(err, 'stories:editor.publishFailed', same);
       }

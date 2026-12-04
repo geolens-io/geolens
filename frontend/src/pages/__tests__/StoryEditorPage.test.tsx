@@ -374,6 +374,7 @@ it('pauses saving when another tab saved while a publish ran and edits were type
   await act(async () => readBack.resolve(draft({ revision: 6 })));
 
   expect(await screen.findByRole('alert')).toHaveTextContent('changed somewhere else');
+  expect(toast.success).toHaveBeenCalledWith('Story published');
   saveNow();
   expect(saveStoryDraft).toHaveBeenCalledTimes(1);
 });

@@ -705,7 +705,7 @@ async def _saved_dashboard(
             layer_ids={layer.id for layer in layers},
             hidden_layer_ids=hidden,
             filter_refusals=await widget_filter_refusals(
-                session, config, layers, hidden
+                session, config, layers, hidden, saved, before
             ),
         )
     if before is not None:
