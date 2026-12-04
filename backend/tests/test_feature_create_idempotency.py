@@ -643,6 +643,105 @@ async def test_a_later_attempt_does_not_overwrite_another_writers_edit(
     assert await _stored_name(test_db_session, admin_dataset) == "theirs"
 
 
+@pytest.fixture
+async def view_dataset(client: AsyncClient, admin_auth_header, test_db_session):
+    """A dataset registered on an updatable view of a table with unique ids."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    base = f"idem_base_{uuid.uuid4().hex[:8]}"
+    view = f"idem_view_{uuid.uuid4().hex[:8]}"
+    dataset = await create_dataset(
+        test_db_session,
+        created_by=admin_id,
+        table_name=view,
+        record_type="vector_dataset",
+        geometry_type="Point",
+        feature_count=0,
+        column_info=[{"name": "name", "type": "character varying"}],
+    )
+    await _create_point_table(test_db_session, base)
+    await test_db_session.execute(
+        text(f'CREATE VIEW "data"."{view}" AS SELECT * FROM "data"."{base}"')
+    )
+    await test_db_session.commit()
+    yield dataset
+    await test_db_session.execute(
+        text("DELETE FROM catalog.feature_create_keys WHERE dataset_id = :id"),
+        {"id": dataset.id},
+    )
+    await test_db_session.execute(text(f'DROP VIEW IF EXISTS "data"."{view}"'))
+    await test_db_session.execute(text(f'DROP TABLE IF EXISTS "data"."{base}"'))
+    await test_db_session.commit()
+
+
+async def test_a_keyed_create_on_a_view_repeats_and_applies_a_later_attempt(
+    client: AsyncClient, admin_auth_header, view_dataset, test_db_session
+):
+    sketch = uuid.uuid4().hex
+    created = await _create(client, view_dataset, admin_auth_header, sketch, attempt=1)
+    same = await _create(client, view_dataset, admin_auth_header, sketch, attempt=1)
+    later = await _create(
+        client,
+        view_dataset,
+        admin_auth_header,
+        sketch,
+        attempt=2,
+        properties={"name": "edited"},
+    )
+
+    assert created.status_code == 201, created.text
+    assert same.status_code == 201, same.text
+    assert same.json()["id"] == created.json()["id"]
+    assert later.status_code == 201, later.text
+    assert later.json()["properties"]["name"] == "edited"
+    assert await _row_count(test_db_session, view_dataset) == 1
+    assert await _stored_name(test_db_session, view_dataset) == "edited"
+
+
+async def test_a_later_attempt_on_a_view_does_not_overwrite_another_writers_edit(
+    client: AsyncClient, admin_auth_header, view_dataset, test_db_session
+):
+    sketch = uuid.uuid4().hex
+    created = await _create(client, view_dataset, admin_auth_header, sketch, attempt=1)
+    await _patch_name(
+        client, view_dataset, admin_auth_header, created.json()["id"], "theirs"
+    )
+
+    refused = await _create(
+        client,
+        view_dataset,
+        admin_auth_header,
+        sketch,
+        attempt=2,
+        properties={"name": "edited"},
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "feature_changed"
+    assert await _stored_name(test_db_session, view_dataset) == "theirs"
+
+
+async def test_a_row_version_is_negative_on_a_view_and_xmin_on_a_table(
+    view_dataset, admin_dataset, test_db_session
+):
+    """The two kinds never share a value, so a stored one can't match the other's."""
+    from app.modules.catalog.features.idempotency import current_row_version
+
+    for dataset in (view_dataset, admin_dataset):
+        await test_db_session.execute(
+            text(
+                f'INSERT INTO "data"."{dataset.table_name}" (gid, name) VALUES (1, \'a\')'
+            )
+        )
+    on_view = await current_row_version(test_db_session, view_dataset.table_name, 1)
+    on_table = await current_row_version(test_db_session, admin_dataset.table_name, 1)
+    xmin = await test_db_session.scalar(
+        text(f'SELECT xmin::text::bigint FROM "data"."{admin_dataset.table_name}"')
+    )
+
+    assert on_view < 0
+    assert on_table == xmin >= 0
+
+
 async def test_an_edit_to_another_feature_does_not_block_a_later_attempt(
     client: AsyncClient, admin_auth_header, admin_dataset, test_db_session
 ):
@@ -1047,7 +1146,7 @@ async def test_the_table_lookups_bind_a_tenant_role_holding_their_privilege(
         current_tenant_var,
     )
     from app.modules.catalog.features.idempotency import (
-        current_row_xmin,
+        current_row_version,
         current_table_oid,
     )
 
@@ -1059,7 +1158,7 @@ async def test_the_table_lookups_bind_a_tenant_role_holding_their_privilege(
     token = current_tenant_var.set(tenant)
     try:
         await current_table_oid(db, "roads")
-        await current_row_xmin(db, "roads", 1, lock=True)
+        await current_row_version(db, "roads", 1, lock=True)
         for call in db.scalar.await_args_list:
             statement, params = call.args
             cursor = MagicMock()
@@ -1072,6 +1171,7 @@ async def test_the_table_lookups_bind_a_tenant_role_holding_their_privilege(
 
     suffix = tenant.replace("-", "_")
     assert roles == [
+        f'SET LOCAL ROLE "geolens_reader_t_{suffix}"',
         f'SET LOCAL ROLE "geolens_reader_t_{suffix}"',
         f'SET LOCAL ROLE "geolens_writer_t_{suffix}"',
     ]

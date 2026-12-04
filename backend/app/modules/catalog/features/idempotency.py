@@ -112,19 +112,40 @@ async def held_table_oid(db: AsyncSession, table_name: str) -> int | None:
     return await current_table_oid(db, table_name)
 
 
-async def current_row_xmin(
+async def current_row_version(
     db: AsyncSession, table_name: str, gid: int, *, lock: bool = False
 ) -> int | None:
-    """The ``xmin`` of a feature's row, which changes when a transaction writes it.
+    """A feature row's version, which changes when a transaction writes the row.
+
+    On a table it is the row's ``xmin``. A view has no ``xmin``, so its version
+    is a hash of the row's content, with the sign bit set: a view's version is
+    negative and a table's is not, so a version stored for one kind never
+    equals one read from the other and reads as changed. Rewriting a view row
+    with the values it already holds leaves its version alone, and nothing is
+    lost by that.
 
     ``lock`` takes the row for update first, so a writer still in flight is
     waited out and what comes back is the version it left; the lock then keeps
-    anyone else from changing the row before this transaction does. The id is
-    32 bits, so a freeze or wraparound of an untouched row also changes it,
-    which reads as someone else's edit and is refused rather than overwritten.
+    anyone else from changing the row before this transaction does. The ``xmin``
+    id is 32 bits, so a freeze or wraparound of an untouched row also changes
+    it, which reads as someone else's edit and is refused rather than
+    overwritten.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    sql = f"SELECT xmin::text::bigint FROM {quoted} WHERE gid = :gid"
+    relkind = await db.scalar(
+        text(
+            "SELECT relkind::text FROM pg_class WHERE oid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text)))"
+        ),
+        {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
+    )
+    if relkind == "v":
+        version = (
+            "hashtextextended(row_to_json(t)::text, 0) | (-9223372036854775807 - 1)"
+        )
+    else:
+        version = "t.xmin::text::bigint"
+    sql = f"SELECT {version} FROM {quoted} AS t WHERE t.gid = :gid"
     if lock:
         sql += " FOR UPDATE"
     return await db.scalar(text(sql), {"gid": gid})

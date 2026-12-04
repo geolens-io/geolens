@@ -68,7 +68,7 @@ from app.modules.catalog.features.idempotency import (
     KeyedFeature,
     claim_create_key,
     credential_key,
-    current_row_xmin,
+    current_row_version,
     current_table_oid,
     find_live_key,
     held_table_oid,
@@ -607,7 +607,7 @@ async def _settle_repeat(
         return _Repeat(row, None, False, keyed.id, attempt, None)
     # The row is taken before the version is read, so a writer still in flight
     # is waited out and its version is what gets compared.
-    current = await current_row_xmin(db, dataset.table_name, keyed.gid, lock=True)
+    current = await current_row_version(db, dataset.table_name, keyed.gid, lock=True)
     if current is None:
         raise _feature_gone()
     if current != keyed.row_xmin:
@@ -635,7 +635,7 @@ async def _settle_repeat(
         True,
         keyed.id,
         attempt,
-        await current_row_xmin(db, dataset.table_name, keyed.gid),
+        await current_row_version(db, dataset.table_name, keyed.gid),
     )
 
 
@@ -1312,7 +1312,7 @@ async def _create(
                     CreatedRow(
                         row["gid"],
                         table_oid,
-                        await current_row_xmin(db, dataset.table_name, row["gid"]),
+                        await current_row_version(db, dataset.table_name, row["gid"]),
                     ),
                     idempotency_attempt or 1,
                 ):
