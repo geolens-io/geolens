@@ -327,3 +327,31 @@ def test_a_failed_copy_leaves_no_partial_file(staging, monkeypatch) -> None:
         )
 
     assert list(staging.iterdir()) == []
+
+
+def test_a_build_between_uploads_keeps_its_aged_directory(staging) -> None:
+    """Refreshing before an upload keeps a directory whose files are all old."""
+    from app.processing.ingest.tasks_vrt import keep_scratch_fresh
+
+    directory = _scratch_dir_with_output(staging)
+    vrt = directory / "source.vrt"
+    vrt.write_bytes(b"<VRTDataset/>")
+    for path in (vrt, directory / "source.cog.tif", directory):
+        _age(path)
+
+    keep_scratch_fresh(str(vrt))
+
+    assert sweep_orphaned_write_scratch(staging) == 0
+    assert vrt.exists()
+
+
+def test_every_vrt_upload_reads_its_file_after_refreshing_the_directory() -> None:
+    app_root = Path(cog_module.__file__).resolve().parents[2]
+    lines = (app_root / "processing/ingest/tasks_vrt.py").read_text().splitlines()
+    opens = [
+        i
+        for i, line in enumerate(lines)
+        if "open(" in line and '"rb"' in line and "fobj" in line
+    ]
+    assert len(opens) == 4
+    assert all("keep_scratch_fresh(" in lines[i - 1] for i in opens)
