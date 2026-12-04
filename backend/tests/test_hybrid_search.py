@@ -1098,7 +1098,7 @@ async def test_text_matches_below_the_fused_depth_are_reachable_once(
         while offset is not None:
             assert len(pages) < 10, "next links did not terminate"
             r = await client.get(
-                "/search/datasets/", params={"q": token, "limit": 2, "offset": offset}
+                "/search/datasets/", params={"q": token, "limit": 3, "offset": offset}
             )
             assert r.status_code == 200
             body = r.json()
