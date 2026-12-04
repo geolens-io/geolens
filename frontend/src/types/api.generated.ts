@@ -16192,6 +16192,18 @@ export interface components {
              * @description Fingerprint of the reviewed changes. Send it as the commit's `review_fingerprint` once a person has seen them; null when nothing needs review.
              */
             review_fingerprint?: string | null;
+            /**
+             * Crs Unresolved
+             * @description True when the file declares a CRS that could not be resolved to an EPSG code, such as a link that was not followed or a name that is not known. crs is then null, and the commit needs srid_override.
+             * @default false
+             */
+            crs_unresolved: boolean;
+            /**
+             * Crs Required
+             * @description True when the commit is refused as missing_crs_reupload unless it sends srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to EPSG:4326.
+             * @default false
+             */
+            crs_required: boolean;
         };
         /** ReuploadResponse */
         ReuploadResponse: {

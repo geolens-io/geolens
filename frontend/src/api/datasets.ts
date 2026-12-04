@@ -274,8 +274,15 @@ export async function reuploadPreview(
   jobId: string,
   // Layer to preview for multi-layer file sources.
   layerName?: string,
+  // The CRS the commit will send, so the preview judges the stored coordinate system.
+  sridOverride?: number,
 ): Promise<ReuploadPreviewResponse> {
-  const body = layerName !== undefined ? JSON.stringify({ layer_name: layerName }) : undefined;
+  const body = layerName !== undefined || sridOverride !== undefined
+    ? JSON.stringify({
+        ...(layerName !== undefined ? { layer_name: layerName } : {}),
+        ...(sridOverride !== undefined ? { srid_override: sridOverride } : {}),
+      })
+    : undefined;
   try {
     return await runPreview(() => apiFetch<ReuploadPreviewResponse>(`/datasets/${encodeURIComponent(datasetId)}/reupload/${encodeURIComponent(jobId)}/preview`, {
       method: 'POST',

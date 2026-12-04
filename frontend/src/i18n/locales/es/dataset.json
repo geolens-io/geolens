@@ -427,6 +427,8 @@
     "reviewReasonsLabel": "Cambios que requieren revisión",
     "warningSchemaChanges": "Advertencia: Esta nueva subida incluye cambios de esquema que pueden afectar consultas existentes.",
     "confirmReupload": "Confirmar nueva subida",
+    "crsInvalid": "Introduzca un código EPSG numérico entero, como 27700.",
+    "crsMissing": "GeoLens no pudo leer un sistema de referencia de coordenadas de este archivo. Introduzca el código EPSG que usan sus coordenadas; la sustitución falla sin él.",
     "committingMessage": "Confirmando nueva subida...",
     "processingMessage": "Procesando nueva subida...",
     "trackingBackground": "El conjunto de datos se está actualizando en segundo plano.",

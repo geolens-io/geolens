@@ -1057,6 +1057,14 @@ class ReuploadPreviewResponse(BaseModel):
             "nothing needs review."
         ),
     )
+    crs_unresolved: bool = Field(
+        default=False,
+        description="True when the file declares a CRS that could not be resolved to an EPSG code, such as a link that was not followed or a name that is not known. crs is then null, and the commit needs srid_override.",
+    )
+    crs_required: bool = Field(
+        default=False,
+        description="True when the commit is refused as missing_crs_reupload unless it sends srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to EPSG:4326.",
+    )
 
 
 class ReuploadServicePreviewRequest(BaseModel):

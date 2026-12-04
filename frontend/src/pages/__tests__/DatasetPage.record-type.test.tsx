@@ -94,9 +94,19 @@ vi.mock('@/components/dataset/DatasetMap', async () => {
   };
 });
 
-vi.mock('@/components/dataset/ReuploadDialog', () => ({
-  ReuploadDialog: () => <div data-testid="reupload-dialog" />,
-}));
+const reuploadMounts = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock('@/components/dataset/ReuploadDialog', async () => {
+  const { useEffect } = await import('react');
+  return {
+    ReuploadDialog: () => {
+      useEffect(() => {
+        reuploadMounts.count += 1;
+      }, []);
+      return <div data-testid="reupload-dialog" />;
+    },
+  };
+});
 
 vi.mock('@/components/dataset/AddToMapButton', () => ({
   AddToMapButton: () => <button type="button">Add to map</button>,
@@ -253,13 +263,15 @@ function makeDataset(recordType: string): DatasetResponse {
   };
 }
 
+let lastView: ReturnType<typeof render>;
+
 async function renderAs(recordType: string) {
   vi.mocked(useDataset).mockReturnValue({
     data: makeDataset(recordType),
     isLoading: false,
     error: null,
   } as ReturnType<typeof useDataset>);
-  render(<DatasetPage />, { route: '/datasets/dataset-1' });
+  lastView = render(<DatasetPage />, { route: '/datasets/dataset-1' });
   return screen.findByTestId('dataset-map');
 }
 
@@ -307,6 +319,22 @@ describe('DatasetPage actions by record type', () => {
     await openMoreActions();
     expect(screen.getByRole('menuitem', { name: 'Re-upload' })).toBeInTheDocument();
     expect(screen.getByTestId('reupload-dialog')).toBeInTheDocument();
+  });
+
+  it('mounts a fresh re-upload dialog when the dataset changes', async () => {
+    reuploadMounts.count = 0;
+    await renderAs('vector_dataset');
+    expect(reuploadMounts.count).toBe(1);
+
+    vi.mocked(useDataset).mockReturnValue({
+      data: { ...makeDataset('vector_dataset'), id: 'dataset-2' },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useDataset>);
+    vi.mocked(useParams).mockReturnValue({ id: 'dataset-2' });
+    lastView.rerender(<DatasetPage />);
+
+    await waitFor(() => expect(reuploadMounts.count).toBe(2));
   });
 
   it('offers a format Download menu for a vector dataset and no COG download', async () => {

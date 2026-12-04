@@ -199,7 +199,7 @@ async def _detect_reupload_crs(
     Returns (ogrinfo result dict, effective_srid, the selection to build from).
     """
     from app.processing.ingest.ogr import MissingCrsError, run_ogrinfo
-    from app.processing.ingest.tasks_common import check_missing_crs
+    from app.core.missing_crs import check_missing_crs
 
     info = await run_ogrinfo(
         file_path, layer_name=layer_name, original_filename=original_filename

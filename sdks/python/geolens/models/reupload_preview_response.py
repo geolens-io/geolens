@@ -50,6 +50,12 @@ class ReuploadPreviewResponse:
             service re-upload that hold it for review.
         review_fingerprint (None | str | Unset): Fingerprint of the reviewed changes. Send it as the commit's
             `review_fingerprint` once a person has seen them; null when nothing needs review.
+        crs_unresolved (bool | Unset): True when the file declares a CRS that could not be resolved to an EPSG code,
+            such as a link that was not followed or a name that is not known. crs is then null, and the commit needs
+            srid_override. Default: False.
+        crs_required (bool | Unset): True when the commit is refused as missing_crs_reupload unless it sends
+            srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to
+            EPSG:4326. Default: False.
     """
 
     job_id: UUID
@@ -65,6 +71,8 @@ class ReuploadPreviewResponse:
     previous_source_layer: None | str | Unset = UNSET
     review_reasons: list[ReuploadPreviewResponseReviewReasonsItem] | Unset = UNSET
     review_fingerprint: None | str | Unset = UNSET
+    crs_unresolved: bool | Unset = False
+    crs_required: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -127,6 +135,10 @@ class ReuploadPreviewResponse:
         else:
             review_fingerprint = self.review_fingerprint
 
+        crs_unresolved = self.crs_unresolved
+
+        crs_required = self.crs_required
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -150,6 +162,10 @@ class ReuploadPreviewResponse:
             field_dict["review_reasons"] = review_reasons
         if review_fingerprint is not UNSET:
             field_dict["review_fingerprint"] = review_fingerprint
+        if crs_unresolved is not UNSET:
+            field_dict["crs_unresolved"] = crs_unresolved
+        if crs_required is not UNSET:
+            field_dict["crs_required"] = crs_required
 
         return field_dict
 
@@ -280,6 +296,10 @@ class ReuploadPreviewResponse:
             d.pop("review_fingerprint", UNSET)
         )
 
+        crs_unresolved = d.pop("crs_unresolved", UNSET)
+
+        crs_required = d.pop("crs_required", UNSET)
+
         reupload_preview_response = cls(
             job_id=job_id,
             source_filename=source_filename,
@@ -294,6 +314,8 @@ class ReuploadPreviewResponse:
             previous_source_layer=previous_source_layer,
             review_reasons=review_reasons,
             review_fingerprint=review_fingerprint,
+            crs_unresolved=crs_unresolved,
+            crs_required=crs_required,
         )
 
         reupload_preview_response.additional_properties = d

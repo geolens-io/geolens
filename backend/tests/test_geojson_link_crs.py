@@ -44,7 +44,7 @@ from app.processing.ingest.tasks import (
     ingest_manifest_v2_file,
     reupload_file,
 )
-from app.processing.ingest.tasks_common import check_missing_crs
+from app.core.missing_crs import check_missing_crs
 from app.processing.ingest.tasks_reupload import _detect_reupload_crs
 from tests.factories import create_dataset, get_user_id
 from tests.test_admin_dataset_list_after_publish import (  # noqa: F401 -- fixtures
@@ -1618,6 +1618,133 @@ class TestTheDoors:
 
         await test_db_session.refresh(job)
         assert (job.status, job.error_code) == ("failed", "missing_crs_reupload")
+
+    async def _reupload_preview(
+        self,
+        client,
+        admin_auth_header,
+        test_db_session,
+        created_jobs,
+        upload,
+        body=None,
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        dataset = await create_dataset(
+            test_db_session,
+            created_by=admin_id,
+            name="Link CRS reupload preview",
+            record_type="vector_dataset",
+            geometry_type="POINT",
+            feature_count=1,
+            source_format="geojson",
+            source_filename="parcels.geojson",
+            column_info=[{"name": "name", "type": "character varying"}],
+        )
+        uploaded = await client.post(
+            f"/datasets/{dataset.id}/reupload",
+            files={"file": upload},
+            headers=admin_auth_header,
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        job_id = uploaded.json()["job_id"]
+        created_jobs.append(uuid.UUID(job_id))
+        return await client.post(
+            f"/datasets/{dataset.id}/reupload/{job_id}/preview",
+            headers=admin_auth_header,
+            json=body or {},
+        )
+
+    @pytest.mark.parametrize(
+        ("document", "unresolved", "required"),
+        [
+            (_collection(before=f'"crs":{_LINK},'), True, True),
+            (_collection(), False, False),
+        ],
+        ids=["link-crs", "no-crs-member"],
+    )
+    async def test_the_reupload_preview_says_when_a_crs_is_needed(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        job_ids,  # noqa: F811
+        document,
+        unresolved,
+        required,
+    ):
+        preview = await self._reupload_preview(
+            client,
+            admin_auth_header,
+            test_db_session,
+            job_ids,
+            ("parcels.geojson", document, "application/json"),
+        )
+
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert (body["crs_unresolved"], body["crs_required"]) == (unresolved, required)
+        assert (body["crs"] is None) is unresolved
+
+    async def test_the_reupload_preview_asks_for_a_crs_a_shapefile_lacks(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        tmp_path,
+        job_ids,  # noqa: F811
+    ):
+        source = _geojson(tmp_path, _collection())
+        shape = tmp_path / "parcels.shp"
+        done = subprocess.run(
+            ["ogr2ogr", "-f", "ESRI Shapefile", str(shape), str(source)],
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stderr
+        archive = tmp_path / "parcels.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for part in tmp_path.glob("parcels.*"):
+                if part.suffix in {".shp", ".shx", ".dbf"}:
+                    bundle.write(part, part.name)
+
+        preview = await self._reupload_preview(
+            client,
+            admin_auth_header,
+            test_db_session,
+            job_ids,
+            ("parcels.zip", archive.read_bytes(), "application/zip"),
+        )
+
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert (body["crs"], body["crs_unresolved"], body["crs_required"]) == (
+            None,
+            False,
+            True,
+        )
+
+    async def test_the_reupload_preview_refuses_an_unassigned_srid_override(
+        self,
+        client: AsyncClient,
+        admin_auth_header,
+        test_db_session,
+        job_ids,  # noqa: F811
+    ):
+        preview = await self._reupload_preview(
+            client,
+            admin_auth_header,
+            test_db_session,
+            job_ids,
+            (
+                "parcels.geojson",
+                _collection(before=f'"crs":{_LINK},'),
+                "application/json",
+            ),
+            {"srid_override": 123456},
+        )
+
+        assert preview.status_code == 422, preview.text
+        assert "123456 is not a known coordinate system" in preview.json()["detail"]
 
     @pytest.mark.parametrize("container", _CONTAINERS)
     async def test_a_named_collection_in_web_mercator_is_asked_for_at_each_door(

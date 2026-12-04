@@ -427,6 +427,8 @@
     "reviewReasonsLabel": "Modifications à vérifier",
     "warningSchemaChanges": "Attention : ce rechargement inclut des modifications de schéma qui peuvent affecter les requêtes existantes.",
     "confirmReupload": "Confirmer le rechargement",
+    "crsInvalid": "Saisissez un code EPSG entier, par exemple 27700.",
+    "crsMissing": "GeoLens n'a pas pu lire de système de coordonnées dans ce fichier. Saisissez le code EPSG de ses coordonnées ; le remplacement échoue sans lui.",
     "committingMessage": "Validation du rechargement...",
     "processingMessage": "Traitement du rechargement...",
     "trackingBackground": "Le jeu de données est en cours de mise à jour en arrière-plan.",

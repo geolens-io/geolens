@@ -407,7 +407,7 @@ class TestMissingCrsGate:
     sources must fail (or carry srid_override) instead of assuming 4326."""
 
     def test_unknown_crs_blocks(self):
-        from app.processing.ingest.tasks_common import check_missing_crs
+        from app.core.missing_crs import check_missing_crs
 
         msg = check_missing_crs(
             file_path="/tmp/x.parquet",
@@ -418,7 +418,7 @@ class TestMissingCrsGate:
         assert msg is not None and "Missing CRS" in msg
 
     def test_override_detected_nonspatial_and_4326_formats_pass(self):
-        from app.processing.ingest.tasks_common import check_missing_crs
+        from app.core.missing_crs import check_missing_crs
 
         common = {"has_geometry": True, "detected_srid": None, "srid_override": None}
         assert (

@@ -280,6 +280,26 @@ async def test_an_xy_csv_replaced_with_the_same_file_and_then_a_new_one_keeps_po
     assert dataset.origin_ref["y_column"] == "lat"
 
 
+async def test_a_replacement_built_from_recorded_columns_needs_no_crs(
+    harness: _Harness,
+):
+    """The recorded columns carry the CRS, so a table of rows is not asked for one,
+    even from a file whose suffix does not default to EPSG:4326."""
+    dataset = await harness.first_import(
+        _xy_csv(harness.tmp_path / "places.csv"), x_column="lon", y_column="lat"
+    )
+    replacement = _xy_csv(harness.tmp_path / "places.tsv")
+    job_id = await harness.upload_job(dataset, replacement)
+
+    response = await harness.preview(dataset, job_id)
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["crs_required"], response.json()["crs_unresolved"]) == (
+        False,
+        False,
+    )
+
+
 async def test_a_dataset_imported_before_the_columns_were_recorded_reads_its_job(
     harness: _Harness,
 ):
