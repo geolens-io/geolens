@@ -505,6 +505,13 @@ def test_command_runs_in_a_fresh_process_without_the_app_imported():
     # the test URL, so point it at this run's test database, the way
     # _point_ogr2ogr_at_test_db redirects ogr2ogr.
     env["POSTGRES_DB"] = os.environ["POSTGRES_DB_TEST"]
+    # An override would beat POSTGRES_DB, and a database role must match the
+    # user an override supplies, so both are cleared; Settings reads an empty
+    # string as unset.
+    env["DATABASE_URL_OVERRIDE"] = ""
+    env["TILE_DATABASE_URL_OVERRIDE"] = ""
+    env["GEOLENS_RUNTIME_DB_ROLE"] = ""
+    env["GEOLENS_MIGRATION_DB_ROLE"] = ""
     result = subprocess.run(
         [
             sys.executable,
