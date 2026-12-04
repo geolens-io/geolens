@@ -102,6 +102,17 @@ describe('useBuilderLayers map write version', () => {
     expect(mapWriteVersion('map-1')).toBe('2026-12-03T10:00:01Z');
   });
 
+  it('after its own save, follows a later layer change from another session', async () => {
+    const { show } = render({ ...mapAt('2026-12-03T10:00:00Z', ['a']), name: 'Before' });
+    await act(async () => {});
+    await runMapWrite('map-1', async () => {}, () => '2026-12-03T10:00:05Z');
+
+    await act(async () => show({ ...mapAt('2026-12-03T10:00:05Z', ['a']), name: 'Saved here' }));
+    await act(async () => show({ ...mapAt('2026-12-03T10:00:09Z', ['a', 'b']), name: 'Saved here' }));
+
+    expect(mapWriteVersion('map-1')).toBe('2026-12-03T10:00:09Z');
+  });
+
   it('takes no version from a cache write that leaves updated_at as it was', async () => {
     const { show } = render(mapAt('2026-12-03T10:00:00Z', ['a']));
     await act(async () => {});

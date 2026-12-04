@@ -89,6 +89,18 @@ function savedTerrainConfig(mapData: { terrain_config?: MapTerrainConfig | null 
 const detailDataVersion = (queryClient: QueryClient, id: string | undefined): number =>
   queryClient.getQueryState(queryKeys.maps.detail(id))?.dataUpdateCount ?? 0;
 
+// The map fields Save's metadata PUT writes from the builder's own state.
+const SAVE_FIELDS = [
+  'name', 'description', 'notes', 'basemap_style', 'show_basemap_labels', 'basemap_config',
+  'terrain_config', 'center_lng', 'center_lat', 'zoom', 'bearing', 'pitch', 'plugins',
+  'legend_title', 'show_attribute_table', 'dashboard_config', 'bookmarks',
+] as const satisfies readonly (keyof MapResponse)[];
+
+function saveFieldsDiffer(before: MapResponse | undefined, after: MapResponse): boolean {
+  if (!before) return true;
+  return SAVE_FIELDS.some((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+}
+
 export function useBuilderLayers(
   mapData: MapResponse | undefined,
   mapInstanceRef: React.RefObject<MaplibreMap | null>,
@@ -148,6 +160,8 @@ export function useBuilderLayers(
   // leaves it unchanged (a visibility or group answer without one) carries no
   // version, so the one this tab's own write returned stands.
   const adoptedUpdatedAtRef = useRef<string | undefined>(undefined);
+  // The detail whose version was last adopted, for comparing what Save writes.
+  const adoptedDetailRef = useRef<MapResponse | undefined>(undefined);
   // Layers whose DELETE is in flight. A detail fetched before it commits
   // still lists them, and showing them again would let the next save add
   // them back.
@@ -408,6 +422,7 @@ export function useBuilderLayers(
     if (mapData && !initializedRef.current) {
       const hydrated = hydrateFolderGroupLayers(mapData.layers ?? []);
       adoptedUpdatedAtRef.current = mapData.updated_at;
+      adoptedDetailRef.current = mapData;
       adoptMapWriteVersion(mapData.id, mapData.updated_at);
       acceptedLayersRef.current = hydrated.layers;
       setLocalLayers(hydrated.layers);
@@ -458,9 +473,16 @@ export function useBuilderLayers(
     if (hasUnsavedChanges) return;
     // The edits now start from this version, so writes name it. Taken as
     // given, never compared: a transaction that started first can commit last
-    // with an earlier timestamp.
-    if (mapData && mapData.updated_at !== adoptedUpdatedAtRef.current) {
+    // with an earlier timestamp. Not when another session changed a field Save
+    // writes: this sync refreshes only the layers, so Save would send the old
+    // value under the new version; keeping the old version gets it refused.
+    if (
+      mapData &&
+      mapData.updated_at !== adoptedUpdatedAtRef.current &&
+      (mapData.updated_at === mapWriteVersion(mapData.id) || !saveFieldsDiffer(adoptedDetailRef.current, mapData))
+    ) {
       adoptedUpdatedAtRef.current = mapData.updated_at;
+      adoptedDetailRef.current = mapData;
       adoptMapWriteVersion(mapData.id, mapData.updated_at);
     }
     acceptedLayersRef.current = hydrated.layers;

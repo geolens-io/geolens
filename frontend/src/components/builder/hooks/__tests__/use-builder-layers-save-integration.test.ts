@@ -30,6 +30,7 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { renderHook } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
+import { mapWriteVersion, resetMapWriteVersions } from '@/lib/builder/map-write-version';
 import { queryKeys } from '@/lib/query-keys';
 import { resolveBasemapId } from '@/lib/basemap-utils';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
@@ -375,6 +376,32 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep']);
     const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
     expect(diff.added).toBeUndefined();
+  });
+
+  it('never saves the name it loaded under a version that renamed the map elsewhere', async () => {
+    resetMapWriteVersions();
+    const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = removeMutationFrom(vi.fn());
+    const loaded = { ...makeBuilderMap([keep]), name: 'Loaded name', updated_at: '2026-12-04T10:00:00Z' };
+    const { result, rerender } = renderHook(
+      ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+      { initialProps: { data: loaded } },
+    );
+    await act(async () => {});
+
+    await act(async () => {
+      rerender({ data: { ...loaded, layers: [{ ...keep }], name: 'Renamed elsewhere', updated_at: '2026-12-04T10:00:05Z' } });
+    });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    let precondition: string | undefined;
+    mockUpdateMapMutateAsync.mockImplementationOnce(async (payload: { id: string }) => {
+      precondition = mapWriteVersion('map-1');
+      return { id: payload.id, layers: [] };
+    });
+    await act(async () => { await result.current.handleSave(); });
+
+    const [{ data }] = mockUpdateMapMutateAsync.mock.calls[0];
+    expect(data.name === 'Renamed elsewhere' || precondition === '2026-12-04T10:00:00Z').toBe(true);
   });
 
   // The baseline prune used to run only when the
