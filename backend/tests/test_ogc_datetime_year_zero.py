@@ -43,6 +43,12 @@ MALFORMED_YEAR_ZERO = [
 SURFACES = ["records", "stac_get", "stac_post"]
 
 
+def _year_zero_reach(surface: str) -> set[str]:
+    # A STAC item with an end-only record shows that end, not an open start, so
+    # nothing in STAC lies at or before year 0000.
+    return {"open_start"} if surface == "records" else set()
+
+
 async def _raster(
     session: AsyncSession,
     created_by: uuid.UUID,
@@ -127,12 +133,13 @@ async def _matches(client: AsyncClient, surface: str, value: str, rasters) -> se
 
 
 @pytest.mark.parametrize("surface", SURFACES)
-async def test_year_zero_instant_and_end_reach_only_open_start_records(
+async def test_year_zero_instant_and_end_reach_only_what_lies_before_every_stored_date(
     client, rasters, surface
 ):
-    assert await _matches(client, surface, VALID_INSTANT, rasters) == {"open_start"}
+    reach = _year_zero_reach(surface)
+    assert await _matches(client, surface, VALID_INSTANT, rasters) == reach
     for value in ENDS_IN_ZERO:
-        assert await _matches(client, surface, value, rasters) == {"open_start"}
+        assert await _matches(client, surface, value, rasters) == reach
 
 
 async def test_records_year_zero_bare_date_reaches_only_open_start_records(
@@ -159,9 +166,9 @@ async def test_year_zero_start_is_an_open_start(client, rasters, surface):
 
 @pytest.mark.parametrize("surface", SURFACES)
 async def test_interval_in_order_across_year_one_is_accepted(client, rasters, surface):
-    assert await _matches(client, surface, CROSSES_YEAR_ONE_IN_ORDER, rasters) == {
-        "open_start"
-    }
+    assert await _matches(
+        client, surface, CROSSES_YEAR_ONE_IN_ORDER, rasters
+    ) == _year_zero_reach(surface)
 
 
 async def test_features_items_accepts_year_zero(client, points):

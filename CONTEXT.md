@@ -102,7 +102,7 @@ _Avoid_: Group (a set of users); the OGC API collection the whole catalog is ser
 **Record status**: Whether a dataset's catalog record is a draft or published. Anonymous readers get a dataset only when it is public and its record is published, and an internal dataset reaches signed-in users other than its owner and admins only when it is published.
 _Avoid_: Draft or publish on their own (a story's), status (a job's).
 
-**Open-ended temporal extent**: A record's time span that has a start and no end, meaning it is still ongoing. It covers every time from its start onward.
+**Open-ended temporal extent**: A record's time span that has a start and no end, meaning it is still ongoing. It covers every time from its start onward. STAC, which can't show an open end, shows and searches such a record as the day it starts.
 _Avoid_: Start-only date.
 
 **Story**: An ordered list of chapters told over saved maps. It has its own owner and visibility, and it can't be published more widely than any map it uses can be read.
