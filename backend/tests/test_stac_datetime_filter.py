@@ -227,3 +227,34 @@ async def test_interval_excludes_open_ended_record_starting_after_the_interval(
         client, "2021-06-15T00:00:00Z/2021-06-16T00:00:00Z", ids=str(ds.id)
     )
     assert str(ds.id) not in ids
+
+
+@pytest.mark.anyio
+async def test_date_typed_end_is_published_as_the_last_instant_of_its_day(
+    client: AsyncClient, test_db_session: AsyncSession
+):
+    """A search starting at the published end_datetime matches the item, and one
+    starting after it does not."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    ds = await _create_open_ended_raster(
+        test_db_session,
+        created_by=admin_id,
+        name="Date Typed End",
+        temporal_start=date(2026, 6, 11),
+    )
+    ds.record.temporal_end = date(2026, 6, 11)
+    await test_db_session.commit()
+
+    resp = await client.get("/stac/search", params={"ids": str(ds.id)})
+    assert resp.status_code == 200, resp.text
+    props = resp.json()["features"][0]["properties"]
+    assert props["end_datetime"] == "2026-06-11T23:59:59Z"
+
+    at_end = await _search_ids(
+        client, f"{props['end_datetime']}/2026-07-01T00:00:00Z", ids=str(ds.id)
+    )
+    after_end = await _search_ids(
+        client, "2026-06-12T00:00:00Z/2026-07-01T00:00:00Z", ids=str(ds.id)
+    )
+    assert str(ds.id) in at_end
+    assert str(ds.id) not in after_end

@@ -1244,7 +1244,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them.
         "backend/app/modules/catalog/maps/service_public.py": 1189,
         # Record assembly keeps one format and asset branch per record type.
-        "backend/app/modules/catalog/search/service_records.py": 662,
+        "backend/app/modules/catalog/search/service_records.py": 663,
         # Embedding resolution, the vector arm and the RRF merge share one semantic-mode decision.
         "backend/app/modules/catalog/search/service_semantic.py": 524,
         # A layer diff checks a changed filter against the caller's access and its widgets,

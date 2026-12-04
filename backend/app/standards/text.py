@@ -12,3 +12,14 @@ def required_description(title: str, summary: str | None) -> str:
     if has_text(summary):
         return summary.strip()
     return title.strip() or "Untitled dataset"
+
+
+def license_node(value: str) -> str | dict[str, str]:
+    """A license URL as a JSON-LD node reference, anything else as the literal.
+
+    ``dcterms:license`` has a resource range, but a free-text license name such
+    as ``MIT`` would become a relative IRI under ``@id``.
+    """
+    if value.lower().startswith(("http://", "https://")):
+        return {"@id": value}
+    return value

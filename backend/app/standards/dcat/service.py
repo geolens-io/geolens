@@ -18,7 +18,7 @@ from app.standards.distributions import (
     PublishedDistribution,
     published_distributions,
 )
-from app.standards.text import has_text, required_description
+from app.standards.text import has_text, license_node, required_description
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -321,7 +321,7 @@ def record_to_dcat(
     result["dcterms:publisher"] = {"@type": "foaf:Agent", "foaf:name": publisher_name}
 
     if record.license is not None:
-        result["dcterms:license"] = record.license
+        result["dcterms:license"] = license_node(record.license)
 
     if lineage_summary is not None:
         result["dcterms:provenance"] = {
@@ -422,7 +422,7 @@ def _distribution_to_dcat(dist: PublishedDistribution) -> dict:
     result: dict = {"@type": "dcat:Distribution"}
     if dist.title is not None:
         result["dcterms:title"] = dist.title
-    result["dcat:accessURL"] = dist.url
+    result["dcat:accessURL"] = {"@id": dist.url}
     if dist.media_type is not None:
         result["dcat:mediaType"] = dist.media_type
     if dist.format is not None:

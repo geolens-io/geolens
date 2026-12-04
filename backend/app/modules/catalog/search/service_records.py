@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.core.geo import extent_to_bbox, shown_extent, shows_mosaic_size
 from app.core.pointcloud import POINTCLOUD_MEDIA_TYPE, pointcloud_path
 from app.core.raster_bands import band_display_name, stac_band_nodata
+from app.core.temporal import rfc3339_bound
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.core.tile_scope import (
     republished_tile_url,
@@ -402,7 +403,7 @@ def dataset_to_ogc_record(
     elif _ts is not None and _te is not None:
         stac_datetime = None
         stac_start_datetime = f"{_ts.isoformat()}T00:00:00Z"
-        stac_end_datetime = f"{_te.isoformat()}T00:00:00Z"
+        stac_end_datetime = rfc3339_bound(_te, end=True)
     else:
         stac_datetime = (
             record.created_at.isoformat().replace("+00:00", "Z")

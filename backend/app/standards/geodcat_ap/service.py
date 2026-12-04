@@ -32,7 +32,7 @@ from app.standards.distributions import (
     published_distributions,
 )
 from app.standards.ogc.utils import normalize_language_tag
-from app.standards.text import has_text, required_description
+from app.standards.text import has_text, license_node, required_description
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -146,7 +146,7 @@ def record_to_geodcat_ap(
     result["dcterms:publisher"] = {"@type": "foaf:Agent", "foaf:name": publisher_name}
 
     if record.license is not None:
-        result["dcterms:license"] = record.license
+        result["dcterms:license"] = license_node(record.license)
 
     # Lineage → provenance (GeoDCAT-AP: dcterms:provenance / prov:Activity).
     if lineage_summary is not None:
@@ -353,7 +353,7 @@ def _distribution_to_geodcat_ap(
     if dist.format is not None:
         result["dcterms:format"] = dist.format
     if record.license is not None:
-        result["dcterms:license"] = {"@id": record.license}
+        result["dcterms:license"] = license_node(record.license)
 
     if dist.distribution_type in SERVICE_DISTRIBUTION_TYPES:
         result["dcat:accessService"] = {
