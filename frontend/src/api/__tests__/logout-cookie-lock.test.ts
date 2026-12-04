@@ -122,7 +122,7 @@ describe('logout and the cross-tab cookie lock', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the cookie a sign-in installed while the logout waited for the lock', async () => {
+  it('leaves the cookie another sign-in installed while the logout waited for the lock', async () => {
     const holdLock = installLocks();
     const release = await holdLock();
 
@@ -132,13 +132,58 @@ describe('logout and the cross-tab cookie lock', () => {
     await tick();
     expect(mockFetch).not.toHaveBeenCalled();
 
+    // Another tab's sign-in, numbered and with its own CSRF cookie.
+    await openTab();
+    const { takeSignInOrder } = await import('@/lib/auth-transport');
+    takeSignInOrder();
     document.cookie = 'geolens_csrf=csrf-b; path=/';
     release();
     await logout;
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('falls back to the unchanged cookie once the lock frees when the bearer is refused', async () => {
+  it('still revokes with the cookie when a refresh rotated it while the logout waited', async () => {
+    const holdLock = installLocks();
+    const release = await holdLock();
+    mockFetch.mockResolvedValueOnce(response(204));
+
+    const tab = await openTab();
+    tab.useAuthStore.setState({ token: null });
+    const logout = tab.logoutSession();
+    await tick();
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // A refresh in another tab rotates the same session's cookie and CSRF token.
+    document.cookie = 'geolens_csrf=csrf-r2; path=/';
+    release();
+    await logout;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/auth/logout/');
+    expect(init.credentials).toBe('same-origin');
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-r2', 'X-GeoLens-Auth-Mode': 'cookie' });
+  });
+
+  it('falls back to the cookie when the bearer-only request fails on the network', async () => {
+    const holdLock = installLocks();
+    const release = await holdLock();
+    mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    mockFetch.mockResolvedValueOnce(response(204));
+
+    const tab = await openTab();
+    tab.useAuthStore.setState({ token: 'a-access' });
+    const logout = tab.logoutSession();
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+    release();
+    await logout;
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    const [, init] = mockFetch.mock.calls[1] as [string, RequestInit];
+    expect(init.credentials).toBe('same-origin');
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-a' });
+  });
+
+  it('falls back to the cookie once the lock frees when the bearer is refused', async () => {
     const holdLock = installLocks();
     const release = await holdLock();
     mockFetch.mockResolvedValueOnce(response(401, { detail: 'Not authenticated' }));

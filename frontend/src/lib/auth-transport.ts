@@ -114,9 +114,14 @@ export function takeSignInOrder(): number {
   return latestSignInOrder;
 }
 
+/** The number of the latest sign-in any tab has recorded, 0 for none. */
+export function latestSignInRecorded(): number {
+  return Math.max(storedSignInOrder(), latestSignInOrder);
+}
+
 /** Whether any tab has numbered a sign-in after the one numbered `order`. */
 export function newerSignInRecorded(order: number): boolean {
-  return Math.max(storedSignInOrder(), latestSignInOrder) > order;
+  return latestSignInRecorded() > order;
 }
 
 /**

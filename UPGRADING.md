@@ -243,6 +243,13 @@ Overlay authors: `EXTENSION_API_VERSION` is 28. `ProcessingPort` gains
 required methods, and `apply_manifest_maps` takes new arguments and can return
 a minted share link under `MINTED_SHARE_KEY`; see the changelog.
 
+From 1.36, an enabled generic OIDC provider needs a discovery URL or an
+authorization endpoint. One saved earlier with neither no longer shows on the
+sign-in page, and a configuration export that holds it no longer imports: the
+import answers 422, and an overwrite restore is refused as a whole. Before you
+upgrade, check the Auth tab of the admin settings for such a provider, and give
+it a discovery URL or its endpoints, or turn it off.
+
 From 1.36, a map's thumbnail and share image are withheld once the datasets
 the map draws change. An image stored before 1.36, or by an instance still on
 1.35 during a rolling upgrade, doesn't record its datasets and keeps being

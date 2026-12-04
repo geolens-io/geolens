@@ -214,3 +214,19 @@ async def test_an_import_that_repairs_a_stored_provider_counts_it(
     )
 
     assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.usefixtures("no_providers")
+async def test_an_import_cannot_turn_off_password_login_beside_an_untouched_provider_with_no_endpoint(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    await _endpointless_provider(test_db_session)
+
+    resp = await client.post(
+        "/config-ops/import/?mode=merge",
+        json={"settings": {"password_login_enabled": False}},
+        headers=admin_auth_header,
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert "every login method" in resp.json()["detail"]

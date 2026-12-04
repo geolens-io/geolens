@@ -4,7 +4,8 @@ import {
   AUTH_MODE_HEADER,
   cookieAuthAvailable,
   cookieAuthHeaders,
-  readCsrfCookie,
+  latestSignInRecorded,
+  newerSignInRecorded,
   takeSignInOrder,
   withCookieWrite,
   withCookieWriteIfFree,
@@ -25,8 +26,9 @@ export async function login(
 ): Promise<OrderedTokens> {
   // Never overtake a logout still in flight: it revokes every refresh token for
   // the user and deletes the cookies, so landing after this login would revoke
-  // the new session's row or erase its cookie. Bounded by logoutSession's own
-  // 3s timeout, and only waits when one is pending.
+  // the new session's row or erase its cookie. Waits only when one is pending:
+  // at most two 3s requests and a wait for the cookie lock, which every
+  // holder's own request timeout bounds.
   await awaitPendingLogout();
   // A refresh still running, such as a page load's recovery that outlived its
   // render budget, would apply its Set-Cookie over the one this login issues.
@@ -195,8 +197,9 @@ function postLogout(
  * tab already holds the lock, its write may replace the cookie at any moment:
  * the bearer alone goes out at once, with no cookies, so neither the request
  * nor its response touches the new cookie. Only without a usable bearer does
- * it wait for the lock, and then sends the cookie only if it is still the one
- * this logout started with.
+ * it wait for the lock, and then sends the cookie unless a sign-in has replaced
+ * it since. A refresh in the meantime rotates the same session's cookie, so the
+ * cookie still goes out then, with the CSRF token that refresh set.
  */
 export async function logoutSession(): Promise<void> {
   const { token, refreshToken } = useAuthStore.getState();
@@ -204,21 +207,22 @@ export async function logoutSession(): Promise<void> {
 
   let request: Promise<Response | null>;
   if (cookieAuthAvailable()) {
+    // Sign-ins number their cookie writes and refreshes don't, so a later
+    // number means the cookie now holds another session.
+    const order = latestSignInRecorded();
+    const signedInSince = () => newerSignInRecorded(order);
     // When the access token has aged out, the refresh cookie authenticates this
-    // call and the cookie transport requires the double-submit CSRF token.
-    const cookieHeaders = cookieAuthHeaders();
-    // Every cookie write sets a fresh CSRF cookie, so an unchanged one means
-    // the refresh cookie is still the one this logout started with.
-    const csrf = readCsrfCookie();
-    const cookieUnchanged = () => readCsrfCookie() === csrf;
-    const revokeWithCookie = () => postLogout({ ...cookieHeaders, ...bearer }, 'same-origin');
+    // call and the cookie transport requires the double-submit CSRF token, read
+    // when the request goes out since a refresh rotates it.
+    const revokeWithCookie = () => postLogout({ ...cookieAuthHeaders(), ...bearer }, 'same-origin');
     const revokeWithBearer = () => (token ? postLogout(bearer, 'omit') : Promise.resolve(null));
     request = withCookieWriteIfFree(
-      () => (cookieUnchanged() ? revokeWithCookie() : revokeWithBearer()),
+      () => (signedInSince() ? revokeWithBearer() : revokeWithCookie()),
       async () => {
-        const response = await revokeWithBearer();
+        // A network failure or timeout falls through to the cookie as a 401 does.
+        const response = await revokeWithBearer().catch(() => null);
         if (response?.ok) return response;
-        return withCookieWrite(() => (cookieUnchanged() ? revokeWithCookie() : Promise.resolve(response)));
+        return withCookieWrite(() => (signedInSince() ? Promise.resolve(response) : revokeWithCookie()));
       },
     );
   } else {
