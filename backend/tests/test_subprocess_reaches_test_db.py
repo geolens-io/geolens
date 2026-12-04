@@ -1,4 +1,4 @@
-"""Test subprocess helpers reach the test database despite a database URL override."""
+"""Test subprocess helpers reach the test database despite a URL override or role."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ def test_run_alembic_ignores_database_url_override(monkeypatch):
         pytest.skip(f"Postgres unreachable: {_db_unavailable_reason}")
     monkeypatch.setenv("DATABASE_URL_OVERRIDE", _UNREACHABLE)
     monkeypatch.setenv("TILE_DATABASE_URL_OVERRIDE", _UNREACHABLE)
+    monkeypatch.setenv("GEOLENS_RUNTIME_DB_ROLE", "geolens_runtime_elsewhere")
+    monkeypatch.setenv("GEOLENS_MIGRATION_DB_ROLE", "geolens_migrator_elsewhere")
 
     result = run_alembic("current")
 
