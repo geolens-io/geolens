@@ -284,19 +284,34 @@ class TestBothServiceTasksAreWired:
         # terminal one, so no later attempt reads these args.
         assert task.retry_strategy is None
 
-    async def test_the_real_task_stack_purges_a_pre_flight_failure(
+    async def test_the_real_task_stack_purges_a_refused_source_url(
         self, test_db_session: AsyncSession
     ):
-        """Through the whole stack, called the way the worker calls it.
+        """A worker-time URL refusal through the real Task object purges the token.
 
-        The SSRF revalidation in `ingest_service` raises BEFORE the task's own
-        try/except, which is why the purge is a wrapper around the task rather
-        than a line in that handler. Driving the real Task object also proves
-        `pass_context` and `tenant_task` still compose: the context arrives
-        positionally and the task's own signature is untouched.
+        Driving the real Task object also proves `pass_context` and
+        `tenant_task` still compose: the context arrives positionally and the
+        task's own signature is untouched.
         """
+        admin_id = await get_user_id(test_db_session, "admin")
+        job = IngestJob(
+            source_filename="Refused Service",
+            # loopback: blocked by validate_url_for_ssrf, so the task fails
+            # before any fetch or subprocess.
+            source_url="http://127.0.0.1/FeatureServer",
+            source_layer="0",
+            created_by=admin_id,
+            status="pending",
+            user_metadata={
+                "title": "Refused Service",
+                "service_type": "ArcGIS FeatureServer",
+                "layer_id": "0",
+            },
+        )
+        test_db_session.add(job)
+        await test_db_session.commit()
         queue = f"tok-purge-{uuid.uuid4().hex[:12]}"
-        args = _args()
+        args = {**_args(), "job_id": str(job.id), "attempt_id": str(job.attempt_id)}
         try:
             row_id = await _queue_row(
                 test_db_session, status="doing", queue_name=queue, args=args
@@ -307,15 +322,16 @@ class TestBothServiceTasksAreWired:
                 await tasks_vector.ingest_service(
                     context,
                     job_id=args["job_id"],
-                    # loopback: blocked by validate_url_for_ssrf, so the task
-                    # dies before it reaches a database or a subprocess.
-                    source_url="http://127.0.0.1/FeatureServer/0",
-                    source_layer="",
-                    user_id=str(uuid.uuid4()),
+                    attempt_id=args["attempt_id"],
+                    source_url=job.source_url,
+                    source_layer="0",
+                    user_id=str(admin_id),
                     token=FAKE_TOKEN,
                 )
 
             assert "token" not in await _read_args(test_db_session, row_id)
+            await test_db_session.refresh(job)
+            assert job.status == "failed"
         finally:
             await _drop_queue(test_db_session, queue)
 

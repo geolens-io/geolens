@@ -28,6 +28,7 @@ and releases use semantic versioning.
 - On a collection whose table has a column named `sortby`, `GET /collections/{dataset_id}/items?sortby=value` still filters that column for equality, as it did before items could be sorted, and doesn't sort. From 2027-03-05 `sortby` sorts on every collection; filter such a column with CQL2 instead, `filter=sortby = 'value'` for text or `filter=sortby = 42` for a number.
 
 ### Fixed
+- A service import whose URL the worker's safety check refuses, for example because the host now resolves to a private address, now fails with the refusal as its reason. It used to stay `pending` until the stale sweep ended it as "Stale: pending too long (never queued)". Nothing is fetched, as before.
 - A dataset's Change History now says when the system turned retention off, and why: "Retention turned off: the column seen_at is missing" or "is no longer a date or timestamp", instead of "Changed: retention, retention_cleared".
 - A filtered OGC API Features items page (`filter`, a property filter or `bbox`) for a registered view or materialized view whose ids repeat no longer includes rows the filter excludes. A row that shared an id with a matching row used to be returned with it.
 - The map builder no longer squeezes the map to a sliver when a layer or basemap editor and a right-rail panel such as Dashboard are open together on a narrow window. Opening one now closes the other when the map would fall under 340 px wide, and a Dashboard closed that way still opens on the next load.

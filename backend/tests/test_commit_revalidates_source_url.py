@@ -121,38 +121,107 @@ class TestCommitImportRevalidatesSourceUrl:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def network(monkeypatch):
+    """Answer DNS for listed hosts, and record every request and ogr2ogr spawn."""
+    import socket
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.platform import security as security_mod
+    from app.processing.ingest import ogr
+
+    seen = SimpleNamespace(answers={}, resolved=[], requests=[], spawned=AsyncMock())
+
+    def _resolve(host, port, *args, **kwargs):
+        if host not in seen.answers:
+            return socket.getaddrinfo(host, port, *args, **kwargs)
+        seen.resolved.append(host)
+        address = (seen.answers[host], 443)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", address)]
+
+    def _record(request: httpx.Request) -> httpx.Response:
+        seen.requests.append(request)
+        return httpx.Response(503)
+
+    # Only the validator and its transport see these answers.
+    monkeypatch.setattr(
+        security_mod,
+        "socket",
+        SimpleNamespace(
+            getaddrinfo=_resolve,
+            IPPROTO_TCP=socket.IPPROTO_TCP,
+            gaierror=socket.gaierror,
+        ),
+    )
+    monkeypatch.setattr(
+        security_mod, "make_safe_transport", lambda: httpx.MockTransport(_record)
+    )
+    monkeypatch.setattr(ogr, "run_ogr2ogr_service", seen.spawned)
+    return seen
+
+
 class TestIngestServiceWorkerRevalidatesSourceUrl:
     """`ingest_service` worker task re-validates source_url before fetch."""
 
-    @pytest.mark.asyncio
-    async def test_worker_raises_runtime_error_on_ssrf(self):
-        """SSRFError from worker-side validator → RuntimeError (Procrastinate
-        retries are gated by retry=0 on the task; failure surfaces in the
-        job status)."""
+    @pytest.mark.anyio
+    async def test_worker_raises_runtime_error_on_ssrf(
+        self, test_db_session, network, monkeypatch
+    ):
+        """A URL the fetch-time check refuses fails the claimed job, with no request and no credential read."""
+        from app.platform.jobs.models import IngestJob
         from app.processing.ingest.tasks_vector import ingest_service
+        from tests.factories import get_user_id
 
-        async def _ssrf_raise(url: str) -> None:
-            raise SSRFError(f"rebinding at fetch: {url}")
+        url = "https://rebound.example.test/arcgis/rest/services/Roads/FeatureServer"
+        network.answers["rebound.example.test"] = "10.0.0.7"
+        redeem = AsyncMock(return_value="unused")
+        monkeypatch.setattr(
+            "app.platform.refresh.credentials.resolve_worker_credential", redeem
+        )
 
-        with patch(
-            "app.platform.security.validate_url_for_ssrf",
-            side_effect=_ssrf_raise,
-        ):
-            with pytest.raises(RuntimeError) as exc:
-                # The task function: when invoked directly (not through
-                # the Procrastinate wrapper), it runs as a plain coroutine.
-                await ingest_service.__wrapped__(  # type: ignore[attr-defined]
-                    job_id=str(uuid.uuid4()),
-                    source_url="https://example.test/wfs",
-                    source_layer="roads",
-                    user_id=str(uuid.uuid4()),
-                    attempt_id=str(uuid.uuid4()),
-                )
+        admin_id = await get_user_id(test_db_session, "admin")
+        job = IngestJob(
+            status="pending",
+            created_by=admin_id,
+            source_filename="Roads",
+            source_url=url,
+            source_layer="0",
+            user_metadata={
+                "title": "Roads",
+                "service_type": "ArcGIS FeatureServer",
+                "layer_id": 0,
+                "geometry_type": "LineString",
+            },
+        )
+        test_db_session.add(job)
+        await test_db_session.commit()
+        attempt_id = job.attempt_id
+
+        with pytest.raises(RuntimeError) as exc:
+            await ingest_service.__wrapped__(  # type: ignore[attr-defined]
+                job_id=str(job.id),
+                source_url=url,
+                source_layer="0",
+                user_id=str(admin_id),
+                attempt_id=str(attempt_id),
+                credential_ref="cred-ref-not-redeemed",
+            )
 
         assert "safety check at worker fetch time" in str(exc.value)
-        assert redact_failure_reason(exc.value).startswith(
+        assert network.resolved == ["rebound.example.test"]
+        assert network.requests == []
+        network.spawned.assert_not_awaited()
+        redeem.assert_not_awaited()
+        await test_db_session.refresh(job)
+        assert job.status == "failed"
+        assert job.attempt_id == attempt_id
+        assert job.completed_at is not None
+        assert job.error_message.startswith(
             "source_url failed safety check at worker fetch time: "
         )
+        assert redact_failure_reason(exc.value) == job.error_message
 
 
 async def _queued_service_reupload(session, *, source_url: str, user_metadata: dict):
@@ -223,50 +292,6 @@ class TestReuploadServiceWorkerRevalidatesSourceUrl:
         assert job.error_message.startswith(
             "source_url failed safety check at worker fetch time: "
         )
-
-    @pytest.fixture
-    def network(self, monkeypatch):
-        """Answer DNS for listed hosts, and record every request and ogr2ogr spawn."""
-        import socket
-        from types import SimpleNamespace
-
-        import httpx
-
-        from app.platform import security as security_mod
-        from app.processing.ingest import ogr
-
-        seen = SimpleNamespace(
-            answers={}, resolved=[], requests=[], spawned=AsyncMock()
-        )
-
-        def _resolve(host, port, *args, **kwargs):
-            if host not in seen.answers:
-                return socket.getaddrinfo(host, port, *args, **kwargs)
-            seen.resolved.append(host)
-            address = (seen.answers[host], 443)
-            return [
-                (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", address)
-            ]
-
-        def _record(request: httpx.Request) -> httpx.Response:
-            seen.requests.append(request)
-            return httpx.Response(503)
-
-        # Only the validator and its transport see these answers.
-        monkeypatch.setattr(
-            security_mod,
-            "socket",
-            SimpleNamespace(
-                getaddrinfo=_resolve,
-                IPPROTO_TCP=socket.IPPROTO_TCP,
-                gaierror=socket.gaierror,
-            ),
-        )
-        monkeypatch.setattr(
-            security_mod, "make_safe_transport", lambda: httpx.MockTransport(_record)
-        )
-        monkeypatch.setattr(ogr, "run_ogr2ogr_service", seen.spawned)
-        return seen
 
     @staticmethod
     async def _refused(session, *, stored_url: str, argument_url: str):
