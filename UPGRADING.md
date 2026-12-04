@@ -273,8 +273,8 @@ datasets it checked, repaired and skipped, by reason. Each repair records a
 status 1 when another change held a dataset or changed its binding during the
 run (`locked`, `changed`); run it again to pick those up. It also exits with
 status 1 when a dataset's repair failed (`error`). It goes on to the other
-datasets, but a rerun won't clear that one: check the logged exception for
-that dataset's id.
+datasets. A rerun may fail on that one again, so check the logged exception
+for that dataset's id first.
 
 Some skips need you to decide:
 
