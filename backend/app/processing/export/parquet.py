@@ -22,10 +22,12 @@ from typing import NamedTuple
 import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
+from app.core.db.sqlstate import WRONG_OBJECT_TYPE, sqlstate
 from app.core.runtime.staging import ensure_staging_ready
 from app.processing.export.ogr import (
     MAX_EXPORT_FEATURES as _MAX_EXPORT_FEATURES,
@@ -687,11 +689,17 @@ async def export_parquet(
         # the same budget as the stream.
         if plan.filtered:
             await read_filter_strings_as_rendered(db)
-        await db.execute(
-            text(
-                f"LOCK TABLE {_qtable(table_name, schema=schema)} IN ACCESS SHARE MODE"
-            )
-        )
+        quoted = _qtable(table_name, schema=schema)
+        try:
+            async with db.begin_nested():
+                await db.execute(text(f"LOCK TABLE {quoted} IN ACCESS SHARE MODE"))
+        except DBAPIError as exc:
+            if sqlstate(exc) != WRONG_OBJECT_TYPE:
+                raise
+            # LOCK TABLE refuses a materialized view or a foreign table. A
+            # statement that plans against the relation takes the same lock
+            # until the transaction ends, and a false filter reads no rows.
+            await db.execute(text(f"SELECT 1 FROM {quoted} WHERE false"))
         state = await probe_geom_4326(db, table_name, schema=schema)
         wkb_sql = _SOURCE_WKB_SQL if state.source_is_geometry else _RENDER_WKB_SQL
         sql = f"SELECT {', '.join([*select_parts, wkb_sql])} {from_sql}"
