@@ -467,7 +467,21 @@ async def update_user_metadata(
     # Loaded before the lock: judge the row as committed. The flush keeps an
     # ownership transfer this request already applied.
     await session.flush()
-    await session.refresh(record, ["visibility", "record_status", "created_by"])
+    # The fields the body names are refreshed too, so the no-change comparison
+    # in `_apply_simple_field_assignments` sees what another request committed.
+    named = meta.model_fields_set
+    await session.refresh(
+        record,
+        [
+            "visibility",
+            "record_status",
+            "created_by",
+            *(a for f, a in _RECORD_FIELD_MAP.items() if f in named),
+        ],
+    )
+    named_dataset_attrs = [a for f, a in _DATASET_FIELD_MAP.items() if f in named]
+    if named_dataset_attrs:
+        await session.refresh(dataset, named_dataset_attrs)
     await refuse_publish_key_widening(
         session, record.id, visibility=meta.visibility, record_status=meta.record_status
     )

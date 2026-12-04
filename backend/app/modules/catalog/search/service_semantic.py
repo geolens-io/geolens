@@ -512,6 +512,20 @@ async def _run_rrf_merge(
 
     rrf_ordered = _compute_rrf_scores(fts_ids, vector_ranks)
     page_ids = rrf_ordered[filters.skip : page_end]
+    if len(fts_ids) == _FTS_CANDIDATE_DEPTH and page_end > len(rrf_ordered):
+        # Text matches below the fused depth follow it in (rank, id) order, so
+        # every row the count includes is on some page.
+        tail_skip = max(filters.skip - len(rrf_ordered), 0)
+        tail_limit = page_end - max(filters.skip, len(rrf_ordered))
+        tail_stmt = (
+            stmt.with_only_columns(Dataset.record_id)
+            .where(Dataset.record_id.not_in([uuid_mod.UUID(r) for r in rrf_ordered]))
+            .order_by(rank_col.desc(), Dataset.record_id)
+            .offset(tail_skip)
+            .limit(tail_limit)
+        )
+        tail = await session.execute(tail_stmt)
+        page_ids = page_ids + [str(row[0]) for row in tail.all()]
 
     if page_ids:
         fetch_stmt = page_stmt.where(

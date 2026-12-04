@@ -11,7 +11,11 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, text, update
 
 from app.modules.audit.models import AuditLog
-from app.modules.catalog.datasets.domain.models import AttributeMetadata, Record
+from app.modules.catalog.datasets.domain.models import (
+    AttributeMetadata,
+    Dataset,
+    Record,
+)
 from app.modules.catalog.maps.models import Map
 from tests.factories import (
     create_dataset as _create_dataset,
@@ -587,3 +591,34 @@ async def test_an_attribute_edit_waiting_on_the_catalog_lock_keeps_the_other_mar
     assert resp.status_code == 200, resp.text
     assert resp.json()["title"] == "Depth"
     assert sorted(resp.json()["user_modified_fields"]) == ["title", "units"]
+
+
+async def test_a_patch_repeating_a_stale_value_waits_for_the_lock_and_writes(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    dataset, _ = await _dataset(client, admin_auth_header, test_db_session)
+    await test_db_session.execute(
+        update(Dataset).where(Dataset.id == dataset.id).values(quality_statement="A")
+    )
+    await test_db_session.commit()
+
+    await test_db_session.execute(
+        update(Dataset).where(Dataset.id == dataset.id).values(quality_statement="B")
+    )
+    write = asyncio.create_task(
+        client.patch(
+            f"/datasets/{dataset.id}",
+            json={"quality_statement": "A"},
+            headers=admin_auth_header,
+        )
+    )
+    try:
+        await _wait_for_a_blocked_writer(test_db_session)
+        await test_db_session.commit()
+    finally:
+        await test_db_session.rollback()
+    resp = await asyncio.wait_for(write, timeout=20)
+
+    assert resp.status_code == 200, resp.text
+    read = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+    assert read.json()["quality_statement"] == "A"

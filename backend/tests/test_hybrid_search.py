@@ -990,14 +990,12 @@ async def test_semantic_vector_only_pagination(
 
 
 @pytest.mark.anyio
-async def test_semantic_approximate_count_keeps_next_link(
+async def test_semantic_approximate_window_counts_only_reachable_rows(
     client: AsyncClient,
     test_db_session,
 ):
-    """Past the exact-count gate, a FULL vector window must
-    report numberMatched > offset+limit or the router suppresses the `next`
-    link on a semantic-only first page. The +1 full-window sentinel keeps
-    paging alive; a non-full (final) window reports the exact tail."""
+    """Past the exact-count gate the vector arm is one fixed window, and paging
+    reaches exactly the rows numberMatched counts: no `next` to an empty page."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     dim = await _get_embedding_dim(session)
@@ -1021,45 +1019,96 @@ async def test_semantic_approximate_count_keeps_next_link(
         )
     await session.commit()
 
-    async def _page(offset: int, window: int) -> tuple[int, int]:
-        with (
-            patch(
-                "app.modules.catalog.search.service_semantic.generate_embedding",
-                new_callable=AsyncMock,
-                return_value=_make_vector_band(1.0, dim=dim, lo=90),
-            ),
-            # Force the approximate branch (as if the catalog held >5000 embeddings).
-            patch(
-                "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
-                0,
-            ),
-            # Shrink the fixed window below the five matches so the sentinel
-            # is exercised.
-            patch(
-                "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
-                window,
-            ),
-        ):
+    pages = []
+    with (
+        patch(
+            "app.modules.catalog.search.service_semantic.generate_embedding",
+            new_callable=AsyncMock,
+            return_value=_make_vector_band(1.0, dim=dim, lo=90),
+        ),
+        # Force the approximate branch (as if the catalog held >5000 embeddings),
+        # with a window smaller than the five matches, for the whole walk.
+        patch(
+            "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
+            0,
+        ),
+        patch(
+            "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
+            3,
+        ),
+    ):
+        offset = 0
+        while offset is not None:
+            assert len(pages) < 10, "next links did not terminate"
             r = await client.get(
                 "/search/datasets/",
                 params={"q": "zzznolexicalapproxxyz", "limit": 2, "offset": offset},
             )
-        assert r.status_code == 200
-        body = r.json()
-        return len(body["features"]), body.get("numberMatched", 0)
+            assert r.status_code == 200
+            body = r.json()
+            assert body["features"], "a next link led to an empty page"
+            pages.append(body)
+            nxt = next((x["href"] for x in body["links"] if x["rel"] == "next"), None)
+            offset = int(parse_qs(urlsplit(nxt).query)["offset"][0]) if nxt else None
 
-    returned1, matched1 = await _page(0, 2)
-    assert returned1 == 2
-    # Full window (2 fetched for page_end=2): the sentinel must push the total
-    # past offset+limit so rel="next" is emitted.
-    assert matched1 > 2, f"full-window total must exceed the page, got {matched1}"
+    ids = [f["id"] for page in pages for f in page["features"]]
+    assert len(ids) == len(set(ids)) == pages[0]["numberMatched"] == 3
 
-    # A window holding all five matches is NOT full — exact tail.
-    returned3, matched3 = await _page(4, 6)
-    assert returned3 == 1
-    assert matched3 == 5, (
-        f"non-full window should report the exact tail, got {matched3}"
+
+@pytest.mark.anyio
+async def test_text_matches_below_the_fused_depth_are_reachable_once(
+    client: AsyncClient,
+    test_db_session,
+):
+    """Text matches ranked past the fusion depth follow the fused list, so
+    every counted row appears on exactly one page."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dim = await _get_embedding_dim(session)
+    await _set_semantic_search(session, True)
+
+    token = f"ztailmatch{uuid.uuid4().hex[:8]}"
+    for i in range(7):
+        await _create_search_dataset(
+            session, created_by=admin_id, name=f"{token} layer {i}"
+        )
+    vector_only = await _create_search_dataset(
+        session, created_by=admin_id, name="Tail Vector Only Layer"
     )
+    session.add(
+        RecordEmbedding(
+            record_id=vector_only.record_id,
+            embedding=_make_vector_band(0.99, dim=dim, lo=110),
+            model_name="text-embedding-3-small",
+            content_hash="tail_vector_only",
+        )
+    )
+    await session.commit()
+
+    pages = []
+    with (
+        patch(
+            "app.modules.catalog.search.service_semantic.generate_embedding",
+            new_callable=AsyncMock,
+            return_value=_make_vector_band(1.0, dim=dim, lo=110),
+        ),
+        patch("app.modules.catalog.search.service_semantic._FTS_CANDIDATE_DEPTH", 3),
+    ):
+        offset = 0
+        while offset is not None:
+            assert len(pages) < 10, "next links did not terminate"
+            r = await client.get(
+                "/search/datasets/", params={"q": token, "limit": 2, "offset": offset}
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert body["features"], "a next link led to an empty page"
+            pages.append(body)
+            nxt = next((x["href"] for x in body["links"] if x["rel"] == "next"), None)
+            offset = int(parse_qs(urlsplit(nxt).query)["offset"][0]) if nxt else None
+
+    ids = [f["id"] for page in pages for f in page["features"]]
+    assert len(ids) == len(set(ids)) == pages[0]["numberMatched"] == 8
 
 
 @pytest.mark.anyio

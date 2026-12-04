@@ -229,9 +229,9 @@ async def _count_candidates(
     """Select the candidate set and count it.
 
     Returns the candidates, how many datasets they hold, and that count as
-    ``numberMatched`` reports it: above the semantic row gate a full vector
-    window reports one more so the router keeps emitting the ``next`` link; a
-    non-full window is the exact tail.
+    ``numberMatched`` reports it. Above the semantic row gate the vector arm is
+    a fixed window, and only its rows are counted, so every counted row is on
+    some page.
     """
     candidates = await select_candidates(
         session,
@@ -246,9 +246,6 @@ async def _count_candidates(
         embedding=embedding,
     )
     counted = (await session.execute(candidates.stmt)).scalar_one()
-    semantic = candidates.semantic
-    if semantic is not None and not semantic.exact and semantic.window_full:
-        return candidates, counted, counted + 1
     return candidates, counted, counted
 
 
@@ -266,9 +263,8 @@ async def count_datasets(
 class DatasetPage(NamedTuple):
     """One page of a dataset search.
 
-    ``total`` is ``numberMatched``, which carries the full-window sentinel.
-    ``counted`` leaves it out, so it is where the dataset sequence ends for a
-    caller that pages other items after the datasets.
+    ``total`` is ``numberMatched``. ``counted`` is where the dataset sequence
+    ends for a caller that pages other items after the datasets.
     """
 
     datasets: list[Dataset]

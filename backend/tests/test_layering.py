@@ -1237,7 +1237,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
         # Page search, its counts and the window refill share one candidate and semantic-window selection.
-        "backend/app/modules/catalog/search/service_datasets.py": 384,
+        "backend/app/modules/catalog/search/service_datasets.py": 380,
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
@@ -1246,7 +1246,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 662,
         # Embedding resolution, the vector arm and the RRF merge share one semantic-mode decision.
-        "backend/app/modules/catalog/search/service_semantic.py": 529,
+        "backend/app/modules/catalog/search/service_semantic.py": 543,
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
@@ -1265,7 +1265,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # manifest saves its per-column text beside the attribute edit it reuses;
         # the shared-map guard also judges stated grants, as a manifest job's
         # publication will meet it.
-        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 748,
+        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 762,
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
@@ -1516,7 +1516,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1812,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1492,
+    "backend/app/modules/catalog/search/router.py": 1490,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules.
     "backend/app/standards/stac/router.py": 1927,
     # Authorization, acquisition order and cache rehydration share this route boundary;

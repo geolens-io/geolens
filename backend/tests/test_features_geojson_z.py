@@ -671,3 +671,16 @@ class TestGeoJSONZSourceChoice:
         rows, _, _ = await get_features_geojson_z(test_db_session, table)
         x, y, z = rows[0]["geometry"]["coordinates"]
         assert (round(x, 4), round(y, 4), z) == (10, 20, 5)
+
+    async def test_a_curved_z_source_is_linearized(self, make_table, test_db_session):
+        from app.modules.catalog.features.service import get_features_geojson_z
+
+        table = await make_table(
+            "geometry",
+            "ST_SetSRID('CIRCULARSTRING Z(0 0 1, 1 1 2, 2 0 3)'::geometry, 4326)",
+            "ST_SetSRID(ST_MakePoint(10, 20), 4326)",
+        )
+        rows, _, _ = await get_features_geojson_z(test_db_session, table)
+        geometry = rows[0]["geometry"]
+        assert geometry["type"] == "LineString"
+        assert all(len(c) == 3 for c in geometry["coordinates"])
