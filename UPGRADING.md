@@ -257,6 +257,21 @@ stored by 1.36 are kept, so the command is safe to run again; add `--dry-run`
 to count what it would clear first. A map that another change holds is named
 and skipped: run the command again to clear it.
 
+After upgrading to 1.36, run this once in a single-organization deployment:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings
+```
+
+A table you registered, replaced from a file and then restored to its
+registered version on 1.35 or earlier is still bound as an upload, so OGC,
+aggregate and export reads treat it as a copy GeoLens made. The command binds
+each such dataset as registered again when its version rows and the restore's
+audit entry agree, leaves any other dataset as it is, and prints how many
+datasets it checked, repaired and skipped, by reason. It is safe to run again.
+It exits with status 1 when another change held a dataset or changed its
+binding during the run; run it again to pick those up.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose

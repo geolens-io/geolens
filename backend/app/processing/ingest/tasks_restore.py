@@ -74,11 +74,7 @@ def _reinstate_source(dataset, source, geometry_fields: dict | None) -> None:
     dataset.original_srid = source.original_srid
     kind = classify_origin(source.source_format)
     if kind == "postgis":
-        dataset.source_filename = source.source_filename
-        binding = SourceBinding.postgis(
-            dataset.table_name, schema=_current_tenant_schema()
-        )
-        restamp(dataset, binding, contacted_at=None, refreshed_at=KEEP)
+        bind_registered(dataset, source)
         return
     if kind not in ("upload", "created"):
         _drop_geometry_selection(dataset)
@@ -95,6 +91,13 @@ def _reinstate_source(dataset, source, geometry_fields: dict | None) -> None:
         else SourceBinding.created()
     )
     # The caller already dated freshness from the restored version.
+    restamp(dataset, binding, contacted_at=None, refreshed_at=KEEP)
+
+
+def bind_registered(dataset, source) -> None:
+    """Bind the dataset to its live relation as a registered table, named as ``source`` (a version row) records it."""
+    dataset.source_filename = source.source_filename
+    binding = SourceBinding.postgis(dataset.table_name, schema=_current_tenant_schema())
     restamp(dataset, binding, contacted_at=None, refreshed_at=KEEP)
 
 
