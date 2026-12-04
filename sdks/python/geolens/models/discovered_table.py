@@ -28,8 +28,9 @@ class DiscoveredTable:
             table. Default: 'table'.
         refusal_reason (None | str | Unset): Why registration would refuse this table, as one of a fixed set of GeoLens
             codes: source_srid_undeclared, source_gid_unusable, source_view_srid_undeclared, source_view_geom_4326_missing,
-            source_view_gid_missing, source_matview_unpopulated. Null when discovery finds none, though registration can
-            still refuse a table for a reason discovery does not check.
+            source_view_gid_missing, source_view_gid_unusable, source_matview_unpopulated, source_table_name_retired,
+            source_geometry_misnamed. Null when discovery finds none, though registration can still refuse a table for a
+            reason discovery does not check.
     """
 
     table_name: str

@@ -441,10 +441,11 @@
       "source_srid_undeclared": "无法注册“{{table}}”。其 geom 列没有声明 SRID，GeoLens 无法确定坐标所在位置。请先设置 SRID（例如使用 UpdateGeometrySRID），然后再注册。",
       "source_view_geom_4326_missing": "无法注册“{{table}}”。视图、物化视图或外部表必须自行选出 geom_4326 列，因为 GeoLens 只能向表中添加该列。",
       "source_view_gid_missing": "无法注册“{{table}}”。GeoLens 通过名为 gid 的列识别要素，且只能向表中添加该列。请让它选出一个整数 gid，每个值对应一行且不会改变（例如其基表的主键），然后再注册。",
+      "source_view_gid_unusable": "无法注册“{{table}}”。GeoLens 通过名为 gid 的列识别要素，在视图、物化视图或外部表中该列必须是整数。请让它选出一个整数 gid，每个值对应一行且不会改变，然后再注册。",
       "source_gid_unusable": "无法注册“{{table}}”。GeoLens 通过名为 gid 的列识别要素：它必须是 NOT NULL 且唯一的整数（例如主键），并且没有其他表继承该表。请添加或修正 gid 列，或将 GeoLens 无法使用的同名列改名以便其添加自己的列，然后再注册该表。",
       "source_gid_repeated": "无法注册“{{table}}”。其中有些行共用同一个 gid 或没有 gid，因此 GeoLens 会把一个要素显示成另一个。请为每一行提供一个属于它自己且不会改变的 gid（例如其基表的主键），然后再注册。",
       "source_prepare_failed": "GeoLens 无法为注册准备“{{table}}”。服务器报告：",
-      "source_view_geom_4326_curved": "无法注册“{{table}}”。其 geom_4326 列包含曲线几何，会破坏切片、要素读取和分析。请让它对该列应用 ST_CurveToLine，然后再注册。",
+      "source_geom_4326_curved": "无法注册“{{table}}”。其 geom_4326 列包含曲线几何，会破坏切片、要素读取和分析。请让该列变为线性（例如使用 ST_CurveToLine），然后再注册。",
       "source_view_srid_undeclared": "无法注册“{{table}}”。其 geom 列没有声明 SRID，GeoLens 无法确定坐标所在位置。请在 SELECT 中转换该列（例如 geom::geometry(Point, 4326)），然后再注册。"
     },
     "kind": {

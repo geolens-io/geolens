@@ -441,10 +441,11 @@
       "source_srid_undeclared": "'{{table}}' cannot be registered. Its geom column declares no SRID, so GeoLens cannot tell where its coordinates are. Set the SRID, for example with UpdateGeometrySRID, then register it.",
       "source_view_geom_4326_missing": "'{{table}}' cannot be registered. A view, materialized view or foreign table has to select a geom_4326 column of its own, because GeoLens can add one only to a table.",
       "source_view_gid_missing": "'{{table}}' cannot be registered. GeoLens identifies features by a column named gid and can add one only to a table. Have it select an integer gid that names one row each and does not change, such as the key of its base table, then register it.",
+      "source_view_gid_unusable": "'{{table}}' cannot be registered. GeoLens identifies features by a column named gid, which in a view, materialized view or foreign table must be an integer. Have it select an integer gid that names one row each and does not change, then register it.",
       "source_gid_unusable": "'{{table}}' cannot be registered. GeoLens identifies features by a column named gid: an integer that is NOT NULL and unique, such as a primary key, in a table no other table inherits from. Add or fix the gid column, or rename one GeoLens can't use so it can add its own, then register the table.",
       "source_gid_repeated": "'{{table}}' cannot be registered. Some of its rows share a gid or have none, so GeoLens would show one feature in place of another. Give every row a gid of its own that does not change, such as the key of its base table, then register it.",
       "source_prepare_failed": "GeoLens could not prepare '{{table}}' for registration. The server reported:",
-      "source_view_geom_4326_curved": "'{{table}}' cannot be registered. Its geom_4326 column holds curved geometries, which break tiles, feature reads and analysis. Have it apply ST_CurveToLine to the column, then register it.",
+      "source_geom_4326_curved": "'{{table}}' cannot be registered. Its geom_4326 column holds curved geometries, which break tiles, feature reads and analysis. Make the column linear, for example with ST_CurveToLine, then register it.",
       "source_view_srid_undeclared": "'{{table}}' cannot be registered. Its geom column declares no SRID, so GeoLens cannot tell where its coordinates are. Cast the column in the SELECT, for example geom::geometry(Point, 4326), then register it."
     },
     "kind": {

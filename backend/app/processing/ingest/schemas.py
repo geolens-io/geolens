@@ -608,7 +608,8 @@ RETIRED_TABLE_NAME_CODE = "source_table_name_retired"
 MISNAMED_GEOMETRY_CODE = "source_geometry_misnamed"
 VIEW_GEOM_4326_MISSING_CODE = "source_view_geom_4326_missing"
 VIEW_GID_MISSING_CODE = "source_view_gid_missing"
-VIEW_GEOM_4326_CURVED_CODE = "source_view_geom_4326_curved"
+CURVED_GEOM_4326_CODE = "source_geom_4326_curved"
+VIEW_GID_UNUSABLE_CODE = "source_view_gid_unusable"
 VIEW_SRID_UNDECLARED_CODE = "source_view_srid_undeclared"
 REGISTER_STEP_FAILED_CODE = "source_prepare_failed"
 
@@ -625,13 +626,22 @@ REGISTRATION_REFUSAL_CODES = frozenset(
         UNDECLARED_SRID_CODE,
         VIEW_GEOM_4326_MISSING_CODE,
         VIEW_GID_MISSING_CODE,
-        VIEW_GEOM_4326_CURVED_CODE,
+        CURVED_GEOM_4326_CODE,
+        VIEW_GID_UNUSABLE_CODE,
         VIEW_SRID_UNDECLARED_CODE,
         UNUSABLE_GID_CODE,
         REPEATED_GID_CODE,
         REGISTER_STEP_FAILED_CODE,
     }
 )
+
+
+class RegistrationRefusal(ValueError):
+    """A registration refusal that carries the stable ``code`` clients translate."""
+
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class DiscoveredTable(BaseModel):
@@ -655,7 +665,9 @@ class DiscoveredTable(BaseModel):
             "Why registration would refuse this table, as one of a fixed set "
             f"of GeoLens codes: {UNDECLARED_SRID_CODE}, {UNUSABLE_GID_CODE}, "
             f"{VIEW_SRID_UNDECLARED_CODE}, {VIEW_GEOM_4326_MISSING_CODE}, "
-            f"{VIEW_GID_MISSING_CODE}, {UNPOPULATED_MATVIEW_CODE}. "
+            f"{VIEW_GID_MISSING_CODE}, {VIEW_GID_UNUSABLE_CODE}, "
+            f"{UNPOPULATED_MATVIEW_CODE}, {RETIRED_TABLE_NAME_CODE}, "
+            f"{MISNAMED_GEOMETRY_CODE}. "
             "Null when discovery finds none, though registration can still "
             "refuse a table for a reason discovery does not check."
         ),

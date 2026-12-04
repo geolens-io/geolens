@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.feature_ids import GID_UNUSABLE_SQL
 from app.processing.ingest.metadata_sql import _qtable
+from app.processing.ingest.schemas import CURVED_GEOM_4326_CODE, RegistrationRefusal
 
 
 def _geom_4326_expr(source_srid: int) -> str:
@@ -389,17 +390,19 @@ async def linearize_existing_4326(
             )
         ).first()
         if curved is not None and view_kind is not None:
-            raise ValueError(
+            raise RegistrationRefusal(
                 f"'{table_name}' cannot be registered. Its geom_4326 column "
                 "holds curved geometries, which break tiles, feature reads "
                 f"and analysis. Have the {view_kind} apply ST_CurveToLine to "
-                "it, then register it."
+                "it, then register it.",
+                code=CURVED_GEOM_4326_CODE,
             )
         if curved is not None:
-            raise ValueError(
+            raise RegistrationRefusal(
                 "geom_4326 is a generated column whose expression yields "
                 "curved geometries; adjust it to apply ST_CurveToLine "
-                "(curved types break tiles, feature reads, and analysis)"
+                "(curved types break tiles, feature reads, and analysis)",
+                code=CURVED_GEOM_4326_CODE,
             )
         return
     typmod = (

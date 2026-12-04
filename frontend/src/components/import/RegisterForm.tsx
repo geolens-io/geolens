@@ -41,7 +41,8 @@ const FAILURE_CODES = new Set([
   'source_view_gid_missing',
   'source_gid_unusable',
   'source_gid_repeated',
-  'source_view_geom_4326_curved',
+  'source_geom_4326_curved',
+  'source_view_gid_unusable',
   'source_view_srid_undeclared',
   'source_prepare_failed',
 ]);
@@ -52,7 +53,6 @@ const DETAIL_CODES = new Set([
   'source_prepare_failed',
   'source_geometry_misnamed',
   'source_view_geom_4326_missing',
-  'source_view_geom_4326_curved',
 ]);
 
 // A table needs no label; the other kinds are marked in the list.

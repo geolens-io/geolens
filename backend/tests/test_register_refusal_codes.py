@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app.processing.ingest import service
 from app.processing.ingest.schemas import (
     ALREADY_REGISTERED_CODE,
+    VIEW_GID_UNUSABLE_CODE,
     INVALID_TABLE_NAME_CODE,
     MISNAMED_GEOMETRY_CODE,
     MISSING_TABLE_CODE,
@@ -25,7 +26,7 @@ from app.processing.ingest.schemas import (
     UNDECLARED_SRID_CODE,
     UNPOPULATED_MATVIEW_CODE,
     UNUSABLE_GID_CODE,
-    VIEW_GEOM_4326_CURVED_CODE,
+    CURVED_GEOM_4326_CODE,
     VIEW_GEOM_4326_MISSING_CODE,
     VIEW_GID_MISSING_CODE,
     VIEW_SRID_UNDECLARED_CODE,
@@ -83,7 +84,22 @@ _CASES = [
         ["CREATE VIEW data.{t} AS SELECT 1 AS gid, ST_MakePoint(0, 0) AS geom"],
     ),
     (
-        VIEW_GEOM_4326_CURVED_CODE,
+        CURVED_GEOM_4326_CODE,
+        "{t}",
+        [
+            "CREATE TABLE data.{t} (gid serial PRIMARY KEY, "
+            "geom geometry(Point, 4326), geom_4326 geometry GENERATED ALWAYS AS "
+            "(ST_GeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 4326)) STORED)",
+            "INSERT INTO data.{t} (geom) VALUES (ST_SetSRID(ST_MakePoint(0, 0), 4326))",
+        ],
+    ),
+    (
+        VIEW_GID_UNUSABLE_CODE,
+        "{t}",
+        ["CREATE VIEW data.{t} AS SELECT 'a'::text AS gid"],
+    ),
+    (
+        CURVED_GEOM_4326_CODE,
         "{t}",
         [
             "CREATE VIEW data.{t} AS SELECT 1 AS gid, "
@@ -141,7 +157,9 @@ async def _bulk(client: AsyncClient, headers: dict, table_name: str) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("code", "name", "setup"), _CASES, ids=[case[0] for case in _CASES]
+    ("code", "name", "setup"),
+    _CASES,
+    ids=[f"{case[0]}-{i}" for i, case in enumerate(_CASES)],
 )
 async def test_a_refused_item_carries_its_code(
     client: AsyncClient, admin_auth_header: dict, test_db_session, code, name, setup
@@ -254,10 +272,11 @@ async def test_discovery_lists_views_and_materialized_views_by_kind(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ) -> None:
     base = f"rc_{uuid.uuid4().hex[:10]}"
+    # Created out of name order, so the listing's own ordering shows.
     for statement in (
+        f"CREATE MATERIALIZED VIEW data.{base}_c AS SELECT 1 AS gid",
         f"CREATE TABLE data.{base}_a (gid serial PRIMARY KEY)",
         f"CREATE VIEW data.{base}_b AS SELECT 1 AS gid",
-        f"CREATE MATERIALIZED VIEW data.{base}_c AS SELECT 1 AS gid",
     ):
         await test_db_session.execute(text(statement))
     await test_db_session.commit()
@@ -312,6 +331,13 @@ async def test_discovery_flags_the_views_registration_always_refuses(
             f"CREATE MATERIALIZED VIEW data.{base}_empty AS "
             "SELECT 1 AS gid WITH NO DATA"
         ),
+        "badgid": f"CREATE VIEW data.{base}_badgid AS SELECT 'a'::text AS gid",
+        "misnamed": (
+            f"CREATE VIEW data.{base}_misnamed AS SELECT "
+            "ST_SetSRID(ST_MakePoint(0, 0), 4326)::geometry(Point, 4326) "
+            "AS wkb_geometry"
+        ),
+        "retired": f"CREATE TABLE data.{base}_retired (gid serial PRIMARY KEY)",
         "ok": (
             f"CREATE VIEW data.{base}_ok AS SELECT 1 AS gid, "
             f"{_POINT} AS geom, {_POINT} AS geom_4326"
@@ -319,6 +345,10 @@ async def test_discovery_flags_the_views_registration_always_refuses(
     }
     for statement in statements.values():
         await test_db_session.execute(text(statement))
+    await test_db_session.execute(
+        text("INSERT INTO catalog.retired_table_names (table_name) VALUES (:n)"),
+        {"n": f"{base}_retired"},
+    )
     await test_db_session.commit()
     try:
         listed = await _discovered(client, admin_auth_header, base)
@@ -328,6 +358,9 @@ async def test_discovery_flags_the_views_registration_always_refuses(
             "no4326": VIEW_GEOM_4326_MISSING_CODE,
             "srid": VIEW_SRID_UNDECLARED_CODE,
             "empty": UNPOPULATED_MATVIEW_CODE,
+            "badgid": VIEW_GID_UNUSABLE_CODE,
+            "misnamed": MISNAMED_GEOMETRY_CODE,
+            "retired": RETIRED_TABLE_NAME_CODE,
             "ok": None,
         }
     finally:

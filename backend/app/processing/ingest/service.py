@@ -64,10 +64,11 @@ from app.processing.ingest.schemas import (
     REPEATED_GID_CODE,
     RETIRED_TABLE_NAME_CODE,
     STAGING_TABLE_CODE,
+    RegistrationRefusal,
     UNDECLARED_SRID_CODE,
     UNPOPULATED_MATVIEW_CODE,
     UNUSABLE_GID_CODE,
-    VIEW_GEOM_4326_CURVED_CODE,
+    VIEW_GID_UNUSABLE_CODE,
     VIEW_GEOM_4326_MISSING_CODE,
     VIEW_GID_MISSING_CODE,
     VIEW_SRID_UNDECLARED_CODE,
@@ -137,6 +138,12 @@ VIEW_SRID_REASON = (
     "such as geom::geometry(Point, 4326), then register it."
 )
 
+VIEW_GID_UNUSABLE_REASON = (
+    "GeoLens identifies features by a column named gid, which must be an "
+    "integer. Have the {kind} select an integer gid that names one row each "
+    "and does not change, such as the key of its base table, then register it."
+)
+
 VIEW_GID_REASON = (
     "GeoLens identifies features by a column named gid and can add one only to "
     "a table. Have the {kind} select an integer gid that names one row each "
@@ -147,14 +154,6 @@ UNPOPULATED_MATVIEW_REASON = (
     "It is a materialized view that has not been populated, so it has no rows "
     "to read. Run REFRESH MATERIALIZED VIEW on it, then register it."
 )
-
-
-class RegistrationRefusal(ValueError):
-    """A registration refusal that carries the stable ``code`` clients translate."""
-
-    def __init__(self, message: str, *, code: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 REPEATED_GID_REASON = (
@@ -205,9 +204,11 @@ async def discover_unregistered_tables(
     # filter must not apply (catalog.datasets may lack a tenant_id column).
     if is_multi_tenant() and tid is not None:
         tenant_join_clause = "AND d.tenant_id = :tenant_id"
+        retired_scope = "AND (rt.tenant_id IS NULL OR rt.tenant_id = :tenant_id)"
         bind_params = dict(schema=schema, limit=limit, tenant_id=tid)
     else:
         tenant_join_clause = ""
+        retired_scope = "AND rt.tenant_id IS NULL"
         bind_params = dict(schema=schema, limit=limit)
     bind_params["attempt_staging_pattern"] = ATTEMPT_STAGING_NAME_PATTERN
     bind_params["previous_version_pattern"] = PREVIOUS_VERSION_NAME_PATTERN
@@ -226,6 +227,18 @@ async def discover_unregistered_tables(
                 gc.type AS geometry_type,
                 gc.srid,
                 c.relispopulated AS populated,
+                EXISTS (
+                    SELECT 1 FROM catalog.retired_table_names rt
+                    WHERE rt.table_name = c.relname {retired_scope}
+                ) AS retired,
+                (
+                    ag.attnum IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM geometry_columns gx
+                        WHERE gx.f_table_schema = :schema
+                            AND gx.f_table_name = c.relname
+                    )
+                ) AS geometry_misnamed,
                 a.attnum IS NOT NULL AS has_gid,
                 ag.attnum IS NOT NULL AS has_geom,
                 a4.attnum IS NOT NULL AS has_geom_4326,
@@ -296,6 +309,10 @@ def _discovery_refusal(row: Any) -> str | None:
     is_table = row["kind"] == "table"
     if row["kind"] == "materialized_view" and not row["populated"]:
         return UNPOPULATED_MATVIEW_CODE
+    if row["retired"]:
+        return RETIRED_TABLE_NAME_CODE
+    if row["geometry_misnamed"]:
+        return MISNAMED_GEOMETRY_CODE
     if row["srid"] == 0:
         return UNDECLARED_SRID_CODE if is_table else VIEW_SRID_UNDECLARED_CODE
     if not is_table:
@@ -305,7 +322,7 @@ def _discovery_refusal(row: Any) -> str | None:
         if not row["has_gid"]:
             return VIEW_GID_MISSING_CODE
     if row["gid_unusable"]:
-        return UNUSABLE_GID_CODE
+        return UNUSABLE_GID_CODE if is_table else VIEW_GID_UNUSABLE_CODE
     return None
 
 
@@ -875,6 +892,12 @@ async def _ensure_keyable_gid(
             + VIEW_GID_REASON.format(kind=VIEW_RELKIND_NAMES[kind]),
             code=VIEW_GID_MISSING_CODE,
         )
+    if keyable is False and kind not in TABLE_RELKINDS:
+        raise RegistrationRefusal(
+            f"'{table_name}' cannot be registered. "
+            + VIEW_GID_UNUSABLE_REASON.format(kind=VIEW_RELKIND_NAMES[kind]),
+            code=VIEW_GID_UNUSABLE_CODE,
+        )
     if keyable is False:
         raise RegistrationRefusal(
             f"Table '{table_name}' cannot be registered. {UNUSABLE_GID_REASON}",
@@ -965,13 +988,6 @@ async def _ensure_geom_4326(
                     schema=schema,
                     view_kind=VIEW_RELKIND_NAMES[kind],
                 )
-        except ValueError as exc:
-            # linearize_existing_4326 raises a plain ValueError for curved rows.
-            if type(exc) is not ValueError:
-                raise
-            raise RegistrationRefusal(
-                str(exc), code=VIEW_GEOM_4326_CURVED_CODE
-            ) from exc
         except Exception as exc:  # broad: the SELECT inside the savepoint can fail for schema/permission reasons
             if is_composed_exception(exc):
                 raise
@@ -1007,6 +1023,8 @@ async def _ensure_geom_4326(
         try:
             async with session.begin_nested():
                 await linearize_existing_4326(session, table_name, schema=schema)
+        except RegistrationRefusal:
+            raise
         except Exception as exc:  # broad: UPDATE inside savepoint can fail for schema/permission reasons
             raise _step_refusal(
                 f"Failed to linearize geom_4326 on '{table_name}'", exc
