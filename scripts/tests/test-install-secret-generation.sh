@@ -48,7 +48,7 @@ grep -q 'generated_admin_pw=true' "$INSTALL_SH" \
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pgfns="$work/pgfns.sh"
-for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value ensure_admin_credentials say_generated_admin_login; do
+for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value password_digest admin_password_marker ensure_admin_credentials say_generated_admin_login; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" {f=1} f{print} f&&/^}/{exit}' "$INSTALL_SH" >>"$pgfns"
 done
 say() { :; }
@@ -165,16 +165,29 @@ write_env 'TILE_SIGNING_SECRET=keepme'
   || { echo "FAIL: a key already set in a new .env was replaced"; exit 1; }
 
 # GEOLENS_ADMIN_PASSWORD_GENERATED=true only when this run generated the admin
-# password; an operator's own password turns a stale value off.
+# password, and it holds that password's digest; an operator's own password turns a stale value off.
+marks_env_password() {
+  [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = "$(password_digest "$(get_env_value GEOLENS_ADMIN_PASSWORD)")" ] \
+    && [ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" != true ]
+}
 run_admin() {
   ( unset GEOLENS_ADMIN_USERNAME GEOLENS_ADMIN_PASSWORD; HAS_TTY=false
     [ -n "${1:-}" ] && GEOLENS_ADMIN_PASSWORD="$1"
     ensure_admin_credentials )
 }
+mkdir -p backend/app/core
+printf '    geolens_admin_password_generated: str = "false"\n' >backend/app/core/config.py
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 run_admin
-[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
+marks_env_password && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
   || { echo "FAIL: a generated admin password was not marked generated"; exit 1; }
+# A checkout whose settings read the marker as a boolean gets `true`, not a digest.
+printf '    geolens_admin_password_generated: bool = False\n' >backend/app/core/config.py
+write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
+run_admin
+[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] \
+  || { echo "FAIL: an older checkout's generated admin password got a digest marker"; exit 1; }
+printf '    geolens_admin_password_generated: str = "false"\n' >backend/app/core/config.py
 write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 ( export GEOLENS_DEV_INSTALL=1; run_admin )
 [ -z "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
@@ -202,7 +215,7 @@ write_env 'GEOLENS_ADMIN_USERNAME=\nGEOLENS_ADMIN_PASSWORD='
 ( say() { case "$1" in Generated*) exit 1 ;; esac; }
   run_admin ) || true
 run_admin
-[ "$(get_env_value GEOLENS_ADMIN_PASSWORD_GENERATED)" = true ] && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
+marks_env_password && [ -n "$(get_env_value GEOLENS_ADMIN_PASSWORD)" ] \
   || { echo "FAIL: an install stopped after the credentials left the generated password unmarked"; exit 1; }
 write_env 'GEOLENS_ADMIN_USERNAME=admin\nGEOLENS_ADMIN_PASSWORD=kept'
 run_admin

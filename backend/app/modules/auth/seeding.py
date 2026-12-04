@@ -1,5 +1,7 @@
 """Boot-time seeding of the default roles and the first admin account."""
 
+import hashlib
+
 import structlog
 from sqlalchemy import func, select, text
 
@@ -14,6 +16,8 @@ logger = structlog.stdlib.get_logger(__name__)
 # seed_roles + seed_initial_admin so concurrent uvicorn workers don't race the
 # SELECT-then-INSERT on a fresh DB. Any constant works; must be unique.
 _SEED_LOCK_KEY = 0x6C656E73  # "lens"
+
+_TRUE_MARKERS = {"true", "1", "yes", "on", "t", "y"}
 
 DEFAULT_ROLES = [
     {"name": "admin", "description": "Full system access"},
@@ -47,6 +51,21 @@ async def seed_roles() -> None:
         await session.commit()
 
 
+def _password_is_generated(password: str) -> bool:
+    """True when the installer's marker still describes this password.
+
+    The marker is a SHA-256 digest of the generated password, so a password the
+    operator swapped in afterwards no longer matches. Older installs wrote
+    "true", which keeps its meaning.
+    """
+    marker = settings.geolens_admin_password_generated.strip().lower()
+    return (
+        marker in _TRUE_MARKERS
+        # codeql[py/weak-sensitive-data-hashing] Not password storage: .env holds this password in plain text beside the marker, and the digest only ties the marker to it
+        or marker == hashlib.sha256(password.encode()).hexdigest()
+    )
+
+
 async def seed_initial_admin() -> None:
     """Create an initial admin user if none exist.
 
@@ -68,13 +87,12 @@ async def seed_initial_admin() -> None:
         user_count = result.scalar() or 0
 
         if user_count == 0:
+            admin_password = settings.geolens_admin_password.get_secret_value()
             admin_user = User(
                 username=settings.geolens_admin_username,
-                password_hash=await hash_password_async(
-                    settings.geolens_admin_password.get_secret_value()
-                ),
+                password_hash=await hash_password_async(admin_password),
                 is_active=True,
-                must_change_password=settings.geolens_admin_password_generated,
+                must_change_password=_password_is_generated(admin_password),
             )
             session.add(admin_user)
             await session.flush()
