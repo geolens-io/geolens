@@ -1473,6 +1473,35 @@ else
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
+# Two names that each carry a `#` are two unread names, not one database.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/catalog_a#archive
+DATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@managed.example.com:5432/catalog_b#archive
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "external URLs whose database names carry a # refuse"
+else
+  bad "two database names with a # were taken for one database (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A path and a database= parameter that disagree leave the database unknown,
+# even when the two URLs name the same pair.
+seed_prod_env
+cat >> "$FAKE/.env" <<'ENV'
+MIGRATION_DATABASE_URL_OVERRIDE=postgresql://admin:S3cretPW@managed.example.com:5432/catalog_a?database=catalog_b
+DATABASE_URL_OVERRIDE=postgresql://app:S3cretPW@managed.example.com:5432/catalog_b?database=catalog_a
+ENV
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of migrate_up)" ]; then
+  ok "external URLs whose path and database= disagree refuse"
+else
+  bad "swapped path and database= names were taken for one database (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
 # A pooler and a direct connection to the same external database are one.
 seed_prod_env
 cat >> "$FAKE/.env" <<'ENV'

@@ -352,6 +352,16 @@ $(printf '%s' "$_udn_query" | tr '&' '\n' | sed -n -e 's/^dbname=//p' -e 's/^dat
   case "$_udn_names" in *'#'*) printf '#\n##\n' ;; *) printf '%s\n' "$_udn_names" | sed '/^$/d' ;; esac
 }
 
+# The one database a URL names, for comparing two URLs; rc 1 when the path and
+# a query parameter name different databases, or a `#` leaves it unread, since
+# which one a driver connects to is then unknown.
+url_single_database_name() {
+  _usdn="$(url_database_names "$1" | sort -u)"
+  case "$_usdn" in ''|*'#'*|*"
+"*) return 1 ;; esac
+  printf '%s\n' "$_usdn"
+}
+
 trim_ws() {
   printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
 }
@@ -416,14 +426,17 @@ url_names_external_db "$_migration_db_url" && EXTERNAL_DB=1
 # entrypoint skips that (GEOLENS_API_RUN_MIGRATIONS=false, or a runtime role,
 # with which it refuses to migrate). One rollback cannot cover two databases.
 # Two external URLs may differ in host or credentials (a pooler and a direct
-# connection) but must name the same database.
+# connection) but must each name one database, the same one; one URL used for
+# both is one database whatever it names.
 if [ "${_api_run_migrations:-true}" != "false" ] && [ -z "$_runtime_role" ]; then
   _api_external=0
   url_names_external_db "$_runtime_override" && _api_external=1
   if [ "$_api_external" != "$EXTERNAL_DB" ] \
      || { [ "$EXTERNAL_DB" = "1" ] \
-          && [ "$(url_database_names "$_runtime_override" | sort -u)" \
-               != "$(url_database_names "$_migration_db_url" | sort -u)" ]; }; then
+          && [ "$_runtime_override" != "$_migration_db_url" ] \
+          && { ! _api_db="$(url_single_database_name "$_runtime_override")" \
+               || ! _migrate_db="$(url_single_database_name "$_migration_db_url")" \
+               || [ "$_api_db" != "$_migrate_db" ]; }; }; then
     say "The api migrates the database DATABASE_URL_OVERRIDE names when it starts,"
     say "and that is not the one the migrate step uses (MIGRATION_DATABASE_URL_OVERRIDE),"
     say "so this upgrade would change two databases. Point both at the same database,"
