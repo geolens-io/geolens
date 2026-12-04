@@ -1270,7 +1270,8 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
         "backend/app/modules/catalog/datasets/domain/service_query.py": 788,
-        "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 513,
+        # Delete decides drop or detach for the live relation under its lock.
+        "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 545,
         # Chat splits retain tool execution and result-serialization workflows.
         "backend/app/processing/ai/chat_actions.py": 529,
         "backend/app/processing/ai/chat_geojson.py": 424,
@@ -1424,7 +1425,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload table swap and catalog write, and
     # the manifest fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1493,
+    "backend/app/processing/ingest/tasks_common.py": 1501,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's

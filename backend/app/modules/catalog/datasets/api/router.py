@@ -586,6 +586,13 @@ async def _reap(deletions) -> None:
             )
 
 
+def _detached_details(deletion) -> dict:
+    """The delete audit's record of the relations it left in place, so an operator can find them."""
+    if not deletion.detached_relations:
+        return {}
+    return {"detached_relations": list(deletion.detached_relations)}
+
+
 async def _purge_tiles_after_delete(table_name: str) -> None:
     """Purge again once the delete commits: its own purge runs before the commit,
     while another tile worker can still pair the new generation with the row."""
@@ -695,7 +702,8 @@ async def bulk_delete_datasets_endpoint(
                     action="dataset.delete",
                     resource_type="dataset",
                     resource_id=item.dataset_id,
-                    details={"title": item.confirm_title, "table_name": table_name},
+                    details={"title": item.confirm_title, "table_name": table_name}
+                    | _detached_details(deletion),
                     ip_address=request.client.host if request.client else None,
                 ),
             )
@@ -757,7 +765,9 @@ async def bulk_delete_datasets_endpoint(
                 detail, code, shared_maps = str(exc), exc.code, exc.shared_maps
             elif isinstance(exc, DependentVrtError):
                 detail = str(await _dependents_seen_by(db, exc, user))
-            elif isinstance(exc, DatasetTitleMismatchError):
+            elif isinstance(exc, DatasetTitleMismatchError) or (
+                isinstance(exc, ValueError) and str(exc) == "Dataset not found"
+            ):
                 detail = str(exc)
             else:
                 logger.exception(
@@ -870,7 +880,8 @@ async def delete_dataset_endpoint(
             action="dataset.delete",
             resource_type="dataset",
             resource_id=dataset_id,
-            details={"title": body.confirm_title, "table_name": table_name},
+            details={"title": body.confirm_title, "table_name": table_name}
+            | _detached_details(deletion),
             ip_address=request.client.host if request.client else None,
         ),
     )

@@ -83,6 +83,7 @@ const CURRENT_AUDIT_ACTIONS = [
   'dataset.download_cog',
   'dataset.export',
   'dataset.pointcloud_read',
+  'dataset.previous_version_detached',
   'dataset.previous_version_dropped',
   'dataset.restore',
   'dataset.retention_prune',

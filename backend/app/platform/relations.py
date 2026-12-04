@@ -74,6 +74,18 @@ async def relation_present(session: AsyncSession, schema: str, name: str) -> boo
     return bool(present)
 
 
+async def relation_kind(session: AsyncSession, schema: str, name: str) -> str | None:
+    """The relation's ``pg_class.relkind``, or None when nothing holds the name."""
+    return await session.scalar(
+        text(
+            "SELECT c.relkind::text FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = :schema AND c.relname = :name"
+        ),
+        {"schema": schema, "name": name},
+    )
+
+
 async def dependent_relations(
     session: AsyncSession, schema: str, table: str
 ) -> list[str]:
