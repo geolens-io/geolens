@@ -23,8 +23,8 @@ from app.modules.catalog.search.service_filters import (
     SearchFilters,
     _apply_common_filters,
     _build_text_filter,
-    utc_midnight,
 )
+from app.modules.catalog.search.temporal_bounds import utc_midnight
 from app.modules.catalog.search.service_semantic import (
     SemanticArm,
     UNRESOLVED,

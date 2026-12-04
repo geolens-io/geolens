@@ -25,6 +25,9 @@ from app.modules.catalog.search.service_filters import (
     _build_text_filter,
     open_start_temporal,
     parse_ogc_datetime,
+)
+from app.modules.catalog.search.temporal_bounds import (
+    parse_ogc_timestamps,
     utc_midnight,
 )
 from app.modules.catalog.search.record_metadata import (
@@ -60,6 +63,7 @@ __all__ = [
     "YEAR_ZERO",
     "open_start_temporal",
     "parse_ogc_datetime",
+    "parse_ogc_timestamps",
     "utc_midnight",
     "consume_paired_query_claim",
     "record_paired_query_claim",

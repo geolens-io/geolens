@@ -1389,7 +1389,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/sources/router.py": 1730,
     # STAC import door: per-item refusals, failure codes and quicklook draws sit
     # beside the batch loop.
-    "backend/app/modules/catalog/sources/stac_router.py": 1058,
+    "backend/app/modules/catalog/sources/stac_router.py": 1062,
     # Adoption DDL mirrors the current schema without importing historical migrations.
     "backend/app/core/db/tenant_adoption_sql.py": 2088,
     # Adoption coordinates resumable tenant transactions with ownership and ACL repair.
@@ -1518,7 +1518,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1492,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules.
-    "backend/app/standards/stac/router.py": 1924,
+    "backend/app/standards/stac/router.py": 1927,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
     "backend/app/processing/tiles/router.py": 3395,
