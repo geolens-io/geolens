@@ -335,6 +335,36 @@ class TestResolveGithubIdentity:
 
         assert result["name"] == "octocat"  # login fallback
 
+    @pytest.mark.parametrize(
+        "github_id",
+        [True, False, 0, "  ", 1.5, None, [1]],
+        ids=["true", "false", "zero", "blank", "float", "null", "list"],
+    )
+    async def test_raises_when_id_is_not_an_integer_or_its_text(
+        self, github_id
+    ) -> None:
+        """A /user id that is not a nonzero integer or non-blank text gives no identity."""
+        user = {**self._USER_PAYLOAD, "id": github_id}
+        token = {"access_token": "ghs_test_token"}
+        mock = self._mock_client(user, [self._EMAIL_PRIMARY_VERIFIED])
+
+        with patch("app.platform.security.make_safe_client", return_value=mock):
+            with pytest.raises(ValueError, match="missing id"):
+                await _resolve_github_identity(token)
+
+    async def test_an_id_sent_as_text_keeps_the_subject_an_integer_id_gives(
+        self,
+    ) -> None:
+        """A server that sends the id as text links the same subject as the integer."""
+        user = {**self._USER_PAYLOAD, "id": "12345678"}
+        token = {"access_token": "ghs_test_token"}
+        mock = self._mock_client(user, [self._EMAIL_PRIMARY_VERIFIED])
+
+        with patch("app.platform.security.make_safe_client", return_value=mock):
+            result = await _resolve_github_identity(token)
+
+        assert result["sub"] == "12345678"
+
     async def test_raises_when_access_token_missing(self) -> None:
         """Raises ValueError immediately when access_token is absent from token dict."""
         with pytest.raises(ValueError, match="missing access_token"):

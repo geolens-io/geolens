@@ -537,15 +537,17 @@ async def oauth_callback(
     except HTTPException:
         raise  # Let 404s from build_oauth_client pass through
     except Exception as exc:  # broad: OAuth provider can return arbitrary errors; map to redirect with correlation_id
-        # Refusals told to the caller by name rather than the generic
-        # "OAuth callback failed" below. The log records provider slug and
-        # correlation_id only, never the attempted email or subject.
+        # Refusals logged by name rather than the generic "OAuth callback
+        # failed" below, each with the error code the sign-in page shows. The
+        # log records provider slug and correlation_id only, never the
+        # attempted email or subject.
         from app.modules.auth.oauth.service import (
             OAuthAccountInactiveError,
             OAuthAccountNotLinkableError,
             OAuthDomainNotAllowedError,
             OAuthEmailUnverifiedError,
             OAuthRegistrationDisabledError,
+            OAuthSubjectMissingError,
         )
 
         named_refusals: tuple[tuple[type[Exception], str, str], ...] = (
@@ -573,6 +575,11 @@ async def oauth_callback(
                 OAuthAccountInactiveError,
                 "account_inactive",
                 "OAuth callback refused: account is not active",
+            ),
+            (
+                OAuthSubjectMissingError,
+                "oauth_failed",
+                "OAuth callback refused: identity provider sent no subject",
             ),
         )
         for refusal_type, outcome, log_message in named_refusals:

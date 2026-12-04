@@ -110,6 +110,7 @@ and releases use semantic versioning.
 - An admin's publish key no longer reads the collection summaries (`GET /collections/datasets` and `GET /collections`) cached from the admin's own session, which roll up keywords, organizations and extents over datasets the key may not read. The cache now keeps one entry per user and role set.
 - Changing a dataset's publication status through `PATCH /datasets/{id}/status/` or `PATCH /datasets/{id}/target-status/` now clears the catalog cache, so an unpublished record leaves anonymous search at once instead of up to 30 seconds later.
 - The AI metadata summary, keyword and quality-statement drafts now send an analysis output's lineage sentence to the AI provider only when the caller can read every dataset that sentence can name, as the catalog shows it. It used to go to any reader of the output, with the title of a private mask or join layer in it.
+- Single sign-on now refuses a sign-in whose identity provider sends no subject, or a blank one. Such sign-ins used to reach the account the first of them created or linked. A provider that never sends a subject can no longer be used to sign in; if one was ever configured, review the account its sign-ins shared. That account's link (stored under an empty subject, `None`, or `<tenant>:` for a Microsoft provider that accepts accounts from any directory) stays in place and no longer matches a sign-in without a subject.
 
 ## [1.35.0] - 2026-11-28
 
