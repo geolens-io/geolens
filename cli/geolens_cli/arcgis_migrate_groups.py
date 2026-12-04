@@ -407,7 +407,10 @@ def _prune(
     who it removed, why a removal failed or None, and warnings.
 
     Nothing is removed while the ArcGIS members weren't read, and a listed
-    member who no longer resolves keeps the user they were added as.
+    member who no longer resolves keeps the user they were added as. A listed
+    name that now resolves to a different user no longer counts for the user
+    it was added for, so a corrected ``owner_map`` entry takes the old
+    account out of the group.
     *earlier* lists the members a group record from before ``joined`` was
     kept says this command added, which it can't tell from anyone else's: it
     removes none of them and says so, once, since the record then has
@@ -429,8 +432,13 @@ def _prune(
         return [], None, warnings
     joined = dict(record.get("joined") or {})
     removed: list[str] = []
+    resolved = {name.casefold(): str(user.id) for name, user in members.users}
     for user_id, given in sorted(joined.items()):
-        if any(name.casefold() in members.listed for name in given):
+        if any(
+            name.casefold() in members.listed
+            and resolved.get(name.casefold(), user_id) == user_id
+            for name in given
+        ):
             continue
         if not dry_run:
             try:

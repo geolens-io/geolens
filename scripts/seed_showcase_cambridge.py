@@ -67,6 +67,7 @@ ZONING_TITLE = "Cambridge Zoning Districts"
 FLOOD_TITLE = "Cambridge FEMA 1% Annual-Chance Floodplain"
 ADDRESSES_TITLE = "Cambridge Address Points"
 PARCELS_TITLE = "Cambridge Parcels FY2027"
+PARCELS_FILENAME = "ASSESSING_ParcelsFY2027.geojson"
 PARCELS_ZONED_TITLE = "Cambridge Parcels with Zoning"
 PARCELS_FLOOD_TITLE = "Cambridge Parcels in the 1% Floodplain"
 
@@ -424,7 +425,8 @@ def foreign_reason(detail: dict, title: str) -> str | None:
     """Why the dataset is not the one this seeder builds under ``title``, else None.
 
     A binding must read the city's own layer, or still be the seeder's stub; the
-    parcels must be an upload and the derived datasets computed ones.
+    parcels must be an upload of the seeder's own file and the derived datasets
+    computed ones.
     """
     origin = detail.get("origin")
     service = _SERVICE_BY_TITLE.get(title)
@@ -437,6 +439,8 @@ def foreign_reason(detail: dict, title: str) -> str | None:
         if origin == "upload" and detail.get("source_filename") == STUB_FILENAME:
             return None
         return f"is a {origin} dataset, not a binding"
+    if title == PARCELS_TITLE and detail.get("source_filename") != PARCELS_FILENAME:
+        return f"was not uploaded from {PARCELS_FILENAME}"
     expected = "upload" if title == PARCELS_TITLE else "postgis"
     return (
         None if origin == expected else f"is a {origin} dataset, not a {expected} one"
@@ -595,7 +599,7 @@ def build_catalog(s, api, force: bool = False, force_pinned: bool = False) -> st
             api,
             by_title,
             PARCELS_TITLE,
-            "ASSESSING_ParcelsFY2027.geojson",
+            PARCELS_FILENAME,
             lambda: parcels_bytes(s),
             CAMBRIDGE_METADATA[PARCELS_TITLE]["summary"],
             timeout=900,

@@ -59,7 +59,11 @@ class FakeApi:
         if origin == "service" and origin_uri is None and service:
             origin_uri = cam._source(service)
         filename = (
-            cam.STUB_FILENAME if service and origin == "upload" else "file.geojson"
+            cam.STUB_FILENAME
+            if service and origin == "upload"
+            else cam.PARCELS_FILENAME
+            if title == cam.PARCELS_TITLE
+            else "file.geojson"
         )
         self.datasets[dataset_id] = {
             "id": dataset_id,
@@ -608,6 +612,20 @@ def test_a_dataset_bound_elsewhere_is_reported_and_left_alone(parcels_file, caps
     assert api.writes == []
     assert api.datasets[other]["summary"] == "someone else's"
     assert "bound to 'https://example.org" in capsys.readouterr().err
+
+
+def test_a_private_upload_with_the_parcels_title_is_not_published(capsys):
+    api = FakeApi()
+    dataset_id = api._dataset(cam.PARCELS_TITLE)
+    api.datasets[dataset_id].update(
+        source_filename="my_own_parcels.geojson", visibility="private"
+    )
+
+    assert cam.enrich_existing(api) == []
+
+    assert api.datasets[dataset_id]["visibility"] == "private"
+    assert api.writes == []
+    assert "left alone" in capsys.readouterr().err
 
 
 def test_the_prune_report_knows_the_collection_by_a_literal():
