@@ -178,7 +178,9 @@ export function useBuilderLayers(
   const [localDescription, setLocalDescription] = useState('');
   // The trimmed description the input last loaded or saved (useBuilderSave
   // updates it): a blank input clears the description only when this isn't.
-  const savedDescriptionRef = useRef('');
+  // A new object per map visit, so a save still in flight from an earlier
+  // visit updates its own.
+  const savedDescriptionRef = useRef({ value: '' });
   // Map-level custom legend title. Null means no override.
   const [localLegendTitle, setLocalLegendTitle] = useState<string | null>(null);
   // Whether readers can open the Map data table.
@@ -397,7 +399,7 @@ export function useBuilderLayers(
       });
       setLocalName(mapData.name);
       setLocalDescription(mapData.description ?? '');
-      savedDescriptionRef.current = (mapData.description ?? '').trim();
+      savedDescriptionRef.current = { value: (mapData.description ?? '').trim() };
       setLocalLegendTitle(mapData.legend_title ?? null);
       setLocalShowAttributeTable(mapData.show_attribute_table ?? true);
       initializedRef.current = true;
