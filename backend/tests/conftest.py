@@ -57,6 +57,18 @@ def _derive_test_pool_sizing() -> tuple[int, int]:
     return (1, 0)
 
 
+def _alembic_config_for(database_url: str):
+    """The repository's Alembic config pointed at ``database_url``."""
+    from alembic.config import Config as AlembicConfig
+
+    config = AlembicConfig("alembic.ini")
+    # Alembic stores options through ConfigParser interpolation, so a
+    # percent-encoded password character would otherwise fail to parse and put
+    # the URL in the error.
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    return config
+
+
 def _make_test_async_engine(test_database_url: str):
     """Create the async test engine for this worker.
 
@@ -1799,10 +1811,8 @@ def _test_db_lifecycle():
 
         # --- Migrate: run alembic against the test database ---
         from alembic import command
-        from alembic.config import Config as AlembicConfig
 
-        alembic_cfg = AlembicConfig("alembic.ini")
-        alembic_cfg.set_main_option("sqlalchemy.url", settings.test_database_url)
+        alembic_cfg = _alembic_config_for(settings.test_database_url)
         # Pre-set version_locations from the geolens.migrations entry-point group
         # before invoking command.upgrade. The env.py also performs this discovery,
         # but ScriptDirectory is constructed before env.py runs and caches the

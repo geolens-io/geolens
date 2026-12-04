@@ -390,7 +390,13 @@ def _validate_login_method_plan(
     existing_providers: list[Any],
     normalized_providers: list[dict[str, Any]],
     mode: ImportMode,
+    hidden_slugs: frozenset[str] = frozenset(),
 ) -> None:
+    """Refuse a plan that leaves no way to sign in.
+
+    ``hidden_slugs`` names stored providers the sign-in page does not offer;
+    they stay in the plan but are no way in.
+    """
     if password_login_enabled:
         return
 
@@ -408,7 +414,11 @@ def _validate_login_method_plan(
                 final_enabled[slug] = bool(provider.get("enabled", final_enabled[slug]))
             else:
                 final_enabled[slug] = bool(provider.get("enabled", True))
-        enabled_provider_count = sum(final_enabled.values())
+        enabled_provider_count = sum(
+            enabled
+            for slug, enabled in final_enabled.items()
+            if slug not in hidden_slugs
+        )
 
     if enabled_provider_count == 0:
         raise ConfigValidationError(
@@ -825,6 +835,7 @@ async def preflight_import(
     )
     from app.core.public_urls import _is_env_only
     from app.modules.auth.oauth import service as oauth_service
+    from app.modules.auth.oauth.sign_in_methods import offered_at_sign_in
 
     if _is_env_only():
         raise ConfigLockedError("Configuration locked to environment variables")
@@ -969,9 +980,16 @@ async def preflight_import(
         )
     else:
         final_password_login_enabled = bool(current_settings["password_login_enabled"])
+    # An import cannot create or retype a provider the sign-in page hides, so
+    # only stored providers can be hidden.
     _validate_login_method_plan(
         password_login_enabled=final_password_login_enabled,
         existing_providers=existing_providers,
+        hidden_slugs=frozenset(
+            provider.slug
+            for provider in existing_providers
+            if not offered_at_sign_in(provider.provider_type)
+        ),
         normalized_providers=normalized_providers,
         mode=mode,
     )

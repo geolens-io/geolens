@@ -7,13 +7,14 @@ from collections.abc import Mapping
 from urllib.parse import urlparse
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer_group
 
 from app.core.edition import is_enterprise
 from app.core.persistent_config import ALLOWED_EMAIL_DOMAINS, REGISTRATION_ENABLED
 from app.platform.domain_validation import is_email_allowed
+from app.modules.auth.account_names import lock_account_names
 from app.modules.auth.models import Role, User, UserRole
 from app.modules.auth.oauth.encryption import encrypt_secret
 from app.modules.auth.oauth.models import OAuthAccount, OAuthProvider
@@ -481,8 +482,15 @@ async def get_enabled_providers(db: AsyncSession) -> list[OAuthProvider]:
     return await list_providers(db, enabled_only=True)
 
 
-async def lock_enabled_providers(db: AsyncSession) -> list[uuid.UUID]:
-    """Row-lock every currently-enabled provider (``FOR UPDATE``) and return their ids.
+async def lock_enabled_providers(
+    db: AsyncSession, *, including: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """Row-lock every currently-enabled provider (``FOR UPDATE``) and return
+    the ids of those a sign-in page offers, the ones that count as a way in.
+
+    ``including`` locks that provider too, in the same id order, so a caller
+    about to change it decides from its committed state rather than from an
+    earlier read.
 
     Serializes the three SSO lockout guards (password-disable, provider-disable,
     provider-delete) at the Postgres row-lock level, closing the check-then-act
@@ -493,13 +501,22 @@ async def lock_enabled_providers(db: AsyncSession) -> list[uuid.UUID]:
     ``ORDER BY id`` gives a deterministic lock order so two callers can't
     deadlock. Transaction-scoped; releases on commit/rollback.
     """
+    from app.modules.auth.oauth.sign_in_methods import offered_at_sign_in
+
+    wanted = OAuthProvider.enabled.is_(True)
+    if including is not None:
+        wanted = or_(wanted, OAuthProvider.id == including)
     result = await db.execute(
-        select(OAuthProvider.id)
-        .where(OAuthProvider.enabled.is_(True))
+        select(OAuthProvider.id, OAuthProvider.provider_type, OAuthProvider.enabled)
+        .where(wanted)
         .order_by(OAuthProvider.id)
         .with_for_update()
     )
-    return list(result.scalars().all())
+    return [
+        provider_id
+        for provider_id, provider_type, enabled in result.all()
+        if enabled and offered_at_sign_in(provider_type)
+    ]
 
 
 async def update_provider(
@@ -1023,6 +1040,11 @@ async def find_or_create_oauth_user(
     # step 3.
     email_verified = userinfo.get("email_verified") is True
     if email and email_verified:
+        # Held with the user name step 3 would create, before the lookup, so a
+        # sign-up claiming either in another letter case is seen here.
+        await lock_account_names(
+            db, username=_generate_username(display_name, email), email=email
+        )
         result = await db.execute(
             select(User).where(func.lower(User.email) == func.lower(email))
         )
@@ -1102,6 +1124,7 @@ async def find_or_create_oauth_user(
     username = base_username
 
     for _ in range(5):
+        await lock_account_names(db, username=username)
         result = await db.execute(
             select(User).where(func.lower(User.username) == func.lower(username))
         )

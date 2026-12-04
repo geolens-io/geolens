@@ -6,6 +6,7 @@ Requirements:
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import anyio
@@ -874,7 +875,9 @@ async def test_a_reset_holds_the_embedding_lock_before_locking_providers(
     monkeypatch.setattr(settings, "password_login_enabled", False)
     # An enabled provider exists, so only the lock can refuse the reset.
     monkeypatch.setattr(
-        oauth_service, "list_providers", AsyncMock(return_value=[object()])
+        oauth_service,
+        "list_providers",
+        AsyncMock(return_value=[SimpleNamespace(provider_type="oidc")]),
     )
     provider_locks = AsyncMock(return_value=[uuid.uuid4()])
     monkeypatch.setattr(oauth_service, "lock_enabled_providers", provider_locks)
