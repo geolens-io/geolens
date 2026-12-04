@@ -8565,7 +8565,7 @@
                 "type": "null"
               }
             ],
-            "description": "feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.",
+            "description": "feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row, and feature writes are refused with 409 until a refresh clears it; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.",
             "title": "Feature Id Issue"
           },
           "source_freshness": {
@@ -48811,7 +48811,7 @@
     },
     "/datasets/{dataset_id}/features/delete/": {
       "post": {
-        "description": "Delete up to 1,000 features by gid in one transaction (hard delete).\n\nEither every listed feature is deleted or none is. If any gid does not\nexist, the request is refused with 404, `detail.code` `feature_not_found`\nand the missing ids in `detail.gids`. A gid listed twice is deleted once.\nTakes the checks and the `table_id` a single delete takes, and writes one\n`feature.bulk_delete` audit entry.",
+        "description": "Delete up to 1,000 features by gid in one transaction (hard delete).\n\nEither every listed feature is deleted or none is. If any gid does not\nexist, the request is refused with 404, `detail.code` `feature_not_found`\nand the missing ids in `detail.gids`. Otherwise, if any gid names more\nthan one row, as a view's can, nothing is deleted and the request is\nrefused with 409, `detail.code` `feature_ids_repeat` and those ids in\n`detail.gids`. A gid listed twice is deleted once.\nTakes the checks and the `table_id` a single delete takes, and writes one\n`feature.bulk_delete` audit entry.",
         "operationId": "delete_features_batch_datasets__dataset_id__features_delete__post",
         "parameters": [
           {
