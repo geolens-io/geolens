@@ -2797,7 +2797,8 @@ ls -t ./backups/pre-upgrade/*.dump | head -1
 
 Re-pin the previous `GEOLENS_VERSION` in `.env` and run `unset GEOLENS_VERSION`,
 since Compose reads an exported value ahead of `.env`. If the pin was `latest`,
-set the exact version you ran before: `latest` now names the new release.
+set the exact version you ran before (the upgrade script prints it): `latest` now
+names the new release.
 Remove the new release's containers with
 `docker compose --project-directory . -f docker-compose.prod.yml rm -sf migrate api worker backup`,
 restore that dump with `scripts/restore.sh` (§2), and bring the stack up with

@@ -170,6 +170,10 @@ if [ "$1" = "compose" ]; then
         fi
       done
       case "$*" in
+        *"-aq api"*)
+          # The running api container, whose image label carries the release.
+          [ -n "${DOCKER_API_LABEL:-}" ] && echo "cid-runapi"
+          exit 0 ;;
         *--format*)
           [ -n "${DOCKER_PS_STATUS:-}" ] && printf '%s\n' "$DOCKER_PS_STATUS"
           exit 0 ;;
@@ -228,6 +232,7 @@ if [ "$1" = "inspect" ]; then
   # errors on a nil Healthcheck and prints nothing to stdout. A non-timestamp
   # DOCKER_STARTED_<svc> models an unparseable StartedAt (also fail-open).
   case "$*" in
+    *Labels*) printf '%s\n' "${DOCKER_API_LABEL:-}"; exit 0 ;;
     *StartPeriod*)
       for a in "$@"; do cid="$a"; done
       svc="${cid#cid-}"
@@ -418,6 +423,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_backup="${STARTED_BACKUP:-}" \
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
+      DOCKER_API_LABEL="${API_LABEL:-}" \
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
@@ -624,11 +630,6 @@ if [ -n "$_unset_line" ] && [ -n "$_rm_line" ] && [ "$_unset_line" -lt "$_rm_lin
   ok "a rollback from a run with no project name unsets it before removing containers"
 else
   bad "a rollback from a run with no project name leaves the shell's project name in force"
-fi
-if ! grep -q "'latest' now names the new release" "$WORK/out.txt"; then
-  ok "a rollback to an exact version adds no latest warning"
-else
-  bad "a rollback to an exact version warned about latest"
 fi
 # Backup must still have happened before the abort (data is safe).
 if [ -n "$(pos_of backup)" ] && [ -z "$(pos_of app_up)" ]; then
@@ -1625,14 +1626,27 @@ else
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
-# A `latest` pin moved to the new release, so the rollback can't re-pin it.
+# A `latest` pin names the new release after the pull, so the rollback pins the
+# exact version the running api image reports.
 seed_prod_env
 sed 's/^GEOLENS_VERSION=.*/GEOLENS_VERSION=latest/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+API_LABEL=1.2.0
 run_upgrade fail 1.2.4
-if grep -q 'ROLLBACK' "$WORK/out.txt" && grep -q "'latest' now names the new release" "$WORK/out.txt"; then
-  ok "a rollback from a latest pin says to pin the exact previous version"
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && grep -q 'Restored GeoLens 1.2.0' "$WORK/out.txt"; then
+  ok "a rollback from a latest pin names the release the running api reports"
 else
-  bad "a rollback from a latest pin re-pins latest without a warning"
+  bad "a rollback from a latest pin did not name the running release"
+  sed 's/^/    # /' "$WORK/out.txt" | tail -20
+fi
+
+# With no readable release and no terminal, nothing changes.
+API_LABEL=
+run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of pull)" ] \
+   && grep -q 'no exact version to roll back to' "$WORK/out.txt"; then
+  ok "a latest pin with an unreadable running release refuses before changing anything"
+else
+  bad "a latest pin with an unreadable release went ahead"
   sed 's/^/    # /' "$WORK/out.txt" | tail -20
 fi
 
