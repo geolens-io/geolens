@@ -133,12 +133,14 @@ async def current_row_version(
 ) -> int | None:
     """A feature row's version, which changes when a transaction writes the row.
 
-    On a table it is the row's ``xmin``. A view has no ``xmin``, and a foreign
-    table's rows all read 0 there, so on those the version is a hash of the
-    row's content, with the sign bit set: their versions are negative and a
-    table's is not, so a version stored for one kind never equals one read
-    from the other and reads as changed. Rewriting such a row with the values
-    it already holds leaves its version alone, and nothing is lost by that.
+    On a row stored in the table it is the row's ``xmin``. A view has no
+    ``xmin``, and a row read through a foreign table, whether the dataset's
+    own relation or a foreign partition or child of its table, reads 0 there,
+    which no stored row carries. Those rows are versioned by a hash of their
+    content, with the sign bit set: such a version is negative and an
+    ``xmin`` is not, so a version stored for one never equals one read from
+    the other and reads as changed. Rewriting such a row with the values it
+    already holds leaves its version alone, and nothing is lost by that.
 
     ``lock`` takes the row for update first, so a writer still in flight is
     waited out and what comes back is the version it left; the lock then keeps
@@ -148,13 +150,16 @@ async def current_row_version(
     overwritten.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    if await _relation_kind(db, table_name) in ("v", "f"):
-        # A row's text form carries geometry as hex EWKB, so a change to any
-        # coordinate, including Z or M, changes the hash. ROW(t.*), because a
-        # bare t would name a view column called t before the row.
-        version = "hashtextextended(ROW(t.*)::text, 0) | (-9223372036854775807 - 1)"
+    # A row's text form carries geometry as hex EWKB, so a change to any
+    # coordinate, including Z or M, changes the hash. ROW(t.*), because a
+    # bare t would name a view column called t before the row.
+    content = "hashtextextended(ROW(t.*)::text, 0) | (-9223372036854775807 - 1)"
+    if await _relation_kind(db, table_name) == "v":
+        version = content
     else:
-        version = "t.xmin::text::bigint"
+        version = (
+            f"CASE WHEN t.xmin::text = '0' THEN {content} ELSE t.xmin::text::bigint END"
+        )
     sql = f"SELECT {version} FROM {quoted} AS t WHERE t.gid = :gid"
     if lock:
         sql += " FOR UPDATE"

@@ -720,9 +720,15 @@ async def test_a_later_attempt_on_a_view_does_not_overwrite_another_writers_edit
     assert await _stored_name(test_db_session, view_dataset) == "theirs"
 
 
-@pytest.fixture
-async def foreign_dataset(client: AsyncClient, admin_auth_header, test_db_session):
-    """A dataset registered on a postgres_fdw foreign table that reads this database."""
+@pytest.fixture(params=["foreign-table", "foreign-partition"])
+async def foreign_dataset(
+    request, client: AsyncClient, admin_auth_header, test_db_session
+):
+    """A dataset whose rows a postgres_fdw foreign table reads from this database.
+
+    The dataset names the foreign table itself, or a partitioned table whose
+    one partition it is.
+    """
     session = test_db_session
     try:
         async with session.begin_nested():
@@ -733,10 +739,12 @@ async def foreign_dataset(client: AsyncClient, admin_auth_header, test_db_sessio
     base = f"idem_remote_{uuid.uuid4().hex[:8]}"
     foreign = f"idem_foreign_{uuid.uuid4().hex[:8]}"
     server = f"{foreign}_srv"
+    parted = request.param == "foreign-partition"
+    table = f"idem_parted_{uuid.uuid4().hex[:8]}" if parted else foreign
     dataset = await create_dataset(
         session,
         created_by=admin_id,
-        table_name=foreign,
+        table_name=table,
         record_type="vector_dataset",
         geometry_type="Point",
         feature_count=0,
@@ -759,14 +767,25 @@ async def foreign_dataset(client: AsyncClient, admin_auth_header, test_db_sessio
     )
     # postgres_fdw sends no remote default, so the id comes from the base
     # table's sequence here.
-    await session.execute(
-        text(
-            f'CREATE FOREIGN TABLE "data"."{foreign}" ('
-            f'gid integer DEFAULT nextval(\'"data"."{base}_gid_seq"\'), '
-            "geom geometry(Point, 4326), geom_4326 geometry(Point, 4326), name text"
-            f") SERVER {server} OPTIONS (schema_name 'data', table_name '{base}')"
-        )
+    columns = (
+        f'gid integer DEFAULT nextval(\'"data"."{base}_gid_seq"\'), '
+        "geom geometry(Point, 4326), geom_4326 geometry(Point, 4326), name text"
     )
+    remote = f"SERVER {server} OPTIONS (schema_name 'data', table_name '{base}')"
+    if parted:
+        await session.execute(
+            text(f'CREATE TABLE "data"."{table}" ({columns}) PARTITION BY RANGE (gid)')
+        )
+        await session.execute(
+            text(
+                f'CREATE FOREIGN TABLE "data"."{foreign}" PARTITION OF '
+                f'"data"."{table}" FOR VALUES FROM (MINVALUE) TO (MAXVALUE) {remote}'
+            )
+        )
+    else:
+        await session.execute(
+            text(f'CREATE FOREIGN TABLE "data"."{foreign}" ({columns}) {remote}')
+        )
     await session.commit()
     dataset_id = dataset.id
     yield dataset
@@ -776,6 +795,8 @@ async def foreign_dataset(client: AsyncClient, admin_auth_header, test_db_sessio
         {"id": dataset_id},
     )
     await session.execute(text(f"DROP SERVER IF EXISTS {server} CASCADE"))
+    if parted:
+        await session.execute(text(f'DROP TABLE IF EXISTS "data"."{table}"'))
     await session.execute(text(f'DROP TABLE IF EXISTS "data"."{base}"'))
     await session.commit()
 
@@ -783,7 +804,7 @@ async def foreign_dataset(client: AsyncClient, admin_auth_header, test_db_sessio
 async def test_a_later_attempt_on_a_foreign_table_does_not_overwrite_another_writers_edit(
     client: AsyncClient, admin_auth_header, foreign_dataset, test_db_session
 ):
-    """A foreign table's rows all carry xmin 0, so its version is read from the row."""
+    """A row read through a foreign table carries xmin 0, so its version is read from the row."""
     sketch = uuid.uuid4().hex
     created = await _create(
         client, foreign_dataset, admin_auth_header, sketch, attempt=1
