@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.identity import Identity
 from app.modules.auth.models import User
 from app.modules.catalog.authorization import (
+    _own_binds,
     answers_audience_questions,
     get_user_roles,
     visible_derived_from,
@@ -149,8 +150,8 @@ async def audience_exceeds_source(
         select(User.id)
         .where(User.is_active.is_(True))
         .where(User.status == "active")
-        .where(derived_audience.users.is_not(False))
-        .where(source_audience.users.is_not(True))
+        .where(_own_binds(derived_audience.users, "derived_").is_not(False))
+        .where(_own_binds(source_audience.users, "source_").is_not(True))
         .limit(1)
     )
     return (await session.execute(stmt)).scalar_one_or_none() is not None

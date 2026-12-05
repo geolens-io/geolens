@@ -213,3 +213,61 @@ def test_own_binds_resolves_an_expanding_callable_once():
     )
     assert sorted(compiled.params.values()) == [1, 2, 3]
     assert len(calls) == 1
+
+
+class _Scalar(_Recording):
+    def scalar_one_or_none(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_audience_exceeds_source_keeps_each_predicates_fixed_bind(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from app.modules.catalog.records import inherited
+
+    monkeypatch.setattr(inherited, "get_permission_extension", _FixedBindName)
+    db = _Scalar()
+
+    def record(owner):
+        return SimpleNamespace(
+            id=None,
+            created_by=owner,
+            visibility="internal",
+            record_status="published",
+        )
+
+    await inherited.audience_exceeds_source(
+        db,
+        record=record(A),
+        dataset_id=None,
+        source=inherited.InheritedSource(dataset_id=None, record=record(B)),
+    )
+
+    assert len(db.params) == 1
+    bound = _bound(db)
+    assert A in bound
+    assert B in bound
+
+
+@pytest.mark.asyncio
+async def test_lost_readers_keeps_each_predicates_fixed_bind():
+    from sqlalchemy import exists, select
+
+    from app.modules.auth.models import User
+    from app.modules.catalog.maps.service_public import _lost_readers
+
+    def audience(owner):
+        return RecordAudience(
+            users=User.id == bindparam("owner", owner), includes_anonymous=False
+        )
+
+    lost = await _lost_readers(None, audience(A), audience(B))
+    db = _Recording()
+    await db.execute(select(exists().where(lost)))
+
+    bound = _bound(db)
+    assert A in bound
+    assert B in bound

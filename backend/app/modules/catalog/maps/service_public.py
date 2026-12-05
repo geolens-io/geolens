@@ -38,6 +38,7 @@ from app.modules.catalog.authorization import (
     ANONYMOUS_MAP_VISIBILITIES,
     RESTRICTED_MAP_VISIBILITY,
     SIGNED_IN_MAP_VISIBILITIES,
+    _own_binds,
     map_group_member,
     answers_audience_questions,
     apply_map_visibility_filter,
@@ -141,7 +142,7 @@ async def _lost_readers(
     """
     active = and_(User.is_active.is_(True), User.status == "active")
     if regrant is None:
-        kept = before.users.is_not(False)
+        kept = _own_binds(before.users, "before_").is_not(False)
     else:
         readers = list(
             await session.scalars(
@@ -151,7 +152,7 @@ async def _lost_readers(
         await regrant()
         ids = bindparam("readers", readers, type_=ARRAY(PG_UUID(as_uuid=True)))
         kept = User.id == any_(ids)
-    return and_(active, kept, after.users.is_not(True))
+    return and_(active, kept, _own_binds(after.users, "after_").is_not(True))
 
 
 def _stated(group_ids: Collection[uuid.UUID] | None) -> frozenset[uuid.UUID] | None:
