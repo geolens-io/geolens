@@ -1145,8 +1145,8 @@ async def register_existing_table(
     # After the relation was found, so the job row that records it is seen too.
     if not managed and await recorded_analysis_output(session, table_name):
         raise RegistrationRefusal(
-            f"Table '{table_name}' is an analysis output, which the analysis "
-            "registers itself when it finishes.",
+            f"Table '{table_name}' is reserved for an analysis job and can't be "
+            "registered by hand.",
             code=ANALYSIS_OUTPUT_TABLE_CODE,
         )
 

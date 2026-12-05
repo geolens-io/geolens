@@ -361,7 +361,7 @@
       "source_table_name_invalid": "« {{table}} » n'est pas un nom de table valide. Utilisez uniquement des lettres minuscules, des chiffres et des tirets bas.",
       "source_table_staging": "« {{table}} » est une table de transit d'import. Elle appartient à une seule tentative d'import et est supprimée à la fin de celle-ci, si bien qu'un jeu de données enregistré dessus perdrait ses lignes. Renommez la table si vous voulez la conserver.",
       "source_table_previous_version": "« {{table}} » porte le nom de la version précédente conservée d'un jeu de données. Donnez un nouveau nom à la table, puis enregistrez-la de nouveau.",
-      "source_table_analysis_output": "« {{table}} » est le résultat d'une analyse, qui l'enregistre elle-même à la fin.",
+      "source_table_analysis_output": "« {{table}} » est réservée à une tâche d'analyse et ne peut pas être enregistrée manuellement.",
       "source_table_missing": "« {{table}} » n'existe pas dans le schéma data, ou l'utilisateur de la base de données ne peut pas la voir.",
       "source_matview_unpopulated": "Impossible d'enregistrer « {{table}} ». C'est une vue matérialisée qui n'a pas été remplie, elle n'a donc aucune ligne à lire. Exécutez REFRESH MATERIALIZED VIEW dessus, puis enregistrez-la.",
       "source_table_registered": "« {{table}} » est déjà enregistrée comme jeu de données.",

@@ -361,7 +361,7 @@
       "source_table_name_invalid": "„{{table}}“ ist kein gültiger Tabellenname. Verwenden Sie nur Kleinbuchstaben, Ziffern und Unterstriche.",
       "source_table_staging": "„{{table}}“ ist eine Staging-Tabelle des Imports. Sie gehört zu einem einzelnen Importversuch und wird gelöscht, wenn dieser endet, sodass ein darauf registrierter Datensatz seine Zeilen verlöre. Benennen Sie die Tabelle um, wenn Sie sie behalten möchten.",
       "source_table_previous_version": "„{{table}}“ heißt wie die aufbewahrte Vorversion eines Datensatzes. Geben Sie der Tabelle einen neuen Namen und registrieren Sie sie dann erneut.",
-      "source_table_analysis_output": "„{{table}}“ ist das Ergebnis einer Analyse, die es nach ihrem Abschluss selbst registriert.",
+      "source_table_analysis_output": "„{{table}}“ ist für einen Analyse-Job reserviert und kann nicht von Hand registriert werden.",
       "source_table_missing": "„{{table}}“ existiert im Schema data nicht, oder der Datenbankbenutzer kann sie nicht sehen.",
       "source_matview_unpopulated": "„{{table}}“ kann nicht registriert werden. Es ist eine materialisierte Sicht, die noch nicht befüllt wurde und daher keine Zeilen zum Lesen hat. Führen Sie REFRESH MATERIALIZED VIEW darauf aus und registrieren Sie sie dann.",
       "source_table_registered": "„{{table}}“ ist bereits als Datensatz registriert.",
