@@ -182,7 +182,7 @@ async def test_an_interrupted_clear_still_reaps_the_datasets_storage(
         reaped.extend(deletions)
 
     monkeypatch.setattr(
-        datasets_router, "clear_images_after_dataset_delete", interrupted_clear
+        datasets_router, "touch_maps_after_dataset_delete", interrupted_clear
     )
     monkeypatch.setattr(datasets_router, "_reap_after_commit", recording_reap)
     try:

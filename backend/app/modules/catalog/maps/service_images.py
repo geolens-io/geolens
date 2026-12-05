@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import structlog
-from sqlalchemy import Row, or_, select, update
+from sqlalchemy import Row, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalog.maps.models import Map, MapLayer
@@ -14,6 +14,7 @@ from app.modules.catalog.maps.service_crud import (
     discard_map_asset_objects,
     lock_map_for_asset_write,
 )
+from app.modules.catalog.maps.service_layers import touch_map
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -62,57 +63,48 @@ async def map_ids_drawing_dataset(
     return tuple(result)
 
 
-async def clear_images_after_dataset_delete(
+async def touch_maps_after_dataset_delete(
     session: AsyncSession, map_ids: Iterable[uuid.UUID]
 ) -> int:
-    """Clear the stored images of maps that drew a deleted dataset, once the
-    delete has committed, and return how many maps were cleared.
+    """Move the version of each map that drew a deleted dataset and clear its
+    stored images, once the delete has committed, and return how many maps
+    had images cleared.
 
-    Best effort: each map is cleared and committed in a transaction of its
-    own, and all of them share one wait budget; once it is spent, a map that
-    is held is skipped at once. A skipped or failed map is logged and keeps
-    its images. Taking these rows inside the delete would deadlock with a
-    builder save, which holds the map and then waits on the dataset. Call it
-    last: a failure rolls the session back, which expires its instances.
+    The cascade took the map's layers without touching the map row, so a
+    write naming the version read before the delete would still pass. Best
+    effort: each map is written and committed in a transaction of its own,
+    and all of them share one wait budget; once it is spent, a map that is
+    held is skipped at once. A skipped or failed map is logged and keeps its
+    version and images. Taking these rows inside the delete would deadlock
+    with a builder save, which holds the map and then waits on the dataset.
+    Call it last: a failure rolls the session back, which expires its
+    instances.
     """
     ids = sorted(set(map_ids))
     if not ids:
         return 0
     deadline = time.monotonic() + _DATASET_DELETE_IMAGE_BUDGET_S
     cleared: list[tuple[uuid.UUID, list[str]]] = []
-    try:
-        with_images = list(
-            await session.scalars(
-                select(Map.id)
-                .where(
-                    Map.id.in_(ids),
-                    or_(Map.thumbnail_uri.is_not(None), Map.og_image_uri.is_not(None)),
-                )
-                .order_by(Map.id)
-            )
-        )
-    except Exception:  # broad: the delete has committed; try every map instead
-        await session.rollback()
-        with_images = ids
-    for map_id in with_images:
+    for map_id in ids:
         remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
         try:
             locked = await lock_map_for_asset_write(
                 session, map_id, lock_timeout=f"{remaining_ms}ms"
             )
             keys = await clear_map_images(session, map_id, locked)
+            await touch_map(session, map_id)
             await session.commit()
-        except Exception:  # broad: the delete has committed; this map keeps them
+        except Exception:  # broad: the delete has committed; this map is left as is
             await session.rollback()
             logger.warning(
-                "map_images_after_dataset_delete_skipped",
+                "map_after_dataset_delete_skipped",
                 map_id=str(map_id),
                 exc_info=True,
             )
             continue
         if keys:
             cleared.append((map_id, keys))
-    # Storage last, so no object round trip delays another map's clear.
+    # Storage last, so no object round trip delays another map's write.
     for map_id, keys in cleared:
         await discard_map_asset_objects(session, map_id, keys)
     return len(cleared)

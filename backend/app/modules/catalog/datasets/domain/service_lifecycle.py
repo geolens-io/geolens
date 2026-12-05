@@ -73,8 +73,8 @@ class DatasetDeletion(NamedTuple):
     # The collections it was in, whose update time the caller moves after its
     # commit.
     collection_ids: tuple[uuid.UUID, ...] = ()
-    # The maps that drew it, whose stored images the caller clears after its
-    # commit.
+    # The maps that drew it, whose version the caller moves and whose stored
+    # images it clears after its commit.
     map_ids: tuple[uuid.UUID, ...] = ()
     # Schema-qualified relations it left in place rather than dropping: a
     # registered live table and kept versions a registration brought.

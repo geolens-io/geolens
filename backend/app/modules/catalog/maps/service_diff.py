@@ -275,7 +275,7 @@ async def _apply_layer_diff(
             for row in dem_result.all()
         }
 
-    filters_before = {layer.id: layer.filter for layer in existing_layers}
+    before = {layer.id: (layer.dataset_id, layer.filter) for layer in existing_layers}
     for layer_data in updated:
         layer = existing_by_id[layer_data["id"]]
         patch = {
@@ -298,11 +298,11 @@ async def _apply_layer_diff(
             setattr(layer, key, value)
     surviving = [layer for layer in existing_layers if layer.id not in removed_ids]
     # Checking a hidden layer's widgets would name ones this caller can't see.
-    refiltered = dashboard_filters.refiltered(surviving, filters_before)
+    refiltered = dashboard_filters.refiltered(surviving, before)
     if refiltered and await _unreadable_layer_ids(session, refiltered, user):
         raise PermissionError("Cannot access one or more layer datasets")
     await dashboard_filters.refuse_layer_filter_past_limits(
-        session, map_obj.dashboard_config, surviving, filters_before
+        session, map_obj.dashboard_config, surviving, before
     )
 
     if added:

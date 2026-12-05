@@ -13,12 +13,23 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    literal_column,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+
+# A map's updated_at is the version a write names as expected_updated_at, so it
+# only moves forward. now() is the transaction's start, which can be older than
+# a value another transaction committed meanwhile; the UPDATE evaluates this
+# against the newest row version under its row lock.
+NEXT_MAP_VERSION = func.greatest(
+    func.now(),
+    literal_column("maps.updated_at") + text("interval '1 microsecond'"),
+    type_=DateTime(timezone=True),
+)
 
 
 class Map(Base):
@@ -167,7 +178,7 @@ class Map(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True), server_default=func.now(), onupdate=NEXT_MAP_VERSION
     )
 
 

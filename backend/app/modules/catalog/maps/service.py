@@ -33,9 +33,9 @@ from app.modules.catalog.maps.service_groups import (
     unshare_group_maps,
 )
 from app.modules.catalog.maps.service_images import (
-    clear_images_after_dataset_delete,
     clear_map_images,
     map_ids_drawing_dataset,
+    touch_maps_after_dataset_delete,
 )
 from app.modules.catalog.maps.service_links import links_retired_last
 from app.modules.catalog.maps.service_history import (
@@ -86,7 +86,7 @@ __all__ = [
     "DatasetMeta",
     "LayerRow",
     "check_map_ownership",
-    "clear_images_after_dataset_delete",
+    "touch_maps_after_dataset_delete",
     "clear_map_images",
     "map_groups",
     "map_group_layer_gaps",
