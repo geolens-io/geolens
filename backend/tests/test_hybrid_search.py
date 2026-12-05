@@ -23,7 +23,7 @@ from sqlalchemy import select, text, update
 
 from app.modules.catalog.collections.models import Collection
 from app.modules.catalog.datasets.domain.models import Dataset, Record, RecordKeyword
-from app.modules.catalog.search import service_semantic
+from app.modules.catalog.search import service_datasets, service_semantic
 from app.processing.embeddings.models import RecordEmbedding
 from app.core.db.models import AppSetting
 
@@ -1354,6 +1354,102 @@ async def test_records_refills_a_full_window_that_loses_a_row(
     assert [f["id"] for f in first["features"]] == shown
     assert [f["id"] for f in second["features"]] == [str(collection.id)]
     assert not any(x["rel"] == "next" for x in second["links"])
+
+
+@pytest.mark.anyio
+async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
+    client: AsyncClient,
+    test_db_session,
+):
+    """The short tail of an approximate window takes one pass; a row lost to
+    vetting inside the counted matches takes two."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dim = await _get_embedding_dim(session)
+    await _set_semantic_search(session, True)
+
+    token = f"zlastpage{uuid.uuid4().hex[:8]}"
+    datasets = []
+    for i, base in enumerate((0.99, 0.97, 0.95, 0.93)):
+        ds = await _create_search_dataset(
+            session, created_by=admin_id, name=f"Last Page Layer {i}"
+        )
+        session.add(
+            RecordEmbedding(
+                record_id=ds.record_id,
+                embedding=_make_vector_band(base, dim=dim, lo=130),
+                model_name="text-embedding-3-small",
+                content_hash=f"last_page_{i}",
+            )
+        )
+        datasets.append(ds)
+    await session.commit()
+
+    passes = 0
+    build = service_datasets._dataset_page
+
+    async def _counted_build(*args, **kwargs):
+        nonlocal passes
+        passes += 1
+        return await build(*args, **kwargs)
+
+    resolve = service_semantic.resolve_semantic_arm
+    hide = False
+
+    async def _arm_then_maybe_hide(request_session, *args, **kwargs):
+        arm = await resolve(request_session, *args, **kwargs)
+        nonlocal hide
+        if hide:
+            hide = False
+            await request_session.execute(
+                update(Record)
+                .where(Record.id == datasets[0].record_id)
+                .values(visibility="private")
+            )
+        return arm
+
+    async def _page(offset: int) -> dict:
+        nonlocal passes
+        passes = 0
+        with (
+            patch(
+                "app.modules.catalog.search.service_semantic.generate_embedding",
+                new_callable=AsyncMock,
+                return_value=_make_vector_band(1.0, dim=dim, lo=130),
+            ),
+            patch(
+                "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
+                0,
+            ),
+            patch(
+                "app.modules.catalog.search.service_semantic._APPROXIMATE_CANDIDATE_WINDOW",
+                3,
+            ),
+            patch(
+                "app.modules.catalog.search.service_datasets._dataset_page",
+                _counted_build,
+            ),
+            patch(
+                "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
+                _arm_then_maybe_hide,
+            ),
+        ):
+            r = await client.get(
+                "/search/datasets/", params={"q": token, "limit": 2, "offset": offset}
+            )
+        assert r.status_code == 200
+        return r.json()
+
+    # The window holds 3 of the 4 matches: page 2 is its short tail.
+    tail = await _page(2)
+    assert len(tail["features"]) == 1
+    assert passes == 1
+
+    # A row lost to vetting inside the counted matches is cut again.
+    hide = True
+    lost = await _page(0)
+    assert len(lost["features"]) == 2
+    assert passes == 2
 
 
 @pytest.mark.anyio

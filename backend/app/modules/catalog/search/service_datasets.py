@@ -304,9 +304,11 @@ async def search_dataset_page(
     same selection /search/facets/ counts over. In semantic mode the page is
     the RRF merge of FTS ranks and the vector arm.
 
-    A full approximate window that leaves the page short lost a row to vetting
-    after the cut, so the window is cut once more from the rows that pass now.
-    If rows go on dropping out, that second page is returned short.
+    A full approximate window that leaves the page short while the page ends
+    inside the counted rows, or counts fewer rows than the window held, lost a
+    row to vetting after the cut, so the window is cut once more from the rows
+    that pass now. If rows go on dropping out, that second page is returned
+    short. The tail of the counted rows is short by nature and runs once.
     """
     if embedding is UNRESOLVED:
         embedding = await resolve_query_embedding(session, filters)
@@ -318,6 +320,10 @@ async def search_dataset_page(
         and not semantic.exact
         and semantic.window_full
         and len(page.datasets) < filters.limit
+        and (
+            filters.skip + filters.limit <= page.counted
+            or page.counted < len(semantic.ordered_ids)
+        )
     ):
         page, _ = await _dataset_page(
             session, user, user_roles, filters, preferred_languages, embedding
