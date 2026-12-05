@@ -404,10 +404,10 @@ async def test_a_registered_output_answers_already_registered(
 
         assert item["refusal_code"] == ALREADY_REGISTERED_CODE
     finally:
+        await _drop(test_db_session, output)
         await test_db_session.execute(
             text("DELETE FROM catalog.records WHERE title = :t"), {"t": output}
         )
-        await _drop(test_db_session, output)
         await test_db_session.execute(
             text("DELETE FROM catalog.ingest_jobs WHERE id = :id"), {"id": job_id}
         )
