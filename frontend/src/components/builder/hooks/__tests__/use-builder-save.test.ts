@@ -14,7 +14,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderHook } from '@/test/test-utils';
-import { buildLayerDiff, reconcileLayerDiffWithServer, useBuilderSave, shouldAutoCapture, __resetThumbnailDebounceForTests } from '@/components/builder/hooks/use-builder-save';
+import { buildLayerDiff, reconcileLayerDiffWithServer, useBuilderSave, shouldAutoCapture, __resetThumbnailDebounceForTests, type SavedMapFields } from '@/components/builder/hooks/use-builder-save';
+import { readMapCamera } from '@/components/builder/builder-camera';
 import { stampPersistedFolderGroupExpanded } from '@/components/builder/folder-groups';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import type { MapLayerResponse, MapTerrainConfig } from '@/types/api';
@@ -22,6 +23,7 @@ import { SAVED_LAYERS } from '@/test/fixtures/saved-layers';
 import { demChipGlyph } from '@/components/map/layer-icons';
 import { queryKeys } from '@/lib/query-keys';
 import { ApiError } from '@/api/client';
+import { adoptMapWriteVersion, forgetMapWriteVersion, resetMapWriteVersions, runMapWrite } from '@/lib/builder/map-write-version';
 
 /* ── Mocks ─────────────────────────────────────────── */
 
@@ -241,6 +243,22 @@ function makeSaveState(overrides: Partial<SaveState> = {}): SaveState {
     saveBaselineSyncRef: { current: { add: () => {}, remove: () => {} } },
     remapLayerIds: vi.fn(),
     saveFence: { inFlight: () => false, begin: () => {}, settle: () => {} },
+    ...overrides,
+  };
+}
+
+/** The save fields a visit loads from a map matching `makeSaveState`'s defaults. */
+function loadedFields(overrides: SavedMapFields = {}): SavedMapFields {
+  return {
+    name: 'Test Map',
+    description: 'A test',
+    basemap_style: 'openfreemap-positron',
+    show_basemap_labels: true,
+    basemap_config: null,
+    terrain_config: null,
+    legend_title: null,
+    camera: readMapCamera(createMockMap() as unknown as Parameters<typeof readMapCamera>[0]),
+    plugins: [],
     ...overrides,
   };
 }
@@ -785,6 +803,38 @@ describe('useBuilderSave', () => {
     expect(payload.data.center_lat).toBe(40.7);
     expect(payload.data.zoom).toBe(10);
     expect(payload.data.layers).toBeUndefined();
+  });
+
+  it("sends the metadata PUT on the layer PATCH's version after the builder left mid-save", async () => {
+    resetMapWriteVersions();
+    adoptMapWriteVersion('map-1', '2026-12-03T10:00:00Z');
+    const sent: (string | undefined)[] = [];
+    mockPatchMapLayersMutateAsync.mockImplementation(({ id, basis }) =>
+      runMapWrite(id, async (expected) => {
+        sent.push(expected);
+        // The user leaves the builder while the PATCH is in flight.
+        forgetMapWriteVersion(id);
+        return { id, layers: [] };
+      }, () => '2026-12-03T10:00:05Z', basis));
+    mockUpdateMapMutateAsync.mockImplementation(({ id, basis }) =>
+      runMapWrite(id, async (expected) => {
+        sent.push(expected);
+        return { id, layers: [] };
+      }, () => '2026-12-03T10:00:09Z', basis));
+    const baseline = makeLayer({ paint: { 'fill-color': '#000000' } });
+    let state = makeSaveState({ localLayers: [baseline] });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    state = makeSaveState({
+      localLayers: [makeLayer({ paint: { 'fill-color': '#ff0000' } })],
+      hasUnsavedChanges: true,
+    });
+    rerender();
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(sent).toEqual(['2026-12-03T10:00:00Z', '2026-12-03T10:00:05Z']);
   });
 
   it('uses layer PATCH for meaningful layer changes and saves metadata separately', async () => {
@@ -1853,8 +1903,21 @@ describe('useBuilderSave', () => {
     expect(payload.data.plugins).toBeUndefined();
   });
 
+  it('keeps the read time of the cached map when a save writes its camera into it', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const readAt = Date.now() - 60_000;
+    queryClient.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', zoom: 3 }, { updatedAt: readAt });
+    const { result } = renderHookWithQueryClient(makeSaveState(), queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(queryClient.getQueryState(queryKeys.maps.detail('map-1'))?.dataUpdatedAt).toBe(readAt);
+  });
+
   it('sends an empty description when the user clears the one the input loaded', async () => {
-    const state = makeSaveState({ localDescription: '   ', savedDescriptionRef: { current: { value: 'Old description' } } });
+    const state = makeSaveState({ localDescription: '   ', savedFieldsRef: { current: { description: 'Old description' } } });
     const { result } = renderHook(() => useBuilderSave(state));
 
     await act(async () => {
@@ -1867,25 +1930,25 @@ describe('useBuilderSave', () => {
   it('keeps sending no description while the input stays blank, whatever a refetch brought', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     queryClient.setQueryData(queryKeys.maps.detail('map-1'), { description: 'Another editor wrote this' });
-    const state = makeSaveState({ localDescription: '', savedDescriptionRef: { current: { value: '' } } });
+    const state = makeSaveState({ localDescription: '', savedFieldsRef: { current: { description: '' } } });
     const { result } = renderHookWithQueryClient(state, queryClient);
 
     await act(async () => {
       await result.current.handleSave();
     });
 
-    expect(mockMutate.mock.calls[0][0].data.description).toBeNull();
+    expect(mockMutate.mock.calls[0][0].data.description).toBeUndefined();
   });
 
   it('clears a description this session saved before the refetch lands', async () => {
-    const savedDescriptionRef = { current: { value: '' } };
-    let state = makeSaveState({ localDescription: 'First description', savedDescriptionRef });
+    const savedFieldsRef = { current: { description: '' } as SavedMapFields };
+    let state = makeSaveState({ localDescription: 'First description', savedFieldsRef });
     const { result, rerender } = renderHook(() => useBuilderSave(state));
     await act(async () => {
       await result.current.handleSave();
     });
 
-    state = makeSaveState({ localDescription: '', savedDescriptionRef });
+    state = makeSaveState({ localDescription: '', savedFieldsRef });
     rerender();
     await act(async () => {
       await result.current.handleSave();
@@ -1994,10 +2057,104 @@ describe('useBuilderSave', () => {
     expect(mockMutate).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a blank description unsent after a save from an earlier visit of the map lands', async () => {
-    const savedDescriptionRef = { current: { value: '' } };
+  it('leaves the stored title alone when the builder reopened during the save\'s layer PATCH', async () => {
+    let finishPatch: () => void = () => {};
+    mockPatchMapLayersMutateAsync.mockImplementationOnce(
+      () => new Promise((resolve) => { finishPatch = () => resolve({ id: 'map-1', layers: [] }); }),
+    );
+    let state = makeSaveState({ localLayers: [makeLayer({ paint: { 'fill-color': '#000000' } })] });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    state = makeSaveState({
+      localName: 'New title',
+      savedFieldsRef: { current: loadedFields({ name: 'Old title' }) },
+      localLayers: [makeLayer({ paint: { 'fill-color': '#ff0000' } })],
+      hasUnsavedChanges: true,
+    });
+    rerender();
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // Away and back while the PATCH is in flight: the draft hydrates from the
+    // cached map, which still has the old title.
+    const secondVisit = { current: loadedFields({ name: 'Old title' }) };
+    const notesEditsRef = { current: { edits: 0, saved: 0 } };
+    state = makeSaveState({ localName: 'Old title', savedFieldsRef: secondVisit, notesEditsRef });
+    rerender();
+    await act(async () => {
+      finishPatch();
+      await saving;
+    });
+    state = makeSaveState({ localName: 'Old title', savedFieldsRef: secondVisit, notesEditsRef, legendTitle: 'Legend' });
+    rerender();
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    const puts = mockMutate.mock.calls.map(([payload]) => payload.data);
+    expect(puts.map((data) => data.name)).toEqual(['New title', undefined]);
+    expect(puts[1]).toMatchObject({ legend_title: 'Legend' });
+    expect(Object.values(puts[1]).filter((value) => value !== undefined)).toEqual(['Legend']);
+  });
+
+  it('sends only the description when a builder reopened from a stale cache edits only that', async () => {
     const finishPut = deferPut();
-    let state = makeSaveState({ localDescription: 'New', savedDescriptionRef });
+    let state = makeSaveState({ localName: 'New title', savedFieldsRef: { current: loadedFields({ name: 'Old title' }) } });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    const secondVisit = { current: loadedFields({ name: 'Old title' }) };
+    state = makeSaveState({ localName: 'Old title', savedFieldsRef: secondVisit });
+    rerender();
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+    state = makeSaveState({ localName: 'Old title', localDescription: 'Edited here', savedFieldsRef: secondVisit });
+    rerender();
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    const second = mockMutate.mock.calls[1][0].data;
+    expect(second.name).toBeUndefined();
+    expect(second.description).toBe('Edited here');
+  });
+
+  it('leaves the stored description alone when a title-only save follows one from an earlier visit', async () => {
+    const finishPut = deferPut();
+    const firstVisit = { current: { description: 'Original' } };
+    let state = makeSaveState({ localDescription: 'Revised', savedFieldsRef: firstVisit });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // Away and back while the PUT is in flight: the input hydrates from the
+    // cached map, which still has the old description.
+    const secondVisit = { current: { description: 'Original' } };
+    state = makeSaveState({ localDescription: 'Original', savedFieldsRef: secondVisit });
+    rerender();
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+    state = makeSaveState({ localName: 'Renamed', localDescription: 'Original', savedFieldsRef: secondVisit });
+    rerender();
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate.mock.calls.map(([payload]) => payload.data.description)).toEqual(['Revised', undefined]);
+  });
+
+  it('keeps a blank description unsent after a save from an earlier visit of the map lands', async () => {
+    const savedFieldsRef = { current: { description: '' } as SavedMapFields };
+    const finishPut = deferPut();
+    let state = makeSaveState({ localDescription: 'New', savedFieldsRef });
     const { result, rerender } = renderHook(() => useBuilderSave(state));
 
     let saving: Promise<void> = Promise.resolve();
@@ -2006,8 +2163,8 @@ describe('useBuilderSave', () => {
     });
     // Away to another map and back while the PUT is in flight: the input
     // hydrates blank from the cached map.
-    savedDescriptionRef.current = { value: '' };
-    state = makeSaveState({ localDescription: '', savedDescriptionRef });
+    savedFieldsRef.current = { description: '' };
+    state = makeSaveState({ localDescription: '', savedFieldsRef });
     rerender();
     await act(async () => {
       finishPut();
@@ -2017,7 +2174,7 @@ describe('useBuilderSave', () => {
       await result.current.handleSave();
     });
 
-    expect(mockMutate.mock.calls.map(([payload]) => payload.data.description)).toEqual(['New', null]);
+    expect(mockMutate.mock.calls.map(([payload]) => payload.data.description)).toEqual(['New', undefined]);
   });
 
   it('sends plugins null when active plugins return to client defaults from explicit state', () => {

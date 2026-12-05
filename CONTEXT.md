@@ -56,6 +56,8 @@ _Avoid_: Origin (the derived kind alone), source URL (owner-editable text), `ori
 
 **Origin**: How a dataset's data entered the catalog: an upload, a registered table, a service, a database import, a STAC item, or drawing in the app. Derived from the source binding, never stored.
 
+**Registered table**: A dataset that reads a table, view or materialized view an operator already keeps in GeoLens's database, at the name they chose. GeoLens never renames or replaces it: its data changes when the operator writes to it, so replacing it from a file or a service is refused.
+
 **Managed copy**: A dataset whose data GeoLens copied from a source outside it and can read again, so a refresh brings it up to date. A service import or a database import makes one. An owner keeps at most one managed copy of a source: importing that source again, or while an import of it is still running, is refused, and the owner refreshes the copy instead.
 _Avoid_: Snapshot, mirror, duplicate dataset.
 
@@ -82,6 +84,8 @@ _Avoid_: Migration on its own (that is a database schema migration), AGOL import
 **Manifest key**: The name a manifest (a declared list of datasets and maps to create or update) gives a dataset, a map or a layer in a map. A dataset's or map's key is unique on the server and a layer's is unique within its map, so applying the manifest again updates the same item instead of making another.
 _Avoid_: Publish key, which is a credential.
 
+**Map author key**: An API key for an agent that builds maps. It reads the catalog as its owner would without admin rights, creates private maps and changes only the maps it created. It can't delete anything, share a map or reach admin routes.
+
 **Publish key**: An API key that can only add content or make changes that can be undone, such as uploading, applying a manifest, or replacing a dataset's data while keeping its previous version. It can't delete anything, edit features or make anything public; those take a full key or a signed-in user.
 _Avoid_: Manifest key.
 
@@ -102,7 +106,7 @@ _Avoid_: Group (a set of users); the OGC API collection the whole catalog is ser
 **Record status**: Whether a dataset's catalog record is a draft or published. Anonymous readers get a dataset only when it is public and its record is published, and an internal dataset reaches signed-in users other than its owner and admins only when it is published.
 _Avoid_: Draft or publish on their own (a story's), status (a job's).
 
-**Open-ended temporal extent**: A record's time span that has a start and no end, meaning it is still ongoing. It covers every time from its start onward.
+**Open-ended temporal extent**: A record's time span that has a start and no end, meaning it is still ongoing. It covers every time from its start onward. STAC, which can't show an open end, shows and searches such a record as the day it starts.
 _Avoid_: Start-only date.
 
 **Story**: An ordered list of chapters told over saved maps. It has its own owner and visibility, and it can't be published more widely than any map it uses can be read.

@@ -133,6 +133,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     localLayers: [],
     savedLayerBaseline: [],
     localName: 'Operations Map',
+    savedFieldsRef: { current: {} },
     setLocalName: vi.fn(),
     localDescription: '',
     setLocalDescription: vi.fn(),

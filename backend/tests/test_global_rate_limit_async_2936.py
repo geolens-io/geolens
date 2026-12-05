@@ -488,7 +488,7 @@ def test_every_alias_of_a_callable_limited_route_reaches_the_global_check(
         path = re.sub(r"\{[^}]+\}", str(uuid.uuid4()), ctx.path_format)
         for method in ctx.route.methods:
             scope = {"type": "http", "method": method, "path": path, "root_path": ""}
-            resolved = find_route_handler(app.routes, scope)
+            resolved = find_route_handler(app, scope)
             assert resolved is endpoint, (method, path)
             assert not ratelimit.limiter.is_exempt_from_default_limits(resolved)
             reached.setdefault(endpoint.__name__, set()).add((method, ctx.path_format))

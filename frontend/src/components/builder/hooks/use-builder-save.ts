@@ -15,7 +15,7 @@ import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
 import { demChipGlyph, getLayerColors } from '@/components/map/layer-icons';
 import { getMap, uploadThumbnail, uploadOgImage } from '@/api/maps';
-import { isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
+import { captureMapWriteBasis, isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
 import { extractPlaceholders, validatePlaceholders } from '@/lib/popup-template';
 import type { MapBasemapConfig, MapBookmark, MapLayerDiffRequest, MapLayerInput, MapLayerPatch, MapLayerResponse, MapResponse, MapTerrainConfig, MapUpdateRequest } from '@/types/api';
 import { usePluginStore } from '@/stores/map-plugin-store';
@@ -1083,10 +1083,11 @@ interface SaveState {
   terrainConfig: MapTerrainConfig | null;
   localName: string;
   localDescription: string;
-  /** The trimmed description last loaded or saved, a new object per visit; a
-   *  blank `localDescription` is sent as '' (a clear) only when this isn't
-   *  blank. A save updates the object of the visit it was sent from. */
-  savedDescriptionRef?: React.MutableRefObject<{ value: string }>;
+  /** The save fields this map visit loaded or last saved, a new object per
+   *  visit. A save sends a field only when the builder's value differs from
+   *  the one here, so the server keeps what the user didn't edit, and updates
+   *  the object of the visit it was sent from. */
+  savedFieldsRef?: React.MutableRefObject<SavedMapFields>;
   /** Custom map-level legend title. Null = no override. */
   legendTitle: string | null;
   /** Whether readers can open the Map data table. */
@@ -1143,6 +1144,21 @@ const DASHBOARD_SAVE_ERRORS = new Set([
   'errors.dashboardWidgetsRefused',
   'errors.dashboardWidgetFilterRefused',
 ]);
+
+/** A map's save fields in the form the builder holds them. */
+export interface SavedMapFields {
+  name?: string;
+  description?: string;
+  basemap_style?: string;
+  show_basemap_labels?: boolean;
+  basemap_config?: MapBasemapConfig | null;
+  terrain_config?: MapTerrainConfig | null;
+  legend_title?: string | null;
+  show_attribute_table?: boolean;
+  camera?: BuilderCamera;
+  /** As stored: null means the default plugins. */
+  plugins?: string[] | null;
+}
 
 /** The state fields handleSave snapshots into its payloads. If any changes
  *  identity while the save's network round-trip is in flight, the dirty flag
@@ -1258,7 +1274,7 @@ export function useBuilderSave(state: SaveState) {
       mapInstanceRef,
       localName,
       localDescription,
-      savedDescriptionRef,
+      savedFieldsRef,
       legendTitle,
       showAttributeTable,
       dockNotes,
@@ -1367,11 +1383,15 @@ export function useBuilderSave(state: SaveState) {
     // pre-save camera until the refetch lands (and forever if it fails). The
     // dirty check reads mapData, so publish what the server holds. updated_at
     // is left for the refetch: an auto capture pairs the cached timestamp with
-    // the cached layers, and the server's layers may differ from those.
+    // the cached layers, and the server's layers may differ from those. The
+    // data keeps the time it was read, so the builder doesn't take its
+    // pre-save updated_at as a read made after the save.
     const commitSaved = () => {
+      const key = queryKeys.maps.detail(id);
       queryClient.setQueryData<MapResponse>(
-        queryKeys.maps.detail(id),
+        key,
         (prev) => (prev ? { ...prev, ...camera } : prev),
+        { updatedAt: queryClient.getQueryState(key)?.dataUpdatedAt },
       );
       commitLayerBaseline();
     };
@@ -1380,30 +1400,52 @@ export function useBuilderSave(state: SaveState) {
     // it round-trips through the wholesale basemap_config pass-through below.
     // Legacy maps load it undefined and default to 'bottom' on the read path.
     const sentDescription = localDescription.trim();
-    const descriptionVisit = savedDescriptionRef?.current;
+    const sentLegendTitle = legendTitle && legendTitle.trim() ? legendTitle.trim() : null;
+    const sentPlugins = resolvePluginsPayload(id, queryClient, enabledPluginIds);
+    // The visit may have loaded an older cached map, so sending a field the
+    // user didn't edit would undo a save made since.
+    const fieldsVisit = savedFieldsRef?.current;
+    const current: SavedMapFields = {
+      name: localName,
+      description: sentDescription,
+      basemap_style: localBasemap,
+      show_basemap_labels: showBasemapLabels,
+      basemap_config: basemapConfig,
+      terrain_config: terrainConfig,
+      legend_title: sentLegendTitle,
+      show_attribute_table: showAttributeTable,
+      camera,
+      plugins: sentPlugins ?? null,
+    };
+    const edited = (field: keyof SavedMapFields): boolean => {
+      if (!fieldsVisit || !(field in fieldsVisit)) return true;
+      if (field !== 'plugins') return stableJson(current[field]) !== stableJson(fieldsVisit[field]);
+      // The builder shows the defaults for null, as MapBuilderPage restores them.
+      const loaded = fieldsVisit.plugins == null
+        ? getDefaultPluginIds(enabledPluginIds)
+        : resolveAvailablePluginIds(fieldsVisit.plugins, enabledPluginIds);
+      return !samePluginIds(resolveAvailablePluginIds(sentPluginSet, enabledPluginIds), loaded);
+    };
+    const sendIf = <T,>(field: keyof SavedMapFields, value: T): T | undefined => (edited(field) ? value : undefined);
     // This map visit's counter: a save that finishes after the user left and
     // came back must not count for the new visit's edits.
     const notesVisit = notesEditsRef?.current;
     const sentNotesEdits = notesVisit?.edits;
     const metadataPayload: MapUpdateRequest = {
-      name: localName || undefined,
+      name: sendIf('name', localName || undefined),
       // The server keeps the stored description when sent null, so clearing
-      // one sends ''. A blank the user didn't clear still sends null.
-      description: sentDescription || (descriptionVisit?.value ? '' : null),
-      notes: dockNotes.trim() || null,
-      basemap_style: localBasemap,
-      show_basemap_labels: showBasemapLabels,
-      basemap_config: basemapConfig,
-      terrain_config: terrainConfig,
-      center_lng: camera.center_lng,
-      center_lat: camera.center_lat,
-      zoom: camera.zoom,
-      bearing: camera.bearing,
-      pitch: camera.pitch,
-      plugins: resolvePluginsPayload(id, queryClient, enabledPluginIds),
+      // an edited one sends ''.
+      description: !fieldsVisit ? sentDescription || null : sendIf('description', sentDescription),
+      notes: !notesVisit || notesVisit.edits !== notesVisit.saved ? dockNotes.trim() || null : undefined,
+      basemap_style: sendIf('basemap_style', localBasemap),
+      show_basemap_labels: sendIf('show_basemap_labels', showBasemapLabels),
+      basemap_config: sendIf('basemap_config', basemapConfig),
+      terrain_config: sendIf('terrain_config', terrainConfig),
+      ...(edited('camera') ? camera : {}),
+      plugins: sendIf('plugins', sentPlugins),
       // Empty/null clears the custom legend title server-side.
-      legend_title: legendTitle && legendTitle.trim() ? legendTitle.trim() : null,
-      ...(showAttributeTable === undefined ? {} : { show_attribute_table: showAttributeTable }),
+      legend_title: sendIf('legend_title', sentLegendTitle),
+      ...(showAttributeTable === undefined ? {} : { show_attribute_table: sendIf('show_attribute_table', showAttributeTable) }),
       ...(sendDashboard
         ? { dashboard_config: dashboardSavePayload(dashboard, localLayers, savedDashboard) }
         : {}),
@@ -1417,11 +1459,14 @@ export function useBuilderSave(state: SaveState) {
     const settleBookmarks = sendBookmarks && bookmarks ? state.onBookmarksSave?.(bookmarks) : undefined;
     // Set once a PUT carrying the dashboard and bookmarks succeeds; every PUT below does.
     let dashboardStored = false;
+    // Leaving the builder mid-save stops it tracking the map, so the save's
+    // later writes take their version from what it showed when the save began.
+    const writeBasis = captureMapWriteBasis(id);
     const putMap = async (data: MapUpdateRequest) => {
-      const saved = await updateMap.mutateAsync({ id, data });
+      const saved = await updateMap.mutateAsync({ id, data, ...(writeBasis && { basis: writeBasis }) });
       dashboardStored = true;
-      if (savedDescriptionRef && savedDescriptionRef.current === descriptionVisit) {
-        savedDescriptionRef.current.value = sentDescription;
+      if (fieldsVisit && savedFieldsRef?.current === fieldsVisit) {
+        Object.assign(fieldsVisit, current);
       }
       if (notesEditsRef && notesEditsRef.current === notesVisit && sentNotesEdits !== undefined) {
         // Edits that put the text back to what was sent leave nothing unsaved.
@@ -1448,7 +1493,7 @@ export function useBuilderSave(state: SaveState) {
       // reload, and the failed-save toast prompts a retry.
       if (hasDiff(diff)) {
         try {
-          adoptPatched(diff, await patchMapLayers.mutateAsync({ id, diff }));
+          adoptPatched(diff, await patchMapLayers.mutateAsync({ id, diff, ...(writeBasis && { basis: writeBasis }) }));
           commitLayerBaseline();
         } catch (error) {
           // Any failure but a stale diff, a 404/405/501 included, fails the
@@ -1465,7 +1510,10 @@ export function useBuilderSave(state: SaveState) {
             const serverLayerIds = (fresh.layers ?? []).map((l) => l.id);
             const reconciled = reconcileLayerDiffWithServer(diff, serverLayerIds);
             if (hasDiff(reconciled)) {
-              adoptPatched(reconciled, await patchMapLayers.mutateAsync({ id, diff: reconciled }));
+              adoptPatched(
+                reconciled,
+                await patchMapLayers.mutateAsync({ id, diff: reconciled, ...(writeBasis && { basis: writeBasis }) }),
+              );
             }
           } catch {
             throw new StaleLayerDiffError();

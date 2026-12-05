@@ -147,10 +147,8 @@ def test_lazy_route_handler_resolution_strips_root_path():
         "root_path": "/api",
         "headers": [],
     }
-    assert find_route_handler(app.routes, plain) is not None
-    assert find_route_handler(app.routes, prefixed) is find_route_handler(
-        app.routes, plain
-    )
+    assert find_route_handler(app, plain) is not None
+    assert find_route_handler(app, prefixed) is find_route_handler(app, plain)
 
 
 @pytest.mark.anyio

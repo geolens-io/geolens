@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -23,6 +23,20 @@ from tests.test_previous_version_2590 import (
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
 
 _FOLLOWUPS = {"app.processing.ingest.publication.run_publish_followups": AsyncMock()}
+
+
+@pytest.fixture(autouse=True)
+def _replaced_before_the_refusal():
+    """Admit the file replacements of a registered table that earlier releases ran.
+
+    This release refuses them, and installs upgraded from one that didn't still
+    hold the versions they made.
+    """
+    with patch(
+        "app.processing.ingest.tasks_reupload._refuse_operator_relation",
+        new=AsyncMock(),
+    ):
+        yield
 
 
 def _name(prefix: str) -> str:
@@ -239,6 +253,49 @@ async def test_restoring_a_registered_version_binds_it_as_registered(
 
         assert await _names(session, table) == ["New York"]
         assert not await _relation_exists(session, names[1])
+    finally:
+        await _drop_all(session, table, *names)
+
+
+async def test_a_kept_version_with_a_bare_row_restores_without_dropping_the_operators_table(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A kept registered table whose row records nothing keeps its upload binding, and a delete still leaves it.
+
+    A bare row could be a file's, so the restore doesn't register it; the
+    live row's NULL format keeps a delete from dropping the table.
+    """
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    table = _name("reg_bare_row")
+    await _operator_table(session, table)
+    dataset = await _register(client, admin_auth_header, table)
+    names = _kept_names(dataset, 1, 2)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        # The row an upgrade wrote for a version kept before versions had rows.
+        await session.execute(
+            text(
+                "UPDATE catalog.dataset_versions SET source_filename = NULL, "
+                "source_format = NULL, feature_count = NULL, srid = NULL, "
+                "geometry_type = NULL, file_hash = NULL, original_srid = NULL, "
+                "is_3d = NULL, n_dims = NULL, column_info = NULL, "
+                "geometry_columns = NULL, uploaded_by = NULL "
+                "WHERE dataset_id = :id AND version_number = 1"
+            ),
+            {"id": dataset.id},
+        )
+        await session.commit()
+
+        await _restore(client, admin_auth_header, session, dataset, 1, **_FOLLOWUPS)
+
+        binding = await _binding(session, dataset.id)
+        assert binding.source_format == "geojson"
+        assert binding.origin_ref["kind"] == "upload"
+
+        await _delete(client, admin_auth_header, session, dataset)
+
+        assert await _names(session, table) == ["New York"]
     finally:
         await _drop_all(session, table, *names)
 

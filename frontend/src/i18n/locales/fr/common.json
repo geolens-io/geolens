@@ -265,6 +265,7 @@
     "jobFailureSourceCountMismatch": "L'actualisation a lu un nombre d'entités différent de celui que la source déclare contenir : rien n'a été publié.",
     "reuploadOriginChanged": "La source de ce jeu de données a changé pendant la préparation du remplacement, rien n'a donc été mis en file d'attente. Vérifiez la source du jeu de données avant de remplacer ses données.",
     "reuploadPointCloudUnsupported": "Les jeux de données de nuage de points ne peuvent pas être remplacés par un rechargement. Téléversez le nouveau nuage de points comme un nouveau jeu de données.",
+    "reuploadRegisteredTableUnsupported": "Ce jeu de données lit une table enregistrée depuis la base de données : ses données ne peuvent donc pas être remplacées depuis un fichier ni depuis un service. Modifiez les données dans cette table, ou ajoutez les nouvelles données comme un nouveau jeu de données.",
     "reuploadTilesetUnsupported": "Les jeux de données 3D Tiles ne peuvent pas être remplacés par un rechargement. Téléversez le nouveau jeu de tuiles comme un nouveau jeu de données.",
     "reuploadUnsupported": "Les jeux de données de ce type ne peuvent pas être remplacés par un rechargement. Téléversez les nouvelles données comme un nouveau jeu de données.",
     "unknownLayers": "Ces couches sont introuvables dans le fichier importé : {{layers}}.",

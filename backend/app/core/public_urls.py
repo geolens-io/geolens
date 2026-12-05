@@ -311,11 +311,9 @@ def _is_env_only() -> bool:
 def _request_host_origin(request: Request) -> str | None:
     """``scheme://host`` the request reached GeoLens at, from the proxy headers."""
     # Chained proxies append to these headers; the first element is the client's.
-    scheme = (
-        request.headers.get("x-forwarded-proto", request.url.scheme)
-        .split(",")[0]
-        .strip()
-    )
+    scheme = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if scheme not in ("http", "https"):
+        scheme = request.url.scheme
     host = (
         request.headers.get("x-forwarded-host", request.headers.get("host", ""))
         .split(",")[0]

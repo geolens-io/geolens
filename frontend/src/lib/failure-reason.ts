@@ -50,6 +50,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   raster_multiple_images: 'errors.jobFailureRasterMultipleImages',
   raster_too_large: 'errors.uploadRasterTooLarge',
   refresh_origin_unsupported: 'errors.jobFailureRefreshOriginUnsupported',
+  registered_table_reupload_unsupported: 'errors.reuploadRegisteredTableUnsupported',
   review_required: 'errors.jobFailureReviewRequired',
   scheduled_claim_expired: 'errors.jobFailureScheduledClaimExpired',
   scheduled_execution_timeout: 'errors.jobFailureScheduledExecutionTimeout',

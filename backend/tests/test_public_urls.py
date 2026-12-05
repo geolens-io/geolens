@@ -111,6 +111,46 @@ def test_request_origin_takes_the_first_element_of_chained_proxy_headers() -> No
     )
 
 
+def test_request_origin_ignores_an_empty_trailing_element() -> None:
+    request = _make_request(
+        headers={
+            "x-forwarded-proto": "https, ",
+            "x-forwarded-host": "maps.example.com, ",
+        },
+        scheme="http",
+    )
+
+    assert (
+        public_urls._request_origin_decision(request)[0] == "https://maps.example.com"
+    )
+
+
+@pytest.mark.parametrize(
+    "proto", [", https", "javascript", "https://attacker.example/?"]
+)
+def test_request_origin_falls_back_to_the_request_scheme_for_a_malformed_proto(
+    proto: str,
+) -> None:
+    request = _make_request(
+        headers={"x-forwarded-proto": proto, "x-forwarded-host": "maps.example.com"},
+        scheme="http",
+    )
+
+    assert public_urls._request_origin_decision(request)[0] == "http://maps.example.com"
+
+
+def test_request_origin_falls_back_when_the_first_forwarded_host_is_empty() -> None:
+    request = _make_request(
+        headers={"x-forwarded-host": ", maps.example.com"}, netloc="catalog.internal"
+    )
+
+    assert public_urls._request_origin_decision(request) == (None, False)
+    assert (
+        public_urls.resolve_public_api_url(None, None, None, request=request)
+        == "https://catalog.internal"
+    )
+
+
 def test_request_origin_returns_none_without_host() -> None:
     assert (
         public_urls._request_origin_decision(

@@ -23,6 +23,7 @@ import {
   vectorTileUrlForClients,
 } from '@/lib/dataset-access';
 import { authenticatedDownload } from '@/api/datasets';
+import { API_BASE } from '@/lib/constants';
 import type { DatasetVisibility, DistributionResponse } from '@/types/api';
 
 interface DistributionsListProps {
@@ -107,7 +108,13 @@ function CopyableUrl({
     if (downloading) return;
     setDownloading(true);
     try {
-      await authenticatedDownload(resolvedUrl, distributionFilename(distribution, datasetTitle));
+      // A relative url is fetched through this app's own API base: the public
+      // API URL can name another origin (a different host, or a dev server),
+      // which would make the fetch cross-origin.
+      const target = isAbsoluteUrl(distribution.url)
+        ? resolvedUrl
+        : `${API_BASE}${distribution.url}`;
+      await authenticatedDownload(target, distributionFilename(distribution, datasetTitle));
     } catch (err) {
       toast.error(
         err instanceof Error

@@ -265,6 +265,7 @@
     "jobFailureSourceCountMismatch": "La actualización leyó un número de entidades distinto del que la fuente declara contener, así que no se publicó nada.",
     "reuploadOriginChanged": "La fuente de este conjunto de datos cambió mientras se preparaba el reemplazo, así que no se puso nada en cola. Revisa la fuente del conjunto de datos antes de reemplazar sus datos.",
     "reuploadPointCloudUnsupported": "Los conjuntos de datos de nube de puntos no se pueden reemplazar volviendo a subir un archivo. Sube la nueva nube de puntos como un conjunto de datos nuevo.",
+    "reuploadRegisteredTableUnsupported": "Este conjunto de datos lee una tabla registrada desde la base de datos, así que sus datos no se pueden reemplazar desde un archivo ni desde un servicio. Cambia los datos en esa tabla, o añade los datos nuevos como un conjunto de datos nuevo.",
     "reuploadTilesetUnsupported": "Los conjuntos de datos 3D Tiles no se pueden reemplazar volviendo a subir un archivo. Sube el nuevo conjunto de teselas como un conjunto de datos nuevo.",
     "reuploadUnsupported": "Los conjuntos de datos de este tipo no se pueden reemplazar volviendo a subir un archivo. Sube los datos nuevos como un conjunto de datos nuevo.",
     "unknownLayers": "No se encontraron estas capas en el archivo subido: {{layers}}.",

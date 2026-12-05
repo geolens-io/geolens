@@ -7,11 +7,15 @@ from functools import partial, wraps
 
 import structlog
 from sqlalchemy import exists, select, text, update
+from sqlalchemy.orm import joinedload
 
 from app.core.db.tenant_session import tenant_task
 from app.core.failure_reason import FixedReason, failure_code, redact_failure_reason
 from app.core import geometry_build_errors
-from app.core.upload_errors import geometry_loss_refusal
+from app.core.upload_errors import (
+    REGISTERED_TABLE_REUPLOAD_MESSAGE,
+    geometry_loss_refusal,
+)
 from app.core.url_redaction import scrub_secret_from_exception
 from app.platform.catalog_locks import (
     CATALOG_LOCK_CONFLICT_CODE,
@@ -24,6 +28,7 @@ from app.platform.dataset_origin import (
     bound_pointer,
     classify_origin,
     clear_source_probe_state,
+    operator_owns_live_relation,
     restamp,
     service_layer_identity,
     still_bound,
@@ -280,6 +285,8 @@ async def _hold_live_table(session, dataset, *, schema: str) -> None:
             "n_dims",
             "current_version",
             "data_revision",
+            "origin_ref",
+            "source_format",
         ],
     )
 
@@ -565,6 +572,48 @@ async def _staged_input_needed_elsewhere(job_id: str, file_path: str) -> bool:
         return True
 
 
+_REGISTERED_TABLE_REUPLOAD = FixedReason(
+    REGISTERED_TABLE_REUPLOAD_MESSAGE, code="registered_table_reupload_unsupported"
+)
+_REGISTERED_TABLE_REFUSAL = Failure(
+    _REGISTERED_TABLE_REUPLOAD.code,
+    reason=_REGISTERED_TABLE_REUPLOAD,
+    refused=True,
+    expected=True,
+)
+
+
+class RegisteredTableReplaceRefused(Exception):
+    """A replacement reached a dataset whose live table the operator owns."""
+
+
+async def _refuse_operator_relation(session, dataset) -> None:
+    if await operator_owns_live_relation(
+        session, dataset, schema=_current_tenant_schema()
+    ):
+        raise RegisteredTableReplaceRefused
+
+
+async def _refuse_operator_relation_before_fetch(dataset_id) -> None:
+    """Refuse before anything is downloaded or staged.
+
+    For a job a door admitted before the doors refused a registered table,
+    and for a manifest replacement, which skips them.
+    """
+    from app.core.db import async_session
+    from app.platform.extensions import get_processing_port
+
+    Dataset = get_processing_port().get_dataset_orm_class()
+    async with async_session() as session:
+        dataset = await session.scalar(
+            select(Dataset)
+            .options(joinedload(Dataset.record))
+            .where(Dataset.id == dataset_id)
+        )
+        if dataset is not None:
+            await _refuse_operator_relation(session, dataset)
+
+
 class _FileReupload(_LiveComparison):
     """A browser upload's bytes, loaded by ogr2ogr into this attempt's table."""
 
@@ -630,6 +679,7 @@ class _FileReupload(_LiveComparison):
         from app.processing.ingest.ogr import build_pg_conn_str, run_ogr2ogr
         from app.processing.ingest.service import resolve_file_path
 
+        await _refuse_operator_relation_before_fetch(self.dataset_id)
         self.file_path = await resolve_file_path(self.file_path, self.job_id)
         async with async_session() as session:
             try:
@@ -783,6 +833,9 @@ class _FileReupload(_LiveComparison):
     async def _verify(self, session, dataset) -> Verdict:
         schema = _current_tenant_schema()
         await _hold_live_table(session, dataset, schema=schema)
+        # Asked again of the row the hold re-read: a restore since the fetch
+        # may have put the operator's table back.
+        await _refuse_operator_relation(session, dataset)
         self.live_geometry_types = await _held_live_geometry_types(
             session, dataset, self.live_scan, schema=schema
         )
@@ -952,6 +1005,8 @@ class _FileReupload(_LiveComparison):
 
         if self.refused:
             return Failure("validation_failed", refused=True)
+        if isinstance(exc, RegisteredTableReplaceRefused):
+            return _REGISTERED_TABLE_REFUSAL
         if isinstance(exc, MissingCrsError):
             # Its own code: check_missing_crs's text ends with the SRID override
             # remedy, which the vector gate's missing_crs sentence lacks.
@@ -1527,6 +1582,7 @@ class _ServiceReupload(_LiveComparison):
         from app.processing.ingest import tasks_vector as _tv
         from app.processing.ingest.ogr import IngestionError, build_pg_conn_str
 
+        await _refuse_operator_relation_before_fetch(self.dataset_id)
         self.source_url_value = _require_service_source_url(
             self.job_source_url or self.source_url
         )
@@ -1744,6 +1800,8 @@ class _ServiceReupload(_LiveComparison):
     async def _verify(self, session, dataset) -> Verdict:
         schema = _current_tenant_schema()
         await _hold_live_table(session, dataset, schema=schema)
+        # Asked again of the row the hold re-read, as the file replacement does.
+        await _refuse_operator_relation(session, dataset)
         self.live_geometry_types = await _held_live_geometry_types(
             session, dataset, self.live_scan, schema=schema
         )
@@ -1947,6 +2005,8 @@ class _ServiceReupload(_LiveComparison):
         # Exact-value scrub first, in place, before anything reads `exc`: only
         # this task knows the credential's literal value.
         scrub_secret_from_exception(exc, self.token)
+        if isinstance(exc, RegisteredTableReplaceRefused):
+            return _REGISTERED_TABLE_REFUSAL
         return Failure(
             _service_refresh_error_code(exc),
             feature_count_after=self.measured_feature_count,

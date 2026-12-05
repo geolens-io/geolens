@@ -543,14 +543,19 @@ async def test_only_a_full_key_may_share(client: AsyncClient, owned):
     }
 
 
-async def test_an_admins_publish_key_lists_only_the_admins_own_groups(
-    client: AsyncClient, admin_auth_header: dict, owned
+@pytest.mark.parametrize("scope", ["publish", "map_author"])
+async def test_an_admins_restricted_key_lists_only_the_admins_own_groups(
+    client: AsyncClient, admin_auth_header: dict, owned, scope
 ):
-    publish = await _mint_key(client, admin_auth_header, "publish")
+    key = await _mint_key(client, admin_auth_header, scope)
+    full = await _mint_key(client, admin_auth_header, "full")
 
-    as_key = await client.get("/groups/mine/", params={"limit": 200}, headers=publish)
+    as_key = await client.get("/groups/mine/", params={"limit": 200}, headers=key)
+    as_full = await client.get("/groups/mine/", params={"limit": 200}, headers=full)
     as_admin = await client.get("/groups/mine/", headers=admin_auth_header)
 
     assert as_key.status_code == 200, as_key.text
     assert owned["other"] not in {g["id"] for g in as_key.json()["groups"]}
     assert as_key.json()["total"] < as_admin.json()["total"]
+    assert owned["other"] in {g["id"] for g in as_full.json()["groups"]}
+    assert as_full.json()["total"] == as_admin.json()["total"]

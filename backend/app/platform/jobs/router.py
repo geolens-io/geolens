@@ -27,7 +27,11 @@ from app.modules.auth.dependencies import (
 )
 from app.processing.ingest.schemas import UploadResponse
 from app.processing.ingest.service import queue_ingest_job
-from app.platform.request_credential import is_publish_key, refuse_publish_key
+from app.platform.request_credential import (
+    is_publish_key,
+    refuse_publish_key,
+    withholds_admin_reads,
+)
 from app.platform.extensions import get_permission_extension
 from app.platform.jobs.attempt_tables import (
     RetryClearance,
@@ -178,12 +182,12 @@ async def _may_read_job(
     file replacement it was accepted from; anyone else follows the permission
     policy.
 
-    A publish key reads only those two kinds of job, whatever its owner may
-    read.
+    A publish or map_author key reads only those two kinds of job, whatever
+    its owner may read.
     """
     if user.id in (job.created_by, held_run_submitter(job)):
         return True
-    if is_publish_key(db):
+    if withholds_admin_reads(db):
         return False
     return await _can_access_another_users_job(
         request, db, user, job, log_denial=log_denial
@@ -918,10 +922,11 @@ async def get_job_status_by_dataset(
     # The gate above is a VISIBILITY check; it says nothing about whose job
     # row this is. The creator keeps the full payload (the import flow polls
     # this route); everyone else goes through the provenance predicate
-    # ``list_dataset_refresh_runs`` applies to this text, except a publish key,
-    # which reads only its owner's jobs in full.
+    # ``list_dataset_refresh_runs`` applies to this text, except a publish or
+    # map_author key, which reads only its owner's jobs in full.
     include_detail = job.created_by == user.id or (
-        not is_publish_key(db) and can_view_dataset_provenance(record, user, user_roles)
+        not withholds_admin_reads(db)
+        and can_view_dataset_provenance(record, user, user_roles)
     )
     return await _job_to_status_response(job, include_detail=include_detail)
 

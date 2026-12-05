@@ -992,6 +992,10 @@ NAME_ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
         "hands the database ref and pointer to _write_reupload_catalog, which "
         "stamps them through restamp",
     ),
+    ("app/processing/ingest/tasks_reupload.py", "_hold_live_table"): (
+        1,
+        "session.refresh() reloads the binding the swap's refusal reads",
+    ),
     ("app/processing/ingest/tasks_reupload.py", "_FileReupload.write"): (
         1,
         "hands the upload ref to _write_reupload_catalog, which stamps it through restamp",

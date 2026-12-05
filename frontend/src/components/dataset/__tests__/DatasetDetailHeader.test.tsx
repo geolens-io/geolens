@@ -253,4 +253,65 @@ describe('DatasetDetailHeader', () => {
     const drawItem = screen.getByRole('menuitem', { name: 'DRAW' });
     expect(drawItem).toHaveAttribute('title', 'Draw on this dataset');
   });
+
+  it('keeps a primary action with a reason focusable and inert, and shows the reason', async () => {
+    const user = userEvent.setup();
+    const editHandler = vi.fn();
+
+    render(
+      <DatasetDetailHeader
+        title="Test Dataset"
+        actions={[
+          createAction('edit', 1, editHandler, {
+            disabled: true,
+            disabledReason: 'Not for this dataset.',
+          }),
+        ]}
+      />,
+    );
+
+    const edit = screen.getByRole('button', { name: 'EDIT' });
+    await user.tab();
+    expect(edit).toHaveFocus();
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    expect(edit).toHaveAccessibleDescription('Not for this dataset.');
+    await user.click(edit);
+    await user.keyboard('{Enter}');
+    expect(editHandler).not.toHaveBeenCalled();
+    expect(screen.getByText('Not for this dataset.', { ignore: '.sr-only' })).toBeVisible();
+  });
+
+  it('lets the arrow keys reach an overflow action with a reason, which does nothing', async () => {
+    const user = userEvent.setup();
+    const deleteHandler = vi.fn();
+
+    render(
+      <DatasetDetailHeader
+        title="Test Dataset"
+        actions={[
+          createAction('edit', 1, vi.fn()),
+          createAction('draw', 2, vi.fn()),
+          createAction('delete', 3, deleteHandler, {
+            disabled: true,
+            disabledReason: 'Not for this dataset.',
+          }),
+        ]}
+      />,
+    );
+
+    screen.getByRole('button', { name: /more actions/i }).focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{ArrowDown}');
+
+    const item = screen.getByRole('menuitem', { name: 'DELETE' });
+    expect(item).toHaveFocus();
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveAccessibleDescription('Not for this dataset.');
+    expect(item).toHaveTextContent('Not for this dataset.');
+
+    await user.keyboard('{Enter}');
+    expect(deleteHandler).not.toHaveBeenCalled();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
 });

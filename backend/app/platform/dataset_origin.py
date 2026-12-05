@@ -42,7 +42,7 @@ from typing import Any, Literal, NamedTuple
 from sqlalchemy import and_
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
+from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.platform.portal_link import (
     LOSS_LINK_UNSUPPORTED,
     LOSS_PORTAL_URL_DOMAIN_MISMATCH,
@@ -358,6 +358,24 @@ async def geolens_owns_live_relation(
         )
     ).first()
     return recorded is None or geolens_owns_table(recorded.source_format, None, None)
+
+
+async def operator_owns_live_relation(
+    session: Any, dataset: Any, *, schema: str
+) -> bool:
+    """Whether a feature dataset's live relation is one an operator registered.
+
+    A replacement, from a file or a service, would rename that relation out
+    of its name. Answers from the live relation and its version row as well
+    as the binding: a restore of a registered version once left an upload
+    binding over the operator's table.
+    """
+    record_type = dataset.record.record_type
+    if not capabilities(record_type).feature_table:
+        return False
+    return not await geolens_owns_live_relation(
+        session, dataset, schema=schema, record_type=record_type
+    )
 
 
 def service_auth_required(origin_ref: Any) -> bool:

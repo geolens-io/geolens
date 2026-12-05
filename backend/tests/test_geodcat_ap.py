@@ -187,7 +187,9 @@ async def test_single_record_geodcat_ap_iso_field_mapping(
         == "Derived from open data sources"
     )
     # Maintenance frequency
-    assert data["dcterms:accrualPeriodicity"] == "annually"
+    assert data["dcterms:accrualPeriodicity"] == {
+        "@id": "http://publications.europa.eu/resource/authority/frequency/ANNUAL"
+    }
     # Constraints
     assert data["dcterms:accessRights"]["rdfs:label"] == "Public access, no limitations"
     assert data["dcterms:rights"]["rdfs:label"] == "Attribution required"
@@ -244,7 +246,7 @@ async def test_single_record_geodcat_ap_pointofcontact_role(
     contacts = data["dcat:contactPoint"]
     assert contacts[0]["@type"] == "vcard:Kind"
     assert contacts[0]["vcard:fn"] == "Jane Doe"
-    assert contacts[0]["vcard:hasEmail"] == "mailto:jane@example.com"
+    assert contacts[0]["vcard:hasEmail"] == {"@id": "mailto:jane@example.com"}
 
 
 @pytest.mark.anyio
@@ -266,7 +268,7 @@ async def test_single_record_geodcat_ap_custodian_role(
     custodian = data["geodcat:custodian"]
     assert custodian["@type"] == "foaf:Agent"
     assert custodian["foaf:name"] == "Jane Doe"
-    assert custodian["foaf:mbox"] == "mailto:jane@example.com"
+    assert custodian["foaf:mbox"] == {"@id": "mailto:jane@example.com"}
     # custodian is not a contactPoint
     assert "dcat:contactPoint" not in data
 
@@ -555,7 +557,9 @@ async def test_geodcat_ap_round_trip_after_edit(
     data = resp.json()
     assert data["dcterms:title"]["@value"] == "RoundTrip Edited"
     assert data["dcterms:provenance"]["rdfs:label"]["@value"] == "Re-derived after edit"
-    assert data["dcterms:accrualPeriodicity"] == "monthly"
+    assert data["dcterms:accrualPeriodicity"] == {
+        "@id": "http://publications.europa.eu/resource/authority/frequency/MONTHLY"
+    }
 
     # The edited output still validates.
     val = await client.get(

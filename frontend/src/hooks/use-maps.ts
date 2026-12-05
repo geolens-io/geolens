@@ -37,7 +37,7 @@ import { toast } from 'sonner';
 import i18n from '@/i18n/i18n';
 import { useAnalysisAddedStore } from '@/stores/analysis-job-store';
 import { ApiError } from '@/api/client';
-import { isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
+import { isStaleWriteError, toastMapWriteConflict, type MapWriteBasis } from '@/lib/builder/map-write-version';
 
 
 
@@ -194,8 +194,8 @@ export function toastMapWriteFailed(err: unknown, failedKey: string): void {
 export function useUpdateMap() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: MapUpdateRequest }) =>
-      updateMap(id, data),
+    mutationFn: ({ id, data, basis }: { id: string; data: MapUpdateRequest; basis?: MapWriteBasis }) =>
+      updateMap(id, data, basis),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.id) });
       qc.invalidateQueries({ queryKey: queryKeys.maps.all });
@@ -218,8 +218,8 @@ export function useUpdateMap() {
 export function usePatchMapLayers() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, diff }: { id: string; diff: MapLayerDiffRequest }) =>
-      patchMapLayers(id, diff),
+    mutationFn: ({ id, diff, basis }: { id: string; diff: MapLayerDiffRequest; basis?: MapWriteBasis }) =>
+      patchMapLayers(id, diff, basis),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.id) });
       qc.invalidateQueries({ queryKey: queryKeys.maps.all });
@@ -324,8 +324,10 @@ export function useUploadMapIcon() {
 export function useRemoveLayer() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ mapId, layerId }: { mapId: string; layerId: string }) =>
-      removeLayerFromMapApi(mapId, layerId),
+    // The basis is taken when the user acts: a delete paused while offline
+    // runs when the connection returns, maybe after the builder left the map.
+    mutationFn: ({ mapId, layerId, basis }: { mapId: string; layerId: string; basis?: MapWriteBasis }) =>
+      removeLayerFromMapApi(mapId, layerId, basis),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.mapId) });
       invalidateMapHistory(qc, variables.mapId);

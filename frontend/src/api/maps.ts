@@ -36,7 +36,7 @@ import { translateApiErrorDetail } from '@/lib/error-map';
 import i18n from '@/i18n/i18n';
 import { normalizeLayerStyleState } from '@/lib/normalize-style-config';
 import { normalizeSavedMap } from '@/lib/normalize-saved-map';
-import { runMapWrite } from '@/lib/builder/map-write-version';
+import { runMapWrite, type MapWriteBasis } from '@/lib/builder/map-write-version';
 
 type ShareExpirationPresetDays = 1 | 7 | 30 | 90;
 
@@ -127,6 +127,7 @@ export async function createMap(data: MapCreateRequest): Promise<MapResponse> {
 export async function updateMap(
   id: string,
   data: MapUpdateRequest,
+  basis?: MapWriteBasis,
 ): Promise<MapResponse> {
   return runMapWrite(
     id,
@@ -136,6 +137,7 @@ export async function updateMap(
         body: JSON.stringify(withExpected(data, expectedUpdatedAt)),
       }),
     (saved) => saved?.updated_at,
+    basis,
   );
 }
 
@@ -154,6 +156,7 @@ function expectedQuery(expectedUpdatedAt: string | undefined): string {
 export async function patchMapLayers(
   id: string,
   diff: MapLayerDiffRequest,
+  basis?: MapWriteBasis,
 ): Promise<MapResponse> {
   const resp = await runMapWrite(
     id,
@@ -163,6 +166,7 @@ export async function patchMapLayers(
         body: JSON.stringify(withExpected(diff, expectedUpdatedAt)),
       }),
     (patched) => patched?.updated_at,
+    basis,
   );
   if (resp.layers) {
     for (const l of resp.layers) {
@@ -213,6 +217,7 @@ export async function addLayerToMapApi(
 export async function removeLayerFromMapApi(
   mapId: string,
   layerId: string,
+  basis?: MapWriteBasis,
 ): Promise<void> {
   await runMapWrite(
     mapId,
@@ -224,17 +229,30 @@ export async function removeLayerFromMapApi(
           { method: 'DELETE' },
         );
       } catch (err) {
-        // The layer is already gone, so the removal is done and the map is
-        // as the precondition left it. Restoring the row would make the next
-        // save add it back.
-        if (err instanceof ApiError && err.status === 404 && err.body === 'Layer not found') {
+        // The route answers 404 for a missing map or a missing layer, with no
+        // code to tell them apart. Unless the map itself reads as gone, the
+        // layer is: the removal is done and the map is as the precondition
+        // left it. Restoring the row would make the next save add it back.
+        if (err instanceof ApiError && err.status === 404 && !(await mapGone(mapId))) {
           return expectedUpdatedAt ?? null;
         }
         throw err;
       }
     },
     (updatedAt) => updatedAt,
+    basis,
   );
+}
+
+// Only a 404 or 403 says so; a read that fails for another reason leaves the
+// layer's removal standing.
+async function mapGone(mapId: string): Promise<boolean> {
+  try {
+    await apiFetch(`/maps/${encodeURIComponent(mapId)}`);
+    return false;
+  } catch (err) {
+    return err instanceof ApiError && (err.status === 404 || err.status === 403);
+  }
 }
 
 /**

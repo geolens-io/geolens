@@ -160,6 +160,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     dashboard: { panel: 'right', widgets: [] },
     localLayers: [],
     localName: 'A11Y Test Map',
+    savedFieldsRef: { current: {} },
     setLocalName: vi.fn(),
     localDescription: '',
     setLocalDescription: vi.fn(),

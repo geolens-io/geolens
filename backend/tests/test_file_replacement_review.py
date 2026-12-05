@@ -717,8 +717,18 @@ async def test_a_type_added_after_the_live_scan_holds_a_replacement_for_review(
         text(f"ALTER TABLE {live} ALTER COLUMN geom TYPE geometry")
     )
     if registered:
+        # An analysis output: registered, and the one kind a file may replace.
         await harness.session.execute(
-            update(Dataset).where(Dataset.id == dataset.id).values(source_format=None)
+            update(Dataset)
+            .where(Dataset.id == dataset.id)
+            .values(
+                source_format=None,
+                origin_ref={
+                    "kind": "postgis",
+                    "table_name": f"data.{dataset.table_name}",
+                    "managed": True,
+                },
+            )
         )
     await harness.session.commit()
     real = tasks_reupload._live_geometry_types

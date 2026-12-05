@@ -20,6 +20,7 @@ import {
   clearPersistedFolderGroup,
   pruneEmptyFolderGroups,
 } from '@/components/builder/folder-groups';
+import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { reconcileColorClassification } from '@/lib/color-ramps';
 import { bulkDeleteLayersApi } from '@/api/maps';
 import { toastMapWriteFailed } from '@/hooks/use-maps';
@@ -85,6 +86,8 @@ interface UseBulkLayerActionsParams {
   pendingRemovalsRef: React.RefObject<Set<string>>;
   /** The layers of the latest map detail the builder took as its base. */
   acceptedLayersRef: React.RefObject<MapLayerResponse[]>;
+  /** Folder ids the user deleted; a refused delete never brings them back. */
+  deletedFoldersRef: React.RefObject<Set<string>>;
 }
 
 // Failure-path restore that doesn't clobber concurrent edits. Restoring the
@@ -118,26 +121,42 @@ export function layersStillOnServer(
   return { ids: kept, from: latest };
 }
 
+/** `current` with the failed rows of `previous` put back, and any folder of
+ *  theirs that is gone unless the user deleted it (`deletedFolders`): a
+ *  removal that emptied a folder pruned it, and so may an earlier pending
+ *  removal from the same folder. A returning row whose folder the user deleted
+ *  comes back at the top level. */
 export function restoreFailedLayers(
   current: MapLayerResponse[],
   previous: MapLayerResponse[],
   failedIds: Set<string>,
+  deletedFolders: ReadonlySet<string>,
 ): MapLayerResponse[] {
   const currentIds = new Set(current.map((l) => l.id));
-  const toRestore = previous.filter((l) => {
-    if (currentIds.has(l.id)) return false;
-    if (failedIds.has(l.id)) return true;
-    // Restore a pruned empty-group container whose failed child is returning.
-    return (
-      (l as GroupedLayer).layer_type === 'group:folder' &&
-      previous.some(
-        (child) =>
-          failedIds.has(child.id) &&
-          !currentIds.has(child.id) &&
-          (child as GroupedLayer).parent_group_id === l.id,
+  const restoredFolders = new Set(
+    previous
+      .filter(
+        (l) =>
+          isFolderGroupLayer(l) &&
+          !deletedFolders.has(l.id) &&
+          !currentIds.has(l.id) &&
+          previous.some(
+            (child) =>
+              failedIds.has(child.id) &&
+              !currentIds.has(child.id) &&
+              (child as GroupedLayer).parent_group_id === l.id,
+          ),
       )
-    );
-  });
+      .map((l) => l.id),
+  );
+  const toRestore = previous
+    .filter((l) => !currentIds.has(l.id) && (failedIds.has(l.id) || restoredFolders.has(l.id)))
+    .map((l) => {
+      const parent = (l as GroupedLayer).parent_group_id;
+      return parent && !currentIds.has(parent) && !restoredFolders.has(parent)
+        ? ({ ...l, parent_group_id: null, style_config: clearPersistedFolderGroup(l.style_config) } as MapLayerResponse)
+        : l;
+    });
   if (toRestore.length === 0) return current;
 
   const prevIndex = new Map(previous.map((l, i) => [l.id, i] as const));
@@ -177,6 +196,7 @@ export function useBulkLayerActions({
   copiedStyleRef,
   pendingRemovalsRef,
   acceptedLayersRef,
+  deletedFoldersRef,
 }: UseBulkLayerActionsParams) {
   const { t } = useTranslation('builder');
   const queryClient = useQueryClient();
@@ -503,7 +523,21 @@ export function useBulkLayerActions({
       if (visitRef.current !== issuedIn) {
         // The builder left this map, or left and came back, so the draft on
         // screen isn't the one this delete started from: refetch instead of
-        // restoring layers into it.
+        // restoring layers into it. Rows the server confirmed deleted still
+        // leave the draft and both baselines; ids are unique across maps, so
+        // this is safe whichever map is open now.
+        const deletedIds = new Set(result?.deleted ?? []);
+        if (deletedIds.size > 0) {
+          savedLayerBaselineRef.current = pruneEmptyFolderGroups(
+            savedLayerBaselineRef.current.filter((l) => !deletedIds.has(l.id)),
+          );
+          saveBaselineSyncRef.current?.remove(deletedIds);
+          setLocalLayers((current) =>
+            current.some((l) => deletedIds.has(l.id))
+              ? pruneEmptyFolderGroups(current.filter((l) => !deletedIds.has(l.id))).map((l, i) => ({ ...l, sort_order: i }))
+              : current,
+          );
+        }
         void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
         if (result) toast.error(t('bulkActions.deleteRollback'));
         return false;
@@ -511,7 +545,7 @@ export function useBulkLayerActions({
 
       if (!result) {
         const restore = stillOnServer(idsToDeleteSet);
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
         if (clearedTerrainOnBulk) restoreTerrain();
         return false;
       }
@@ -522,7 +556,7 @@ export function useBulkLayerActions({
         // survive, or the next save diff would DELETE the just-added layer.
         const restore = stillOnServer(idsToDeleteSet);
         setLocalLayers((current) =>
-          restoreFailedLayers(current, restore.from, restore.ids),
+          restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current),
         );
         // Nothing was actually deleted, so restore terrain_config too.
         if (clearedTerrainOnBulk) restoreTerrain();
@@ -554,6 +588,7 @@ export function useBulkLayerActions({
           current.filter((l) => !deletedIds.has(l.id)),
           restore.from,
           restore.ids,
+          deletedFoldersRef.current,
         ),
       );
       // The optimistic terrain clear assumed the whole batch was deleted.
@@ -600,6 +635,7 @@ export function useBulkLayerActions({
     queryClient,
     pendingRemovalsRef,
     acceptedLayersRef,
+    deletedFoldersRef,
   ]);
   handleBulkDeleteRef.current = handleBulkDelete;
 

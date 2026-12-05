@@ -424,6 +424,7 @@
     "jobFailureSourceCountMismatch": "刷新读取的要素数量与数据源声明的数量不同，因此未发布任何内容。",
     "reuploadOriginChanged": "在准备替换数据期间，此数据集的数据源发生了变化，因此未将任何任务加入队列。请在替换数据前检查该数据集的数据源。",
     "reuploadPointCloudUnsupported": "点云数据集不支持重新上传。请将新的点云作为新数据集上传。",
+    "reuploadRegisteredTableUnsupported": "此数据集读取的是从数据库注册的表，因此无法用文件或服务替换其数据。请直接修改该表中的数据，或将新数据添加为新数据集。",
     "reuploadTilesetUnsupported": "3D Tiles 数据集不支持重新上传。请将新的瓦片集作为新数据集上传。",
     "reuploadUnsupported": "此类数据集不支持重新上传。请将新数据作为新数据集上传。",
     "unknownLayers": "上传的文件中未找到这些图层：{{layers}}。",
