@@ -44,7 +44,9 @@ UUID, so two people only share a key when one copied the other's project.
 
 Only an item's owner can publish to its key, an admin included, for maps as for
 datasets. An admin who needs to update someone else's item transfers it first;
-until then a publish to that key gets `A050`.
+until then a publish to that key is refused: a map answers `A050`, and a
+dataset answers with the "belongs to a dataset or apply you don't own" message,
+which carries no `A050` code.
 
 Since a key outlives a transfer, whoever owns the map now controls what the
 next publish under that key does to it.
