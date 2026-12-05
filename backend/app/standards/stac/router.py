@@ -119,6 +119,12 @@ _STAC_MAX_LIMIT = 200
 # than 32,767 of them.
 _STAC_MAX_LIST_ITEMS = 1000
 
+# A followed link becomes a request line. nginx's 16 KB header buffers and the
+# 8 KB request-line limits common in other proxies take this length with room
+# to spare. Below it, a POST search keeps GET links, because a client that
+# ignores `method` would page an unfiltered catalog from a POST link's bare href.
+_STAC_GET_LINK_MAX_CHARS = 4096
+
 # STAC Items must be collection-scoped to remain browsable by machine clients.
 # This virtual collection does not create or mutate a catalog Collection; it is
 # a deterministic protocol view over published raster/VRT datasets with no
@@ -1480,53 +1486,56 @@ def _build_search_links(
     collections: str | list[str] | None = None,
     ids: str | list[str] | None = None,
     intersects: str | dict | None = None,
+    post: bool = False,
 ) -> list[StacLink]:
-    """Build pagination and navigation links for STAC search results."""
+    """Build pagination and navigation links for STAC search results.
+
+    A POST search whose GET link would be longer than
+    ``_STAC_GET_LINK_MAX_CHARS`` gets a POST link instead, whose ``body``
+    repeats the request with that page's offset.
+    """
     search_href = f"{stac_api_url}/search"
-    active_params: dict[str, str] = {}
-    if bbox is not None:
-        active_params["bbox"] = (
-            bbox if isinstance(bbox, str) else ",".join(str(v) for v in bbox)
-        )
-    if datetime_str:
-        active_params["datetime"] = datetime_str
-    if collections:
-        active_params["collections"] = (
-            collections if isinstance(collections, str) else ",".join(collections)
-        )
-    if ids:
-        active_params["ids"] = ids if isinstance(ids, str) else ",".join(ids)
-    if intersects is not None:
-        active_params["intersects"] = (
-            intersects if isinstance(intersects, str) else json.dumps(intersects)
-        )
+    filters: dict = {
+        "bbox": bbox,
+        "datetime": datetime_str or None,
+        "collections": collections or None,
+        "ids": ids or None,
+        "intersects": intersects,
+    }
+    filters = {key: value for key, value in filters.items() if value is not None}
+
+    params: dict[str, str] = {}
+    for key, value in filters.items():
+        if isinstance(value, str):
+            params[key] = value
+        elif key == "intersects":
+            params[key] = json.dumps(value)
+        else:
+            params[key] = ",".join(str(v) for v in value)
+
+    def page_link(rel: str, page_offset: int) -> StacLink:
+        href = _stac_page_url(search_href, page_offset, limit, params)
+        if post and len(href) > _STAC_GET_LINK_MAX_CHARS:
+            # The full body rather than a token with `merge: true`: a client
+            # that ignores `merge` would otherwise page through unfiltered
+            # results.
+            return StacLink(
+                rel=rel,
+                href=search_href,
+                type="application/geo+json",
+                method="POST",
+                body={**filters, "limit": limit, "offset": page_offset},
+            )
+        return StacLink(rel=rel, href=href, type="application/geo+json")
 
     links = [
-        StacLink(
-            rel="self",
-            href=_stac_page_url(search_href, offset, limit, active_params),
-            type="application/geo+json",
-        ),
+        page_link("self", offset),
         StacLink(rel="root", href=f"{stac_api_url}/", type="application/json"),
     ]
     if offset + limit < matched:
-        links.append(
-            StacLink(
-                rel="next",
-                href=_stac_page_url(search_href, offset + limit, limit, active_params),
-                type="application/geo+json",
-            )
-        )
+        links.append(page_link("next", offset + limit))
     if offset > 0:
-        links.append(
-            StacLink(
-                rel="prev",
-                href=_stac_page_url(
-                    search_href, max(0, offset - limit), limit, active_params
-                ),
-                type="application/geo+json",
-            )
-        )
+        links.append(page_link("prev", max(0, offset - limit)))
 
     return links
 
@@ -1547,6 +1556,7 @@ async def _execute_search(
     offset: int = 0,
     public_app_url: str | None = None,
     preferred_languages: Sequence[str] | None = None,
+    post: bool = False,
 ) -> JSONResponse:
     """Shared STAC Item Search logic for GET and POST endpoints.
 
@@ -1689,6 +1699,7 @@ async def _execute_search(
         collections=collections,
         ids=ids,
         intersects=intersects,
+        post=post,
     )
 
     result = StacItemCollection(
@@ -1872,6 +1883,7 @@ async def search_post(
         offset=max(0, body.offset),
         public_app_url=public_app_url,
         preferred_languages=parse_accept_languages(request),
+        post=True,
     )
 
 

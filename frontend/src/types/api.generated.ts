@@ -17817,6 +17817,13 @@ export interface components {
              * @description HTTP method to use (defaults to GET).
              */
             method?: string | null;
+            /**
+             * Body
+             * @description JSON request body to send when following a POST link.
+             */
+            body?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * StacNextPage

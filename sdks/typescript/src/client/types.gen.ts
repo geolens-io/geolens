@@ -14652,6 +14652,14 @@ export type StacLink = {
      * HTTP method to use (defaults to GET).
      */
     method?: string | null;
+    /**
+     * Body
+     *
+     * JSON request body to send when following a POST link.
+     */
+    body?: {
+        [key: string]: unknown;
+    } | null;
 };
 
 /**

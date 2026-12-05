@@ -25375,6 +25375,19 @@
             ],
             "description": "HTTP method to use (defaults to GET).",
             "title": "Method"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "JSON request body to send when following a POST link.",
+            "title": "Body"
           }
         },
         "required": [

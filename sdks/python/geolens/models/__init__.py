@@ -1081,6 +1081,7 @@ from .stac_item_summary_data_asset_import_refusal_type_0 import (
     StacItemSummaryDataAssetImportRefusalType0,
 )
 from .stac_link import StacLink
+from .stac_link_body_type_0 import StacLinkBodyType0
 from .stac_next_page import StacNextPage
 from .stac_search_body import StacSearchBody
 from .stac_search_body_intersects_type_0 import StacSearchBodyIntersectsType0
@@ -1980,6 +1981,7 @@ __all__ = (
     "StacItemSummary",
     "StacItemSummaryDataAssetImportRefusalType0",
     "StacLink",
+    "StacLinkBodyType0",
     "StacNextPage",
     "StacSearchBody",
     "StacSearchBodyIntersectsType0",
