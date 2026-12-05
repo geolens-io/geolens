@@ -239,9 +239,15 @@ now does. A map whose layers read many columns of one dataset asks for vector
 tiles with a URL longer than the usual 8 KiB default, and a proxy that refuses
 it leaves those layers blank.
 
-Overlay authors: `EXTENSION_API_VERSION` is 28. `ProcessingPort` gains
+In 1.35, overlay authors: `EXTENSION_API_VERSION` is 28. `ProcessingPort` gains
 required methods, and `apply_manifest_maps` takes new arguments and can return
 a minted share link under `MINTED_SHARE_KEY`; see the changelog.
+
+1.36 runs three migrations, 0109 to 0111, which add columns and a check
+constraint and change nothing that exists, so instances still on 1.35 keep
+serving while they run. A layer a publish manifest removes from a map while a
+1.35 instance runs the publish isn't recorded, so a full map save that still
+sends that layer brings it back as before.
 
 From 1.36, an enabled generic OIDC provider needs a discovery URL or an
 authorization endpoint. One saved earlier with neither no longer shows on the
@@ -304,6 +310,51 @@ Some skips need you to decide:
 - `binding_not_upload`: a registered table replaced from a service URL or a
   database import and then restored keeps that binding. The command leaves it
   as it is.
+
+From 1.36, registering a view, materialized view or foreign table whose `gid`
+repeats, or is missing on a row, is refused, and a refresh flags such a
+dataset. Views registered earlier are checked only at their next refresh. Check
+them all once, in a single-organization deployment:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m app.processing.ingest.gid_uniqueness
+```
+
+The command flags each dataset whose view has a repeated or missing `gid`, or
+that it couldn't check within 10 seconds, clears the flag on the others, and
+prints a count of each with the ids of the flagged datasets. A flagged dataset
+shows a warning on its page, and one whose ids repeat refuses feature edits
+with 409. Give such a view a `gid` of its own on every row that doesn't change,
+such as its base table's key, then refresh the dataset. The command exits with
+status 1 when it couldn't read a view, or its dataset row stayed locked, or
+the dataset was republished during the check; run it again for those.
+
+`MAX_RASTER_UNCOMPRESSED_MB` is new, default 20480. A raster whose width,
+height, bands and data type come to more than that many megabytes
+uncompressed is refused with `raster_too_large` when it is previewed, imported
+or used to replace a dataset, and a VRT mosaic whose half-resolution overview
+would be over it is built without that overview. The api and the worker both
+read it; the bundled Compose files pass it to both, and Helm charts and other
+deployments must do the same. If you raised `UPLOAD_MAX_SIZE_MB` well past its
+default, raise this too.
+
+An account can now run at most two file or service previews at once, and a
+third answers 429 with `Retry-After`. With `REDIS_URL` set, every API worker
+shares the count. Without it each API worker process counts on its own, so an
+account can run two previews per process. While the cache doesn't answer,
+previews run without the limit.
+
+From 1.36, `scripts/restore.sh` restores into a new database and swaps it in
+only once the restore succeeds, keeping the database it replaced as
+`<db>_before_restore_<timestamp>`. A restore with that script needs free disk
+for a second copy of the database. `scripts/upgrade.sh` doesn't replace
+`restore.sh`, so an install upgraded with it keeps the `restore.sh` it already
+had; see Rollback.
+
+From 1.36, overlay authors: `EXTENSION_API_VERSION` is 29. `ProcessingPort` gains the
+required `manifest_publication_refusal`, `apply_manifest_maps` takes
+`pending_datasets` in a new shape, and `plan_manifest_groups` and
+`RecordAudienceQuery` gain optional members; see the changelog.
 
 ## Change the published default database password
 
@@ -385,8 +436,9 @@ unset GEOLENS_VERSION
 #    database as the newest backup.
 docker compose --project-directory . rm -sf migrate api worker backup
 
-# 3. Restore the dump the upgrade took. restore.sh validates it, restores it
-#    into a new database and swaps that in, keeping the upgraded database.
+# 3. Restore the dump the upgrade took. restore.sh validates it and restores it.
+#    The 1.36 script does that into a new database it swaps in, keeping the
+#    upgraded database; older ones restore over it (see below).
 ./scripts/restore.sh backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump
 
 # 4. Bring the previous version up.
@@ -401,7 +453,7 @@ version you ran before in step 1.
 
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
 
-`restore.sh` never restores over the upgraded database. It restores into a new
+The 1.36 `restore.sh` never restores over the upgraded database. It restores into a new
 one, swaps it in once the restore succeeds, and then reapplies and checks the
 database grants. If anything fails, it puts the upgraded database back under
 its name, exactly as it was; a copy that was already swapped in is kept, with
@@ -418,11 +470,11 @@ data, drop it with the command `restore.sh` prints:
 docker compose --project-directory . exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
 ```
 
-An install whose admin password `install.sh` generated from 1.36 on keeps a
-digest in `GEOLENS_ADMIN_PASSWORD_GENERATED`. 1.35 and earlier read that
-setting as true or false and refuse to start with a digest, so before step 3
-set it to `false` in `.env`. It only matters while the first admin account is
-created.
+`scripts/upgrade.sh` doesn't replace `restore.sh`, so an install upgraded with
+it rolls back with the `restore.sh` it already had. Before 1.36 that script
+restores over the upgraded database: it needs no second copy, keeps nothing and
+prints no `dropdb` command, and a failed restore leaves the database part old
+and part new.
 
 If you downgrade the schema anyway, the downgrade of
 `0087_publish_api_keys` stops while any active API key has the Publish scope,
