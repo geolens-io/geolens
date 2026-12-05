@@ -202,6 +202,50 @@ EOSQL
     take_dump
 }
 
+# Seeds a dump whose load waits for a database named geolens_restore_test_go
+# and then fails its CHECK if geolens_restore_test_fail exists, and runs the
+# restore. While the load waits, the original is renamed to
+# geolens_restore_test_displaced and a new database takes the name geolens.
+# $1 is passes or fails.
+run_with_name_taken_during_load() {
+    seed_original
+    psql_db -d postgres -c "CREATE DATABASE geolens_restore_test_go" >/dev/null
+    psql_db -d geolens <<'EOSQL'
+CREATE FUNCTION public.wait_for_go(int) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+    WHILE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'geolens_restore_test_go') LOOP
+        PERFORM pg_sleep(0.2);
+    END LOOP;
+    RETURN NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'geolens_restore_test_fail');
+END $$;
+CREATE TABLE public.gated (v int CHECK (public.wait_for_go(v)));
+INSERT INTO public.gated VALUES (1);
+EOSQL
+    psql_db -d postgres -c "DROP DATABASE geolens_restore_test_go" >/dev/null
+    take_dump
+    UPGRADED="$(snapshot geolens)"
+    OID_BEFORE="$(db_oid geolens)"
+    [ "$1" = passes ] || psql_db -d postgres -c "CREATE DATABASE geolens_restore_test_fail" >/dev/null
+    start_restore_in_group
+    OTHER_OID=""
+    if wait_until "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+            WHERE datname LIKE 'geolens\_restoring\_%' AND wait_event = 'PgSleep');"; then
+        psql_db -d postgres -c "ALTER DATABASE geolens RENAME TO geolens_restore_test_displaced" >/dev/null
+        psql_db -d postgres -c "CREATE DATABASE geolens" >/dev/null
+        OTHER_OID="$(db_oid geolens)"
+    else
+        bad "the gated load never started"
+    fi
+    psql_db -d postgres -c "CREATE DATABASE geolens_restore_test_go" >/dev/null
+    RC=0
+    wait "$RESTORE_PID" || RC=$?
+}
+drop_name_change_databases() {
+    psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_displaced" \
+        -c "DROP DATABASE IF EXISTS geolens_restore_test_go" \
+        -c "DROP DATABASE IF EXISTS geolens_restore_test_fail" >/dev/null
+}
+
 # Polls a query on the postgres database until it returns t.
 wait_until() {
     local _i
@@ -303,7 +347,7 @@ show_output() { sed 's/^/    # /' "$WORK/out.txt"; }
 # 1. Rolling back over an upgraded database restores the dump exactly and
 #    keeps the upgraded database under the printed name.
 # ============================================================================
-echo "[1/16] restore over an upgraded database"
+echo "[1/18] restore over an upgraded database"
 seed_original
 DUMPED="$(snapshot geolens)"
 take_dump
@@ -379,7 +423,7 @@ fi
 #    A CHECK constraint calls a function that reads a table loaded after the
 #    checked one, so loading the checked table's data fails.
 # ============================================================================
-echo "[2/16] pg_restore fails partway"
+echo "[2/18] pg_restore fails partway"
 seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -408,7 +452,7 @@ fi
 # 3. A grant step that fails after the swap puts the original back. An event
 #    trigger restored with the dump refuses the reconciler's GRANT.
 # ============================================================================
-echo "[3/16] grant reconciliation fails after the swap"
+echo "[3/18] grant reconciliation fails after the swap"
 seed_refusing_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -434,7 +478,7 @@ if [ -z "$(restore_databases)" ]; then ok "no other database is left after a fai
 # 4. A closed pipe on stdout while pg_restore fails: the cleanup still drops
 #    the restored copy.
 # ============================================================================
-echo "[4/16] stdout closes before a failed pg_restore"
+echo "[4/18] stdout closes before a failed pg_restore"
 seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -447,7 +491,7 @@ assert_original_kept "closed stdout, failed pg_restore"
 # 5. A closed pipe on stdout after the swap: the cleanup swaps the original
 #    back.
 # ============================================================================
-echo "[5/16] stdout closes after the swap"
+echo "[5/18] stdout closes after the swap"
 seed_original
 take_dump
 upgrade_original
@@ -465,7 +509,7 @@ fi
 # ============================================================================
 # 6. SIGTERM during the restore: the cleanup still runs and exits nonzero.
 # ============================================================================
-echo "[6/16] SIGTERM during the restore"
+echo "[6/18] SIGTERM during the restore"
 seed_original
 take_dump
 upgrade_original
@@ -477,6 +521,8 @@ for _ in $(seq 1 600); do
     grep -q 'Running pre-restore setup' "$WORK/out.txt" && break
     sleep 0.1
 done
+grep -q 'Running pre-restore setup' "$WORK/out.txt" \
+    || { bad "SIGTERM: the restore never reached the pre-restore setup"; show_output; }
 kill -TERM "$RESTORE_PID"
 RC=0
 wait "$RESTORE_PID" || RC=$?
@@ -487,7 +533,7 @@ assert_original_kept "SIGTERM"
 # 7. A POSTGRES_DB that does not exist: nothing is created or changed, and the
 #    message says so.
 # ============================================================================
-echo "[7/16] POSTGRES_DB does not exist"
+echo "[7/18] POSTGRES_DB does not exist"
 RC=0
 ( cd "$WORK" && POSTGRES_DB=geolens_restore_test_missing bash "$FAKE/scripts/restore.sh" "$DUMP" ) \
     </dev/null > "$WORK/out.txt" 2>&1 || RC=$?
@@ -503,7 +549,7 @@ fi
 #    the undo still finishes. A SHARE lock on pg_database holds the undo at its
 #    first rename, which lets the second Ctrl-C arrive while it runs.
 # ============================================================================
-echo "[8/16] a second Ctrl-C while the original is put back"
+echo "[8/18] a second Ctrl-C while the original is put back"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -551,7 +597,7 @@ assert_original_kept "a second Ctrl-C during the undo"
 # 9. The original is dropped while the grant step runs: the undo fails, and
 #    the message keeps the restored copy, the only one left.
 # ============================================================================
-echo "[9/16] the original is gone when the undo runs"
+echo "[9/18] the original is gone when the undo runs"
 seed_slow_grants
 DUMPED="$(snapshot geolens)"
 upgrade_original
@@ -585,7 +631,7 @@ fi
 #     names both databases, and its commands put the original back once the
 #     name is free.
 # ============================================================================
-echo "[10/16] the swap back fails"
+echo "[10/18] the swap back fails"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -603,7 +649,8 @@ kill -INT -- "-$RESTORE_PID"
 RC=0
 wait "$RESTORE_PID" || RC=$?
 if [ "$RC" != "0" ] && grep -q 'geolens is the restored copy, and the original database is' "$WORK/out.txt" \
-    && grep -q 'Only once geolens is the original again, drop the copy' "$WORK/out.txt"; then
+    && grep -q 'Only once geolens is the original again' "$WORK/out.txt" \
+    && grep -q 'Check it for writes and recover any you need, then drop it' "$WORK/out.txt"; then
     ok "a failed swap back says which database holds which name"
 else
     bad "the message for a failed swap back (exit $RC)"; show_output
@@ -623,7 +670,7 @@ fi
 #     cleanup still puts the original back. Bash runs the trap once the grant
 #     step's client returns, which ending its session makes happen.
 # ============================================================================
-echo "[11/16] SIGQUIT after the swap"
+echo "[11/18] SIGQUIT after the swap"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -649,37 +696,8 @@ assert_original_kept "SIGQUIT after the swap"
 #     restore renames nothing and drops its copy. A CHECK in the dump waits for
 #     a database named geolens_restore_test_go, which holds the load.
 # ============================================================================
-echo "[12/16] POSTGRES_DB changes before the swap"
-seed_original
-psql_db -d postgres -c "CREATE DATABASE geolens_restore_test_go" >/dev/null
-psql_db -d geolens <<'EOSQL'
-CREATE FUNCTION public.wait_for_go(int) RETURNS boolean LANGUAGE plpgsql AS $$
-BEGIN
-    WHILE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'geolens_restore_test_go') LOOP
-        PERFORM pg_sleep(0.2);
-    END LOOP;
-    RETURN true;
-END $$;
-CREATE TABLE public.gated (v int CHECK (public.wait_for_go(v)));
-INSERT INTO public.gated VALUES (1);
-EOSQL
-psql_db -d postgres -c "DROP DATABASE geolens_restore_test_go" >/dev/null
-take_dump
-UPGRADED="$(snapshot geolens)"
-OID_BEFORE="$(db_oid geolens)"
-start_restore_in_group
-OTHER_OID=""
-if wait_until "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-        WHERE datname LIKE 'geolens\_restoring\_%' AND wait_event = 'PgSleep');"; then
-    psql_db -d postgres -c "ALTER DATABASE geolens RENAME TO geolens_restore_test_displaced" >/dev/null
-    psql_db -d postgres -c "CREATE DATABASE geolens" >/dev/null
-    OTHER_OID="$(db_oid geolens)"
-else
-    bad "the gated load never started"
-fi
-psql_db -d postgres -c "CREATE DATABASE geolens_restore_test_go" >/dev/null
-RC=0
-wait "$RESTORE_PID" || RC=$?
+echo "[12/18] POSTGRES_DB changes before the swap"
+run_with_name_taken_during_load passes
 if [ "$RC" != "0" ] && grep -q 'is no longer the database this' "$WORK/out.txt"; then
     ok "a POSTGRES_DB replaced during the restore is refused"
 else
@@ -692,8 +710,7 @@ if [ -n "$OTHER_OID" ] && [ "$(db_oid geolens)" = "$OTHER_OID" ] \
 else
     bad "after a replaced POSTGRES_DB: geolens oid $(db_oid geolens) (other $OTHER_OID), databases left: '$(restore_databases)'"
 fi
-psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_displaced" \
-    -c "DROP DATABASE IF EXISTS geolens_restore_test_go" >/dev/null
+drop_name_change_databases
 
 # ============================================================================
 # 13. CREATE DATABASE fails because another database took the restore name
@@ -701,7 +718,7 @@ psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_displaced" 
 #     rename of template0 held open stalls the restore's CREATE ... TEMPLATE
 #     template0 while the test takes the name.
 # ============================================================================
-echo "[13/16] CREATE DATABASE fails on a taken name"
+echo "[13/18] CREATE DATABASE fails on a taken name"
 seed_original
 take_dump
 upgrade_original
@@ -750,7 +767,7 @@ assert_original_kept "a failed CREATE DATABASE"
 #     3, 8 and 11). Here a write lands in the swapped-in copy before the
 #     grant step fails, and survives the undo.
 # ============================================================================
-echo "[14/16] a write to the swapped-in copy survives the undo"
+echo "[14/18] a write to the swapped-in copy survives the undo"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -783,7 +800,7 @@ assert_original_kept "a write after the swap"
 #     A CHECK in the dump waits for the role geolens_restore_test_go, which
 #     holds the load until the lock is in place.
 # ============================================================================
-echo "[15/16] POSTGRES_DB changes while the swap waits"
+echo "[15/18] POSTGRES_DB changes while the swap waits"
 seed_original
 psql_db -d postgres -c "CREATE ROLE geolens_restore_test_go NOLOGIN" >/dev/null
 psql_db -d geolens <<'EOSQL'
@@ -846,7 +863,7 @@ psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_displaced" 
 #     step). The swap back refuses, so nothing is renamed onto the other
 #     database and no drop is printed for it.
 # ============================================================================
-echo "[16/16] POSTGRES_DB changes while the swap back waits"
+echo "[16/18] POSTGRES_DB changes while the swap back waits"
 seed_slow_grants
 upgrade_original
 OID_BEFORE="$(db_oid geolens)"
@@ -888,6 +905,77 @@ else
     bad "after a name change during the swap back: geolens oid $(db_oid geolens) (other $OTHER_OID), original named '$KEPT_NOW'"
 fi
 psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_z" >/dev/null
+
+# ============================================================================
+# 17. Another session renames the swapped-in copy before the undo runs: the
+#     undo keeps it under that name, prints no drop for it, and names the
+#     original, still under its kept name. restore.sh is stopped (SIGSTOP)
+#     while the test ends the grant step and renames the copy, so the undo
+#     starts only after the rename.
+# ============================================================================
+echo "[17/18] the swapped-in copy is renamed before the undo"
+seed_slow_grants
+upgrade_original
+OID_BEFORE="$(db_oid geolens)"
+start_restore_in_group
+COPY_OID=""
+if wait_until "$GRANT_SLEEPING"; then
+    COPY_OID="$(db_oid geolens)"
+    kill -STOP "$RESTORE_PID"
+    value postgres "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+        WHERE datname = 'geolens' AND wait_event = 'PgSleep';" >/dev/null
+    wait_until "SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = 'geolens');" \
+        || bad "a session stayed on the copy"
+    psql_db -d postgres -c "ALTER DATABASE geolens RENAME TO geolens_restore_test_elsewhere" >/dev/null \
+        || bad "the test could not rename the copy"
+    kill -CONT "$RESTORE_PID"
+else
+    bad "the grant step never started"
+    kill -INT -- "-$RESTORE_PID"
+fi
+RC=0
+wait "$RESTORE_PID" || RC=$?
+KEPT_NOW="$(value postgres "SELECT datname FROM pg_database WHERE oid = ${OID_BEFORE};")"
+if [ "$RC" != "0" ] && [ -n "$COPY_OID" ] && [ -n "$KEPT_NOW" ] \
+    && grep -q "The restored copy (OID ${COPY_OID}) is now named geolens_restore_test_elsewhere\." "$WORK/out.txt" \
+    && grep -q "geolens is no longer the database this" "$WORK/out.txt" \
+    && grep -qx "The database this restore started from is now named ${KEPT_NOW}\." "$WORK/out.txt" \
+    && ! grep -qE 'dropdb|copy was dropped|exactly as it was' "$WORK/out.txt"; then
+    ok "a renamed copy is reported under its new name, with no drop printed"
+else
+    bad "the report for a copy renamed before the undo (exit $RC)"; show_output
+fi
+if [ -n "$COPY_OID" ] && [ "$(db_oid geolens_restore_test_elsewhere)" = "$COPY_OID" ] \
+    && case "$KEPT_NOW" in geolens_before_restore_*) true ;; *) false ;; esac; then
+    ok "the undo kept the renamed copy and renamed nothing"
+else
+    bad "after the copy was renamed: copy oid $(db_oid geolens_restore_test_elsewhere) (was $COPY_OID), original named '$KEPT_NOW'"
+fi
+psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_elsewhere" >/dev/null
+
+# ============================================================================
+# 18. Another database takes POSTGRES_DB while the dump loads, and the load
+#     then fails: the report checks the name rather than calling it the
+#     original.
+# ============================================================================
+echo "[18/18] the load fails after POSTGRES_DB changes"
+run_with_name_taken_during_load fails
+if [ "$RC" != "0" ] && grep -q 'pg_restore failed' "$WORK/out.txt" \
+    && grep -q "geolens is no longer the database this" "$WORK/out.txt" \
+    && grep -q "which has OID ${OID_BEFORE}\." "$WORK/out.txt" \
+    && grep -q 'The restored copy was dropped.' "$WORK/out.txt" \
+    && ! grep -q 'exactly as it was' "$WORK/out.txt"; then
+    ok "a failed load after POSTGRES_DB changed says it no longer names the original"
+else
+    bad "the report for a failed load after POSTGRES_DB changed (exit $RC)"; show_output
+fi
+if [ -n "$OTHER_OID" ] && [ "$(db_oid geolens)" = "$OTHER_OID" ] \
+    && [ "$(db_oid geolens_restore_test_displaced)" = "$OID_BEFORE" ] && [ -z "$(restore_databases)" ]; then
+    ok "the failed load renamed nothing and dropped its copy"
+else
+    bad "after a failed load: geolens oid $(db_oid geolens) (other $OTHER_OID), databases left: '$(restore_databases)'"
+fi
+drop_name_change_databases
 
 echo "# ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

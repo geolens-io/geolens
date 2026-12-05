@@ -252,9 +252,12 @@ fi
 # by OID, not name, so the undo is right however far the swap got, including a
 # swap that committed in the container after the docker client running it was
 # killed. Any statement of this run still running there is ended first, so the
-# state cannot change under the undo. A copy that was never swapped in is
-# dropped. One that was is renamed aside and kept, since a client may have
-# written to it under POSTGRES_DB, and the undo prints restored-copy-kept.
+# state cannot change under the undo. A copy that still has its restore name
+# and was never swapped in is dropped. One that was is renamed aside and kept,
+# since a client may have written to it under POSTGRES_DB, and the undo prints
+# restored-copy-kept. One that another session renamed may have been
+# POSTGRES_DB too, so it is kept where it is and the undo prints
+# restored-copy-renamed with its current name.
 # Without the new database's OID nothing is dropped: a CREATE DATABASE that
 # failed because the name was taken must not remove that database.
 # The swap back checks before COMMIT that each name holds the database it
@@ -308,8 +311,16 @@ $error$;
 \endif
 \else
 SELECT format('DROP DATABASE %I WITH (FORCE)', datname)
-FROM pg_database WHERE oid = :'new_oid'::oid
+FROM pg_database WHERE oid = :'new_oid'::oid AND datname = :'new_db'
 \gexec
+SELECT COALESCE((SELECT datname::text FROM pg_database WHERE oid = :'new_oid'::oid), '')
+    AS copy_name
+\gset
+SELECT :'copy_name' <> '' AS copy_left
+\gset
+\if :copy_left
+\echo restored-copy-renamed :copy_name
+\endif
 \endif
 \endif
 EOSQL
@@ -349,6 +360,13 @@ EOSQL
     esac
 }
 
+# The original's current name; empty when it is gone or the lookup fails.
+_original_name() {
+    cluster_psql -q -tA 2>/dev/null <<'EOSQL' || true
+SELECT datname FROM pg_database WHERE oid = :'orig_oid'::oid;
+EOSQL
+}
+
 # Runs a command as a background job under job control, which gives it its own
 # process group. A Ctrl-C signals the terminal's whole foreground group, and
 # docker compose turns SIGINT and SIGTERM back on even when started with them
@@ -377,15 +395,22 @@ _report_unconfirmed_new_db() {
     echo "using it before you drop it."
 }
 
+# The restored copy, now named NEW_DB, may have held POSTGRES_DB: the swap or
+# a swap back can commit before its client fails.
+_report_copy_may_hold_writes() {
+    echo "A client may have written to the restored copy while it was ${POSTGRES_DB}."
+    echo "Check it for writes and recover any you need, then drop it with:"
+    echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" "$NEW_DB")"
+}
+
 # Says where each database is after a failed undo and the next safe step. It
 # never suggests dropping a database unless the original holds POSTGRES_DB.
 # The lookup runs in the foreground after the header is printed: if it hangs,
 # a Ctrl-C ends only its client, and the report falls back to the message that
 # drops nothing.
 _report_failed_undo() {
-    local _state _psql _drop_new
+    local _state _psql
     _psql="$(compose_cmdline exec -T db psql -U "$POSTGRES_USER" -d postgres)"
-    _drop_new="$(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" "$NEW_DB")"
     echo "ERROR: the restore failed and putting the original database back failed" >&2
     echo "too. Leaving api/worker STOPPED. Checking which database holds which name..." >&2
     _state="$(_restore_state 2>/dev/null | tr -d '\r')" || _state=""
@@ -397,8 +422,8 @@ _report_failed_undo() {
         "target new")
             if [ -n "$NEW_OID" ]; then
                 echo "${POSTGRES_DB} is the original database. The restored copy is" >&2
-                echo "left as ${NEW_DB}; drop it with:" >&2
-                echo "  ${_drop_new}" >&2
+                echo "left as ${NEW_DB}." >&2
+                _report_copy_may_hold_writes >&2
             else
                 _report_unconfirmed_new_db >&2
             fi
@@ -408,8 +433,8 @@ _report_failed_undo() {
             echo "${KEPT_DB}." >&2
             echo "With nothing else connected to either, rename them back in one transaction:" >&2
             echo "  ${_psql} -c $(printf '%q' "BEGIN; ALTER DATABASE $(_sql_ident "$POSTGRES_DB") RENAME TO $(_sql_ident "$NEW_DB"); ALTER DATABASE $(_sql_ident "$KEPT_DB") RENAME TO $(_sql_ident "$POSTGRES_DB"); COMMIT;")" >&2
-            echo "Only once ${POSTGRES_DB} is the original again, drop the copy with:" >&2
-            echo "  ${_drop_new}" >&2
+            echo "Only once ${POSTGRES_DB} is the original again, deal with the copy, ${NEW_DB}." >&2
+            _report_copy_may_hold_writes >&2
             ;;
         "gone target")
             echo "The original database no longer exists. ${POSTGRES_DB} is the restored" >&2
@@ -444,11 +469,19 @@ _cleanup() {
     # directory (see the top of common.sh). This cleanup takes over that
     # job too rather than leaking the directory.
     _env_snapshot_cleanup 2>/dev/null
-    local _undo_rc=0 _undo_out=""
+    local _undo_rc=0 _undo_out="" _target_rc _orig_now _line _copy_fate=""
     if [ "$RESTORE_SUCCEEDED" != "1" ] && [ "$NEW_DB_CREATED" = "1" ]; then
         _undo_out="$(_in_own_group _undo_restore 2>&1)"
         _undo_rc=$?
     fi
+    # The undo's marker is a line of its own and the first one wins: the
+    # renamed copy's name follows its marker and can hold any text.
+    while IFS= read -r _line; do
+        _line="${_line%$'\r'}"
+        case "$_line" in
+            restored-copy-kept | "restored-copy-renamed "*) _copy_fate="$_line"; break ;;
+        esac
+    done <<< "$_undo_out"
     echo ""
     if [ "$RESTORE_SUCCEEDED" = "1" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
         # Starting both could start a restore-test instance's worker (below).
@@ -480,25 +513,56 @@ _cleanup() {
         echo "run couldn't confirm it created it, so it prints no command to drop it."
         echo "Check that it is empty and that no other restore is using it before you"
         echo "drop it."
-    elif [ "$TARGET_MOVED" = "1" ] && [[ "$_undo_out" != *restored-copy-kept* ]]; then
-        # A swap that committed before its client failed also reads as a moved
-        # target; the undo then swapped back and kept the copy, reported below.
-        echo "Leaving api/worker STOPPED: ${POSTGRES_DB} is no longer the database this"
-        echo "restore started from, so nothing was renamed and the restored copy was"
-        echo "dropped. Check which database should hold the name ${POSTGRES_DB} before"
-        echo "running the restore again; the one it started from has OID ${ORIG_OID}."
     else
-        echo "Leaving api/worker STOPPED: the restore did not complete. The database"
-        echo "${POSTGRES_DB} is the original, exactly as it was before this run."
-        case "$_undo_out" in
-            *restored-copy-kept*)
-                echo "The restored copy had already replaced it, so a client may have written"
-                echo "to it; it is kept as ${NEW_DB}. Once you no longer need it, drop it with:"
-                echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" "$NEW_DB")"
+        # The undo prints restored-copy-kept only after checking, before its
+        # COMMIT, that POSTGRES_DB holds the original again; a swap that
+        # committed before its client failed also reads as a moved target.
+        # TARGET_MOVED is set only at the swap, so a run that stopped before it
+        # never looked.
+        _target_rc=0
+        if [ "$_copy_fate" = restored-copy-kept ]; then
+            :
+        elif [ "$TARGET_MOVED" = "1" ]; then
+            _target_rc=1
+        else
+            _target_unchanged || _target_rc=$?
+        fi
+        case "$_target_rc" in
+            0)
+                echo "Leaving api/worker STOPPED: the restore did not complete. The database"
+                echo "${POSTGRES_DB} is the original, exactly as it was before this run."
                 ;;
-            *) echo "The partly restored copy was dropped." ;;
+            1)
+                echo "Leaving api/worker STOPPED: ${POSTGRES_DB} is no longer the database this"
+                echo "restore started from, which has OID ${ORIG_OID}."
+                _orig_now="$(_original_name | tr -d '\r')"
+                [ -z "$_orig_now" ] \
+                    || echo "The database this restore started from is now named ${_orig_now}."
+                ;;
+            *)
+                echo "Leaving api/worker STOPPED: the restore did not complete, and this run"
+                echo "could not check which database ${POSTGRES_DB} names now. The one it"
+                echo "started from has OID ${ORIG_OID}."
+                ;;
         esac
-        echo "Fix the cause and run the restore again."
+        case "$_copy_fate" in
+            restored-copy-kept)
+                echo "The restored copy had already replaced it and is kept as ${NEW_DB}."
+                _report_copy_may_hold_writes
+                ;;
+            restored-copy-renamed*)
+                echo "The restored copy (OID ${NEW_OID}) is now named ${_copy_fate#restored-copy-renamed }."
+                echo "It was kept because this run can't tell whether a client wrote to it;"
+                echo "check it before you drop it."
+                ;;
+            *) echo "The restored copy was dropped." ;;
+        esac
+        if [ "$_target_rc" = "0" ]; then
+            echo "Fix the cause and run the restore again."
+        else
+            echo "Check which database should hold the name ${POSTGRES_DB} before running"
+            echo "the restore again."
+        fi
     fi
 }
 trap _cleanup EXIT

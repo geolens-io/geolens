@@ -588,15 +588,19 @@ restore-test instance its own storage, or keep its worker stopped.
    `docker compose exec`, a Docker CLI failure, a failed reconciliation or
    check, an interrupt or a closed terminal) the script leaves `api` and
    `worker` stopped, exits nonzero and puts the original back under `<db>`,
-   exactly as it was before the run. A second Ctrl-C while it does this
-   doesn't stop it. What happens to the restored copy depends on how far the
-   run got:
+   exactly as it was before the run (if another session renamed the restored
+   copy, the original may stay under its kept name, and the script prints
+   that name). A second Ctrl-C while it does this doesn't stop it. What
+   happens to the restored copy depends on how far the run got:
    - Before the swap, it drops the copy.
    - After the swap, a client may already have written to the copy under
      `<db>`, so the script renames it back to `<db>_restoring_<UTC timestamp>`,
      keeps it and prints the command that drops it.
-   - If `CREATE DATABASE` itself fails or is interrupted, it drops nothing
-     and prints no drop command, since the name may belong to another run.
+   - A copy another session renamed, before or after the swap, is kept under
+     that name, with no drop command.
+   - If `CREATE DATABASE` itself fails or is interrupted, or succeeds but
+     the script can't read the new database's OID, it drops nothing and
+     prints no drop command, since the name may belong to another run.
      If a `<db>_restoring_<UTC timestamp>` database exists afterwards, check
      that it is empty and that no other restore is using it before you drop
      it.

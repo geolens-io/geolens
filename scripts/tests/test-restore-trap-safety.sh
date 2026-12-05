@@ -516,7 +516,7 @@ export SWAP_EXIT UNDO_OUT
 run_restore
 unset SWAP_EXIT UNDO_OUT
 if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'nothing was renamed' "$WORK/out.txt" \
-   && grep -q 'it is kept as' "$WORK/out.txt" \
+   && grep -q 'already replaced it and is kept as' "$WORK/out.txt" \
    && grep -qE 'docker compose .* exec -T db dropdb .*_restoring_' "$WORK/out.txt"; then
   ok "a swap that committed before its client failed reports the kept copy and its drop"
 else
