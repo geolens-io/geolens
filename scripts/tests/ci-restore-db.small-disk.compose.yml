@@ -1,0 +1,18 @@
+# Overrides ci-restore-db.compose.yml for the full-disk case of
+# test-restore-into-fresh-database.sh: the data directory on a small tmpfs
+# volume, so a restore can run out of space without filling the host's disk.
+# A volume rather than a tmpfs mount, which `docker compose cp` can't read.
+# The container outlives the server: a tmpfs volume loses its data when its
+# last container stops, and restore.sh reads the server's log files after the
+# full disk has stopped the server.
+services:
+  db:
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh \"$$@\"; sleep infinity", "sh"]
+    volumes:
+      - small_pgdata:/var/lib/postgresql
+volumes:
+  small_pgdata:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=400m,uid=999,gid=999,mode=0700

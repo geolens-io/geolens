@@ -409,7 +409,9 @@ the command to drop it, since a client may have written to it. If putting the
 upgraded database back fails too, the script prints what to run next
 (RUNBOOK.md, "Canonical restore entry point", step 8). The upgraded database stays as `<db>_before_restore_<timestamp>`, so the
 restore needs free disk for a second copy of the database, and that copy keeps
-its space until you drop it. Once the previous version runs on the restored
+its space until you drop it. The script checks for that space, plus room for
+WAL and index builds, before it stops anything, and refuses with both sizes
+when the volume is short. Once the previous version runs on the restored
 data, drop it with the command `restore.sh` prints:
 
 ```bash

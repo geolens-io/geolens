@@ -55,7 +55,7 @@ cleanup() {
         kill -TERM -- "-$RESTORE_PID" 2>/dev/null || kill -TERM "$RESTORE_PID" 2>/dev/null || true
         for _i in $(seq 1 100); do restore_alive || break; sleep 0.1; done
     fi
-    docker compose -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
+    docker compose down -v --remove-orphans >/dev/null 2>&1 || true
     if restore_alive; then
         for _i in $(seq 1 100); do restore_alive || break; sleep 0.1; done
         restore_alive && { kill -KILL -- "-$RESTORE_PID" 2>/dev/null || kill -KILL "$RESTORE_PID" 2>/dev/null; }
@@ -79,7 +79,8 @@ FAIL=0
 ok() { PASS=$((PASS + 1)); echo "ok - $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "not ok - $1"; }
 
-dc() { docker compose -f "$COMPOSE_FILE" "$@"; }
+# Compose reads the exported COMPOSE_FILE, which the last case extends.
+dc() { docker compose "$@"; }
 psql_db() { dc exec -T db psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$@"; }
 # A failed query yields an empty value, so a wrecked database fails the
 # assertion that reads it instead of ending the run.
@@ -380,7 +381,7 @@ show_output() { sed 's/^/    # /' "$WORK/out.txt"; }
 # 1. Rolling back over an upgraded database restores the dump exactly and
 #    keeps the upgraded database under the printed name.
 # ============================================================================
-echo "[1/18] restore over an upgraded database"
+echo "[1/19] restore over an upgraded database"
 seed_original
 DUMPED="$(snapshot geolens)"
 take_dump
@@ -390,6 +391,13 @@ SETTINGS_BEFORE="$(db_settings geolens)"
 run_restore
 
 if [ "$RC" = "0" ]; then ok "restore over an upgraded database exits 0"; else bad "restore exited $RC"; show_output; fi
+# The free-space check runs for real in the shipped db image: its size query
+# and df answer, rather than falling back to the warning.
+if grep -qE '^Free disk space: [0-9]+ MB; the restore needs about [0-9]+ MB\.$' "$WORK/out.txt"; then
+    ok "the free disk space is checked before the restore"
+else
+    bad "the free disk space was not checked"; show_output
+fi
 if [ "$(snapshot geolens)" = "$DUMPED" ]; then
     ok "the database equals the dump"
 else
@@ -456,7 +464,7 @@ fi
 #    A CHECK constraint calls a function that reads a table loaded after the
 #    checked one, so loading the checked table's data fails.
 # ============================================================================
-echo "[2/18] pg_restore fails partway"
+echo "[2/19] pg_restore fails partway"
 seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -485,7 +493,7 @@ fi
 # 3. A grant step that fails after the swap puts the original back. An event
 #    trigger restored with the dump refuses the reconciler's GRANT.
 # ============================================================================
-echo "[3/18] grant reconciliation fails after the swap"
+echo "[3/19] grant reconciliation fails after the swap"
 seed_refusing_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -511,7 +519,7 @@ if [ -z "$(restore_databases)" ]; then ok "no other database is left after a fai
 # 4. A closed pipe on stdout while pg_restore fails: the cleanup still drops
 #    the restored copy.
 # ============================================================================
-echo "[4/18] stdout closes before a failed pg_restore"
+echo "[4/19] stdout closes before a failed pg_restore"
 seed_failing_load
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -524,7 +532,7 @@ assert_original_kept "closed stdout, failed pg_restore"
 # 5. A closed pipe on stdout after the swap: the cleanup swaps the original
 #    back.
 # ============================================================================
-echo "[5/18] stdout closes after the swap"
+echo "[5/19] stdout closes after the swap"
 seed_original
 take_dump
 upgrade_original
@@ -542,7 +550,7 @@ fi
 # ============================================================================
 # 6. SIGTERM during the restore: the cleanup still runs and exits nonzero.
 # ============================================================================
-echo "[6/18] SIGTERM during the restore"
+echo "[6/19] SIGTERM during the restore"
 seed_original
 take_dump
 upgrade_original
@@ -566,7 +574,7 @@ assert_original_kept "SIGTERM"
 # 7. A POSTGRES_DB that does not exist: nothing is created or changed, and the
 #    message says so.
 # ============================================================================
-echo "[7/18] POSTGRES_DB does not exist"
+echo "[7/19] POSTGRES_DB does not exist"
 RC=0
 ( cd "$WORK" && POSTGRES_DB=geolens_restore_test_missing bash "$FAKE/scripts/restore.sh" "$DUMP" ) \
     </dev/null > "$WORK/out.txt" 2>&1 || RC=$?
@@ -582,7 +590,7 @@ fi
 #    the undo still finishes. A SHARE lock on pg_database holds the undo at its
 #    first rename, which lets the second Ctrl-C arrive while it runs.
 # ============================================================================
-echo "[8/18] a second Ctrl-C while the original is put back"
+echo "[8/19] a second Ctrl-C while the original is put back"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -630,7 +638,7 @@ assert_original_kept "a second Ctrl-C during the undo"
 # 9. The original is dropped while the grant step runs: the undo fails, and
 #    the message keeps the restored copy, the only one left.
 # ============================================================================
-echo "[9/18] the original is gone when the undo runs"
+echo "[9/19] the original is gone when the undo runs"
 seed_slow_grants
 DUMPED="$(snapshot geolens)"
 upgrade_original
@@ -664,7 +672,7 @@ fi
 #     names both databases, and its commands put the original back once the
 #     name is free.
 # ============================================================================
-echo "[10/18] the swap back fails"
+echo "[10/19] the swap back fails"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -703,7 +711,7 @@ fi
 #     cleanup still puts the original back. Bash runs the trap once the grant
 #     step's client returns, which ending its session makes happen.
 # ============================================================================
-echo "[11/18] SIGQUIT after the swap"
+echo "[11/19] SIGQUIT after the swap"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -729,7 +737,7 @@ assert_original_kept "SIGQUIT after the swap"
 #     restore renames nothing and drops its copy. A CHECK in the dump waits for
 #     a database named geolens_restore_test_go, which holds the load.
 # ============================================================================
-echo "[12/18] POSTGRES_DB changes before the swap"
+echo "[12/19] POSTGRES_DB changes before the swap"
 run_with_name_taken_during_load passes
 if [ "$RC" != "0" ] && grep -q 'is no longer the database this' "$WORK/out.txt"; then
     ok "a POSTGRES_DB replaced during the restore is refused"
@@ -751,7 +759,7 @@ drop_name_change_databases
 #     rename of template0 held open stalls the restore's CREATE ... TEMPLATE
 #     template0 while the test takes the name.
 # ============================================================================
-echo "[13/18] CREATE DATABASE fails on a taken name"
+echo "[13/19] CREATE DATABASE fails on a taken name"
 seed_original
 take_dump
 upgrade_original
@@ -800,7 +808,7 @@ assert_original_kept "a failed CREATE DATABASE"
 #     3, 8 and 11). Here a write lands in the swapped-in copy before the
 #     grant step fails, and survives the undo.
 # ============================================================================
-echo "[14/18] a write to the swapped-in copy survives the undo"
+echo "[14/19] a write to the swapped-in copy survives the undo"
 seed_slow_grants
 upgrade_original
 UPGRADED="$(snapshot geolens)"
@@ -833,7 +841,7 @@ assert_original_kept "a write after the swap"
 #     A CHECK in the dump waits for the role geolens_restore_test_go, which
 #     holds the load until the lock is in place.
 # ============================================================================
-echo "[15/18] POSTGRES_DB changes while the swap waits"
+echo "[15/19] POSTGRES_DB changes while the swap waits"
 seed_original
 psql_db -d postgres -c "CREATE ROLE geolens_restore_test_go NOLOGIN" >/dev/null
 psql_db -d geolens <<'EOSQL'
@@ -896,7 +904,7 @@ psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_displaced" 
 #     step). The swap back refuses, so nothing is renamed onto the other
 #     database and no drop is printed for it.
 # ============================================================================
-echo "[16/18] POSTGRES_DB changes while the swap back waits"
+echo "[16/19] POSTGRES_DB changes while the swap back waits"
 seed_slow_grants
 upgrade_original
 OID_BEFORE="$(db_oid geolens)"
@@ -946,7 +954,7 @@ psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_z" >/dev/nu
 #     while the test ends the grant step and renames the copy, so the undo
 #     starts only after the rename.
 # ============================================================================
-echo "[17/18] the swapped-in copy is renamed before the undo"
+echo "[17/19] the swapped-in copy is renamed before the undo"
 seed_slow_grants
 upgrade_original
 OID_BEFORE="$(db_oid geolens)"
@@ -994,7 +1002,7 @@ psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_elsewhere" 
 #     then fails: the report checks the name rather than calling it the
 #     original.
 # ============================================================================
-echo "[18/18] the load fails after POSTGRES_DB changes"
+echo "[18/19] the load fails after POSTGRES_DB changes"
 run_with_name_taken_during_load fails
 if [ "$RC" != "0" ] && grep -q 'pg_restore failed' "$WORK/out.txt" \
     && grep -q "geolens is no longer the database this" "$WORK/out.txt" \
@@ -1012,6 +1020,40 @@ else
     bad "after a failed load: geolens oid $(db_oid geolens) (other $OTHER_OID), databases left: '$(restore_databases)'"
 fi
 drop_name_change_databases
+
+# ============================================================================
+# 19. The database volume can't hold the restored copy: the restore is refused
+#     before anything stops, and when the check is skipped and the disk fills,
+#     the failure names the full disk that the server logged to its log files.
+#     Last, since PostgreSQL stops for good on the full tmpfs.
+# ============================================================================
+echo "[19/19] the database volume is too small for the copy"
+dc down -v --remove-orphans >/dev/null 2>&1 || true
+export COMPOSE_FILE="${COMPOSE_FILE}:$REPO_ROOT/scripts/tests/ci-restore-db.small-disk.compose.yml"
+dc up -d --wait db >/dev/null 2>&1 || { dc up -d --wait db; exit 1; }
+seed_original
+psql_db -d geolens -c "CREATE TABLE data.bulk AS
+    SELECT g, md5(g::text) || md5((g + 1)::text) AS t FROM generate_series(1, 700000) g;"
+take_dump
+# Leave about 60 MB free: less than the copy alone.
+free_mb="$(dc exec -T db df -Pm /var/lib/postgresql | awk 'NR == 2 { print $4 }' | tr -d '\r')"
+dc exec -T db dd if=/dev/zero of=/var/lib/postgresql/ballast bs=1M count="$((free_mb - 60))" 2>/dev/null
+run_restore
+if [ "$RC" != "0" ] && grep -q 'not enough free disk space' "$WORK/out.txt" \
+    && ! grep -q 'Stopping API' "$WORK/out.txt"; then
+    ok "a volume too small for the copy is refused before anything stops"
+else
+    bad "a volume too small for the copy was not refused (exit $RC)"; show_output
+fi
+RC=0
+( cd "$WORK" && RESTORE_SKIP_DISK_CHECK=1 bash "$FAKE/scripts/restore.sh" "$DUMP" ) \
+    </dev/null > "$WORK/out.txt" 2>&1 || RC=$?
+if [ "$RC" != "0" ] && grep -q 'Going ahead because' "$WORK/out.txt" \
+    && grep -q 'reported "No space left on device" during this run' "$WORK/out.txt"; then
+    ok "a restore that fills the disk names the full disk"
+else
+    bad "a restore that filled the disk did not name it (exit $RC)"; show_output
+fi
 
 echo "# ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

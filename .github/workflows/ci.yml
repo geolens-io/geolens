@@ -523,6 +523,8 @@ jobs:
               # The bundled-mode leg restores through the REAL
               # restore.sh against this db-only compose stack.
               - 'scripts/tests/ci-restore-db.compose.yml'
+              # The swap test's full-disk case adds it to that stack.
+              - 'scripts/tests/ci-restore-db.small-disk.compose.yml'
               - 'db/**'
               # Both compose files carry the backup service healthcheck.
               - 'docker-compose.yml'
