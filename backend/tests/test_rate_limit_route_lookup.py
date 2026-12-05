@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
+
 import pytest
 from fastapi import APIRouter, FastAPI
 
@@ -81,3 +84,14 @@ def test_a_router_included_after_the_first_lookup_is_found() -> None:
     app.include_router(late)
 
     assert find_route_handler(app, _scope("GET", "/late/x")) is _exact
+
+
+def test_a_looked_up_app_can_still_be_collected() -> None:
+    app = _app()
+    assert find_route_handler(app, _scope("GET", "/inner/items/1")) is _item
+    ref = weakref.ref(app)
+
+    del app
+    gc.collect()
+
+    assert ref() is None

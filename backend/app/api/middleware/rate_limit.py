@@ -11,7 +11,6 @@ the configured rate-limit headers to a response that passed.
 from __future__ import annotations
 
 import inspect
-import weakref
 from collections.abc import Callable
 from typing import Any
 
@@ -26,15 +25,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.platform.request_credential import mark_refused_before_auth
 
 
-_ROUTE_CONTEXTS: weakref.WeakKeyDictionary[
-    Any, tuple[int, tuple[RouteContext, ...]]
-] = weakref.WeakKeyDictionary()
-
-
 def _route_contexts(app: Any) -> tuple[RouteContext, ...]:
-    """*app*'s flattened route contexts, built once per app."""
+    """*app*'s flattened route contexts, built once per app.
+
+    Kept on ``app.state``: a route's endpoint can refer back to the app, so a
+    module-level cache would keep every app it saw alive.
+    """
     routes = app.routes
-    cached = _ROUTE_CONTEXTS.get(app)
+    cached = getattr(app.state, "rate_limit_route_contexts", None)
     # Overlay routers are included during the lifespan, after the app object
     # exists; each one adds a top-level entry, so a count change rebuilds.
     # Limit: a route added to an already-included router, or a swap that
@@ -42,7 +40,7 @@ def _route_contexts(app: Any) -> tuple[RouteContext, ...]:
     # becomes public.
     if cached is None or cached[0] != len(routes):
         cached = (len(routes), tuple(iter_route_contexts(list(routes))))
-        _ROUTE_CONTEXTS[app] = cached
+        app.state.rate_limit_route_contexts = cached
     return cached[1]
 
 
