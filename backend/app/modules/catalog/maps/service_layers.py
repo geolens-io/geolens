@@ -17,7 +17,7 @@ from app.modules.catalog.maps.author_key import (
     map_author_key_id,
     map_author_may_change,
 )
-from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.models import NEXT_MAP_VERSION, Map, MapLayer
 from app.modules.catalog.maps.schemas import (
     _MAX_LAYERS_PER_MAP,
     MapLayerInput,
@@ -251,7 +251,7 @@ async def touch_map(session: AsyncSession, map_id: uuid.UUID) -> None:
     await session.execute(
         update(Map)
         .where(Map.id == map_id)
-        .values(updated_at=func.now())
+        .values(updated_at=NEXT_MAP_VERSION)
         .execution_options(synchronize_session=False)
     )
 

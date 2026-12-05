@@ -3359,6 +3359,26 @@ async def test_a_publish_key_adds_a_thumbnail_but_never_replaces_one(
     assert (await _map_row(test_db_session, first.map_id)).thumbnail_uri is not None
 
 
+async def test_a_republish_that_removes_a_layer_stores_its_thumbnail(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
+    only_parks = _entry(
+        "qgis-map-parks",
+        _layer("parks", dataset_id=str(dataset_id), **_PARKS),
+        styling="replace",
+        thumbnail=_PNG,
+    )
+
+    [result] = (await _apply(test_db_session, admin, only_parks)).maps
+
+    assert [r.key for r in result.removed_layers] == ["names"]
+    assert "A072" not in [code for code, _, _ in _codes(result)], result.messages
+    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri
+
+
 def test_the_thumbnail_goes_through_the_upload_service():
     source = " ".join(Path(manifest_republish.__file__).read_text().split())
     assert (

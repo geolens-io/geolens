@@ -301,7 +301,7 @@ async def test_a_deleted_dataset_withholds_images_even_when_the_clear_is_skipped
         return None
 
     monkeypatch.setattr(
-        datasets_router, "clear_images_after_dataset_delete", skipped_clear
+        datasets_router, "touch_maps_after_dataset_delete", skipped_clear
     )
     admin_id = await get_user_id(test_db_session, "admin")
     owner_headers, owner_id = await create_user(client, admin_auth_header, "editor")

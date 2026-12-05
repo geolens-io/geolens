@@ -4,11 +4,21 @@ import json
 import uuid
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import text
 
-from app.modules.catalog.maps.dashboard_filters import filter_changed
+import app.core.db as db_module
+from app.modules.auth.models import User
+from app.modules.catalog.maps.dashboard import DashboardConfigInput
+from app.modules.catalog.maps.dashboard_filters import (
+    filter_changed,
+    widget_filter_refusals,
+)
+from app.modules.catalog.maps.models import MapLayer
+from app.modules.catalog.maps.service_crud import update_map
 
+from tests.factories import create_dataset, get_user_id
 from tests.test_dataset_aggregate import _dropped
 from tests.test_map_dashboard_config import _map_with_layers, _store, _widget
 from tests.test_map_save_keeps_unreadable_layers import _map_with_hidden_middle_layer
@@ -421,3 +431,73 @@ def test_a_boolean_literal_swapped_for_a_number_counts_as_a_changed_filter():
     assert not filter_changed(
         booleans, ["in", ["get", "flag"], ["literal", [True, False]]]
     )
+
+
+async def _without_the_filtered_column(session):
+    admin_id = await get_user_id(session, "admin")
+    return await create_dataset(
+        session, created_by=admin_id, column_info=[{"name": "other", "type": "text"}]
+    )
+
+
+async def test_a_layer_moved_to_another_dataset_under_the_same_filter_is_checked(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    source = await _without_the_filtered_column(test_db_session)
+    async with _dropped(test_db_session) as target:
+        map_id, (layer_id,) = await _map_with_layers(client, admin_auth_header, source)
+        widget = _widget("indicator", layer_id)
+        await _store(test_db_session, map_id, {"version": 1, "widgets": [widget]})
+        # Dropped on the source, which has no "kind" column, so it counted nothing.
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.map_layers SET filter = CAST(:f AS jsonb) WHERE id = :id"
+            ),
+            {"f": json.dumps(_listing(1001)), "id": uuid.UUID(layer_id)},
+        )
+        await test_db_session.commit()
+        admin_id = uuid.UUID(str(await get_user_id(test_db_session, "admin")))
+
+        async with db_module.async_session() as session:
+            with pytest.raises(HTTPException) as refused:
+                await update_map(
+                    session,
+                    uuid.UUID(map_id),
+                    layers=[
+                        {
+                            "id": uuid.UUID(layer_id),
+                            "dataset_id": target.id,
+                            "filter": _listing(1001),
+                        }
+                    ],
+                    user=await session.get(User, admin_id),
+                    keep_widgets_of=[uuid.UUID(layer_id)],
+                )
+
+        assert refused.value.status_code == 422
+        assert refused.value.detail["widgets"] == [
+            {"id": widget["id"], "layer_id": layer_id, "reason": "filter_too_large"}
+        ]
+
+
+async def test_a_resent_widget_on_a_layer_moved_under_the_same_filter_is_checked(
+    test_db_session,
+):
+    source = await _without_the_filtered_column(test_db_session)
+    async with _dropped(test_db_session) as target:
+        layer = MapLayer(
+            id=uuid.uuid4(), dataset_id=target.id, filter=_listing(1001), sort_order=0
+        )
+        widget = _widget("indicator", layer.id)
+        stored = {"version": 1, "widgets": [widget]}
+
+        refusals = await widget_filter_refusals(
+            test_db_session,
+            DashboardConfigInput.model_validate(stored),
+            [layer],
+            (),
+            stored,
+            {layer.id: (source.id, _listing(1001))},
+        )
+
+        assert refusals == {widget["id"]: "filter_too_large"}

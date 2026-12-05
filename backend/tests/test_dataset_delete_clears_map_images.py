@@ -119,7 +119,7 @@ async def test_a_map_held_past_the_budget_keeps_its_images_and_the_delete_lands(
     """The clear is best effort after the commit: a map held longer than its
     wait keeps its images, the next map is still cleared, and the delete
     answers as usual."""
-    monkeypatch.setattr(service_images, "_DATASET_DELETE_IMAGE_BUDGET_S", 0.3)
+    monkeypatch.setattr(service_images, "_DATASET_DELETE_MAP_BUDGET_S", 0.3)
     owner_headers, private, beside, alone, _ = await _maps_around_a_private_dataset(
         client, admin_auth_header, test_db_session
     )
@@ -182,7 +182,7 @@ async def test_an_interrupted_clear_still_reaps_the_datasets_storage(
         reaped.extend(deletions)
 
     monkeypatch.setattr(
-        datasets_router, "clear_images_after_dataset_delete", interrupted_clear
+        datasets_router, "touch_maps_after_dataset_delete", interrupted_clear
     )
     monkeypatch.setattr(datasets_router, "_reap_after_commit", recording_reap)
     try:

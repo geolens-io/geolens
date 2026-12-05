@@ -709,8 +709,7 @@ async def _saved_dashboard(
             ),
         )
     if before is not None:
-        filters = {layer_id: flt for layer_id, (_, flt) in before.items()}
-        await refuse_layer_filter_past_limits(session, saved, layers, filters)
+        await refuse_layer_filter_past_limits(session, saved, layers, before)
     return saved
 
 

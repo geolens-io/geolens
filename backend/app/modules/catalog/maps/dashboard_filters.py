@@ -117,20 +117,15 @@ async def widget_filter_refusals(
     Widgets on hidden layers are left to ``merge_dashboard``'s layer check.
     A sent widget with no filter that the ``stored`` dashboard already holds
     unfiltered on the same layer is left as stored: the editor resends it
-    unchanged. It is checked again when this save changes its layer's filter
-    (``before`` holds each layer's dataset and filter before a layer
-    replacement, None when the layers were left alone).
+    unchanged. It is checked again when this save changes its layer's
+    dataset or filter (``before`` holds each layer's dataset and filter
+    before a layer replacement, None when the layers were left alone).
     ``filter_invalid`` is the aggregate compiler's refusal: a literal its
     column's type can't hold, an invalid date, a column CQL2 can't filter, or
     an operator the type doesn't take.
     """
     by_id = {layer.id: layer for layer in layers}
-    refiltered_ids = {
-        layer.id
-        for layer in refiltered(
-            layers, {layer_id: flt for layer_id, (_, flt) in (before or {}).items()}
-        )
-    }
+    refiltered_ids = {layer.id for layer in refiltered(layers, before or {})}
     unchanged = {
         (str(widget.id), getattr(widget, "layer_id", None))
         for widget in stored_widgets(stored)
@@ -189,14 +184,17 @@ def filter_changed(before: Any, after: Any) -> bool:
 
 
 def refiltered(
-    layers: Sequence[MapLayer], filters_before: Mapping[uuid.UUID, Any]
+    layers: Sequence[MapLayer], before: Mapping[uuid.UUID, tuple[uuid.UUID, Any]]
 ) -> list[MapLayer]:
-    """The layers that are new or whose filter differs from ``filters_before``."""
+    """The layers that are new, or whose dataset or filter differs from
+    ``before`` (each layer's dataset and filter by id): the same filter text
+    reads another dataset's columns, so it can count where it was dropped."""
     return [
         layer
         for layer in layers
-        if layer.id not in filters_before
-        or filter_changed(filters_before[layer.id], layer.filter)
+        if layer.id not in before
+        or before[layer.id][0] != layer.dataset_id
+        or filter_changed(before[layer.id][1], layer.filter)
     ]
 
 
@@ -204,15 +202,15 @@ async def refuse_layer_filter_past_limits(
     session: AsyncSession,
     dashboard: Any,
     layers: Sequence[MapLayer],
-    filters_before: Mapping[uuid.UUID, Any],
+    before: Mapping[uuid.UUID, tuple[uuid.UUID, Any]],
 ) -> None:
     """Refuse (422) a save whose layer filter puts a widget past the aggregate's limits.
 
     Checks every stored widget this server parses, shown or kept, on a layer
-    that is new or whose ``filter`` differs from ``filters_before``: the layer's
-    filter alone, or ANDed with the widget's own. Other layers are left as stored.
+    ``refiltered`` against ``before``: the layer's filter alone, or ANDed with
+    the widget's own. Other layers are left as stored.
     """
-    changed = {layer.id: layer for layer in refiltered(layers, filters_before)}
+    changed = {layer.id: layer for layer in refiltered(layers, before)}
     widgets = [
         widget
         for widget in (stored_widgets(dashboard) if changed else [])
