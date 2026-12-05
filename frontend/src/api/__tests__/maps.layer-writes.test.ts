@@ -86,7 +86,8 @@ describe('map writes expected_updated_at', () => {
 
   it('removeLayerFromMapApi takes a layer already gone as removed, and the map as unchanged', async () => {
     adoptMapWriteVersion('map-1', READ);
-    mockApiFetchHeader.mockRejectedValueOnce(new ApiError('Layer not found', 404, 'Layer not found'));
+    mockApiFetchHeader.mockRejectedValueOnce(new ApiError('Not found', 404, 'Some other wording'));
+    mockApiFetch.mockResolvedValueOnce({ id: 'map-1', updated_at: AFTER });
 
     await expect(removeLayerFromMapApi('map-1', 'layer-1')).resolves.toBeUndefined();
 
@@ -95,6 +96,7 @@ describe('map writes expected_updated_at', () => {
 
   it('removeLayerFromMapApi still fails when the map is gone', async () => {
     mockApiFetchHeader.mockRejectedValueOnce(new ApiError('Map not found', 404, 'Map not found'));
+    mockApiFetch.mockRejectedValueOnce(new ApiError('Map not found', 404, 'Map not found'));
 
     await expect(removeLayerFromMapApi('map-1', 'layer-1')).rejects.toThrow('Map not found');
   });

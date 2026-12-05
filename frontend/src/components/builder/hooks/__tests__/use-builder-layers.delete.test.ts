@@ -216,7 +216,7 @@ describe('useBuilderLayers — handleRemove (BUG-02)', () => {
 
     expect(mutateSpy).toHaveBeenCalledTimes(1);
     const [vars] = mutateSpy.mock.calls[0];
-    expect(vars).toEqual({ mapId: MAP_ID, layerId: 'a' });
+    expect(vars).toMatchObject({ mapId: MAP_ID, layerId: 'a' });
   });
 
   it('Test 5: On mutation onError, restores localLayers (rollback)', async () => {

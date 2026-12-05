@@ -15,7 +15,7 @@ import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
 import { demChipGlyph, getLayerColors } from '@/components/map/layer-icons';
 import { getMap, uploadThumbnail, uploadOgImage } from '@/api/maps';
-import { isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
+import { captureMapWriteBasis, isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
 import { extractPlaceholders, validatePlaceholders } from '@/lib/popup-template';
 import type { MapBasemapConfig, MapBookmark, MapLayerDiffRequest, MapLayerInput, MapLayerPatch, MapLayerResponse, MapResponse, MapTerrainConfig, MapUpdateRequest } from '@/types/api';
 import { usePluginStore } from '@/stores/map-plugin-store';
@@ -1083,9 +1083,10 @@ interface SaveState {
   terrainConfig: MapTerrainConfig | null;
   localName: string;
   localDescription: string;
-  /** The trimmed description last loaded or saved, a new object per visit; a
-   *  blank `localDescription` is sent as '' (a clear) only when this isn't
-   *  blank. A save updates the object of the visit it was sent from. */
+  /** The trimmed description last loaded or saved, a new object per visit. A
+   *  save sends the description only when `localDescription` differs from it,
+   *  and a blank one as '' (a clear). A save updates the object of the visit
+   *  it was sent from. */
   savedDescriptionRef?: React.MutableRefObject<{ value: string }>;
   /** Custom map-level legend title. Null = no override. */
   legendTitle: string | null;
@@ -1387,9 +1388,15 @@ export function useBuilderSave(state: SaveState) {
     const sentNotesEdits = notesVisit?.edits;
     const metadataPayload: MapUpdateRequest = {
       name: localName || undefined,
-      // The server keeps the stored description when sent null, so clearing
-      // one sends ''. A blank the user didn't clear still sends null.
-      description: sentDescription || (descriptionVisit?.value ? '' : null),
+      // The server keeps the stored description when sent null, so only an
+      // edit made on this visit is sent, and clearing one sends ''. The input
+      // may have loaded an older cached description, and sending that back
+      // would undo a save made since.
+      description: !descriptionVisit
+        ? sentDescription || null
+        : sentDescription === descriptionVisit.value
+          ? null
+          : sentDescription,
       notes: dockNotes.trim() || null,
       basemap_style: localBasemap,
       show_basemap_labels: showBasemapLabels,
@@ -1417,8 +1424,11 @@ export function useBuilderSave(state: SaveState) {
     const settleBookmarks = sendBookmarks && bookmarks ? state.onBookmarksSave?.(bookmarks) : undefined;
     // Set once a PUT carrying the dashboard and bookmarks succeeds; every PUT below does.
     let dashboardStored = false;
+    // Leaving the builder mid-save stops it tracking the map, so the save's
+    // later writes take their version from what it showed when the save began.
+    const writeBasis = captureMapWriteBasis(id);
     const putMap = async (data: MapUpdateRequest) => {
-      const saved = await updateMap.mutateAsync({ id, data });
+      const saved = await updateMap.mutateAsync({ id, data, ...(writeBasis && { basis: writeBasis }) });
       dashboardStored = true;
       if (savedDescriptionRef && savedDescriptionRef.current === descriptionVisit) {
         savedDescriptionRef.current.value = sentDescription;
@@ -1448,7 +1458,7 @@ export function useBuilderSave(state: SaveState) {
       // reload, and the failed-save toast prompts a retry.
       if (hasDiff(diff)) {
         try {
-          adoptPatched(diff, await patchMapLayers.mutateAsync({ id, diff }));
+          adoptPatched(diff, await patchMapLayers.mutateAsync({ id, diff, ...(writeBasis && { basis: writeBasis }) }));
           commitLayerBaseline();
         } catch (error) {
           // Any failure but a stale diff, a 404/405/501 included, fails the
@@ -1465,7 +1475,10 @@ export function useBuilderSave(state: SaveState) {
             const serverLayerIds = (fresh.layers ?? []).map((l) => l.id);
             const reconciled = reconcileLayerDiffWithServer(diff, serverLayerIds);
             if (hasDiff(reconciled)) {
-              adoptPatched(reconciled, await patchMapLayers.mutateAsync({ id, diff: reconciled }));
+              adoptPatched(
+                reconciled,
+                await patchMapLayers.mutateAsync({ id, diff: reconciled, ...(writeBasis && { basis: writeBasis }) }),
+              );
             }
           } catch {
             throw new StaleLayerDiffError();

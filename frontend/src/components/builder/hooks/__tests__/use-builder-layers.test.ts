@@ -457,7 +457,7 @@ describe('useBuilderLayers', () => {
 
     expect(result.current.localLayers).toHaveLength(0);
     expect(removeLayerMutate).toHaveBeenCalledWith(
-      { mapId: 'map-1', layerId: 'layer-1' },
+      expect.objectContaining({ mapId: 'map-1', layerId: 'layer-1' }),
       expect.objectContaining({
         onSuccess: expect.any(Function),
         onError: expect.any(Function),

@@ -763,10 +763,10 @@ describe('clean checks after a save', () => {
     toggle(result, 'layer-b');
     await act(async () => { await result.current.handleSave(); });
 
-    expect(mockPatchMapLayersMutateAsync).toHaveBeenLastCalledWith({
+    expect(mockPatchMapLayersMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
       id: 'map-2',
       diff: { updated: [{ id: 'layer-b', visible: false }] },
-    });
+    }));
   });
 
   it('lets another map save and clean-check while one save is in flight', async () => {

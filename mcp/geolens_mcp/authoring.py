@@ -177,13 +177,23 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
             ) from exc
         return self._map_view(updated)
 
-    def update_map_view(self, map_id: str, view: dict[str, Any]) -> Any:
-        """Set any of center_lng, center_lat, zoom, pitch, bearing, basemap_style."""
+    def update_map_view(
+        self,
+        map_id: str,
+        view: dict[str, Any],
+        expected_updated_at: Optional[str] = None,
+    ) -> Any:
+        """Set any of center_lng, center_lat, zoom, pitch, bearing, basemap_style,
+        refused with 409 when the map changed since ``expected_updated_at``."""
         self._require_author_key()
         segment = _id_segment(map_id)
         if "basemap_style" in view:
             view = {**view, "basemap_style": self._basemap_id(view["basemap_style"])}
-        return self._map_view(self._write("PUT", f"/maps/{segment}", view))
+        return self._map_view(
+            self._write(
+                "PUT", f"/maps/{segment}", _expecting(expected_updated_at, view)
+            )
+        )
 
     def _style_inputs(
         self,
@@ -263,12 +273,17 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
         )
         patch = {"id": layer.get("id"), "paint": paint, "style_config": config}
         try:
+            version = added.headers.get(MAP_UPDATED_AT_HEADER)
+            if version is None:
+                # A server that names no version after the add: a read made
+                # after it includes the new layer, so styling on its version
+                # still refuses a change made after that read.
+                detail = self._get(f"/maps/{map_segment}")
+                version = detail.get("updated_at") if isinstance(detail, dict) else None
             self._write(
                 "PATCH",
                 f"/maps/{map_segment}/layers",
-                _expecting(
-                    added.headers.get(MAP_UPDATED_AT_HEADER), {"updated": [patch]}
-                ),
+                _expecting(version, {"updated": [patch]}),
             )
         except RuntimeError as exc:
             raise RuntimeError(

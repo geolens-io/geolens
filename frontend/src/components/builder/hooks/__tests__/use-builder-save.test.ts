@@ -22,6 +22,7 @@ import { SAVED_LAYERS } from '@/test/fixtures/saved-layers';
 import { demChipGlyph } from '@/components/map/layer-icons';
 import { queryKeys } from '@/lib/query-keys';
 import { ApiError } from '@/api/client';
+import { adoptMapWriteVersion, forgetMapWriteVersion, resetMapWriteVersions, runMapWrite } from '@/lib/builder/map-write-version';
 
 /* ── Mocks ─────────────────────────────────────────── */
 
@@ -785,6 +786,38 @@ describe('useBuilderSave', () => {
     expect(payload.data.center_lat).toBe(40.7);
     expect(payload.data.zoom).toBe(10);
     expect(payload.data.layers).toBeUndefined();
+  });
+
+  it("sends the metadata PUT on the layer PATCH's version after the builder left mid-save", async () => {
+    resetMapWriteVersions();
+    adoptMapWriteVersion('map-1', '2026-12-03T10:00:00Z');
+    const sent: (string | undefined)[] = [];
+    mockPatchMapLayersMutateAsync.mockImplementation(({ id, basis }) =>
+      runMapWrite(id, async (expected) => {
+        sent.push(expected);
+        // The user leaves the builder while the PATCH is in flight.
+        forgetMapWriteVersion(id);
+        return { id, layers: [] };
+      }, () => '2026-12-03T10:00:05Z', basis));
+    mockUpdateMapMutateAsync.mockImplementation(({ id, basis }) =>
+      runMapWrite(id, async (expected) => {
+        sent.push(expected);
+        return { id, layers: [] };
+      }, () => '2026-12-03T10:00:09Z', basis));
+    const baseline = makeLayer({ paint: { 'fill-color': '#000000' } });
+    let state = makeSaveState({ localLayers: [baseline] });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    state = makeSaveState({
+      localLayers: [makeLayer({ paint: { 'fill-color': '#ff0000' } })],
+      hasUnsavedChanges: true,
+    });
+    rerender();
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(sent).toEqual(['2026-12-03T10:00:00Z', '2026-12-03T10:00:05Z']);
   });
 
   it('uses layer PATCH for meaningful layer changes and saves metadata separately', async () => {
@@ -1992,6 +2025,34 @@ describe('useBuilderSave', () => {
     });
 
     expect(mockMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the stored description alone when a title-only save follows one from an earlier visit', async () => {
+    const finishPut = deferPut();
+    const firstVisit = { current: { value: 'Original' } };
+    let state = makeSaveState({ localDescription: 'Revised', savedDescriptionRef: firstVisit });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // Away and back while the PUT is in flight: the input hydrates from the
+    // cached map, which still has the old description.
+    const secondVisit = { current: { value: 'Original' } };
+    state = makeSaveState({ localDescription: 'Original', savedDescriptionRef: secondVisit });
+    rerender();
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+    state = makeSaveState({ localName: 'Renamed', localDescription: 'Original', savedDescriptionRef: secondVisit });
+    rerender();
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate.mock.calls.map(([payload]) => payload.data.description)).toEqual(['Revised', null]);
   });
 
   it('keeps a blank description unsent after a save from an earlier visit of the map lands', async () => {

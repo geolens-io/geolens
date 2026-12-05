@@ -23,7 +23,7 @@ import {
 import { deepEqual } from '@/lib/deep-equal';
 import type { MapBasemapConfig, MapBookmark, MapLayerResponse, MapResponse, MapTerrainConfig, StyleConfig } from '@/types/api';
 import { toastMapWriteFailed, type useAddLayer, type useRemoveLayer } from '@/hooks/use-maps';
-import { adoptMapWriteVersion, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
+import { adoptMapWriteVersion, captureMapWriteBasis, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
@@ -44,7 +44,7 @@ import {
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 // Cohesive handler clusters live in focused hooks; this hook composes them.
 import { useFolderGroupLayers } from '@/components/builder/hooks/use-folder-group-layers';
-import { useBulkLayerActions, layersStillOnServer, restoreFailedLayers } from '@/components/builder/hooks/use-bulk-layer-actions';
+import { foldersEmptiedBy, useBulkLayerActions, layersStillOnServer, restoreFailedLayers } from '@/components/builder/hooks/use-bulk-layer-actions';
 import { useTerrainLayers } from '@/components/builder/hooks/use-terrain-layers';
 import { useRenderModeLayers } from '@/components/builder/hooks/use-render-mode-layers';
 import { useLayerStyleClipboard } from '@/components/builder/hooks/use-layer-style-clipboard';
@@ -88,6 +88,13 @@ function savedTerrainConfig(mapData: { terrain_config?: MapTerrainConfig | null 
 
 const detailDataVersion = (queryClient: QueryClient, id: string | undefined): number =>
   queryClient.getQueryState(queryKeys.maps.detail(id))?.dataUpdateCount ?? 0;
+
+/** When the detail query received `map`, if that is the map it holds. */
+function readAt(queryClient: QueryClient, map: MapResponse | undefined): number | undefined {
+  if (!map) return undefined;
+  const state = queryClient.getQueryState(queryKeys.maps.detail(map.id));
+  return state?.data === map ? state.dataUpdatedAt : undefined;
+}
 
 // The map fields Save's metadata PUT writes from the builder's own state.
 const SAVE_FIELDS = [
@@ -429,7 +436,7 @@ export function useBuilderLayers(
       const hydrated = hydrateFolderGroupLayers(mapData.layers ?? []);
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
-      adoptMapWriteVersion(mapData.id, mapData.updated_at);
+      adoptMapWriteVersion(mapData.id, mapData.updated_at, readAt(queryClient, mapData));
       acceptedLayersRef.current = hydrated.layers;
       setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
       layersMapIdRef.current = mapData.id;
@@ -450,17 +457,17 @@ export function useBuilderLayers(
       setLocalShowAttributeTable(mapData.show_attribute_table ?? true);
       initializedRef.current = true;
     }
-  }, [mapData]);
+  }, [mapData, queryClient]);
 
   // Builder writes name a version only while the builder shows their map.
   const openMapId = mapData?.id;
   useEffect(() => {
     if (!openMapId) return;
     if (mapWriteVersion(openMapId) === undefined) {
-      adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at);
+      adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at, readAt(queryClient, mapDataRef.current));
     }
     return () => forgetMapWriteVersion(openMapId);
-  }, [openMapId]);
+  }, [openMapId, queryClient]);
 
   // Clean up the freshLayerId timeout on unmount.
   useEffect(() => () => {
@@ -489,7 +496,7 @@ export function useBuilderLayers(
     ) {
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
-      adoptMapWriteVersion(mapData.id, mapData.updated_at);
+      adoptMapWriteVersion(mapData.id, mapData.updated_at, readAt(queryClient, mapData));
     }
     acceptedLayersRef.current = hydrated.layers;
     setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
@@ -499,7 +506,7 @@ export function useBuilderLayers(
       ...hydrated.groupMeta,
       ...((mapData as { group_meta?: Record<string, { expanded: boolean }> } | undefined)?.group_meta ?? {}),
     });
-  }, [apiLayers, hasUnsavedChanges, mapData, mapId, saveFenced]);
+  }, [apiLayers, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced]);
 
   // Compute initial view state only once
   const initialViewState = useMemo(() => {
@@ -716,7 +723,9 @@ export function useBuilderLayers(
     // !hasUnsavedChanges, which is usually false while editing.
     const previousLayers = layersRef.current;
     // Removing a group's last child prunes the empty group row in the same
-    // write; the error rollback restores previousLayers, bringing both back.
+    // write; the error rollback brings both back, but not a folder the user
+    // deleted meanwhile.
+    const emptiedFolders = foldersEmptiedBy(previousLayers, new Set([layerId]));
     setLocalLayers((prev) =>
       pruneEmptyFolderGroups(prev.filter((l) => l.id !== layerId))
         .map((l, i) => ({ ...l, sort_order: i })),
@@ -751,7 +760,8 @@ export function useBuilderLayers(
     pendingRemovalsRef.current.add(layerId);
     // Each removal settles on its own promise: a second mutate() call replaces
     // the first one's per-call callbacks.
-    removeLayerMutation.mutateAsync({ mapId, layerId }).finally(() => {
+    const basis = captureMapWriteBasis(mapId);
+    removeLayerMutation.mutateAsync({ mapId, layerId, ...(basis && { basis }) }).finally(() => {
       pendingRemovalsRef.current.delete(layerId);
     }).then(
       () => {
@@ -778,7 +788,7 @@ export function useBuilderLayers(
         const restore = layersStillOnServer(
           new Set([layerId]), previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
         );
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, emptiedFolders));
         // Restore terrain_config if the optimistic delete cleared it and
         // the user hasn't set terrain since.
         if (clearedTerrainOnRemove) {

@@ -45,8 +45,14 @@ EXPECTED_TOOLS = {
         {"map_id", "layer_id"},
         {"map_id", "layer_id", "style", "popup_fields"},
     ),
-    "set_camera": ({"map_id"}, {"map_id", "center", "zoom", "pitch", "bearing"}),
-    "set_basemap": ({"map_id", "basemap"}, {"map_id", "basemap"}),
+    "set_camera": (
+        {"map_id"},
+        {"map_id", "center", "zoom", "pitch", "bearing", "expected_updated_at"},
+    ),
+    "set_basemap": (
+        {"map_id", "basemap"},
+        {"map_id", "basemap", "expected_updated_at"},
+    ),
 }
 
 

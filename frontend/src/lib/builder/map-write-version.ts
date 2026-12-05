@@ -10,7 +10,7 @@
  */
 
 import { toast } from 'sonner';
-import { ApiError, supersededSessionError } from '@/api/client';
+import { ApiError, apiFetch, supersededSessionError } from '@/api/client';
 import i18n from '@/i18n/i18n';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -31,6 +31,18 @@ const tails = new Map<string, Promise<Settled>>();
 // unless one of this tab's writes succeeded since it was shown.
 type Shown = { version: string; at: number };
 const shownWhileQueued = new Map<string, Shown>();
+// This tab's last successful write to each map: the version it left, its
+// place on `clock` and its wall time. Kept after the builder closes the map,
+// so a write the user asked for before leaving still follows on from it.
+type Success = { version: string | undefined; at: number; time: number };
+const lastSuccess = new Map<string, Success>();
+
+/** What a builder action was based on when the user took it, for a write that
+ *  may be sent later: one paused while offline, or a later step of a save. */
+export interface MapWriteBasis {
+  readonly at: number;
+  readonly version: Promise<string | undefined>;
+}
 
 function basedOn(settled: Settled, shown: Shown | undefined): string | undefined {
   return settled.failed && shown && shown.at > settled.successAt ? shown.version : settled.version;
@@ -42,17 +54,60 @@ export function mapWriteVersion(mapId: string): string | undefined {
 }
 
 /** Base the builder's writes to `mapId` on `updatedAt`, the version of the map
- *  state it has just shown. While this tab's writes to the map are in flight
- *  their results set it instead, including for a builder that reopened the
- *  map meanwhile. */
-export function adoptMapWriteVersion(mapId: string, updatedAt: string | null | undefined): void {
+ *  state it has just shown, read at `readAt` (epoch ms) when known. While this
+ *  tab's writes to the map are in flight their results set it instead,
+ *  including for a builder that reopened the map meanwhile. */
+export function adoptMapWriteVersion(
+  mapId: string,
+  updatedAt: string | null | undefined,
+  readAt?: number,
+): void {
   const k = key(mapId);
+  // A read that arrived before this tab's last write to the map succeeded
+  // can't include that write, so a write based on it would be refused.
+  const success = lastSuccess.get(k);
+  const predatesOwnWrite = readAt !== undefined && success !== undefined && readAt < success.time;
   if (tails.has(k)) {
     if (!versions.has(k)) versions.set(k, undefined);
-    if (updatedAt) shownWhileQueued.set(k, { version: updatedAt, at: ++clock });
+    if (updatedAt && !predatesOwnWrite) shownWhileQueued.set(k, { version: updatedAt, at: ++clock });
+    return;
+  }
+  if (predatesOwnWrite) {
+    if (versions.get(k) === undefined) versions.set(k, success.version ?? updatedAt ?? undefined);
     return;
   }
   if (updatedAt) versions.set(k, updatedAt);
+}
+
+/** The basis of an action the user takes now on `mapId`, or undefined when the
+ *  builder doesn't show the map. A write given it names that version, or the
+ *  one this tab's own writes to the map have left since, whatever a read
+ *  brought in between or whether the builder still shows the map. */
+export function captureMapWriteBasis(mapId: string): MapWriteBasis | undefined {
+  const k = key(mapId);
+  if (!versions.has(k)) return undefined;
+  const tail = tails.get(k);
+  const shown = shownWhileQueued.get(k);
+  return {
+    at: ++clock,
+    version: tail ? tail.then((s) => basedOn(s, shown)) : Promise.resolve(versions.get(k)),
+  };
+}
+
+async function basisVersion(k: string, basis: MapWriteBasis): Promise<string | undefined> {
+  const success = lastSuccess.get(k);
+  return success && success.at > basis.at ? success.version : basis.version;
+}
+
+// For a server that names no version after a write. Read after the write
+// settled, so it includes it.
+async function readMapVersion(mapId: string): Promise<string | undefined> {
+  try {
+    const map = await apiFetch<{ updated_at?: string | null } | null>(`/maps/${encodeURIComponent(mapId)}`);
+    return map?.updated_at ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Stop tracking `mapId` once the builder closes it. */
@@ -61,12 +116,15 @@ export function forgetMapWriteVersion(mapId: string): void {
 }
 
 /** Run `write` once this tab's earlier writes to `mapId` have settled, giving it
- *  the precondition fixed now, and keep the version `returned` reads from its
- *  result. A write whose session was replaced while it waited is not sent. */
+ *  the precondition fixed now, or the one `basis` resolves to, and keep the
+ *  version `returned` reads from its result. A write whose session was
+ *  replaced while it waited is not sent, nor one with a basis but no version
+ *  once the builder no longer shows the map. */
 export function runMapWrite<T>(
   mapId: string,
   write: (expectedUpdatedAt: string | undefined) => Promise<T>,
   returned: (result: T) => string | null | undefined,
+  basis?: MapWriteBasis,
 ): Promise<T> {
   const k = key(mapId);
   const epoch = useAuthStore.getState().sessionEpoch;
@@ -78,13 +136,29 @@ export function runMapWrite<T>(
   const base: Promise<Settled> = prior
     ? prior.then((s) => ({ ...s, version: basedOn(s, shownAtEnqueue) }))
     : Promise.resolve({ version: versions.get(k), failed: false, successAt: 0 });
-  const result = base.then(({ version }) => {
+  const precondition = basis ? base.then(() => basisVersion(k, basis)) : base.then((s) => s.version);
+  const result = precondition.then((version) => {
     if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
+    if (basis && version === undefined && !versions.has(k)) {
+      // Sent unconditionally, it could overwrite a change the user never saw.
+      throw new Error(i18n.t('common:errors.requestFailed'));
+    }
     return write(version);
   });
   const after: Promise<Settled> = result.then(
-    (value) => ({ version: returned(value) ?? undefined, failed: false, successAt: ++clock }),
-    () => base.then(({ version, successAt }) => ({ version, failed: true, successAt })),
+    async (value) => {
+      let version = returned(value) ?? undefined;
+      if (version === undefined && (basis || versions.has(k))) version = await readMapVersion(mapId);
+      const at = ++clock;
+      lastSuccess.set(k, { version, at, time: Date.now() });
+      return { version, failed: false, successAt: at };
+    },
+    () =>
+      Promise.all([base, precondition]).then(([{ successAt }, version]) => ({
+        version,
+        failed: true,
+        successAt,
+      })),
   );
   tails.set(k, after);
   const settled = after.then((s) => {
@@ -127,4 +201,5 @@ export function resetMapWriteVersions(): void {
   versions.clear();
   tails.clear();
   shownWhileQueued.clear();
+  lastSuccess.clear();
 }
