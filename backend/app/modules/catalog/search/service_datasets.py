@@ -225,13 +225,14 @@ async def _count_candidates(
     user_roles: set[str],
     filters: SearchFilters,
     embedding: QueryEmbedding | None = UNRESOLVED,
-) -> tuple[Candidates, int, int]:
+) -> tuple[Candidates, int, int, int | None]:
     """Select the candidate set and count it.
 
-    Returns the candidates, how many datasets they hold, and that count as
-    ``numberMatched`` reports it. Above the semantic row gate the vector arm is
-    a fixed window, and only its rows are counted, so every counted row is on
-    some page.
+    Returns the candidates, how many datasets they hold, that count as
+    ``numberMatched`` reports it, and, above the semantic row gate, how many of
+    the vector window's ids it counted (None otherwise). Above the gate the
+    vector arm is a fixed window, and only its rows are counted, so every
+    counted row is on some page.
     """
     candidates = await select_candidates(
         session,
@@ -245,8 +246,15 @@ async def _count_candidates(
         depth=filters.skip + filters.limit,
         embedding=embedding,
     )
-    counted = (await session.execute(candidates.stmt)).scalar_one()
-    return candidates, counted, counted
+    semantic = candidates.semantic
+    stmt = candidates.stmt
+    approximate = semantic is not None and not semantic.exact
+    if approximate:
+        # Lexical matches pad the total, so a window id lost before the count
+        # shows only in a count of the window's own rows.
+        stmt = stmt.add_columns(func.count().filter(semantic.clause()))
+    row = (await session.execute(stmt)).one()
+    return candidates, row[0], row[0], row[1] if approximate else None
 
 
 async def count_datasets(
@@ -265,11 +273,14 @@ class DatasetPage(NamedTuple):
 
     ``total`` is ``numberMatched``. ``counted`` is where the dataset sequence
     ends for a caller that pages other items after the datasets.
+    ``window_counted`` is how many approximate vector window ids were counted,
+    None below the semantic row gate or without a vector arm.
     """
 
     datasets: list[Dataset]
     total: int
     counted: int
+    window_counted: int | None = None
 
 
 async def search_datasets(
@@ -304,9 +315,11 @@ async def search_dataset_page(
     same selection /search/facets/ counts over. In semantic mode the page is
     the RRF merge of FTS ranks and the vector arm.
 
-    A full approximate window that leaves the page short lost a row to vetting
-    after the cut, so the window is cut once more from the rows that pass now.
-    If rows go on dropping out, that second page is returned short.
+    A full approximate window that leaves the page short of the counted rows
+    it covers, or counts fewer of its own ids than it held, lost a row to
+    vetting after the cut, so the window is cut once more from the rows that
+    pass now. If rows go on dropping out, that second page is returned short.
+    The tail of the counted rows is short by nature and runs once.
     """
     if embedding is UNRESOLVED:
         embedding = await resolve_query_embedding(session, filters)
@@ -318,6 +331,10 @@ async def search_dataset_page(
         and not semantic.exact
         and semantic.window_full
         and len(page.datasets) < filters.limit
+        and (
+            len(page.datasets) < page.counted - filters.skip
+            or (page.window_counted or 0) < len(semantic.ordered_ids)
+        )
     ):
         page, _ = await _dataset_page(
             session, user, user_roles, filters, preferred_languages, embedding
@@ -334,7 +351,7 @@ async def _dataset_page(
     embedding: QueryEmbedding | None,
 ) -> tuple[DatasetPage, SemanticArm | None]:
     """Count the candidates and load one page; also returns the vector arm."""
-    candidates, counted, total = await _count_candidates(
+    candidates, counted, total, window_counted = await _count_candidates(
         session, user, user_roles, filters, embedding
     )
 
@@ -365,7 +382,7 @@ async def _dataset_page(
         datasets, total = await _run_rrf_merge(
             session, filters, stmt, vetted, rank_col, total, semantic
         )
-        return DatasetPage(datasets, total, counted), semantic
+        return DatasetPage(datasets, total, counted, window_counted), semantic
     stmt = _resolve_sort_order(
         stmt, filters, has_text_search, rank_col, preferred_languages
     )
