@@ -252,7 +252,7 @@ describe('DistributionsList', () => {
       await user.click(screen.getByRole('button', { name: 'Download' }));
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(
-        'https://catalog.example.com/api/datasets/1/export?format=shp',
+        '/api/datasets/1/export?format=shp',
         'Manhattan Building Heights.zip',
       );
     });
@@ -337,7 +337,7 @@ describe('DistributionsList', () => {
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledTimes(1);
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(
-        'https://catalog.example.com/api/datasets/1/export?format=gpkg',
+        '/api/datasets/1/export?format=gpkg',
         'GeoPackage Download.gpkg',
       );
     });
