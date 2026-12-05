@@ -32,7 +32,9 @@ class ManifestApplyEntryResult:
             since its last apply, whose replacement is held for review, so nothing was queued. Accept it by sending `run_id`
             as `accept_blocked_run_id` to the dataset's refresh endpoint, or change the entry.
         message (str):
-        job_id (None | Unset | UUID):
+        job_id (None | Unset | UUID): The entry's job: the one apply queued, or the earlier apply's job it matched. An
+            `error` names a job only when it waits for an earlier apply's job of the same key that is still queued or
+            running (`A099`, `dataset_busy`).
         dataset_id (None | Unset | UUID):
         run_id (None | Unset | UUID): The blocked refresh run to accept, when action is `blocked`.
         review_reasons (list[str] | Unset): Why the blocked run needs review, when action is `blocked`.

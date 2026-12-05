@@ -111,6 +111,7 @@ async def create_dataset(
     updated_by: uuid.UUID | None = None,
     created_at: datetime | None = None,
     updated_at: datetime | None = None,
+    dataset_id: uuid.UUID | None = None,
 ) -> Dataset:
     """Insert a Record + Dataset pair directly into the DB.
 
@@ -187,6 +188,8 @@ async def create_dataset(
         ds_kwargs["source_url"] = source_url
     if sample_values is not None:
         ds_kwargs["sample_values"] = sample_values
+    if dataset_id is not None:
+        ds_kwargs["id"] = dataset_id
     dataset = Dataset(**ds_kwargs)
     session.add(dataset)
     await session.commit()

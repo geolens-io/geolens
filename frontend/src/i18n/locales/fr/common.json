@@ -155,7 +155,7 @@
     "jobFailureBackfillSettleFailed": "Le remplissage des embeddings n'a pas pu enregistrer son résultat. Consultez les journaux du serveur pour plus de détails.",
     "jobFailureBackfillStartFailed": "Le remplissage des embeddings n'a pas pu démarrer. Rien n'a été modifié ; relancez-le.",
     "jobFailureBackfillWorkerShutdown": "Le remplissage des embeddings a été annulé par l'arrêt d'un processus de travail. Les enregistrements déjà traités ont leurs nouveaux vecteurs et les autres sont inchangés ; relancez-le pour terminer le reste.",
-    "jobFailureDatasetDeleted": "Le jeu de données a été supprimé pendant l'exécution de cette tâche.",
+    "jobFailureDatasetDeleted": "Le jeu de données a été supprimé avant la fin de cette tâche.",
     "jobFailureDispatchInterrupted": "La répartition des couches a été interrompue avant qu'aucune ne soit mise en file d'attente. Téléversez à nouveau le fichier pour importer ses couches.",
     "jobFailureDuplicateSource": "Cette source a déjà été importée dans un autre jeu de données. Actualisez plutôt ce jeu de données.",
     "jobFailureMissingCrs": "CRS manquant : aucun système de coordonnées détecté. Vérifiez que le fichier contient les informations de CRS (par exemple, un fichier .prj pour les Shapefiles).",

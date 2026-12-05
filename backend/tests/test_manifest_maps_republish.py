@@ -1688,6 +1688,54 @@ async def test_a_move_that_widens_who_reads_the_layer_takes_the_manifests_stylin
         assert _SECRET_CATEGORY not in anonymous.text
 
 
+async def test_a_kept_move_judges_the_dataset_it_leaves_as_committed(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    """A publish waits for a change holding the dataset a kept layer leaves,
+    and judges the move on that dataset as changed: narrowed from internal
+    to private, the move to an internal dataset widens and drops the
+    styling."""
+    import asyncio
+
+    import app.core.db as db_module
+    from app.modules.catalog.datasets.domain.models import Dataset
+    from tests.test_map_share_waits_on_dataset_change import (
+        _drain,
+        _hold_dataset_change,
+        _until_blocked,
+    )
+
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id, visibility="internal")
+    second = await _dataset(test_db_session, admin.id, visibility="internal")
+    left = await test_db_session.get(Dataset, first)
+    styled = _entry("qgis-map-parks", _layer("parks", dataset_id=str(first), **_SECRET))
+    [created] = (await _apply(test_db_session, admin, styled)).maps
+    moving = _entry(
+        "qgis-map-parks",
+        _layer("parks", dataset_id=str(second), opacity=0.5),
+        styling="keep",
+    )
+
+    async with db_module.async_session() as holder:
+        await _hold_dataset_change(holder, left, "narrowed")
+        publish = asyncio.create_task(_apply(test_db_session, admin, moving))
+        try:
+            await _until_blocked(holder, publish)
+            await holder.commit()
+            [result] = (await publish).maps
+        finally:
+            await _drain([publish])
+
+    [warning] = [m for m in result.messages if m.severity != "info"]
+    assert (warning.code, warning.layer) == ("A073", "parks")
+    [parks] = await _layers(test_db_session, created.map_id)
+    assert (parks.dataset_id, _SECRET_CATEGORY in str(parks.paint)) == (
+        second,
+        False,
+    )
+
+
 async def _group(session, *members) -> uuid.UUID:
     from app.modules.auth.models import Group, GroupMember
 

@@ -29,6 +29,7 @@ from app.modules.catalog.maps.dashboard import (
     widget_columns,
 )
 from app.modules.catalog.maps.dashboard_moves import stranding_moves, widening_pairs
+from app.modules.catalog.maps.service import lock_layer_move_ends
 from app.modules.catalog.maps.dashboard_filters import (
     column_types,
     composed_filter,
@@ -327,13 +328,14 @@ def _moving(
 
 async def widening_moves(
     session: AsyncSession,
-    stored: Iterable[tuple[MapLayer, Any]],
+    stored: Sequence[tuple[MapLayer, Any]],
     targets: Mapping[str, Target],
     dashboard: Any,
     *,
     kept: bool,
     pending: Mapping[str | uuid.UUID, PendingManifestDataset],
     publisher_id: uuid.UUID,
+    lock: bool,
 ) -> set[uuid.UUID]:
     """The ids of the layers a publish moves where somebody who reads the
     dataset a layer moves to may be unable to read the one it leaves: all of
@@ -342,7 +344,13 @@ async def widening_moves(
     datasets the caller can read are judged, so one it can't read answers
     as one that doesn't exist. An end the request's own entry publishes, in
     ``pending`` by dataset id or as the target's plan, is judged on what
-    that entry leaves, owned by ``publisher_id`` when the entry creates it."""
+    that entry leaves, owned by ``publisher_id`` when the entry creates it.
+
+    With ``lock``, both datasets of every move are held from before the
+    judgement to the commit (``lock_layer_move_ends``), and a stored layer
+    a dataset delete removed during the wait answers
+    ``CatalogLockConflict``. Call holding the map row and before writing any
+    layer row."""
     if not kept and can_drop_widgets(dashboard):
         return set()
     stated: dict[uuid.UUID, AudienceEnd] = {}
@@ -371,18 +379,29 @@ async def widening_moves(
 
     moves = [
         (
-            layer.id,
+            layer,
             await end(layer.dataset_id, was, pending.get(layer.dataset_id)),
             await end(to.dataset_id, to.dataset, to.planned),
         )
         for layer, was, to in _moving(stored, targets)
     ]
     pairs = [(was, now) for _, was, now in moves]
+    if lock:
+        await lock_layer_move_ends(
+            session,
+            {
+                end if isinstance(end, uuid.UUID) else end.dataset_id
+                for pair in pairs
+                for end in pair
+            }
+            - {None},
+            read_layers=[layer for layer, _ in stored],
+        )
     if kept:
         widening = await widening_pairs(session, pairs)
     else:
         widening = await stranding_moves(session, dashboard, pairs)
-    return {layer_id for layer_id, was, now in moves if (was, now) in widening}
+    return {layer.id for layer, was, now in moves if (was, now) in widening}
 
 
 def unsettled_sources(
