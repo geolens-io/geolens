@@ -7,6 +7,8 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+## [1.36.0] - 2026-12-06
+
 1.36.0 adds three migrations, and each only adds. 0109 adds
 `must_change_password` to users, false by default; 0110 adds a nullable
 `feature_id_issue` to datasets, with a check constraint validated without
@@ -7969,7 +7971,8 @@ regression-covered fixes:
 - Initial public release of the GeoLens catalog, API, map builder, CLI, SDKs,
   Docker development stack, and public documentation entrypoints.
 
-[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.35.0...HEAD
+[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.36.0...HEAD
+[1.36.0]: https://github.com/geolens-io/geolens/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/geolens-io/geolens/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/geolens-io/geolens/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/geolens-io/geolens/compare/v1.32.0...v1.33.0
