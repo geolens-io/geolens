@@ -180,8 +180,11 @@ def _pool(transport):
 async def test_safe_client_and_httpx2_transport_keep_no_idle_connections():
     client = sec.make_safe_client()
     assert _pool(client._transport)._max_keepalive_connections == 0
+    assert _pool(client._transport)._max_connections == 100
     await client.aclose()
-    assert _pool(sec.make_safe_httpx2_transport())._max_keepalive_connections == 0
+    httpx2_pool = _pool(sec.make_safe_httpx2_transport())
+    assert httpx2_pool._max_keepalive_connections == 0
+    assert httpx2_pool._max_connections == 100
 
 
 @pytest.mark.anyio

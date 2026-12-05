@@ -354,8 +354,12 @@ class _SSRFGuard:
     def __init__(self, **kwargs):
         # The pool matches connections on the pinned IP, so a kept-alive
         # connection would serve a second hostname at the same address without
-        # a handshake (and certificate check) for that name.
-        kwargs.setdefault("limits", self._http.Limits(max_keepalive_connections=0))
+        # a handshake (and certificate check) for that name. Limits() leaves
+        # max_connections unbounded unless given, so keep the default 100.
+        kwargs.setdefault(
+            "limits",
+            self._http.Limits(max_connections=100, max_keepalive_connections=0),
+        )
         super().__init__(**kwargs)
 
     async def handle_async_request(self, request):
