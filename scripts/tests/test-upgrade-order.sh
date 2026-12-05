@@ -62,6 +62,8 @@ make_stubs() {
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
   : > "$CALLLOG.files"
+  : > "$CALLLOG.restore"
+  : > "$CALLLOG.tags"
   GITLOG="$WORK/git.log"
   : > "$GITLOG"
   : > "$GITLOG.args"
@@ -149,7 +151,7 @@ if [ "$1" = "compose" ]; then
           echo "db_recreate" >> "$LOG"
           [ "$DB_RECREATE_MODE" = "fail" ] && exit 1
           exit 0 ;;
-        *--no-deps*api\ worker*)            echo "restore_app" >> "$LOG"; exit 0 ;;
+        *--no-deps*api\ worker*)            echo "restore_app" >> "$LOG"; echo "restore_app:${GEOLENS_VERSION:-}" >> "$LOG.restore"; exit 0 ;;
       esac
       echo "app_up" >> "$LOG"; exit 0 ;;
     ps)
@@ -170,9 +172,10 @@ if [ "$1" = "compose" ]; then
         fi
       done
       case "$*" in
-        *"-aq api"*)
+        *"-aq api"*|*"-aq worker"*)
           # The running api container, whose image label carries the release.
-          [ -n "${DOCKER_API_LABEL:-}" ] && echo "cid-runapi"
+          [ -n "${DOCKER_API_LABEL:-}" ] || exit 0
+          case "$*" in *worker*) echo "cid-runworker" ;; *) echo "cid-runapi" ;; esac
           exit 0 ;;
         *--format*)
           [ -n "${DOCKER_PS_STATUS:-}" ] && printf '%s\n' "$DOCKER_PS_STATUS"
@@ -232,7 +235,11 @@ if [ "$1" = "inspect" ]; then
   # errors on a nil Healthcheck and prints nothing to stdout. A non-timestamp
   # DOCKER_STARTED_<svc> models an unparseable StartedAt (also fail-open).
   case "$*" in
+    *oneoff*) echo False; exit 0 ;;
     *Labels*) printf '%s\n' "${DOCKER_API_LABEL:-}"; exit 0 ;;
+    *Config.Image*)
+      for a in "$@"; do cid="$a"; done
+      echo "registry.example:5000/geolens/geolens-${cid#cid-run}:latest"; exit 0 ;;
     *StartPeriod*)
       for a in "$@"; do cid="$a"; done
       svc="${cid#cid-}"
@@ -260,11 +267,13 @@ if [ "$1" = "inspect" ]; then
       for a in "$@"; do cid="$a"; done
       case "$cid" in
         cid-db) [ -n "${DOCKER_DB_RUNNING_IMAGE_ID:-}" ] && printf '%s\n' "${DOCKER_DB_RUNNING_IMAGE_ID}" ;;
+        cid-run*) echo "sha256:img-${cid#cid-run}" ;;
       esac
       exit 0 ;;
   esac
   exit 0
 fi
+if [ "$1" = "tag" ]; then echo "tag $2 $3" >> "$LOG.tags"; exit 0; fi
 if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
   # `docker image inspect --format '{{.Id}}'
   # <tag>` -> the LOCAL built-image lookup in the db-staleness check.
@@ -423,7 +432,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_backup="${STARTED_BACKUP:-}" \
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
-      DOCKER_API_LABEL="${API_LABEL:-}" \
+      DOCKER_API_LABEL="${API_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
@@ -1632,12 +1641,36 @@ seed_prod_env
 sed 's/^GEOLENS_VERSION=.*/GEOLENS_VERSION=latest/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
 API_LABEL=1.2.0
 run_upgrade fail 1.2.4
-if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && grep -q 'Restored GeoLens 1.2.0' "$WORK/out.txt"; then
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && grep -q 'Restored GeoLens 1.2.0' "$WORK/out.txt" \
+   && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
+   && grep -q 'registry.example:5000/geolens/geolens-api:1.2.0' "$CALLLOG.tags" \
+   && grep -q 'geolens-worker:1.2.0' "$CALLLOG.tags"; then
   ok "a rollback from a latest pin names the release the running api reports"
 else
   bad "a rollback from a latest pin did not name the running release"
   sed 's/^/    # /' "$WORK/out.txt" | tail -20
 fi
+
+# A version typed at the prompt is accepted, with or without a leading v.
+API_LABEL=
+printf 'v1.2.0\n' > "$WORK/typed-tty"
+UPGRADE_TTY="$WORK/typed-tty"
+run_upgrade fail 1.2.4
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ]; then
+  ok "a version typed at the prompt is used for the rollback"
+else
+  bad "a typed version was not used for the rollback"
+  sed 's/^/    # /' "$WORK/out.txt" | tail -20
+fi
+# A typed value that is not a release version is refused before any change.
+printf '1.2.3 oops\n' > "$WORK/typed-tty"
+run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of pull)" ]; then
+  ok "a typed value that is not a release version is refused"
+else
+  bad "a malformed typed version was accepted"
+fi
+UPGRADE_TTY=
 
 # With no readable release and no terminal, nothing changes.
 API_LABEL=

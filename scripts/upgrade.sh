@@ -173,33 +173,7 @@ export GEOLENS_VERSION="${CURRENT_VERSION:-latest}"
 # falls back to, so the two spellings are the same instance.
 PREVIOUS_VERSION="${CURRENT_VERSION:-latest}"
 
-# The exact release to roll back to. A `latest` (or missing) pin names the new
-# release once the images are pulled, so read the version off the running api
-# container's image label, which also works with the container stopped. Asked
-# for or refused before anything changes when the label is unreadable.
 ROLLBACK_VERSION="$PREVIOUS_VERSION"
-if [ "$ROLLBACK_VERSION" = "latest" ]; then
-  _rb_cid="$(compose ps -aq api 2>/dev/null | head -n 1)"
-  _rb_label=""
-  if [ -n "$_rb_cid" ]; then
-    _rb_label="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$_rb_cid" 2>/dev/null || printf '')"
-  fi
-  _rb_label="${_rb_label#v}"
-  case "$_rb_label" in
-    [0-9]*.[0-9]*.[0-9]*) ROLLBACK_VERSION="$_rb_label" ;;
-    *)
-      if (printf '' >/dev/tty) 2>/dev/null; then
-        printf 'GEOLENS_VERSION pins latest and the running release could not be read.\nExact version you are running now (e.g. 1.2.3): ' >/dev/tty
-        _rb_label=""
-        read -r _rb_label </dev/tty || _rb_label=""
-        _rb_label="${_rb_label#v}"
-      fi
-      case "$_rb_label" in
-        [0-9]*.[0-9]*.[0-9]*) ROLLBACK_VERSION="$_rb_label" ;;
-        *) fail "GEOLENS_VERSION pins latest and the running release could not be read, so there is no exact version to roll back to. Pin the version you run now in .env (GEOLENS_VERSION=<version>), then run this again. Nothing was changed." ;;
-      esac ;;
-  esac
-fi
 
 # --- Step 2: determine target version ---------------------------------------
 KEEP_CURRENT_FILES=0
@@ -229,6 +203,45 @@ case "$TARGET_VERSION" in
   *) fail "Target '$TARGET_RAW' is not a vX.Y.Z release version." ;;
 esac
 
+# The exact release to roll back to. A `latest` (or missing) pin names the new
+# release once the images are pulled, so read the version off the running api
+# container's image label, which also works with the container stopped. Asked
+# for or refused before anything changes when the label is unreadable.
+valid_release() {
+  printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+}
+# One-off `compose run` containers share the service name; skip them.
+service_container() {
+  for _sc_cid in $(compose ps -aq "$1" 2>/dev/null); do
+    [ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$_sc_cid" 2>/dev/null || printf '')" = "True" ] && continue
+    printf '%s\n' "$_sc_cid"
+    return 0
+  done
+  return 0
+}
+if [ "$ROLLBACK_VERSION" = "latest" ]; then
+  _rb_cid="$(service_container api)"
+  _rb_label=""
+  if [ -n "$_rb_cid" ]; then
+    _rb_label="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$_rb_cid" 2>/dev/null || printf '')"
+  fi
+  _rb_label="${_rb_label#v}"
+  if valid_release "$_rb_label"; then
+    ROLLBACK_VERSION="$_rb_label"
+  else
+    _rb_label=""
+    _rb_tty="${GEOLENS_UPGRADE_TTY:-/dev/tty}"
+    if (printf '' >>"$_rb_tty") 2>/dev/null; then
+      printf 'GEOLENS_VERSION pins latest and the running release could not be read.\nExact version you are running now (e.g. 1.2.3): ' >>"$_rb_tty"
+      read -r _rb_label <"$_rb_tty" || _rb_label=""
+      _rb_label="${_rb_label#v}"
+    fi
+    valid_release "$_rb_label" \
+      || fail "GEOLENS_VERSION pins latest and the running release could not be read, so there is no exact version to roll back to. Pin the version you run now in .env (GEOLENS_VERSION=<version>), then run this again. Nothing was changed."
+    ROLLBACK_VERSION="$_rb_label"
+  fi
+fi
+
 if [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" != "latest" ]; then
   cmp="$(semver_compare "$TARGET_VERSION" "$CURRENT_VERSION")"
   if [ "$cmp" = "same" ]; then
@@ -243,7 +256,7 @@ if [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" != "latest" ]; then
   fi
 fi
 
-say "Upgrading GeoLens: ${CURRENT_VERSION:-unknown} -> ${TARGET_VERSION}"
+say "Upgrading GeoLens: ${ROLLBACK_VERSION} -> ${TARGET_VERSION}"
 say ""
 
 # See the Step 1 comment above — `|| true`
@@ -656,6 +669,19 @@ fi
 say ""
 
 # --- Step 5: pull the new images, rebuild db locally if needed (the last steps before any downtime) ---------
+# A `latest` pin is about to name the new release, which untags the running
+# images. Keep them under the exact version so the restore needs no registry.
+if [ "$PREVIOUS_VERSION" = "latest" ]; then
+  for _tg_svc in api worker; do
+    _tg_cid="$(service_container "$_tg_svc")"
+    [ -n "$_tg_cid" ] || continue
+    _tg_img="$(docker inspect --format '{{.Config.Image}}' "$_tg_cid" 2>/dev/null || printf '')"
+    _tg_id="$(docker inspect --format '{{.Image}}' "$_tg_cid" 2>/dev/null || printf '')"
+    case "${_tg_img##*/}" in *:*) _tg_img="${_tg_img%:*}" ;; esac
+    [ -n "$_tg_img" ] && [ -n "$_tg_id" ] || continue
+    docker tag "$_tg_id" "$_tg_img:$ROLLBACK_VERSION" >/dev/null 2>&1 || true
+  done
+fi
 compose pull --ignore-buildable \
   || fail "Could not pull prebuilt images for $TARGET_VERSION. Nothing was stopped, .env still pins ${PREVIOUS_VERSION}, and the database is untouched."
 say ""
@@ -792,7 +818,7 @@ BACKUP_DIR_OWNER="$(ls -ld "$BACKUP_DIR" | awk '{print $3}')"
 [ "$BACKUP_DIR_OWNER" = "$(id -un)" ] \
   || fail "$BACKUP_DIR is owned by $BACKUP_DIR_OWNER, not $(id -un). $BACKUP_TAIL"
 STAMP="$(date '+%Y%m%d_%H%M%S')"
-BACKUP_FILE="$BACKUP_DIR/${POSTGRES_DB}_pre_${CURRENT_VERSION:-unknown}_to_${TARGET_VERSION}_${STAMP}.dump"
+BACKUP_FILE="$BACKUP_DIR/${POSTGRES_DB}_pre_${ROLLBACK_VERSION}_to_${TARGET_VERSION}_${STAMP}.dump"
 # The name is predictable, so an entry planted while the directory was looser
 # would steer the dump; nobody else can add one now that it is owner-only.
 [ ! -e "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] \
