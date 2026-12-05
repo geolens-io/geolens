@@ -517,6 +517,12 @@ class PermissionExtension(Protocol):
         Async for the same reason ``can_access_dataset`` is: an overlay may
         resolve tenant/policy state before composing the predicate. The
         community default performs no I/O.
+
+        Core may combine many datasets' predicates in one statement. It
+        gives each predicate's named bind parameters their own prefix, so a
+        fixed bind name with a per-dataset value is safe, and splits a batch
+        by its bound-parameter count. A predicate that builds a CTE under a
+        fixed name is not supported: two of them can't share a statement.
         """
         ...
 

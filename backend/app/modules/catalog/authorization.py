@@ -35,6 +35,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload
+from sqlalchemy.sql import visitors
 
 from app.core.geo import VrtExtents, rollup_envelope
 from app.core.identity import Identity
@@ -904,9 +905,74 @@ VRT_AUDIENCE_EXCEEDS_SOURCES = (
 )
 
 
-# Each pair, or single question, binds its own audience arms; this keeps one
-# statement well under the 32767 parameters Postgres accepts.
+# Each pair, or single question, binds its own audience arms; a statement
+# combines at most this many of them, and at most this many bound parameters,
+# safely under the 32767 Postgres accepts.
 _AUDIENCE_PAIRS_PER_STATEMENT = 500
+_AUDIENCE_PARAMS_PER_STATEMENT = 30_000
+
+
+def _own_binds(predicate: Any, prefix: str) -> Any:
+    """A copy of an authority's audience ``predicate`` whose named bind
+    parameters carry ``prefix``, so that two predicates binding one fixed
+    name to different values can share a statement. Anonymous binds are
+    unique already and keep their names. An expanding bind's ``callable_``
+    is resolved here, once, so the count and the execution see one value."""
+
+    def rename(bind: Any) -> None:
+        if bind.expanding and bind.callable is not None:
+            bind.value = bind.callable()
+            bind.callable = None
+        if not bind.unique:
+            bind.key = f"{prefix}{bind.key}"
+
+    return visitors.cloned_traverse(predicate, {}, {"bindparam": rename})
+
+
+def _bound_parameters(arm: Any) -> int:
+    """An upper bound on the parameters ``arm`` sends, without compiling it:
+    one per bind, one per value of an expanding ``IN`` list, and one per
+    column of each row of an expanding tuple ``IN``, a row given as a tuple
+    or a list."""
+    count = 0
+    for element in visitors.iterate(arm):
+        if element.__visit_name__ != "bindparam":
+            continue
+        values = element.effective_value if element.expanding else None
+        if isinstance(values, (list, tuple)):
+            rows_are_tuples = element.type._is_tuple_type or element.type._isnull
+            count += sum(
+                len(value)
+                if rows_are_tuples and isinstance(value, (list, tuple))
+                else 1
+                for value in values
+            )
+        else:
+            count += 1
+    return count
+
+
+def _audience_statements(groups: Sequence[Sequence[Any]]) -> list[Any]:
+    """The arms of ``groups`` (a pair's, or a question's) combined into as
+    few UNION ALL statements as fit, each with at most
+    ``_AUDIENCE_PAIRS_PER_STATEMENT`` groups and, a group too large alone
+    aside, ``_AUDIENCE_PARAMS_PER_STATEMENT`` bound parameters. A group's
+    arms stay in one statement."""
+    chunks: list[list[Any]] = []
+    size = total = 0
+    for group in groups:
+        count = sum(_bound_parameters(arm) for arm in group)
+        if (
+            not chunks
+            or size >= _AUDIENCE_PAIRS_PER_STATEMENT
+            or total + count > _AUDIENCE_PARAMS_PER_STATEMENT
+        ):
+            chunks.append([])
+            size = total = 0
+        chunks[-1].extend(group)
+        size += 1
+        total += count
+    return [chunk[0] if len(chunk) == 1 else union_all(*chunk) for chunk in chunks]
 
 
 async def _audiences_exceeded(
@@ -922,16 +988,6 @@ async def _audiences_exceeded(
     authority that can't answer (:func:`answers_audience_questions`) gets
     every pair counted.
     """
-    if len(pairs) > _AUDIENCE_PAIRS_PER_STATEMENT:
-        step = _AUDIENCE_PAIRS_PER_STATEMENT
-        return [
-            flag
-            for start in range(0, len(pairs), step)
-            for flag in await _audiences_exceeded(
-                db, pairs[start : start + step], owner_exempt=owner_exempt
-            )
-        ]
-
     from app.modules.auth.models import User
     from app.modules.catalog.datasets.domain.models import DatasetGrant
 
@@ -945,35 +1001,51 @@ async def _audiences_exceeded(
         )
         for vrt, member in pairs
     ]
-    if not audiences:
-        return []
-    # One statement whatever the member count. An "x" row names a pair where a
-    # reader of the VRT may be outside the member; an "o" row, a shared owner
-    # who can read the member.
-    arms = [
-        select(literal(index), literal("x")).where(
-            select(User.id)
-            .where(User.is_active.is_(True))
-            .where(User.status == "active")
-            .where(outer.users.is_not(False))
-            .where(inner.users.is_not(True))
-            .exists()
+    audiences = [
+        (
+            replace(outer, users=_own_binds(outer.users, f"a{index}_vrt_")),
+            replace(inner, users=_own_binds(inner.users, f"a{index}_member_")),
         )
         for index, (outer, inner) in enumerate(audiences)
     ]
-    shared = [
+    if not audiences:
+        return []
+    # A statement per few hundred pairs, split earlier should their bound
+    # parameters add up. An "x" row names a pair where a reader of the VRT may
+    # be outside the member; an "o" row, a shared owner who can read the
+    # member.
+    shared = {
         index
         for index, (vrt, member) in enumerate(pairs)
         if owner_exempt and _shares_owner(vrt, member)
-    ]
-    arms += [
-        select(literal(index), literal("o")).where(
-            audience_admits(audiences[index][1], pairs[index][0].owner_id)
+    }
+    groups = [
+        [
+            select(literal(index), literal("x")).where(
+                select(User.id)
+                .where(User.is_active.is_(True))
+                .where(User.status == "active")
+                .where(outer.users.is_not(False))
+                .where(inner.users.is_not(True))
+                .exists()
+            )
+        ]
+        + (
+            [
+                select(literal(index), literal("o")).where(
+                    audience_admits(inner, pairs[index][0].owner_id)
+                )
+            ]
+            if index in shared
+            else []
         )
-        for index in shared
+        for index, (outer, inner) in enumerate(audiences)
     ]
-    statement = arms[0] if len(arms) == 1 else union_all(*arms)
-    rows = {(index, kind) for index, kind in (await db.execute(statement)).all()}
+    rows = {
+        (index, kind)
+        for statement in _audience_statements(groups)
+        for index, kind in (await db.execute(statement)).all()
+    }
     return [
         (index, "o") not in rows
         and (
@@ -1178,23 +1250,21 @@ async def an_account_cannot_read(
     from app.modules.auth.models import User
     from app.modules.catalog.datasets.domain.models import DatasetGrant
 
-    step = _AUDIENCE_PAIRS_PER_STATEMENT
-    for start in range(0, len(resolved), step):
-        arms = []
-        for index, question in resolved[start : start + step]:
-            audience = await permission.record_audience(
-                question, User, grant_cls=DatasetGrant
+    arms = []
+    for index, question in resolved:
+        audience = await permission.record_audience(
+            question, User, grant_cls=DatasetGrant
+        )
+        arms.append(
+            select(literal(index)).where(
+                select(User.id)
+                .where(User.is_active.is_(True))
+                .where(User.status == "active")
+                .where(_own_binds(audience.users, f"a{index}_").is_not(True))
+                .exists()
             )
-            arms.append(
-                select(literal(index)).where(
-                    select(User.id)
-                    .where(User.is_active.is_(True))
-                    .where(User.status == "active")
-                    .where(audience.users.is_not(True))
-                    .exists()
-                )
-            )
-        statement = arms[0] if len(arms) == 1 else union_all(*arms)
+        )
+    for statement in _audience_statements([[arm] for arm in arms]):
         for index in (await db.scalars(statement)).all():
             outside[index] = True
     return outside
