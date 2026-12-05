@@ -13,11 +13,13 @@ from sqlalchemy import text
 from app.platform.jobs.heartbeat import previous_version_table
 from tests.factories import get_user_id
 from tests.test_previous_version_2590 import (
+    _cleanup,
     _kept,
     _names,
     _relation_exists,
     _replace,
     _restore,
+    _seed,
 )
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
@@ -459,7 +461,7 @@ async def test_a_restore_admitted_over_the_operators_table_fails_before_the_swap
     names = _kept_names(dataset, 1, 2, 3)
     try:
         deferred = AsyncMock()
-        # A door that admits it, as the restore door did before it refused.
+        # Admits it at the door, as a restore queued by an earlier release was.
         with (
             patch(
                 "app.modules.catalog.datasets.domain.service_previous_version."
@@ -511,6 +513,52 @@ async def test_a_restore_admitted_over_the_operators_table_fails_before_the_swap
         assert binding.origin_ref == {"kind": "postgis", "table_name": f"data.{table}"}
     finally:
         await _drop_all(session, table, *names)
+
+
+async def test_a_live_version_restored_from_a_bare_row_is_refused_a_later_restore(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """An upload whose live data came from a version kept before versions had rows is refused, and nothing moves.
+
+    That row records no format, the shape a registered table's version has,
+    so the live relation can't be shown to be GeoLens's and is left in place.
+    """
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    names = _kept_names(dataset, 1, 2, 3)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        # The row an upgrade wrote for a version kept before versions had rows.
+        await session.execute(
+            text(
+                "UPDATE catalog.dataset_versions SET source_filename = NULL, "
+                "source_format = NULL, feature_count = NULL, srid = NULL, "
+                "geometry_type = NULL, file_hash = NULL, original_srid = NULL, "
+                "is_3d = NULL, n_dims = NULL, column_info = NULL, "
+                "geometry_columns = NULL, uploaded_by = NULL "
+                "WHERE dataset_id = :id AND version_number = 1"
+            ),
+            {"id": dataset.id},
+        )
+        await session.commit()
+        await _restore(client, admin_auth_header, session, dataset, 1, **_FOLLOWUPS)
+        binding = await _binding(session, dataset.id)
+        assert binding.origin_ref["kind"] == "upload"
+        jobs = await _job_count(session, dataset.id)
+
+        response = await client.post(
+            f"/api/datasets/{dataset.id}/previous-versions/2/restore",
+            headers=admin_auth_header,
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["code"] == _REGISTERED_CODE
+        assert await _job_count(session, dataset.id) == jobs
+        assert await _names(session, dataset.table_name) == ["New York"]
+        assert await _kept(session, dataset.id) == {2: names[1]}
+        assert not await _relation_exists(session, names[2])
+    finally:
+        await _cleanup(session, dataset)
 
 
 async def _operator_view(session, view: str) -> str:
