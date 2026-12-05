@@ -263,7 +263,8 @@ async def find_maps_broken_by_dataset_visibility(
             reached = Map.visibility.in_(ANONYMOUS_MAP_VISIBILITIES)
         else:
             return []
-        stmt = stmt.where(audience_admits(before, owner_id)).where(reached)
+        admitted = replace(before, users=_own_binds(before.users, "admits_"))
+        stmt = stmt.where(audience_admits(admitted, owner_id)).where(reached)
     result = await session.execute(stmt)
     return [{"id": str(map_id), "name": name} for map_id, name in result.all()]
 

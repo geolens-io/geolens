@@ -271,3 +271,51 @@ async def test_lost_readers_keeps_each_predicates_fixed_bind():
     bound = _bound(db)
     assert A in bound
     assert B in bound
+
+
+class _Broken(_Recording):
+    """A session for which the map query finds a map and somebody is stranded."""
+
+    async def execute(self, statement):
+        self._record(statement)
+        return self
+
+    async def scalar(self, statement):
+        return True
+
+    def first(self):
+        return (None,)
+
+
+class _CollidingBindNames(DefaultPermissionExtension):
+    """Binds ``after_owner`` before the change and ``owner`` after it, so a
+    raw ``before`` predicate would share a name with the renamed ``after``."""
+
+    async def record_audience(self, query, user_cls, *, grant_cls=None):
+        name = "after_owner" if query.visibility == "internal" else "owner"
+        value = A if query.visibility == "internal" else B
+        return RecordAudience(
+            users=user_cls.id == bindparam(name, value), includes_anonymous=False
+        )
+
+
+@pytest.mark.asyncio
+async def test_broken_maps_owner_admission_keeps_its_own_binds(monkeypatch):
+    from app.modules.catalog.maps import service_public
+
+    monkeypatch.setattr(service_public, "get_permission_extension", _CollidingBindNames)
+    db = _Broken()
+
+    await service_public.find_maps_broken_by_dataset_visibility(
+        db,
+        uuid.uuid4(),
+        old_visibility="internal",
+        new_visibility="private",
+        record_status="published",
+        record_id=uuid.uuid4(),
+        owner_id=C,
+    )
+
+    final = db.params[-1]
+    assert list(final.values()).count(A) == 2
+    assert B in final.values()

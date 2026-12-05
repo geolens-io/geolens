@@ -1242,7 +1242,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
         # stated grants, without writing them.
-        "backend/app/modules/catalog/maps/service_public.py": 1190,
+        "backend/app/modules/catalog/maps/service_public.py": 1191,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 662,
         # Embedding resolution, the vector arm and the RRF merge share one semantic-mode decision.
