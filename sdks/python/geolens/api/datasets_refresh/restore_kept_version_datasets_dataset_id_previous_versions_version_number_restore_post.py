@@ -118,7 +118,9 @@ def sync_detailed(
 
     Refuses with 422 ``restore_not_applicable`` for a dataset without a
     feature table, 404 ``no_previous_version`` when the dataset does not keep
-    ``version_number``, and 409 ``dataset_busy`` while another refresh,
+    ``version_number``, 409 ``registered_table_reupload_unsupported`` when
+    its live table is one an operator registered, which the restore would
+    move off its name, and 409 ``dataset_busy`` while another refresh,
     replacement or restore is active.
 
     Args:
@@ -164,7 +166,9 @@ def sync(
 
     Refuses with 422 ``restore_not_applicable`` for a dataset without a
     feature table, 404 ``no_previous_version`` when the dataset does not keep
-    ``version_number``, and 409 ``dataset_busy`` while another refresh,
+    ``version_number``, 409 ``registered_table_reupload_unsupported`` when
+    its live table is one an operator registered, which the restore would
+    move off its name, and 409 ``dataset_busy`` while another refresh,
     replacement or restore is active.
 
     Args:
@@ -205,7 +209,9 @@ async def asyncio_detailed(
 
     Refuses with 422 ``restore_not_applicable`` for a dataset without a
     feature table, 404 ``no_previous_version`` when the dataset does not keep
-    ``version_number``, and 409 ``dataset_busy`` while another refresh,
+    ``version_number``, 409 ``registered_table_reupload_unsupported`` when
+    its live table is one an operator registered, which the restore would
+    move off its name, and 409 ``dataset_busy`` while another refresh,
     replacement or restore is active.
 
     Args:
@@ -249,7 +255,9 @@ async def asyncio(
 
     Refuses with 422 ``restore_not_applicable`` for a dataset without a
     feature table, 404 ``no_previous_version`` when the dataset does not keep
-    ``version_number``, and 409 ``dataset_busy`` while another refresh,
+    ``version_number``, 409 ``registered_table_reupload_unsupported`` when
+    its live table is one an operator registered, which the restore would
+    move off its name, and 409 ``dataset_busy`` while another refresh,
     replacement or restore is active.
 
     Args:
