@@ -686,6 +686,14 @@ if [ "$ROLLBACK_FROM_LABEL" = "1" ]; then
     _tg_id="$(docker inspect --format '{{.Image}}' "$_tg_cid" 2>/dev/null || printf '')"
     case "${_tg_img##*/}" in *:*) _tg_img="${_tg_img%:*}" ;; esac
     [ -n "$_tg_img" ] && [ -n "$_tg_id" ] || continue
+    # api and worker share one repository, so each image is tagged only when its
+    # own label is the release being kept, and never over a different image.
+    _tg_label="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$_tg_cid" 2>/dev/null || printf '')"
+    _tg_have="$(docker image inspect --format '{{.Id}}' "$_tg_img:$ROLLBACK_VERSION" 2>/dev/null || printf '')"
+    if [ "${_tg_label#v}" != "$ROLLBACK_VERSION" ] || { [ -n "$_tg_have" ] && [ "$_tg_have" != "$_tg_id" ]; }; then
+      warn "Not tagging the running $_tg_svc image as $ROLLBACK_VERSION; a restore will need the registry for it."
+      continue
+    fi
     docker tag "$_tg_id" "$_tg_img:$ROLLBACK_VERSION" >/dev/null 2>&1 \
       || warn "Could not tag the running $_tg_svc image as $ROLLBACK_VERSION; a restore will need the registry."
   done

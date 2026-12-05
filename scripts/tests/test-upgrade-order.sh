@@ -241,10 +241,14 @@ if [ "$1" = "inspect" ]; then
       case "$cid" in cid-oneoff*) echo True ;; *) echo False ;; esac; exit 0 ;;
     *Labels*)
       for a in "$@"; do cid="$a"; done
-      case "$cid" in cid-oneoff*) echo 9.9.9 ;; *) printf '%s\n' "${DOCKER_API_LABEL:-}" ;; esac; exit 0 ;;
+      case "$cid" in
+        cid-oneoff*) echo 9.9.9 ;;
+        cid-runworker) printf '%s\n' "${DOCKER_WORKER_LABEL:-${DOCKER_API_LABEL:-}}" ;;
+        *) printf '%s\n' "${DOCKER_API_LABEL:-}" ;;
+      esac; exit 0 ;;
     *Config.Image*)
       for a in "$@"; do cid="$a"; done
-      echo "registry.example:5000/geolens/geolens-${cid#cid-run}:latest"; exit 0 ;;
+      echo "registry.example:5000/geolens/geolens-api:latest"; exit 0 ;;
     *StartPeriod*)
       for a in "$@"; do cid="$a"; done
       svc="${cid#cid-}"
@@ -272,7 +276,7 @@ if [ "$1" = "inspect" ]; then
       for a in "$@"; do cid="$a"; done
       case "$cid" in
         cid-db) [ -n "${DOCKER_DB_RUNNING_IMAGE_ID:-}" ] && printf '%s\n' "${DOCKER_DB_RUNNING_IMAGE_ID}" ;;
-        cid-run*) echo "sha256:img-${cid#cid-run}" ;;
+        cid-run*) echo "sha256:img-api" ;;
       esac
       exit 0 ;;
   esac
@@ -437,7 +441,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_backup="${STARTED_BACKUP:-}" \
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
-      DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
+      DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" DOCKER_WORKER_LABEL="${WORKER_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
@@ -1648,13 +1652,26 @@ API_LABEL=1.2.0
 run_upgrade fail 1.2.4
 if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && grep -q 'Restored GeoLens 1.2.0' "$WORK/out.txt" \
    && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
-   && grep -q 'registry.example:5000/geolens/geolens-api:1.2.0' "$CALLLOG.tags" \
-   && grep -q 'geolens-worker:1.2.0' "$CALLLOG.tags"; then
+   && [ "$(cat "$CALLLOG.tags")" = "tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0
+tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0" ]; then
   ok "a rollback from a latest pin names the release the running api reports"
 else
   bad "a rollback from a latest pin did not name the running release"
   sed 's/^/    # /' "$WORK/out.txt" | tail -20
 fi
+
+# api and worker share the geolens-api repository: a worker image from another
+# release is not tagged over the api's.
+WORKER_LABEL=1.1.0
+run_upgrade fail 1.2.4
+if [ "$(cat "$CALLLOG.tags")" = "tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0" ] \
+   && grep -q 'Not tagging the running worker image' "$WORK/out.txt"; then
+  ok "a worker image from another release is not tagged over the api's"
+else
+  bad "the worker image was tagged over the api's"
+  cat "$CALLLOG.tags"
+fi
+WORKER_LABEL=
 
 # A version typed at the prompt is accepted, with or without a leading v.
 API_LABEL=
