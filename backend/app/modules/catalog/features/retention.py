@@ -558,7 +558,7 @@ async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
         if dataset is None or dataset.retention_column is None:
             return None
         table_name = dataset.table_name
-        # Before the hold: reading a foreign table can reach its server.
+        # Before the hold, which raises on a missing table.
         if await relation_kind_refusal(session, table_name) is not None:
             return None
         async with worker_lock_budget(session):

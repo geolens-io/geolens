@@ -101,14 +101,35 @@ async def current_table_oid(db: AsyncSession, table_name: str) -> int | None:
     )
 
 
+async def _relation_kind(db: AsyncSession, table_name: str) -> str | None:
+    """The ``pg_class.relkind`` of a dataset's relation, None when it is missing."""
+    return await db.scalar(
+        text(
+            "SELECT relkind::text FROM pg_class WHERE oid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text)))"
+        ),
+        {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
+    )
+
+
 async def held_table_oid(db: AsyncSession, table_name: str) -> int | None:
     """The oid of the physical table behind a dataset, taking hold of it first.
 
-    The read's lock lasts until the transaction ends, so no swap or overwrite
-    can replace the table between this and a later write in the transaction.
+    The ACCESS SHARE lock lasts until the transaction ends, so no swap or
+    overwrite can replace the table between this and a later write in the
+    transaction. Taking it plans no query, so a foreign table that inherits
+    from the table, or is one of its partitions, is never contacted.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    await db.execute(text(f"SELECT FROM {quoted} LIMIT 0"))
+    if await _relation_kind(db, table_name) in ("f", "m"):
+        # LOCK TABLE refuses a foreign table or a materialized view. Planning
+        # against the relation takes the same lock, and a false filter leaves
+        # no scan to start, so a foreign server is not contacted either.
+        # codeql[py/sql-injection] table identifier from quote_table, which validates it
+        await db.execute(text(f"SELECT FROM ONLY {quoted} WHERE false"))
+    else:
+        # codeql[py/sql-injection] table identifier from quote_table, which validates it
+        await db.execute(text(f"LOCK TABLE ONLY {quoted} IN ACCESS SHARE MODE"))
     return await current_table_oid(db, table_name)
 
 
@@ -132,14 +153,7 @@ async def current_row_version(
     overwritten.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    relkind = await db.scalar(
-        text(
-            "SELECT relkind::text FROM pg_class WHERE oid = to_regclass("
-            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text)))"
-        ),
-        {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
-    )
-    if relkind == "v":
+    if await _relation_kind(db, table_name) == "v":
         # A row's text form carries geometry as hex EWKB, so a change to any
         # coordinate, including Z or M, changes the hash. ROW(t.*), because a
         # bare t would name a view column called t before the row.

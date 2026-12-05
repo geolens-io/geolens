@@ -417,5 +417,8 @@ async def test_holding_the_table_binds_a_tenant_role_that_can_read_it(monkeypatc
     finally:
         current_tenant_var.reset(token)
 
-    reader = f'SET LOCAL ROLE "geolens_reader_t_{tenant.replace("-", "_")}"'
-    assert roles == [reader, reader]
+    suffix = tenant.replace("-", "_")
+    reader = f'SET LOCAL ROLE "geolens_reader_t_{suffix}"'
+    writer = f'SET LOCAL ROLE "geolens_writer_t_{suffix}"'
+    # The lock runs as the writer; the kind and oid lookups as the reader.
+    assert roles == [writer, reader, reader]
