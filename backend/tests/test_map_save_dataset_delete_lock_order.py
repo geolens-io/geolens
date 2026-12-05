@@ -196,8 +196,8 @@ async def test_a_delete_behind_a_save_that_adds_a_layer_waits_and_the_save_lands
 ):
     real = service_layers.lock_new_layer_datasets
 
-    async def locking(session, dataset_ids):
-        gone = await real(session, dataset_ids)
+    async def locking(session, dataset_ids, **kwargs):
+        gone = await real(session, dataset_ids, **kwargs)
         if not children:
             children.append(asyncio.create_task(_delete(client, world)))
             await _until_blocked(session, children[0])
@@ -383,26 +383,43 @@ async def test_an_unreadable_added_dataset_under_a_change_is_not_waited_on(
     assert (hidden.status_code, hidden.json()) == (403, missing.json())
 
 
-@pytest.mark.parametrize("writer", ["put", "manifest"])
+def _target_id(order: str, old: uuid.UUID) -> uuid.UUID:
+    """A fresh id sorting below the old dataset's, or above it."""
+    prefix = "00000000" if order == "target-first" else "ffffffff"
+    target = uuid.UUID(prefix + uuid.uuid4().hex[8:])
+    assert (target < old) == (order == "target-first")
+    return target
+
+
+@pytest.mark.parametrize("order", ["target-first", "old-first"])
+@pytest.mark.parametrize("writer", ["put", "manifest", "manifest-keep"])
 async def test_a_repoint_that_waited_while_a_delete_took_its_layer_answers_409(
-    client: AsyncClient, world, test_db_session, children, caplog, writer: str
+    client: AsyncClient, world, test_db_session, children, caplog, writer, order
 ):
-    """A full replace that repoints a layer to a busy dataset waits holding
-    only the map row; a delete of the layer's old dataset meanwhile removes
-    the layer, so the save answers 409 instead of writing a gone row."""
+    """A full replace that repoints a layer to a busy dataset takes both
+    datasets in id order. With the target first, it waits holding only the
+    map row; a delete of the layer's old dataset meanwhile removes the layer,
+    so the save answers 409 instead of writing a gone row or a new one in its
+    place. With the old dataset first, the save holds it, the delete waits
+    for the save, and the save's wait for the target ends at its lock bound
+    with the same 409. A publish that keeps its styling takes both datasets
+    before it reads the layers it writes."""
     caplog.set_level(logging.INFO)
     target = await create_dataset(
-        test_db_session, created_by=world["owner"].id, visibility="private"
+        test_db_session,
+        created_by=world["owner"].id,
+        visibility="private",
+        dataset_id=_target_id(order, world["dataset_id"]),
     )
     await test_db_session.commit()
     target_id, layer_id = target.id, str(world["layer_id"])
 
     async def repoint():
-        if writer == "manifest":
+        if writer.startswith("manifest"):
             entry = {
                 "key": world["key"],
                 "name": "Parks",
-                "styling": "replace",
+                "styling": "keep" if writer == "manifest-keep" else "replace",
                 "layers": [_layer("parks", dataset_id=str(target_id))],
             }
             async with db_module.async_session() as session:
@@ -437,6 +454,9 @@ async def test_a_repoint_that_waited_while_a_delete_took_its_layer_answers_409(
                 )
             )
             await third.commit()
+        if order == "target-first":
+            # The delete landed while the save still waited on the target.
+            assert not children[0].done()
         await holder.rollback()
     outcome, text = await children[0]
 
@@ -447,8 +467,83 @@ async def test_a_repoint_that_waited_while_a_delete_took_its_layer_answers_409(
     else:
         assert outcome == "error", text
         assert "A099" in text
+    assert not await test_db_session.scalar(
+        sa.select(sa.func.count())
+        .select_from(MapLayer)
+        .where(MapLayer.map_id == world["map_id"])
+    )
     logged = [str(r.msg) for r in caplog.records]
     assert not [msg for msg in logged if "Unhandled" in msg or "StaleData" in msg]
+
+
+async def _publish(world, styling: str, *layers: dict) -> tuple[str, str]:
+    entry = {
+        "key": world["key"],
+        "name": "Parks",
+        "styling": styling,
+        "layers": list(layers),
+    }
+    async with db_module.async_session() as session:
+        response = await apply_manifest(
+            session,
+            ManifestApplyRequest.model_validate(_body(entry, dry_run=False)),
+            world["owner"],
+            _http_request(),
+        )
+    [result] = response.maps
+    return result.action, result.model_dump_json()
+
+
+async def test_a_kept_publish_whose_unmoved_layer_went_while_a_move_waited_is_busy(
+    client: AsyncClient, world, test_db_session, children
+):
+    """A publish keeping its styling waits for the datasets of a layer it
+    moves while holding only the map row. A delete of another layer's
+    dataset meanwhile removes that layer, so the publish answers that the
+    map is busy and writes nothing."""
+    other = await create_dataset(
+        test_db_session, created_by=world["owner"].id, visibility="private"
+    )
+    target = await create_dataset(
+        test_db_session, created_by=world["owner"].id, visibility="private"
+    )
+    await test_db_session.commit()
+    parks = _layer("parks", dataset_id=str(world["dataset_id"]))
+    unmoved = _layer("other", dataset_id=str(other.id))
+    added = await _publish(world, "replace", parks, unmoved)
+    assert added[0] == "update", added[1]
+    before = set(
+        await test_db_session.scalars(
+            sa.select(MapLayer.id).where(MapLayer.map_id == world["map_id"])
+        )
+    )
+    assert len(before) == 2
+
+    async with db_module.async_session() as holder:
+        await holder.execute(
+            sa.select(Dataset.id).where(Dataset.id == target.id).with_for_update()
+        )
+        moved = _layer("parks", dataset_id=str(target.id))
+        children.append(asyncio.create_task(_publish(world, "keep", moved, unmoved)))
+        await _until_blocked(holder, children[0])
+        async with db_module.async_session() as third:
+            await third.execute(sa.delete(Record).where(Record.id == other.record_id))
+            await third.commit()
+        assert not children[0].done()
+        await holder.rollback()
+    outcome, text = await children[0]
+
+    assert outcome == "error", text
+    assert "Another change to this map is in progress" in text
+    test_db_session.expire_all()
+    layers = (
+        await test_db_session.execute(
+            sa.select(MapLayer.id, MapLayer.dataset_id).where(
+                MapLayer.map_id == world["map_id"]
+            )
+        )
+    ).all()
+    assert [tuple(row) for row in layers] == [(world["layer_id"], world["dataset_id"])]
 
 
 def _delete_record_elsewhere(dataset_id: uuid.UUID) -> None:

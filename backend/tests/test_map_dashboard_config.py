@@ -1,5 +1,6 @@
 """A map's dashboard_config: validation, reads by audience, saves and forks."""
 
+import asyncio
 import json
 import uuid
 from typing import get_args
@@ -1086,6 +1087,51 @@ class TestDashboardConfigApi:
         )
         assert layer_dataset == (a.id if refused else b.id)
         assert await _stored(test_db_session, map_id) == newer
+
+    async def test_a_repoint_under_a_newer_dashboard_judges_its_source_as_committed(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+    ):
+        """A save repointing a layer waits for a change holding the dataset
+        the layer leaves, and judges the move on that dataset as changed."""
+        from tests.test_map_share_waits_on_dataset_change import (
+            _drain,
+            _hold_dataset_change,
+            _until_blocked,
+        )
+
+        admin_id = await get_user_id(test_db_session, "admin")
+        a = await create_dataset(
+            test_db_session, created_by=admin_id, visibility="public"
+        )
+        b = await create_dataset(
+            test_db_session, created_by=admin_id, visibility="public"
+        )
+        map_id, (layer_id,) = await _map_with_layers(client, admin_auth_header, a)
+        newer = {"version": 2, "widgets": [_widget("indicator", layer_id)]}
+        await _store(test_db_session, map_id, newer)
+
+        async with db_module.async_session() as holder:
+            await _hold_dataset_change(holder, a, "narrowed")
+            save = asyncio.create_task(
+                client.put(
+                    f"/maps/{map_id}",
+                    json={"layers": [{"id": layer_id, "dataset_id": str(b.id)}]},
+                    headers=admin_auth_header,
+                )
+            )
+            try:
+                await _until_blocked(holder, save)
+                await holder.commit()
+                resp = await save
+            finally:
+                await _drain([save])
+
+        assert resp.status_code == 409, resp.text
+        layer_dataset = await test_db_session.scalar(
+            text("SELECT dataset_id FROM catalog.map_layers WHERE id = :id"),
+            {"id": uuid.UUID(layer_id)},
+        )
+        assert layer_dataset == a.id
 
     async def test_an_embed_token_shows_widgets_on_layers_in_its_scope(
         self, client: AsyncClient, admin_auth_header: dict, test_db_session

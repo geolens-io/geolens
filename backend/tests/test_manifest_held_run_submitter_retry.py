@@ -389,9 +389,9 @@ async def test_a_retry_once_the_replaced_dataset_is_gone(
     clean_tables,
     version,
 ):
-    """Deleting the dataset clears the accepted job's dataset_id. Version 2
-    refuses the entry as the job's creator is refused; version 1 answers for
-    the job, as it does for its creator."""
+    """Deleting the dataset clears the accepted job's dataset_id. The entry
+    is refused as the job's creator is, naming the job; version 1 without a
+    code."""
     submitter = await _second_admin(test_db_session, client, admin_auth_header)
     held = await _held_by(test_db_session, _request(version), submitter.id)
     accepted_id = await _accept_queued(test_db_session, held)
@@ -402,11 +402,10 @@ async def test_a_retry_once_the_replaced_dataset_is_gone(
 
     result = await _apply(test_db_session, _request(version), submitter)
 
-    if version == "1":
-        assert (result.action, result.job_id) == ("skip", accepted_id), result.errors
-    else:
-        assert result.action == "error"
-        assert "has since been deleted" in result.errors[0]
+    assert (result.action, result.job_id) == ("error", accepted_id)
+    assert "has since been deleted" in result.errors[0]
+    codes = [message.code for message in result.messages or ()]
+    assert codes == ([] if version == "1" else ["A099"])
 
 
 async def _job(session, *, created_by, dataset_id, at, **values) -> IngestJob:

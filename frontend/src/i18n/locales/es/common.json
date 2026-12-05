@@ -155,7 +155,7 @@
     "jobFailureBackfillSettleFailed": "El relleno de embeddings no pudo registrar su resultado. Consulta los registros del servidor para ver los detalles.",
     "jobFailureBackfillStartFailed": "El relleno de embeddings no pudo iniciarse. No se cambió nada; vuelve a ejecutarlo.",
     "jobFailureBackfillWorkerShutdown": "El relleno de embeddings se canceló porque el proceso de trabajo se detuvo. Los registros que ya había procesado tienen sus nuevos vectores y el resto no cambió; vuelve a ejecutarlo para terminar lo que falta.",
-    "jobFailureDatasetDeleted": "El conjunto de datos se eliminó mientras este trabajo se ejecutaba.",
+    "jobFailureDatasetDeleted": "El conjunto de datos se eliminó antes de que terminara este trabajo.",
     "jobFailureDispatchInterrupted": "El envío de las capas se interrumpió antes de poner ninguna en cola. Vuelve a subir el archivo para importar sus capas.",
     "jobFailureDuplicateSource": "Esta fuente ya se importó como otro conjunto de datos. Actualiza ese conjunto de datos en su lugar.",
     "jobFailureMissingCrs": "Falta el CRS: no se detectó ningún sistema de coordenadas. Asegúrate de que el archivo incluya la información del CRS (por ejemplo, un archivo .prj para Shapefiles).",

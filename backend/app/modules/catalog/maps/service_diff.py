@@ -436,7 +436,15 @@ async def _replace_layers(
         if stored_datasets.get(_coerce_uuid(layer_data.get("id")))
         != layer_data["dataset_id"]
     ]
-    gone = await lock_new_layer_datasets(session, new_dataset_ids)
+    moved_from = [
+        stored_datasets[sent_id]
+        for layer_data in layers
+        if (sent_id := _coerce_uuid(layer_data.get("id"))) in stored_datasets
+        and stored_datasets[sent_id] != layer_data["dataset_id"]
+    ]
+    gone = await lock_new_layer_datasets(
+        session, new_dataset_ids, moved_from=moved_from
+    )
     if gone:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

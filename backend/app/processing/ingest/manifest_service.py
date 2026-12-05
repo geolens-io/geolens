@@ -69,6 +69,7 @@ from app.processing.ingest.manifest_publication import (
     entry_job_metadata,
     judge_update,
     in_flight_job_matches,
+    refusing_a_gone_replacement,
     held_job_matches,
     accepted_run_retried,
     settle_accepted_retry,
@@ -1182,21 +1183,36 @@ async def _finalize_reserved_entry(
 
 
 def _error_result(dataset: ManifestDataset, exc: Exception) -> ManifestApplyEntryResult:
+    """An entry refused by ``exc``, naming the job it waits for when the
+    refusal names one."""
     message = str(exc)
     return ManifestApplyEntryResult(
         dataset_key=dataset.key,
         action="error",
+        job_id=getattr(exc, "job_id", None),
         message=message,
         errors=[message],
         messages=getattr(exc, "messages", None),
     )
 
 
-def _dataset_busy_result(dataset: ManifestDataset) -> ManifestApplyEntryResult:
-    """The other doors' 409 ``dataset_busy``, with the code in ``errors``."""
+class _InFlightBusy(DatasetBusyError):
+    """The key's in-flight job ``job_id`` publishes otherwise than this entry."""
+
+    def __init__(self, job_id: uuid.UUID) -> None:
+        super().__init__("The key's in-flight apply publishes otherwise than this one.")
+        self.job_id = job_id
+
+
+def _dataset_busy_result(
+    dataset: ManifestDataset, exc: DatasetBusyError
+) -> ManifestApplyEntryResult:
+    """The other doors' 409 ``dataset_busy``, with the code in ``errors``,
+    naming the job it waits for when that is the key's own."""
     return ManifestApplyEntryResult(
         dataset_key=dataset.key,
         action="error",
+        job_id=getattr(exc, "job_id", None),
         message=(
             "A refresh is already running for this dataset. Wait for it to "
             "finish, then apply the manifest again."
@@ -1224,12 +1240,12 @@ async def _answer_in_flight(
     job: IngestJob,
 ) -> ManifestApplyEntryResult:
     """Answer an unchanged entry for the job of its key still in flight."""
-    # Before the match, which judges the owner's shared maps.
-    await _admit_job_dataset(db, job, user)
-    if not await in_flight_job_matches(db, user, fields, dataset, job):
-        raise DatasetBusyError(
-            "The key's in-flight apply publishes otherwise than this one."
-        )
+    async with refusing_a_gone_replacement(db, dataset, job, fields):
+        # Before the match, which judges the owner's shared maps.
+        await _admit_job_dataset(db, job, user)
+        matches = await in_flight_job_matches(db, user, fields, dataset, job)
+    if not matches:
+        raise _InFlightBusy(job.id)
     answer_as_the_job_ends(fields, dry_run=request.dry_run)
     result = _skip_result_for_in_flight(dataset, job)
     # The match above settled the level the queued job publishes.
@@ -1248,8 +1264,9 @@ async def _answer_accepted_retry(
     """Answer a held run's submitter for the job that accepted it, with what
     that job publishes. The submitter must still own the dataset, as the
     job's creator must; publish permissions are not judged again."""
-    await _admit_job_dataset(db, job, user)
-    visibility = await settle_accepted_retry(db, fields, dataset, job)
+    async with refusing_a_gone_replacement(db, dataset, job, fields):
+        await _admit_job_dataset(db, job, user)
+        visibility = await settle_accepted_retry(db, fields, dataset, job)
     result = _skip_result_for_in_flight(dataset, job)
     result.mark_pending(visibility)
     await db.commit()
@@ -1459,9 +1476,9 @@ async def apply_manifest(
             # raised while still holding it.
             await db.rollback()
             results.append(_error_result(dataset, exc))
-        except DatasetBusyError:
+        except DatasetBusyError as busy:
             await db.rollback()
-            results.append(_dataset_busy_result(dataset))
+            results.append(_dataset_busy_result(dataset, busy))
         except Exception as exc:  # broad: per-entry isolation — any unexpected failure is recorded as that entry's error
             await db.rollback()
             results.append(_error_result(dataset, exc))
