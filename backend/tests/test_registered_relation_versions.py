@@ -366,6 +366,153 @@ async def test_a_delete_after_an_earlier_restore_leaves_the_registered_table(
         await _drop_all(session, table, *names)
 
 
+_REGISTERED_CODE = "registered_table_reupload_unsupported"
+
+
+async def _operators_table_restored(client, headers, session, table: str):
+    """A registered dataset a file replaced, restored to the operator's table.
+
+    The file's copy stays kept as version 2.
+    """
+    admin_id = await get_user_id(session, "admin")
+    await _operator_table(session, table)
+    dataset = await _register(client, headers, table)
+    await _replace(session, dataset, admin_id, ["paris"])
+    await _restore(client, headers, session, dataset, 1, **_FOLLOWUPS)
+    assert await _names(session, table) == ["New York"]
+    binding = await _binding(session, dataset.id)
+    assert binding.origin_ref == {"kind": "postgis", "table_name": f"data.{table}"}
+    # Ends the read, which holds the table the restore's swap locks.
+    await session.rollback()
+    return dataset
+
+
+async def _table_owner(session, table: str) -> str | None:
+    await session.rollback()
+    return await session.scalar(
+        text(
+            "SELECT tableowner FROM pg_tables "
+            "WHERE schemaname = 'data' AND tablename = :t"
+        ),
+        {"t": table},
+    )
+
+
+async def _job_count(session, dataset_id) -> int:
+    await session.rollback()
+    return await session.scalar(
+        text("SELECT count(*) FROM catalog.ingest_jobs WHERE dataset_id = :id"),
+        {"id": dataset_id},
+    )
+
+
+async def test_restoring_a_kept_file_version_over_the_operators_table_is_refused(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """Both restore routes answer 409 with the code, queue nothing, and leave the operator's table."""
+    from app.core.upload_errors import REGISTERED_TABLE_REUPLOAD_MESSAGE
+
+    session = test_db_session
+    table = _name("reg_restore_back")
+    dataset = await _operators_table_restored(client, admin_auth_header, session, table)
+    names = _kept_names(dataset, 1, 2, 3)
+    try:
+        owner = await _table_owner(session, table)
+        jobs = await _job_count(session, dataset.id)
+
+        for response in (
+            await client.post(
+                f"/api/datasets/{dataset.id}/previous-versions/2/restore",
+                headers=admin_auth_header,
+            ),
+            await client.post(
+                f"/api/datasets/{dataset.id}/previous-version/restore",
+                json={"expected_version_number": 2},
+                headers=admin_auth_header,
+            ),
+        ):
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"] == {
+                "code": _REGISTERED_CODE,
+                "message": REGISTERED_TABLE_REUPLOAD_MESSAGE,
+            }
+
+        assert await _job_count(session, dataset.id) == jobs
+        assert await _names(session, table) == ["New York"]
+        assert await _table_owner(session, table) == owner
+        assert await _kept(session, dataset.id) == {2: names[1]}
+        assert await _names(session, names[1]) == ["Paris"]
+        assert not await _relation_exists(session, names[2])
+    finally:
+        await _drop_all(session, table, *names)
+
+
+async def test_a_restore_admitted_over_the_operators_table_fails_before_the_swap(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A restore the door let through fails with the code under the live table's lock, and renames nothing."""
+    from app.processing.ingest.tasks import restore_previous_version
+
+    session = test_db_session
+    table = _name("reg_restore_late")
+    dataset = await _operators_table_restored(client, admin_auth_header, session, table)
+    names = _kept_names(dataset, 1, 2, 3)
+    try:
+        deferred = AsyncMock()
+        # A door that admits it, as the restore door did before it refused.
+        with (
+            patch(
+                "app.modules.catalog.datasets.domain.service_previous_version."
+                "operator_owns_live_relation",
+                new=AsyncMock(return_value=False),
+            ),
+            patch(
+                "app.modules.catalog.datasets.api.router_previous_version."
+                "defer_async_with_tenant",
+                deferred,
+            ),
+        ):
+            response = await client.post(
+                f"/api/datasets/{dataset.id}/previous-versions/2/restore",
+                headers=admin_auth_header,
+            )
+        assert response.status_code == 202, response.text
+
+        with patch(
+            "app.processing.ingest.publication.run_publish_followups", new=AsyncMock()
+        ):
+            await restore_previous_version(**deferred.await_args.kwargs)
+
+        await session.rollback()
+        job = (
+            await session.execute(
+                text(
+                    "SELECT status, error_code FROM catalog.ingest_jobs WHERE id = :id"
+                ),
+                {"id": response.json()["job_id"]},
+            )
+        ).one()
+        assert tuple(job) == ("failed", _REGISTERED_CODE)
+        run = (
+            await session.execute(
+                text(
+                    "SELECT status, error_code FROM catalog.dataset_refresh_runs "
+                    "WHERE id = :id"
+                ),
+                {"id": response.json()["run_id"]},
+            )
+        ).one()
+        assert tuple(run) == ("failed", _REGISTERED_CODE)
+        assert await _names(session, table) == ["New York"]
+        assert await _kept(session, dataset.id) == {2: names[1]}
+        assert await _names(session, names[1]) == ["Paris"]
+        assert not await _relation_exists(session, names[2])
+        binding = await _binding(session, dataset.id)
+        assert binding.origin_ref == {"kind": "postgis", "table_name": f"data.{table}"}
+    finally:
+        await _drop_all(session, table, *names)
+
+
 async def _operator_view(session, view: str) -> str:
     base = f"{view}_base"
     await _operator_table(session, base)

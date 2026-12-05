@@ -16,10 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import EDIT_METADATA
 from app.core.record_types import capabilities
+from app.core.upload_errors import REGISTERED_TABLE_REUPLOAD_MESSAGE
 from app.modules.catalog.datasets.domain._sql_safety import _safe_table_ref
 from app.modules.catalog.datasets.domain.schemas import PreviousVersionResponse
 from app.platform.jobs import ledger
-from app.platform.dataset_origin import geolens_may_drop
+from app.platform.dataset_origin import geolens_may_drop, operator_owns_live_relation
 from app.platform.relations import dependent_relations, relation_kind
 from app.platform.jobs.heartbeat import previous_version_name_claimed
 from app.platform.jobs.models import (
@@ -64,6 +65,13 @@ _CHANGED = (
     "previous_version_changed",
     "The dataset's previous version is no longer the one you confirmed. "
     "Reload the dataset and try again.",
+)
+# A restore moves the live relation aside under a previous-version name, as a
+# replacement does, so it is refused over a registered table the same way.
+_REGISTERED = (
+    409,
+    "registered_table_reupload_unsupported",
+    REGISTERED_TABLE_REUPLOAD_MESSAGE,
 )
 _BUSY = (
     409,
@@ -144,12 +152,20 @@ async def admit_restore(
     """Create the restore of kept version ``expected`` in the caller's transaction; never commits.
 
     Raises ``PreviousVersionRefused`` before writing when the dataset has no
-    feature table or does not keep ``expected`` (with ``newest``, as its
-    newest kept version), and after a rollback when another run is active.
+    feature table, does not keep ``expected`` (with ``newest``, as its newest
+    kept version) or reads a table an operator registered, and after a
+    rollback when another run is active.
     """
+    from app.core.db.tenant_schema import tenant_data_schema
+    from app.core.db.tenant_session import current_tenant_var
+
     if not capabilities(dataset.record.record_type).feature_table:
         raise PreviousVersionRefused(*_NOT_APPLICABLE)
     await _require_version(db, dataset, expected, newest=newest)
+    if await operator_owns_live_relation(
+        db, dataset, schema=tenant_data_schema(current_tenant_var.get())
+    ):
+        raise PreviousVersionRefused(*_REGISTERED)
     job = ledger.create(
         db,
         created_by=user_id,

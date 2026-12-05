@@ -18,7 +18,13 @@ from sqlalchemy import select
 from app.core.db.tenant_session import tenant_task
 from app.core.record_types import capabilities
 from app.platform.catalog_locks import CATALOG_LOCK_CONFLICT_CODE, CatalogLockConflict
-from app.platform.dataset_origin import KEEP, SourceBinding, classify_origin, restamp
+from app.platform.dataset_origin import (
+    KEEP,
+    SourceBinding,
+    classify_origin,
+    operator_owns_live_relation,
+    restamp,
+)
 from app.platform.jobs.models import EXPECTED_PREVIOUS_VERSION_KEY
 from app.processing.ingest import catalog_projection
 from app.processing.ingest.gid_uniqueness import (
@@ -51,6 +57,11 @@ from app.processing.ingest.tasks_common import (
     _current_tenant_schema,
     install_candidate_table,
     task_app,
+)
+from app.processing.ingest.tasks_reupload import (
+    _REGISTERED_TABLE_REFUSAL,
+    RegisteredTableReplaceRefused,
+    _hold_live_table,
 )
 
 # Why a restored dataset refuses scheduled refreshes until the hold is released.
@@ -204,6 +215,11 @@ class _RestorePreviousVersion:
                 n_dims=None if kept is None else kept.n_dims,
             ),
         )
+        # The door asked this too. Asked again of the row the hold re-read,
+        # since the swap below renames the live relation off its name.
+        await _hold_live_table(session, dataset, schema=schema)
+        if await operator_owns_live_relation(session, dataset, schema=schema):
+            raise RegisteredTableReplaceRefused
         await install_candidate_table(
             session,
             dataset=dataset,
@@ -322,6 +338,8 @@ class _RestorePreviousVersion:
     def classify(self, exc: BaseException) -> Failure:
         if isinstance(exc, RestoreRefused):
             return Failure(exc.code)
+        if isinstance(exc, RegisteredTableReplaceRefused):
+            return _REGISTERED_TABLE_REFUSAL
         if isinstance(exc, CatalogLockConflict):
             return Failure(CATALOG_LOCK_CONFLICT_CODE)
         return Failure("restore_failed")
