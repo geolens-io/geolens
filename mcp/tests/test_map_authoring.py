@@ -162,7 +162,11 @@ class Stack:
 def _layer_routes(stats=None, values=None, layer=DEFAULT_POLYGON_LAYER):
     routes = {
         ("GET", f"/api/datasets/{DS}"): (200, POLYGON_DATASET),
-        ("POST", f"/api/maps/{MAP}/layers"): (201, layer),
+        ("POST", f"/api/maps/{MAP}/layers"): (
+            201,
+            layer,
+            {"X-GeoLens-Map-Updated-At": "2026-12-03T10:00:00Z"},
+        ),
         ("PATCH", f"/api/maps/{MAP}/layers"): (200, {"id": MAP}),
     }
     if stats is not None:
@@ -179,7 +183,7 @@ def _layer_routes(stats=None, values=None, layer=DEFAULT_POLYGON_LAYER):
 
 def _patched_layer(stack: Stack) -> dict:
     (patch,) = [b for m, _, b in stack.writes() if m == "PATCH"]
-    assert set(patch) == {"updated"}
+    assert set(patch) - {"expected_updated_at"} == {"updated"}
     (layer,) = patch["updated"]
     return layer
 
@@ -1127,6 +1131,49 @@ def test_add_layer_styles_it_on_the_version_its_add_returned():
 
     (patch,) = [b for m, _, b in stack.writes() if m == "PATCH"]
     assert patch["expected_updated_at"] == "2026-12-03T10:00:00.123456Z"
+    stack.assert_scope()
+
+
+def test_add_layer_styles_it_on_a_version_read_after_the_add_when_none_returned():
+    routes = _layer_routes()
+    routes[("POST", f"/api/maps/{MAP}/layers")] = (201, DEFAULT_POLYGON_LAYER)
+    routes[("GET", f"/api/maps/{MAP}")] = (
+        200,
+        {"id": MAP, "updated_at": "2026-12-03T10:00:01Z"},
+    )
+    stack = Stack(routes)
+
+    stack.api().add_layer(MAP, DS, style={"type": "single", "color": "#FF0000"})
+
+    (patch,) = [b for m, _, b in stack.writes() if m == "PATCH"]
+    assert patch["expected_updated_at"] == "2026-12-03T10:00:01Z"
+    paths = [(r.method, r.url.path) for r in stack.data_requests()]
+    assert paths.index(("GET", f"/api/maps/{MAP}")) > paths.index(
+        ("POST", f"/api/maps/{MAP}/layers")
+    )
+    stack.assert_scope()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: server.set_camera(
+            MAP, zoom=3, expected_updated_at="2026-12-03T10:00:00Z"
+        ),
+        lambda: server.set_basemap(
+            MAP, "blank", expected_updated_at="2026-12-03T10:00:00Z"
+        ),
+    ],
+    ids=["set_camera", "set_basemap"],
+)
+def test_view_tools_pass_on_the_version_the_caller_read(monkeypatch, call):
+    stack = Stack({("PUT", f"/api/maps/{MAP}"): (200, {"id": MAP})})
+    monkeypatch.setattr(server, "_api", stack.api())
+
+    call()
+
+    ((_, _, body),) = stack.writes()
+    assert body["expected_updated_at"] == "2026-12-03T10:00:00Z"
     stack.assert_scope()
 
 

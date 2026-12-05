@@ -12,6 +12,7 @@ import {
   type BuilderLayerAction,
 } from '@/components/builder/builder-action-contract';
 import { resolveBasemapId } from '@/lib/basemap-utils';
+import { createBuilderBasemapState } from '@/components/builder/basemap-state-controller';
 import { queryKeys } from '@/lib/query-keys';
 import {
   hasSavedMapCamera,
@@ -23,11 +24,11 @@ import {
 import { deepEqual } from '@/lib/deep-equal';
 import type { MapBasemapConfig, MapBookmark, MapLayerResponse, MapResponse, MapTerrainConfig, StyleConfig } from '@/types/api';
 import { toastMapWriteFailed, type useAddLayer, type useRemoveLayer } from '@/hooks/use-maps';
-import { adoptMapWriteVersion, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
+import { adoptMapWriteVersion, captureMapWriteBasis, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
-import type { SaveBaselineSync, SaveFence } from '@/components/builder/hooks/use-builder-save';
+import type { SavedMapFields, SaveBaselineSync, SaveFence } from '@/components/builder/hooks/use-builder-save';
 import {
   buildDuplicateRenderingInput,
   removePerLayerCompanions,
@@ -86,8 +87,38 @@ function savedTerrainConfig(mapData: { terrain_config?: MapTerrainConfig | null 
   };
 }
 
+/** `mapData`'s save fields as hydration puts them in the builder. */
+function loadedSaveFields(mapData: MapResponse): SavedMapFields {
+  // Save reads the basemap fields through the same normalizer.
+  const basemap = createBuilderBasemapState({
+    basemapStyle: resolveBasemapId(mapData.basemap_style || 'positron'),
+    showBasemapLabels: mapData.show_basemap_labels ?? true,
+    basemapConfig: mapData.basemap_config ?? null,
+    terrainConfig: savedTerrainConfig(mapData),
+  });
+  return {
+    name: mapData.name,
+    description: (mapData.description ?? '').trim(),
+    basemap_style: basemap.basemapStyle,
+    show_basemap_labels: basemap.showBasemapLabels,
+    basemap_config: basemap.config,
+    terrain_config: basemap.terrainConfig,
+    legend_title: mapData.legend_title?.trim() || null,
+    show_attribute_table: mapData.show_attribute_table ?? true,
+    camera: savedMapCamera(mapData),
+    plugins: mapData.plugins ?? null,
+  };
+}
+
 const detailDataVersion = (queryClient: QueryClient, id: string | undefined): number =>
   queryClient.getQueryState(queryKeys.maps.detail(id))?.dataUpdateCount ?? 0;
+
+/** When the detail query received `map`, if that is the map it holds. */
+function readAt(queryClient: QueryClient, map: MapResponse | undefined): number | undefined {
+  if (!map) return undefined;
+  const state = queryClient.getQueryState(queryKeys.maps.detail(map.id));
+  return state?.data === map ? state.dataUpdatedAt : undefined;
+}
 
 // The map fields Save's metadata PUT writes from the builder's own state.
 const SAVE_FIELDS = [
@@ -173,6 +204,13 @@ export function useBuilderLayers(
   // The layers of the latest detail the builder took as its base: a refused
   // removal restores only rows it still lists.
   const acceptedLayersRef = useRef<MapLayerResponse[]>([]);
+  // Folders the user deleted from the current draft. A removal also prunes a
+  // folder it empties, and a refused removal restores only that kind. A draft
+  // rebuilt from the server shows its folders again, so they leave the set.
+  const deletedFoldersRef = useRef(new Set<string>());
+  const forgetDeletedFolders = (layers: MapLayerResponse[]) => {
+    for (const l of layers) deletedFoldersRef.current.delete(l.id);
+  };
   // A new object per map visit, so a write that settles after the builder
   // left its map, or left and came back, leaves the draft alone.
   const visit = useMemo(() => ({ mapId }), [mapId]);
@@ -216,11 +254,10 @@ export function useBuilderLayers(
   const [groupMeta, setGroupMeta] = useState<Record<string, { expanded: boolean }>>({});
   const [localName, setLocalName] = useState('');
   const [localDescription, setLocalDescription] = useState('');
-  // The trimmed description the input last loaded or saved (useBuilderSave
-  // updates it): a blank input clears the description only when this isn't.
-  // A new object per map visit, so a save still in flight from an earlier
-  // visit updates its own.
-  const savedDescriptionRef = useRef({ value: '' });
+  // The save fields this visit loaded or saved (useBuilderSave updates it). A
+  // new object per map visit, so a save still in flight from an earlier visit
+  // updates its own.
+  const savedFieldsRef = useRef<SavedMapFields>({});
   // Map-level custom legend title. Null means no override.
   const [localLegendTitle, setLocalLegendTitle] = useState<string | null>(null);
   // Whether readers can open the Map data table.
@@ -354,6 +391,7 @@ export function useBuilderLayers(
     copiedStyleRef,
     pendingRemovalsRef,
     acceptedLayersRef,
+    deletedFoldersRef,
   });
 
   // Folder-group handlers (create / rename / ungroup / toggle-vis /
@@ -372,6 +410,7 @@ export function useBuilderLayers(
     setGroupMeta,
     setHasUnsavedChanges,
     mapInstanceRef,
+    deletedFoldersRef,
   });
 
   // DEM terrain bind, unbind, and exaggeration handlers.
@@ -429,8 +468,9 @@ export function useBuilderLayers(
       const hydrated = hydrateFolderGroupLayers(mapData.layers ?? []);
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
-      adoptMapWriteVersion(mapData.id, mapData.updated_at);
+      adoptMapWriteVersion(mapData.id, mapData.updated_at, readAt(queryClient, mapData));
       acceptedLayersRef.current = hydrated.layers;
+      forgetDeletedFolders(hydrated.layers);
       setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
       layersMapIdRef.current = mapData.id;
       setLayersMapId(mapData.id);
@@ -445,22 +485,22 @@ export function useBuilderLayers(
       });
       setLocalName(mapData.name);
       setLocalDescription(mapData.description ?? '');
-      savedDescriptionRef.current = { value: (mapData.description ?? '').trim() };
+      savedFieldsRef.current = loadedSaveFields(mapData);
       setLocalLegendTitle(mapData.legend_title ?? null);
       setLocalShowAttributeTable(mapData.show_attribute_table ?? true);
       initializedRef.current = true;
     }
-  }, [mapData]);
+  }, [mapData, queryClient]);
 
   // Builder writes name a version only while the builder shows their map.
   const openMapId = mapData?.id;
   useEffect(() => {
     if (!openMapId) return;
     if (mapWriteVersion(openMapId) === undefined) {
-      adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at);
+      adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at, readAt(queryClient, mapDataRef.current));
     }
     return () => forgetMapWriteVersion(openMapId);
-  }, [openMapId]);
+  }, [openMapId, queryClient]);
 
   // Clean up the freshLayerId timeout on unmount.
   useEffect(() => () => {
@@ -489,9 +529,10 @@ export function useBuilderLayers(
     ) {
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
-      adoptMapWriteVersion(mapData.id, mapData.updated_at);
+      adoptMapWriteVersion(mapData.id, mapData.updated_at, readAt(queryClient, mapData));
     }
     acceptedLayersRef.current = hydrated.layers;
+    forgetDeletedFolders(hydrated.layers);
     setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
     layersMapIdRef.current = mapData?.id ?? null;
     setLayersMapId(mapData?.id ?? null);
@@ -499,7 +540,7 @@ export function useBuilderLayers(
       ...hydrated.groupMeta,
       ...((mapData as { group_meta?: Record<string, { expanded: boolean }> } | undefined)?.group_meta ?? {}),
     });
-  }, [apiLayers, hasUnsavedChanges, mapData, mapId, saveFenced]);
+  }, [apiLayers, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced]);
 
   // Compute initial view state only once
   const initialViewState = useMemo(() => {
@@ -716,7 +757,8 @@ export function useBuilderLayers(
     // !hasUnsavedChanges, which is usually false while editing.
     const previousLayers = layersRef.current;
     // Removing a group's last child prunes the empty group row in the same
-    // write; the error rollback restores previousLayers, bringing both back.
+    // write; the error rollback brings both back, but not a folder the user
+    // deleted meanwhile.
     setLocalLayers((prev) =>
       pruneEmptyFolderGroups(prev.filter((l) => l.id !== layerId))
         .map((l, i) => ({ ...l, sort_order: i })),
@@ -751,7 +793,8 @@ export function useBuilderLayers(
     pendingRemovalsRef.current.add(layerId);
     // Each removal settles on its own promise: a second mutate() call replaces
     // the first one's per-call callbacks.
-    removeLayerMutation.mutateAsync({ mapId, layerId }).finally(() => {
+    const basis = captureMapWriteBasis(mapId);
+    removeLayerMutation.mutateAsync({ mapId, layerId, ...(basis && { basis }) }).finally(() => {
       pendingRemovalsRef.current.delete(layerId);
     }).then(
       () => {
@@ -778,7 +821,7 @@ export function useBuilderLayers(
         const restore = layersStillOnServer(
           new Set([layerId]), previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
         );
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
         // Restore terrain_config if the optimistic delete cleared it and
         // the user hasn't set terrain since.
         if (clearedTerrainOnRemove) {
@@ -1361,7 +1404,7 @@ export function useBuilderLayers(
 
   return {
     localName, setLocalName,
-    localDescription, setLocalDescription, savedDescriptionRef,
+    localDescription, setLocalDescription, savedFieldsRef,
     localLegendTitle, setLocalLegendTitle,
     handleLegendTitleChange,
     handleLegendLabelChange,

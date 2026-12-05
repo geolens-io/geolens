@@ -168,6 +168,7 @@ const loadedMapQuery = {
 };
 let mockMapQuery: { data?: unknown; isLoading: boolean; error: unknown } = loadedMapQuery;
 let mockLayersMapId: string | null = 'map-1';
+const mockSavedFieldsRef: { current: { plugins?: string[] | null } } = { current: {} };
 
 vi.mock('@/hooks/use-maps', () => ({
   useMap: () => mockMapQuery,
@@ -222,6 +223,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     localLayers: mockLocalLayers,
     savedLayerBaseline: mockLocalLayers,
     layersMapId: mockLayersMapId,
+    savedFieldsRef: mockSavedFieldsRef,
     localName: 'Operations Map',
     setLocalName: vi.fn(),
     localDescription: 'Map description',
@@ -363,6 +365,17 @@ describe('MapBuilderPage header actions', () => {
     expect(saveStateSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ hasThumbnail: true, hasOgImage: false }),
     );
+  });
+
+  it('compares the plugins a save sends with the stored ones a refetch last restored', () => {
+    mockSavedFieldsRef.current = { plugins: ['measurement'] };
+    mockMapQuery = { ...loadedMapQuery, data: { ...loadedMapQuery.data, plugins: ['measurement'] } };
+    const { rerender } = render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    mockMapQuery = { ...loadedMapQuery, data: { ...loadedMapQuery.data, plugins: ['legend'] } };
+    rerender(<MapBuilderPage />);
+
+    expect(mockSavedFieldsRef.current.plugins).toEqual(['legend']);
   });
 
   it('titles a map-detail 404 as not found even when the map is cached', () => {

@@ -1,9 +1,11 @@
 /** The builder bases map writes on the version it shows and offers a reload when one is refused as stale. */
 
+import { createBuilderBasemapState } from '@/components/builder/basemap-state-controller';
+import { createElement } from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, renderHook as renderBareHook } from '@testing-library/react';
 import { toast } from 'sonner';
-import { useMutation } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import { renderHook } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
 import { bulkDeleteLayersApi } from '@/api/maps';
@@ -13,6 +15,7 @@ import {
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { mapWriteVersion, resetMapWriteVersions, runMapWrite } from '@/lib/builder/map-write-version';
+import { queryKeys } from '@/lib/query-keys';
 import type { MapResponse, MapTerrainConfig } from '@/types/api';
 
 vi.mock('sonner', () => ({
@@ -81,6 +84,38 @@ afterEach(() => {
 });
 
 describe('useBuilderLayers map write version', () => {
+  it('records the save fields a visit loads in the form a save reads them', () => {
+    const map: MapResponse = {
+      ...mapAt('2026-12-03T10:00:00Z', ['a']),
+      description: '  Padded  ',
+      legend_title: '  ',
+      basemap_style: null as unknown as string,
+      show_basemap_labels: false,
+      basemap_config: null,
+      terrain_config: { enabled: true, source_dataset_id: 'dem-1', exaggeration: 99 },
+    };
+    const { result } = render(map);
+    const r = result.current;
+    // MapBuilderPage hands Save the basemap fields through this normalizer.
+    const basemap = createBuilderBasemapState({
+      basemapStyle: r.localBasemap,
+      showBasemapLabels: r.showBasemapLabels,
+      basemapConfig: r.basemapConfig,
+      terrainConfig: r.localTerrainConfig,
+    });
+
+    expect(r.savedFieldsRef.current).toMatchObject({
+      name: r.localName,
+      description: r.localDescription.trim(),
+      basemap_style: basemap.basemapStyle,
+      show_basemap_labels: basemap.showBasemapLabels,
+      basemap_config: basemap.config,
+      terrain_config: basemap.terrainConfig,
+      legend_title: r.localLegendTitle?.trim() || null,
+      show_attribute_table: r.localShowAttributeTable,
+    });
+  });
+
   it('starts from the version the map loaded at and stops once the builder closes it', async () => {
     const { unmount } = render(mapAt('2026-12-03T10:00:00Z', ['a']));
     await act(async () => {});
@@ -158,6 +193,103 @@ describe('useBuilderLayers map write version', () => {
 
     expect(toast.error).toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['a', 'b']);
+  });
+
+  it('does not bring back a folder the user deleted while a removal from it was pending', async () => {
+    const removals = deferredRemovals();
+    const { result } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleCreateGroupWithLayer('a'));
+    const folderId = result.current.localLayers.find((l) => (l as { layer_type?: string }).layer_type === 'group:folder')!.id;
+    act(() => result.current.handleAddLayerToExistingGroup('b', folderId));
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleDeleteGroup(folderId));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['a']);
+    expect((result.current.localLayers[0] as { parent_group_id?: string | null }).parent_group_id).toBeNull();
+  });
+
+  it('puts both layers back in their folder when two removals from it are refused', async () => {
+    const removals = deferredRemovals();
+    const { result } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleCreateGroupWithLayer('a'));
+    const folderId = result.current.localLayers.find((l) => (l as { layer_type?: string }).layer_type === 'group:folder')!.id;
+    act(() => result.current.handleAddLayerToExistingGroup('b', folderId));
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleRemove('b'));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+    await removals.settle(1, new ApiError('Service Unavailable', 503));
+
+    const parents = Object.fromEntries(
+      result.current.localLayers.map((l) => [l.id, (l as { parent_group_id?: string | null }).parent_group_id ?? null]),
+    );
+    expect(parents).toEqual({ [folderId]: null, a: folderId, b: folderId });
+  });
+
+  it('restores a folder the user deleted in a draft the builder has since rebuilt from the server', async () => {
+    const inFolder = (id: string) => ({ ...mapAt('2026-12-03T10:00:00Z', [id]).layers![0], style_config: {
+      builder: { folderGroupId: 'group-F', folderGroupName: 'F', folderGroupExpanded: true },
+    } });
+    const withFolder = (): MapResponse => {
+      const base = mapAt('2026-12-03T10:00:00Z', ['a', 'c']);
+      return { ...base, layers: [inFolder('a'), { ...base.layers![1], sort_order: 1 }] };
+    };
+    const removals = deferredRemovals();
+    const { result, show } = render(withFolder(), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleDeleteGroup('group-F'));
+
+    // Away without saving and back: the folder is on the server still.
+    await act(async () => show(mapAt('2026-12-03T11:00:00Z', ['x'], 'map-2')));
+    await act(async () => show(withFolder()));
+    act(() => result.current.handleRemove('a'));
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    const parents = Object.fromEntries(
+      result.current.localLayers.map((l) => [l.id, (l as { parent_group_id?: string | null }).parent_group_id ?? null]),
+    );
+    expect(parents).toEqual({ 'group-F': null, a: 'group-F', c: null });
+  });
+
+  it('does not bring back a folder the user ungrouped while a removal from it was pending', async () => {
+    const removals = deferredRemovals();
+    const { result } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleCreateGroupWithLayer('a'));
+    const folderId = result.current.localLayers.find((l) => (l as { layer_type?: string }).layer_type === 'group:folder')!.id;
+    act(() => result.current.handleAddLayerToExistingGroup('b', folderId));
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleUngroup(folderId));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    const parents = Object.fromEntries(
+      result.current.localLayers.map((l) => [l.id, (l as { parent_group_id?: string | null }).parent_group_id ?? null]),
+    );
+    expect(parents).toEqual({ a: null, b: null });
+  });
+
+  it('clears the folder marker of a layer that returns after the user deleted its folder', async () => {
+    const marker = { builder: { folderGroupId: 'group-F', folderGroupName: 'F', folderGroupExpanded: true } };
+    const base = mapAt('2026-12-03T10:00:00Z', ['a', 'b']);
+    const removals = deferredRemovals();
+    const { result } = render(
+      { ...base, layers: base.layers!.map((l) => ({ ...l, style_config: marker })) },
+      removals.mutateAsync,
+    );
+    await act(async () => {});
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleDeleteGroup('group-F'));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    const restored = result.current.localLayers.find((l) => l.id === 'a')!;
+    expect((restored as { parent_group_id?: string | null }).parent_group_id ?? null).toBeNull();
+    expect((restored.style_config as { builder?: { folderGroupId?: string } } | null)?.builder?.folderGroupId).toBeUndefined();
   });
 
   it('restores each of two refused removals', async () => {
@@ -263,6 +395,25 @@ describe('useBuilderLayers map write version', () => {
     expect(result.current.hasUnsavedChanges).toBe(false);
   });
 
+  it('drops the confirmed part of a partial bulk delete when the builder reopened the map meanwhile', async () => {
+    let answer!: (value: unknown) => void;
+    vi.mocked(bulkDeleteLayersApi).mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
+    const { result, show } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b', 'c']));
+    await act(async () => {});
+    let deleting!: Promise<boolean>;
+    act(() => { deleting = result.current.handleBulkDelete(new Set(['a', 'b'])); });
+
+    await act(async () => show(mapAt('2026-12-03T11:00:00Z', ['x'], 'map-2')));
+    await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['a', 'b', 'c'])));
+    await act(async () => {
+      answer({ deleted: ['a'], failed: [{ id: 'b', error: 'locked' }], updated_at: '2026-12-03T10:00:05Z' });
+      await deleting;
+    });
+
+    expect(result.current.savedLayerBaseline.map((l) => l.id)).not.toContain('a');
+    expect(result.current.localLayers.map((l) => l.id)).not.toContain('a');
+  });
+
   it('does not bring back a refused bulk removal of a layer another session deleted meanwhile', async () => {
     let refuse!: (err: unknown) => void;
     vi.mocked(bulkDeleteLayersApi).mockReturnValue(new Promise((_resolve, reject) => { refuse = reject; }));
@@ -328,5 +479,52 @@ describe('useBuilderLayers map write version', () => {
 
     expect(toast.error).toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['x']);
+  });
+  it("keeps its own write's version when it turns clean on a map read before that write", async () => {
+    const queryClient = new QueryClient();
+    const key = queryKeys.maps.detail('map-1');
+    queryClient.setQueryData(key, mapAt('2026-12-03T10:00:00Z', ['a']), { updatedAt: Date.now() - 2000 });
+    let mapData = queryClient.getQueryData<MapResponse>(key)!;
+    const addLayerMutation = { mutate: vi.fn(), mutateAsync: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = { mutate: vi.fn(), mutateAsync: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[4];
+    const mapRef = { current: null } as React.RefObject<import('maplibre-gl').Map | null>;
+    const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
+    const { result, rerender } = renderBareHook(
+      () => useBuilderLayers(mapData, mapRef, 'map-1', addLayerMutation, removeLayerMutation, saveBaselineSyncRef),
+      { wrapper: ({ children }) => createElement(QueryClientProvider, { client: queryClient }, children) },
+    );
+    await act(async () => {});
+    act(() => result.current.setHasUnsavedChanges(true));
+    // A refetch lands while the camera is off its saved view.
+    queryClient.setQueryData(key, mapAt('2026-12-03T10:00:05Z', ['a']), { updatedAt: Date.now() - 1000 });
+    mapData = queryClient.getQueryData<MapResponse>(key)!;
+    rerender();
+    await runMapWrite('map-1', async () => {}, () => '2026-12-03T10:00:09Z');
+
+    // The camera goes back to the saved view before the write's refetch lands.
+    await act(async () => result.current.setHasUnsavedChanges(false));
+
+    expect(mapWriteVersion('map-1')).toBe('2026-12-03T10:00:09Z');
+  });
+  it('sends a removal held while offline on the version shown when the user removed the layer', async () => {
+    let resume: () => Promise<void> = async () => {};
+    let sent: string | undefined = 'unsent';
+    const mutateAsync = vi.fn(
+      (vars: { mapId: string; basis?: Parameters<typeof runMapWrite>[3] }) =>
+        new Promise<void>((resolve, reject) => {
+          resume = () =>
+            runMapWrite(vars.mapId, async (expected) => { sent = expected; }, () => '2026-12-03T10:00:09Z', vars.basis)
+              .then(resolve, reject);
+        }),
+    );
+    const { result, unmount } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleRemove('b'));
+
+    // The builder leaves the map before the connection returns.
+    unmount();
+    await act(async () => { await resume(); });
+
+    expect(sent).toBe('2026-12-03T10:00:00Z');
   });
 });

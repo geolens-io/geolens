@@ -98,6 +98,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     bookmarks: [],
     localLayers: [],
     localName: 'Operations Map',
+    savedFieldsRef: { current: {} },
     setLocalName: vi.fn(),
     localDescription: 'Map description',
     setLocalDescription: vi.fn(),

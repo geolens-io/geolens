@@ -421,6 +421,7 @@ def set_camera(
     zoom: Annotated[Optional[float], Field(ge=0, le=24)] = None,
     pitch: Annotated[Optional[float], Field(ge=0, le=85)] = None,
     bearing: Annotated[Optional[float], Field(ge=-180, le=180)] = None,
+    expected_updated_at: Optional[str] = None,
 ) -> Any:
     """Set the view a map opens at. Only the arguments given change.
     {author}
@@ -431,6 +432,8 @@ def set_camera(
         zoom: Zoom level, 0-24.
         pitch: Tilt in degrees, 0-85.
         bearing: Rotation in degrees, -180 to 180.
+        expected_updated_at: Optional `updated_at` from get_map; the call is
+            refused if the map changed since.
     """
     view: dict[str, Any] = {}
     if center is not None:
@@ -443,20 +446,28 @@ def set_camera(
             view[key] = value
     if not view:
         raise ValueError("Give center, zoom, pitch or bearing")
-    return _get_api().update_map_view(map_id, view)
+    return _get_api().update_map_view(
+        map_id, view, expected_updated_at=expected_updated_at
+    )
 
 
 @_tool
 @_with_docs
-def set_basemap(map_id: str, basemap: str) -> Any:
+def set_basemap(
+    map_id: str, basemap: str, expected_updated_at: Optional[str] = None
+) -> Any:
     """Change a map's basemap.
     {author}
 
     Args:
         map_id: A map this key created.
         basemap: Basemap id from the instance's basemap list, or "blank".
+        expected_updated_at: Optional `updated_at` from get_map; the call is
+            refused if the map changed since.
     """
-    return _get_api().update_map_view(map_id, {"basemap_style": basemap})
+    return _get_api().update_map_view(
+        map_id, {"basemap_style": basemap}, expected_updated_at=expected_updated_at
+    )
 
 
 def main() -> None:
