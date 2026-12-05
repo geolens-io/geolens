@@ -564,8 +564,8 @@ restore-test instance its own storage, or keep its worker stopped.
    refuses a `POSTGRES_DB` of `postgres`, `template0` or `template1` before
    this step, since it renames the target from the `postgres` database. Also
    before this step, it refuses when the database volume lacks room for a
-   second copy of the database (five times the dump when the dump is larger,
-   as on a new install), plus as much again (up to `max_wal_size`) for WAL and
+   second copy of the database (at least twice the dump, and five times the
+   dump when the dump is larger, as on a new install), plus as much again (up to `max_wal_size`) for WAL and
    a tenth for index builds. The need is an estimate: a check that can't run
    warns and goes on, `RESTORE_SKIP_DISK_CHECK=1` turns a refusal into a
    warning, and a `pg_wal` on a volume of its own isn't checked.
