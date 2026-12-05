@@ -257,10 +257,14 @@ async def test_restoring_a_registered_version_binds_it_as_registered(
         await _drop_all(session, table, *names)
 
 
-async def test_a_kept_version_with_a_bare_row_restores_as_the_operators_table(
+async def test_a_kept_version_with_a_bare_row_restores_without_dropping_the_operators_table(
     client: AsyncClient, test_db_session, admin_auth_header
 ) -> None:
-    """A kept registered table whose row records nothing but the kept table comes back registered, so a delete leaves it."""
+    """A kept registered table whose row records nothing keeps its upload binding, and a delete still leaves it.
+
+    A bare row could be a file's, so the restore doesn't register it; the
+    live row's NULL format keeps a delete from dropping the table.
+    """
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     table = _name("reg_bare_row")
@@ -286,8 +290,8 @@ async def test_a_kept_version_with_a_bare_row_restores_as_the_operators_table(
         await _restore(client, admin_auth_header, session, dataset, 1, **_FOLLOWUPS)
 
         binding = await _binding(session, dataset.id)
-        assert binding.source_format is None
-        assert binding.origin_ref == {"kind": "postgis", "table_name": f"data.{table}"}
+        assert binding.source_format == "geojson"
+        assert binding.origin_ref["kind"] == "upload"
 
         await _delete(client, admin_auth_header, session, dataset)
 
