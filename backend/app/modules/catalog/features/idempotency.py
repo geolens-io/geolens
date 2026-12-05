@@ -117,19 +117,14 @@ async def held_table_oid(db: AsyncSession, table_name: str) -> int | None:
 
     The ACCESS SHARE lock lasts until the transaction ends, so no swap or
     overwrite can replace the table between this and a later write in the
-    transaction. Taking it plans no query, so a foreign table that inherits
-    from the table, or is one of its partitions, is never contacted.
+    transaction.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    if await _relation_kind(db, table_name) in ("f", "m"):
-        # LOCK TABLE refuses a foreign table or a materialized view. Planning
-        # against the relation takes the same lock, and a false filter leaves
-        # no scan to start, so a foreign server is not contacted either.
-        # codeql[py/sql-injection] table identifier from quote_table, which validates it
-        await db.execute(text(f"SELECT FROM ONLY {quoted} WHERE false"))
-    else:
-        # codeql[py/sql-injection] table identifier from quote_table, which validates it
-        await db.execute(text(f"LOCK TABLE ONLY {quoted} IN ACCESS SHARE MODE"))
+    # The planner proves a constant-false filter empty, so no scan of a foreign
+    # child or foreign table is planned or started and its server is never
+    # contacted, yet every relation the statement names is locked.
+    # codeql[py/sql-injection] table identifier from quote_table, which validates it
+    await db.execute(text(f"SELECT FROM {quoted} WHERE false"))
     return await current_table_oid(db, table_name)
 
 

@@ -47,7 +47,9 @@ async def _hold(session, table: str) -> None:
     assert await _held_access_share(session, table)
 
 
-@pytest.mark.parametrize("shape", ["inheritance", "partition", "view"])
+@pytest.mark.parametrize(
+    "shape", ["inheritance", "partition", "view", "foreign", "view-over-foreign"]
+)
 async def test_a_foreign_child_on_an_unreachable_server_is_not_contacted(
     test_db_session, shape
 ) -> None:
@@ -65,7 +67,11 @@ async def test_a_foreign_child_on_an_unreachable_server_is_not_contacted(
         )
     )
     await session.execute(text(f"CREATE USER MAPPING FOR CURRENT_USER SERVER {server}"))
-    if shape == "partition":
+    if shape in ("foreign", "view-over-foreign"):
+        await session.execute(
+            text(f"CREATE FOREIGN TABLE data.{base} (gid integer) SERVER {server}")
+        )
+    elif shape == "partition":
         await session.execute(
             text(f"CREATE TABLE data.{base} (gid integer) PARTITION BY LIST (gid)")
         )
@@ -84,7 +90,7 @@ async def test_a_foreign_child_on_an_unreachable_server_is_not_contacted(
             )
         )
     held = base
-    if shape == "view":
+    if shape in ("view", "view-over-foreign"):
         held = f"{base}_v"
         await session.execute(
             text(f"CREATE VIEW data.{held} AS SELECT gid FROM data.{base}")
@@ -92,9 +98,11 @@ async def test_a_foreign_child_on_an_unreachable_server_is_not_contacted(
     await session.commit()
     try:
         await _hold(session, held)
+        assert await _held_access_share(session, base)
     finally:
         await session.rollback()
-        await session.execute(text(f"DROP TABLE IF EXISTS data.{base} CASCADE"))
+        drop = "FOREIGN TABLE" if shape.endswith("foreign") else "TABLE"
+        await session.execute(text(f"DROP {drop} IF EXISTS data.{base} CASCADE"))
         await session.execute(text(f"DROP SERVER IF EXISTS {server} CASCADE"))
         await session.commit()
 
@@ -140,6 +148,8 @@ async def test_each_relation_kind_is_held(test_db_session, kind) -> None:
     await session.commit()
     try:
         await _hold(session, name)
+        if kind == "view":
+            assert await _held_access_share(session, f"{name}_t")
     finally:
         await session.rollback()
         drop = {
