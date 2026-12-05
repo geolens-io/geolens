@@ -35,7 +35,7 @@ from app.modules.catalog.write_recheck import (
     recheck_admitted_writer,
     refuse_stale_write,
 )
-from app.platform.catalog_locks import bounded_row_lock
+from app.platform.catalog_locks import CatalogLockConflict, bounded_row_lock
 from app.platform.request_credential import api_key_scope_refusal
 
 MAP_WRITE_DENIED = "Not authorized to modify this map"
@@ -140,28 +140,60 @@ async def lock_map_layers(session: AsyncSession, map_id: uuid.UUID) -> None:
 
 
 async def lock_new_layer_datasets(
-    session: AsyncSession, dataset_ids: Collection[uuid.UUID]
+    session: AsyncSession,
+    dataset_ids: Collection[uuid.UUID],
+    *,
+    moved_from: Collection[uuid.UUID] = (),
 ) -> set[uuid.UUID]:
     """Take ``FOR KEY SHARE`` on the datasets a write is about to insert or
-    repoint a layer onto, in id order, and return those that no longer exist.
+    repoint a layer onto, and on the datasets ``moved_from`` its repointed
+    layers leave, in one id order, and return those of ``dataset_ids`` that
+    no longer exist.
 
     Call holding the map row and before writing any layer row. A dataset
     delete takes the dataset row before the layer rows it cascades into, and
     the new layer's foreign key check would otherwise wait for that delete
-    while holding layer rows it needs. A lost wait answers 409.
+    while holding layer rows it needs. A move is judged on both datasets'
+    audiences (``stranding_moves``), and a visibility change holds its
+    dataset's row, so the judgement sees that change or the change waits for
+    the save. A lost wait answers 409.
     """
     wanted = set(dataset_ids)
     if not wanted:
         return set()
+    return wanted - await lock_layer_move_ends(session, wanted | set(moved_from))
+
+
+async def lock_layer_move_ends(
+    session: AsyncSession,
+    dataset_ids: Collection[uuid.UUID],
+    *,
+    read_layers: Collection[MapLayer] = (),
+) -> set[uuid.UUID]:
+    """Take ``FOR KEY SHARE`` on ``dataset_ids`` in id order, as every save
+    takes its datasets, and return those that exist. A lost wait answers
+    409, and so does a map whose layers are no longer ``read_layers``, as
+    the caller read them before the wait: the map row the caller holds
+    stops every layer write but a dataset delete's cascade."""
+    if not dataset_ids:
+        return set()
     locked = await bounded_row_lock(
         session,
         select(Dataset.id)
-        .where(Dataset.id.in_(wanted))
+        .where(Dataset.id.in_(set(dataset_ids)))
         .order_by(Dataset.id)
         .with_for_update(read=True, key_share=True),
         message=DATASET_BUSY,
     )
-    return wanted - set(locked.scalars())
+    found = set(locked.scalars())
+    if read_layers:
+        [map_id] = {layer.map_id for layer in read_layers}
+        now = await session.scalars(
+            select(MapLayer.id).where(MapLayer.map_id == map_id)
+        )
+        if set(now) != {layer.id for layer in read_layers}:
+            raise CatalogLockConflict(DATASET_BUSY)
+    return found
 
 
 async def lock_maps_for_admin_write(

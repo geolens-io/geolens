@@ -1219,7 +1219,7 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 144,
+        "backend/app/modules/catalog/maps/service.py": 146,
         "backend/app/modules/catalog/search/service.py": 80,
         "backend/app/modules/catalog/datasets/domain/service.py": 153,
         "backend/app/processing/ai/chat_service.py": 487,
@@ -1250,10 +1250,11 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
-        "backend/app/modules/catalog/maps/service_diff.py": 552,
+        "backend/app/modules/catalog/maps/service_diff.py": 560,
         # A layer write takes the map row, checks the version its caller read,
-        # then takes the datasets it adds layers on, before any layer row.
-        "backend/app/modules/catalog/maps/service_layers.py": 418,
+        # then takes the datasets it adds layers on or moves them from, before
+        # any layer row, refusing a move when a layer went during that wait.
+        "backend/app/modules/catalog/maps/service_layers.py": 450,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
@@ -1358,7 +1359,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # submitter too, the updates a publish key may not make, the maps section's
     # results beside the datasets', and quota admission that credits a
     # replacement with the bytes it supersedes.
-    "backend/app/processing/ingest/manifest_service.py": 1479,
+    "backend/app/processing/ingest/manifest_service.py": 1496,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
@@ -1370,10 +1371,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # groups are planned, its moved layers are judged or wait for their
     # source's job, and a dry run judges a layer, or a move, on a dataset the
     # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1253,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1254,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1057,
+    "backend/app/processing/ingest/manifest_schemas.py": 1065,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,

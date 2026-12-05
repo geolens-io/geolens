@@ -819,7 +819,15 @@ class ManifestApplyEntryResult(BaseModel):
             "change the entry."
         )
     )
-    job_id: uuid.UUID | None = None
+    job_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The entry's job: the one apply queued, or the earlier apply's "
+            "job it matched. An `error` names a job only when it waits for "
+            "an earlier apply's job of the same key that is still queued or "
+            "running (`A099`, `dataset_busy`)."
+        ),
+    )
     dataset_id: uuid.UUID | None = None
     run_id: uuid.UUID | None = Field(
         default=None,

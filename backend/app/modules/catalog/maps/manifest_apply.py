@@ -812,6 +812,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                     kept=not styling_applied,
                     pending=request.pending_datasets,
                     publisher_id=user.id,
+                    lock=not request.dry_run,
                 ),
             )
             messages.extend([*moves.errors, *moves.warnings])

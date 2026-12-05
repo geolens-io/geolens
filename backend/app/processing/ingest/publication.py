@@ -171,6 +171,10 @@ class DatasetDeleted(Exception):
     """The attempt's dataset was deleted while the attempt ran."""
 
 
+class DatasetDeletedBeforeStart(DatasetDeleted):
+    """The attempt's dataset was deleted before the attempt claimed its job."""
+
+
 # The owner ended the attempt, so the job says so and nothing is mailed. The
 # run was deleted with the dataset, so its code is never stored.
 _DATASET_DELETED = Failure(
@@ -178,6 +182,19 @@ _DATASET_DELETED = Failure(
     notify=False,
     reason=FixedReason(
         "The dataset was deleted while this job was running.", code="dataset_deleted"
+    ),
+)
+
+
+# Expected whenever a delete beats the worker, a redelivery included, so it
+# is recorded without a traceback and the task returns.
+_DATASET_DELETED_BEFORE_START = Failure(
+    "dataset_deleted",
+    notify=False,
+    refused=True,
+    expected=True,
+    reason=FixedReason(
+        "The dataset was deleted before this job started.", code="dataset_deleted"
     ),
 )
 
@@ -430,7 +447,9 @@ async def settle_replacement(
         failed = await _publish(strategy, attempt)
     except Exception as exc:  # broad: every failure before the commit is recorded once
         failed = True
-        if isinstance(exc, DatasetDeleted):
+        if isinstance(exc, DatasetDeletedBeforeStart):
+            failure = _DATASET_DELETED_BEFORE_START
+        elif isinstance(exc, DatasetDeleted):
             failure = _DATASET_DELETED
         elif isinstance(exc, PublicVisibilityRefused):
             failure = _PUBLIC_VISIBILITY_RESTRICTED
@@ -468,7 +487,9 @@ async def settle_replacement(
 async def _claim(strategy: ReplacementStrategy, attempt: _Attempt) -> bool:
     """Claim the job and its run and commit, before anything is fetched.
 
-    False when the job, the dataset or the claim is gone.
+    False when the job or the claim is gone. Raises
+    ``DatasetDeletedBeforeStart`` when the dataset is, which ends the job
+    still pending.
     """
     from app.core.db import async_session
     from app.platform.extensions import get_processing_port
@@ -490,10 +511,7 @@ async def _claim(strategy: ReplacementStrategy, attempt: _Attempt) -> bool:
             .where(Dataset.id == attempt.dataset_id)
         )
         if dataset is None:
-            logger.warning(
-                "Dataset not found, skipping", dataset_id=str(attempt.dataset_id)
-            )
-            return False
+            raise DatasetDeletedBeforeStart
         # Named before the claim: a redelivery that loses it still drops the
         # table its dead worker left.
         attempt.staging_table = (

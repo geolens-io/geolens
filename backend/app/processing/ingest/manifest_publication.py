@@ -12,8 +12,11 @@ public visibility the restriction no longer lets their submitter set
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
@@ -155,6 +158,23 @@ def replaced_dataset_gone_message(dataset: ManifestDataset) -> ManifestMessage:
     )
 
 
+class ReplacedDatasetGone(ManifestSourceError):
+    """The refusal of an entry whose queued or running job ``job_id``
+    replaces a dataset deleted since: error A099 for a version 2 entry, the
+    same words with no code for a version 1 entry."""
+
+    def __init__(
+        self, dataset: ManifestDataset, job_id: uuid.UUID, *, coded: bool
+    ) -> None:
+        refusal = replaced_dataset_gone_message(dataset)
+        super().__init__(
+            refusal.message if coded else f"{refusal.message} {refusal.fix}"
+        )
+        self.job_id = job_id
+        if coded:
+            self.messages = [refusal]
+
+
 def _record_now(record: Any) -> tuple[str, str]:
     return record.visibility, record.record_status
 
@@ -234,10 +254,14 @@ async def judge_update(
 
 
 async def _replaced_dataset(
-    db: AsyncSession, dataset: ManifestDataset, job: IngestJob
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    job: IngestJob,
+    fields: ManifestEntryFields | None,
 ) -> Any:
-    """The dataset ``job`` replaces, None for a create. Raises the refusal
-    of a replacement whose dataset is gone, which creates none."""
+    """The dataset ``job`` replaces, None for a create. Raises
+    ``ReplacedDatasetGone`` for a replacement whose dataset is gone, which
+    creates none."""
     existing = None
     if job.dataset_id is not None:
         from app.platform.extensions import get_processing_port
@@ -246,8 +270,29 @@ async def _replaced_dataset(
     # Deleting the dataset also clears the job's dataset_id, so only the
     # job's metadata tells a replacement from a create still to publish.
     if existing is None and (job.user_metadata or {}).get("reupload"):
-        raise ManifestEntryRefused([replaced_dataset_gone_message(dataset)])
+        raise ReplacedDatasetGone(dataset, job.id, coded=fields is not None)
     return existing
+
+
+@asynccontextmanager
+async def refusing_a_gone_replacement(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    job: IngestJob,
+    fields: ManifestEntryFields | None,
+) -> AsyncIterator[None]:
+    """Answer an entry for the in-flight ``job`` inside, raising
+    ``ReplacedDatasetGone`` in place of whatever the answer raised once the
+    dataset the job replaces is gone.
+
+    A delete that commits after the dataset was looked up surfaces later as
+    the ORM's error on a row that no longer exists, or as an owner check
+    that finds no owner, so the dataset is looked up again on any refusal."""
+    try:
+        yield
+    except (InvalidRequestError, ManifestSourceError):
+        await _replaced_dataset(db, dataset, job, fields)
+        raise
 
 
 async def in_flight_job_matches(
@@ -267,9 +312,9 @@ async def in_flight_job_matches(
     longer cover, which its publish fails, and of a job replacing a dataset
     that is gone, which creates none."""
     metadata = job.user_metadata or {}
+    existing = await _replaced_dataset(db, dataset, job, fields)
     if fields is None:
         return not is_version_2(metadata)
-    existing = await _replaced_dataset(db, dataset, job)
     if not is_version_2(metadata):
         return False
     try:
@@ -341,9 +386,9 @@ async def settle_accepted_retry(
     visibility the accepted ``job`` publishes, which an accept may have
     narrowed, and return it. Raises the refusal of a replacement whose
     dataset is gone."""
+    await _replaced_dataset(db, dataset, job, fields)
     if fields is None:
         return None
-    await _replaced_dataset(db, dataset, job)
     fields.visibility = (job.user_metadata or {}).get("visibility")
     return fields.visibility
 

@@ -45,6 +45,7 @@ from app.modules.catalog.maps.service_history import (
 from app.modules.catalog.maps.service_layers import (
     add_layer,
     bulk_check_dataset_access,
+    lock_layer_move_ends,
     lock_map_layers,
     lock_maps_for_admin_write,
     map_updated_at,
@@ -119,6 +120,7 @@ __all__ = [
     "remove_layer",
     "remove_layers_bulk",
     "lock_layer_datasets",
+    "lock_layer_move_ends",
     "lock_map_layers",
     "lock_maps_for_admin_write",
     "map_updated_at",
