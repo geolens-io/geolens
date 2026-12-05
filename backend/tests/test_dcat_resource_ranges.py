@@ -42,12 +42,14 @@ def test_unmapped_frequency_is_labelled_node():
 def test_media_type_iri_and_label_fallback():
     assert media_type_node("application/geo+json")["@id"].endswith("/geo+json")
     assert media_type_node("Image/png")["@id"].endswith("/media-types/image/png")
+    assert media_type_node("application/vnd.pmtiles")["@id"].endswith(
+        "/media-types/application/vnd.pmtiles"
+    )
     for text in (
         "image/tiff; application=geotiff",
         "application/x-vrt+xml",
         "application/vnd.laszip+copc",
         "application/vnd.flatgeobuf",
-        "application/vnd.pmtiles",
         "application/x.custom",
         "application/EDI-X12",
         "Image/PNG",

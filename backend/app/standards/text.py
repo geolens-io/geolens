@@ -131,7 +131,7 @@ _MEDIA_TYPE = re.compile(
 )
 
 
-_UNREGISTERED_SUBTYPES = frozenset({"vnd.laszip+copc", "vnd.flatgeobuf", "vnd.pmtiles"})
+_UNREGISTERED_SUBTYPES = frozenset({"vnd.laszip+copc", "vnd.flatgeobuf"})
 
 
 def _unregistered_media_type(text: str) -> bool:
