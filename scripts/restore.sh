@@ -400,7 +400,7 @@ _report_unconfirmed_new_db() {
 _report_copy_may_hold_writes() {
     echo "A client may have written to the restored copy while it was ${POSTGRES_DB}."
     echo "Check it for writes and recover any you need, then drop it with:"
-    echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" "$NEW_DB")"
+    echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" -- "$NEW_DB")"
 }
 
 # Says where each database is after a failed undo and the next safe step. It
@@ -665,6 +665,9 @@ WHERE d.datname = :'target_db'
 SELECT set_config('geolens_restore.source_db', :'target_db', false),
        set_config('geolens_restore.new_db', :'new_db', false)
 \g /dev/null
+-- A copied literal naming an object only the source database has draws a
+-- NOTICE that reads like a failure in a restore that succeeds.
+SET client_min_messages = warning;
 DO $copy$
 DECLARE
     -- Read before any copied setting is applied, since a source database can
@@ -693,10 +696,17 @@ BEGIN
         FOREACH entry IN ARRAY setting.setconfig LOOP
             setting_name := split_part(entry, '=', 1);
             setting_value := substr(entry, length(setting_name) + 2);
-            -- Applied here, these would change who runs the rest of the block
-            -- or make it read-only; none is a list, so the stored text copies
-            -- as one literal.
-            IF setting_name IN ('role', 'session_authorization', 'transaction_read_only') THEN
+            -- Applied here, the first three would change who runs the rest of
+            -- the block or make it read-only, and the others name an object
+            -- that set_config refuses when it is missing here, such as a text
+            -- search configuration that exists only in the source database;
+            -- ALTER ... SET of a literal only notes that. None is a list, so
+            -- the stored text copies as one literal.
+            IF setting_name IN (
+                'role', 'session_authorization', 'transaction_read_only',
+                'default_text_search_config', 'default_table_access_method',
+                'default_tablespace'
+            ) THEN
                 EXECUTE format('%s SET %I = %L', alter_target, setting_name, setting_value);
             ELSE
                 PERFORM set_config(setting_name, setting_value, true);
@@ -866,7 +876,7 @@ echo ""
 echo "The database this restore replaced is kept as ${KEPT_DB}"
 echo "and still takes its disk space (${_kept_size:-size unknown}). Once the restored"
 echo "data checks out, drop it with:"
-echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" "$KEPT_DB")"
+echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" -- "$KEPT_DB")"
 
 # Object-storage (upload_staging) is backed up as a sibling
 # staging-<timestamp>.tar.gz next to the dump. restore.sh keeps its

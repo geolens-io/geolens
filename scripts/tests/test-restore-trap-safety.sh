@@ -515,9 +515,11 @@ SWAP_EXIT=1 UNDO_OUT=restored-copy-kept
 export SWAP_EXIT UNDO_OUT
 run_restore
 unset SWAP_EXIT UNDO_OUT
+kept_copy="$(sed -n 's/^Creating the empty database \(geolens_restoring_[0-9]\{8\}_[0-9]\{6\}\) to restore into\.\.\.$/\1/p' "$WORK/out.txt")"
 if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'nothing was renamed' "$WORK/out.txt" \
-   && grep -q 'already replaced it and is kept as' "$WORK/out.txt" \
-   && grep -qE 'docker compose .* exec -T db dropdb .*_restoring_' "$WORK/out.txt"; then
+   && [ -n "$kept_copy" ] \
+   && grep -qx "The restored copy had already replaced it and is kept as ${kept_copy}." "$WORK/out.txt" \
+   && grep -qE "^  docker compose .* exec -T db dropdb -U [^ ]+ -- ${kept_copy}\$" "$WORK/out.txt"; then
   ok "a swap that committed before its client failed reports the kept copy and its drop"
 else
   bad "a swap that committed before its client failed was reported as a moved target"

@@ -32,11 +32,40 @@ export POSTGRES_PASSWORD GEOLENS_RUNTIME_DB_PASSWORD
 export GEOLENS_RUNTIME_DB_ROLE=geolens_restore_test_app
 
 WORK="$(mktemp -d)"
+RESTORE_PID=""
+# A cancelled run can leave restore.sh running in its own process group, or
+# stopped by case 17, so the terminal's signal never reaches it. It is
+# continued and sent TERM, with its process group when it leads one, so its
+# undo can run. A case's own lock or sleeping grant session can hold that undo
+# for minutes, so after 10 seconds the project is removed under it, which ends
+# every client it has left. The parent check skips a PID already reaped and
+# reused.
+restore_alive() {
+    local _row
+    [ -n "$RESTORE_PID" ] || return 1
+    _row="$(ps -o ppid=,stat= -p "$RESTORE_PID" 2>/dev/null)" || return 1
+    # shellcheck disable=SC2086 # split into parent PID and state
+    set -- $_row
+    [ "${1:-}" = "$$" ] && case "${2:-}" in Z*) false ;; *) true ;; esac
+}
 cleanup() {
+    local _i
+    if restore_alive; then
+        kill -CONT "$RESTORE_PID" 2>/dev/null || true
+        kill -TERM -- "-$RESTORE_PID" 2>/dev/null || kill -TERM "$RESTORE_PID" 2>/dev/null || true
+        for _i in $(seq 1 100); do restore_alive || break; sleep 0.1; done
+    fi
     docker compose -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
+    if restore_alive; then
+        for _i in $(seq 1 100); do restore_alive || break; sleep 0.1; done
+        restore_alive && { kill -KILL -- "-$RESTORE_PID" 2>/dev/null || kill -KILL "$RESTORE_PID" 2>/dev/null; }
+        wait "$RESTORE_PID" 2>/dev/null || true
+    fi
     rm -rf "$WORK"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # restore.sh runs from a copy without a .env, so a developer's .env cannot
 # point it at another stack.
@@ -95,6 +124,10 @@ CREATE EXTENSION IF NOT EXISTS postgis_topology;
 CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;
 CREATE EXTENSION IF NOT EXISTS postgis_tiger_geocoder;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+-- A setting naming an object that exists only in this database.
+CREATE TEXT SEARCH CONFIGURATION public.geolens_restore_test_ts (COPY = pg_catalog.simple);
+ALTER ROLE geolens_restore_test_bi IN DATABASE geolens
+    SET default_text_search_config TO 'public.geolens_restore_test_ts';
 CREATE SCHEMA catalog;
 CREATE SCHEMA data;
 CREATE TABLE catalog.records (id serial PRIMARY KEY, name text NOT NULL);
@@ -392,7 +425,7 @@ case "$SETTINGS_BEFORE" in
     *) bad "the original's settings were not seeded: $SETTINGS_BEFORE" ;;
 esac
 case "$SETTINGS_BEFORE" in
-    *"geolens_restore_test_bi:role=geolens_restore_test_owner"*"geolens_restore_test_bi:transaction_read_only=on"*) ;;
+    *"geolens_restore_test_bi:default_text_search_config=public.geolens_restore_test_ts"*"geolens_restore_test_bi:role=geolens_restore_test_owner"*"geolens_restore_test_bi:transaction_read_only=on"*) ;;
     *) bad "the per-role identity settings were not seeded: $SETTINGS_BEFORE" ;;
 esac
 if [ "$(db_settings geolens)" = "$SETTINGS_BEFORE" ]; then
@@ -919,9 +952,11 @@ upgrade_original
 OID_BEFORE="$(db_oid geolens)"
 start_restore_in_group
 COPY_OID=""
+KEPT_AT_STOP=""
 if wait_until "$GRANT_SLEEPING"; then
     COPY_OID="$(db_oid geolens)"
     kill -STOP "$RESTORE_PID"
+    KEPT_AT_STOP="$(value postgres "SELECT datname FROM pg_database WHERE oid = ${OID_BEFORE};")"
     value postgres "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
         WHERE datname = 'geolens' AND wait_event = 'PgSleep';" >/dev/null
     wait_until "SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = 'geolens');" \
@@ -936,20 +971,21 @@ fi
 RC=0
 wait "$RESTORE_PID" || RC=$?
 KEPT_NOW="$(value postgres "SELECT datname FROM pg_database WHERE oid = ${OID_BEFORE};")"
-if [ "$RC" != "0" ] && [ -n "$COPY_OID" ] && [ -n "$KEPT_NOW" ] \
+if [ "$RC" != "0" ] && [ -n "$COPY_OID" ] && [ -n "$KEPT_AT_STOP" ] \
     && grep -q "The restored copy (OID ${COPY_OID}) is now named geolens_restore_test_elsewhere\." "$WORK/out.txt" \
     && grep -q "geolens is no longer the database this" "$WORK/out.txt" \
-    && grep -qx "The database this restore started from is now named ${KEPT_NOW}\." "$WORK/out.txt" \
+    && grep -qx "The database this restore started from is now named ${KEPT_AT_STOP}\." "$WORK/out.txt" \
     && ! grep -qE 'dropdb|copy was dropped|exactly as it was' "$WORK/out.txt"; then
     ok "a renamed copy is reported under its new name, with no drop printed"
 else
     bad "the report for a copy renamed before the undo (exit $RC)"; show_output
 fi
 if [ -n "$COPY_OID" ] && [ "$(db_oid geolens_restore_test_elsewhere)" = "$COPY_OID" ] \
-    && case "$KEPT_NOW" in geolens_before_restore_*) true ;; *) false ;; esac; then
+    && [ -n "$KEPT_AT_STOP" ] && [ "$KEPT_NOW" = "$KEPT_AT_STOP" ] \
+    && case "$KEPT_AT_STOP" in geolens_before_restore_*) true ;; *) false ;; esac; then
     ok "the undo kept the renamed copy and renamed nothing"
 else
-    bad "after the copy was renamed: copy oid $(db_oid geolens_restore_test_elsewhere) (was $COPY_OID), original named '$KEPT_NOW'"
+    bad "after the copy was renamed: copy oid $(db_oid geolens_restore_test_elsewhere) (was $COPY_OID), original named '$KEPT_NOW' (was '$KEPT_AT_STOP')"
 fi
 psql_db -d postgres -c "DROP DATABASE IF EXISTS geolens_restore_test_elsewhere" >/dev/null
 
