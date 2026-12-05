@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app.processing.ingest import service
 from app.processing.ingest.schemas import (
     ALREADY_REGISTERED_CODE,
+    ANALYSIS_OUTPUT_TABLE_CODE,
     VIEW_GID_UNUSABLE_CODE,
     INVALID_TABLE_NAME_CODE,
     MISNAMED_GEOMETRY_CODE,
@@ -254,6 +255,7 @@ async def test_a_success_carries_no_code(
 async def test_the_tested_codes_are_every_registration_code() -> None:
     tested = {case[0] for case in _CASES} | {
         ALREADY_REGISTERED_CODE,
+        ANALYSIS_OUTPUT_TABLE_CODE,
         REGISTER_STEP_FAILED_CODE,
     }
     assert tested == REGISTRATION_REFUSAL_CODES
@@ -312,6 +314,104 @@ async def _discovered(client: AsyncClient, headers: dict, prefix: str) -> dict:
         for t in response.json()["tables"]
         if t["table_name"].startswith(prefix)
     }
+
+
+async def _analysis_job(session, recorded) -> tuple[uuid.UUID, str]:
+    """A job row that records ``recorded`` as its output, as the worker writes it."""
+    from app.platform.jobs.models import IngestJob
+    from tests.factories import get_user_id
+
+    job = IngestJob(
+        source_filename="analysis",
+        created_by=await get_user_id(session, "admin"),
+        status="running",
+    )
+    session.add(job)
+    await session.flush()
+    name = f"rc_{uuid.uuid4().hex[:10]}_{job.id.hex[:8]}{uuid.uuid4().hex[:8]}"
+    job.user_metadata = {"analysis_out_table": recorded(name)}
+    await session.execute(text(f"CREATE TABLE data.{name} (gid serial PRIMARY KEY)"))
+    await session.commit()
+    return job.id, name
+
+
+@pytest.mark.parametrize(
+    "recorded", [lambda name: [name], lambda name: name], ids=["list", "string"]
+)
+async def test_an_output_its_job_records_is_refused_and_not_discovered(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, recorded
+) -> None:
+    job_id, output = await _analysis_job(test_db_session, recorded)
+    try:
+        assert output not in await _discovered(client, admin_auth_header, output)
+
+        item = await _bulk(client, admin_auth_header, output)
+
+        assert item["refusal_code"] == ANALYSIS_OUTPUT_TABLE_CODE
+    finally:
+        await _drop(test_db_session, output)
+        await test_db_session.execute(
+            text("DELETE FROM catalog.ingest_jobs WHERE id = :id"), {"id": job_id}
+        )
+        await test_db_session.commit()
+
+
+async def test_an_operator_table_shaped_like_an_output_registers(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    """With no job recording the name, the shape alone refuses nothing."""
+    table = f"rc_{uuid.uuid4().hex[:10]}_{_HEX[:16]}"
+    await test_db_session.execute(
+        text(f"CREATE TABLE data.{table} (gid serial PRIMARY KEY)")
+    )
+    await test_db_session.commit()
+    item: dict = {}
+    try:
+        assert table in await _discovered(client, admin_auth_header, table)
+
+        item = await _bulk(client, admin_auth_header, table)
+
+        assert item["status"] == "success", item
+    finally:
+        if item.get("dataset_id"):
+            await client.delete(
+                f"/datasets/{item['dataset_id']}",
+                params={"confirm_title": item["title"]},
+                headers=admin_auth_header,
+            )
+        await _drop(test_db_session, table)
+
+
+async def test_a_registered_output_answers_already_registered(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+) -> None:
+    from types import SimpleNamespace
+
+    from app.processing.ingest.schemas import RegisterRequest
+    from tests.factories import get_user_id
+
+    job_id, output = await _analysis_job(test_db_session, lambda name: [name])
+    try:
+        await service.register_existing_table(
+            test_db_session,
+            RegisterRequest(table_name=output, title=output),
+            SimpleNamespace(id=await get_user_id(test_db_session, "admin")),
+            managed=True,
+        )
+        await test_db_session.commit()
+
+        item = await _bulk(client, admin_auth_header, output)
+
+        assert item["refusal_code"] == ALREADY_REGISTERED_CODE
+    finally:
+        await test_db_session.execute(
+            text("DELETE FROM catalog.records WHERE title = :t"), {"t": output}
+        )
+        await _drop(test_db_session, output)
+        await test_db_session.execute(
+            text("DELETE FROM catalog.ingest_jobs WHERE id = :id"), {"id": job_id}
+        )
+        await test_db_session.commit()
 
 
 async def test_discovery_flags_the_views_registration_always_refuses(

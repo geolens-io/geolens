@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.sqlstate import sqlstate
 from app.platform.jobs import ledger
 from app.platform.jobs.ledger import StaleIngestAttempt
-from app.platform.jobs.models import IngestJob
+from app.platform.jobs.models import ANALYSIS_OUTPUT_TABLE_FIELD, IngestJob
 
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 
@@ -70,6 +70,58 @@ def previous_version_table(
 def is_previous_version_table(table_name: str) -> bool:
     """Whether *table_name* is a dataset's retained previous-version table."""
     return _PREVIOUS_VERSION_NAME_RE.search(table_name) is not None
+
+
+# The job-and-attempt scope `analysis_output_scope` ends an analysis output's
+# name with; the group is the job half, the first 8 hex digits of the job id.
+ANALYSIS_OUTPUT_NAME_PATTERN = r"_([0-9a-f]{8})[0-9a-f]{8}$"
+
+_ANALYSIS_OUTPUT_NAME_RE = re.compile(ANALYSIS_OUTPUT_NAME_PATTERN)
+
+# True when `c.relname` is an analysis output whose job row still records it.
+# The worker registers its own output, and a registration of that name ahead of
+# it fails the run. The name is recorded in the transaction that creates the
+# table, so a reader that sees the table sees the record. The shape alone is not
+# enough: an operator's table can end the same way. The job half bounds the
+# lookup to a range of the primary key.
+RECORDED_ANALYSIS_OUTPUT_SQL = """(
+    c.relname ~ :analysis_output_pattern
+    AND EXISTS (
+        SELECT 1 FROM catalog.ingest_jobs j
+        WHERE j.id BETWEEN
+            CAST(substring(c.relname FROM :analysis_output_pattern)
+                || '-0000-0000-0000-000000000000' AS uuid)
+            AND CAST(substring(c.relname FROM :analysis_output_pattern)
+                || '-ffff-ffff-ffff-ffffffffffff' AS uuid)
+            AND j.user_metadata -> :analysis_output_field
+                @> to_jsonb(CAST(c.relname AS text))
+    )
+)"""
+
+RECORDED_ANALYSIS_OUTPUT_BINDS = {
+    "analysis_output_pattern": ANALYSIS_OUTPUT_NAME_PATTERN,
+    "analysis_output_field": ANALYSIS_OUTPUT_TABLE_FIELD,
+}
+
+
+async def recorded_analysis_output(session: AsyncSession, table_name: str) -> bool:
+    """Whether *table_name* is an analysis output an analysis job records as its own.
+
+    The record is a list each attempt appends to, or a single name.
+    """
+    if _ANALYSIS_OUTPUT_NAME_RE.search(table_name) is None:
+        return False
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM "
+                "(SELECT CAST(:table_name AS text) AS relname) AS c WHERE "
+                + RECORDED_ANALYSIS_OUTPUT_SQL
+                + ")"
+            ),
+            {"table_name": table_name, **RECORDED_ANALYSIS_OUTPUT_BINDS},
+        )
+    )
 
 
 async def previous_version_name_claimed(session: AsyncSession, name: str) -> bool:

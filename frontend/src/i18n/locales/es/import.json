@@ -361,6 +361,7 @@
       "source_table_name_invalid": "«{{table}}» no es un nombre de tabla válido. Use solo letras minúsculas, dígitos y guiones bajos.",
       "source_table_staging": "«{{table}}» es una tabla temporal de importación. Pertenece a un único intento de importación y se elimina cuando este termina, por lo que un conjunto de datos registrado sobre ella perdería sus filas. Cambie el nombre de la tabla si quiere conservarla.",
       "source_table_previous_version": "«{{table}}» tiene el nombre de la versión anterior conservada de un conjunto de datos. Asigne un nombre nuevo a la tabla y regístrela de nuevo.",
+      "source_table_analysis_output": "«{{table}}» es el resultado de un análisis, que lo registra él mismo al terminar.",
       "source_table_missing": "«{{table}}» no existe en el esquema data, o el usuario de la base de datos no puede verla.",
       "source_matview_unpopulated": "No se puede registrar «{{table}}». Es una vista materializada que no se ha rellenado, así que no tiene filas que leer. Ejecute REFRESH MATERIALIZED VIEW sobre ella y luego regístrela.",
       "source_table_registered": "«{{table}}» ya está registrada como conjunto de datos.",

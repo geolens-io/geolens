@@ -9,10 +9,10 @@ It checks every dataset bound as an upload whose live version row records no
 format, the mark a restore of a registered version leaves, and binds it as
 registered when the version rows and the restore's audit entry agree: the
 live version was restored, through any chain of restores, from a version
-recorded while the dataset was registered. An analysis output, which GeoLens
-made and registered as its own, and anything else is left as it is and
-counted as skipped, by reason. Each repair records a ``dataset.binding_repair``
-audit event with no user.
+recorded while the dataset was registered. An analysis output's registration
+is GeoLens's own table, so it is bound as managed, and a delete drops it.
+Anything else is left as it is and counted as skipped, by reason. Each
+repair records a ``dataset.binding_repair`` audit event with no user.
 Each dataset is repaired in a transaction of its own, under the job and
 catalog row locks a restore and a delete take, and is skipped when its
 binding changed since it was listed or another change holds it. Running it
@@ -38,7 +38,10 @@ from app.platform.catalog_locks import (
 )
 from app.platform.dataset_origin import classify_origin
 from app.platform.relations import relation_kind
-from app.processing.ingest.previous_version import restores_a_registration
+from app.processing.ingest.previous_version import (
+    is_analysis_output,
+    restores_a_registration,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -142,14 +145,6 @@ async def _unproven(session: AsyncSession, dataset: Any, *, schema: str) -> str 
     """Why the evidence does not show a restored registered table, or None when it does."""
     if classify_origin(dataset.source_format) != "upload":
         return "binding_not_upload"
-    # Only an analysis writes derived_from. Its output was registered as
-    # GeoLens's own, which a version row can't record, so binding it as an
-    # operator's table would leave it behind on delete.
-    if await session.scalar(
-        text("SELECT derived_from IS NOT NULL FROM catalog.records WHERE id = :id"),
-        {"id": dataset.record_id},
-    ):
-        return "analysis_output"
     live = await _version(session, dataset.id, dataset.current_version)
     if live is None or live.source_format is not None:
         return "changed"
@@ -211,7 +206,8 @@ async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> 
         await session.rollback()
         return reason
     live = await _version(session, dataset.id, dataset.current_version)
-    bind_registered(dataset, live)
+    managed = await is_analysis_output(session, dataset.record_id)
+    bind_registered(dataset, live, managed=managed)
     # The command runs on no one's behalf, so the event has no user.
     await audit_emit(
         session,
@@ -224,6 +220,8 @@ async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> 
                 "relation": f"{schema}.{dataset.table_name}",
                 "version_number": dataset.current_version,
                 "restored_from_version": live.restored_from_version,
+                # Whether a later delete drops the table rather than leaving it.
+                "managed": managed,
             },
         ),
     )

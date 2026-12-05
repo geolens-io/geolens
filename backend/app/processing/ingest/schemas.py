@@ -601,6 +601,7 @@ REPEATED_GID_CODE = "source_gid_repeated"
 INVALID_TABLE_NAME_CODE = "source_table_name_invalid"
 STAGING_TABLE_CODE = "source_table_staging"
 PREVIOUS_VERSION_TABLE_CODE = "source_table_previous_version"
+ANALYSIS_OUTPUT_TABLE_CODE = "source_table_analysis_output"
 MISSING_TABLE_CODE = "source_table_missing"
 UNPOPULATED_MATVIEW_CODE = "source_matview_unpopulated"
 ALREADY_REGISTERED_CODE = "source_table_registered"
@@ -618,6 +619,7 @@ REGISTRATION_REFUSAL_CODES = frozenset(
         INVALID_TABLE_NAME_CODE,
         STAGING_TABLE_CODE,
         PREVIOUS_VERSION_TABLE_CODE,
+        ANALYSIS_OUTPUT_TABLE_CODE,
         MISSING_TABLE_CODE,
         UNPOPULATED_MATVIEW_CODE,
         ALREADY_REGISTERED_CODE,

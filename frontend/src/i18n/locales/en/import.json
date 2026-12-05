@@ -433,6 +433,7 @@
       "source_table_name_invalid": "'{{table}}' is not a valid table name. Use only lowercase letters, digits and underscores.",
       "source_table_staging": "'{{table}}' is an import staging table. It belongs to a single import attempt and is dropped when that attempt ends, so a dataset registered against it would lose its rows. Rename the table if you mean to keep it.",
       "source_table_previous_version": "'{{table}}' is named like a dataset's kept previous version. Rename the table to a new name, then register it again.",
+      "source_table_analysis_output": "'{{table}}' is the output of an analysis, which registers it itself when it finishes.",
       "source_table_missing": "'{{table}}' does not exist in the data schema, or the database user cannot see it.",
       "source_matview_unpopulated": "'{{table}}' cannot be registered. It is a materialized view that has not been populated, so it has no rows to read. Run REFRESH MATERIALIZED VIEW on it, then register it.",
       "source_table_registered": "'{{table}}' is already registered as a dataset.",
