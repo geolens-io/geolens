@@ -203,6 +203,18 @@ def _stac_page_url(
     return f"{base_href}?{urlencode(params)}"
 
 
+def _first_day():
+    """First day an item covers, as a date. A record with no bounds is an item
+    at its created_at, so an extent built from these days reaches every item."""
+    created_day = func.date(func.timezone("UTC", Record.created_at))
+    return func.coalesce(Record.temporal_start, Record.temporal_end, created_day)
+
+
+def _last_day():
+    created_day = func.date(func.timezone("UTC", Record.created_at))
+    return func.coalesce(Record.temporal_end, Record.temporal_start, created_day)
+
+
 def _parse_extent_row(
     ext_row: tuple | None,
 ) -> tuple[list[float] | None, list[str | None] | None, str | None]:
@@ -711,8 +723,8 @@ async def _build_collection_list(
             select(
                 CollectionDataset.collection_id,
                 *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-                func.min(func.coalesce(Record.temporal_start, Record.temporal_end)),
-                func.max(func.coalesce(Record.temporal_end, Record.temporal_start)),
+                func.min(_first_day()),
+                func.max(_last_day()),
                 func.array_agg(func.distinct(Record.license)),
             )
             .select_from(Record)
@@ -918,8 +930,8 @@ async def get_collection(
         extent_stmt = (
             select(
                 *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-                func.min(func.coalesce(Record.temporal_start, Record.temporal_end)),
-                func.max(func.coalesce(Record.temporal_end, Record.temporal_start)),
+                func.min(_first_day()),
+                func.max(_last_day()),
                 func.array_agg(func.distinct(Record.license)),
             )
             .select_from(Record)

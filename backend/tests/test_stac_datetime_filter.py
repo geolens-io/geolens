@@ -376,3 +376,41 @@ async def test_collection_extent_is_the_day_of_a_one_bound_item(
     assert resp.status_code == 200, resp.text
     listed = next(c for c in resp.json()["collections"] if c["id"] == str(coll.id))
     assert listed["extent"]["temporal"]["interval"] == expected
+
+
+@pytest.mark.anyio
+async def test_collection_extent_reaches_an_item_with_no_bounds(
+    client: AsyncClient, test_db_session: AsyncSession
+):
+    """A start-only item must not close the extent before an undated item's
+    datetime (its created_at)."""
+    from app.modules.catalog.collections.models import Collection, CollectionDataset
+
+    admin_id = await get_user_id(test_db_session, "admin")
+    dated = await _create_open_ended_raster(
+        test_db_session,
+        created_by=admin_id,
+        name="Extent Mixed Dated",
+        temporal_start=date(2015, 6, 1),
+    )
+    undated = await _create_null_temporal_raster(
+        test_db_session, created_by=admin_id, name="Extent Mixed Undated"
+    )
+    coll = Collection(name=f"Extent {uuid.uuid4().hex[:8]}", description="extent")
+    test_db_session.add(coll)
+    await test_db_session.flush()
+    for ds in (dated, undated):
+        test_db_session.add(CollectionDataset(collection_id=coll.id, dataset_id=ds.id))
+    await test_db_session.commit()
+
+    item = await client.get("/stac/search", params={"ids": str(undated.id)})
+    item_datetime = item.json()["features"][0]["properties"]["datetime"]
+
+    resp = await client.get(f"/stac/collections/{coll.id}")
+    assert resp.status_code == 200, resp.text
+    single = resp.json()["extent"]["temporal"]["interval"][0]
+    resp = await client.get("/stac/collections", params={"limit": 1000})
+    listed = next(c for c in resp.json()["collections"] if c["id"] == str(coll.id))
+    for start, end in (single, listed["extent"]["temporal"]["interval"][0]):
+        assert start == "2015-06-01T00:00:00Z"
+        assert end >= item_datetime
