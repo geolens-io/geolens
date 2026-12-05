@@ -670,7 +670,7 @@ def mosaic_needs_overview(vrt_path: str) -> bool:
     return not meta.get("overview_levels")
 
 
-# Bytes per sample by VRT data type, for the scratch-space estimate.
+# Bytes per sample by VRT data type, for the overview size estimate.
 _SAMPLE_BYTES = {
     "Byte": 1,
     "Int8": 1,
@@ -704,14 +704,38 @@ def _unshareable_reason(root, bands) -> str | None:
     return None
 
 
-def _overview_exceeds_free_space(vrt_path: str, root, bands) -> bool:
-    """Whether the half-resolution image, uncompressed, would not fit beside the VRT."""
-    estimate = sum(
-        (int(root.get("rasterXSize")) // 2)
-        * (int(root.get("rasterYSize")) // 2)
-        * _SAMPLE_BYTES.get(band.get("dataType", ""), 8)
-        for band in bands
+def _overview_bytes(root, bands) -> int:
+    """The half-resolution image's size, uncompressed."""
+    from app.processing.raster.probe import uncompressed_bytes
+
+    return uncompressed_bytes(
+        int(root.get("rasterXSize")) // 2,
+        int(root.get("rasterYSize")) // 2,
+        (_SAMPLE_BYTES.get(band.get("dataType", ""), 8) for band in bands),
     )
+
+
+def _overview_exceeds_size_limit(estimate: int) -> bool:
+    """Whether the half-resolution image is over ``MAX_RASTER_UNCOMPRESSED_MB``.
+
+    Members far apart give a mosaic a large, mostly empty grid, and the
+    translate's time follows the grid, not the members.
+    """
+    from app.processing.raster.probe import raster_size_limit_mb
+
+    limit_mb = raster_size_limit_mb()
+    if estimate <= limit_mb * 1024 * 1024:
+        return False
+    logger.info(
+        "VRT overview skipped: %d bytes uncompressed, over the %d MB raster limit",
+        estimate,
+        limit_mb,
+    )
+    return True
+
+
+def _overview_exceeds_free_space(vrt_path: str, estimate: int) -> bool:
+    """Whether the half-resolution image, uncompressed, would not fit beside the VRT."""
     free = shutil.disk_usage(posixpath.dirname(vrt_path) or ".").free
     if estimate > free:
         logger.info(
@@ -756,7 +780,10 @@ def add_vrt_overview(vrt_path: str) -> list[str] | None:
 
     from app.processing.raster.cog import _is_float_dtype
 
-    if _overview_exceeds_free_space(vrt_path, root, bands):
+    estimate = _overview_bytes(root, bands)
+    if _overview_exceeds_size_limit(estimate) or _overview_exceeds_free_space(
+        vrt_path, estimate
+    ):
         return None
 
     # The COG driver would resample integer classes with cubic and invent

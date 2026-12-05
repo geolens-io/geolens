@@ -280,6 +280,7 @@
     "uploadServicePreviewTimeout": "La prévisualisation de la couche a pris trop de temps. Le service a répondu, mais n'a pas renvoyé à temps les premières entités de la couche.",
     "uploadPreviewFailed": "Impossible de prévisualiser le fichier. Il est peut-être corrompu ou non pris en charge.",
     "uploadRasterPreviewFailed": "Impossible de prévisualiser le fichier raster. Il est peut-être corrompu ou non pris en charge.",
+    "uploadRasterTooLarge": "Le raster fait {{size_mb}} Mo non compressé, d'après sa largeur, sa hauteur, ses bandes et son type de données déclarés, soit plus que les {{limit_mb}} Mo acceptés par ce serveur ; il n'a donc pas été importé.",
     "uploadFilenameControlCharacters": "Le nom du fichier contient des caractères de contrôle non autorisés.",
     "uploadFilenameMissingExtension": "Impossible de déterminer un nom de fichier avec extension à partir de l'URL. Indiquez un nom de fichier explicitement.",
     "uploadIngestCellLimitExceeded": "Le fichier contient {{cells}} cellules, au-delà de la limite de {{limit}} cellules. Scindez le fichier ou supprimez des colonnes inutiles.",

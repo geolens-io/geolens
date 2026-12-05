@@ -280,6 +280,7 @@
     "uploadServicePreviewTimeout": "Die Vorschau der Ebene hat zu lange gedauert. Der Dienst hat geantwortet, aber die ersten Objekte der Ebene nicht rechtzeitig geliefert.",
     "uploadPreviewFailed": "Die Datei kann nicht in der Vorschau angezeigt werden. Sie ist möglicherweise beschädigt oder nicht unterstützt.",
     "uploadRasterPreviewFailed": "Die Rasterdatei kann nicht in der Vorschau angezeigt werden. Sie ist möglicherweise beschädigt oder nicht unterstützt.",
+    "uploadRasterTooLarge": "Das Raster ist unkomprimiert {{size_mb}} MB groß, berechnet aus seiner angegebenen Breite, Höhe, Bandanzahl und seinem Datentyp, und damit größer als die {{limit_mb}} MB, die dieser Server akzeptiert. Es wurde daher nicht importiert.",
     "uploadFilenameControlCharacters": "Der Dateiname enthält nicht zulässige Steuerzeichen.",
     "uploadFilenameMissingExtension": "Aus der URL konnte kein Dateiname mit Erweiterung ermittelt werden. Geben Sie einen Dateinamen explizit an.",
     "uploadIngestCellLimitExceeded": "Die Datei hat {{cells}} Zellen, mehr als das Limit von {{limit}} Zellen. Teilen Sie die Datei auf oder entfernen Sie nicht benötigte Spalten.",

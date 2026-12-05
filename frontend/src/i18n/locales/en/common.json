@@ -439,6 +439,7 @@
     "uploadServicePreviewTimeout": "The layer took too long to preview. The service answered, but did not return the layer's first features in time.",
     "uploadPreviewFailed": "Unable to preview file. The file may be malformed or unsupported.",
     "uploadRasterPreviewFailed": "Unable to preview raster file. The file may be malformed or unsupported.",
+    "uploadRasterTooLarge": "The raster is {{size_mb}} MB uncompressed, from its declared width, height, bands and data type, which is more than the {{limit_mb}} MB this server accepts, so it was not imported.",
     "uploadFilenameControlCharacters": "The filename contains control characters that aren't allowed.",
     "uploadFilenameMissingExtension": "Could not determine a filename with an extension from the URL. Provide a filename explicitly.",
     "uploadIngestCellLimitExceeded": "The file has {{cells}} cells, above the {{limit}}-cell ingest limit. Split the file or drop columns you don't need.",

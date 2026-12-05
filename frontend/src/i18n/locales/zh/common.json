@@ -439,6 +439,7 @@
     "uploadServicePreviewTimeout": "图层预览耗时过长。服务已响应，但未能及时返回该图层的前几个要素。",
     "uploadPreviewFailed": "无法预览该文件。该文件可能已损坏或不受支持。",
     "uploadRasterPreviewFailed": "无法预览栅格文件。该文件可能已损坏或不受支持。",
+    "uploadRasterTooLarge": "根据声明的宽度、高度、波段数和数据类型，该栅格未压缩时为 {{size_mb}} MB，超过了此服务器接受的 {{limit_mb}} MB，因此未导入。",
     "uploadFilenameControlCharacters": "文件名包含不允许的控制字符。",
     "uploadFilenameMissingExtension": "无法从该网址确定带扩展名的文件名。请显式提供文件名。",
     "uploadIngestCellLimitExceeded": "文件有 {{cells}} 个单元格，超过 {{limit}} 个单元格的导入上限。请拆分文件或删除不需要的列。",

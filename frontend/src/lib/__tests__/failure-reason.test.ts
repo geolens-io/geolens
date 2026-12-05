@@ -122,6 +122,11 @@ describe('describeFailureReason', () => {
       'Die Datei enthält 3 Bilder',
     ],
     [
+      'raster_too_large',
+      'The raster is 114441 MB uncompressed, from its declared width, height, bands and data type, which is more than the 20480 MB this server accepts, so it was not imported.',
+      'Das Raster ist unkomprimiert 114441 MB groß',
+    ],
+    [
       'arcgis_layer_too_large',
       'The ArcGIS layer reports 2147483648 features, more than an import can hold (2147483647).',
       'Der ArcGIS-Layer meldet 2147483648 Features, mehr als ein Import aufnehmen kann (2147483647).',

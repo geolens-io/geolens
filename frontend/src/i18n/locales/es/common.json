@@ -280,6 +280,7 @@
     "uploadServicePreviewTimeout": "La capa tardó demasiado en previsualizarse. El servicio respondió, pero no devolvió a tiempo las primeras entidades de la capa.",
     "uploadPreviewFailed": "No se pudo previsualizar el archivo. Puede estar dañado o no ser compatible.",
     "uploadRasterPreviewFailed": "No se pudo previsualizar el archivo ráster. Puede estar dañado o no ser compatible.",
+    "uploadRasterTooLarge": "El ráster ocupa {{size_mb}} MB sin comprimir, según su ancho, alto, bandas y tipo de datos declarados, más de los {{limit_mb}} MB que acepta este servidor, así que no se importó.",
     "uploadFilenameControlCharacters": "El nombre del archivo contiene caracteres de control no permitidos.",
     "uploadFilenameMissingExtension": "No se pudo determinar un nombre de archivo con extensión a partir de la URL. Indica un nombre de archivo explícitamente.",
     "uploadIngestCellLimitExceeded": "El archivo tiene {{cells}} celdas, por encima del límite de {{limit}} celdas. Divide el archivo o elimina columnas que no necesites.",
