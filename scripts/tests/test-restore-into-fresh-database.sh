@@ -390,6 +390,13 @@ SETTINGS_BEFORE="$(db_settings geolens)"
 run_restore
 
 if [ "$RC" = "0" ]; then ok "restore over an upgraded database exits 0"; else bad "restore exited $RC"; show_output; fi
+# The free-space check runs for real in the shipped db image: its size query
+# and df answer, rather than falling back to the warning.
+if grep -qE '^Free disk space: [0-9]+ MB; the restore needs about [0-9]+ MB\.$' "$WORK/out.txt"; then
+    ok "the free disk space is checked before the restore"
+else
+    bad "the free disk space was not checked"; show_output
+fi
 if [ "$(snapshot geolens)" = "$DUMPED" ]; then
     ok "the database equals the dump"
 else
