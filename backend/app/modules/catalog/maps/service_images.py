@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import structlog
+from fastapi import HTTPException, status
 from sqlalchemy import Row, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +19,7 @@ from app.modules.catalog.maps.service_layers import touch_map
 
 logger = structlog.stdlib.get_logger(__name__)
 
-_DATASET_DELETE_IMAGE_BUDGET_S = 2.0
+_DATASET_DELETE_MAP_BUDGET_S = 2.0
 
 
 async def clear_map_images(
@@ -83,7 +84,7 @@ async def touch_maps_after_dataset_delete(
     ids = sorted(set(map_ids))
     if not ids:
         return 0
-    deadline = time.monotonic() + _DATASET_DELETE_IMAGE_BUDGET_S
+    deadline = time.monotonic() + _DATASET_DELETE_MAP_BUDGET_S
     cleared: list[tuple[uuid.UUID, list[str]]] = []
     for map_id in ids:
         remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
@@ -94,13 +95,20 @@ async def touch_maps_after_dataset_delete(
             keys = await clear_map_images(session, map_id, locked)
             await touch_map(session, map_id)
             await session.commit()
-        except Exception:  # broad: the delete has committed; this map is left as is
+        except Exception as exc:  # broad: the delete has committed; leave this map
             await session.rollback()
-            logger.warning(
-                "map_after_dataset_delete_skipped",
-                map_id=str(map_id),
-                exc_info=True,
-            )
+            if (
+                isinstance(exc, HTTPException)
+                and exc.status_code == status.HTTP_404_NOT_FOUND
+            ):
+                # Deleted since the dataset delete read its id.
+                logger.info("map_after_dataset_delete_gone", map_id=str(map_id))
+            else:
+                logger.warning(
+                    "map_after_dataset_delete_skipped",
+                    map_id=str(map_id),
+                    exc_info=True,
+                )
             continue
         if keys:
             cleared.append((map_id, keys))

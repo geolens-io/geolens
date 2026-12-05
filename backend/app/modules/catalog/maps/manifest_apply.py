@@ -119,6 +119,7 @@ from app.modules.catalog.maps.service import (
     check_map_ownership,
     links_retired_last,
     lock_map_layers,
+    map_updated_at,
     record_map_history_event,
 )
 from app.modules.catalog.maps.removed_layer_ids import record_publish_removals
@@ -1074,7 +1075,8 @@ async def _write_map(
             ),
         },
     )
-    plan.published_at = map_obj.updated_at
+    # Removing layers and sharing write the row again after the save.
+    plan.published_at = await map_updated_at(session, map_obj.id)
     share = (
         await mint_share_link(session, map_obj.id, user, request.ip_address)
         if after in ANONYMOUS_MAP_VISIBILITIES
