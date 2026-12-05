@@ -1075,7 +1075,7 @@ async def _write_map(
             ),
         },
     )
-    # Removing layers and sharing write the row again after the save.
+    # Removing layers writes the row again after the save.
     plan.published_at = await map_updated_at(session, map_obj.id)
     share = (
         await mint_share_link(session, map_obj.id, user, request.ip_address)
