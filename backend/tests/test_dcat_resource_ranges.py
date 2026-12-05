@@ -40,15 +40,17 @@ def test_unmapped_frequency_is_labelled_node():
 
 
 def test_media_type_iri_and_label_fallback():
-    assert media_type_node("application/EDI-X12") == {
-        "@id": "https://www.iana.org/assignments/media-types/application/EDI-X12"
-    }
     assert media_type_node("application/geo+json")["@id"].endswith("/geo+json")
+    assert media_type_node("Image/png")["@id"].endswith("/media-types/image/png")
     for text in (
         "image/tiff; application=geotiff",
         "application/x-vrt+xml",
         "application/vnd.laszip+copc",
+        "application/vnd.flatgeobuf",
+        "application/vnd.pmtiles",
         "application/x.custom",
+        "application/EDI-X12",
+        "Image/PNG",
     ):
         assert media_type_node(f" {text} ") == {
             "@type": "dcterms:MediaType",
@@ -68,15 +70,12 @@ def test_media_type_iri_and_label_fallback():
         ("https://x.test/a#b#c", "https://x.test/a#b%23c"),
         ("https://x.test/a\ue000?q=\ue000", "https://x.test/a%EE%80%80?q=\ue000"),
         ("https://x.test/a\ufffe\U000f0001", "https://x.test/a%EF%BF%BE%F3%B0%80%81"),
+        ("https://x.test/a\ufffd\uffff", "https://x.test/a%EF%BF%BD%EF%BF%BF"),
         ("https://x.test/caf\u00e9", "https://x.test/caf\u00e9"),
     ],
 )
 def test_iri_reference(raw, expected):
     assert iri_reference(raw) == expected
-
-
-def test_media_type_lowercases_only_the_top_level_type():
-    assert media_type_node("Image/PNG")["@id"].endswith("/media-types/image/PNG")
 
 
 def test_media_type_subtype_with_hash_stays_in_the_path():
@@ -91,6 +90,7 @@ def test_media_type_subtype_with_hash_stays_in_the_path():
         ("jane@example.com", "mailto:jane@example.com"),
         ("mailto:jane@example.com", "mailto:jane@example.com"),
         ("MAILTO:jane@example.com", "mailto:jane@example.com"),
+        ("a/b@example.com", "mailto:a%2Fb@example.com"),
         ("a#b@example.com", "mailto:a%23b@example.com"),
         ("a?b%c@example.com", "mailto:a%3Fb%25c@example.com"),
     ],

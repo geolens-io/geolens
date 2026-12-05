@@ -219,7 +219,10 @@ async def test_the_feeds_publish_the_point_cloud_file_as_a_download(
     assert dcat.status_code == 200, dcat.text
     [dcat_dist] = dcat.json()["dcat:distribution"]
     assert dcat_dist["dcat:accessURL"]["@id"].endswith(url_suffix)
-    assert dcat_dist["dcat:mediaType"] == POINTCLOUD_MEDIA_TYPE
+    assert dcat_dist["dcat:mediaType"] == {
+        "@type": "dcterms:MediaType",
+        "rdfs:label": POINTCLOUD_MEDIA_TYPE,
+    }
     assert geodcat.status_code == 200, geodcat.text
     [geodcat_dist] = geodcat.json()["dcat:distribution"]
     assert geodcat_dist["dcat:downloadURL"]["@id"].endswith(url_suffix)

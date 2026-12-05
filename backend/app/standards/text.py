@@ -50,7 +50,11 @@ def _is_private_use(code: int) -> bool:
 
 
 def _is_noncharacter(code: int) -> bool:
-    return 0xFDD0 <= code <= 0xFDEF or (code & 0xFFFE) == 0xFFFE
+    return (
+        0xFDD0 <= code <= 0xFDEF
+        or 0xFFF0 <= code <= 0xFFFF
+        or (code & 0xFFFE) == 0xFFFE
+    )
 
 
 def iri_reference(url: str) -> str:
@@ -93,7 +97,7 @@ def iri_reference(url: str) -> str:
 def mailto(value: str) -> str:
     """A ``mailto:`` IRI; ``#``, ``?``, ``%`` and similar in the address are encoded."""
     address = value[7:] if value[:7].lower() == "mailto:" else value
-    return "mailto:" + quote(address, safe="@!$&'*+-/=_~")
+    return "mailto:" + quote(address, safe="@!$&'*+-=_~")
 
 
 _EU_FREQUENCY_BASE = "http://publications.europa.eu/resource/authority/frequency/"
@@ -127,10 +131,13 @@ _MEDIA_TYPE = re.compile(
 )
 
 
+_UNREGISTERED_SUBTYPES = frozenset({"vnd.laszip+copc", "vnd.flatgeobuf", "vnd.pmtiles"})
+
+
 def _unregistered_media_type(text: str) -> bool:
-    """``x-`` subtypes, the ``x.`` tree and GeoLens's COPC type have no IANA page."""
-    subtype = text.split("/", 1)[1].lower()
-    return subtype.startswith(("x-", "x.")) or subtype == "vnd.laszip+copc"
+    """``x-`` subtypes, the ``x.`` tree and the vendor types GeoLens emits that IANA doesn't register."""
+    subtype = text.split("/", 1)[1]
+    return subtype.startswith(("x-", "x.")) or subtype in _UNREGISTERED_SUBTYPES
 
 
 def media_type_node(value: str) -> dict[str, str]:
@@ -141,7 +148,11 @@ def media_type_node(value: str) -> dict[str, str]:
     as a label.
     """
     text = value.strip()
-    if _MEDIA_TYPE.match(text) and not _unregistered_media_type(text):
+    if (
+        _MEDIA_TYPE.match(text)
+        and text.split("/", 1)[1] == text.split("/", 1)[1].lower()
+        and not _unregistered_media_type(text)
+    ):
         kind, subtype = text.split("/", 1)
         return {
             "@id": "https://www.iana.org/assignments/media-types/"
