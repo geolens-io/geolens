@@ -86,6 +86,39 @@ class TestValidateFileContent:
         # Should NOT raise -- unknown extensions pass through
         validate_file_content(str(f), "data.mysteryformat")
 
+    @pytest.mark.parametrize("bigtiff", ["YES", "NO"])
+    def test_rasterio_tiff_passes(self, tmp_path: Path, bigtiff: str):
+        """BigTIFF and classic GeoTIFFs both pass the content check."""
+        import numpy as np
+        import rasterio
+        from rasterio.transform import from_origin
+
+        f = tmp_path / "r.tif"
+        with rasterio.open(
+            f,
+            "w",
+            driver="GTiff",
+            width=4,
+            height=4,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4326",
+            transform=from_origin(0, 4, 1, 1),
+            BIGTIFF=bigtiff,
+        ) as dst:
+            dst.write(np.ones((1, 4, 4), dtype="uint8"))
+        assert f.read_bytes()[2:3] == (b"+" if bigtiff == "YES" else b"*")
+        validate_file_content(str(f), "r.tif")
+
+    @pytest.mark.parametrize("magic", [b"II+\x00", b"II+\x00\x08\x00\x00\x01"])
+    def test_truncated_or_malformed_bigtiff_header_rejected(
+        self, tmp_path: Path, magic: bytes
+    ):
+        f = tmp_path / "x.tif"
+        f.write_bytes(magic + b"junk" * 50)
+        with pytest.raises(ValueError, match="content"):
+            validate_file_content(str(f), "x.tif")
+
 
 # ---------------------------------------------------------------------------
 # validate_zip_safety tests
