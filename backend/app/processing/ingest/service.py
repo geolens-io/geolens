@@ -56,6 +56,7 @@ from app.processing.ingest.metadata import (
 )
 from app.processing.ingest.schemas import (
     ALREADY_REGISTERED_CODE,
+    ANALYSIS_OUTPUT_TABLE_CODE,
     INVALID_TABLE_NAME_CODE,
     MISNAMED_GEOMETRY_CODE,
     MISSING_TABLE_CODE,
@@ -83,8 +84,11 @@ from app.platform.jobs.defer_guard import (
 from app.platform.jobs.heartbeat import (
     ATTEMPT_STAGING_NAME_PATTERN,
     PREVIOUS_VERSION_NAME_PATTERN,
+    RECORDED_ANALYSIS_OUTPUT_BINDS,
+    RECORDED_ANALYSIS_OUTPUT_SQL,
     is_attempt_scoped_staging_table,
     is_previous_version_table,
+    recorded_analysis_output,
 )
 from app.platform.jobs import ledger
 from app.platform.jobs.models import (
@@ -187,9 +191,10 @@ async def discover_unregistered_tables(
 ) -> list[DiscoveredTable]:
     """Find tables in the data schema not yet registered in catalog.datasets.
 
-    Excludes staging tables, old tables, and spatial_ref_sys. Bounded by
-    ``limit``. In multi_tenant, searches the per-tenant ``data_t_{tid}``
-    schema so cross-tenant tables are never returned.
+    Excludes staging tables, old tables, analysis outputs and
+    spatial_ref_sys. Bounded by ``limit``. In multi_tenant, searches the
+    per-tenant ``data_t_{tid}`` schema so cross-tenant tables are never
+    returned.
     """
     from app.core.db.tenant_schema import tenant_data_schema
     from app.core.db.tenant_session import current_tenant_var
@@ -212,6 +217,7 @@ async def discover_unregistered_tables(
         bind_params = dict(schema=schema, limit=limit)
     bind_params["attempt_staging_pattern"] = ATTEMPT_STAGING_NAME_PATTERN
     bind_params["previous_version_pattern"] = PREVIOUS_VERSION_NAME_PATTERN
+    bind_params.update(RECORDED_ANALYSIS_OUTPUT_BINDS)
 
     result = await session.execute(
         text(
@@ -285,6 +291,7 @@ async def discover_unregistered_tables(
                 -- the registration refusal uses.
                 AND c.relname !~ :attempt_staging_pattern
                 AND c.relname !~ :previous_version_pattern
+                AND NOT {RECORDED_ANALYSIS_OUTPUT_SQL}
                 AND c.relname != 'spatial_ref_sys'
             ORDER BY c.relname
             LIMIT :limit
@@ -1123,7 +1130,6 @@ async def register_existing_table(
             "Rename the table to a new name, then register it again.",
             code=PREVIOUS_VERSION_TABLE_CODE,
         )
-
     kind = await _registrable_kind(session, table_name, schema=_schema)
 
     Dataset = get_processing_port().get_dataset_orm_class()
@@ -1135,6 +1141,13 @@ async def register_existing_table(
         raise RegistrationRefusal(
             f"Table '{table_name}' is already registered as a dataset.",
             code=ALREADY_REGISTERED_CODE,
+        )
+    # After the relation was found, so the job row that records it is seen too.
+    if not managed and await recorded_analysis_output(session, table_name):
+        raise RegistrationRefusal(
+            f"Table '{table_name}' is reserved for an analysis job and can't be "
+            "registered by hand.",
+            code=ANALYSIS_OUTPUT_TABLE_CODE,
         )
 
     # Registration takes a table name straight from the caller instead of

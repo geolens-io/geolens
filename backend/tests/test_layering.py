@@ -1494,8 +1494,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # orchestration boundary. Registration creates geom_4326 as a stored
     # generated column rather than filling it with a full-table UPDATE, and
     # refuses a view whose gid repeats, with a code a client can localize, or
-    # that lacks a gid or geom_4326, which only a table can be given.
-    "backend/app/processing/ingest/service.py": 1851,
+    # that lacks a gid or geom_4326, which only a table can be given, or an
+    # analysis output its job still records, which only the analysis registers.
+    "backend/app/processing/ingest/service.py": 1864,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.

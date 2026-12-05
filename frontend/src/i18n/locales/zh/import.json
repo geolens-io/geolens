@@ -433,6 +433,7 @@
       "source_table_name_invalid": "“{{table}}”不是有效的表名。只能使用小写字母、数字和下划线。",
       "source_table_staging": "“{{table}}”是导入的暂存表。它只属于一次导入尝试，该尝试结束时会被删除，因此注册在它上面的数据集会丢失全部行。如果想保留，请先重命名该表。",
       "source_table_previous_version": "“{{table}}”的名称与某个数据集保留的上一版本相同。请为该表改一个新名称，然后重新注册。",
+      "source_table_analysis_output": "“{{table}}”已为某个分析作业保留，不能手动注册。",
       "source_table_missing": "data 模式中不存在“{{table}}”，或数据库用户看不到它。",
       "source_matview_unpopulated": "无法注册“{{table}}”。它是尚未填充的物化视图，没有可读取的行。请先对其执行 REFRESH MATERIALIZED VIEW，然后再注册。",
       "source_table_registered": "“{{table}}”已注册为数据集。",
