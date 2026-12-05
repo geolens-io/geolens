@@ -92,7 +92,7 @@ def iri_reference(url: str) -> str:
 
 def mailto(value: str) -> str:
     """A ``mailto:`` IRI; ``#``, ``?``, ``%`` and similar in the address are encoded."""
-    address = value.removeprefix("mailto:")
+    address = value[7:] if value[:7].lower() == "mailto:" else value
     return "mailto:" + quote(address, safe="@!$&'*+-/=_~")
 
 
@@ -145,6 +145,6 @@ def media_type_node(value: str) -> dict[str, str]:
         kind, subtype = text.split("/", 1)
         return {
             "@id": "https://www.iana.org/assignments/media-types/"
-            f"{quote(kind, safe='+')}/{quote(subtype, safe='+')}"
+            f"{quote(kind.lower(), safe='+')}/{quote(subtype, safe='+')}"
         }
     return {"@type": "dcterms:MediaType", "rdfs:label": text}

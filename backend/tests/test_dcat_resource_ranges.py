@@ -75,6 +75,10 @@ def test_iri_reference(raw, expected):
     assert iri_reference(raw) == expected
 
 
+def test_media_type_lowercases_only_the_top_level_type():
+    assert media_type_node("Image/PNG")["@id"].endswith("/media-types/image/PNG")
+
+
 def test_media_type_subtype_with_hash_stays_in_the_path():
     assert media_type_node("application/a#b$c") == {
         "@id": "https://www.iana.org/assignments/media-types/application/a%23b%24c"
@@ -86,6 +90,7 @@ def test_media_type_subtype_with_hash_stays_in_the_path():
     [
         ("jane@example.com", "mailto:jane@example.com"),
         ("mailto:jane@example.com", "mailto:jane@example.com"),
+        ("MAILTO:jane@example.com", "mailto:jane@example.com"),
         ("a#b@example.com", "mailto:a%23b@example.com"),
         ("a?b%c@example.com", "mailto:a%3Fb%25c@example.com"),
     ],
