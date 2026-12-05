@@ -3,8 +3,8 @@ import en from './locales/en/import.json';
 import es from './locales/es/import.json';
 import fr from './locales/fr/import.json';
 
-// Spanish and French pick the CLDR "many" form for a million, and i18next
-// does not fall back from _many to _other.
+// Spanish and French pick the CLDR "many" form for a million. i18next tries
+// _many, then _other, so without a _many key the "de" of "1000000 de" is lost.
 describe('import warnings.zmDropped.features plural', () => {
   it.each([
     ['es', es, '1000000 de entidades perdieron sus valores Z o M'],

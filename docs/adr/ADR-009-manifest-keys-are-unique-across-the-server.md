@@ -42,9 +42,9 @@ A key someone else published answers `A050`, and the publishing app's fix is
 to publish as new with a key it generates. Apps generate keys from a random
 UUID, so two people only share a key when one copied the other's project.
 
-An admin signed in, or using a full key, can update any keyed map, as with
-datasets. A publish key acts only on its owner's own maps, so an admin's
-publish key gets `A050` on anyone else's.
+Only an item's owner can publish to its key, an admin included, for maps as for
+datasets. An admin who needs to update someone else's item transfers it first;
+until then a publish to that key gets `A050`.
 
 Since a key outlives a transfer, whoever owns the map now controls what the
 next publish under that key does to it.
