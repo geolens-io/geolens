@@ -155,19 +155,21 @@ def test_post_search_link_switches_to_post_past_the_get_length_bound():
         return next(link for link in links if link.rel == "next")
 
     ids: list[str] = []
-    while len(next_link(ids + ["x" * 30], post=False).href) <= _STAC_GET_LINK_MAX_CHARS:
+    for _ in range(500):
+        if len(next_link([*ids, "x" * 30], post=False).href) > _STAC_GET_LINK_MAX_CHARS:
+            break
         ids.append("x" * 30)
+    else:
+        pytest.fail("a GET search's next link never passed the length bound")
     # Pad the last id so the GET href lands exactly on the bound.
     ids[-1] += "x" * (_STAC_GET_LINK_MAX_CHARS - len(next_link(ids, post=False).href))
+    over_ids = [*ids[:-1], ids[-1] + "x"]
     at_bound = next_link(ids, post=True)
-    over_bound = next_link([*ids[:-1], ids[-1] + "x"], post=True)
+    over_bound = next_link(over_ids, post=True)
 
     assert len(at_bound.href) == _STAC_GET_LINK_MAX_CHARS
     assert at_bound == next_link(ids, post=False)
+    assert next_link(over_ids, post=False).method is None
     assert over_bound.method == "POST"
     assert over_bound.href == "https://api.example/stac/search"
-    assert over_bound.body == {
-        "ids": [*ids[:-1], ids[-1] + "x"],
-        "limit": 1,
-        "offset": 1,
-    }
+    assert over_bound.body == {"ids": over_ids, "limit": 1, "offset": 1}

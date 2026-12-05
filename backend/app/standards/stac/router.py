@@ -121,8 +121,8 @@ _STAC_MAX_LIST_ITEMS = 1000
 
 # A followed link becomes a request line. nginx's 16 KB header buffers and the
 # 8 KB request-line limits common in other proxies take this length with room
-# to spare; a POST search's link past it is sent as a POST with a body, because
-# a client that ignores `method` would page an unfiltered catalog.
+# to spare. Below it, a POST search keeps GET links, because a client that
+# ignores `method` would page an unfiltered catalog from a POST link's bare href.
 _STAC_GET_LINK_MAX_CHARS = 4096
 
 # STAC Items must be collection-scoped to remain browsable by machine clients.
