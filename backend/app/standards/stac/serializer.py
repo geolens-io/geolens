@@ -214,6 +214,18 @@ def _projection_code(properties: dict) -> str | None:
     return str(value)
 
 
+def _item_datetime(record: dict) -> str | None:
+    """The item's ``datetime``. A record with only an end has no start to show,
+    and STAC takes start_datetime and end_datetime together, so its item is the
+    end's instant. OGC Records keeps created_at there and the open start in
+    ``time``."""
+    props = record["properties"]
+    start, end = (props.get("time") or {}).get("interval", [[None, None]])[0]
+    if not props.get("start_datetime") and start == ".." and end not in (None, ".."):
+        return f"{end}T00:00:00Z"
+    return props.get("datetime")
+
+
 def ogc_record_to_stac_item(
     record: dict,
     *,
@@ -249,7 +261,7 @@ def ogc_record_to_stac_item(
 
     # datetime is ALWAYS present, may be null.
     stac_props: dict = {
-        "datetime": props.get("datetime"),
+        "datetime": _item_datetime(record),
     }
 
     if props.get("start_datetime"):

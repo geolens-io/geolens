@@ -21,7 +21,7 @@ from starlette.responses import Response
 from pydantic import BaseModel, Field, field_validator
 import shapely
 from shapely.errors import ShapelyError
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -201,6 +201,18 @@ def _stac_page_url(
     if extra:
         params.update(extra)
     return f"{base_href}?{urlencode(params)}"
+
+
+def _first_day():
+    """First day an item covers, as a date. A record with no bounds is an item
+    at its created_at, so an extent built from these days reaches every item."""
+    created_day = func.date(func.timezone("UTC", Record.created_at))
+    return func.coalesce(Record.temporal_start, Record.temporal_end, created_day)
+
+
+def _last_day():
+    created_day = func.date(func.timezone("UTC", Record.created_at))
+    return func.coalesce(Record.temporal_end, Record.temporal_start, created_day)
 
 
 def _parse_extent_row(
@@ -711,8 +723,8 @@ async def _build_collection_list(
             select(
                 CollectionDataset.collection_id,
                 *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-                func.min(Record.temporal_start),
-                func.max(Record.temporal_end),
+                func.min(_first_day()),
+                func.max(_last_day()),
                 func.array_agg(func.distinct(Record.license)),
             )
             .select_from(Record)
@@ -918,8 +930,8 @@ async def get_collection(
         extent_stmt = (
             select(
                 *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-                func.min(Record.temporal_start),
-                func.max(Record.temporal_end),
+                func.min(_first_day()),
+                func.max(_last_day()),
                 func.array_agg(func.distinct(Record.license)),
             )
             .select_from(Record)
@@ -1872,7 +1884,6 @@ def _apply_datetime_filter(stmt, datetime_str: str):
     """
     from app.modules.catalog.search.service import (
         YEAR_ZERO,
-        open_start_temporal,
         parse_ogc_datetime,
         parse_ogc_timestamps,
     )
@@ -1881,43 +1892,32 @@ def _apply_datetime_filter(stmt, datetime_str: str):
     start, end = parse_ogc_datetime(datetime_str)
     window_start, window_end = parse_ogc_timestamps(datetime_str)
     if end is YEAR_ZERO:
-        stmt = stmt.where(open_start_temporal())
-        end = None
+        # Every item with a temporal bound shows a day at or after its bound,
+        # so none lies at or before year 0000.
+        return stmt.where(false())
 
-    # For records without temporal bounds, filter by created_at, matching the
-    # datetime advertised by dataset_to_ogc_record. The date-typed columns match
-    # on each bound's UTC day; created_at, a timestamp, on the bound's instant
-    # (a bare date bound spans its day).
+    # A record with one bound is an item at that instant (STAC requires
+    # start_datetime and end_datetime together), so it spans just that day.
+    # Records without temporal bounds filter by created_at, matching the
+    # datetime the item advertises. The date-typed columns match on each
+    # bound's UTC day; created_at, a timestamp, on the bound's instant (a bare
+    # date bound spans its day).
     null_temporal = Record.temporal_start.is_(None) & Record.temporal_end.is_(None)
+    first_day = func.coalesce(Record.temporal_start, Record.temporal_end)
+    last_day = func.coalesce(Record.temporal_end, Record.temporal_start)
     if "/" in datetime_str:
         if start is not None:
             stmt = stmt.where(
-                (Record.temporal_end >= start)
-                # A missing temporal_end is open-ended. Include it symmetrically with
-                # missing temporal_start so interval and instant queries agree.
-                | (Record.temporal_end.is_(None) & Record.temporal_start.isnot(None))
-                | (Record.temporal_start >= start)
+                (last_day >= start)
                 | (null_temporal & (Record.created_at >= window_start))
             )
         if end is not None:
             stmt = stmt.where(
-                (Record.temporal_start <= end)
-                # temporal_start NULL with temporal_end set = open start (-inf);
-                # always within any end bound. Null-null uses created_at,
-                # through the end bound's instant.
-                | (Record.temporal_start.is_(None) & Record.temporal_end.isnot(None))
-                | (null_temporal & (Record.created_at < window_end))
+                (first_day <= end) | (null_temporal & (Record.created_at < window_end))
             )
     elif start is not None:
-        # Single instant: match records whose temporal range contains its UTC
-        # day. Null-temporal records advertise datetime=created_at, so they
-        # match when created_at falls within the instant (a bare date spans
-        # its day).
-        range_contains = (
-            (Record.temporal_start <= start) | (Record.temporal_start.is_(None))
-        ) & ((Record.temporal_end >= start) | (Record.temporal_end.is_(None)))
         stmt = stmt.where(
-            (range_contains & ~null_temporal)
+            ((first_day <= start) & (last_day >= start))
             | (
                 null_temporal
                 & (Record.created_at >= window_start)
