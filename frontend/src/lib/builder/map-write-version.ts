@@ -34,8 +34,13 @@ const shownWhileQueued = new Map<string, Shown>();
 // This tab's last successful write to each map: the version it left, its
 // place on `clock` and its wall time. Kept after the builder closes the map,
 // so a write the user asked for before leaving still follows on from it.
-type Success = { version: string | undefined; at: number; time: number };
+type Success = { version: string | undefined; at: number; time: number; queuedAt: number };
 const lastSuccess = new Map<string, Success>();
+// The version of the read a builder opened the map from while writes it
+// queued before were in flight. Its draft lacks those writes, so the first
+// write queued from it, and the version left when the queue drains, use this
+// read's version rather than theirs.
+const openedWhileQueued = new Map<string, string | undefined>();
 // Maps whose last write named no version and whose read after it failed. The
 // next write reads the version first and is not sent if that fails too.
 const unread = new Set<string>();
@@ -71,8 +76,14 @@ export function adoptMapWriteVersion(
   const success = lastSuccess.get(k);
   const predatesOwnWrite = readAt !== undefined && success !== undefined && readAt < success.time;
   if (tails.has(k)) {
-    if (!versions.has(k)) versions.set(k, undefined);
-    if (updatedAt && !predatesOwnWrite) shownWhileQueued.set(k, { version: updatedAt, at: ++clock });
+    if (!versions.has(k)) {
+      versions.set(k, undefined);
+      openedWhileQueued.set(k, updatedAt ?? undefined);
+    } else if (openedWhileQueued.has(k)) {
+      if (updatedAt && !predatesOwnWrite) openedWhileQueued.set(k, updatedAt);
+    } else if (updatedAt && !predatesOwnWrite) {
+      shownWhileQueued.set(k, { version: updatedAt, at: ++clock });
+    }
     return;
   }
   if (predatesOwnWrite) {
@@ -101,15 +112,16 @@ export function captureMapWriteBasis(mapId: string): MapWriteBasis | undefined {
   if (!versions.has(k)) return undefined;
   const tail = tails.get(k);
   const shown = shownWhileQueued.get(k);
-  return {
-    at: ++clock,
-    version: tail ? tail.then((s) => basedOn(s, shown)) : Promise.resolve(versions.get(k)),
-  };
+  let version: Promise<string | undefined>;
+  if (openedWhileQueued.has(k)) version = Promise.resolve(openedWhileQueued.get(k));
+  else version = tail ? tail.then((s) => basedOn(s, shown)) : Promise.resolve(versions.get(k));
+  return { at: ++clock, version };
 }
 
+// Writes queued before the basis was taken are already in its version.
 async function basisVersion(k: string, basis: MapWriteBasis): Promise<string | undefined> {
   const success = lastSuccess.get(k);
-  return success && success.at > basis.at ? success.version : basis.version;
+  return success && success.queuedAt > basis.at ? success.version : basis.version;
 }
 
 // For a server that names no version after a write. Read after the write
@@ -126,6 +138,7 @@ async function readMapVersion(mapId: string): Promise<{ version: string | undefi
 /** Stop tracking `mapId` once the builder closes it. */
 export function forgetMapWriteVersion(mapId: string): void {
   versions.delete(key(mapId));
+  openedWhileQueued.delete(key(mapId));
 }
 
 /** Run `write` once this tab's earlier writes to `mapId` have settled, giving it
@@ -141,13 +154,17 @@ export function runMapWrite<T>(
 ): Promise<T> {
   const k = key(mapId);
   const epoch = useAuthStore.getState().sessionEpoch;
+  const queuedAt = ++clock;
   // A write that failed changed nothing, so the next one keeps its
   // precondition, or the version the builder showed when that one was queued:
   // the action is based on what it showed.
   const prior = tails.get(k);
   const shownAtEnqueue = shownWhileQueued.get(k);
+  const opened = openedWhileQueued.has(k);
+  const openedAt = openedWhileQueued.get(k);
+  openedWhileQueued.delete(k);
   const base: Promise<Settled> = prior
-    ? prior.then((s) => ({ ...s, version: basedOn(s, shownAtEnqueue) }))
+    ? prior.then((s) => ({ ...s, version: opened ? openedAt : basedOn(s, shownAtEnqueue) }))
     : Promise.resolve({ version: versions.get(k), failed: false, successAt: 0 });
   const precondition = basis ? base.then(() => basisVersion(k, basis)) : base.then((s) => s.version);
   // A version read before the write; it stands if the write then fails.
@@ -178,7 +195,7 @@ export function runMapWrite<T>(
         else unread.add(k);
       }
       const at = ++clock;
-      lastSuccess.set(k, { version, at, time: Date.now() });
+      lastSuccess.set(k, { version, at, time: Date.now(), queuedAt });
       return { version, failed: false, successAt: at };
     },
     // A failed write changed nothing: the next one is based on what the
@@ -191,7 +208,10 @@ export function runMapWrite<T>(
     tails.delete(k);
     const shown = shownWhileQueued.get(k);
     shownWhileQueued.delete(k);
-    if (versions.has(k)) versions.set(k, basedOn(s, shown));
+    const opened = openedWhileQueued.has(k);
+    const openedAt = openedWhileQueued.get(k);
+    openedWhileQueued.delete(k);
+    if (versions.has(k)) versions.set(k, opened ? openedAt : basedOn(s, shown));
   });
   return settled.then(() => result);
 }
@@ -228,4 +248,5 @@ export function resetMapWriteVersions(): void {
   shownWhileQueued.clear();
   lastSuccess.clear();
   unread.clear();
+  openedWhileQueued.clear();
 }

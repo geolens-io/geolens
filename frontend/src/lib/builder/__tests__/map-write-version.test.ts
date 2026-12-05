@@ -105,7 +105,7 @@ describe('map write version', () => {
     expect(order).toEqual([`first:${V1}`, `second:${V2}`]);
   });
 
-  it('bases a reopened map on the write its last visit left in flight', async () => {
+  it('bases a map reopened while its last visit\'s write is in flight on the read it opened from', async () => {
     adoptMapWriteVersion('map-1', V1);
     const first = gate();
     const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
@@ -115,10 +115,42 @@ describe('map write version', () => {
 
     first.open();
     await a;
+    expect(mapWriteVersion('map-1')).toBe(V1);
     let sent: string | undefined;
     await runMapWrite('map-1', async (expected) => { sent = expected; }, () => V3);
 
-    expect(sent).toBe(V2);
+    expect(sent).toBe(V1);
+  });
+
+  it('bases writes queued from a map reopened mid-write on its read, then on their own results', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    const first = gate();
+    const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
+    await flush();
+    forgetMapWriteVersion('map-1');
+    adoptMapWriteVersion('map-1', V1);
+    const basis = captureMapWriteBasis('map-1');
+    const sent: (string | undefined)[] = [];
+    const b = runMapWrite('map-1', async (expected) => { sent.push(expected); }, () => V3, basis);
+    const c = runMapWrite('map-1', async (expected) => { sent.push(expected); }, () => undefined);
+
+    first.open();
+    await Promise.all([a, b, c]);
+
+    expect(sent).toEqual([V1, V3]);
+  });
+
+  it('keeps the write\'s version for a builder that stayed open while it was in flight', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    const first = gate();
+    const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
+    await flush();
+    adoptMapWriteVersion('map-1', V1);
+
+    first.open();
+    await a;
+
+    expect(mapWriteVersion('map-1')).toBe(V2);
   });
 
   it('bases the next action on the version shown while a refused write was in flight', async () => {
@@ -163,8 +195,7 @@ describe('map write version', () => {
     const first = gate();
     const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
     await flush();
-    // The builder reopens the map while A is in flight and shows V0.
-    forgetMapWriteVersion('map-1');
+    // The open builder shows V0 while A is in flight.
     adoptMapWriteVersion('map-1', V0);
     const sent: (string | undefined)[] = [];
     const b = runMapWrite('map-1', async (expected) => { sent.push(expected); throw new Error('503'); }, () => undefined);
@@ -184,7 +215,6 @@ describe('map write version', () => {
     const first = gate();
     const a = runMapWrite('map-1', async () => { await first.opened; return V2; }, (v) => v);
     await flush();
-    forgetMapWriteVersion('map-1');
     adoptMapWriteVersion('map-1', V0);
     const b = runMapWrite('map-1', async () => { throw new Error('503'); }, () => undefined);
 
