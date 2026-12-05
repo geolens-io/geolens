@@ -86,6 +86,7 @@ export function useFolderGroupLayers({
   }, [setLocalLayers, setHasUnsavedChanges]);
 
   const handleUngroup = useCallback((groupId: string) => {
+    deletedFoldersRef.current.add(groupId);
     setLocalLayers((prev) => {
       // Remove the group container, keep children (clear their parent_group_id
       // and any persisted style_config.builder.folderGroupId; otherwise a child
@@ -107,7 +108,7 @@ export function useFolderGroupLayers({
       return next.map((l, i) => ({ ...l, sort_order: i }));
     });
     setHasUnsavedChanges(true);
-  }, [setLocalLayers, setHasUnsavedChanges]);
+  }, [setLocalLayers, setHasUnsavedChanges, deletedFoldersRef]);
 
   // Toggle a folder group and every child in one setLocalLayers write, and write
   // each child to the map as the single toggle does. The group row draws nothing.

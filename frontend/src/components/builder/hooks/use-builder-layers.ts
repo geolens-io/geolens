@@ -180,9 +180,13 @@ export function useBuilderLayers(
   // The layers of the latest detail the builder took as its base: a refused
   // removal restores only rows it still lists.
   const acceptedLayersRef = useRef<MapLayerResponse[]>([]);
-  // Folders the user deleted. A removal also prunes a folder it empties, and
-  // a refused removal restores only that kind.
+  // Folders the user deleted from the current draft. A removal also prunes a
+  // folder it empties, and a refused removal restores only that kind. A draft
+  // rebuilt from the server shows its folders again, so they leave the set.
   const deletedFoldersRef = useRef(new Set<string>());
+  const forgetDeletedFolders = (layers: MapLayerResponse[]) => {
+    for (const l of layers) deletedFoldersRef.current.delete(l.id);
+  };
   // A new object per map visit, so a write that settles after the builder
   // left its map, or left and came back, leaves the draft alone.
   const visit = useMemo(() => ({ mapId }), [mapId]);
@@ -443,6 +447,7 @@ export function useBuilderLayers(
       adoptedDetailRef.current = mapData;
       adoptMapWriteVersion(mapData.id, mapData.updated_at, readAt(queryClient, mapData));
       acceptedLayersRef.current = hydrated.layers;
+      forgetDeletedFolders(hydrated.layers);
       setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
       layersMapIdRef.current = mapData.id;
       setLayersMapId(mapData.id);
@@ -504,6 +509,7 @@ export function useBuilderLayers(
       adoptMapWriteVersion(mapData.id, mapData.updated_at, readAt(queryClient, mapData));
     }
     acceptedLayersRef.current = hydrated.layers;
+    forgetDeletedFolders(hydrated.layers);
     setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
     layersMapIdRef.current = mapData?.id ?? null;
     setLayersMapId(mapData?.id ?? null);

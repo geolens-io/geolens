@@ -344,4 +344,18 @@ describe('map write version', () => {
     expect(refused).not.toHaveBeenCalled();
     expect(sent).toBe(V2);
   });
+  it('reads the version first, not from an older cached read, while the read after a versionless write is owed', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    const readBeforeWrite = Date.now() - 1000;
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ id: 'map-1', updated_at: V2 });
+    await runMapWrite('map-1', async () => {}, () => undefined);
+
+    adoptMapWriteVersion('map-1', V1, readBeforeWrite);
+    let sent: string | undefined;
+    await runMapWrite('map-1', async (expected) => { sent = expected; }, () => V3);
+
+    expect(sent).toBe(V2);
+  });
 });

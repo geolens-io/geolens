@@ -197,6 +197,49 @@ describe('useBuilderLayers map write version', () => {
     expect(parents).toEqual({ [folderId]: null, a: folderId, b: folderId });
   });
 
+  it('restores a folder the user deleted in a draft the builder has since rebuilt from the server', async () => {
+    const inFolder = (id: string) => ({ ...mapAt('2026-12-03T10:00:00Z', [id]).layers![0], style_config: {
+      builder: { folderGroupId: 'group-F', folderGroupName: 'F', folderGroupExpanded: true },
+    } });
+    const withFolder = (): MapResponse => {
+      const base = mapAt('2026-12-03T10:00:00Z', ['a', 'c']);
+      return { ...base, layers: [inFolder('a'), { ...base.layers![1], sort_order: 1 }] };
+    };
+    const removals = deferredRemovals();
+    const { result, show } = render(withFolder(), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleDeleteGroup('group-F'));
+
+    // Away without saving and back: the folder is on the server still.
+    await act(async () => show(mapAt('2026-12-03T11:00:00Z', ['x'], 'map-2')));
+    await act(async () => show(withFolder()));
+    act(() => result.current.handleRemove('a'));
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    const parents = Object.fromEntries(
+      result.current.localLayers.map((l) => [l.id, (l as { parent_group_id?: string | null }).parent_group_id ?? null]),
+    );
+    expect(parents).toEqual({ 'group-F': null, a: 'group-F', c: null });
+  });
+
+  it('does not bring back a folder the user ungrouped while a removal from it was pending', async () => {
+    const removals = deferredRemovals();
+    const { result } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleCreateGroupWithLayer('a'));
+    const folderId = result.current.localLayers.find((l) => (l as { layer_type?: string }).layer_type === 'group:folder')!.id;
+    act(() => result.current.handleAddLayerToExistingGroup('b', folderId));
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleUngroup(folderId));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    const parents = Object.fromEntries(
+      result.current.localLayers.map((l) => [l.id, (l as { parent_group_id?: string | null }).parent_group_id ?? null]),
+    );
+    expect(parents).toEqual({ a: null, b: null });
+  });
+
   it('restores each of two refused removals', async () => {
     const removals = deferredRemovals();
     const mapData = mapAt('2026-12-03T10:00:00Z', ['a', 'b', 'c']);

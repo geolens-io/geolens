@@ -76,7 +76,8 @@ export function adoptMapWriteVersion(
     return;
   }
   if (predatesOwnWrite) {
-    if (versions.get(k) === undefined) versions.set(k, success.version ?? updatedAt ?? undefined);
+    // While the map is unread, the next write reads its version first.
+    if (versions.get(k) === undefined && !unread.has(k)) versions.set(k, success.version ?? updatedAt ?? undefined);
     return;
   }
   if (updatedAt) {
