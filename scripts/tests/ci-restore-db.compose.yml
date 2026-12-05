@@ -17,6 +17,10 @@ services:
   db:
     build:
       context: ../../db
+    # The shipped configuration, as docker-compose.yml runs it: among other
+    # things it sends the server's log to files under PGDATA, where restore.sh
+    # looks for a full disk.
+    command: postgres -c config_file=/etc/postgresql/custom.conf
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-geolens}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-geolens_test}
@@ -25,6 +29,7 @@ services:
       GEOLENS_RUNTIME_DB_PASSWORD: ${GEOLENS_RUNTIME_DB_PASSWORD:-}
     volumes:
       - ../lib/configure-runtime-db-role.sh:/usr/local/bin/configure-runtime-db-role:ro
+      - ../../db/postgresql.conf:/etc/postgresql/custom.conf:ro
     healthcheck:
       # Over TCP: the entrypoint's first-boot init server listens only on the
       # socket and is stopped before the real server starts.

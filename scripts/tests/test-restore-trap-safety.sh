@@ -68,10 +68,14 @@ if [ "$1" = "compose" ]; then
       echo "restart_app" >> "$LOG"
       shift
       printf '%s\n' "$*" >> "$LOG.start"
+      # START_LEAVES_RUNNING: Compose errs although the services came up.
+      [ "${START_LEAVES_RUNNING:-0}" = "0" ] || printf '%s\n' "$@" >> "$RUNNING"
       [ -z "${START_STDERR:-}" ] || printf '%s\n' "$START_STDERR" >&2
       exit "${START_EXIT:-0}" ;;
-    logs)
-      printf '%s\n' "${DB_LOG_TEXT:-}"
+    cp)
+      # The server's log directory: OLD_LOG_TEXT was there when restore.sh
+      # recorded the file sizes, DB_LOG_TEXT was written after.
+      printf '%s%s' "${OLD_LOG_TEXT:-}" "${DB_LOG_TEXT:-}" > "$3/postgresql-Sat.log"
       exit 0 ;;
     ps)
       # $RUNNING holds "service" for a regular container and "service oneoff"
@@ -107,6 +111,8 @@ if [ "$1" = "compose" ]; then
           cat > /dev/null
           [ -z "${VALIDATE_STDERR:-}" ] || printf '%s\n' "$VALIDATE_STDERR" >&2
           exit "${VALIDATE_EXIT:-0}" ;;
+        *pg_isready*)
+          exit "${ISREADY_EXIT:-0}" ;;
         *" df -Pk "*)
           # The free-space check; DF_EXIT=127 stands in for an image without df.
           [ "${DF_EXIT:-0}" = "0" ] || exit "$DF_EXIT"
@@ -125,6 +131,9 @@ if [ "$1" = "compose" ]; then
           # makes the state lookup after it hang like a wedged docker client,
           # which turns SIGINT back on.
           case "$(cat 2>/dev/null)" in
+            *log_dir_preflight*)
+              echo /var/lib/postgresql/18/docker/log
+              echo "$(printf '%s' "${OLD_LOG_TEXT:-}" | wc -c | tr -d ' ')|postgresql-Sat.log" ;;
             *disk_preflight*)
               # database bytes|max_wal_size bytes|data directory
               printf '%s\n' "${SIZE_ROW-1048576|1073741824|/var/lib/postgresql/data}" ;;
@@ -552,10 +561,23 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
    && grep -q 'not enough free disk space' "$WORK/out.txt" \
    && grep -q 'needs about 210 MB free' "$WORK/out.txt" \
    && grep -q '60 MB is free' "$WORK/out.txt" \
-   && grep -q 'Nothing was stopped or changed' "$WORK/out.txt"; then
+   && grep -q 'Nothing was stopped or changed' "$WORK/out.txt" \
+   && grep -q 'RESTORE_SKIP_DISK_CHECK=1' "$WORK/out.txt"; then
   ok "too little free disk is refused with both numbers before anything stops"
 else
   bad "too little free disk was not refused up front (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+RESTORE_SKIP_DISK_CHECK=1
+export RESTORE_SKIP_DISK_CHECK
+run_restore
+unset RESTORE_SKIP_DISK_CHECK
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of restore)" ] \
+   && grep -q 'Going ahead because' "$WORK/out.txt"; then
+  ok "RESTORE_SKIP_DISK_CHECK=1 turns the refusal into a warning"
+else
+  bad "RESTORE_SKIP_DISK_CHECK=1 did not let the restore go ahead (exit=$(cat "$WORK/code.txt"))"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
@@ -571,11 +593,12 @@ else
 fi
 unset SIZE_ROW DF_AVAIL_KB
 
-# A restore onto a new install replaces a nearly empty database; the dump
-# then sets the size of the copy.
+# A restore onto a new install replaces a nearly empty database; the dump,
+# which restores to several times its size, then sets the size of the copy.
+# 3 MB of dump needs more than the 10 MB free, though the dump itself fits.
 BIG_DUMP="$WORK/geolens_20260101_000001.dump"
 head -c 3145728 /dev/zero > "$BIG_DUMP"
-SIZE_ROW="8192|1073741824|/var/lib/postgresql/data" DF_AVAIL_KB=$((5 * 1024))
+SIZE_ROW="8192|1073741824|/var/lib/postgresql/data" DF_AVAIL_KB=$((10 * 1024))
 export SIZE_ROW DF_AVAIL_KB
 SMALL_DUMP="$BACKUP_FILE"
 BACKUP_FILE="$BIG_DUMP"
@@ -609,21 +632,52 @@ done
 # CASE 11 — the db log shows a full disk: the failure says so.
 # ============================================================================
 RESTORE_EXIT=1
-DB_LOG_TEXT='db-1  | PANIC:  could not write to file pg_wal/xlogtemp.219: No space left on device'
-export RESTORE_EXIT DB_LOG_TEXT
+ENOSPC_LINE='2026-12-05 17:28:04.123 UTC [219] PANIC:  could not write to file pg_wal/xlogtemp.219: No space left on device'
+OLD_LOG_TEXT='2026-12-05 09:00:00.000 UTC [1] LOG:  database system is ready to accept connections
+'
+DB_LOG_TEXT="$ENOSPC_LINE"
+export RESTORE_EXIT OLD_LOG_TEXT DB_LOG_TEXT
 run_restore
-unset DB_LOG_TEXT
 if [ "$(cat "$WORK/code.txt")" != "0" ] \
    && grep -q 'reported "No space left on device" during this run' "$WORK/out.txt" \
    && grep -q 'Free space on that volume or grow it' "$WORK/out.txt"; then
-  ok "a full disk in the db log is named in the failure"
+  ok "a full disk in the server's log files is named in the failure"
 else
-  bad "a full disk in the db log was not named"
+  bad "a full disk in the server's log files was not named"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
+
+# A full disk logged before this run started is not this run's cause.
+OLD_LOG_TEXT="$ENOSPC_LINE
+" DB_LOG_TEXT='2026-12-05 17:28:04.123 UTC [219] ERROR:  relation x does not exist'
+export OLD_LOG_TEXT DB_LOG_TEXT
+run_restore
+unset OLD_LOG_TEXT DB_LOG_TEXT
+if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'No space left on device' "$WORK/out.txt"; then
+  ok "a full disk logged before the run is not reported"
+else
+  bad "a full disk logged before the run was reported as this run's"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# With nothing in the logs and the server not answering, the failure says to
+# check the disk and the server log.
+ISREADY_EXIT=2
+export ISREADY_EXIT
+run_restore
+unset ISREADY_EXIT
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && grep -q 'The database server is not answering' "$WORK/out.txt" \
+   && grep -q 'PGDATA/log' "$WORK/out.txt"; then
+  ok "a server that stopped answering is named with the disk and its log"
+else
+  bad "a server that stopped answering was not named"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
 run_restore
 RESTORE_EXIT=0
-if ! grep -q 'No space left on device' "$WORK/out.txt"; then
+if ! grep -qE 'No space left on device|not answering' "$WORK/out.txt"; then
   ok "a failure without a full disk does not mention one"
 else
   bad "a failure without a full disk mentioned one"
@@ -644,6 +698,23 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && grep -q 'Restore complete' "$WORK/out
   ok "a failed restart of api/worker exits nonzero and names the start command"
 else
   bad "a failed restart of api/worker was not reported (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Compose errs although both services report running: the message says so
+# instead of naming them as not started, and the run still fails.
+START_EXIT=1 START_LEAVES_RUNNING=1 START_STDERR='service migrate did not complete successfully: exit 1'
+export START_EXIT START_LEAVES_RUNNING START_STDERR
+run_restore
+unset START_EXIT START_LEAVES_RUNNING START_STDERR
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && grep -q 'api worker$' "$WORK/out.txt" \
+   && grep -q 'report running, but starting them returned an error' "$WORK/out.txt" \
+   && grep -q 'migrate did not complete successfully' "$WORK/out.txt" \
+   && ! grep -q 'did not start' "$WORK/out.txt"; then
+  ok "a start that errs with both services running says they run and still fails"
+else
+  bad "a start that errs with both services running was misreported (exit=$(cat "$WORK/code.txt"))"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 

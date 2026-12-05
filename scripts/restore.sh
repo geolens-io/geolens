@@ -234,12 +234,20 @@ running_writer_services() {
 # the operator drops it, so the volume must hold a second copy. Running out
 # partway does more than fail the restore: PostgreSQL stops when it cannot
 # write WAL and its crash recovery fails on the same full disk, which takes the
-# original offline too. The estimate is the larger of the database and the dump
-# (a restore onto a new install replaces a nearly empty database), plus the
-# WAL the load writes before a checkpoint recycles it (about as much as the
+# original offline too. The copy is estimated as the database's size, or, when
+# the dump is larger (a restore onto a new install, over a nearly empty
+# database), as DUMP_EXPANSION times the dump: a -Fc dump is compressed and
+# holds no index data. Restoring generated GeoLens-shaped tables into the db
+# image gave restored-to-dump ratios of 4.5 for points with a GiST index, 4.1
+# for a mix of points, polygons, embeddings and attributes, and 2.1 for
+# polygons or embeddings alone, but 20 for repetitive text under a trigram
+# index, so the estimate can still fall short for data like that. On top come
+# the WAL the load writes before a checkpoint recycles it (about as much as the
 # data, up to max_wal_size) and a tenth for the temporary files index builds
 # sort in. A check that cannot run warns and goes on rather than block a
-# restore because the image lacks df.
+# restore because the image lacks df, and RESTORE_SKIP_DISK_CHECK=1 turns a
+# refusal into a warning for an operator who knows the volume has room.
+DUMP_EXPANSION=5
 _mb_up() { printf '%s MB' "$((($1 + 1048575) / 1048576))"; }
 _disk_preflight() {
     local _row _db_bytes _wal_max _dir _dump_bytes _avail_kb _base _wal _need _avail
@@ -269,27 +277,56 @@ EOSQL
     esac
     _dump_bytes="$(($(wc -c < "$BACKUP_FILE")))"
     _base="$_db_bytes"
-    [ "$_dump_bytes" -le "$_base" ] || _base="$_dump_bytes"
+    [ "$_dump_bytes" -le "$_base" ] || _base="$((_dump_bytes * DUMP_EXPANSION))"
     _wal="$_wal_max"
     [ "$_base" -ge "$_wal" ] || _wal="$_base"
     _need="$((_base + _wal + _base / 10))"
     _avail="$((_avail_kb * 1024))"
     if [ "$_avail" -lt "$_need" ]; then
+        if [ "${RESTORE_SKIP_DISK_CHECK:-}" = "1" ]; then
+            echo "WARNING: the restore needs about $(_mb_up "$_need") free on the volume holding"
+            echo "         ${_dir}, and $((_avail / 1048576)) MB is free. Going ahead because"
+            echo "         RESTORE_SKIP_DISK_CHECK=1."
+            return 0
+        fi
         echo "ERROR: not enough free disk space to restore ${POSTGRES_DB}. The restore builds" >&2
         echo "a second copy next to the original and needs about $(_mb_up "$_need") free on the" >&2
         echo "volume holding ${_dir}: $(_mb_up "$_base") for the copy and the rest for WAL" >&2
         echo "and index builds. $((_avail / 1048576)) MB is free. Nothing was stopped or changed." >&2
         echo "Free space or grow that volume, then run the restore again. A database an" >&2
         echo "earlier restore kept (${POSTGRES_DB}_before_restore_<timestamp>) holds its" >&2
-        echo "space until you drop it." >&2
+        echo "space until you drop it. The need is an estimate: if you know the volume" >&2
+        echo "has room, run the restore again with RESTORE_SKIP_DISK_CHECK=1." >&2
         exit 1
     fi
     echo "Free disk space: $((_avail / 1048576)) MB; the restore needs about $(_mb_up "$_need")."
 }
 _disk_preflight
 
-# The db log since this point is searched for a full disk when the run fails.
-RESTORE_STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# With the shipped configuration PostgreSQL logs to files under its data
+# directory, not to the container's output, and a full disk shows up only
+# there. The log directory and each file's size are recorded now, so a failed
+# run reads only what the server wrote since. Empty when the server does not
+# log to files or the lookup fails.
+DB_LOG_DIR=""
+DB_LOG_SIZES=""
+_db_log_lines="$(cluster_psql -q -tA 2>/dev/null <<'EOSQL' | tr -d '\r'
+SELECT current_setting('logging_collector')::bool AS collector_on
+\gset
+\if :collector_on
+SELECT CASE WHEN current_setting('log_directory') LIKE '/%'
+            THEN current_setting('log_directory')
+            ELSE current_setting('data_directory') || '/' || current_setting('log_directory')
+       END AS log_dir_preflight;
+SELECT size || '|' || name FROM pg_ls_logdir();
+\endif
+EOSQL
+)" || _db_log_lines=""
+if [ -n "$_db_log_lines" ]; then
+    DB_LOG_DIR="${_db_log_lines%%$'\n'*}"
+    [ "$DB_LOG_DIR" = "$_db_log_lines" ] || DB_LOG_SIZES="${_db_log_lines#*$'\n'}"
+fi
+
 echo "Stopping API to prevent write conflicts during restore..."
 WRITERS_BEFORE_KNOWN=1
 WRITERS_BEFORE="$(running_writer_services)" || { WRITERS_BEFORE=""; WRITERS_BEFORE_KNOWN=0; }
@@ -519,6 +556,29 @@ _report_failed_undo() {
     esac
 }
 
+# What the server wrote to its log files since DB_LOG_SIZES was recorded; a
+# file that is new or shorter than recorded (rotated) counts whole. Prints
+# nothing when the files cannot be read. `compose cp` also reads them from a
+# stopped or restarting container.
+_db_log_since_start() {
+    local _tmp _f _old
+    [ -n "$DB_LOG_DIR" ] || return 0
+    _tmp="$(mktemp -d)" || return 0
+    if compose cp "db:${DB_LOG_DIR}/." "$_tmp" >/dev/null 2>&1; then
+        for _f in "$_tmp"/*; do
+            [ -f "$_f" ] || continue
+            _old="$(printf '%s\n' "$DB_LOG_SIZES" \
+                | awk -F'|' -v n="${_f##*/}" '$2 == n { print $1; exit }')"
+            if [ -n "$_old" ] && [ "$(($(wc -c < "$_f")))" -ge "$_old" ]; then
+                tail -c "+$((_old + 1))" "$_f"
+            else
+                cat "$_f"
+            fi
+        done
+    fi
+    rm -rf "$_tmp"
+}
+
 # The EXIT trap restarts api/worker only after the restore and the grant
 # reconciliation below both succeed. On any other exit it puts the original
 # database back and leaves api/worker stopped: the run may be a rollback whose
@@ -554,7 +614,7 @@ _cleanup() {
     # A full disk stops PostgreSQL itself, and the client errors that follow
     # read as a lost connection.
     if [ "$RESTORE_SUCCEEDED" != "1" ]; then
-        _db_log="$(compose logs --no-color --since "$RESTORE_STARTED" db 2>&1)"
+        _db_log="$(_db_log_since_start)"
         case "${_db_log}${_undo_out}" in
             *"No space left on device"*)
                 echo "The database server reported \"No space left on device\" during this run:" >&2
@@ -562,6 +622,14 @@ _cleanup() {
                 echo "Free space on that volume or grow it, and check that the db service is" >&2
                 echo "running again, before acting on anything below." >&2
                 echo "" >&2
+                ;;
+            *)
+                if ! db_exec pg_isready -q </dev/null >/dev/null 2>&1; then
+                    echo "The database server is not answering. PostgreSQL stops when its disk" >&2
+                    echo "fills up: check the free space on its volume and the server log in" >&2
+                    echo "\$PGDATA/log before acting on anything below." >&2
+                    echo "" >&2
+                fi
                 ;;
         esac
     fi
@@ -591,12 +659,18 @@ _cleanup() {
                 printf '%s\n' "$_running_now" | grep -qx "$_svc" \
                     || _failed="${_failed:+$_failed }$_svc"
             done
-            [ -n "$_failed" ] || _failed="$(printf '%s\n' "$WRITERS_BEFORE" | paste -sd' ' -)"
-            echo "ERROR: the restore completed, but these services did not start: ${_failed}" >&2
+            if [ -n "$_failed" ]; then
+                echo "ERROR: the restore completed, but these services did not start: ${_failed}" >&2
+            else
+                echo "ERROR: the restore completed, and $(printf '%s\n' "$WRITERS_BEFORE" | paste -sd' ' -)" >&2
+                echo "report running, but starting them returned an error:" >&2
+            fi
             printf '%s\n' "$_start_err" | tr -d '\r' | sed '/^$/d; s/^/  /' >&2
-            echo "Start them once the cause is fixed with:" >&2
-            # shellcheck disable=SC2086 # one service name per word
-            echo "  $(compose_cmdline start $_failed)" >&2
+            if [ -n "$_failed" ]; then
+                echo "Start them once the cause is fixed with:" >&2
+                # shellcheck disable=SC2086 # one service name per word
+                echo "  $(compose_cmdline start $_failed)" >&2
+            fi
         fi
     elif [ "$NEW_DB_CREATED" = "0" ]; then
         echo "Leaving api/worker STOPPED: the restore stopped before it created a"
