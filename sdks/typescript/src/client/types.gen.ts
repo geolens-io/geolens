@@ -7986,6 +7986,8 @@ export type ManifestApplyEntryResult = {
     action: 'create' | 'update' | 'skip' | 'blocked' | 'error';
     /**
      * Job Id
+     *
+     * The entry's job: the one apply queued, or the earlier apply's job it matched. An `error` names a job only when it waits for an earlier apply's job of the same key that is still queued or running (`A099`, `dataset_busy`).
      */
     job_id?: string | null;
     /**

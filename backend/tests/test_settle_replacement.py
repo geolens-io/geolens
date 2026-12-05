@@ -1118,6 +1118,38 @@ async def test_a_dataset_deleted_during_the_attempt_ends_its_job_quietly(
     assert _events(notifications) == []
 
 
+async def test_a_dataset_deleted_before_the_claim_ends_its_pending_job(
+    seed, notifications
+) -> None:
+    """A job whose dataset is gone when its worker starts ends failed at once
+    with dataset_deleted, without being claimed or fetched, and the task
+    returns with no traceback logged, on a redelivery too."""
+    async with db_module.async_session() as session:
+        await session.execute(
+            text("DELETE FROM catalog.records WHERE id = :id"),
+            {"id": seed.record_id},
+        )
+        await session.commit()
+
+    fake = _Fake(seed)
+    with structlog.testing.capture_logs() as logs:
+        await _settle(fake)
+        await _settle(_Fake(seed))
+
+    async with db_module.async_session() as session:
+        job = await session.get(IngestJob, seed.job_id)
+    assert (job.status, job.error_code, job.error_message, job.started_at) == (
+        "failed",
+        "dataset_deleted",
+        "The dataset was deleted before this job started.",
+        None,
+    )
+    assert "fetch" not in fake.seen
+    assert fake.released == (None, True)
+    assert _events(notifications) == []
+    assert [entry["event"] for entry in logs if entry["log_level"] == "error"] == []
+
+
 async def test_a_held_back_verdict_without_a_settle_step_is_refused() -> None:
     """A verdict that holds the candidate back must say how its run ends."""
     with pytest.raises(ValueError, match="settle step"):

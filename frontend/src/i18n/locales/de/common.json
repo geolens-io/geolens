@@ -155,7 +155,7 @@
     "jobFailureBackfillSettleFailed": "Der Einbettungs-Backfill konnte sein Ergebnis nicht speichern. Details finden Sie in den Serverprotokollen.",
     "jobFailureBackfillStartFailed": "Der Einbettungs-Backfill konnte nicht starten. Es wurde nichts geändert; führen Sie ihn erneut aus.",
     "jobFailureBackfillWorkerShutdown": "Der Einbettungs-Backfill wurde durch das Beenden eines Workers abgebrochen. Bereits erreichte Datensätze haben ihre neuen Vektoren, der Rest ist unverändert; führen Sie ihn erneut aus, um den Rest abzuschließen.",
-    "jobFailureDatasetDeleted": "Der Datensatz wurde gelöscht, während dieser Auftrag lief.",
+    "jobFailureDatasetDeleted": "Der Datensatz wurde gelöscht, bevor dieser Auftrag abgeschlossen war.",
     "jobFailureDispatchInterrupted": "Das Verteilen der Ebenen wurde unterbrochen, bevor eine Ebene eingereiht wurde. Laden Sie die Datei erneut hoch, um ihre Ebenen zu importieren.",
     "jobFailureDuplicateSource": "Diese Quelle wurde bereits als anderer Datensatz importiert. Aktualisieren Sie stattdessen diesen Datensatz.",
     "jobFailureMissingCrs": "CRS fehlt: Es wurde kein Koordinatensystem erkannt. Stellen Sie sicher, dass die Datei CRS-Informationen enthält (z. B. eine .prj-Datei bei Shapefiles).",
