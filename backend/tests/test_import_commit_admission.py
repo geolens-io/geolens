@@ -82,6 +82,22 @@ def _read_before_the_first_commit():
         yield
 
 
+@contextmanager
+def read_before_the_upload_was_bound():
+    """The commit loaded the job before its upload bound the file and recorded its facts."""
+    real = ingest_router.get_job_or_404
+
+    async def _unbound(db, job_id, user):
+        job = await real(db, job_id, user)
+        set_committed_value(job, "file_path", None)
+        file_type = (job.user_metadata or {}).get("file_type")
+        set_committed_value(job, "user_metadata", {"file_type": file_type})
+        return job
+
+    with patch.object(ingest_router, "get_job_or_404", _unbound):
+        yield
+
+
 async def _status(session, job_id: uuid.UUID) -> str:
     job = await session.get(IngestJob, job_id, populate_existing=True)
     return job.status
