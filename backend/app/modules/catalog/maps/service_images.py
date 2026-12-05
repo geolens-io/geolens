@@ -21,9 +21,12 @@ _DATASET_DELETE_IMAGE_BUDGET_S = 2.0
 
 
 async def clear_map_images(
-    session: AsyncSession, map_id: uuid.UUID, locked: Row
+    session: AsyncSession,
+    map_id: uuid.UUID,
+    locked: Row,
+    images: Iterable[str] = ("thumbnail_uri", "og_image_uri"),
 ) -> list[str]:
-    """Point the map at no thumbnail or social card image without marking
+    """Point the map at none of ``images`` (both by default) without marking
     it edited. ``locked`` is the row ``lock_map_for_asset_write`` returned in
     this transaction. Does not commit.
 
@@ -32,19 +35,18 @@ async def clear_map_images(
     Returns the keys the map pointed at, which the caller passes to
     ``discard_map_asset_objects`` once it has committed.
     """
-    keys = [key for key in (locked.thumbnail_uri, locked.og_image_uri) if key]
-    if keys:
+    cleared = {image: None for image in images if getattr(locked, image)}
+    if cleared:
         await session.execute(
             update(Map)
             .where(Map.id == map_id)
             .values(
-                thumbnail_uri=None,
-                og_image_uri=None,
                 thumbnail_updated_at=datetime.now(UTC),
                 updated_at=Map.updated_at,
+                **cleared,
             )
         )
-    return keys
+    return [getattr(locked, image) for image in cleared]
 
 
 async def map_ids_drawing_dataset(

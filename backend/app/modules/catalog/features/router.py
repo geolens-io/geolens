@@ -22,6 +22,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.service import AuditEvent, audit_emit
+from app.core.db.feature_ids import FEATURE_IDS_REPEAT
 from app.core.db.sqlstate import (
     BAD_QUERY_INPUT,
     TABLE_ABSENT,
@@ -67,7 +68,7 @@ from app.modules.catalog.features.idempotency import (
     KeyedFeature,
     claim_create_key,
     credential_key,
-    current_row_xmin,
+    current_row_version,
     current_table_oid,
     find_live_key,
     held_table_oid,
@@ -98,6 +99,7 @@ from app.modules.catalog.features.service import (
     FeatureBatchError,
     FeatureNotFoundError,
     MissingFeaturesError,
+    RepeatedFeatureIdError,
     UnknownPropertyError,
     UnwritablePropertyError,
     delete_feature,
@@ -136,7 +138,11 @@ def _require_feature_table(dataset) -> None:
 
     Mirrors the read handlers' 404 on raster/VRT datasets (else 500 on a
     missing `data.<table>`). Also rejects tabular datasets
-    (`geometry_type is None`), whose table has no `geom`/`geom_4326` column.
+    (`geometry_type is None`), whose table has no `geom`/`geom_4326` column,
+    and, with 409, a dataset whose feature ids are known to repeat, since a
+    write by `gid` there may reach more than the feature named. A view whose
+    ids could not be checked stays editable; the service refuses any write
+    that reaches more rows than it named.
     """
     if not capabilities(dataset.record.record_type).feature_table:
         raise HTTPException(
@@ -149,6 +155,28 @@ def _require_feature_table(dataset) -> None:
             detail="This dataset has no geometry column and does not support "
             "feature editing.",
         )
+    if dataset.feature_id_issue == FEATURE_IDS_REPEAT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": FEATURE_IDS_REPEAT,
+                "message": "Feature edits are refused for this dataset: rows of "
+                "its view share a feature id or have none, so an edit could "
+                "change more than one row. Refresh the dataset once its ids "
+                "are unique.",
+            },
+        )
+
+
+def _repeated_feature_ids(error: RepeatedFeatureIdError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": FEATURE_IDS_REPEAT,
+            "message": str(error),
+            "gids": error.gids,
+        },
+    )
 
 
 _TABLE_UNAVAILABLE = "Dataset table is temporarily unavailable."
@@ -579,7 +607,7 @@ async def _settle_repeat(
         return _Repeat(row, None, False, keyed.id, attempt, None)
     # The row is taken before the version is read, so a writer still in flight
     # is waited out and its version is what gets compared.
-    current = await current_row_xmin(db, dataset.table_name, keyed.gid, lock=True)
+    current = await current_row_version(db, dataset.table_name, keyed.gid, lock=True)
     if current is None:
         raise _feature_gone()
     if current != keyed.row_xmin:
@@ -607,7 +635,7 @@ async def _settle_repeat(
         True,
         keyed.id,
         attempt,
-        await current_row_xmin(db, dataset.table_name, keyed.gid),
+        await current_row_version(db, dataset.table_name, keyed.gid),
     )
 
 
@@ -1284,7 +1312,7 @@ async def _create(
                     CreatedRow(
                         row["gid"],
                         table_oid,
-                        await current_row_xmin(db, dataset.table_name, row["gid"]),
+                        await current_row_version(db, dataset.table_name, row["gid"]),
                     ),
                     idempotency_attempt or 1,
                 ):
@@ -1297,6 +1325,9 @@ async def _create(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(e),
         )
+    except RepeatedFeatureIdError as e:
+        await db.rollback()
+        raise _repeated_feature_ids(e)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1412,6 +1443,9 @@ async def replace_single_feature(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+    except RepeatedFeatureIdError as e:
+        await db.rollback()
+        raise _repeated_feature_ids(e)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1529,6 +1563,9 @@ async def patch_single_feature(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+    except RepeatedFeatureIdError as e:
+        await db.rollback()
+        raise _repeated_feature_ids(e)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1645,6 +1682,9 @@ async def delete_single_feature(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+    except RepeatedFeatureIdError as e:
+        await db.rollback()
+        raise _repeated_feature_ids(e)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1711,7 +1751,10 @@ async def delete_features_batch(
 
     Either every listed feature is deleted or none is. If any gid does not
     exist, the request is refused with 404, `detail.code` `feature_not_found`
-    and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+    and the missing ids in `detail.gids`. Otherwise, if any gid names more
+    than one row, as a view's can, nothing is deleted and the request is
+    refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+    `detail.gids`. A gid listed twice is deleted once.
     Takes the checks and the `table_id` a single delete takes, and writes one
     `feature.bulk_delete` audit entry.
     """
@@ -1735,6 +1778,9 @@ async def delete_features_batch(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "feature_not_found", "message": str(e), "gids": e.gids},
         )
+    except RepeatedFeatureIdError as e:
+        await db.rollback()
+        raise _repeated_feature_ids(e)
     except DBAPIError as exc:
         await db.rollback()
         raise _feature_write_db_error(exc)

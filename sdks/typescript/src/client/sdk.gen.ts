@@ -2785,7 +2785,10 @@ export const createFeatureDatasetsDatasetIdFeaturesPost = <ThrowOnError extends 
  *
  * Either every listed feature is deleted or none is. If any gid does not
  * exist, the request is refused with 404, `detail.code` `feature_not_found`
- * and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+ * and the missing ids in `detail.gids`. Otherwise, if any gid names more
+ * than one row, as a view's can, nothing is deleted and the request is
+ * refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+ * `detail.gids`. A gid listed twice is deleted once.
  * Takes the checks and the `table_id` a single delete takes, and writes one
  * `feature.bulk_delete` audit entry.
  */
@@ -4954,7 +4957,8 @@ export const revokeEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdDelete = <ThrowO
  *
  * Update embed token allowed_origins.
  *
- * Null clears restrictions. Non-empty origin restrictions require advanced sharing controls.
+ * Null or an empty list clears restrictions; omitting the field leaves them
+ * unchanged. Non-empty origin restrictions require advanced sharing controls.
  */
 export const updateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatch = <ThrowOnError extends boolean = false>(options: Options<UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchData, ThrowOnError>): RequestResult<UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses, UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchErrors, ThrowOnError> => (options.client ?? client).patch<UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses, UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchErrors, ThrowOnError>({
     security: [

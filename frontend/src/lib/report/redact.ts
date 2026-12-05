@@ -74,8 +74,9 @@ const RULES: RedactionRule[] = [
   // Share / embed tokens that live in the URL PATH, not a query param:
   // /m/<token>, /embed/<token>, /share/<token>, and the share card's
   // /maps/shared/<token>/card. These are bearer-equivalent access secrets for
-  // public/shared maps.
-  { pattern: /\/(m|embed|share|shared)\/[A-Za-z0-9._~-]+/gi, replacement: '/$1/[redacted]' },
+  // public/shared maps. A pasted URL may percent-encode token characters,
+  // which the server decodes before routing.
+  { pattern: /\/(m|embed|share|shared)\/(?:%[0-9A-Fa-f]{2}|[A-Za-z0-9._~-])+/gi, replacement: '/$1/[redacted]' },
   // GeoLens API keys (`glk_` + a urlsafe token), wherever they appear. No
   // leading `\b`: Markdown `_glk_…_` and an escaped `\nglk_…` in a JSON detail
   // put a word character right before the key. After the key rules, so a keyed

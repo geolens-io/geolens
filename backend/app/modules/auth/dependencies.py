@@ -1,5 +1,6 @@
 """FastAPI dependencies for JWT authentication and role-based access control."""
 
+import asyncio
 import base64
 import hashlib
 import uuid
@@ -13,7 +14,7 @@ import jwt
 import structlog
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select, update
+from sqlalchemy import exc as sa_exc, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -490,6 +491,44 @@ def log_permission_denial(
     log.warning("permission_denied", **fields)
 
 
+# The request already holds a pooled connection when it records a key's use,
+# so with every connection held by such requests, waiting the full pool timeout
+# for another would stall them all. Long enough to open a connection on a busy
+# host.
+_KEY_USE_CHECKOUT_SECONDS = 1.0
+
+
+async def _record_api_key_use(api_key_obj: ApiKey, now: datetime) -> None:
+    """Commit ``now`` as the key's last use on a side session, or skip it when
+    the session gets no database server within ``_KEY_USE_CHECKOUT_SECONDS``."""
+    from app.core.db import async_session
+
+    async with async_session() as side_session:
+        try:
+            # A statement, not just a connection: behind a transaction pooler
+            # the server is only assigned when the first statement runs.
+            await asyncio.wait_for(
+                side_session.execute(text("SELECT 1")),
+                timeout=_KEY_USE_CHECKOUT_SECONDS,
+            )
+        except (TimeoutError, sa_exc.TimeoutError):
+            log.info("api_key_use_not_recorded", reason="no_free_connection")
+            return
+        await side_session.execute(
+            update(ApiKey)
+            .where(
+                ApiKey.id == api_key_obj.id,
+                ApiKey.user_id.in_(select(User.id)),
+            )
+            .values(last_used_at=now)
+        )
+        await side_session.commit()
+    # Recorded as already committed: a pending change here would be written
+    # again by any later commit on the request's session, maybe over a newer
+    # bump.
+    set_committed_value(api_key_obj, "last_used_at", now)
+
+
 async def _resolve_api_key(request: Request, db: AsyncSession) -> User | None:
     """Try to resolve a user from an API key in a header, Basic login or query.
 
@@ -557,22 +596,7 @@ async def _resolve_api_key(request: Request, db: AsyncSession) -> User | None:
     if api_key_obj.last_used_at is None or (now - api_key_obj.last_used_at) > timedelta(
         seconds=60
     ):
-        from app.core.db import async_session
-
-        api_key_id = api_key_obj.id
-        async with async_session() as side_session:
-            await side_session.execute(
-                update(ApiKey)
-                .where(
-                    ApiKey.id == api_key_id,
-                    ApiKey.user_id.in_(select(User.id)),
-                )
-                .values(last_used_at=now)
-            )
-            await side_session.commit()
-        # Recorded as already committed: a pending change here would be
-        # written again by any later commit on `db`, maybe over a newer bump.
-        set_committed_value(api_key_obj, "last_used_at", now)
+        await _record_api_key_use(api_key_obj, now)
     # Least-privilege scope enforced HERE, the one chokepoint every API-key
     # lane passes through (header, deprecated query, every optional-user
     # router). Must RAISE, not return None, or a scope violation falls through

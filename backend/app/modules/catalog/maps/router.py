@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from PIL import UnidentifiedImageError
+from pydantic_core import to_jsonable_python
 
 import structlog
 from fastapi import (
@@ -89,7 +90,7 @@ from app.modules.catalog.maps.sharing import (
     current_image_fingerprint,
     legacy_sibling_to_clear,
 )
-from app.modules.catalog.maps.service import remove_layers_bulk
+from app.modules.catalog.maps.service import map_updated_at, remove_layers_bulk
 from app.modules.catalog.maps.service_update import (
     apply_map_create,
     apply_map_update,
@@ -547,6 +548,7 @@ async def patch_map_layers_endpoint(
             order=body.order,
             user=user,
             user_roles=user_roles,
+            expected_updated_at=body.expected_updated_at,
         )
     except PermissionError:
         raise HTTPException(
@@ -923,7 +925,7 @@ async def store_map_image(
         image_format or "", "jpg" if "jpeg" in header else "png"
     )
     # A fresh key per write, never one of two names per map. It records the
-    # datasets the map draws now; the read gate withholds it once they change.
+    # datasets and mosaic sources drawn now; the read gate withholds it on change.
     fingerprint = await current_image_fingerprint(db, map_id)
     storage_key = new_map_asset_key(
         spec.storage_prefix, map_id, ext, fingerprint=fingerprint
@@ -1123,11 +1125,41 @@ async def get_og_image(
     )
 
 
+_EXPECTED_UPDATED_AT = Query(
+    default=None,
+    description=(
+        "The map's `updated_at` the caller read. When set and the map has "
+        "changed since, nothing is written and the answer is 409 with "
+        "`detail.code` `stale_write`. Omit it to write unconditionally."
+    ),
+)
+# Header values use the JSON encoder, so a client can compare them with a
+# body's `updated_at` as strings.
+MAP_UPDATED_AT_HEADER = "X-GeoLens-Map-Updated-At"
+
+
+def _map_updated_at_header(change: str, status_code: int) -> dict:
+    return {
+        status_code: {
+            "headers": {
+                MAP_UPDATED_AT_HEADER: {
+                    "description": (
+                        f"The map's `updated_at` after the {change}, to send as "
+                        "`expected_updated_at` with the next write."
+                    ),
+                    "schema": {"type": "string", "format": "date-time"},
+                }
+            }
+        }
+    }
+
+
 @router.post(
     "/{map_id}/layers",
     response_model=MapLayerResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Add a layer to a map",
+    responses=_map_updated_at_header("add", status.HTTP_201_CREATED),
 )
 @router.post(
     "/{map_id}/layers/",
@@ -1140,6 +1172,8 @@ async def add_layer_endpoint(
     map_id: uuid.UUID,
     body: MapLayerInput,
     request: Request,
+    response: Response,
+    expected_updated_at: datetime | None = _EXPECTED_UPDATED_AT,
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> MapLayerResponse:
@@ -1174,7 +1208,7 @@ async def add_layer_endpoint(
             detail="Cannot access this dataset",
         )
 
-    layer = await add_layer(db, map_id, body)
+    layer = await add_layer(db, map_id, body, expected_updated_at=expected_updated_at)
     await _reject_non_public_datasets(db, map_obj, user)
     meta = await get_dataset_meta(db, body.dataset_id)
     target_name = _layer_history_name(layer, meta.title if meta else None)
@@ -1206,7 +1240,9 @@ async def add_layer_endpoint(
             "sort_order": layer.sort_order,
         },
     )
+    updated_at = await map_updated_at(db, map_id)
     await db.commit()
+    response.headers[MAP_UPDATED_AT_HEADER] = to_jsonable_python(updated_at)
 
     extents = await visible_vrt_extents(db, [body.dataset_id], user, user_roles)
     if meta is not None and body.dataset_id in extents:
@@ -1218,11 +1254,13 @@ async def add_layer_endpoint(
     "/{map_id}/layers/{layer_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Remove a layer from a map",
+    responses=_map_updated_at_header("removal", status.HTTP_204_NO_CONTENT),
 )
 async def remove_layer_endpoint(
     map_id: uuid.UUID,
     layer_id: uuid.UUID,
     request: Request,
+    expected_updated_at: datetime | None = _EXPECTED_UPDATED_AT,
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
@@ -1247,7 +1285,9 @@ async def remove_layer_endpoint(
     meta = await get_dataset_meta(db, layer.dataset_id)
     target_name = _layer_history_name(layer, meta.title if meta else None)
 
-    removed = await remove_layer(db, layer_id, map_id=map_id)
+    removed = await remove_layer(
+        db, layer_id, map_id=map_id, expected_updated_at=expected_updated_at
+    )
     if not removed:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1282,8 +1322,12 @@ async def remove_layer_endpoint(
     # Removing a layer can drop a dataset an embed token is scoped to; revoke
     # orphaned tokens.
     await revoke_embed_tokens_for_dropped_datasets(db, map_id)
+    updated_at = await map_updated_at(db, map_id)
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={MAP_UPDATED_AT_HEADER: to_jsonable_python(updated_at)},
+    )
 
 
 @router.post(
@@ -1316,7 +1360,9 @@ async def bulk_delete_layers_endpoint(
         )
     await check_map_ownership(map_obj, user, db)
 
-    deleted_ids, failed_pairs = await remove_layers_bulk(db, body.layer_ids, map_id)
+    deleted_ids, failed_pairs = await remove_layers_bulk(
+        db, body.layer_ids, map_id, expected_updated_at=body.expected_updated_at
+    )
 
     deleted_count = len(deleted_ids)
 
@@ -1358,6 +1404,7 @@ async def bulk_delete_layers_endpoint(
         # orphaned tokens.
         await revoke_embed_tokens_for_dropped_datasets(db, map_id)
 
+    updated_at = await map_updated_at(db, map_id)
     await db.commit()
 
     return BulkDeleteLayersResponse(
@@ -1366,4 +1413,5 @@ async def bulk_delete_layers_endpoint(
             BulkDeleteLayersFailure(id=fid, reason=reason)
             for fid, reason in failed_pairs
         ],
+        updated_at=updated_at,
     )

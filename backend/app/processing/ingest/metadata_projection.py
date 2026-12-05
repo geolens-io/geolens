@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.feature_ids import GID_UNUSABLE_SQL
 from app.processing.ingest.metadata_sql import _qtable
+from app.processing.ingest.schemas import CURVED_GEOM_4326_CODE, RegistrationRefusal
 
 
 def _geom_4326_expr(source_srid: int) -> str:
@@ -389,17 +390,19 @@ async def linearize_existing_4326(
             )
         ).first()
         if curved is not None and view_kind is not None:
-            raise ValueError(
+            raise RegistrationRefusal(
                 f"'{table_name}' cannot be registered. Its geom_4326 column "
                 "holds curved geometries, which break tiles, feature reads "
                 f"and analysis. Have the {view_kind} apply ST_CurveToLine to "
-                "it, then register it."
+                "it, then register it.",
+                code=CURVED_GEOM_4326_CODE,
             )
         if curved is not None:
-            raise ValueError(
+            raise RegistrationRefusal(
                 "geom_4326 is a generated column whose expression yields "
                 "curved geometries; adjust it to apply ST_CurveToLine "
-                "(curved types break tiles, feature reads, and analysis)"
+                "(curved types break tiles, feature reads, and analysis)",
+                code=CURVED_GEOM_4326_CODE,
             )
         return
     typmod = (
@@ -466,12 +469,18 @@ async def ensure_geom_4326_gist_index(
     The no-geom_4326 early return is defensive: add_4326_column has just
     added the column, and the swap call is gated on a geometry_type
     extract_metadata can't report without geom_4326.
+
+    A relation that can hold no index of its own, a plain view or a foreign
+    table a registration brought, reads as having no column to index.
     """
     has_col = await session.execute(
         text(
-            "SELECT 1 FROM information_schema.columns "
-            "WHERE table_schema = :schema AND table_name = :tn "
-            "AND column_name = 'geom_4326'"
+            "SELECT 1 FROM information_schema.columns col "
+            "JOIN pg_class c ON c.relname = col.table_name "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "AND n.nspname = col.table_schema "
+            "WHERE col.table_schema = :schema AND col.table_name = :tn "
+            "AND col.column_name = 'geom_4326' AND c.relkind IN ('r', 'p', 'm')"
         ).bindparams(schema=schema, tn=table_name)
     )
     if has_col.first() is None:

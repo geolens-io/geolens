@@ -15,6 +15,7 @@ import { useEnabledPlugins } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
 import { demChipGlyph, getLayerColors } from '@/components/map/layer-icons';
 import { getMap, uploadThumbnail, uploadOgImage } from '@/api/maps';
+import { isStaleWriteError, toastMapWriteConflict } from '@/lib/builder/map-write-version';
 import { extractPlaceholders, validatePlaceholders } from '@/lib/popup-template';
 import type { MapBasemapConfig, MapBookmark, MapLayerDiffRequest, MapLayerInput, MapLayerPatch, MapLayerResponse, MapResponse, MapTerrainConfig, MapUpdateRequest } from '@/types/api';
 import { usePluginStore } from '@/stores/map-plugin-store';
@@ -215,12 +216,6 @@ function isCanvasFrameBlank(src: HTMLCanvasElement): boolean {
   } catch {
     return false;
   }
-}
-
-function isStaleWriteError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 409) return false;
-  if (!error.body || typeof error.body !== 'object') return false;
-  return (error.body as { code?: unknown }).code === 'stale_write';
 }
 
 /** True when the server's returned layer set matches `localLayers` (accounting
@@ -883,7 +878,8 @@ type BuilderSaveStatus = 'saved' | 'unsaved' | 'saving' | 'failed';
 export interface SaveFence {
   inFlight: (mapId: string) => boolean;
   begin: (mapId: string) => void;
-  settle: (mapId: string) => void;
+  /** `refetch: false` leaves the detail cache as it is. */
+  settle: (mapId: string, options?: { refetch?: boolean }) => void;
 }
 
 export interface SaveBaselineSync {
@@ -1076,6 +1072,9 @@ export function buildLayerDiff(
 
 interface SaveState {
   mapId: string | undefined;
+  /** From `hydratedRouteId`. A save waits until it is `mapId`: the builder
+   *  stays mounted while another map loads. */
+  hydratedRouteId?: string | null;
   localLayers: MapLayerResponse[];
   groupMeta?: Record<string, FolderGroupMeta>;
   localBasemap: string;
@@ -1084,9 +1083,10 @@ interface SaveState {
   terrainConfig: MapTerrainConfig | null;
   localName: string;
   localDescription: string;
-  /** The trimmed description last loaded or saved; a blank `localDescription`
-   *  is sent as '' (a clear) only when this isn't blank. Updated on a save. */
-  savedDescriptionRef?: React.MutableRefObject<string>;
+  /** The trimmed description last loaded or saved, a new object per visit; a
+   *  blank `localDescription` is sent as '' (a clear) only when this isn't
+   *  blank. A save updates the object of the visit it was sent from. */
+  savedDescriptionRef?: React.MutableRefObject<{ value: string }>;
   /** Custom map-level legend title. Null = no override. */
   legendTitle: string | null;
   /** Whether readers can open the Map data table. */
@@ -1278,6 +1278,7 @@ export function useBuilderSave(state: SaveState) {
     } = state;
     // Overlapping saves can land out of order and let the older snapshot win.
     if (!id || saveFence.inFlight(id)) return;
+    if (state.hydratedRouteId !== undefined && state.hydratedRouteId !== id) return;
     setLastSaveFailed(false);
     // The plugin set the payload below serializes, so the post-await
     // comparison can detect a mid-save toggle.
@@ -1379,6 +1380,7 @@ export function useBuilderSave(state: SaveState) {
     // it round-trips through the wholesale basemap_config pass-through below.
     // Legacy maps load it undefined and default to 'bottom' on the read path.
     const sentDescription = localDescription.trim();
+    const descriptionVisit = savedDescriptionRef?.current;
     // This map visit's counter: a save that finishes after the user left and
     // came back must not count for the new visit's edits.
     const notesVisit = notesEditsRef?.current;
@@ -1387,7 +1389,7 @@ export function useBuilderSave(state: SaveState) {
       name: localName || undefined,
       // The server keeps the stored description when sent null, so clearing
       // one sends ''. A blank the user didn't clear still sends null.
-      description: sentDescription || (savedDescriptionRef?.current ? '' : null),
+      description: sentDescription || (descriptionVisit?.value ? '' : null),
       notes: dockNotes.trim() || null,
       basemap_style: localBasemap,
       show_basemap_labels: showBasemapLabels,
@@ -1418,8 +1420,8 @@ export function useBuilderSave(state: SaveState) {
     const putMap = async (data: MapUpdateRequest) => {
       const saved = await updateMap.mutateAsync({ id, data });
       dashboardStored = true;
-      if (latestStateRef.current.mapId === id && savedDescriptionRef) {
-        savedDescriptionRef.current = sentDescription;
+      if (savedDescriptionRef && savedDescriptionRef.current === descriptionVisit) {
+        savedDescriptionRef.current.value = sentDescription;
       }
       if (notesEditsRef && notesEditsRef.current === notesVisit && sentNotesEdits !== undefined) {
         // Edits that put the text back to what was sent leave nothing unsaved.
@@ -1438,6 +1440,7 @@ export function useBuilderSave(state: SaveState) {
     };
     saveFence.begin(id);
     inFlightRegistrationsRef.current.add(registrations);
+    let conflicted = false;
     try {
       const { diff } = buildLayerDiff(baselineLayersRef.current, localLayers, groupMeta);
       // A layer PATCH that commits before its metadata PUT fails leaves, say,
@@ -1509,8 +1512,13 @@ export function useBuilderSave(state: SaveState) {
       // The layers changed in another session and the diff could not be
       // reconciled. Say so rather than report a generic failure or overwrite
       // the map with this session's stale snapshot.
-      if (err instanceof StaleLayerDiffError) {
-        toast.error(t('toasts.saveConflictReload'));
+      if (err instanceof StaleLayerDiffError || isStaleWriteError(err)) {
+        // The other session's map, fetched now or already on its way, would
+        // replace this tab's unsaved notes and plugins; Reload is how the user
+        // takes it.
+        conflicted = true;
+        void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
+        toastMapWriteConflict(t('toasts.saveConflictReload'));
         return;
       }
       // Surface a FastAPI 422 popup_config rejection as a structured toast.
@@ -1541,7 +1549,7 @@ export function useBuilderSave(state: SaveState) {
       settleDashboard?.(dashboardStored);
       settleBookmarks?.(dashboardStored);
       inFlightRegistrationsRef.current.delete(registrations);
-      saveFence.settle(id);
+      saveFence.settle(id, { refetch: !conflicted });
     }
   }
 

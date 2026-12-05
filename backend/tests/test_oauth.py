@@ -415,6 +415,7 @@ class TestOAuthProviderCRUD:
             slug="direct-community-mapping-clear",
             display_name="Direct Community Mapping Clear",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id="direct-client",
             client_secret="direct-secret",
             group_claim=None,
@@ -490,6 +491,7 @@ class TestOAuthProviderCRUD:
             slug=f"slug-test-{uuid.uuid4().hex[:6]}",
             display_name="Test Provider",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id="test-client",
             client_secret="test-secret",
         )
@@ -518,6 +520,7 @@ class TestOAuthProviderCRUD:
             slug=f"update-test-{uuid.uuid4().hex[:6]}",
             display_name="Update Test",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id="old-client",
             client_secret="old-secret",
         )
@@ -546,6 +549,7 @@ class TestOAuthProviderCRUD:
             slug=f"delete-test-{uuid.uuid4().hex[:6]}",
             display_name="Delete Test",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id="del-client",
             client_secret="del-secret",
         )
@@ -611,6 +615,7 @@ class TestOAuthProviderCRUD:
                 slug=slug,
                 display_name="Lifecycle",
                 provider_type="oidc",
+                discovery_url="https://idp.example.com/.well-known/openid-configuration",
                 client_id="lc-client",
                 client_secret="lc-secret",
             ),
@@ -714,6 +719,7 @@ class TestFindOrCreateOAuthUser:
             slug=f"test-provider-{suffix}",
             display_name="Test Provider",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret="test-secret",
             enabled=True,
@@ -1340,6 +1346,210 @@ class TestFindOrCreateOAuthUser:
 
         assert user1.id == user2.id
 
+    @pytest.mark.parametrize(
+        "claims",
+        [
+            {},
+            {"sub": None},
+            {"sub": ""},
+            {"sub": "   "},
+            {"sub": True},
+            {"sub": 1.5},
+            {"sub": ["a"]},
+            {"sub": {"id": "a"}},
+        ],
+        ids=["missing", "null", "empty", "blank", "bool", "float", "list", "dict"],
+    )
+    async def test_identity_without_a_usable_subject_is_refused(
+        self, client, test_db_session, claims
+    ):
+        """A subject that is missing, blank or neither text nor an integer gets no user and no link."""
+        from app.modules.auth.models import User
+        from app.modules.auth.oauth.service import (
+            OAuthSubjectMissingError,
+            find_or_create_oauth_user,
+        )
+
+        provider = await self._create_test_provider(test_db_session)
+        await test_db_session.commit()
+        email = f"nosub-{uuid.uuid4().hex[:6]}@example.com"
+
+        with pytest.raises(OAuthSubjectMissingError):
+            await find_or_create_oauth_user(
+                test_db_session,
+                provider,
+                {**claims, "email": email, "email_verified": True},
+                {},
+            )
+
+        assert await self._link_count(test_db_session, provider) == 0
+        created = await test_db_session.execute(
+            select(User.id).where(User.email == email)
+        )
+        assert created.first() is None
+
+    @pytest.mark.parametrize(
+        ("provider_overrides", "claims"),
+        [
+            ({}, {"sub": "a" * 255 + " "}),
+            ({}, {"sub": "a" * 256}),
+            (
+                {
+                    "provider_type": "microsoft",
+                    "discovery_url": (
+                        "https://login.microsoftonline.com/common/v2.0/"
+                        ".well-known/openid-configuration"
+                    ),
+                },
+                {"sub": "a" * 247, "tid": "t" * 8},
+            ),
+        ],
+        ids=["trailing-space", "plain", "tenant-prefix"],
+    )
+    async def test_subject_key_longer_than_the_link_column_is_refused(
+        self, client, test_db_session, provider_overrides, claims
+    ):
+        """A 256-character link key, tenant prefix included, is refused with no link written."""
+        from app.modules.auth.oauth.service import (
+            OAuthSubjectMissingError,
+            find_or_create_oauth_user,
+        )
+
+        provider = await self._create_test_provider(
+            test_db_session, **provider_overrides
+        )
+        await test_db_session.commit()
+
+        with pytest.raises(OAuthSubjectMissingError):
+            await find_or_create_oauth_user(
+                test_db_session,
+                provider,
+                {
+                    **claims,
+                    "email": f"long-{uuid.uuid4().hex[:6]}@example.com",
+                    "email_verified": True,
+                },
+                {},
+            )
+        assert await self._link_count(test_db_session, provider) == 0
+
+    async def test_full_length_subject_links_and_matches_only_itself(
+        self, client, test_db_session
+    ):
+        """A 255-character subject links and signs in again; the same subject plus a space does not reach it."""
+        from app.modules.auth.oauth.service import (
+            OAuthSubjectMissingError,
+            find_or_create_oauth_user,
+        )
+
+        provider = await self._create_test_provider(test_db_session)
+        await test_db_session.commit()
+        subject = "a" * 255
+        userinfo = {
+            "sub": subject,
+            "email": f"full-{uuid.uuid4().hex[:6]}@example.com",
+            "email_verified": True,
+        }
+
+        created = await find_or_create_oauth_user(
+            test_db_session, provider, userinfo, {}
+        )
+        await test_db_session.commit()
+        returning = await find_or_create_oauth_user(
+            test_db_session, provider, userinfo, {}
+        )
+        await test_db_session.commit()
+        assert returning.id == created.id
+
+        with pytest.raises(OAuthSubjectMissingError):
+            await find_or_create_oauth_user(
+                test_db_session,
+                provider,
+                {
+                    "sub": subject + " ",
+                    "email": f"other-{uuid.uuid4().hex[:6]}@example.com",
+                    "email_verified": True,
+                },
+                {},
+            )
+        assert await self._link_count(test_db_session, provider) == 1
+
+    async def test_integer_subject_links_as_its_text_and_signs_in_again(
+        self, client, test_db_session
+    ):
+        """An integer subject links as its decimal text, and the same integer later returns that account."""
+        from app.modules.auth.oauth.models import OAuthAccount
+        from app.modules.auth.oauth.service import find_or_create_oauth_user
+
+        provider = await self._create_test_provider(test_db_session)
+        await test_db_session.commit()
+        userinfo = {
+            "sub": 12345,
+            "email": f"intsub-{uuid.uuid4().hex[:6]}@example.com",
+            "email_verified": True,
+        }
+
+        created = await find_or_create_oauth_user(
+            test_db_session, provider, userinfo, {}
+        )
+        await test_db_session.commit()
+        returning = await find_or_create_oauth_user(
+            test_db_session, provider, userinfo, {}
+        )
+        await test_db_session.commit()
+
+        assert returning.id == created.id
+        subjects = await test_db_session.execute(
+            select(OAuthAccount.subject).where(OAuthAccount.provider_id == provider.id)
+        )
+        assert subjects.scalars().all() == ["12345"]
+
+    @pytest.mark.parametrize(
+        ("claims", "stored_subject"),
+        [({}, ""), ({"sub": None}, "None"), ({"sub": "   "}, "   ")],
+        ids=["missing", "null", "blank"],
+    )
+    async def test_identity_without_a_subject_never_reaches_a_linked_account(
+        self, client, test_db_session, claims, stored_subject
+    ):
+        """A link stored under a blank or null-derived subject is not matched by a later subject-less sign-in."""
+        from app.modules.auth.models import User
+        from app.modules.auth.oauth.models import OAuthAccount
+        from app.modules.auth.oauth.service import (
+            OAuthSubjectMissingError,
+            find_or_create_oauth_user,
+        )
+
+        provider = await self._create_test_provider(test_db_session)
+        suffix = uuid.uuid4().hex[:6]
+        first = User(
+            username=f"first-{suffix}",
+            email=f"first-{suffix}@example.com",
+            email_verified=True,
+            auth_provider="oauth",
+        )
+        test_db_session.add(first)
+        await test_db_session.flush()
+        test_db_session.add(
+            OAuthAccount(
+                provider_id=provider.id, user_id=first.id, subject=stored_subject
+            )
+        )
+        await test_db_session.commit()
+
+        with pytest.raises(OAuthSubjectMissingError):
+            await find_or_create_oauth_user(
+                test_db_session,
+                provider,
+                {
+                    **claims,
+                    "email": f"second-{suffix}@example.com",
+                    "email_verified": True,
+                },
+                {},
+            )
+        assert await self._link_count(test_db_session, provider) == 1
+
     async def test_group_role_mapping_community_uses_default_role(
         self, client, test_db_session
     ):
@@ -1358,6 +1568,7 @@ class TestFindOrCreateOAuthUser:
             slug=f"grp-community-{suffix}",
             display_name="Group Community Provider",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret_encrypted=encrypt_secret("test-secret"),
             scopes="openid profile email",
@@ -1405,6 +1616,7 @@ class TestFindOrCreateOAuthUser:
             slug=f"grp-enterprise-{suffix}",
             display_name="Group Enterprise Provider",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret_encrypted=encrypt_secret("test-secret"),
             scopes="openid profile email",
@@ -1487,6 +1699,7 @@ class TestIdpRoleMappingGate:
                 slug=f"gate-test-{suffix}",
                 display_name="Gate Test Provider",
                 provider_type="oidc",
+                discovery_url="https://idp.example.com/.well-known/openid-configuration",
                 client_id=f"client-{suffix}",
                 client_secret="test-secret",
                 enabled=True,
@@ -1913,6 +2126,7 @@ async def test_callback_issues_no_session_to_an_inactive_account(
             slug=f"inactive-{suffix}",
             display_name="Inactive Account Provider",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret="test-secret",
             enabled=True,
@@ -1981,4 +2195,92 @@ async def test_callback_issues_no_session_to_an_inactive_account(
         )
     ).all()
     assert ("oauth.login.failure", "account_inactive") in outcomes
+    assert not any(action == "oauth.login.success" for action, _ in outcomes)
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [{}, {"sub": None}, {"sub": ""}, {"sub": "   "}],
+    ids=["missing", "null", "empty", "blank"],
+)
+async def test_callback_refuses_userinfo_without_a_subject(
+    client, test_db_session, monkeypatch, claims
+):
+    """A UserInfo-only sign-in with no usable subject redirects with oauth_failed and creates no user, link or session."""
+    from app.modules.audit.models import AuditLog
+    from app.modules.auth.models import User
+    from app.modules.auth.oauth import service as oauth_service
+    from app.modules.auth.oauth.models import OAuthAccount
+    from app.modules.auth.oauth.schemas import OAuthProviderCreate
+    from app.modules.auth.oauth.service import create_provider
+    from tests.test_sso_sign_in_exchange import Browser, _idp_app, _pin_public_urls
+
+    monkeypatch.setattr(
+        oauth_service.REGISTRATION_ENABLED,
+        "get_uncached",
+        AsyncMock(return_value=True),
+    )
+    _pin_public_urls(monkeypatch, "http://app.test", "http://api.test/api")
+    suffix = uuid.uuid4().hex[:6]
+    provider = await create_provider(
+        test_db_session,
+        OAuthProviderCreate(
+            slug=f"nosub-{suffix}",
+            display_name="No Subject Provider",
+            provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
+            client_id=f"client-{suffix}",
+            client_secret="test-secret",
+            enabled=True,
+            default_role="viewer",
+        ),
+    )
+    await test_db_session.commit()
+    email = f"nosub-{suffix}@example.com"
+
+    idp = _idp_app()
+    # No ID token in the token response, so the claims come from UserInfo.
+    idp.fetch_access_token = AsyncMock(
+        return_value={"access_token": "idp", "token_type": "bearer"}
+    )
+    idp.userinfo = AsyncMock(
+        return_value={**claims, "email": email, "email_verified": True}
+    )
+    client.cookies.clear()
+    browser = Browser(client)
+    with patch(
+        "app.modules.auth.oauth.router.build_oauth_client",
+        AsyncMock(return_value=(idp, provider)),
+    ):
+        started = await browser.request(
+            "GET", f"/auth/oauth/sso/login?nonce={'n' * 43}", follow_redirects=False
+        )
+        assert started.status_code == 302, started.text
+        state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
+        response = await browser.request(
+            "GET",
+            f"/auth/oauth/sso/callback?code=idp-code&state={state}",
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 302
+    idp.userinfo.assert_awaited()
+    fragment = parse_qs(urlsplit(response.headers["location"]).fragment)
+    assert fragment["error"] == ["oauth_failed"]
+    assert "token" not in fragment and "code" not in fragment
+    users = await test_db_session.execute(select(User.id).where(User.email == email))
+    assert users.first() is None
+    links = await test_db_session.execute(
+        select(OAuthAccount.id).where(OAuthAccount.provider_id == provider.id)
+    )
+    assert links.first() is None
+    correlation_id = fragment["correlation_id"][0]
+    outcomes = (
+        await test_db_session.execute(
+            select(AuditLog.action, AuditLog.details["outcome"].astext).where(
+                AuditLog.details["correlation_id"].astext == correlation_id
+            )
+        )
+    ).all()
+    assert ("oauth.login.failure", "oauth_failed") in outcomes
     assert not any(action == "oauth.login.success" for action, _ in outcomes)

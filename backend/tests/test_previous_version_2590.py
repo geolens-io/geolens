@@ -278,12 +278,13 @@ async def _kept(session, dataset_id) -> dict[int, str]:
 
 
 async def _mark_kept(session, dataset_id, number: int, table: str) -> None:
-    """Record ``table`` as keeping version ``number``, as a swap does."""
+    """Record ``table`` as keeping version ``number`` with the dataset's format, as a swap does."""
     await session.execute(
         text(
             "INSERT INTO catalog.dataset_versions "
-            "(dataset_id, version_number, kept_table, kept_at) "
-            "VALUES (:id, :n, :t, now()) ON CONFLICT (dataset_id, version_number) "
+            "(dataset_id, version_number, source_format, kept_table, kept_at) "
+            "SELECT :id, :n, d.source_format, :t, now() FROM catalog.datasets d "
+            "WHERE d.id = :id ON CONFLICT (dataset_id, version_number) "
             "DO UPDATE SET kept_table = EXCLUDED.kept_table, kept_at = now()"
         ),
         {"id": dataset_id, "n": number, "t": table},

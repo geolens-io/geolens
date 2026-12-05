@@ -364,6 +364,7 @@ from .derived_from_response_source_filter_type_0 import (
 from .detect_embedding_dims_response import DetectEmbeddingDimsResponse
 from .discover_response import DiscoverResponse
 from .discovered_table import DiscoveredTable
+from .discovered_table_kind import DiscoveredTableKind
 from .distribution_create import DistributionCreate
 from .distribution_list_response import DistributionListResponse
 from .distribution_response import DistributionResponse
@@ -1485,6 +1486,7 @@ __all__ = (
     "DerivedFromResponseSourceFilterType0",
     "DetectEmbeddingDimsResponse",
     "DiscoveredTable",
+    "DiscoveredTableKind",
     "DiscoverResponse",
     "DistributionCreate",
     "DistributionListResponse",

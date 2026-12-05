@@ -968,6 +968,13 @@ NAME_ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "the response field's description",
     ),
+    (
+        "app/modules/catalog/datasets/domain/service_lifecycle.py",
+        "_owns_live_relation",
+    ): (
+        1,
+        "session.refresh() reloads the binding before the DROP decision",
+    ),
     ("app/platform/dataset_origin.py", "build_origin_ref"): (
         1,
         "the allowlist's refusal message names the column",

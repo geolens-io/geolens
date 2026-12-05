@@ -250,6 +250,8 @@ jobs:
               - 'scripts/seed-showcase.py'
               # test_prepare_showcase_tiles3d.py imports this script.
               - 'scripts/prepare-showcase-tiles3d.py'
+              # test_benchmark_shard_capacity_report.py imports this script.
+              - 'scripts/benchmark-shard-capacity.py'
               - '.gitignore'
               # Frontend files that backend parity/drift tests read by literal
               # path (fe-sdk type drift, basemap/capability/paint-key drift,
@@ -515,6 +517,9 @@ jobs:
               - 'scripts/init-db.sh'
               - 'scripts/lib/configure-runtime-db-role.sh'
               - 'scripts/tests/test-backup-restore-roundtrip.sh'
+              - 'scripts/tests/test-restore-into-fresh-database.sh'
+              # restore.sh sources it, and the swap test copies both.
+              - 'scripts/lib/common.sh'
               # The bundled-mode leg restores through the REAL
               # restore.sh against this db-only compose stack.
               - 'scripts/tests/ci-restore-db.compose.yml'
@@ -1031,6 +1036,20 @@ jobs:
           echo "PASS [BUNDLED MODE]: image backup→SigV4-S3→scripts/restore.sh, records=${SRC_R} datasets=${SRC_D}"
           dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$SRC"
           docker compose -f "$COMPOSE_FILE" down -v
+
+      - name: Restore into a fresh database (REAL scripts/restore.sh) — dump or untouched original, never a mix
+        env:
+          RESTORE_TEST_PROJECT: geolens-ci-restore-swap
+        run: |
+          # Brings up its own db-only compose project from
+          # scripts/tests/ci-restore-db.compose.yml and removes it on exit. A
+          # SKIP line means Docker was missing and nothing was asserted.
+          set -o pipefail
+          bash scripts/tests/test-restore-into-fresh-database.sh | tee /tmp/restore-swap.log
+          if grep -q '^SKIP:' /tmp/restore-swap.log; then
+            echo "::error::restore swap test skipped (Docker unavailable on the CI runner) — nothing was asserted"
+            exit 1
+          fi
 
       - name: MANAGED MODE — provider-snapshot DB + object-storage archive recovery → row-count + object-tree assert
         run: |

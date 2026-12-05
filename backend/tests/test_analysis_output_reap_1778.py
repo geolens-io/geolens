@@ -85,6 +85,7 @@ class TestUnadoptedAnalysisOutput:
         job_uuid = uuid.uuid4()
         owned = analysis_output_table_name_for_test("parcels_buffered", job_uuid)
         session = AsyncMock()
+        session.in_transaction = MagicMock(return_value=False)
         probe = MagicMock()
         probe.first.return_value = None
         session.execute = AsyncMock(return_value=probe)
@@ -194,6 +195,7 @@ class TestOnlyASettledArtifactLosesItsRecord:
     def _session_double(*, adopted, drop_raises: bool = False):
         """A session whose probe answers `adopted` and whose DROP may raise."""
         session = AsyncMock()
+        session.in_transaction = MagicMock(return_value=False)
 
         async def _execute(stmt, *_a, **_kw):
             sql = str(stmt)
@@ -578,6 +580,7 @@ class TestAnalysisOutputNamesAreJobScoped:
 
         job_uuid = uuid.uuid4()
         session = AsyncMock()
+        session.in_transaction = MagicMock(return_value=False)
         probe = MagicMock()
         probe.first.return_value = None
         session.execute = AsyncMock(return_value=probe)

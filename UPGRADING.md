@@ -56,8 +56,15 @@ That dump reads only `POSTGRES_DB` in the bundled `db` container. When
 `.env`, points the migration at another server or database, the script takes no
 dump and stops before changing anything. Stop `api` and `worker`, back that
 database up (or rely on your provider's point-in-time recovery), then rerun with
-`--external-db-backup-taken`; a rollback restores from that backup. The script
-does not see either variable when a Compose override file sets it.
+`--external-db-backup-taken`; a rollback restores from that backup. The API
+also migrates `DATABASE_URL_OVERRIDE` when it starts, unless
+`GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set, so the
+script stops when that names a different database from the migration URL. When
+both name the same database through different hosts or ports, such as a pooler
+and a direct connection, it says so without printing either: if they are in
+fact two databases, both are migrated, and `GEOLENS_API_RUN_MIGRATIONS=false`
+leaves the migration to the migrate step. The script does not see these variables when a Compose
+override file sets them.
 
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
@@ -236,6 +243,70 @@ Overlay authors: `EXTENSION_API_VERSION` is 28. `ProcessingPort` gains
 required methods, and `apply_manifest_maps` takes new arguments and can return
 a minted share link under `MINTED_SHARE_KEY`; see the changelog.
 
+From 1.36, an enabled generic OIDC provider needs a discovery URL or an
+authorization endpoint. One saved earlier with neither no longer shows on the
+sign-in page, and a configuration export that holds it no longer imports: the
+import answers 422, and an overwrite restore is refused as a whole. Before you
+upgrade, check the Auth tab of the admin settings for such a provider, and give
+it a discovery URL or its endpoints, or turn it off.
+
+From 1.36, a map's thumbnail and share image are withheld once the datasets
+the map draws change. An image stored before 1.36, or by an instance still on
+1.35 during a rolling upgrade, doesn't record its datasets and keeps being
+served. Once every instance is on 1.36, clear those images once:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m app.modules.catalog.maps.clear_unstamped_images
+```
+
+The map builder stores a new image the next time each map is opened. Images
+stored by 1.36 are kept, so the command is safe to run again; add `--dry-run`
+to count what it would clear first. A map that another change holds is named
+and skipped: run the command again to clear it.
+
+After upgrading to 1.36, run this once in a single-organization deployment:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings
+```
+
+A table you registered, replaced from a file and then restored to its
+registered version on 1.35 or earlier is still bound as an upload, so OGC,
+aggregate and export reads treat it as a copy GeoLens made. The command binds
+each such dataset as registered again when its version rows and the restore's
+audit entry agree, leaves any other dataset as it is, and prints how many
+datasets it checked, repaired and skipped, by reason. Each repair records a
+`dataset.binding_repair` audit event. It is safe to run again. It exits with
+status 1 when another change held a dataset or changed its binding during the
+run (`locked`, `changed`); run it again to pick those up. It also exits with
+status 1 when a dataset's repair failed (`error`). It goes on to the other
+datasets. A rerun may fail on that one again, so check the logged exception
+for that dataset's id first.
+
+Some skips need you to decide:
+
+- `restore_audit_missing`: the restore's audit entry is gone, which an audit
+  retention setting can cause.
+- `restored_version_unrecorded`: the version the dataset was restored from
+  doesn't record whether it came from a registration. Versions kept before
+  1.27, and rows an earlier migration wrote, look like this.
+
+  For either, open the dataset's version history. If the version it was
+  restored from is a table you registered, you can leave the dataset as it is,
+  read as a copy, or delete it and register the table again. The delete leaves
+  your table in place, but it also discards the dataset's metadata, map layers,
+  collection memberships, shares and kept versions, and the new dataset gets a
+  new id.
+- `relation_missing`: nothing holds the dataset's table name any more. Delete
+  the dataset, or put the table back and run the command again.
+- `analysis_output`: the dataset is an analysis result that was replaced and
+  restored. GeoLens made its table, but deleting the dataset now leaves that
+  table in place. The delete's audit entry names it under
+  `detached_relations`, so you can drop it yourself.
+- `binding_not_upload`: a registered table replaced from a service URL or a
+  database import and then restored keeps that binding. The command leaves it
+  as it is.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose
@@ -292,21 +363,63 @@ them.
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
 Migrations move forward only, and `alembic downgrade` is **not** a supported
-rollback. An upgrade run with `--external-db-backup-taken` took no dump: restore
-the backup you took before it instead of step 2, then carry on with step 3.
+rollback. An upgrade of an external database took no dump, and the script said
+so: in place of step 3, stop anything else that writes to that database and
+restore the backup you took before the upgrade, then carry on with step 4.
+
+Run these from the install directory with the Compose files the install uses
+(`-f` flags, or `COMPOSE_FILE` in `.env`). `--project-directory .` keeps Compose
+on the install's project when `COMPOSE_FILE` lists a file in another directory,
+as `scripts/upgrade.sh` does. Export the `COMPOSE_PROJECT_NAME` the upgrade ran
+with, or `unset COMPOSE_PROJECT_NAME` if it ran without one, so a value left in
+your shell doesn't pick another project; the rollback the script prints carries
+all of this.
 
 ```bash
-# 1. Set GEOLENS_VERSION in .env back to the version you upgraded from.
+# 1. Set GEOLENS_VERSION in .env back to the version you upgraded from. Compose
+#    reads an exported value ahead of .env, so clear it in this shell.
+unset GEOLENS_VERSION
 
-# 2. Restore the dump the upgrade took. restore.sh validates it, stops
-#    api/worker, runs pg_restore and restarts them.
+# 2. Remove the new release's migrate, api, worker and backup containers.
+#    restore.sh restarts api and worker, which starts any of them it finds
+#    (migrate through depends_on), and they would migrate the restored data
+#    forward. A scheduled backup during the restore would dump the upgraded
+#    database as the newest backup.
+docker compose --project-directory . rm -sf migrate api worker backup
+
+# 3. Restore the dump the upgrade took. restore.sh validates it, restores it
+#    into a new database and swaps that in, keeping the upgraded database.
 ./scripts/restore.sh backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump
 
-# 3. Bring the previous version up.
-docker compose up -d
+# 4. Bring the previous version up.
+docker compose --project-directory . up -d
 ```
 
+If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `latest` now names
+the new release: set the exact version you ran before in step 1.
+
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
+
+`restore.sh` never restores over the upgraded database. It restores into a new
+one, swaps it in once the restore succeeds, and then reapplies and checks the
+database grants. If anything fails, it puts the upgraded database back under
+its name, exactly as it was; a copy that was already swapped in is kept, with
+the command to drop it, since a client may have written to it. If putting the
+upgraded database back fails too, the script prints what to run next
+(RUNBOOK.md, "Canonical restore entry point", step 8). The upgraded database stays as `<db>_before_restore_<timestamp>`, so the
+restore needs free disk for a second copy of the database, and that copy keeps
+its space until you drop it. Once the previous version runs on the restored
+data, drop it with the command `restore.sh` prints:
+
+```bash
+docker compose --project-directory . exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
+```
+
+An install whose admin password `install.sh` generated from 1.36 on keeps a
+digest in `GEOLENS_ADMIN_PASSWORD_GENERATED`. 1.35 and earlier read that
+setting as true or false and refuse to start with a digest, so before step 3
+set it to `false` in `.env`. It only matters while the first admin account is
+created.
 
 If you downgrade the schema anyway, the downgrade of
 `0087_publish_api_keys` stops while any active API key has the Publish scope,

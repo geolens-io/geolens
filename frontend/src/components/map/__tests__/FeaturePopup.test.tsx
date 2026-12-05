@@ -94,6 +94,25 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     expect(video).toHaveAttribute('preload', 'metadata');
   });
 
+  it('links a video URL under the player so a blocked cross-host video stays reachable', () => {
+    render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[
+          makeFeature({
+            properties: { clip: 'https://example.com/x.mp4' },
+            visibleFields: ['clip'],
+          }),
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    const anchor = screen.getByRole('link', { name: 'https://example.com/x.mp4' });
+    expect(anchor).toHaveAttribute('href', 'https://example.com/x.mp4');
+    expect(anchor).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('renders a YouTube URL value as a link without an iframe', () => {
     const features: FeatureInfo[] = [
       makeFeature({

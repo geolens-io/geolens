@@ -123,3 +123,14 @@ export function makeMapLibreMock(
     resize: vi.fn(),
   } as unknown as MaplibreMap;
 }
+
+/** A layer-removal mutation for useBuilderLayers whose `mutateAsync` settles
+ *  through the callbacks `mutate` is handed, so a `mutate` mock decides the outcome. */
+export function removeMutationFrom(mutate: (vars: unknown, callbacks: { onSuccess: (value?: unknown) => void; onError: (err: unknown) => void }) => void) {
+  return {
+    mutate,
+    mutateAsync: vi.fn(
+      (vars: unknown) => new Promise((resolve, reject) => { mutate(vars, { onSuccess: resolve, onError: reject }); }),
+    ),
+  } as unknown as Parameters<typeof import('@/components/builder/hooks/use-builder-layers').useBuilderLayers>[4];
+}

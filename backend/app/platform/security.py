@@ -351,6 +351,17 @@ class _SSRFGuard:
 
     _http: ModuleType
 
+    def __init__(self, **kwargs):
+        # The pool matches connections on the pinned IP, so a kept-alive
+        # connection would serve a second hostname at the same address without
+        # a handshake (and certificate check) for that name. Limits() leaves
+        # max_connections unbounded unless given, so keep the default 100.
+        kwargs.setdefault(
+            "limits",
+            self._http.Limits(max_connections=100, max_keepalive_connections=0),
+        )
+        super().__init__(**kwargs)
+
     async def handle_async_request(self, request):
         original_url = request.url
         host = original_url.host
@@ -382,13 +393,15 @@ class _SSRFGuardTransportHttpx2(_SSRFGuard, httpx2.AsyncHTTPTransport):
     _http = httpx2
 
 
-def make_safe_transport() -> httpx.AsyncBaseTransport:
+def make_safe_transport(
+    limits: httpx.Limits | None = None,
+) -> httpx.AsyncBaseTransport:
     """Return an HTTP transport that blocks SSRF and DNS rebinding.
 
     Transport-level counterpart to :func:`make_safe_client`, for libraries
     that build their own ``httpx`` client but accept a transport via kwargs.
     """
-    return _SSRFGuardTransport()
+    return _SSRFGuardTransport(**({"limits": limits} if limits else {}))
 
 
 def make_safe_httpx2_transport() -> httpx2.AsyncBaseTransport:
@@ -403,6 +416,7 @@ def make_safe_httpx2_transport() -> httpx2.AsyncBaseTransport:
 def make_safe_client(
     timeout: float | httpx.Timeout = PROBE_TIMEOUT,
     credential_header: str | None = None,
+    limits: httpx.Limits | None = None,
 ) -> httpx.AsyncClient:
     """Construct an httpx.AsyncClient with SSRF IP-pinning and per-hop revalidation.
 
@@ -426,5 +440,5 @@ def make_safe_client(
         follow_redirects=True,
         max_redirects=5,
         event_hooks={"response": [_redirect_hook(credential_header)]},
-        transport=make_safe_transport(),
+        transport=make_safe_transport(limits) if limits else make_safe_transport(),
     )

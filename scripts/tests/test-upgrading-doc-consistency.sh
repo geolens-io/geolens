@@ -45,6 +45,30 @@ grep -Eq 'scripts/restore\.sh [^ ]+\.dump|scripts/restore\.sh backups' "$DOC" \
   && ok "doc invokes restore.sh with a dump-file argument" \
   || bad "doc does not show restore.sh <backup-file> usage"
 
+# restore.sh restarts api/worker, which starts the new release's containers and
+# their migrate dependency, and a scheduled backup could file the upgraded
+# database as the newest dump, so the rollback removes all four, in the
+# install's project, before restoring, in both documents.
+for d in "$DOC" "$ROOT/RUNBOOK.md"; do
+  _rm="$(grep -n 'project-directory .* rm -sf migrate api worker backup' "$d" | head -n 1 | cut -d: -f1)"
+  _restore="$(grep -n 'restore\.sh' "$d" | awk -F: -v rm="${_rm:-0}" '$1 > rm { print $1; exit }')"
+  if [ -n "$_rm" ] && [ -n "$_restore" ]; then
+    ok "$(basename "$d") removes migrate/api/worker/backup in the install's project before the rollback restore"
+  else
+    bad "$(basename "$d") does not remove migrate/api/worker/backup in the install's project before the rollback restore"
+  fi
+  if grep -q 'unset COMPOSE_PROJECT_NAME' "$d"; then
+    ok "$(basename "$d") clears a project name the upgrade ran without"
+  else
+    bad "$(basename "$d") leaves the shell's project name in force in the rollback"
+  fi
+  if grep -q 'unset GEOLENS_VERSION' "$d"; then
+    ok "$(basename "$d") clears an exported GEOLENS_VERSION in the rollback"
+  else
+    bad "$(basename "$d") leaves an exported GEOLENS_VERSION in the rollback"
+  fi
+done
+
 # Rollback must explicitly state alembic downgrade is NOT supported.
 grep -qi 'alembic downgrade.*not' "$DOC" \
   && ok "doc states alembic downgrade is NOT a supported rollback" \

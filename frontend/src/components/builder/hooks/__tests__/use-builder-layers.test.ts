@@ -13,6 +13,7 @@ import {
 import type { FilterSpecification } from 'maplibre-gl';
 import { toFitBounds } from '@/lib/bbox';
 import type { MapLayerResponse, MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 const makeMockLayer = makeBuilderLayer;
 const makeMapData = makeBuilderMap;
@@ -24,7 +25,7 @@ function renderBuilderLayers(
   const addLayerMutate = vi.fn();
   const removeLayerMutate = vi.fn();
   const addLayerMutation = { mutate: addLayerMutate } as unknown as Parameters<typeof useBuilderLayers>[3];
-  const removeLayerMutation = { mutate: removeLayerMutate } as unknown as Parameters<typeof useBuilderLayers>[4];
+  const removeLayerMutation = removeMutationFrom(removeLayerMutate);
   // Sixth positional parameter bridges into useBuilderSave's save-diff baseline.
   const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
 
@@ -80,7 +81,7 @@ describe('useBuilderLayers', () => {
     let mapData = makeMapData([makeMockLayer({ id: 'layer-1' })]);
     const mapRef = { current: null } as React.RefObject<MaplibreMap | null>;
     const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
-    const removeLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[4];
+    const removeLayerMutation = removeMutationFrom(vi.fn());
     // Sixth positional parameter bridges into useBuilderSave's save-diff baseline.
     const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
     const { result, rerender } = renderHook(() =>
@@ -98,7 +99,7 @@ describe('useBuilderLayers', () => {
     let mapData = makeMapData([makeMockLayer({ id: 'layer-a' })]);
     const mapRef = { current: null } as React.RefObject<MaplibreMap | null>;
     const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
-    const removeLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[4];
+    const removeLayerMutation = removeMutationFrom(vi.fn());
     const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
     const { result, rerender } = renderHook(() =>
       useBuilderLayers(mapData, mapRef, 'map-1', addLayerMutation, removeLayerMutation, saveBaselineSyncRef),

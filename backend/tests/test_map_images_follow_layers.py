@@ -5,9 +5,10 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import text, update
 
 import app.modules.catalog.datasets.api.router as datasets_router
+from app.modules.catalog.maps import sharing
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.service_crud import new_map_asset_key
 from app.modules.catalog.maps.sharing import (
@@ -415,6 +416,53 @@ async def test_an_upload_whose_layers_change_under_it_is_refused(
         await storage.get(physical_key)
 
 
+def test_the_fingerprint_of_a_map_without_a_mosaic_is_unchanged():
+    ids = [
+        uuid.UUID("00000000-0000-4000-8000-000000000002"),
+        uuid.UUID("00000000-0000-4000-8000-000000000001"),
+    ]
+    assert image_fingerprint(ids) == "e48e52a0f52956c3"
+    assert image_fingerprint(ids, {}) == "e48e52a0f52956c3"
+    assert image_fingerprint([]) == "e3b0c44298fc1c14"
+
+
+def _sources_digest(sources) -> str:
+    """A stand-in for the query's digest of a mosaic's sources: the same for
+    the same set in any order, different for a different set."""
+    return ",".join(sorted(str(source) for source in sources))
+
+
+async def _query_digest(session, sources) -> str:
+    """The digest the fingerprint query gives a mosaic's sources."""
+    return (
+        await session.execute(
+            text("SELECT md5(:joined)"), {"joined": _sources_digest(sources)}
+        )
+    ).scalar_one()
+
+
+def test_the_fingerprint_names_each_mosaics_sources():
+    mosaic, a, b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    both = image_fingerprint([mosaic], {mosaic: _sources_digest([a, b])})
+    assert both == image_fingerprint([mosaic], {mosaic: _sources_digest([b, a])})
+    assert both != image_fingerprint([mosaic], {mosaic: _sources_digest([a])})
+    assert both != image_fingerprint([mosaic])
+
+
+def test_the_fingerprint_ties_each_digest_to_its_mosaic():
+    first, second, a, b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    drawn = [first, second]
+    stamp = image_fingerprint(
+        drawn, {first: _sources_digest([a]), second: _sources_digest([b])}
+    )
+    assert stamp == image_fingerprint(
+        drawn, {second: _sources_digest([b]), first: _sources_digest([a])}
+    )
+    assert stamp != image_fingerprint(
+        drawn, {first: _sources_digest([b]), second: _sources_digest([a])}
+    )
+
+
 def test_the_fingerprint_names_a_set():
     a, b = uuid.uuid4(), uuid.uuid4()
     assert image_fingerprint([a, b]) == image_fingerprint([b, a])
@@ -709,3 +757,135 @@ async def test_a_refused_mosaic_withholds_only_the_maps_in_a_batch_that_draw_it(
     assert await readable_stored_images_by_map(test_db_session, rows, None) == {
         uuid.UUID(plain): frozenset({"thumbnail_uri", "og_image_uri"})
     }
+
+
+async def _unlink_source(session, mosaic: uuid.UUID, source: uuid.UUID) -> None:
+    await session.execute(
+        text(
+            "DELETE FROM catalog.vrt_source_links "
+            "WHERE vrt_dataset_id = :vrt AND source_dataset_id = :src"
+        ),
+        {"vrt": str(mosaic), "src": str(source)},
+    )
+    await session.commit()
+
+
+async def test_a_mosaic_that_drops_a_narrowed_source_still_withholds_the_images(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """Images captured while a mosaic had other sources are withheld until
+    the map is saved again, and served once the same sources are back."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    editor_headers, editor_id = await _make_editor(client, admin_auth_header)
+    kept = await _create_raster_dataset(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    narrowed = await _create_raster_dataset(
+        test_db_session, created_by=editor_id, visibility="public"
+    )
+    mosaic = await _servable_vrt(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    await _link_source(test_db_session, mosaic, kept, 0)
+    await _link_source(test_db_session, mosaic, narrowed, 1)
+    map_id = await _public_map_with_layer(client, admin_auth_header, mosaic)
+    await _store_images(client, admin_auth_header, map_id)
+    assert await _anonymous_view(client, map_id) == _served(map_id)
+
+    private = await client.patch(
+        f"/datasets/{narrowed}", json={"visibility": "private"}, headers=editor_headers
+    )
+    assert private.status_code == 200, private.text
+    assert await _anonymous_view(client, map_id) == WITHHELD
+
+    await _unlink_source(test_db_session, mosaic, narrowed)
+    assert (await _raster_auth_check(client, mosaic)).status_code != 409
+    assert await _anonymous_view(client, map_id) == WITHHELD
+    owner = await client.get(f"/maps/{map_id}/thumbnail/", headers=admin_auth_header)
+    assert owner.status_code == 404
+
+    await _link_source(test_db_session, mosaic, narrowed, 1)
+    public = await client.patch(
+        f"/datasets/{narrowed}", json={"visibility": "public"}, headers=editor_headers
+    )
+    assert public.status_code == 200, public.text
+    assert await _anonymous_view(client, map_id) == _served(map_id)
+
+
+async def test_the_fingerprint_follows_a_terrain_mosaics_sources(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    layer_ds = await create_dataset(test_db_session, created_by=admin_id)
+    source = await _create_raster_dataset(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    mosaic = await _servable_vrt(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    await _link_source(test_db_session, mosaic, source, 0)
+    map_id = uuid.UUID(
+        await _public_map_with_layer(client, admin_auth_header, layer_ds.id)
+    )
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == map_id)
+        .values(terrain_config={"enabled": True, "source_dataset_id": str(mosaic)})
+    )
+    await test_db_session.commit()
+
+    linked = await current_image_fingerprint(test_db_session, map_id)
+    assert linked == image_fingerprint(
+        [layer_ds.id, mosaic], {mosaic: await _query_digest(test_db_session, [source])}
+    )
+    await _unlink_source(test_db_session, mosaic, source)
+    assert await current_image_fingerprint(test_db_session, map_id) == (
+        image_fingerprint([layer_ds.id, mosaic])
+    )
+
+
+async def test_the_fingerprint_reads_one_row_per_drawn_dataset(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, monkeypatch
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    layer_ds = await create_dataset(test_db_session, created_by=admin_id)
+    sources = [
+        await _create_raster_dataset(
+            test_db_session, created_by=admin_id, visibility="public"
+        )
+        for _ in range(3)
+    ]
+    mosaic = await _servable_vrt(
+        test_db_session, created_by=admin_id, visibility="public"
+    )
+    for position, source in enumerate(reversed(sorted(sources, key=str))):
+        await _link_source(test_db_session, mosaic, source, position)
+    map_id = uuid.UUID(
+        await _public_map_with_layer(client, admin_auth_header, layer_ds.id)
+    )
+    await _add_layer_directly(test_db_session, str(map_id), mosaic)
+
+    read: list[int] = []
+    execute = test_db_session.execute
+
+    async def counting(statement, *args, **kwargs):
+        result = (await execute(statement, *args, **kwargs)).all()
+        read.append(len(result))
+        return _Rows(result)
+
+    digest = await _query_digest(test_db_session, sources)
+    monkeypatch.setattr(test_db_session, "execute", counting)
+    drawn = await sharing._datasets_drawn(test_db_session, {map_id: None})
+
+    assert read == [2]
+    assert drawn[map_id].fingerprint == image_fingerprint(
+        [layer_ds.id, mosaic], {mosaic: digest}
+    )
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows

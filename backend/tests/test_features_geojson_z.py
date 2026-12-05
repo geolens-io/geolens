@@ -32,14 +32,13 @@ async def _create_test_table_and_dataset_3d(
     if table_name is None:
         table_name = f"test_z_{uuid.uuid4().hex[:8]}"
 
-    # Use plain geometry (no type/srid modifier) for geom_4326 to allow Z input.
-    # geometry(Geometry, 4326) restricts to 2D; plain geometry accepts Z.
+    # geom_4326 is 2D as ingest writes it; only geom keeps Z.
     await session.execute(
         text(
             f"CREATE TABLE IF NOT EXISTS data.{table_name} ("
             f"gid SERIAL PRIMARY KEY, "
             f"geom geometry(PointZ, 4326), "
-            f"geom_4326 geometry, "
+            f"geom_4326 geometry(Point, 4326), "
             f"name TEXT)"
         )
     )
@@ -49,9 +48,9 @@ async def _create_test_table_and_dataset_3d(
     await session.execute(
         text(
             f"INSERT INTO data.{table_name} (geom, geom_4326, name) VALUES "
-            f"(ST_SetSRID(ST_GeomFromText('POINT Z(-73.9 40.7 100.5)'), 4326), ST_SetSRID(ST_GeomFromText('POINT Z(-73.9 40.7 100.5)'), 4326), 'Point A'), "
-            f"(ST_SetSRID(ST_GeomFromText('POINT Z(-74.0 40.8 200.0)'), 4326), ST_SetSRID(ST_GeomFromText('POINT Z(-74.0 40.8 200.0)'), 4326), 'Point B'), "
-            f"(ST_SetSRID(ST_GeomFromText('POINT Z(-73.8 40.6 300.0)'), 4326), ST_SetSRID(ST_GeomFromText('POINT Z(-73.8 40.6 300.0)'), 4326), 'Point C')"
+            f"(ST_SetSRID(ST_GeomFromText('POINT Z(-73.9 40.7 100.5)'), 4326), ST_Force2D(ST_SetSRID(ST_GeomFromText('POINT Z(-73.9 40.7 100.5)'), 4326)), 'Point A'), "
+            f"(ST_SetSRID(ST_GeomFromText('POINT Z(-74.0 40.8 200.0)'), 4326), ST_Force2D(ST_SetSRID(ST_GeomFromText('POINT Z(-74.0 40.8 200.0)'), 4326)), 'Point B'), "
+            f"(ST_SetSRID(ST_GeomFromText('POINT Z(-73.8 40.6 300.0)'), 4326), ST_Force2D(ST_SetSRID(ST_GeomFromText('POINT Z(-73.8 40.6 300.0)'), 4326)), 'Point C')"
         )
     )
 
@@ -423,6 +422,11 @@ class TestGetFeaturesGeoJSONZEndpoint:
             assert len(geom["coordinates"]) == 3, (
                 f"Expected 3 coordinates, got {len(geom['coordinates'])}"
             )
+        assert sorted(f["geometry"]["coordinates"][2] for f in body["features"]) == [
+            100.5,
+            200.0,
+            300.0,
+        ]
 
     async def test_dataset_not_found(self, client, admin_auth_header):
         """Non-existent dataset UUID returns 404."""
@@ -584,3 +588,99 @@ class TestEmbedColumnAllowlist:
         assert {key for f in features for key in f["properties"]} == (
             self.ALL_PROPERTIES
         )
+
+
+class TestGeoJSONZSourceChoice:
+    """Which geometry column a row's GeoJSON is built from."""
+
+    @pytest.fixture
+    async def make_table(self, test_db_session):
+        tables: list[str] = []
+
+        async def make(geom_type: str, geom_value: str, geom_4326_value: str) -> str:
+            table = f"test_zsrc_{uuid.uuid4().hex[:8]}"
+            tables.append(table)
+            await test_db_session.execute(
+                text(
+                    f"CREATE TABLE data.{table} (gid SERIAL PRIMARY KEY, "
+                    f"geom {geom_type}, geom_4326 geometry, name TEXT)"
+                )
+            )
+            await test_db_session.execute(
+                text(
+                    f"INSERT INTO data.{table} (geom, geom_4326, name) "
+                    f"VALUES ({geom_value}, {geom_4326_value}, 'row')"
+                )
+            )
+            await test_db_session.commit()
+            return table
+
+        yield make
+        await test_db_session.rollback()
+        for table in tables:
+            await _cleanup_table(test_db_session, table)
+
+    async def test_a_2d_source_answers_with_geom_4326(
+        self, make_table, test_db_session
+    ):
+        from app.modules.catalog.features.service import get_features_geojson_z
+
+        table = await make_table(
+            "geometry",
+            "ST_SetSRID(ST_MakePoint(1, 2), 4326)",
+            "ST_SetSRID(ST_MakePoint(10, 20), 4326)",
+        )
+        rows, _, _ = await get_features_geojson_z(test_db_session, table)
+        assert rows[0]["geometry"]["coordinates"] == [10, 20]
+        assert rows[0]["properties"] == {"name": "row"}
+
+    async def test_a_curved_2d_source_is_serialized(self, make_table, test_db_session):
+        from app.modules.catalog.features.service import get_features_geojson_z
+
+        table = await make_table(
+            "geometry",
+            "ST_SetSRID('CIRCULARSTRING(0 0, 1 1, 2 0)'::geometry, 4326)",
+            "ST_SetSRID(ST_MakePoint(10, 20), 4326)",
+        )
+        rows, _, _ = await get_features_geojson_z(test_db_session, table)
+        assert rows[0]["geometry"]["coordinates"] == [10, 20]
+
+    async def test_a_geography_source_does_not_break_the_read(
+        self, make_table, test_db_session
+    ):
+        from app.modules.catalog.features.service import get_features_geojson_z
+
+        table = await make_table(
+            "geography",
+            "ST_SetSRID(ST_MakePoint(1, 2), 4326)::geography",
+            "ST_SetSRID(ST_MakePoint(1, 2), 4326)",
+        )
+        rows, _, _ = await get_features_geojson_z(test_db_session, table)
+        assert rows[0]["geometry"]["coordinates"] == [1, 2]
+
+    async def test_a_z_source_in_another_crs_keeps_z_in_wgs84(
+        self, make_table, test_db_session
+    ):
+        from app.modules.catalog.features.service import get_features_geojson_z
+
+        table = await make_table(
+            "geometry",
+            "ST_Transform(ST_SetSRID(ST_MakePoint(10, 20, 5), 4326), 3857)",
+            "ST_SetSRID(ST_MakePoint(10, 20), 4326)",
+        )
+        rows, _, _ = await get_features_geojson_z(test_db_session, table)
+        x, y, z = rows[0]["geometry"]["coordinates"]
+        assert (round(x, 4), round(y, 4), z) == (10, 20, 5)
+
+    async def test_a_curved_z_source_is_linearized(self, make_table, test_db_session):
+        from app.modules.catalog.features.service import get_features_geojson_z
+
+        table = await make_table(
+            "geometry",
+            "ST_SetSRID('CIRCULARSTRING Z(0 0 1, 1 1 2, 2 0 3)'::geometry, 4326)",
+            "ST_SetSRID(ST_MakePoint(10, 20), 4326)",
+        )
+        rows, _, _ = await get_features_geojson_z(test_db_session, table)
+        geometry = rows[0]["geometry"]
+        assert geometry["type"] == "LineString"
+        assert all(len(c) == 3 for c in geometry["coordinates"])

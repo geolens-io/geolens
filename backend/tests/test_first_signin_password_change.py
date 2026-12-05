@@ -1,5 +1,6 @@
 """A user who must change their password can only read their profile, change it and sign out."""
 
+import hashlib
 import uuid
 
 import pytest
@@ -140,7 +141,7 @@ async def test_sso_user_is_never_asked(
     from app.modules.auth.oauth import service as oauth_service
     from app.modules.auth.oauth.schemas import OAuthProviderCreate
 
-    monkeypatch.setattr(settings, "geolens_admin_password_generated", True)
+    monkeypatch.setattr(settings, "geolens_admin_password_generated", "true")
     monkeypatch.setattr(
         oauth_service.REGISTRATION_ENABLED,
         "get_uncached",
@@ -153,6 +154,7 @@ async def test_sso_user_is_never_asked(
             slug=f"sso-{suffix}",
             display_name="SSO",
             provider_type="oidc",
+            discovery_url="https://idp.example.com/.well-known/openid-configuration",
             client_id=f"client-{suffix}",
             client_secret="test-secret",
             enabled=True,
@@ -223,7 +225,7 @@ class _SeedSession:
         return None
 
 
-async def _seed(monkeypatch, *, generated: bool, user_count: int) -> list:
+async def _seed(monkeypatch, *, generated: str, user_count: int) -> list:
     import app.core.db as db_module
     from app.core.config import settings
     from app.modules.auth import seeding
@@ -235,14 +237,36 @@ async def _seed(monkeypatch, *, generated: bool, user_count: int) -> list:
     return [value for value in session.added if isinstance(value, User)]
 
 
-@pytest.mark.parametrize("generated", [True, False])
+def _password_digest(password: str) -> str:
+    # codeql[py/weak-sensitive-data-hashing] Test copy of the installer marker's digest, not password storage
+    return hashlib.sha256(password.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("generated", ["true", "false", ""])
 async def test_seeded_admin_must_change_only_a_generated_password(
     monkeypatch, generated
 ):
     (admin,) = await _seed(monkeypatch, generated=generated, user_count=0)
 
-    assert admin.must_change_password is generated
+    assert admin.must_change_password is (generated == "true")
+
+
+async def test_digest_marker_flags_the_password_it_describes(monkeypatch):
+    from app.core.config import settings
+
+    digest = _password_digest(settings.geolens_admin_password.get_secret_value())
+    (admin,) = await _seed(monkeypatch, generated=digest, user_count=0)
+
+    assert admin.must_change_password is True
+
+
+async def test_digest_marker_ignores_a_replaced_password(monkeypatch):
+    (admin,) = await _seed(
+        monkeypatch, generated=_password_digest("a-different-password"), user_count=0
+    )
+
+    assert admin.must_change_password is False
 
 
 async def test_restart_never_flags_an_existing_admin(monkeypatch):
-    assert await _seed(monkeypatch, generated=True, user_count=1) == []
+    assert await _seed(monkeypatch, generated="true", user_count=1) == []

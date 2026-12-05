@@ -145,7 +145,7 @@ async def test_edited_metadata_surfaces_in_all_standards_outputs(
     ).json()
     assert dcat["dcterms:title"]["@value"] == "RoundTrip Edited Title"
     assert dcat["dcterms:description"]["@value"] == "RoundTrip edited description"
-    assert dcat["dcterms:license"] == patch["license"]
+    assert dcat["dcterms:license"] == {"@id": patch["license"]}
     assert dcat["dcterms:publisher"]["foaf:name"] == "Edited Org"
     assert dcat["dcterms:provenance"]["@value"] == "Re-derived after edit"
     assert dcat["dcterms:accrualPeriodicity"] == "monthly"
@@ -166,7 +166,7 @@ async def test_edited_metadata_surfaces_in_all_standards_outputs(
     ).json()
     assert geodcat["dcterms:title"]["@value"] == "RoundTrip Edited Title"
     assert geodcat["dcterms:description"]["@value"] == "RoundTrip edited description"
-    assert geodcat["dcterms:license"] == patch["license"]
+    assert geodcat["dcterms:license"] == {"@id": patch["license"]}
     assert geodcat["dcterms:provenance"]["rdfs:label"]["@value"] == (
         "Re-derived after edit"
     )

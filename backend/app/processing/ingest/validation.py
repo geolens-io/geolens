@@ -73,6 +73,9 @@ _PARQUET_MAGIC = b"PAR1"
 _FGB_MAGIC_WORD = b"fgb"
 _FGB_MAGIC_SIZE = 8
 
+# A BigTIFF header: byte order, version 43, 8-byte offsets, then a zero pad.
+_BIGTIFF_HEADERS = (b"II+\x00\x08\x00\x00\x00", b"MM\x00+\x00\x08\x00\x00")
+
 # XML byte-order marks, widest first: BOM_UTF32_LE begins with BOM_UTF16_LE,
 # so checking UTF-16 first would read a UTF-32 document as UTF-16.
 _XML_BOMS: tuple[tuple[bytes, str], ...] = (
@@ -1037,6 +1040,10 @@ def validate_file_content(file_path: str, filename: str) -> None:
     allowed = EXTENSION_CONTENT_MAP.get(suffix, set())
 
     if detected in allowed:
+        return
+
+    # puremagic has no little-endian BigTIFF signature.
+    if suffix in (".tif", ".tiff") and header[:8] in _BIGTIFF_HEADERS:
         return
 
     # puremagic may not detect text-based formats; allow if no null bytes.

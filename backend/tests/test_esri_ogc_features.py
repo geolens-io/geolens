@@ -261,6 +261,49 @@ class TestTheArcGISPageChainEnds:
             await _materialise(tmp_path)
 
 
+def _says_more_without_next(page: dict) -> dict:
+    """A page that reports the collection did not fit in it and offers no
+    ``next`` link."""
+    page["links"] = [lnk for lnk in page["links"] if lnk["rel"] != "next"]
+    return page
+
+
+class TestAPageSayingMoreExistsIsNotTheEnd:
+    async def test_a_later_page_saying_so_refuses_the_walk(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        second = _says_more_without_next(
+            _page("items-page-with-next.json", next_offset=8)
+        )
+        _serve(
+            monkeypatch,
+            _esri({0: _page("items-page-with-next.json", next_offset=4), 4: second}),
+        )
+
+        with pytest.raises(ItemFetchFailedError):
+            await _materialise(tmp_path)
+        assert list(tmp_path.iterdir()) == []
+
+    async def test_a_preview_reading_it_has_no_total(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        first = _says_more_without_next(
+            _page("items-page-with-next.json", next_offset=4)
+        )
+        _serve(monkeypatch, _esri({0: first}))
+
+        extract = await materialise_oapif_items(
+            _SERVICE,
+            "0",
+            credential_line=_credential_line(),
+            staging_dir=tmp_path,
+            feature_limit=100,
+        )
+
+        assert extract.features == 4
+        assert extract.total is None
+
+
 class TestOnlyAnArcGISChainCountsItsOwnRemainder:
     async def test_another_server_ending_that_way_is_refused(
         self, monkeypatch, tmp_path

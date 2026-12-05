@@ -938,7 +938,8 @@ async def run_ogrinfo(
     CRS, from JSON output only), and crs_unresolved (True, with srid None, for
     a GeoJSON file that declares a CRS GDAL could not resolve to an EPSG code).
     When multiple layers exist and no layer_name is specified, all_layers lists them.
-    Tries JSON output first (GDAL 3.7+), falls back to text parsing.
+    Tries JSON output first (GDAL 3.7+), falls back to text parsing, which
+    refuses a GeoJSON source because its report names no CRS.
 
     Args:
         original_filename: The user-visible upload filename (not the staging
@@ -1023,6 +1024,13 @@ async def run_ogrinfo(
         )
 
     result = _parse_text_ogrinfo(stdout.decode(errors="replace"))
+    # The text report names no CRS identifier, and without a layer no
+    # geometry type, so a GeoJSON CRS GDAL could not resolve would go
+    # unflagged and import as WGS 84.
+    if result["driver"] == "GeoJSON":
+        raise IngestionError(
+            "Could not read the GeoJSON file's coordinate system from ogrinfo"
+        )
     result["all_layers"] = None
     return await flag_unresolved_crs(file_path, result)
 

@@ -898,11 +898,11 @@ class TestAgainstRealGdal:
     async def test_a_named_collection_with_no_epsg_code_is_judged_by_gdals_crs(
         self, tmp_path, container, crs, unresolved
     ):
-        """GDAL reads the CRS from the collection, below the root the scan
-        reads, and finds no EPSG code; only CRS84 is taken as WGS 84."""
+        """GDAL reads the CRS from the collection and finds no EPSG code; only
+        CRS84 is taken as WGS 84."""
         path = _CONTAINERS[container](tmp_path, _named_collection(crs))
 
-        assert _declares(path) is False
+        assert _declares(path) is bool(unresolved)
         assert await _gdal_srid(path) is None
         for info in (
             await ogr.run_ogrinfo(str(path)),
@@ -910,6 +910,45 @@ class TestAgainstRealGdal:
         ):
             assert (info["layer_name"], info["srid"]) == ("roads", None)
             assert info.get("crs_unresolved") is unresolved
+
+    @pytest.mark.parametrize("container", _CONTAINERS)
+    @pytest.mark.parametrize(
+        "crs",
+        [
+            _LINK,
+            _name("NAD83 / UTM zone 18N"),
+            '{"type":"proj4","properties":{"proj4":"+proj=utm +zone=18"}}',
+        ],
+        ids=["link", "unknown-name", "proj4"],
+    )
+    async def test_a_named_collection_with_a_crs_gdal_cannot_read_is_unresolved(
+        self, tmp_path, container, crs
+    ):
+        """GDAL falls back to EPSG:4326 for the collection's own ``crs``, so
+        only the scan can tell it from WGS 84."""
+        path = _CONTAINERS[container](tmp_path, _named_collection(crs))
+
+        assert await _gdal_srid(path) == 4326
+        for info in (
+            await ogr.run_ogrinfo(str(path)),
+            await ogr.run_ogrinfo_preview(str(path)),
+        ):
+            assert (info["layer_name"], info["srid"]) == ("roads", None)
+            assert info.get("crs_unresolved") is True
+
+    async def test_a_crs_property_of_another_member_is_not_the_layers_crs(
+        self, tmp_path
+    ):
+        """A feature's own ``crs`` property sits in a member that is not the
+        layer, and GDAL does not read it."""
+        feature = (
+            '{"type":"Feature","properties":{"crs":"EPSG:27700"},'
+            '"geometry":{"type":"Point","coordinates":[1,2]}}'
+        )
+        path = _geojson(tmp_path, feature.encode())
+
+        info = await ogr.run_ogrinfo(str(path))
+        assert (info["srid"], info.get("crs_unresolved")) == (4326, None)
 
     async def test_the_text_report_leaves_a_layer_with_no_epsg_code_to_the_scan(
         self, tmp_path
@@ -962,7 +1001,7 @@ async def test_only_a_reported_crs_id_settles_a_layer_without_the_scan(
     monkeypatch.setattr(
         geojson_crs,
         "declares_other_crs",
-        lambda file_path, deadline: scans.append(file_path) or False,
+        lambda file_path, deadline, layer_name=None: scans.append(file_path) or False,
     )
     reported = {**_SCANNED, "srid": None, "crs_id": crs_id}
     info = await geojson_crs.flag_unresolved_crs("roads.geojson", reported)
@@ -983,7 +1022,7 @@ class _Scans:
         self.release: dict[str, asyncio.Event] = {}
         self.deadlines: dict[str, float] = {}
 
-    async def run(self, fn, file_path: str, deadline: float) -> bool:
+    async def run(self, fn, file_path: str, deadline: float, layer_name=None) -> bool:
         self.order.append(("start", file_path))
         self.deadlines[file_path] = deadline
         await self.release.setdefault(file_path, asyncio.Event()).wait()
@@ -1115,7 +1154,7 @@ class TestOneScanAtATime:
         order: list[tuple[str, str]] = []
         running, let_go = asyncio.Event(), threading.Event()
 
-        def _scan(file_path: str, deadline: float) -> bool:
+        def _scan(file_path: str, deadline: float, layer_name=None) -> bool:
             order.append(("start", file_path))
             if file_path == "a":
                 loop.call_soon_threadsafe(running.set)
@@ -1431,7 +1470,7 @@ class TestTheDoors:
         """Neither answer is given: the preview is refused and the import
         fails, through the error ogrinfo's own timeout raises."""
 
-        def _timed_out(file_path, deadline):
+        def _timed_out(file_path, deadline, layer_name=None):
             assert deadline <= time.monotonic() + geojson_crs.CRS_SCAN_TIMEOUT_SECONDS
             raise geojson_crs.CrsScanTimedOut
 
@@ -1867,3 +1906,104 @@ class TestTheDoors:
         else:
             _, effective_srid, _ = await detect()
             assert effective_srid == srid
+
+
+@needs_gdal
+@pytest.mark.anyio
+async def test_a_geojson_source_is_refused_when_only_the_text_report_is_readable(
+    tmp_path, monkeypatch
+):
+    """The text report names no CRS, so a GeoJSON source whose JSON report is
+    unreadable fails the read rather than importing as WGS 84."""
+    path = _geojson(
+        tmp_path,
+        _collection(before=f'"crs":{_UNRESOLVED_DECLARATIONS["esri-code"][0]},'),
+    )
+    real = asyncio.create_subprocess_exec
+
+    async def json_report_unreadable(*argv, **kwargs):
+        if "-json" in argv:
+            return await real("printf", "not json", **kwargs)
+        return await real(*argv, **kwargs)
+
+    monkeypatch.setattr(ogr.asyncio, "create_subprocess_exec", json_report_unreadable)
+
+    with pytest.raises(ogr.IngestionError):
+        await ogr.run_ogrinfo(str(path))
+
+
+def test_the_layer_check_reads_a_bounded_tail_however_many_members_precede(
+    monkeypatch,
+):
+    """Each object opening at the root looks back over a bounded context, so
+    a chunk full of root members costs time in proportion to its size."""
+    contexts: list[int] = []
+    real = geojson_crs._RootScan._is_layer
+
+    def spy(self, context):
+        contexts.append(len(context))
+        return real(self, context)
+
+    monkeypatch.setattr(geojson_crs._RootScan, "_is_layer", spy)
+    members = ",".join(f'"k{n}":{{}}' for n in range(3000))
+    document = ('{"crs":null,%s,"type":"FeatureCollection"}' % members).encode()
+
+    scan = geojson_crs._RootScan(len(document), "roads")
+    scan.feed(document)
+
+    assert len(contexts) == 3000
+    assert max(contexts) <= 2 * geojson_crs._HISTORY_BYTES
+
+
+@needs_gdal
+@pytest.mark.anyio
+async def test_only_the_reported_layers_collection_decides_the_flag(tmp_path):
+    """With two collections, the one ogrinfo reports is the one whose ``crs``
+    counts."""
+    document = (
+        '{"wrap":{"type":"FeatureCollection","crs":%s,"features":[%s]},'
+        '"x":{"type":"FeatureCollection","features":[%s]}}'
+        % (_name("NAD83 / UTM zone 18N"), _FEATURE, _FEATURE)
+    ).encode()
+    path = _geojson(tmp_path, document)
+
+    for layer, unresolved in (("wrap", True), ("x", None)):
+        for info in (
+            await ogr.run_ogrinfo(str(path), layer_name=layer),
+            await ogr.run_ogrinfo_preview(str(path), layer_name=layer),
+        ):
+            assert info["layer_name"] == layer
+            assert info.get("crs_unresolved") is unresolved
+
+
+def test_a_layer_key_too_long_to_read_is_followed():
+    """A key longer than the lookback can't be matched to the layer, so the
+    object it names is followed rather than skipped."""
+    key = "a" * 1100
+    pad = '"pad":{"type":"FeatureCollection","features":[]},' + "".join(
+        f'"m{n}":1,' for n in range(400)
+    )
+    document = (
+        '{%s"%s":{"type":"FeatureCollection","crs":%s,"features":[]}}'
+        % (pad, key, _LINK)
+    ).encode()
+
+    scan = geojson_crs._RootScan(len(document), key)
+    for at in range(0, len(document), 3000):
+        scan.feed(document[at : at + 3000])
+
+    assert scan.answer() is True
+
+
+def test_every_crs_member_of_the_layers_object_counts():
+    """A WGS 84 repeat after a link in the layer's object doesn't cancel the
+    link, so the import is refused rather than read in a CRS it may not mean."""
+    document = (
+        '{"wrap":{"type":"FeatureCollection","crs":%s,"crs":%s,"features":[]}}'
+        % (_LINK, _name("EPSG:4326"))
+    ).encode()
+
+    scan = geojson_crs._RootScan(len(document), "wrap")
+    scan.feed(document)
+
+    assert scan.answer() is True

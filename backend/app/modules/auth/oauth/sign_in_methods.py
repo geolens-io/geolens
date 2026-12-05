@@ -2,23 +2,41 @@
 
 from __future__ import annotations
 
+from typing import Protocol
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.edition import is_enterprise
 from app.core.persistent_config import PASSWORD_LOGIN_ENABLED
 from app.modules.auth.oauth.models import OAuthProvider
-from app.modules.auth.oauth.service import get_enabled_providers
+from app.modules.auth.oauth.service import (
+    get_enabled_providers,
+    has_authorization_endpoint,
+)
+
+
+class _SignInCandidate(Protocol):
+    @property
+    def provider_type(self) -> str: ...
+    @property
+    def discovery_url(self) -> str | None: ...
+    @property
+    def authorize_url(self) -> str | None: ...
+
+
+def offered_at_sign_in(provider: _SignInCandidate) -> bool:
+    """Whether a sign-in page offers ``provider`` when it is enabled."""
+    # The SAML sign-in route ships with the Enterprise runtime only.
+    if provider.provider_type == "saml" and not is_enterprise():
+        return False
+    return has_authorization_endpoint(
+        provider.provider_type, provider.discovery_url, provider.authorize_url
+    )
 
 
 async def get_public_providers(db: AsyncSession) -> list[OAuthProvider]:
     """Enabled providers a sign-in page may offer."""
-    # The SAML sign-in route ships with the Enterprise runtime only.
-    saml_available = is_enterprise()
-    return [
-        p
-        for p in await get_enabled_providers(db)
-        if p.provider_type != "saml" or saml_available
-    ]
+    return [p for p in await get_enabled_providers(db) if offered_at_sign_in(p)]
 
 
 async def list_sign_in_methods(db: AsyncSession) -> list[str]:

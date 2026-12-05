@@ -916,6 +916,7 @@
     "mapSaved": "Map saved",
     "mapSavedAfterRemoteChange": "Saved. Some layers had already changed in another session, so those edits were skipped.",
     "saveConflictReload": "This map changed in another session. Reload the map to get the latest version, then save again.",
+    "layerChangeConflictReload": "This map changed in another session. Reload the map to get the latest version, then try again.",
     "saveFailed": "Failed to save map",
     "saveFailedWithDetail": "Failed to save map: {{detail}}",
     "layerRemoved": "Layer removed",

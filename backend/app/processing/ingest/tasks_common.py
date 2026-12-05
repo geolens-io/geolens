@@ -1211,7 +1211,9 @@ async def install_candidate_table(
 
     from app.platform.jobs.heartbeat import previous_version_table
     from app.processing.ingest.metadata import _qtable
+    from app.platform.dataset_origin import geolens_owns_live_relation
     from app.processing.ingest.previous_version import (
+        forget_kept_versions,
         kept_tables_to_drop,
         refuse_dependent_relations,
         require_free_previous_version_name,
@@ -1251,16 +1253,22 @@ async def install_candidate_table(
     )
     # A partitioned table's partitions would keep their own names under the
     # renamed parent, where discovery lists them and registration accepts
-    # them, so a replacement drops it rather than keeping it.
-    keeps_live = live_exists and not (live_partitioned and restoring is None)
+    # them, so a replacement drops one GeoLens made rather than keeping it.
+    # A registered one and its partitions are the operator's, and are kept.
+    keeps_live = live_exists and not (
+        live_partitioned
+        and restoring is None
+        and await geolens_owns_live_relation(session, dataset, schema=_tenant_schema)
+    )
     if keeps_live:
         await require_free_previous_version_name(
             session, dataset, keep, schema=_tenant_schema
         )
 
-    dropped = await kept_tables_to_drop(
+    dropped, detached, vacant = await kept_tables_to_drop(
         session, dataset, keeping=keeps_live, restoring=restoring
     )
+    await forget_kept_versions(session, dataset, detached, vacant=vacant)
     locked = (table_name, *([candidate] if restoring is not None else []), *dropped)
 
     # The swap DDL runs in SAVEPOINTs with a single retry on lock_timeout.

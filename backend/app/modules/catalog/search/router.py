@@ -336,8 +336,7 @@ async def _handle_search(
             matched_all_types += await _collection_total()
 
     if collections_paginated:
-        # Collections follow the datasets counted, not numberMatched's
-        # full-window sentinel, or they would start one position late.
+        # Collections follow the datasets counted.
         collection_offset = max(0, params.offset - dataset_page.counted)
         collection_limit = max(
             0, min(params.limit - len(features), collection_total - collection_offset)
@@ -394,7 +393,6 @@ async def _handle_search(
 
     pagination_total = total + collection_total if collections_paginated else total
     if collections_paginated and len(datasets) < params.limit:
-        # Past the datasets the sentinel no longer stands for a further page.
         pagination_total = dataset_page.counted + collection_total
     if params.offset + params.limit < pagination_total:
         links.append(

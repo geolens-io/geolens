@@ -253,6 +253,41 @@ class TestOperatorDiagnostics:
         assert {startup["op"], bad_data["op"], killed["op"]} == {"metadata"}
 
 
+class TestBigTiffUpload:
+    async def test_a_bigtiff_upload_previews_as_a_raster(
+        self, client, admin_auth_header, tmp_path
+    ) -> None:
+        path = tmp_path / "big.tif"
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=16,
+            height=16,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4326",
+            transform=from_bounds(0, 0, 1, 1, 16, 16),
+            BIGTIFF="YES",
+        ) as dst:
+            dst.write(np.ones((1, 16, 16), dtype="uint8"))
+        data = path.read_bytes()
+        assert data[:8] == b"II+\x00\x08\x00\x00\x00"
+
+        resp = await client.post(
+            "/ingest/upload",
+            files={"file": ("big.tif", data, "image/tiff")},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code in (200, 201), resp.text
+        job_id = resp.json()["job_id"]
+
+        resp = await client.post(f"/ingest/preview/{job_id}", headers=admin_auth_header)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["width"] == 16
+        assert resp.json()["crs_epsg"] == 4326
+
+
 class TestCallersRefuseOnTime:
     async def test_the_preview_answers_422_before_the_proxy_gives_up(
         self, client, admin_auth_header, test_db_session, monkeypatch, tmp_path

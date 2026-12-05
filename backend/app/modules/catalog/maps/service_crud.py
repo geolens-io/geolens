@@ -532,6 +532,7 @@ async def update_map(
         layers is not None
         or dashboard_config is not _UNSET
         or expected_updated_at is not None
+        or visibility is not None
     ):
         await lock_map_layers(session, map_id)
     # The caller loaded this map before any lock; the merges below need the
@@ -704,7 +705,7 @@ async def _saved_dashboard(
             layer_ids={layer.id for layer in layers},
             hidden_layer_ids=hidden,
             filter_refusals=await widget_filter_refusals(
-                session, config, layers, hidden
+                session, config, layers, hidden, saved, before
             ),
         )
     if before is not None:

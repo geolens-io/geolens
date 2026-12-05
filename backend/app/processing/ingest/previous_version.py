@@ -13,7 +13,8 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.platform.relations import dependent_relations, relation_present
+from app.platform.dataset_origin import geolens_may_drop
+from app.platform.relations import dependent_relations, relation_kind, relation_present
 from app.platform.source_geometry_columns import (
     recorded_geometry_selection,
     selection_fields,
@@ -66,37 +67,41 @@ async def refuse_dependent_relations(
 
 async def kept_versions(
     session: AsyncSession, dataset_id: Any
-) -> list[tuple[int, str]]:
-    """The dataset's kept versions as ``(version number, table)``, newest first."""
+) -> list[tuple[int, str, str | None]]:
+    """The dataset's kept versions as ``(version number, table, source format)``, newest first."""
     rows = await session.execute(
         text(
-            "SELECT version_number, kept_table FROM catalog.dataset_versions "
+            "SELECT version_number, kept_table, source_format "
+            "FROM catalog.dataset_versions "
             "WHERE dataset_id = :dataset_id AND kept_table IS NOT NULL "
             "ORDER BY version_number DESC"
         ),
         {"dataset_id": dataset_id},
     )
-    return [(number, table) for number, table in rows.all()]
+    return [(number, table, source_format) for number, table, source_format in rows]
 
 
 async def kept_tables_to_drop(
     session: AsyncSession, dataset: Any, *, keeping: bool, restoring: int | None
-) -> list[str]:
-    """The kept tables a swap drops, oldest first past ``PREVIOUS_VERSIONS_KEPT``.
+) -> tuple[list[str], list[tuple[int, str]], list[int]]:
+    """The kept tables a swap drops, the ``(version, table)`` it detaches and the versions found vacant, past ``PREVIOUS_VERSIONS_KEPT``.
 
     ``keeping`` says whether the swap keeps the live table, which counts as
     the newest; ``restoring`` is the kept version it publishes, which no
     longer counts. A table a catalog dataset uses as its own is never
-    dropped; the stamp forgets it as a kept version.
+    dropped; the stamp forgets it as a kept version. A relation a
+    registration brought is detached: :func:`forget_kept_versions` forgets
+    it and it stays where it is. A version whose name is vacant is forgotten
+    with no DDL, which a relation taking the name since the read would meet.
     """
     from app.core.persistent_config import PREVIOUS_VERSIONS_KEPT
 
     # Uncached: a stale lower limit would drop versions an admin just chose to keep.
     limit = await PREVIOUS_VERSIONS_KEPT.get_uncached(session)
     retained = [
-        table
-        for number, table in await kept_versions(session, dataset.id)
-        if number != restoring
+        version
+        for version in await kept_versions(session, dataset.id)
+        if version[0] != restoring
     ]
     past = retained[max(limit - int(keeping), 0) :]
     claimed = set(
@@ -105,10 +110,72 @@ async def kept_tables_to_drop(
                 "SELECT table_name FROM catalog.datasets "
                 "WHERE table_name = ANY(CAST(:names AS text[]))"
             ),
-            {"names": past},
+            {"names": [table for _, table, _ in past]},
         )
     )
-    return [table for table in past if table not in claimed]
+    schema = _current_tenant_schema()
+    dropped: list[str] = []
+    detached: list[tuple[int, str]] = []
+    vacant: list[int] = []
+    for number, table, source_format in past:
+        if table in claimed:
+            continue
+        relkind = await relation_kind(session, schema, table)
+        if relkind is None:
+            vacant.append(number)
+        elif geolens_may_drop(relkind, source_format):
+            dropped.append(table)
+        else:
+            detached.append((number, table))
+    return dropped, detached, vacant
+
+
+_FORGET_VERSION = text(
+    "UPDATE catalog.dataset_versions SET kept_table = NULL, "
+    "kept_at = NULL, kept_bytes = NULL, kept_refreshed_at = NULL "
+    "WHERE dataset_id = :dataset_id AND version_number = :number"
+)
+
+
+async def forget_kept_versions(
+    session: AsyncSession,
+    dataset: Any,
+    detached: list[tuple[int, str]],
+    *,
+    vacant: list[int],
+) -> None:
+    """Stop keeping each ``(version, table)`` and each vacant version as the dataset's.
+
+    Each detach leaves its relation in place and is logged and audited with
+    its schema-qualified name, the only place an operator can find it:
+    discovery hides kept names.
+    """
+    from app.platform.audit import AuditEvent, audit_emit
+
+    for number in vacant:
+        await session.execute(
+            _FORGET_VERSION, {"dataset_id": dataset.id, "number": number}
+        )
+    schema = _current_tenant_schema()
+    for number, table in detached:
+        await session.execute(
+            _FORGET_VERSION, {"dataset_id": dataset.id, "number": number}
+        )
+        relation = f"{schema}.{table}"
+        structlog.get_logger().info(
+            "previous_version_detached", dataset_id=str(dataset.id), relation=relation
+        )
+        # The replacement's limit detaches it, not a request, so no user.
+        await audit_emit(
+            session,
+            AuditEvent(
+                user_id=None,
+                action="dataset.previous_version_detached",
+                resource_type="dataset",
+                resource_id=dataset.id,
+                details={"version_number": number, "relation": relation},
+            ),
+        )
 
 
 def _name_taken(dataset: Any) -> PreviousVersionNameTaken:
@@ -186,6 +253,41 @@ _RECORD_LIVE_VERSION = text(
     RETURNING geometry_columns
     """
 )
+
+_VERSION_ORIGIN = text(
+    "SELECT source_format, column_info IS NOT NULL AS recorded, "
+    "restored_from_version FROM catalog.dataset_versions "
+    "WHERE dataset_id = :dataset_id AND version_number = :version"
+)
+
+
+async def restores_a_registration(
+    session: AsyncSession, dataset_id: Any, version_number: int
+) -> bool:
+    """Whether a version's data is a registered relation, followed back through restores.
+
+    The version that first held the data must record no format and the
+    dataset's columns: a row a migration wrote for a version kept before rows
+    recorded their source also has no format, and could be a file's. A
+    restore copies its source's format and the dataset's columns, so only that
+    first row can tell. A broken or looping chain answers no.
+    """
+    seen: set[int] = set()
+    number: int | None = version_number
+    while number is not None and number not in seen:
+        seen.add(number)
+        row = (
+            await session.execute(
+                _VERSION_ORIGIN, {"dataset_id": dataset_id, "version": number}
+            )
+        ).first()
+        if row is None or row.source_format is not None:
+            return False
+        if row.restored_from_version is None:
+            return row.recorded
+        number = row.restored_from_version
+    return False
+
 
 _VERSION_GEOMETRY_COLUMNS = text(
     "SELECT geometry_columns, restored_from_version FROM catalog.dataset_versions "

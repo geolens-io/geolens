@@ -47,6 +47,7 @@ from app.processing.ingest.publish_followups import run_owed_publish_followups
 from app.processing.ingest.tasks import ingest_pointcloud, task_app
 from app.processing.raster.models import DatasetAsset
 from tests.factories import create_dataset, create_user, get_user_id
+from tests.test_import_commit_admission import read_before_the_upload_was_bound
 from tests.pointcloud_files import copc, copc_nodes, reframed, scrambled, two_ends
 from tests.test_pointcloud_decode_child import _burning_decoder
 from tests.test_publish_followups import followups as followups
@@ -550,6 +551,25 @@ async def test_the_size_is_checked_again_at_commit(
     assert resp.status_code == 413, resp.text
     assert queued == []
     assert (await load_job(test_db_session, job_id)).status == "pending"
+
+
+async def test_a_commit_that_read_the_job_before_its_file_was_bound_is_refused(
+    client: AsyncClient, test_db_session, uploader, queued
+) -> None:
+    """The commit is refused and the job stays pending; a retry sizes the bound file."""
+    headers, _ = uploader
+    job_id = (await upload(client, headers)).json()["job_id"]
+
+    with _quota(len(_CLOUD) - 1):
+        with read_before_the_upload_was_bound():
+            raced = await commit(client, headers, job_id)
+        assert raced.status_code == 400, raced.text
+        assert (await load_job(test_db_session, job_id)).status == "pending"
+
+        retried = await commit(client, headers, job_id)
+
+    assert retried.status_code == 413, retried.text
+    assert queued == []
 
 
 async def test_another_user_cannot_preview_a_point_cloud(

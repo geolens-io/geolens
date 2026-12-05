@@ -50,6 +50,7 @@ from app.platform.analysis_sql import (
 from app.processing.analysis.layer_filter import narrow_analysis_inputs
 from app.processing.analysis.provenance import apply_analysis_provenance
 from app.core.failure_reason import FixedReason
+from app.platform.catalog_locks import bounded_row_lock
 from app.platform.jobs import ledger
 from app.platform.sql_text import quote_ident_for_text
 from app.platform.jobs.heartbeat import (
@@ -213,11 +214,9 @@ async def _fail_cancelled_job(
 ) -> None:
     """Bookkeeping for a materialize cancelled mid-run, on a fresh session.
 
-    Fenced on the attempt token FIRST: a successful fence proves the row was
-    still 'running', so the registration commit has not happened and any
-    committed output table is an unregistered orphan — safe to drop. If the
-    fence misses, the job already reached a terminal state, and the table is
-    dropped only when the adoption probe proves no dataset registered it.
+    Fenced on the attempt token FIRST, so a terminal state another actor set
+    is never overwritten. Either way the table is dropped only when the
+    adoption probe proves no dataset registered it.
     """
     from app.core.db import async_session
 
@@ -250,25 +249,18 @@ async def _fail_cancelled_job(
         # for the sweep rather than probed: leak over loss.
         if fenced is None:
             return
+        # Probed whether or not the fence held: an operator can register the
+        # committed table before this attempt does. A probe that errors leaks
+        # the table.
+        await drop_unadopted_analysis_output(
+            session,
+            out_table=out_table,
+            schema=schema,
+            job_id=job_id,
+            owner_job_uuid=uuid.UUID(job_id),
+        )
         if not fenced:
-            # A swept row leaves an unregistered orphan. No adopting dataset row
-            # means the DROP is safe; a probe that errors leaks the table.
-            await drop_unadopted_analysis_output(
-                session,
-                out_table=out_table,
-                schema=schema,
-                job_id=job_id,
-                owner_job_uuid=uuid.UUID(job_id),
-            )
             return
-        if out_table is not None:
-            try:
-                await session.execute(
-                    text(f'DROP TABLE IF EXISTS "{schema}"."{out_table}"')
-                )
-                await session.commit()
-            except Exception:  # broad: best-effort cleanup of the partial table
-                await session.rollback()
     ANALYSIS_JOBS.labels(operation=operation, status="failed").inc()
 
 
@@ -612,47 +604,53 @@ async def _complete_job_for_attempt(
         return
     logger.warning("analysis.complete_write_superseded", job_id=job_id)
     # The output table is durable from the build commit and this attempt's
-    # registration is rolled back, so gate the drop on the adoption probe and
-    # prefer leaking over dropping live storage.
-    adopted = True
-    try:
-        adopted = await _output_table_adopted(session, out_table)
-    except Exception:  # broad: prefer leak over loss
-        logger.warning("analysis.adoption_probe_failed", job_id=job_id)
-        await session.rollback()
-    if not adopted:
-        try:
-            await session.execute(
-                text(f'DROP TABLE IF EXISTS "{schema}"."{out_table}"')
-            )
-            await session.commit()
-        except Exception:  # broad: best-effort cleanup of the orphaned output
-            await session.rollback()
+    # registration is rolled back, so the drop is gated on adoption.
+    await drop_unadopted_analysis_output(
+        session,
+        out_table=out_table,
+        schema=schema,
+        job_id=job_id,
+        owner_job_uuid=uuid.UUID(job_id),
+    )
 
 
 async def _output_table_adopted(session: AsyncSession, out_table: str) -> bool:
-    """Whether a dataset row has adopted ``out_table``.
+    """Whether a dataset row has adopted ``out_table``, or a detach released it.
+
+    A detach deletes the dataset row of a table GeoLens does not own and keeps
+    the table, recording it in ``catalog.detached_relations``; that table is
+    the operator's, so it counts as adopted.
 
     Index-backed: ``catalog.datasets`` carries two partial unique indexes on
-    ``table_name`` (global and per-tenant). Tenant-scoped in multi_tenant, the
-    same way the ingest discover query is, because an unscoped probe could
-    match another tenant's dataset of the same name and skip a legitimate drop.
-    With no tenant context in multi_tenant it reports adopted, so the caller
-    leaks a table rather than dropping one it cannot attribute.
+    ``table_name`` (global and per-tenant), and ``detached_relations`` one.
+    Tenant-scoped in multi_tenant, the same way the ingest discover query is,
+    because an unscoped probe could match another tenant's row of the same
+    name and skip a legitimate drop. With no tenant context in multi_tenant it
+    raises, so the cleanup keeps the table and leaves the name for a retry
+    rather than settling a question it cannot answer.
+
+    Runs under the cleanup's lock bound, kept for the rest of the transaction,
+    so a lock on either catalog table fails the cleanup instead of holding it.
     """
     tid = current_tenant_var.get() if is_multi_tenant() else None
-    if is_multi_tenant():
-        if tid is None:
-            return True
-        stmt = text(
-            "SELECT 1 FROM catalog.datasets"
-            " WHERE table_name = :out AND tenant_id = :tenant_id"
-        ).bindparams(out=out_table, tenant_id=tid)
-    else:
-        stmt = text(
-            "SELECT 1 FROM catalog.datasets WHERE table_name = :out"
-        ).bindparams(out=out_table)
-    return (await session.execute(stmt)).first() is not None
+    if is_multi_tenant() and tid is None:
+        raise RuntimeError("no tenant context for the adoption probe")
+    scope = " AND tenant_id = :tenant_id" if tid is not None else ""
+    stmt = text(
+        f"SELECT 1 FROM catalog.datasets WHERE table_name = :out{scope}"
+        f" UNION ALL SELECT 1 FROM catalog.detached_relations"
+        f" WHERE table_name = :out{scope} LIMIT 1"
+    ).bindparams(out=out_table)
+    if tid is not None:
+        stmt = stmt.bindparams(tenant_id=tid)
+    result = await bounded_row_lock(
+        session,
+        stmt,
+        message="The analysis output's catalog rows are in use.",
+        lock_timeout=CLEANUP_LOCK_TIMEOUT,
+        reset=False,
+    )
+    return result.first() is not None
 
 
 def recorded_analysis_output_tables(user_metadata: object) -> tuple[str, ...]:
@@ -805,6 +803,10 @@ async def resolve_analysis_output_table(
 _ANALYSIS_TABLE_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
+# How long the cleanup waits for its table lock before leaving the table to the
+# next sweep.
+CLEANUP_LOCK_TIMEOUT = "5s"
+
 # Answers from `drop_unadopted_analysis_output` that can never change. A caller
 # may forget the table's name only on one of these, because that name is the
 # last durable pointer to it; "failed" is retryable.
@@ -831,10 +833,12 @@ async def drop_unadopted_analysis_output(
     is interpolated into DDL, which takes no bind parameters.
 
     Returns which of ``skipped``/``invalid``/``adopted``/``dropped``/``failed``
-    it established. The sweeps clear the recorded name on that answer, and the
-    name is the last durable pointer to the table, so a probe that raises is
-    "failed", not "adopted": leaking is right for whether to DROP, but wrong
-    for whether the question is settled.
+    it established; a table already gone is ``dropped``. The sweeps clear the
+    recorded name on that answer, and the name is the last durable pointer to
+    the table, so a probe that raises is "failed", not "adopted": leaking is
+    right for whether to DROP, but wrong for whether the question is settled.
+    A session that arrives inside a transaction is "failed" too, since its
+    isolation level is already fixed.
     """
     if out_table is None:
         return "skipped"
@@ -847,16 +851,57 @@ async def drop_unadopted_analysis_output(
     if not analysis_output_table_belongs_to(out_table, owner_job_uuid):
         logger.warning("analysis.output_table_not_owned", job_id=job_id)
         return "invalid"
+    out_ref = f'"{schema}"."{out_table}"'
+    if session.in_transaction():
+        # The isolation level below only applies to a new connection; an open
+        # one would keep its own and only draw a warning.
+        logger.warning("analysis.cleanup_session_in_transaction", job_id=job_id)
+        return "failed"
     try:
+        # Set on BEGIN, not inherited: under a REPEATABLE READ default the probe
+        # after the lock wait would reuse the first probe's snapshot and miss a
+        # registration that committed during the wait.
+        await session.connection(
+            execution_options={"isolation_level": "READ COMMITTED"}
+        )
+        # Unlocked first, so a live dataset's readers never queue behind this.
+        if await _output_table_adopted(session, out_table):
+            await session.rollback()
+            return "adopted"
+        # Schema and name as separate binds: the tenant hook routes a statement
+        # by its schema-named binds, and the login role cannot see a tenant
+        # schema.
+        exists = await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c"
+                " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+                " WHERE n.nspname = :schema AND c.relname = :table_name)"
+            ).bindparams(schema=schema, table_name=out_table)
+        )
+        if not exists:
+            await session.rollback()
+            return "dropped"
+        # A registration in flight holds a lock on the table from its first
+        # read until it commits, so the second probe runs only once this lock
+        # is held. A reader that keeps it longer fails this pass and leaves the
+        # name for the next sweep.
+        await bounded_row_lock(
+            session,
+            text(f"LOCK TABLE {out_ref} IN ACCESS EXCLUSIVE MODE"),
+            message="The analysis output table is in use.",
+            lock_timeout=CLEANUP_LOCK_TIMEOUT,
+            reset=False,
+        )
         adopted = await _output_table_adopted(session, out_table)
     except Exception:  # broad: prefer leak over loss
         logger.warning("analysis.adoption_probe_failed", job_id=job_id)
         await session.rollback()
         return "failed"
     if adopted:
+        await session.rollback()
         return "adopted"
     try:
-        await session.execute(text(f'DROP TABLE IF EXISTS "{schema}"."{out_table}"'))
+        await session.execute(text(f"DROP TABLE IF EXISTS {out_ref}"))
         await session.commit()
     except Exception:  # broad: best-effort cleanup of the orphan
         await session.rollback()
@@ -879,11 +924,8 @@ async def _mark_job_failed(
 
     Fenced on the attempt token FIRST, mirroring ``_fail_cancelled_job``: a
     plain ORM write could overwrite a terminal state some other actor already
-    set. A successful fence proves the row was still 'running', so the
-    registration commit has not happened and any committed output table is an
-    unregistered orphan — safe to drop. If the fence misses, the row is left
-    alone and the table is dropped only when the adoption probe proves no
-    dataset registered it.
+    set. Whether or not the fence holds, the table is dropped only when the
+    adoption probe proves no dataset registered it.
     """
     await session.rollback()
     # Armed after that rollback: `SET LOCAL` dies with the transaction it ends.
@@ -901,25 +943,18 @@ async def _mark_job_failed(
         return
     if not fenced:
         logger.warning("analysis.failed_write_superseded", job_id=job_id)
-        # Another actor set a terminal state, but only a completed job has
-        # adopted the table. Probe first; a probe that errors leaks the table.
-        await drop_unadopted_analysis_output(
-            session,
-            out_table=out_table,
-            schema=schema,
-            job_id=job_id,
-            owner_job_uuid=uuid.UUID(job_id),
-        )
-        return
-    if out_table is not None:
-        try:
-            await session.execute(
-                text(f'DROP TABLE IF EXISTS "{schema}"."{out_table}"')
-            )
-            await session.commit()
-        except Exception:  # broad: best-effort cleanup of the partial table
-            await session.rollback()
-    ANALYSIS_JOBS.labels(operation=operation, status="failed").inc()
+    # Probed on both branches: a won fence says this attempt registered
+    # nothing, not that nobody else did, and the committed table can be
+    # registered by an operator before this attempt's own registration fails.
+    await drop_unadopted_analysis_output(
+        session,
+        out_table=out_table,
+        schema=schema,
+        job_id=job_id,
+        owner_job_uuid=uuid.UUID(job_id),
+    )
+    if fenced:
+        ANALYSIS_JOBS.labels(operation=operation, status="failed").inc()
 
 
 async def _list_carry_columns(
@@ -1120,6 +1155,13 @@ async def _materialize(
             heartbeat = asyncio.create_task(
                 maintain_ingest_job_heartbeat(job.id, attempt_id)
             )
+            # Armed before the first probe: a source held by a replace or an
+            # ALTER would otherwise park this job at its first read with the
+            # heartbeat keeping the lease, and its slot, alive. It lasts until
+            # the commit after ANALYZE, CTAS included.
+            await session.execute(
+                text(f"SET LOCAL statement_timeout = '{materialize_timeout()}'")
+            )
             port = get_processing_port()
             Dataset = port.get_dataset_orm_class()
             result = await session.execute(
@@ -1234,9 +1276,6 @@ async def _materialize(
                 join_table_ref=join_table_ref,
                 join_fields=join_fields,
                 mask_carry_cols=mask_carry_cols,
-            )
-            await session.execute(
-                text(f"SET LOCAL statement_timeout = '{materialize_timeout()}'")
             )
             await _apply_materialize_work_mem(session)
             if operation == "dissolve":

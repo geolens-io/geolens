@@ -14,8 +14,10 @@ there. Otherwise the second read follows the document as far as the last such
 text and keeps the root object's ``crs`` members, read as GDAL reads them:
 names match without regard to ASCII case and end at an escaped NUL, a
 repeated name keeps its first position and its last value, and the first
-match is the one used. Text GDAL would take as a comment is not followed;
-such a document counts as declaring another CRS.
+match is the one used. In a root member's object that holds the layer ogrinfo
+reported, every ``crs`` member counts, so one that declares another CRS does
+even when a later repeat declares WGS 84. Text GDAL would take as a comment is
+not followed; such a document counts as declaring another CRS.
 """
 
 from __future__ import annotations
@@ -210,16 +212,34 @@ def _string_end(data: bytes, pos: int, quote: int) -> int:
     return match.end() if match else pos
 
 
+# How much of the text before a token is kept to read the member name in
+# front of an object; a longer name is not read and the object is followed.
+_HISTORY_BYTES = 1024
+
+
 class _RootScan:
-    """One pass over a JSON document, keeping only its root ``crs`` members.
+    """One pass over a JSON document, keeping only its root ``crs`` members
+    and those of a root member's object that GDAL may read as a layer.
+
+    GDAL reads a layer from an object below the root, named by the member
+    that holds it, and takes the ``crs`` of that object. ``layer_name`` is the
+    layer ogrinfo reported; None follows every such object.
 
     ``stop`` is the offset past which no ``crs`` name can start. The pass is
     done when it gets there with no member half read, or when the root object
     closes first.
     """
 
-    def __init__(self, stop: int) -> None:
+    def __init__(self, stop: int, layer_name: str | None = None) -> None:
         self.stop = stop
+        self.layer_name = layer_name
+        # Whether the object being read at depth 2 is a root member's value
+        # that may be the layer.
+        self.layer_object = False
+        self.history = b""
+        # Whether each such object's ``crs`` declares a CRS other than WGS 84.
+        self.nested: list[bool] = []
+        self.capture_depth = 1
         self.offset = 0
         self.depth = 0
         self.done = False
@@ -239,6 +259,7 @@ class _RootScan:
             self.capture += data[self.capture_from : consumed]
             self.capture_from = 0
         self.carry = data[consumed:]
+        self.history = (self.history + data[:consumed])[-_HISTORY_BYTES:]
         self.offset += consumed
         if self.offset >= self.stop and self.capture_key is None:
             self.done = True
@@ -270,7 +291,7 @@ class _RootScan:
                 if resume is not None:
                     return resume
             elif first == 0x7B:
-                self.depth += 1
+                self._open_object(data, start)
             elif first == 0x7D:
                 self._close_object(data, end)
                 if self.done:
@@ -280,6 +301,8 @@ class _RootScan:
                 # at one, and a comment's text can't be told from structure.
                 raise _Unreadable
             else:
+                if self.depth == 1:
+                    self.layer_object = False
                 self.depth += data.count(b"[", start, end)
                 self.depth -= data.count(b"]", start, end)
                 if self.depth < 1:
@@ -290,7 +313,7 @@ class _RootScan:
         """Take a string token; return an offset when more bytes are needed."""
         if end - start == 1:
             return self._cut_string(data, start)
-        if self.depth == 1 and _CRS_NAME.search(data, start, end):
+        if self._reads_members() and _CRS_NAME.search(data, start, end):
             for string in _STRING.finditer(data, start, end):
                 resume = self._root_string(data, *string.span())
                 if resume is not None:
@@ -301,13 +324,61 @@ class _RootScan:
         self.depth -= 1
         if self.depth == 0:
             self.done = True
-        elif self.depth == 1 and self.capture_key is not None:
+        elif self.depth == self.capture_depth and self.capture_key is not None:
             self.capture += data[self.capture_from : end]
             if len(self.capture) > _CRS_MEMBER_MAX_BYTES:
                 raise _Unreadable
-            self.declared[self.capture_key] = not _declares_wgs84(bytes(self.capture))
+            self._note(self.capture_key, not _declares_wgs84(bytes(self.capture)))
             self.capture_key = None
             self.capture.clear()
+        if self.depth == 1:
+            self.layer_object = False
+
+    def _open_object(self, data: bytes, start: int) -> None:
+        if self.depth == 1:
+            context = (
+                data[start - _HISTORY_BYTES : start]
+                if start >= _HISTORY_BYTES
+                else self.history + data[:start]
+            )
+            self.layer_object = self.capture_key is None and self._is_layer(context)
+        self.depth += 1
+
+    def _reads_members(self) -> bool:
+        return self.depth == 1 or (self.depth == 2 and self.layer_object)
+
+    def _note(self, key: bytes, other: bool) -> None:
+        if self.depth == 1:
+            self.declared[key] = other
+        else:
+            self.nested.append(other)
+
+    def _is_layer(self, context: bytes) -> bool:
+        """Whether the object opening after ``context`` is the value of a root
+        member that may be the layer: one named ``layer_name``, or any when
+        the name is unknown or can't be read."""
+        if self.layer_name is None:
+            return True
+        before = context.rstrip()
+        if not before.endswith(b":"):
+            return True
+        before = before[:-1].rstrip()
+        quote = before[-1:]
+        if quote not in (b'"', b"'"):
+            return True
+        body = before[:-1]
+        at = len(body)
+        while (at := body.rfind(quote, 0, at)) != -1:
+            slashes = len(body[:at]) - len(body[:at].rstrip(b"\\"))
+            if slashes % 2 == 0:
+                break
+        if at == -1:
+            return True
+        try:
+            name = json.loads(b'"' + body[at + 1 :] + b'"')
+        except ValueError:
+            return True
+        return name.split("\x00", 1)[0] == self.layer_name
 
     def _open_root(self, data: bytes) -> int:
         """Enter the root object when ``data`` reaches it; return the offset
@@ -333,7 +404,7 @@ class _RootScan:
         return len(data)
 
     def _cut_string(self, data: bytes, start: int) -> int:
-        if self.depth == 1 and (
+        if self._reads_members() and (
             len(data) - start < _CRS_NAME_MAX_BYTES or _CRS_NAME.match(data, start)
         ):
             return start
@@ -361,11 +432,12 @@ class _RootScan:
         if follows.group(2) == b"{":
             self.capture_key = key
             self.capture_from = at
+            self.capture_depth = self.depth
             return None
         other = self._scalar_declares_other(data, at)
         if other is None:
             return start
-        self.declared[key] = other
+        self._note(key, other)
         return None
 
     @staticmethod
@@ -388,7 +460,7 @@ class _RootScan:
         return None if null.end() == len(data) else True
 
     def answer(self) -> bool:
-        return next(iter(self.declared.values()), False)
+        return any(self.nested) or next(iter(self.declared.values()), False)
 
 
 def _check(deadline: float) -> None:
@@ -415,7 +487,9 @@ def _last_crs_name_end(chunks: Iterator[bytes], deadline: float) -> int:
     return last
 
 
-def _declares_other(read: Chunks, deadline: float) -> bool:
+def _declares_other(
+    read: Chunks, deadline: float, layer_name: str | None = None
+) -> bool:
     """Whether the document ``read`` yields declares, at its root, a CRS
     other than WGS 84.
 
@@ -424,7 +498,7 @@ def _declares_other(read: Chunks, deadline: float) -> bool:
     last = _last_crs_name_end(read(), deadline)
     if not last:
         return False
-    scan = _RootScan(last)
+    scan = _RootScan(last, layer_name)
     try:
         for chunk in read():
             _check(deadline)
@@ -462,9 +536,12 @@ def _member_reader(
     return lambda: _member_chunks(archive, info, next(budgets, None))
 
 
-def declares_other_crs(file_path: str, deadline: float) -> bool:
-    """Whether a GeoJSON upload's root ``crs`` member declares anything but
-    WGS 84 longitude and latitude.
+def declares_other_crs(
+    file_path: str, deadline: float, layer_name: str | None = None
+) -> bool:
+    """Whether a GeoJSON upload's root ``crs`` member, or that of the object
+    below the root that holds layer ``layer_name`` (any such object when None),
+    declares anything but WGS 84 longitude and latitude.
 
     True for a ``link`` or ``url``, a name or code that is not one of the
     listed spellings of WGS 84, and a member of any other shape. False for a
@@ -483,7 +560,7 @@ def declares_other_crs(file_path: str, deadline: float) -> bool:
             passes before the answer is known.
     """
     if not file_path.lower().endswith(".zip"):
-        return _declares_other(lambda: _file_chunks(file_path), deadline)
+        return _declares_other(lambda: _file_chunks(file_path), deadline, layer_name)
 
     validate_zip_safety(file_path)
     budget = ScanBudget(MAX_DECOMPRESSED_BYTES)
@@ -492,7 +569,7 @@ def declares_other_crs(file_path: str, deadline: float) -> bool:
         for info in archive.infolist():
             if not info.is_dir():
                 found |= _declares_other(
-                    _member_reader(archive, info, budget), deadline
+                    _member_reader(archive, info, budget), deadline, layer_name
                 )
     return found
 
@@ -500,7 +577,7 @@ def declares_other_crs(file_path: str, deadline: float) -> bool:
 _scan_turn: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
 
-async def _scan_in_turn(file_path: str) -> bool:
+async def _scan_in_turn(file_path: str, layer_name: str | None) -> bool:
     """``declares_other_crs`` in a thread, one file at a time per process.
 
     A scan holds the interpreter lock the event loop runs under, so scans side
@@ -520,7 +597,9 @@ async def _scan_in_turn(file_path: str) -> bool:
     except TimeoutError as exc:
         raise CrsScanTurnTimedOut from exc
     try:
-        return await run_in_thread_draining(declares_other_crs, file_path, deadline)
+        return await run_in_thread_draining(
+            declares_other_crs, file_path, deadline, layer_name
+        )
     finally:
         turn.release()
 
@@ -559,7 +638,7 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
         info["crs_unresolved"] = True
         return info
     try:
-        unresolved = await _scan_in_turn(file_path)
+        unresolved = await _scan_in_turn(file_path, info.get("layer_name") or None)
     except CrsScanTimedOut as exc:
         # Imported here because that module imports this one.
         from app.processing.ingest.ogr import IngestionError

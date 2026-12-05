@@ -3,7 +3,7 @@ import sys
 import re
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import idna
 from pydantic import (
@@ -361,7 +361,9 @@ class Settings(
     password_require_classes: int = Field(default=3, ge=1, le=4)
     geolens_admin_username: str
     geolens_admin_password: SecretStr
-    geolens_admin_password_generated: bool = False
+    # "true" (older installs) or the SHA-256 hex digest of the password the
+    # installer generated; seeding honours a digest only while it still matches.
+    geolens_admin_password_generated: str = "false"
     # When True the root route redirects anonymous visitors to the login page.
     landing_first: bool = False
     # With ENV_ONLY_CONFIG=true the admin UI cannot store
@@ -376,6 +378,10 @@ class Settings(
     # unpacked, so they bound a zip bomb as well as an honest large tileset.
     max_tileset_unpacked_mb: int = Field(default=20480, gt=0)
     max_tileset_entries: int = Field(default=100_000, gt=0)
+    # Width x height x bands x bytes per sample, from the raster's header. A
+    # tiled TIFF with empty tiles can declare a huge grid in a few MB, and the
+    # COG conversion's time follows the grid, not the file.
+    max_raster_uncompressed_mb: int = Field(default=20480, gt=0)
     upload_staging_dir: str = "/app/staging"
     # NOTE: this is a PersistentConfig default — deployments where an admin
     # has stored an override keep their stored list and must add new
@@ -1295,6 +1301,19 @@ class Settings(
             (parts.scheme, parts.netloc, parts.path, new_query, parts.fragment)
         )
 
+    def _postgres_url(self, driver: str, database: str) -> str:
+        """URL for ``database`` from the POSTGRES_* settings.
+
+        The user name and password are percent-encoded, since an ``@``, ``:``,
+        ``/`` or ``%`` in either would otherwise change where the URL points or
+        what password it sends.
+        """
+        return (
+            f"postgresql+{driver}://{quote(self.postgres_user, safe='')}"
+            f":{quote(self.postgres_password.get_secret_value(), safe='')}"
+            f"@{self.postgres_host}:{self.postgres_port}/{database}"
+        )
+
     @property
     def database_url(self) -> str:
         if self.database_url_override:
@@ -1306,10 +1325,7 @@ class Settings(
             elif url.startswith("postgres://"):
                 url = url.replace("postgres://", "postgresql+asyncpg://", 1)
             return self._strip_ssl_from_url(url)
-        return (
-            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return self._postgres_url("asyncpg", self.postgres_db)
 
     @property
     def tile_database_url(self) -> str:
@@ -1361,24 +1377,15 @@ class Settings(
             elif url.startswith("postgres://"):
                 url = url.replace("postgres://", "postgresql+psycopg://", 1)
             return url
-        return (
-            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return self._postgres_url("psycopg", self.postgres_db)
 
     @property
     def test_database_url(self) -> str:
-        return (
-            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db_test}"
-        )
+        return self._postgres_url("asyncpg", self.postgres_db_test)
 
     @property
     def test_database_url_sync(self) -> str:
-        return (
-            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db_test}"
-        )
+        return self._postgres_url("psycopg", self.postgres_db_test)
 
     @property
     def procrastinate_conninfo(self) -> str:

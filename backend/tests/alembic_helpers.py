@@ -308,6 +308,14 @@ def run_alembic(
     env = os.environ.copy()
     env["PYTHONPATH"] = str(_BACKEND_DIR)
     env["POSTGRES_DB"] = settings.postgres_db_test
+    # An override in the parent environment or the root .env would beat
+    # POSTGRES_DB, and a database role set there must match the connection
+    # user that override supplies, so Settings could refuse to start; it
+    # reads an empty string as unset.
+    env["DATABASE_URL_OVERRIDE"] = ""
+    env["TILE_DATABASE_URL_OVERRIDE"] = ""
+    env["GEOLENS_RUNTIME_DB_ROLE"] = ""
+    env["GEOLENS_MIGRATION_DB_ROLE"] = ""
     # Stripped for determinism — migration 0012's dims fallback
     # reads these from the subprocess env, and every caller should see exactly
     # what its test injects via extra_env, never ambient shell state.

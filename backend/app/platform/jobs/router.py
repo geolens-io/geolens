@@ -29,6 +29,10 @@ from app.processing.ingest.schemas import UploadResponse
 from app.processing.ingest.service import queue_ingest_job
 from app.platform.request_credential import is_publish_key, refuse_publish_key
 from app.platform.extensions import get_permission_extension
+from app.platform.jobs.attempt_tables import (
+    RetryClearance,
+    clear_failed_attempt_tables,
+)
 from app.platform.jobs.ledger import Outcome, cancel, retry
 from app.platform.jobs.models import (
     DATABASE_SOURCE_METADATA_KEY,
@@ -1013,6 +1017,24 @@ async def retry_job(
     # Reset the job to pending and commit before re-queueing so the
     # orphan guard in queue_ingest_job can flip it back to failed if
     # the queue is down.
+    # The reaper drops a staging table only while a settled row names its
+    # attempt, so the retry drops its failed attempt's tables itself first.
+    # The row lock taken here is held through the retry write.
+    clearance = await clear_failed_attempt_tables(db, job.id)
+    if clearance is not RetryClearance.CLEAR:
+        await db.rollback()
+        if clearance is RetryClearance.GONE:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Job not found",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The failed attempt's staging table could not be removed. "
+                "Try again in a few minutes."
+            ),
+        )
     previous_attempt_id = job.attempt_id
     if await retry(db, job) is not Outcome.LANDED:
         await db.rollback()

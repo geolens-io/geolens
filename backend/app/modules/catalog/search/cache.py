@@ -23,7 +23,7 @@ logger = structlog.stdlib.get_logger(__name__)
 SEARCH_CACHE_TTL = 30  # seconds
 # Raised when a cached response changes shape, so a shared cache never serves
 # an entry an older release wrote during a rolling upgrade.
-_KEY_VERSION = 2
+_KEY_VERSION = 3
 _COLLECTION_META_CACHE: dict[str, tuple[float, dict]] = {}
 _COLLECTION_META_TTL = 60
 _COLLECTION_META_MAX_SIZE = 200

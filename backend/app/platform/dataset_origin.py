@@ -311,6 +311,55 @@ def geolens_owns_table(
     return origin_ref.get("managed") is True
 
 
+# The relation kinds GeoLens writes data into. Any other kind in a dataset's
+# slot, a view or a materialized view, came from a registration.
+_TABLE_RELKINDS = frozenset({"r", "p"})
+
+
+def geolens_may_drop(relkind: str, source_format: str | None) -> bool:
+    """Whether GeoLens may drop the relation holding one version's data.
+
+    ``relkind`` is the existing relation's ``pg_class.relkind``: a name found
+    vacant is forgotten, never dropped, since a relation could take it before
+    the DDL ran. ``source_format`` is the version row's. That row records no
+    ``origin_ref``, so a ``postgis`` version can't show ``managed`` and counts
+    as the operator's: an analysis output kept that way is left in place
+    rather than risk dropping a registered table.
+    """
+    return relkind in _TABLE_RELKINDS and geolens_owns_table(source_format, None, None)
+
+
+async def geolens_owns_live_relation(
+    session: Any, dataset: Any, *, schema: str, record_type: str | None = None
+) -> bool:
+    """Whether GeoLens may drop the relation under the dataset's table name.
+
+    The binding must say so, the relation must be a table, and the live
+    version's row, where there is one, must agree: a restore of a registered
+    version once left the dataset bound to the file it had replaced, while
+    the row it wrote kept the registration's NULL format.
+    """
+    from sqlalchemy import text
+
+    from app.platform.relations import relation_kind
+
+    if not geolens_owns_table(dataset.source_format, record_type, dataset.origin_ref):
+        return False
+    relkind = await relation_kind(session, schema, dataset.table_name)
+    if relkind is not None and relkind not in _TABLE_RELKINDS:
+        return False
+    recorded = (
+        await session.execute(
+            text(
+                "SELECT source_format FROM catalog.dataset_versions "
+                "WHERE dataset_id = :id AND version_number = :number"
+            ),
+            {"id": dataset.id, "number": dataset.current_version},
+        )
+    ).first()
+    return recorded is None or geolens_owns_table(recorded.source_format, None, None)
+
+
 def service_auth_required(origin_ref: Any) -> bool:
     """Whether the last successful pull of this origin used a credential.
 

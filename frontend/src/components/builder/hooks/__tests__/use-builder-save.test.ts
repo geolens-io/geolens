@@ -1309,10 +1309,81 @@ describe('useBuilderSave', () => {
       await result.current.handleSave();
     });
 
-    expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload');
+    expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload', expect.objectContaining({ id: 'map-write-conflict' }));
     expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
     expect(state.setHasUnsavedChanges).not.toHaveBeenCalledWith(false);
     expect(result.current.saveStatus).toBe('failed');
+  });
+
+  it('offers a reload when the layer PATCH is refused because the map changed elsewhere', async () => {
+    const { toast } = await import('sonner');
+    mockPatchMapLayersMutateAsync.mockRejectedValueOnce(
+      new ApiError('This changed after it was read', 409, {
+        code: 'stale_write',
+        message: 'This changed after it was read, so nothing was written. Read it again and retry.',
+      }),
+    );
+
+    const saveFence = { inFlight: () => false, begin: vi.fn(), settle: vi.fn() };
+    let state = makeSaveState({ localLayers: [makeLayer({ id: 'layer-1' }), makeLayer({ id: 'layer-2' })], saveFence });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+    state = makeSaveState({ localLayers: [makeLayer({ id: 'layer-1' })], hasUnsavedChanges: true, saveFence });
+    rerender();
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload', expect.objectContaining({ id: 'map-write-conflict' }));
+    expect(mockGetMap).not.toHaveBeenCalled();
+    expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
+    // The other session's map stays off screen until the user reloads.
+    expect(state.saveFence.settle).toHaveBeenCalledWith(state.mapId, { refetch: false });
+    expect(state.setHasUnsavedChanges).not.toHaveBeenCalledWith(false);
+    expect(result.current.saveStatus).toBe('failed');
+  });
+
+  it('keeps the draft from a detail fetch already in flight when a metadata save is refused', async () => {
+    mockUpdateMapMutateAsync.mockRejectedValueOnce(
+      new ApiError('This changed after it was read', 409, { code: 'stale_write', message: 'This changed after it was read.' }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    queryClient.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', notes: 'draft base', layers: [] });
+    let deliver!: (map: unknown) => void;
+    const inFlight = queryClient
+      .fetchQuery({ queryKey: queryKeys.maps.detail('map-1'), queryFn: () => new Promise((resolve) => { deliver = resolve; }) })
+      .catch(() => undefined);
+    const state = makeSaveState({ localLayers: [], dockNotes: 'my unsaved note', hasUnsavedChanges: true });
+    const { result } = renderHookWithQueryClient(state, queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+    deliver({ id: 'map-1', notes: 'the other tab\'s note', layers: [] });
+    await inFlight;
+
+    expect(queryClient.getQueryData(queryKeys.maps.detail('map-1'))).toMatchObject({ notes: 'draft base' });
+  });
+
+  it('lets the group visibility check finish when a save is refused', async () => {
+    mockUpdateMapMutateAsync.mockRejectedValueOnce(
+      new ApiError('This changed after it was read', 409, { code: 'stale_write', message: 'This changed after it was read.' }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    let deliver!: (gaps: unknown) => void;
+    const gaps = queryClient.fetchQuery({
+      queryKey: queryKeys.maps.groupGaps('map-1'),
+      queryFn: () => new Promise((resolve) => { deliver = resolve; }),
+    });
+    const state = makeSaveState({ localLayers: [], dockNotes: 'my unsaved note', hasUnsavedChanges: true });
+    const { result } = renderHookWithQueryClient(state, queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+    deliver([{ layer_id: 'layer-1' }]);
+
+    await expect(gaps).resolves.toEqual([{ layer_id: 'layer-1' }]);
   });
 
   // There is no 404 for a stale layer id; the backend raises 400.
@@ -1783,7 +1854,7 @@ describe('useBuilderSave', () => {
   });
 
   it('sends an empty description when the user clears the one the input loaded', async () => {
-    const state = makeSaveState({ localDescription: '   ', savedDescriptionRef: { current: 'Old description' } });
+    const state = makeSaveState({ localDescription: '   ', savedDescriptionRef: { current: { value: 'Old description' } } });
     const { result } = renderHook(() => useBuilderSave(state));
 
     await act(async () => {
@@ -1796,7 +1867,7 @@ describe('useBuilderSave', () => {
   it('keeps sending no description while the input stays blank, whatever a refetch brought', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     queryClient.setQueryData(queryKeys.maps.detail('map-1'), { description: 'Another editor wrote this' });
-    const state = makeSaveState({ localDescription: '', savedDescriptionRef: { current: '' } });
+    const state = makeSaveState({ localDescription: '', savedDescriptionRef: { current: { value: '' } } });
     const { result } = renderHookWithQueryClient(state, queryClient);
 
     await act(async () => {
@@ -1807,7 +1878,7 @@ describe('useBuilderSave', () => {
   });
 
   it('clears a description this session saved before the refetch lands', async () => {
-    const savedDescriptionRef = { current: '' };
+    const savedDescriptionRef = { current: { value: '' } };
     let state = makeSaveState({ localDescription: 'First description', savedDescriptionRef });
     const { result, rerender } = renderHook(() => useBuilderSave(state));
     await act(async () => {
@@ -1896,6 +1967,57 @@ describe('useBuilderSave', () => {
     });
 
     expect(returned).toEqual({ edits: 1, saved: 0 });
+  });
+
+  it('saves nothing while the builder still holds another map than the one it saves to', async () => {
+    const state = makeSaveState({ mapId: 'map-2', hydratedRouteId: 'map-1', localDescription: 'Map one' });
+    const { result } = renderHook(() => useBuilderSave(state));
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate).not.toHaveBeenCalled();
+    expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
+    expect(mockPatchMapLayersMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('saves a map opened by a spelling of its id other than the canonical one', async () => {
+    const routeId = 'urn:uuid:0F8FAD5B-D9CB-469F-A165-70867728950E';
+    const state = makeSaveState({ mapId: routeId, hydratedRouteId: routeId });
+    const { result } = renderHook(() => useBuilderSave(state));
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a blank description unsent after a save from an earlier visit of the map lands', async () => {
+    const savedDescriptionRef = { current: { value: '' } };
+    const finishPut = deferPut();
+    let state = makeSaveState({ localDescription: 'New', savedDescriptionRef });
+    const { result, rerender } = renderHook(() => useBuilderSave(state));
+
+    let saving: Promise<void> = Promise.resolve();
+    act(() => {
+      saving = result.current.handleSave();
+    });
+    // Away to another map and back while the PUT is in flight: the input
+    // hydrates blank from the cached map.
+    savedDescriptionRef.current = { value: '' };
+    state = makeSaveState({ localDescription: '', savedDescriptionRef });
+    rerender();
+    await act(async () => {
+      finishPut();
+      await saving;
+    });
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockMutate.mock.calls.map(([payload]) => payload.data.description)).toEqual(['New', null]);
   });
 
   it('sends plugins null when active plugins return to client defaults from explicit state', () => {

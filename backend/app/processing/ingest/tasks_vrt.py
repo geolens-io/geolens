@@ -345,6 +345,16 @@ async def snapshot_member_sources(
     return snapshot_at, ordered
 
 
+def keep_scratch_fresh(path: str) -> None:
+    """Bump the mtime of the scratch directory holding ``path``.
+
+    Uploading reads files without writing them, and the staging sweep ages a
+    scratch tree by its newest mtime, so a long upload phase needs this
+    between puts to keep the directory it still has to read from.
+    """
+    os.utime(os.path.dirname(path))
+
+
 def built_from_map(ordered_assets) -> dict:
     """``{dataset_id: asset_uri}`` for the members a build is assembling.
 
@@ -878,10 +888,12 @@ async def ingest_vrt(
                     strict=False,
                 ):
                     written_storage_keys.append(_storage_ovr_key)
+                    keep_scratch_fresh(_ovr_path)
                     with open(_ovr_path, "rb") as fobj:
                         await storage.put(_storage_ovr_key, fobj)
 
                 written_storage_keys.append(_storage_vrt_key)
+                keep_scratch_fresh(vrt_path)
                 with open(vrt_path, "rb") as fobj:
                     await storage.put(_storage_vrt_key, fobj)
 
@@ -1438,10 +1450,12 @@ async def _store_generation_objects(
         strict=False,
     ):
         written_storage_keys.append(next_ovr_physical_key)
+        keep_scratch_fresh(ovr_path)
         with open(ovr_path, "rb") as fobj:
             await storage.put(next_ovr_physical_key, fobj)
 
     written_storage_keys.append(next_vrt_physical_key)
+    keep_scratch_fresh(built.vrt_path)
     with open(built.vrt_path, "rb") as fobj:
         await storage.put(next_vrt_physical_key, fobj)
 

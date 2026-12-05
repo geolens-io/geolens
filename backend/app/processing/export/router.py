@@ -562,6 +562,7 @@ async def export_dataset_endpoint(
         where=where,
         exporter_version=request.app.version,
         xy=with_xy,
+        xy_requested=xy,
     )
     gzipped = artifact_response.client_offers_gzip(request, chosen.media_type)
     held_before_build: set[str] = set()

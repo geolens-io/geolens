@@ -13,21 +13,26 @@ under the job row's lock, right before the drop:
 
 A plain DROP, never CASCADE, so a table something else depends on stays. A
 table whose attempt no job row names is left alone, so the retention purge
-keeps a row while a table carries its attempt. The pass declines in
-multi-tenant mode without a tenant context, and is bounded; each pass starts
-after the last name the previous one reached, so tables that cannot be
-dropped never hold the others back.
+keeps a row while a table carries its attempt. A retry, which gives the row
+a new attempt, first drops the failed attempt's tables on the same terms
+under the same lock. The pass declines in multi-tenant mode without a
+tenant context, and is bounded; each pass starts after the last name the
+previous one reached, so tables that cannot be dropped never hold the others
+back.
 """
 
 from __future__ import annotations
 
+import enum
 import re
 import uuid
 
 import structlog
-from sqlalchemy import false, text
+from sqlalchemy import false, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.platform.jobs.heartbeat import ATTEMPT_STAGING_NAME_PATTERN
+from app.platform.jobs.models import IngestJob
 
 log = structlog.get_logger()
 
@@ -91,6 +96,25 @@ _HOLD_SETTLED_JOB_SQL = text(
 
 _CLAIMED_SQL = text("SELECT 1 FROM catalog.datasets WHERE table_name = :name LIMIT 1")
 
+# One attempt's tables, by the same name test as the candidate query.
+_ATTEMPT_TABLES_SQL = text(
+    """
+    SELECT c.relname
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = :namespace
+      AND c.relkind = 'r'
+      AND c.relname ~ :pattern
+      AND right(c.relname, 32) = :attempt_hex
+    ORDER BY c.relname
+    """
+)
+
+# Transaction-local, so the retry's own budget comes back once the drop is
+# done; a rolled-back savepoint restores it by itself.
+_READ_LOCK_TIMEOUT_SQL = text("SELECT current_setting('lock_timeout')")
+_SET_LOCK_TIMEOUT_SQL = text("SELECT set_config('lock_timeout', :value, true)")
+
 
 def _attempt_of(table_name: str) -> uuid.UUID:
     return uuid.UUID(hex=table_name[-32:])
@@ -116,6 +140,68 @@ def owns_no_staging_table():
     return text(_OWNS_NO_STAGING_TABLE_SQL).bindparams(
         staging_schema=schema, staging_pattern=_OWNED_NAME_PATTERN
     )
+
+
+class RetryClearance(enum.Enum):
+    """What a retry found when it cleared its failed attempt's staging tables."""
+
+    CLEAR = "clear"
+    HELD = "held"
+    GONE = "gone"
+
+
+async def clear_failed_attempt_tables(
+    session: AsyncSession, job_id: uuid.UUID
+) -> RetryClearance:
+    """Lock the job row and drop the staging tables its failed attempt left.
+
+    The row lock is the one the reaper drops under, and the drop runs on the
+    reaper's terms: the row is failed and held, the name is reserved, and no
+    dataset claims it. A retry moves the row to a new attempt, after which no
+    pass would ever match these tables. HELD when one can't be dropped or the
+    schema can't be resolved, GONE when the row no longer exists. Does not
+    commit or release the lock.
+    """
+    row = (
+        await session.execute(
+            select(IngestJob.status, IngestJob.attempt_id)
+            .where(IngestJob.id == job_id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    if row is None:
+        return RetryClearance.GONE
+    if row.status != "failed" or row.attempt_id is None:
+        return RetryClearance.CLEAR
+    try:
+        schema = _current_schema()
+    except ValueError:
+        return RetryClearance.HELD
+    found = await session.scalars(
+        _ATTEMPT_TABLES_SQL,
+        {
+            "namespace": schema,
+            "pattern": _OWNED_NAME_PATTERN,
+            "attempt_hex": row.attempt_id.hex,
+        },
+    )
+    for name in [name for name in found if _OWNED_NAME_RE.search(name)]:
+        if await session.scalar(_CLAIMED_SQL, {"name": name}):
+            continue
+        try:
+            async with session.begin_nested():
+                prior = await session.scalar(_READ_LOCK_TIMEOUT_SQL)
+                await session.execute(_SET_LOCK_TIMEOUT_SQL, {"value": "2s"})
+                await _drop_table(session, schema, name)
+                await session.execute(_SET_LOCK_TIMEOUT_SQL, {"value": prior})
+        except Exception:  # broad: the retry is refused and the table kept
+            log.warning(
+                "Retry could not drop its failed attempt's staging table",
+                job_id=str(job_id),
+                table=name,
+            )
+            return RetryClearance.HELD
+    return RetryClearance.CLEAR
 
 
 async def reap_settled_attempt_tables() -> int:
@@ -169,10 +255,7 @@ async def _drop_if_settled(schema: str, name: str, attempt: uuid.UUID) -> bool:
             held = await session.scalar(_HOLD_SETTLED_JOB_SQL, {"attempt": attempt})
             if held is None or await session.scalar(_CLAIMED_SQL, {"name": name}):
                 return False
-            await session.execute(
-                # codeql[py/sql-injection]
-                text(f'DROP TABLE IF EXISTS "{schema}"."{name}"')
-            )
+            await _drop_table(session, schema, name)
             await session.commit()
     except Exception:  # broad: the table waits for the next pass
         log.warning(
@@ -180,3 +263,11 @@ async def _drop_if_settled(schema: str, name: str, attempt: uuid.UUID) -> bool:
         )
         return False
     return True
+
+
+async def _drop_table(session: AsyncSession, schema: str, name: str) -> None:
+    """A plain DROP, never CASCADE, so a table something depends on stays."""
+    await session.execute(
+        # codeql[py/sql-injection]
+        text(f'DROP TABLE IF EXISTS "{schema}"."{name}"')
+    )

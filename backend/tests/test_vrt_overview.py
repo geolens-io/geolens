@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 from xml.etree.ElementTree import parse
 
@@ -13,6 +14,7 @@ from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 
 from tests.test_raster_replace_1221 import raster_storage as raster_storage
+from app.core.config import settings
 from app.processing.raster.vrt import (
     add_vrt_overview,
     build_vrt,
@@ -717,6 +719,62 @@ def test_an_overview_larger_than_the_free_space_is_skipped(
 
     assert add_vrt_overview(vrt_path) is None
     assert not any("ovr" in p.name for p in tmp_path.iterdir())
+
+
+@needs_gdal_cli
+def test_an_overview_over_the_raster_size_limit_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def _far_member(path: Path, west: float, north: float) -> str:
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            dtype="uint8",
+            width=64,
+            height=64,
+            count=1,
+            crs="EPSG:4326",
+            transform=from_origin(west, north, 0.0001, 0.0001),
+        ) as dst:
+            dst.write(np.ones((1, 64, 64), dtype="uint8"))
+        return str(path)
+
+    # Far corners at 0.0001 degrees: a grid over a million pixels on each
+    # side from two 64-pixel members.
+    members = [
+        _far_member(tmp_path / "a.tif", -100.0, 85.0),
+        _far_member(tmp_path / "b.tif", 99.9, -84.9),
+    ]
+    vrt_path = str(tmp_path / "source.vrt")
+    build_vrt("mosaic", members, vrt_path, "finest")
+    translated: list[list[str]] = []
+
+    def _record(cmd, **kwargs):
+        translated.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr("app.processing.raster.vrt.run_gdal", _record)
+    monkeypatch.setattr(settings, "max_raster_uncompressed_mb", 1000)
+    # Room for it on disk, so the free-space skip can't stand in for this one.
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(
+        "app.processing.raster.vrt.shutil.disk_usage",
+        lambda path: usage(2**60, 0, 2**60),
+    )
+
+    with caplog.at_level("INFO", logger="app.processing.raster.vrt"):
+        overviews = add_vrt_overview(vrt_path)
+
+    assert translated == []
+    assert overviews is None
+    assert "over the 1000 MB raster limit" in caplog.text
+    assert parse(vrt_path).getroot().find("VRTRasterBand/Overview") is None
+    assert not any("ovr" in p.name for p in tmp_path.iterdir())
+    with rasterio.open(vrt_path) as src:
+        assert min(src.width, src.height) > 1_000_000
 
 
 @pytest.mark.anyio

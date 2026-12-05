@@ -442,6 +442,7 @@ class _MockDataset:
         # covered in test_registered_delete_detach_1452.py.
         self.source_format = source_format
         self.origin_ref = None
+        self.current_version = 1
         self.record = _MockRecord(title, record_type)
         # delete_dataset takes the (datasets, records) pair before
         # it reaps storage, and the acquisition reads this.
@@ -630,17 +631,16 @@ class TestRasterDeleteCascadeRemovesStorage:
 
         async def _capture_execute(stmt, *args, **kwargs):
             executed_sqls.append(str(stmt))
-            # The vector branch now probes pg_class for the
-            # relation's oid before the DROP, and reads .scalar() off the
-            # result. Returning None here answered every execute with None and
-            # broke on that read. A scalar of None is the honest answer for a
-            # session with no database behind it — no relation is found, so the
-            # tombstone records no identity, which this test does not assert on.
+            # The pg_class probe finds the live table, since a vacant name
+            # gets no DROP; every other read finds nothing.
             result = mock.MagicMock()
-            result.scalar.return_value = None
+            result.scalar.return_value = 4242 if "pg_class" in str(stmt) else None
+            result.first.return_value = None
             return result
 
         session.execute.side_effect = _capture_execute
+        session.scalar = mock.AsyncMock(return_value=None)
+        session.begin_nested = mock.MagicMock()
 
         with (
             mock.patch(

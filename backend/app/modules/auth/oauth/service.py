@@ -7,13 +7,14 @@ from collections.abc import Mapping
 from urllib.parse import urlparse
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer_group
 
 from app.core.edition import is_enterprise
 from app.core.persistent_config import ALLOWED_EMAIL_DOMAINS, REGISTRATION_ENABLED
 from app.platform.domain_validation import is_email_allowed
+from app.modules.auth.account_names import lock_account_names
 from app.modules.auth.models import Role, User, UserRole
 from app.modules.auth.oauth.encryption import encrypt_secret
 from app.modules.auth.oauth.models import OAuthAccount, OAuthProvider
@@ -185,6 +186,27 @@ def _provider_endpoint_values(
     return values
 
 
+def has_authorization_endpoint(
+    provider_type: object, discovery_url: object, authorize_url: object
+) -> bool:
+    """Whether a sign-in can be sent somewhere: a generic OIDC provider has no
+    default endpoint, so it needs discovery or an explicit authorization URL."""
+    return provider_type != "oidc" or bool(discovery_url or authorize_url)
+
+
+def _require_authorization_endpoint(
+    values: Mapping[str, object], enabled: object
+) -> None:
+    if enabled and not has_authorization_endpoint(
+        values.get("provider_type"),
+        values.get("discovery_url"),
+        values.get("authorize_url"),
+    ):
+        raise OAuthProviderConfigurationError(
+            "An enabled OIDC provider needs a discovery URL or an authorization endpoint"
+        )
+
+
 def _credential_destination_changed(
     current: Mapping[str, object], updated: Mapping[str, object]
 ) -> bool:
@@ -239,6 +261,7 @@ def normalize_provider_create(data: OAuthProviderCreate) -> dict[str, object]:
         raise OAuthProviderConfigurationError(IDP_MAPPING_ERROR)
 
     endpoint_values = _provider_endpoint_values(normalized)
+    _require_authorization_endpoint(endpoint_values, data.enabled)
     for field in _OAUTH_ENDPOINT_FIELDS:
         normalized[field] = endpoint_values[field]
 
@@ -275,6 +298,10 @@ def normalize_provider_update(
 
     current_endpoints = _raw_provider_endpoint_values(provider)
     updated_endpoints = _provider_endpoint_values(provider, update_data)
+    enabled = update_data.get("enabled")
+    _require_authorization_endpoint(
+        updated_endpoints, provider.enabled if enabled is None else enabled
+    )
     destination_changed = _credential_destination_changed(
         current_endpoints, updated_endpoints
     )
@@ -375,6 +402,16 @@ class OAuthAccountInactiveError(Exception):
     """
 
 
+class OAuthSubjectMissingError(Exception):
+    """Raised when an identity has no usable subject.
+
+    That is a ``sub`` that is missing, blank, of an unusable type, or whose
+    storage key is longer than the link column. The subject keys the account
+    link, so a missing one would match whichever account was linked first.
+    Router redirects with ``error=oauth_failed``.
+    """
+
+
 async def create_provider(
     db: AsyncSession,
     data: OAuthProviderCreate,
@@ -471,8 +508,15 @@ async def get_enabled_providers(db: AsyncSession) -> list[OAuthProvider]:
     return await list_providers(db, enabled_only=True)
 
 
-async def lock_enabled_providers(db: AsyncSession) -> list[uuid.UUID]:
-    """Row-lock every currently-enabled provider (``FOR UPDATE``) and return their ids.
+async def lock_enabled_providers(
+    db: AsyncSession, *, including: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """Row-lock every currently-enabled provider (``FOR UPDATE``) and return
+    the ids of those a sign-in page offers, the ones that count as a way in.
+
+    ``including`` locks that provider too, in the same id order, so a caller
+    about to change it decides from its committed state rather than from an
+    earlier read.
 
     Serializes the three SSO lockout guards (password-disable, provider-disable,
     provider-delete) at the Postgres row-lock level, closing the check-then-act
@@ -483,13 +527,24 @@ async def lock_enabled_providers(db: AsyncSession) -> list[uuid.UUID]:
     ``ORDER BY id`` gives a deterministic lock order so two callers can't
     deadlock. Transaction-scoped; releases on commit/rollback.
     """
+    from app.modules.auth.oauth.sign_in_methods import offered_at_sign_in
+
+    wanted = OAuthProvider.enabled.is_(True)
+    if including is not None:
+        wanted = or_(wanted, OAuthProvider.id == including)
     result = await db.execute(
-        select(OAuthProvider.id)
-        .where(OAuthProvider.enabled.is_(True))
+        select(
+            OAuthProvider.id,
+            OAuthProvider.provider_type,
+            OAuthProvider.enabled,
+            OAuthProvider.discovery_url,
+            OAuthProvider.authorize_url,
+        )
+        .where(wanted)
         .order_by(OAuthProvider.id)
         .with_for_update()
     )
-    return list(result.scalars().all())
+    return [row.id for row in result.all() if row.enabled and offered_at_sign_in(row)]
 
 
 async def update_provider(
@@ -589,8 +644,15 @@ async def _resolve_github_identity(
         emails_resp.raise_for_status()
         emails_data = emails_resp.json()
 
+    # GitHub sends an integer id. Anything but an integer or its text is
+    # refused here: ``True`` would become the shared subject "True".
     github_id = user_data.get("id")
-    if not github_id:
+    if (
+        isinstance(github_id, bool)
+        or not isinstance(github_id, (int, str))
+        or not str(github_id).strip()
+        or github_id == 0
+    ):
         raise ValueError("GitHub /user response missing id")
 
     primary_verified = next(
@@ -800,6 +862,9 @@ def is_azure_multitenant(provider_type: str, discovery_url: str | None) -> bool:
     return any(authority in disco for authority in _AZURE_MULTITENANT_AUTHORITIES)
 
 
+_SUBJECT_MAX_LENGTH: int = OAuthAccount.__table__.c.subject.type.length
+
+
 def oauth_account_subject(
     provider_type: str, discovery_url: str | None, userinfo: dict
 ) -> str:
@@ -809,14 +874,25 @@ def oauth_account_subject(
     across tenants, so two users in different tenants sharing a ``sub`` would
     collide on ``(provider_id, subject)``: a cross-tenant account takeover.
     Prefixes with tenant id for multitenant Microsoft; every other provider
-    keeps the bare ``sub``.
+    keeps the bare ``sub``. A non-blank string is kept as sent and an integer
+    (some OAuth2 servers send one) as its decimal text; anything else, or a
+    key longer than the link column, raises ``OAuthSubjectMissingError``.
     """
-    sub = str(userinfo.get("sub", ""))
+    sub = userinfo.get("sub")
+    if isinstance(sub, int) and not isinstance(sub, bool):
+        sub = str(sub)
+    if not isinstance(sub, str) or not sub.strip():
+        raise OAuthSubjectMissingError("OAuth identity has no subject")
+    key = sub
     if is_azure_multitenant(provider_type, discovery_url):
         tid = str(userinfo.get("tid", "")).strip()
         if tid:
-            return f"{tid}:{sub}"
-    return sub
+            key = f"{tid}:{sub}"
+    # PostgreSQL stores an overlong varchar by dropping trailing spaces, so a
+    # longer key could be stored as, and later match, a shorter one.
+    if len(key) > _SUBJECT_MAX_LENGTH:
+        raise OAuthSubjectMissingError("OAuth identity subject is too long")
+    return key
 
 
 class OAuthIssuerError(ValueError):
@@ -992,6 +1068,11 @@ async def find_or_create_oauth_user(
     # step 3.
     email_verified = userinfo.get("email_verified") is True
     if email and email_verified:
+        # Held with the user name step 3 would create, before the lookup, so a
+        # sign-up claiming either in another letter case is seen here.
+        await lock_account_names(
+            db, username=_generate_username(display_name, email), email=email
+        )
         result = await db.execute(
             select(User).where(func.lower(User.email) == func.lower(email))
         )
@@ -1071,6 +1152,7 @@ async def find_or_create_oauth_user(
     username = base_username
 
     for _ in range(5):
+        await lock_account_names(db, username=username)
         result = await db.execute(
             select(User).where(func.lower(User.username) == func.lower(username))
         )

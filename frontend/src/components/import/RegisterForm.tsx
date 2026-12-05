@@ -26,8 +26,41 @@ const DISCOVERY_SCHEMA = 'data';
 // Discovery's refusal codes, each with a sentence under register.refusal.
 const REFUSAL_CODES = new Set(['source_srid_undeclared', 'source_gid_unusable']);
 
-// Bulk registration's code for a view whose gid repeats or is missing on a row.
-const REPEATED_GID_CODE = 'source_gid_repeated';
+// Bulk registration's refusal codes, each with a sentence under register.failure.
+const FAILURE_CODES = new Set([
+  'source_table_name_invalid',
+  'source_table_staging',
+  'source_table_previous_version',
+  'source_table_missing',
+  'source_matview_unpopulated',
+  'source_table_registered',
+  'source_table_name_retired',
+  'source_geometry_misnamed',
+  'source_srid_undeclared',
+  'source_view_geom_4326_missing',
+  'source_view_gid_missing',
+  'source_gid_unusable',
+  'source_gid_repeated',
+  'source_geom_4326_curved',
+  'source_view_gid_unusable',
+  'source_view_srid_undeclared',
+  'source_prepare_failed',
+]);
+
+// These sentences are followed by the server's own text, which names the
+// cause or gives an example the sentence leaves out.
+const DETAIL_CODES = new Set([
+  'source_prepare_failed',
+  'source_geometry_misnamed',
+  'source_view_geom_4326_missing',
+]);
+
+// A table needs no label; the other kinds are marked in the list.
+const KIND_LABEL_KEYS: Record<string, string | undefined> = {
+  view: 'register.kind.view',
+  materialized_view: 'register.kind.materializedView',
+  foreign_table: 'register.kind.foreignTable',
+};
 
 function toDisplayName(tableName: string): string {
   return tableName
@@ -128,9 +161,11 @@ export function RegisterForm() {
                 <span className="font-mono">{r.table_name}</span>
                 {r.error && (
                   <span className="text-xs text-muted-foreground ms-auto">
-                    {r.refusal_code === REPEATED_GID_CODE
-                      ? t('register.repeatedGidFailure', { table: r.table_name })
+                    {r.refusal_code && FAILURE_CODES.has(r.refusal_code)
+                      ? t(`register.failure.${r.refusal_code}`, { table: r.table_name })
                       : describeFailureReason(r.error, t('register.internalFailure'))}
+                    {r.refusal_code && DETAIL_CODES.has(r.refusal_code) &&
+                      ` ${describeFailureReason(r.error, t('register.internalFailure'))}`}
                   </span>
                 )}
               </div>
@@ -214,7 +249,9 @@ export function RegisterForm() {
         </div>
 
         <div className="max-h-80 overflow-y-auto">
-          {filtered.map((table) => (
+          {filtered.map((table) => {
+            const kindKey = table.kind ? KIND_LABEL_KEYS[table.kind] : undefined;
+            return (
             <button
               key={table.table_name}
               onClick={() => handleToggle(table.table_name)}
@@ -227,12 +264,18 @@ export function RegisterForm() {
               <Database className={cn('size-3', selected === table.table_name ? 'text-primary' : 'text-muted-foreground')} />
               <span className={cn('truncate', selected === table.table_name && 'text-primary font-semibold')}>
                 {table.table_name}
+                {kindKey && (
+                  <span className="ms-1.5 text-2xs font-normal text-muted-foreground">
+                    {t(kindKey)}
+                  </span>
+                )}
               </span>
               <span className="font-mono text-2xs text-muted-foreground tracking-wide">
                 {table.estimated_rows != null ? formatNumber(table.estimated_rows) : '—'}
               </span>
             </button>
-          ))}
+            );
+          })}
         </div>
       </aside>
 
@@ -306,7 +349,11 @@ function TableDetail({
 
       {refusal && (
         <p id={refusalId} role="alert" className="max-w-lg text-xs text-destructive">
-          {REFUSAL_CODES.has(refusal) ? t(`register.refusal.${refusal}`) : refusal}
+          {REFUSAL_CODES.has(refusal)
+            ? t(`register.refusal.${refusal}`)
+            : FAILURE_CODES.has(refusal)
+              ? t(`register.failure.${refusal}`, { table: table.table_name })
+              : refusal}
         </p>
       )}
 

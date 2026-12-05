@@ -14,10 +14,13 @@ from __future__ import annotations
 import base64
 import json
 import sys
+from collections.abc import Iterable
 from typing import Any
 
 import structlog
 
+from app.core.failure_reason import FixedReason
+from app.core.upload_errors import CodedRefusal
 from app.platform.bounded_child import ChildFailure, run_child
 
 logger = structlog.get_logger(__name__)
@@ -59,19 +62,77 @@ class RasterProbeError(Exception):
         super().__init__(message)
 
 
+RASTER_TOO_LARGE = FixedReason(
+    "The raster is {size_mb} MB uncompressed, from its declared width, height, "
+    "bands and data type, which is more than the {limit_mb} MB this server "
+    "accepts, so it was not imported.",
+    code="raster_too_large",
+)
+
+_MB = 1024 * 1024
+
+
 def inspect_raster(
     path: str,
     *,
     expected_compression: str | None = None,
     timeout: float | None = None,
 ) -> dict:
-    """Metadata, COG compliance and predictor support of one raster file."""
-    return _run(
+    """Metadata, COG compliance and predictor support of one raster file.
+
+    Raises ``CodedRefusal`` (``raster_too_large``) for a raster whose declared
+    uncompressed size is over ``MAX_RASTER_UNCOMPRESSED_MB``. Every upload
+    preview and every ingest or replace reads its source here before
+    converting it.
+    """
+    inspection = _run(
         "inspect",
         path,
         expected_compression or "",
         timeout=timeout or READ_TIMEOUT_SECONDS,
     )
+    _refuse_oversized(inspection["metadata"])
+    return inspection
+
+
+def uncompressed_bytes(width: int, height: int, sample_bytes: Iterable[int]) -> int:
+    """Width x height x the bands' bytes per sample."""
+    return width * height * sum(sample_bytes)
+
+
+def raster_size_limit_mb() -> int:
+    """``MAX_RASTER_UNCOMPRESSED_MB``."""
+    # Here, not at the top: the probe child imports this module and never
+    # needs the settings, which it may not have the environment to load.
+    from app.core.config import settings
+
+    return settings.max_raster_uncompressed_mb
+
+
+def _refuse_oversized(metadata: dict) -> None:
+    limit_mb = raster_size_limit_mb()
+    size = uncompressed_bytes(
+        metadata["width"],
+        metadata["height"],
+        (_sample_bytes(dtype) for dtype in metadata["dtypes"]),
+    )
+    if size <= limit_mb * _MB:
+        return
+    size_mb = -(-size // _MB)
+    raise CodedRefusal(
+        RASTER_TOO_LARGE.fill(size_mb=size_mb, limit_mb=limit_mb),
+        code="raster_too_large",
+        values={"size_mb": size_mb, "limit_mb": limit_mb},
+    )
+
+
+def _sample_bytes(dtype: str) -> int:
+    import numpy
+
+    # GDAL's CInt16, which numpy has no name for: two int16 parts.
+    if dtype == "complex_int16":
+        return 4
+    return numpy.dtype(dtype).itemsize
 
 
 def read_raster_metadata(path: str, *, timeout: float | None = None) -> dict:

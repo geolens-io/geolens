@@ -765,6 +765,11 @@ async def _preview_raster(
             file_size = os.path.getsize(file_path)
         except OSError:
             pass
+    except CodedRefusal as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=refusal_detail(exc),
+        ) from None
     except Exception as exc:  # broad: any failed probe is a failed preview
         kind = exc.kind if isinstance(exc, probe.RasterProbeError) else None
         logger.warning("raster_preview failed", job_id=str(job.id), kind=kind)
@@ -967,6 +972,7 @@ async def commit_import(
             detail="Job already processed",
         )
     observed_attempt_id = job.attempt_id
+    observed_file_path = job.file_path
 
     # Re-validate job.source_url against SSRF rules at commit time
     # — closes the preview→commit DNS-rebinding TOCTOU (default 60s job TTL).
@@ -1020,7 +1026,9 @@ async def commit_import(
     await check_public_visibility_allowed(db, user, commit.visibility)
     if Subclass is TilesetCommitRequest:
         await check_upload_quota(db, user.id, staged_unpacked_bytes(job), None)
-    if Subclass is PointCloudCommitRequest:
+    # A job with no file yet is refused at admission, which also refuses one
+    # whose file was bound after this read, since nothing here measured it.
+    if Subclass is PointCloudCommitRequest and job.file_path:
         size = await staged_pointcloud_bytes(job.file_path)
         await check_upload_quota(db, user.id, size, None)
     # Before the commit marker, so a refused job stays committable.
@@ -1061,7 +1069,9 @@ async def commit_import(
         # Persist only the fact that retry needs fresh credentials. The
         # credential remains request-only and is never written to JSONB.
         commit_metadata["service_auth_required"] = True
-    await admit_import_commit(db, job, observed_attempt_id, commit_metadata, user.id)
+    await admit_import_commit(
+        db, job, observed_attempt_id, observed_file_path, commit_metadata, user.id
+    )
     staged_path = job.file_path
 
     # queue_ingest_job owns the orphan guard: a defer failure flips the job to

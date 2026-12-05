@@ -2078,6 +2078,12 @@ export type BulkDeleteLayersRequest = {
      * UUIDs of layers to delete. Must be 1–200 elements (matches _MAX_LAYERS_PER_MAP).
      */
     layer_ids: Array<string>;
+    /**
+     * Expected Updated At
+     *
+     * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_updated_at?: string | null;
 };
 
 /**
@@ -2094,6 +2100,12 @@ export type BulkDeleteLayersResponse = {
      * Failed
      */
     failed: Array<BulkDeleteLayersFailure>;
+    /**
+     * Updated At
+     *
+     * The map's `updated_at` after the request, to send as `expected_updated_at` with the next write.
+     */
+    updated_at?: string | null;
 };
 
 /**
@@ -2247,7 +2259,7 @@ export type BulkRegisterResult = {
     /**
      * Refusal Code
      *
-     * Stable code for a known refusal, beside its English message: source_gid_repeated when a view's gid repeats or is missing on a row. Null for any other outcome.
+     * Stable code for a known refusal, beside its English message: one of source_geom_4326_curved, source_geometry_misnamed, source_gid_repeated, source_gid_unusable, source_matview_unpopulated, source_prepare_failed, source_srid_undeclared, source_table_missing, source_table_name_invalid, source_table_name_retired, source_table_previous_version, source_table_registered, source_table_staging, source_view_geom_4326_missing, source_view_gid_missing, source_view_gid_unusable, source_view_srid_undeclared. Null for any other outcome.
      */
     refusal_code?: string | null;
 };
@@ -5074,7 +5086,7 @@ export type DatasetResponse = {
     /**
      * Feature Id Issue
      *
-     * feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
+     * feature_ids_repeat when rows of this dataset's view, materialized view or foreign table share a gid or have none, so reads by feature id can return the wrong row, and feature writes are refused with 409 until a refresh clears it; feature_ids_unverified when the check could not finish. Null when no issue is recorded: a table, a view checked and found unique, or a view not checked since this field was added.
      */
     feature_id_issue?: string | null;
     /**
@@ -5540,13 +5552,19 @@ export type DiscoveredTable = {
     /**
      * Estimated Rows
      *
-     * PostgreSQL row count estimate from `pg_class.reltuples`.
+     * PostgreSQL row count estimate from `pg_class.reltuples`; null for a view.
      */
     estimated_rows: number | null;
     /**
+     * Kind
+     *
+     * Whether the relation is a table, a view, a materialized view or a foreign table.
+     */
+    kind?: 'table' | 'view' | 'materialized_view' | 'foreign_table';
+    /**
      * Refusal Reason
      *
-     * Why registration would refuse this table, as one of a fixed set of GeoLens codes: source_srid_undeclared, source_gid_unusable. Null when discovery finds none, though registration can still refuse a table for a reason discovery does not check.
+     * Why registration would refuse this table, as one of a fixed set of GeoLens codes: source_srid_undeclared, source_gid_unusable, source_view_srid_undeclared, source_view_geom_4326_missing, source_view_gid_missing, source_view_gid_unusable, source_matview_unpopulated, source_table_name_retired, source_geometry_misnamed. Null when discovery finds none, though registration can still refuse a table for a reason discovery does not check.
      */
     refusal_reason?: string | null;
 };
@@ -6058,7 +6076,7 @@ export type EmbedTokenUpdate = {
     /**
      * Allowed Origins
      *
-     * Updated list of allowed embedding origins. Null clears restrictions; non-empty origin restrictions require advanced sharing controls.
+     * Updated list of allowed embedding origins. Null or an empty list clears restrictions; omitting the field leaves them unchanged. Non-empty origin restrictions require advanced sharing controls.
      */
     allowed_origins?: Array<string> | null;
 };
@@ -9235,6 +9253,12 @@ export type MapLayerDiffRequest = {
      * Client hint only; PATCH never performs full replacement
      */
     fallback_full_replace?: boolean;
+    /**
+     * Expected Updated At
+     *
+     * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_updated_at?: string | null;
 };
 
 /**
@@ -31285,7 +31309,14 @@ export type AddLayerEndpointMapsMapIdLayersPostData = {
          */
         map_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Updated At
+         *
+         * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+         */
+        expected_updated_at?: string | null;
+    };
     url: '/maps/{map_id}/layers';
 };
 
@@ -31413,7 +31444,14 @@ export type RemoveLayerEndpointMapsMapIdLayersLayerIdDeleteData = {
          */
         layer_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Updated At
+         *
+         * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+         */
+        expected_updated_at?: string | null;
+    };
     url: '/maps/{map_id}/layers/{layer_id}';
 };
 

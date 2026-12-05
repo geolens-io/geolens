@@ -128,7 +128,10 @@ def sync_detailed(
 
     Either every listed feature is deleted or none is. If any gid does not
     exist, the request is refused with 404, `detail.code` `feature_not_found`
-    and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+    and the missing ids in `detail.gids`. Otherwise, if any gid names more
+    than one row, as a view's can, nothing is deleted and the request is
+    refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+    `detail.gids`. A gid listed twice is deleted once.
     Takes the checks and the `table_id` a single delete takes, and writes one
     `feature.bulk_delete` audit entry.
 
@@ -173,7 +176,10 @@ def sync(
 
     Either every listed feature is deleted or none is. If any gid does not
     exist, the request is refused with 404, `detail.code` `feature_not_found`
-    and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+    and the missing ids in `detail.gids`. Otherwise, if any gid names more
+    than one row, as a view's can, nothing is deleted and the request is
+    refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+    `detail.gids`. A gid listed twice is deleted once.
     Takes the checks and the `table_id` a single delete takes, and writes one
     `feature.bulk_delete` audit entry.
 
@@ -213,7 +219,10 @@ async def asyncio_detailed(
 
     Either every listed feature is deleted or none is. If any gid does not
     exist, the request is refused with 404, `detail.code` `feature_not_found`
-    and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+    and the missing ids in `detail.gids`. Otherwise, if any gid names more
+    than one row, as a view's can, nothing is deleted and the request is
+    refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+    `detail.gids`. A gid listed twice is deleted once.
     Takes the checks and the `table_id` a single delete takes, and writes one
     `feature.bulk_delete` audit entry.
 
@@ -256,7 +265,10 @@ async def asyncio(
 
     Either every listed feature is deleted or none is. If any gid does not
     exist, the request is refused with 404, `detail.code` `feature_not_found`
-    and the missing ids in `detail.gids`. A gid listed twice is deleted once.
+    and the missing ids in `detail.gids`. Otherwise, if any gid names more
+    than one row, as a view's can, nothing is deleted and the request is
+    refused with 409, `detail.code` `feature_ids_repeat` and those ids in
+    `detail.gids`. A gid listed twice is deleted once.
     Takes the checks and the `table_id` a single delete takes, and writes one
     `feature.bulk_delete` audit entry.
 

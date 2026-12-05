@@ -23,6 +23,7 @@ child process here to reap.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import os
 import shutil
 
@@ -38,6 +39,10 @@ class _Db:
 
     async def execute(self, statement):
         return self
+
+    @asynccontextmanager
+    async def begin_nested(self):
+        yield
 
     def all(self) -> list:
         return []

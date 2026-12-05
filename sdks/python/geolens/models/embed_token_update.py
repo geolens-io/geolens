@@ -18,8 +18,9 @@ T = TypeVar("T", bound="EmbedTokenUpdate")
 class EmbedTokenUpdate:
     """
     Attributes:
-        allowed_origins (list[str] | None | Unset): Updated list of allowed embedding origins. Null clears restrictions;
-            non-empty origin restrictions require advanced sharing controls.
+        allowed_origins (list[str] | None | Unset): Updated list of allowed embedding origins. Null or an empty list
+            clears restrictions; omitting the field leaves them unchanged. Non-empty origin restrictions require advanced
+            sharing controls.
     """
 
     allowed_origins: list[str] | None | Unset = UNSET

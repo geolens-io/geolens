@@ -1129,6 +1129,7 @@ export function StacImportForm() {
                   <img
                     src={item.thumbnail_href}
                     alt=""
+                    referrerPolicy="no-referrer"
                     className="size-10 shrink-0 rounded-sm border border-border object-cover"
                     onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                   />

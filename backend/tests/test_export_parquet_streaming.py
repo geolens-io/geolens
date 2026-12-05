@@ -20,6 +20,7 @@ import threading
 import time
 import tracemalloc
 import uuid
+from contextlib import asynccontextmanager
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -64,6 +65,10 @@ class _FakeDb:
 
     async def execute(self, statement):
         return _NoRows()
+
+    @asynccontextmanager
+    async def begin_nested(self):
+        yield
 
     async def stream(self, statement):
         return self.cursor

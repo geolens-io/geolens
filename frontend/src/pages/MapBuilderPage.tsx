@@ -95,6 +95,7 @@ import { useBuilderEditorScene, type BuilderEditorScene } from '@/components/bui
 import { useFilteredFeatureCount } from '@/components/builder/hooks/use-filtered-feature-count';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
 import { useBuilderSave, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
+import { hydratedRouteId } from '@/lib/builder/hydrated-route-id';
 import { TERRAIN_SOURCE_ID, normalizeTerrainExaggeration, isHillshadeTerrainBound } from '@/components/builder/map-sync';
 import { resolveTerrainSourceLayer } from '@/components/builder/map-stack';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
@@ -321,6 +322,7 @@ export function MapBuilderPage() {
 
   const save = useBuilderSave({
     mapId: id,
+    hydratedRouteId: hydratedRouteId(id, mapData?.id, layers.layersMapId),
     localLayers: layers.localLayers,
     groupMeta: layers.groupMeta,
     localBasemap: basemapState.basemapStyle,

@@ -916,6 +916,7 @@
     "mapSaved": "地图已保存",
     "mapSavedAfterRemoteChange": "已保存。部分图层已在其他会话中更改，因此这些编辑被跳过。",
     "saveConflictReload": "此地图已在其他会话中更改。请重新加载地图以获取最新版本，然后再次保存。",
+    "layerChangeConflictReload": "此地图已在其他会话中更改。请重新加载地图以获取最新版本，然后重试。",
     "saveFailed": "保存地图失败",
     "saveFailedWithDetail": "保存地图失败：{{detail}}",
     "layerRemoved": "图层已移除",

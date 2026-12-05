@@ -1,7 +1,7 @@
 """Tests for OGC datetime parsing and temporal overlap filtering on search."""
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -345,3 +345,95 @@ async def test_facets_garbage_datetime_returns_400(
         headers=admin_auth_header,
     )
     assert resp.status_code == 400
+
+
+def test_parse_applies_the_offset_to_the_day():
+    assert parse_ogc_datetime("2026-06-10T23:00:00-05:00") == (
+        date(2026, 6, 11),
+        date(2026, 6, 11),
+    )
+
+
+def test_parse_keeps_the_day_when_the_offset_leaves_the_calendar():
+    day = date(9999, 12, 31)
+    assert parse_ogc_datetime("9999-12-31T23:59:59-05:00") == (day, day)
+
+
+@pytest.mark.anyio
+async def test_records_datetime_compares_created_at_as_an_instant(
+    client: AsyncClient, test_db_session
+):
+    """23:00-05:00 on 10 June is 04:00 UTC on 11 June."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    ds = await _create_search_dataset(
+        test_db_session, created_by=admin_id, name="Records instant"
+    )
+    record = await test_db_session.get(Record, ds.record_id)
+
+    async def listed(created: datetime, value: str) -> bool:
+        record.created_at = created
+        await test_db_session.commit()
+        resp = await client.get(
+            "/collections/datasets/items", params={"datetime": value, "ids": str(ds.id)}
+        )
+        assert resp.status_code == 200, resp.text
+        return str(ds.id) in {f["id"] for f in resp.json()["features"]}
+
+    # Distinct values, since anonymous responses are cached per request.
+    assert not await listed(
+        datetime(2026, 6, 11, 2, tzinfo=timezone.utc), "2026-06-10T23:00:00-05:00/.."
+    )
+    assert await listed(
+        datetime(2026, 6, 11, 5, tzinfo=timezone.utc),
+        "2026-06-10T23:00:00-05:00/2099-01-01",
+    )
+    assert await listed(datetime(2026, 6, 11, 2, tzinfo=timezone.utc), "2026-06-11")
+    assert not await listed(datetime(2026, 6, 11, 2, tzinfo=timezone.utc), "2026-06-10")
+
+
+@pytest.mark.parametrize("value", ["2026-06-10T25:00:00Z", "2026-06-10T10:00:00"])
+def test_parse_refuses_a_time_that_is_not_rfc3339(value: str):
+    with pytest.raises(HTTPException) as exc:
+        parse_ogc_datetime(value)
+    assert exc.value.status_code == 400
+
+
+def test_a_leap_second_stays_on_its_day():
+    from app.modules.catalog.search.temporal_bounds import parse_ogc_timestamps
+
+    low, high = parse_ogc_timestamps("2026-06-30T23:59:60Z")
+    assert low.date() == date(2026, 6, 30)
+    assert high.date() == date(2026, 7, 1) and high.hour == 0
+
+
+def test_an_interval_may_end_on_the_day_of_its_start_instant():
+    from app.standards.ogc.utils import validate_rfc3339_datetime
+
+    value = "2026-06-11T05:00:00Z/2026-06-11"
+    assert validate_rfc3339_datetime(value, allow_date=True) == value
+
+
+def test_timestamps_read_the_stripped_value():
+    from app.modules.catalog.search.temporal_bounds import parse_ogc_timestamps
+
+    low, high = parse_ogc_timestamps("2026-06-11T04:00:00Z ")
+    assert high - low == timedelta(microseconds=1)
+    assert parse_ogc_timestamps("2026-06-11/.. ")[1] is None
+
+
+def test_a_lower_bound_between_two_microseconds_starts_at_the_next():
+    from app.modules.catalog.search.temporal_bounds import parse_ogc_timestamps
+
+    low, _ = parse_ogc_timestamps("2026-06-11T04:00:00.123456789Z/..")
+    assert low == datetime(2026, 6, 11, 4, 0, 0, 123457, tzinfo=timezone.utc)
+    low, high = parse_ogc_timestamps("2026-06-11T04:00:00.123456000Z")
+    assert (high - low) == timedelta(microseconds=1)
+
+
+def test_a_date_end_follows_a_leap_second_but_not_the_next_midnight():
+    from app.standards.ogc.utils import validate_rfc3339_datetime
+
+    leap = "2016-12-31T23:59:60Z/2016-12-31"
+    assert validate_rfc3339_datetime(leap, allow_date=True) == leap
+    with pytest.raises(HTTPException):
+        validate_rfc3339_datetime("2017-01-01T00:00:00Z/2016-12-31", allow_date=True)

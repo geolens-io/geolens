@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Collection, Iterable
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -29,7 +30,11 @@ from app.modules.catalog.maps.service_shared import (
     get_dataset_meta,
     normalize_dem_style_config,
 )
-from app.modules.catalog.write_recheck import admit_writer, recheck_admitted_writer
+from app.modules.catalog.write_recheck import (
+    admit_writer,
+    recheck_admitted_writer,
+    refuse_stale_write,
+)
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.request_credential import api_key_scope_refusal
 
@@ -198,13 +203,17 @@ async def recheck_map_ownership(session: AsyncSession, map_id: uuid.UUID) -> Non
     )
 
 
-async def _admit_layer(session: AsyncSession, map_id: uuid.UUID) -> None:
-    """Refuse an append past the per-map layer limit.
+async def _admit_layer(
+    session: AsyncSession, map_id: uuid.UUID, expected_updated_at: datetime | None
+) -> None:
+    """Refuse a stale append (``refuse_stale_map``) and one past the per-map
+    layer limit.
 
     Maps already over the limit can still shrink: only additions come through
     here.
     """
     await lock_map_layers(session, map_id)
+    await refuse_stale_map(session, map_id, expected_updated_at)
     layer_count = (
         await session.execute(
             select(func.count()).select_from(MapLayer).where(MapLayer.map_id == map_id)
@@ -215,6 +224,24 @@ async def _admit_layer(session: AsyncSession, map_id: uuid.UUID) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"A map holds at most {_MAX_LAYERS_PER_MAP} layers",
         )
+
+
+async def refuse_stale_map(
+    session: AsyncSession, map_id: uuid.UUID, expected: datetime | None
+) -> None:
+    """409 ``stale_write`` when the map's committed ``updated_at`` isn't
+    *expected*; nothing when *expected* is None. Call holding
+    ``lock_map_layers``, before the first write."""
+    if expected is None:
+        return
+    refuse_stale_write(await map_updated_at(session, map_id), expected)
+
+
+async def map_updated_at(session: AsyncSession, map_id: uuid.UUID) -> datetime:
+    """The map's ``updated_at`` as stored now, ``touch_map`` included."""
+    return (
+        await session.execute(select(Map.updated_at).where(Map.id == map_id))
+    ).scalar_one()
 
 
 async def touch_map(session: AsyncSession, map_id: uuid.UUID) -> None:
@@ -233,11 +260,14 @@ async def add_layer(
     session: AsyncSession,
     map_id: uuid.UUID,
     body: MapLayerInput,
+    *,
+    expected_updated_at: datetime | None = None,
 ) -> MapLayer:
     """Add a layer to a map. Applies default style if paint/layout is None.
 
-    Raises 422 when the map is at its layer limit, and 403 when the dataset is
-    gone once the add holds it. Does NOT commit.
+    Raises 409 ``stale_write`` when the map changed since
+    ``expected_updated_at``, 422 when the map is at its layer limit, and 403
+    when the dataset is gone once the add holds it. Does NOT commit.
     """
     meta = await get_dataset_meta(session, body.dataset_id)
     record_type = meta.record_type if meta else None
@@ -271,7 +301,7 @@ async def add_layer(
         style_config,
         is_dem=meta.is_dem if meta else None,
     )
-    await _admit_layer(session, map_id)
+    await _admit_layer(session, map_id, expected_updated_at)
     if await lock_new_layer_datasets(session, [body.dataset_id]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Cannot access this dataset"
@@ -322,9 +352,14 @@ async def remove_layer(
     layer_id: uuid.UUID,
     *,
     map_id: uuid.UUID,
+    expected_updated_at: datetime | None = None,
 ) -> bool:
-    """Delete a map layer by ID. Returns True if deleted, False if not found."""
+    """Delete a map layer by ID. Returns True if deleted, False if not found.
+
+    Raises 409 ``stale_write`` when the map changed since
+    ``expected_updated_at``."""
     await lock_map_layers(session, map_id)
+    await refuse_stale_map(session, map_id, expected_updated_at)
     result = await session.execute(
         delete(MapLayer).where(MapLayer.id == layer_id, MapLayer.map_id == map_id)
     )
@@ -340,18 +375,22 @@ async def remove_layers_bulk(
     session: AsyncSession,
     layer_ids: list[uuid.UUID],
     map_id: uuid.UUID,
+    *,
+    expected_updated_at: datetime | None = None,
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Batch-delete multiple layers from a map in a single transaction.
 
     One SELECT to discover existing ids, then one DELETE. Returns
     (deleted_ids, failed_pairs); failed_pairs entries are
-    (layer_id_str, "not_found"). Does NOT commit — caller commits so
+    (layer_id_str, "not_found"). Raises 409 ``stale_write`` when the map
+    changed since ``expected_updated_at``. Does NOT commit — caller commits so
     audit/history can share the transaction.
     """
     if not layer_ids:
         return [], []
 
     await lock_map_layers(session, map_id)
+    await refuse_stale_map(session, map_id, expected_updated_at)
     existing_result = await session.execute(
         select(MapLayer.id).where(
             MapLayer.map_id == map_id,

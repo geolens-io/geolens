@@ -183,6 +183,18 @@ class FeatureNotFoundError(ValueError):
     """The addressed feature row does not exist."""
 
 
+class RepeatedFeatureIdError(Exception):
+    """A write by ``gid`` named an id that more than one row carries.
+
+    A view's ``gid`` carries no constraint, so one id can name several rows.
+    The write statement itself matches no row in that case.
+    """
+
+    def __init__(self, gids: list[int]) -> None:
+        super().__init__("Nothing was changed: a feature id names more than one row.")
+        self.gids = gids
+
+
 def is_writable_feature_column(name: str) -> bool:
     """Whether the feature write path can address a column by this name.
 
@@ -351,6 +363,26 @@ async def _table_columns(
         (name, bool(is_timestamptz), bool(text_sized))
         for name, is_timestamptz, text_sized in result.all()
     ]
+
+
+async def _source_geom_is_geometry(db: AsyncSession, table_name: str) -> bool:
+    """True when the table's `geom` column is a PostGIS geometry (not geography)."""
+    from app.core.db.tenant_schema import tenant_data_schema
+    from app.core.db.tenant_session import current_tenant_var
+
+    return bool(
+        await db.scalar(
+            text(
+                "SELECT a.atttypid = 'geometry'::regtype FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid = a.attrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = :schema AND c.relname = :tn "
+                "AND a.attname = 'geom' AND a.attnum > 0 AND NOT a.attisdropped"
+            ).bindparams(
+                schema=tenant_data_schema(current_tenant_var.get()), tn=table_name
+            )
+        )
+    )
 
 
 async def live_column_names(db: AsyncSession, table_name: str) -> set[str]:
@@ -950,14 +982,28 @@ async def get_features_geojson_z(
     cached_feature_count is ignored — always uses authoritative count.
     ``property_columns``, when given, limits ``properties`` to those columns.
     """
-    select_cols = (
-        "gid, ST_AsGeoJSON(geom_4326, 6)::json AS geometry, "
-        "to_jsonb(t.*) - 'gid' - 'geom_4326' AS properties"
+    # geom_4326 is forced 2D, so a row whose source geometry has Z is read from
+    # the source column instead. The GeoJSON is built inside the subquery under
+    # the geom_4326 name, which keeps the raw geometry (curves raise in
+    # to_jsonb) out of the properties.
+    geometry_json = "ST_AsGeoJSON(geom_4326, 6)"
+    if await _source_geom_is_geometry(db, table_name):
+        geometry_json = (
+            "CASE WHEN ST_HasZ(geom) THEN ST_AsGeoJSON(ST_Transform(ST_CurveToLine("
+            "CASE WHEN ST_SRID(geom) = 0 THEN ST_SetSRID(geom, 4326) ELSE geom END"
+            "), 4326), 6) ELSE ST_AsGeoJSON(geom_4326, 6) END"
+        )
+    prop_cols = await live_property_columns(db, table_name, only=property_columns)
+    prop_sel = f", {prop_cols}" if prop_cols else ""
+    row_source = (
+        f"(SELECT gid, {geometry_json}::json AS geom_4326{prop_sel} "
+        f"FROM {get_catalog_port().quote_table(table_name)} t)"
     )
-    row_source = await _projected_row_source(
-        db, table_name, with_geometry=True, only=property_columns
+    data_sql = (
+        "SELECT gid, geom_4326 AS geometry, "
+        "to_jsonb(t.*) - 'gid' - 'geom_4326' AS properties "
+        f"FROM {row_source} t ORDER BY gid LIMIT :limit"
     )
-    data_sql = f"SELECT {select_cols} FROM {row_source} t ORDER BY gid LIMIT :limit"
     result = await db.execute(text(data_sql).bindparams(limit=cap + 1))
     rows = [dict(row._mapping) for row in result.all()]
 
@@ -1509,7 +1555,10 @@ async def replace_feature(
     """Full replacement of a feature (PUT semantics).
 
     Replaces geometry and sets ALL known attribute columns. Columns not
-    present in properties are set to NULL.
+    present in properties are set to NULL. Raises ``FeatureNotFoundError``
+    when no row has the gid and ``RepeatedFeatureIdError`` when more than one
+    does, without writing either; the caller rolls back on either, since the
+    request's transaction may hold other work.
     """
     if await _geom_column_is_measured(db, table_name):
         raise ValueError(_MEASURED_LAYER_EDIT_ERROR)
@@ -1543,7 +1592,7 @@ async def replace_feature(
     result = await db.execute(text(sql).bindparams(**params))
     prior = result.first()
     if prior is None:
-        raise FeatureNotFoundError("Feature not found")
+        raise await _unwritten_gid_error(db, table_name, gid)
 
     row = await get_feature_by_id(db, table_name, gid)
     if row is None:
@@ -1566,7 +1615,10 @@ async def update_feature(
     Only modifies fields that are provided. If geometry is given, geom is
     updated and geom_4326 with it, unless geom_4326 is a stored generated
     column that derives itself from geom. If properties is given, only the keys present
-    in the dict (and in column_info) are updated.
+    in the dict (and in column_info) are updated. Raises
+    ``FeatureNotFoundError`` when no row has the gid and
+    ``RepeatedFeatureIdError`` when more than one does, without writing
+    either; the caller rolls back on either.
     """
     sets: list[str] = []
     params: dict = {"gid": gid}
@@ -1607,7 +1659,7 @@ async def update_feature(
     result = await db.execute(text(sql).bindparams(**params))
     prior = result.first()
     if prior is None:
-        raise FeatureNotFoundError("Feature not found")
+        raise await _unwritten_gid_error(db, table_name, gid)
 
     row = await get_feature_by_id(db, table_name, gid)
     if row is None:
@@ -1627,18 +1679,44 @@ async def delete_feature(
     the feature first (see _PRIOR_BOUNDS_COLS). None when the deleted row had
     no geometry.
 
-    Raises ValueError if the feature does not exist.
+    Raises ``FeatureNotFoundError`` when no row has the gid and
+    ``RepeatedFeatureIdError`` when more than one does, deleting nothing
+    either way; the caller rolls back on either.
     """
+    quoted = get_catalog_port().quote_table(table_name)
     result = await db.execute(
         text(
-            f"DELETE FROM {get_catalog_port().quote_table(table_name)} "
-            f"WHERE gid = :gid RETURNING {_PRIOR_BOUNDS_COLS}"
+            f"DELETE FROM {quoted} WHERE gid = :gid "
+            f"AND {_ONE_ROW_PER_GID.format(table=quoted)} "
+            f"RETURNING {_PRIOR_BOUNDS_COLS}"
         ).bindparams(gid=gid)
     )
     row = result.first()
     if row is None:
-        raise FeatureNotFoundError("Feature not found")
+        raise await _unwritten_gid_error(db, table_name, gid)
     return _prior_bounds_from_row(row)
+
+
+async def _gid_counts(
+    db: AsyncSession, table_name: str, gids: Sequence[int]
+) -> dict[int, int]:
+    """How many rows carry each of *gids*; a gid no row carries is left out."""
+    result = await db.execute(
+        text(
+            f"SELECT gid, count(*) FROM {get_catalog_port().quote_table(table_name)} "
+            "WHERE gid = ANY(CAST(:gids AS bigint[])) GROUP BY gid"
+        ).bindparams(gids=list(gids))
+    )
+    return {gid: count for gid, count in result.all()}
+
+
+async def _unwritten_gid_error(
+    db: AsyncSession, table_name: str, gid: int
+) -> Exception:
+    """Why a single-row write by *gid* matched no row."""
+    if (await _gid_counts(db, table_name, [gid])).get(gid, 0) > 1:
+        return RepeatedFeatureIdError([gid])
+    return FeatureNotFoundError("Feature not found")
 
 
 class MissingFeaturesError(Exception):
@@ -1656,21 +1734,37 @@ async def delete_features(
 
     A gid sent twice is deleted once. Raises ``MissingFeaturesError`` naming
     every gid that does not exist; the rows that did are already deleted in
-    the transaction, so the caller must roll it back.
+    the transaction, so the caller must roll it back. When every gid exists
+    but one names more than one row, nothing is deleted and
+    ``RepeatedFeatureIdError`` names those gids.
     """
     wanted = list(dict.fromkeys(gids))
     # A gid outside bigint can match no row, and binding it would fail. The
     # bigint array lets an int4 gid column report a larger gid as missing.
     bindable = [gid for gid in wanted if -(2**63) <= gid < 2**63]
+    quoted = get_catalog_port().quote_table(table_name)
     result = await db.execute(
         text(
-            f"DELETE FROM {get_catalog_port().quote_table(table_name)} "
+            f"DELETE FROM {quoted} "
             f"WHERE gid = ANY(CAST(:gids AS bigint[])) "
+            f"AND NOT EXISTS (SELECT 1 FROM {quoted} "
+            "WHERE gid = ANY(CAST(:gids AS bigint[])) "
+            "GROUP BY gid HAVING count(*) > 1) "
             f"RETURNING gid, {_PRIOR_BOUNDS_COLS}"
         ).bindparams(gids=bindable)
     )
     removed = {row.gid: _prior_bounds_from_row(row) for row in result}
     missing = [gid for gid in wanted if gid not in removed]
+    # A repeated gid makes the DELETE remove nothing, so only an empty result
+    # can hide one, and the count then runs on unchanged rows. A missing gid
+    # takes precedence over a repeated one.
+    if missing and not removed:
+        counts = await _gid_counts(db, table_name, bindable)
+        repeated = [gid for gid in wanted if counts.get(gid, 0) > 1]
+        if repeated:
+            missing = [gid for gid in wanted if gid not in counts]
+            if not missing:
+                raise RepeatedFeatureIdError(repeated)
     if missing:
         raise MissingFeaturesError(missing)
     return wanted, [removed[gid] for gid in wanted]
@@ -1815,6 +1909,12 @@ def _prior_bounds_from_row(row) -> Bounds | None:
     )
 
 
+# A view's gid has no constraint, so a write by gid also requires, in its own
+# snapshot, that exactly one row carries it: otherwise it matches no row, and
+# no trigger on the relation fires for a write that is then refused.
+_ONE_ROW_PER_GID = "(SELECT count(*) FROM {table} WHERE gid = :gid) = 1"
+
+
 def _update_capturing_prior_bounds(quoted_table: str, sets: list[str]) -> str:
     """UPDATE that returns the envelope of the row version it overwrote.
 
@@ -1823,11 +1923,12 @@ def _update_capturing_prior_bounds(quoted_table: str, sets: list[str]) -> str:
     than whatever a separate earlier statement happened to see. The outer
     UPDATE joins the locked row by its primary key, and RETURNING reads the
     prior values out of the CTE, which the UPDATE itself has already
-    overwritten.
+    overwritten. A gid that more than one row carries matches nothing.
     """
     return (
         f"WITH prior AS (SELECT gid, {_PRIOR_BOUNDS_COLS} "
-        f"FROM {quoted_table} WHERE gid = :gid FOR UPDATE) "
+        f"FROM {quoted_table} WHERE gid = :gid "
+        f"AND {_ONE_ROW_PER_GID.format(table=quoted_table)} FOR UPDATE) "
         f"UPDATE {quoted_table} AS t SET {', '.join(sets)} "
         f"FROM prior WHERE t.gid = prior.gid "
         f"RETURNING prior.prior_minx, prior.prior_miny, "

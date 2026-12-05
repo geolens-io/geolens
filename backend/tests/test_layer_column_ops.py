@@ -962,3 +962,35 @@ async def test_column_references_underscore_is_not_a_wildcard(
     )
     assert sibling.json()["map_count"] == 1
     assert probed.json()["map_count"] == 0
+
+
+@pytest.mark.anyio
+async def test_retype_keeps_an_edited_domain_type_and_follows_an_unedited_one(
+    client: AsyncClient, admin_auth_header: dict
+):
+    dataset_id = await _create_layer(client, admin_auth_header, title="Retype Domain")
+    listed = await client.get(
+        f"/datasets/{dataset_id}/attributes/", headers=admin_auth_header
+    )
+    attrs = {a["field_name"]: a["id"] for a in listed.json()["attributes"]}
+    edited = await client.patch(
+        f"/datasets/{dataset_id}/attributes/{attrs['name']}",
+        json={"domain_type": "categorical"},
+        headers=admin_auth_header,
+    )
+    assert edited.status_code == 200, edited.text
+
+    for column in ("name", "value"):
+        retyped = await client.patch(
+            f"/layers/{dataset_id}/columns/{column}/type",
+            json={"new_type": "integer"},
+            headers=admin_auth_header,
+        )
+        assert retyped.status_code == 200, retyped.text
+
+    listed = await client.get(
+        f"/datasets/{dataset_id}/attributes/", headers=admin_auth_header
+    )
+    domains = {a["field_name"]: a["domain_type"] for a in listed.json()["attributes"]}
+    assert domains["name"] == "categorical"
+    assert domains["value"] == "discrete"

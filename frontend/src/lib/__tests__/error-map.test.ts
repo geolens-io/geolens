@@ -1010,6 +1010,18 @@ describe('describeUploadRefusal', () => {
     expect(translateApiErrorDetail(detail, 422)).not.toContain('{{');
   });
 
+  it('renders a raster over the uncompressed limit with both sizes', () => {
+    const detail = {
+      code: 'raster_too_large',
+      message:
+        'The raster is 114441 MB uncompressed, from its declared width, height, bands and data type, which is more than the 20480 MB this server accepts, so it was not imported.',
+      size_mb: 114441,
+      limit_mb: 20480,
+    };
+
+    expect(translateApiErrorDetail(detail, 422)).toBe(detail.message);
+  });
+
   it('interpolates the kind for a .laz sent without the point cloud kind', () => {
     const detail = {
       code: 'pointcloud_kind_required',

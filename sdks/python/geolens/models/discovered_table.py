@@ -8,6 +8,8 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.discovered_table_kind import check_discovered_table_kind
+from ..models.discovered_table_kind import DiscoveredTableKind
 from typing import cast
 
 
@@ -21,16 +23,21 @@ class DiscoveredTable:
         table_name (str): PostgreSQL table name in the `data` schema.
         geometry_type (None | str): Detected geometry type, or null for non-spatial tables.
         srid (int | None): Coordinate reference system EPSG code, if defined.
-        estimated_rows (int | None): PostgreSQL row count estimate from `pg_class.reltuples`.
+        estimated_rows (int | None): PostgreSQL row count estimate from `pg_class.reltuples`; null for a view.
+        kind (DiscoveredTableKind | Unset): Whether the relation is a table, a view, a materialized view or a foreign
+            table. Default: 'table'.
         refusal_reason (None | str | Unset): Why registration would refuse this table, as one of a fixed set of GeoLens
-            codes: source_srid_undeclared, source_gid_unusable. Null when discovery finds none, though registration can
-            still refuse a table for a reason discovery does not check.
+            codes: source_srid_undeclared, source_gid_unusable, source_view_srid_undeclared, source_view_geom_4326_missing,
+            source_view_gid_missing, source_view_gid_unusable, source_matview_unpopulated, source_table_name_retired,
+            source_geometry_misnamed. Null when discovery finds none, though registration can still refuse a table for a
+            reason discovery does not check.
     """
 
     table_name: str
     geometry_type: None | str
     srid: int | None
     estimated_rows: int | None
+    kind: DiscoveredTableKind | Unset = "table"
     refusal_reason: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -45,6 +52,10 @@ class DiscoveredTable:
 
         estimated_rows: int | None
         estimated_rows = self.estimated_rows
+
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind
 
         refusal_reason: None | str | Unset
         if isinstance(self.refusal_reason, Unset):
@@ -62,6 +73,8 @@ class DiscoveredTable:
                 "estimated_rows": estimated_rows,
             }
         )
+        if kind is not UNSET:
+            field_dict["kind"] = kind
         if refusal_reason is not UNSET:
             field_dict["refusal_reason"] = refusal_reason
 
@@ -93,6 +106,13 @@ class DiscoveredTable:
 
         estimated_rows = _parse_estimated_rows(d.pop("estimated_rows"))
 
+        _kind = d.pop("kind", UNSET)
+        kind: DiscoveredTableKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = check_discovered_table_kind(_kind)
+
         def _parse_refusal_reason(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -107,6 +127,7 @@ class DiscoveredTable:
             geometry_type=geometry_type,
             srid=srid,
             estimated_rows=estimated_rows,
+            kind=kind,
             refusal_reason=refusal_reason,
         )
 

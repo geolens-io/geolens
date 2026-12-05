@@ -30,6 +30,7 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { renderHook } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
+import { mapWriteVersion, resetMapWriteVersions } from '@/lib/builder/map-write-version';
 import { queryKeys } from '@/lib/query-keys';
 import { resolveBasemapId } from '@/lib/basemap-utils';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
@@ -40,6 +41,7 @@ import {
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 import type { MapLayerDiffRequest, MapLayerInput, MapLayerResponse, MapResponse } from '@/types/api';
+import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
 type MaplibreMap = import('maplibre-gl').Map;
 
@@ -55,6 +57,7 @@ vi.mock('@/hooks/use-maps', async (importOriginal) => ({
   useUpdateMap: () => ({ mutateAsync: mockUpdateMapMutateAsync, isPending: false }),
   usePatchMapLayers: () => ({ mutateAsync: mockPatchMapLayersMutateAsync, isPending: false }),
   useDuplicateMap: () => ({ mutateAsync: mockDuplicateMapMutateAsync, isPending: false }),
+  toastMapWriteFailed: vi.fn(),
 }));
 
 vi.mock('@/hooks/use-settings', () => ({
@@ -146,7 +149,7 @@ function renderCombined(mapData: MapResponse, mapId = 'map-1') {
   const mutate = vi.fn();
   const removeMutate = vi.fn();
   const addLayerMutation = { mutate } as unknown as Parameters<typeof useBuilderLayers>[3];
-  const removeLayerMutation = { mutate: removeMutate } as unknown as Parameters<typeof useBuilderLayers>[4];
+  const removeLayerMutation = removeMutationFrom(removeMutate);
 
   const out = renderHook(() => useCombinedBuilder(mapData, mapId, addLayerMutation, removeLayerMutation));
   return { ...out, mutate, removeMutate };
@@ -312,7 +315,7 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
     act(() => { result.current.handleRemove('doomed'); });
     expect(removeMutate).toHaveBeenCalledOnce();
     const [, handlers] = removeMutate.mock.calls[0];
-    act(() => { handlers.onSuccess(); });
+    await act(async () => { handlers.onSuccess(); });
 
     await act(async () => { await result.current.handleSave(); });
 
@@ -321,6 +324,143 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
     expect(diff.removed).toBeUndefined();
     // The real edit still goes out.
     expect(diff.updated).toEqual([{ id: 'keep', opacity: 0.4 }]);
+  });
+
+  it('keeps a layer whose delete is in flight hidden through a refetch, so the next save adds nothing', async () => {
+    const removeMutate = vi.fn();
+    const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = removeMutationFrom(removeMutate);
+    const { result, rerender } = renderHook(
+      ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+      { initialProps: { data: makeBuilderMap([keep, doomed]) } },
+    );
+    await act(async () => {});
+
+    act(() => { result.current.handleRemove('doomed'); });
+    // A detail GET that left before the DELETE committed still lists the row.
+    await act(async () => {
+      rerender({ data: { ...makeBuilderMap([{ ...keep }, { ...doomed }]), updated_at: '2026-12-04T10:00:01Z' } });
+    });
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep']);
+
+    const [, handlers] = removeMutate.mock.calls[0];
+    await act(async () => { handlers.onSuccess(); });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    await act(async () => { await result.current.handleSave(); });
+
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    expect(diff.added).toBeUndefined();
+  });
+
+  it('does not bring back a refused removal of a layer another session deleted meanwhile', async () => {
+    const removeMutate = vi.fn();
+    const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = removeMutationFrom(removeMutate);
+    const { result, rerender } = renderHook(
+      ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+      { initialProps: { data: makeBuilderMap([keep, doomed]) } },
+    );
+    await act(async () => {});
+
+    act(() => { result.current.handleRemove('doomed'); });
+    await act(async () => {
+      rerender({ data: { ...makeBuilderMap([{ ...keep }]), updated_at: '2026-12-04T10:00:01Z' } });
+    });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    const [, handlers] = removeMutate.mock.calls[0];
+    await act(async () => {
+      handlers.onError(new ApiError('stale', 409, { code: 'stale_write' }));
+    });
+    await act(async () => { await result.current.handleSave(); });
+
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep']);
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    expect(diff.added).toBeUndefined();
+  });
+
+  it('never saves the name it loaded under a version that renamed the map elsewhere', async () => {
+    resetMapWriteVersions();
+    const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+    const removeLayerMutation = removeMutationFrom(vi.fn());
+    const loaded = { ...makeBuilderMap([keep]), name: 'Loaded name', updated_at: '2026-12-04T10:00:00Z' };
+    const { result, rerender } = renderHook(
+      ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+      { initialProps: { data: loaded } },
+    );
+    await act(async () => {});
+
+    await act(async () => {
+      rerender({ data: { ...loaded, layers: [{ ...keep }], name: 'Renamed elsewhere', updated_at: '2026-12-04T10:00:05Z' } });
+    });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    let precondition: string | undefined;
+    mockUpdateMapMutateAsync.mockImplementationOnce(async (payload: { id: string }) => {
+      precondition = mapWriteVersion('map-1');
+      return { id: payload.id, layers: [] };
+    });
+    await act(async () => { await result.current.handleSave(); });
+
+    const [{ data }] = mockUpdateMapMutateAsync.mock.calls[0];
+    expect(data.name === 'Renamed elsewhere' || precondition === '2026-12-04T10:00:00Z').toBe(true);
+  });
+
+  describe('a refused removal after another session restyled the layer', () => {
+    const S1 = { 'fill-color': '#111111' };
+    const S2 = { 'fill-color': '#222222' };
+    const styled = { ...doomed, paint: S1 } as MapLayerResponse;
+
+    function renderRestyled() {
+      const removeMutate = vi.fn();
+      const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+      const removeLayerMutation = removeMutationFrom(removeMutate);
+      const out = renderHook(
+        ({ data }: { data: MapResponse }) => useCombinedBuilder(data, 'map-1', addLayerMutation, removeLayerMutation),
+        { initialProps: { data: makeBuilderMap([keep, styled]) } },
+      );
+      const restyleElsewhere = async () => {
+        await act(async () => {
+          out.rerender({
+            data: { ...makeBuilderMap([{ ...keep }, { ...styled, paint: S2 }]), updated_at: '2026-12-04T10:00:03Z' },
+          });
+        });
+      };
+      return { ...out, removeMutate, restyleElsewhere };
+    }
+
+    async function expectServerStyleKept(result: Rendered) {
+      expect(result.current.localLayers.find((l) => l.id === 'doomed')?.paint).toEqual(S2);
+      act(() => { result.current.handleOpacityChange('keep', 0.4); });
+      await act(async () => { await result.current.handleSave(); });
+      const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+      expect((diff.updated ?? []).some((u: { id: string }) => u.id === 'doomed')).toBe(false);
+    }
+
+    it('restores the server row on a single removal', async () => {
+      const { result, removeMutate, restyleElsewhere } = renderRestyled();
+      await act(async () => {});
+      act(() => { result.current.handleRemove('doomed'); });
+      await restyleElsewhere();
+      const [, handlers] = removeMutate.mock.calls[0];
+      await act(async () => { handlers.onError(new ApiError('stale', 409, { code: 'stale_write' })); });
+
+      await expectServerStyleKept(result);
+    });
+
+    it('restores the server row on a bulk removal', async () => {
+      let refuse!: (err: unknown) => void;
+      mockBulkDeleteLayers.mockReturnValueOnce(new Promise((_resolve, reject) => { refuse = reject; }));
+      const { result, restyleElsewhere } = renderRestyled();
+      await act(async () => {});
+      let deleting!: Promise<boolean>;
+      act(() => { deleting = result.current.handleBulkDelete(new Set(['doomed'])); });
+      await restyleElsewhere();
+      await act(async () => {
+        refuse(new ApiError('stale', 409, { code: 'stale_write' }));
+        await deleting;
+      });
+
+      await expectServerStyleKept(result);
+    });
   });
 
   // The baseline prune used to run only when the

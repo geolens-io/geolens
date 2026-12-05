@@ -164,6 +164,97 @@ async def test_a_layer_with_no_widgets_saves_a_filter_past_the_limits(
         assert await _layer_filter(test_db_session, layer_id) == _listing(1001)
 
 
+async def test_a_dashboard_only_save_refuses_a_filterless_widget_on_an_oversized_layer_filter(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    async with _dropped(test_db_session) as dataset:
+        map_id, (layer_id,) = await _map_with_layers(client, admin_auth_header, dataset)
+        resp = await _patch(client, admin_auth_header, map_id, layer_id, _listing(1001))
+        assert resp.status_code == 200, resp.text
+        widget = _widget("indicator", layer_id)
+
+        resp = await client.put(
+            f"/maps/{map_id}",
+            json={"dashboard_config": {"readable": READS, "widgets": [widget]}},
+            headers=admin_auth_header,
+        )
+
+        _refused(resp, widget)
+
+
+async def _stored_oversized(client, headers, test_db_session, dataset):
+    """A map that already holds a filterless indicator on an oversized layer filter."""
+    map_id, (layer_id,) = await _map_with_layers(client, headers, dataset)
+    widget = _widget("indicator", layer_id)
+    await _with_widget(client, headers, map_id, widget)
+    await test_db_session.execute(
+        text("UPDATE catalog.map_layers SET filter = CAST(:f AS jsonb) WHERE id = :id"),
+        {"f": json.dumps(_listing(1001)), "id": uuid.UUID(layer_id)},
+    )
+    await test_db_session.commit()
+    return map_id, layer_id, widget
+
+
+async def test_a_dashboard_save_keeps_a_stored_filterless_widget_on_an_oversized_layer_filter(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    async with _dropped(test_db_session) as dataset:
+        map_id, layer_id, widget = await _stored_oversized(
+            client, admin_auth_header, test_db_session, dataset
+        )
+        other = _widget("markdown")
+
+        resp = await client.put(
+            f"/maps/{map_id}",
+            json={"dashboard_config": {"readable": READS, "widgets": [widget, other]}},
+            headers=admin_auth_header,
+        )
+
+        assert resp.status_code == 200, resp.text
+
+
+async def test_a_full_save_that_keeps_the_layer_filter_keeps_the_stored_widget(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    async with _dropped(test_db_session) as dataset:
+        map_id, layer_id, widget = await _stored_oversized(
+            client, admin_auth_header, test_db_session, dataset
+        )
+
+        resp = await _put(
+            client,
+            admin_auth_header,
+            map_id,
+            dataset,
+            layer_id,
+            _listing(1001),
+            dashboard={"readable": READS, "widgets": [widget]},
+        )
+
+        assert resp.status_code == 200, resp.text
+
+
+async def test_a_full_save_that_changes_the_layer_filter_refuses_the_stored_widget(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    async with _dropped(test_db_session) as dataset:
+        map_id, layer_id, widget = await _stored_oversized(
+            client, admin_auth_header, test_db_session, dataset
+        )
+
+        resp = await _put(
+            client,
+            admin_auth_header,
+            map_id,
+            dataset,
+            layer_id,
+            _listing(1002),
+            dashboard={"readable": READS, "widgets": [widget]},
+        )
+
+        _refused(resp, widget)
+
+
 async def test_a_save_that_keeps_a_layer_filter_is_not_refused_for_it(
     client: AsyncClient, admin_auth_header: dict, test_db_session
 ):
