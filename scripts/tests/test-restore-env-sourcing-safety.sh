@@ -80,10 +80,13 @@ if [ "$1" = "compose" ]; then
       # a test can prove which POSTGRES_USER/POSTGRES_DB restore.sh
       # actually invoked psql with, without restore.sh itself changing.
       [ -n "${DOCKER_EXEC_LOG:-}" ] && printf '%s\n' "$*" >> "${DOCKER_EXEC_LOG}"
-      cat > /dev/null 2>/dev/null
       # A single query result column is enough to satisfy every -tAc caller
-      # (has_schema_privilege, the missing-roles check, etc.).
-      echo "t"
+      # (has_schema_privilege, the missing-roles check, etc.); the database
+      # OID lookups need a number.
+      case "$(cat 2>/dev/null)" in
+        *restore_oid*) echo 16384 ;;
+        *) echo "t" ;;
+      esac
       exit 0 ;;
     *) exit 0 ;;
   esac

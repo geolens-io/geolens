@@ -46,9 +46,9 @@ grep -Eq 'scripts/restore\.sh [^ ]+\.dump|scripts/restore\.sh backups' "$DOC" \
   || bad "doc does not show restore.sh <backup-file> usage"
 
 # restore.sh restarts api/worker, which starts the new release's containers and
-# their migrate dependency, and a scheduled backup could dump a half-restored
-# database, so the rollback removes all four, in the install's project, before
-# restoring, in both documents.
+# their migrate dependency, and a scheduled backup could file the upgraded
+# database as the newest dump, so the rollback removes all four, in the
+# install's project, before restoring, in both documents.
 for d in "$DOC" "$ROOT/RUNBOOK.md"; do
   _rm="$(grep -n 'project-directory .* rm -sf migrate api worker backup' "$d" | head -n 1 | cut -d: -f1)"
   _restore="$(grep -n 'restore\.sh' "$d" | awk -F: -v rm="${_rm:-0}" '$1 > rm { print $1; exit }')"

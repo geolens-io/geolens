@@ -383,11 +383,12 @@ unset GEOLENS_VERSION
 # 2. Remove the new release's migrate, api, worker and backup containers.
 #    restore.sh restarts api and worker, which starts any of them it finds
 #    (migrate through depends_on), and they would migrate the restored data
-#    forward. A scheduled backup during the restore would dump it half-done.
+#    forward. A scheduled backup during the restore would dump the upgraded
+#    database as the newest backup.
 docker compose --project-directory . rm -sf migrate api worker backup
 
-# 3. Restore the dump the upgrade took. restore.sh validates it and runs
-#    pg_restore.
+# 3. Restore the dump the upgrade took. restore.sh validates it, restores it
+#    into a new database and swaps that in, keeping the upgraded database.
 ./scripts/restore.sh backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump
 
 # 4. Bring the previous version up.
@@ -398,6 +399,21 @@ If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `latest` now names
 the new release: set the exact version you ran before in step 1.
 
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
+
+`restore.sh` never restores over the upgraded database. It restores into a new
+one, swaps it in once the restore succeeds, and then reapplies and checks the
+database grants. If anything fails, it puts the upgraded database back under
+its name, exactly as it was; a copy that was already swapped in is kept, with
+the command to drop it, since a client may have written to it. If putting the
+upgraded database back fails too, the script prints what to run next
+(RUNBOOK.md, "Canonical restore entry point", step 8). The upgraded database stays as `<db>_before_restore_<timestamp>`, so the
+restore needs free disk for a second copy of the database, and that copy keeps
+its space until you drop it. Once the previous version runs on the restored
+data, drop it with the command `restore.sh` prints:
+
+```bash
+docker compose --project-directory . exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
+```
 
 An install whose admin password `install.sh` generated from 1.36 on keeps a
 digest in `GEOLENS_ADMIN_PASSWORD_GENERATED`. 1.35 and earlier read that

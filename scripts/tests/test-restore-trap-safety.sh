@@ -104,8 +104,36 @@ if [ "$1" = "compose" ]; then
           exit 0 ;;
         *)
           # DDL setup (heredoc stdin) and the final post-restore validation
-          # query — neither is asserted on here.
-          cat > /dev/null 2>/dev/null
+          # query — neither is asserted on here. The database OID lookups
+          # need a number back. CREATE_EXIT fails the CREATE DATABASE step,
+          # UNDO_EXIT fails the undo and UNDO_OUT is what it prints, SWAP_EXIT
+          # fails the swap after it committed (the OID check that follows then
+          # finds the copy under POSTGRES_DB), STATE_OUT answers the state
+          # lookup and
+          # STATE_HANG_PID
+          # makes the state lookup after it hang like a wedged docker client,
+          # which turns SIGINT back on.
+          case "$(cat 2>/dev/null)" in
+            *"CREATE DATABASE %I"*)
+              [ "${CREATE_EXIT:-0}" = "0" ] || exit "$CREATE_EXIT"
+              echo 16385 ;;
+            *restore_oid*) echo 16384 ;;
+            *swap_wrong*)
+              : > "$LOG.swapped"
+              exit "${SWAP_EXIT:-0}" ;;
+            *target_unchanged*)
+              if [ -n "${SWAP_EXIT:-}" ] && [ -e "$LOG.swapped" ]; then echo f; else echo t; fi ;;
+            *new_oid_known*)
+              [ -z "${UNDO_OUT:-}" ] || echo "$UNDO_OUT"
+              exit "${UNDO_EXIT:-0}" ;;
+            *"'gone')"*)
+              if [ -n "${STATE_OUT:-}" ]; then
+                echo "$STATE_OUT"
+              elif [ -n "${STATE_HANG_PID:-}" ]; then
+                echo $$ > "$STATE_HANG_PID"
+                exec perl -e '$SIG{INT} = "DEFAULT"; sleep 60'
+              fi ;;
+          esac
           exit 0 ;;
       esac ;;
     *) exit 0 ;;
@@ -119,7 +147,7 @@ run_restore() {
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
   : > "$CALLLOG.start"
-  rm -f "$WORK/running.ps-failed"
+  rm -f "$WORK/running.ps-failed" "$CALLLOG.swapped"
   printf '%s' "${RUNNING_BEFORE-api worker}" | tr ' ' '\n' | grep . > "$WORK/running"
   [ -z "${ONEOFF:-}" ] || printf '%s oneoff\n' "$ONEOFF" >> "$WORK/running"
   ( cd "$WORK" && env "PATH=$SHIM:$PATH" \
@@ -342,7 +370,7 @@ export PS_FAIL
 run_restore
 unset PS_FAIL
 if grep -q 'may have been stopped' "$WORK/out.txt" \
-   && grep -q 'docker compose start api worker' "$WORK/out.txt"; then
+   && grep -qE 'docker compose .*--project-directory .* start api worker' "$WORK/out.txt"; then
   ok "an unknown prior state names the possible stop and the start command"
 else
   bad "an unknown prior state does not say api/worker may be stopped"
@@ -396,6 +424,105 @@ if [ "$(cat "$WORK/code.txt")" = "0" ] && [ ! -s "$WORK/calls.log.start" ] \
   ok "nothing starts after a restore when Compose could not say what was running"
 else
   bad "an unknown running-before state started: $(tr '\n' ';' < "$WORK/calls.log.start")"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# ============================================================================
+# CASE 6 — POSTGRES_DB names the maintenance database the swap runs from, or a
+# template: refused before anything stops or is created.
+# ============================================================================
+for target in postgres template1; do
+  POSTGRES_DB="$target"
+  export POSTGRES_DB
+  run_restore
+  unset POSTGRES_DB
+  if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
+     && [ -z "$(pos_of restore)" ] && grep -q "POSTGRES_DB is ${target}" "$WORK/out.txt"; then
+    ok "POSTGRES_DB=${target} is refused before anything stops"
+  else
+    bad "POSTGRES_DB=${target} was not refused up front (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+    sed 's/^/    # /' "$WORK/out.txt"
+  fi
+done
+
+# ============================================================================
+# CASE 7 — the undo fails and the lookup of where each database is hangs: the
+# error header comes first, and a Ctrl-C (INT to the process group, as a
+# terminal sends it) ends the lookup and leaves the message that drops nothing.
+# ============================================================================
+: > "$WORK/calls.log"
+printf 'api\nworker\n' > "$WORK/running"
+rm -f "$WORK/state.pid" "$WORK/running.ps-failed"
+( cd "$WORK" && exec env "PATH=$SHIM:$PATH" DOCKER_LOG="$WORK/calls.log" \
+    RUNNING_FILE="$WORK/running" RESTORE_EXIT=1 UNDO_EXIT=1 \
+    STATE_HANG_PID="$WORK/state.pid" \
+    perl -e 'setpgrp(0, 0); exec @ARGV' bash "$FAKE/scripts/restore.sh" "$BACKUP_FILE" \
+    </dev/null > "$WORK/out.txt" 2>&1 ) &
+GROUP_PID=$!
+i=0
+while [ ! -s "$WORK/state.pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+if [ -s "$WORK/state.pid" ] && grep -q 'putting the original database back failed' "$WORK/out.txt"; then
+  ok "a failed undo prints its error before looking up the databases"
+else
+  bad "no error before the database lookup"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+kill -INT -"$GROUP_PID" 2>/dev/null
+i=0
+while kill -0 "$GROUP_PID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 "$GROUP_PID" 2>/dev/null; then
+  kill -KILL -"$GROUP_PID" 2>/dev/null
+  [ -s "$WORK/state.pid" ] && kill -KILL "$(cat "$WORK/state.pid")" 2>/dev/null
+  bad "a Ctrl-C did not end a hung database lookup"
+fi
+wait "$GROUP_PID"
+code=$?
+if [ "$code" != "0" ] && grep -q 'Drop nothing until' "$WORK/out.txt"; then
+  ok "a Ctrl-C during a hung lookup falls back to the message that drops nothing"
+else
+  bad "a Ctrl-C during a hung lookup exited $code without the fallback message"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# ============================================================================
+# CASE 8 — CREATE DATABASE fails, so this run never learned the new database's
+# OID. A database found under the restore name only by its name may belong to
+# another run: no ready-to-run drop is printed for it, whether the undo then
+# succeeds or fails with that database still there.
+# ============================================================================
+CREATE_EXIT=1
+export CREATE_EXIT
+for undo in 0 1; do
+  UNDO_EXIT="$undo" STATE_OUT="target new"
+  export UNDO_EXIT STATE_OUT
+  run_restore
+  if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q dropdb "$WORK/out.txt" \
+     && grep -q "couldn't confirm it created it" "$WORK/out.txt"; then
+    ok "a failed CREATE DATABASE (undo exit ${undo}) prints no drop for a name-only match"
+  else
+    bad "a failed CREATE DATABASE (undo exit ${undo}) printed a drop or no warning"
+    sed 's/^/    # /' "$WORK/out.txt"
+  fi
+done
+unset CREATE_EXIT UNDO_EXIT STATE_OUT
+
+# ============================================================================
+# CASE 9 — the swap committed but its psql client failed, so the OID check
+# after it finds the copy under POSTGRES_DB. The undo swaps back and keeps the
+# copy: the report names the kept copy and its drop, not a moved target.
+# ============================================================================
+SWAP_EXIT=1 UNDO_OUT=restored-copy-kept
+export SWAP_EXIT UNDO_OUT
+run_restore
+unset SWAP_EXIT UNDO_OUT
+kept_copy="$(sed -n 's/^Creating the empty database \(geolens_restoring_[0-9]\{8\}_[0-9]\{6\}\) to restore into\.\.\.$/\1/p' "$WORK/out.txt")"
+if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'nothing was renamed' "$WORK/out.txt" \
+   && [ -n "$kept_copy" ] \
+   && grep -qx "The restored copy had already replaced it and is kept as ${kept_copy}." "$WORK/out.txt" \
+   && grep -qE "^  docker compose .* exec -T db dropdb -U [^ ]+ -- ${kept_copy}\$" "$WORK/out.txt"; then
+  ok "a swap that committed before its client failed reports the kept copy and its drop"
+else
+  bad "a swap that committed before its client failed was reported as a moved target"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
