@@ -62,6 +62,8 @@ make_stubs() {
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
   : > "$CALLLOG.files"
+  : > "$CALLLOG.restore"
+  : > "$CALLLOG.tags"
   GITLOG="$WORK/git.log"
   : > "$GITLOG"
   : > "$GITLOG.args"
@@ -149,7 +151,7 @@ if [ "$1" = "compose" ]; then
           echo "db_recreate" >> "$LOG"
           [ "$DB_RECREATE_MODE" = "fail" ] && exit 1
           exit 0 ;;
-        *--no-deps*api\ worker*)            echo "restore_app" >> "$LOG"; exit 0 ;;
+        *--no-deps*api\ worker*)            echo "restore_app" >> "$LOG"; echo "restore_app:${GEOLENS_VERSION:-}" >> "$LOG.restore"; exit 0 ;;
       esac
       echo "app_up" >> "$LOG"; exit 0 ;;
     ps)
@@ -170,6 +172,12 @@ if [ "$1" = "compose" ]; then
         fi
       done
       case "$*" in
+        *"-aq api"*|*"-aq worker"*)
+          # The running api container, whose image label carries the release.
+          [ -n "${DOCKER_API_LABEL:-}${DOCKER_API_RUNNING:-}" ] || exit 0
+          # A one-off `compose run` container is listed first and must be skipped.
+          case "$*" in *worker*) echo "cid-oneoffworker"; echo "cid-runworker" ;; *) echo "cid-oneoffapi"; echo "cid-runapi" ;; esac
+          exit 0 ;;
         *--format*)
           [ -n "${DOCKER_PS_STATUS:-}" ] && printf '%s\n' "$DOCKER_PS_STATUS"
           exit 0 ;;
@@ -228,6 +236,19 @@ if [ "$1" = "inspect" ]; then
   # errors on a nil Healthcheck and prints nothing to stdout. A non-timestamp
   # DOCKER_STARTED_<svc> models an unparseable StartedAt (also fail-open).
   case "$*" in
+    *oneoff*)
+      for a in "$@"; do cid="$a"; done
+      case "$cid" in cid-oneoff*) echo True ;; *) echo False ;; esac; exit 0 ;;
+    *Labels*)
+      for a in "$@"; do cid="$a"; done
+      case "$cid" in
+        cid-oneoff*) echo 9.9.9 ;;
+        cid-runworker) printf '%s\n' "${DOCKER_WORKER_LABEL:-${DOCKER_API_LABEL:-}}" ;;
+        *) printf '%s\n' "${DOCKER_API_LABEL:-}" ;;
+      esac; exit 0 ;;
+    *Config.Image*)
+      for a in "$@"; do cid="$a"; done
+      echo "${DOCKER_CONFIG_IMAGE:-registry.example:5000/geolens/geolens-api:latest}"; exit 0 ;;
     *StartPeriod*)
       for a in "$@"; do cid="$a"; done
       svc="${cid#cid-}"
@@ -255,11 +276,13 @@ if [ "$1" = "inspect" ]; then
       for a in "$@"; do cid="$a"; done
       case "$cid" in
         cid-db) [ -n "${DOCKER_DB_RUNNING_IMAGE_ID:-}" ] && printf '%s\n' "${DOCKER_DB_RUNNING_IMAGE_ID}" ;;
+        cid-run*) echo "sha256:img-api" ;;
       esac
       exit 0 ;;
   esac
   exit 0
 fi
+if [ "$1" = "tag" ]; then echo "tag $2 $3" >> "$LOG.tags"; exit 0; fi
 if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
   # `docker image inspect --format '{{.Id}}'
   # <tag>` -> the LOCAL built-image lookup in the db-staleness check.
@@ -267,6 +290,8 @@ if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
   # (nonzero exit, matching the real CLI's "No such image" failure);
   # otherwise answers DOCKER_DB_BUILT_IMAGE_ID (empty by default, the
   # existing no-op for every other test).
+  # DOCKER_TAGGED_IMAGE_ID models <repo>:<version> already pointing at an image.
+  case "$*" in *geolens-api:*) [ -n "${DOCKER_TAGGED_IMAGE_ID:-}" ] && { printf '%s\n' "$DOCKER_TAGGED_IMAGE_ID"; exit 0; } ;; esac
   if [ "${DOCKER_DB_BUILT_IMAGE_MISSING:-0}" = "1" ]; then
     exit 1
   fi
@@ -418,6 +443,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_backup="${STARTED_BACKUP:-}" \
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
+      DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" DOCKER_CONFIG_IMAGE="${CONFIG_IMAGE:-}" DOCKER_TAGGED_IMAGE_ID="${TAGGED_IMAGE_ID:-}" DOCKER_WORKER_LABEL="${WORKER_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
@@ -624,11 +650,6 @@ if [ -n "$_unset_line" ] && [ -n "$_rm_line" ] && [ "$_unset_line" -lt "$_rm_lin
   ok "a rollback from a run with no project name unsets it before removing containers"
 else
   bad "a rollback from a run with no project name leaves the shell's project name in force"
-fi
-if ! grep -q "'latest' now names the new release" "$WORK/out.txt"; then
-  ok "a rollback to an exact version adds no latest warning"
-else
-  bad "a rollback to an exact version warned about latest"
 fi
 # Backup must still have happened before the abort (data is safe).
 if [ -n "$(pos_of backup)" ] && [ -z "$(pos_of app_up)" ]; then
@@ -1625,14 +1646,89 @@ else
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
-# A `latest` pin moved to the new release, so the rollback can't re-pin it.
+# A `latest` pin names the new release after the pull, so the rollback pins the
+# exact version the running api image reports.
 seed_prod_env
 sed 's/^GEOLENS_VERSION=.*/GEOLENS_VERSION=latest/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+API_LABEL=1.2.0
 run_upgrade fail 1.2.4
-if grep -q 'ROLLBACK' "$WORK/out.txt" && grep -q "'latest' now names the new release" "$WORK/out.txt"; then
-  ok "a rollback from a latest pin says to pin the exact previous version"
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && grep -q 'Restored GeoLens 1.2.0' "$WORK/out.txt" \
+   && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
+   && [ "$(cat "$CALLLOG.tags")" = "tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0
+tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0" ]; then
+  ok "a rollback from a latest pin names the release the running api reports"
 else
-  bad "a rollback from a latest pin re-pins latest without a warning"
+  bad "a rollback from a latest pin did not name the running release"
+  sed 's/^/    # /' "$WORK/out.txt" | tail -20
+fi
+
+# api and worker share the geolens-api repository: a worker image from another
+# release is not tagged over the api's.
+WORKER_LABEL=1.1.0
+run_upgrade fail 1.2.4
+if [ "$(cat "$CALLLOG.tags")" = "tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0" ] \
+   && grep -q 'Not tagging the running worker image' "$WORK/out.txt"; then
+  ok "a worker image from another release is not tagged over the api's"
+else
+  bad "the worker image was tagged over the api's"
+  cat "$CALLLOG.tags"
+fi
+WORKER_LABEL=
+
+# A name that already points at another image is left alone.
+TAGGED_IMAGE_ID=sha256:someone-elses
+run_upgrade fail 1.2.4
+if [ ! -s "$CALLLOG.tags" ] && grep -q 'Not tagging the running api image' "$WORK/out.txt"; then
+  ok "a release tag that already names another image is not retagged"
+else
+  bad "an existing release tag was overwritten"
+  cat "$CALLLOG.tags"
+fi
+TAGGED_IMAGE_ID=
+
+# An image referenced by id or digest has no repository to tag under.
+CONFIG_IMAGE=sha256:0123456789abcdef
+run_upgrade fail 1.2.4
+if [ ! -s "$CALLLOG.tags" ] && grep -q 'Not tagging the running api image' "$WORK/out.txt"; then
+  ok "an image referenced by id is not tagged"
+else
+  bad "an image referenced by id got a junk tag"
+  cat "$CALLLOG.tags"
+fi
+CONFIG_IMAGE=
+
+# A version typed at the prompt is accepted, with or without a leading v.
+API_LABEL=
+printf 'v1.2.0\n' > "$WORK/typed-tty"
+UPGRADE_TTY="$WORK/typed-tty"
+API_RUNNING=1
+run_upgrade fail 1.2.4
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
+   && [ ! -s "$CALLLOG.tags" ]; then
+  ok "a version typed at the prompt is used for the rollback"
+else
+  bad "a typed version was not used for the rollback"
+  sed 's/^/    # /' "$WORK/out.txt" | tail -20
+fi
+# A typed value that is not a release version is refused before any change.
+printf '1.2.3 oops\n' > "$WORK/typed-tty"
+run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of pull)" ]; then
+  ok "a typed value that is not a release version is refused"
+else
+  bad "a malformed typed version was accepted"
+fi
+UPGRADE_TTY=
+API_RUNNING=
+
+# With no readable release and no terminal, nothing changes.
+API_LABEL=
+run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of pull)" ] \
+   && grep -q 'no exact version to roll back to' "$WORK/out.txt"; then
+  ok "a latest pin with an unreadable running release refuses before changing anything"
+else
+  bad "a latest pin with an unreadable release went ahead"
   sed 's/^/    # /' "$WORK/out.txt" | tail -20
 fi
 

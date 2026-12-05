@@ -395,8 +395,11 @@ docker compose --project-directory . rm -sf migrate api worker backup
 docker compose --project-directory . up -d
 ```
 
-If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `latest` now names
-the new release: set the exact version you ran before in step 1.
+If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `scripts/upgrade.sh`
+reads the release the running api image reports and prints it in step 1. When it
+can't read one it asks for it, or stops before changing anything if it has no
+terminal. Done by hand, `latest` now names the new release: set the exact
+version you ran before in step 1.
 
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
 

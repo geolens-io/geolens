@@ -173,6 +173,9 @@ export GEOLENS_VERSION="${CURRENT_VERSION:-latest}"
 # falls back to, so the two spellings are the same instance.
 PREVIOUS_VERSION="${CURRENT_VERSION:-latest}"
 
+ROLLBACK_VERSION="$PREVIOUS_VERSION"
+ROLLBACK_FROM_LABEL=0
+
 # --- Step 2: determine target version ---------------------------------------
 KEEP_CURRENT_FILES=0
 EXTERNAL_DB_BACKUP_TAKEN=0
@@ -201,6 +204,50 @@ case "$TARGET_VERSION" in
   *) fail "Target '$TARGET_RAW' is not a vX.Y.Z release version." ;;
 esac
 
+# The exact release to roll back to. A `latest` (or missing) pin names whatever
+# release the registry holds now, which is the new one, so read the version off
+# the running api container's image label, which also works with the container
+# stopped. Asked for or refused before anything changes when the label is
+# unreadable.
+valid_release() {
+  case "$1" in *'
+'*) return 1 ;; esac
+  printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+}
+# One-off `compose run` containers share the service name; skip them.
+service_container() {
+  for _sc_cid in $(compose ps -aq "$1" 2>/dev/null); do
+    [ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$_sc_cid" 2>/dev/null || printf '')" = "True" ] && continue
+    printf '%s\n' "$_sc_cid"
+    return 0
+  done
+  return 0
+}
+if [ "$ROLLBACK_VERSION" = "latest" ]; then
+  _rb_cid="$(service_container api)"
+  _rb_label=""
+  if [ -n "$_rb_cid" ]; then
+    _rb_label="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$_rb_cid" 2>/dev/null || printf '')"
+  fi
+  _rb_label="${_rb_label#v}"
+  if valid_release "$_rb_label"; then
+    ROLLBACK_VERSION="$_rb_label"
+    ROLLBACK_FROM_LABEL=1
+  else
+    _rb_label=""
+    # The test harness sets GEOLENS_UPGRADE_TTY so a run never waits on a terminal.
+    _rb_tty="${GEOLENS_UPGRADE_TTY:-/dev/tty}"
+    if (printf '' >>"$_rb_tty") 2>/dev/null; then
+      printf 'GEOLENS_VERSION pins latest and the running release could not be read.\nExact version you are running now (e.g. 1.2.3): ' >>"$_rb_tty"
+      read -r _rb_label <"$_rb_tty" || _rb_label=""
+      _rb_label="${_rb_label#v}"
+    fi
+    valid_release "$_rb_label" \
+      || fail "GEOLENS_VERSION pins latest and the running release could not be read, so there is no exact version to roll back to. Pin the version you run now in .env (GEOLENS_VERSION=<version>), then run this again. Nothing was changed."
+    ROLLBACK_VERSION="$_rb_label"
+  fi
+fi
+
 if [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" != "latest" ]; then
   cmp="$(semver_compare "$TARGET_VERSION" "$CURRENT_VERSION")"
   if [ "$cmp" = "same" ]; then
@@ -215,7 +262,7 @@ if [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" != "latest" ]; then
   fi
 fi
 
-say "Upgrading GeoLens: ${CURRENT_VERSION:-unknown} -> ${TARGET_VERSION}"
+say "Upgrading GeoLens: ${ROLLBACK_VERSION} -> ${TARGET_VERSION}"
 say ""
 
 # See the Step 1 comment above — `|| true`
@@ -628,6 +675,30 @@ fi
 say ""
 
 # --- Step 5: pull the new images, rebuild db locally if needed (the last steps before any downtime) ---------
+# The running images carry only the `latest` tag. Tag them with the release read
+# from the label (never a typed one, which could overwrite another image) so a
+# restore under <repo>:<version> finds them locally instead of in the registry.
+if [ "$ROLLBACK_FROM_LABEL" = "1" ]; then
+  for _tg_svc in api worker; do
+    _tg_cid="$(service_container "$_tg_svc")"
+    [ -n "$_tg_cid" ] || continue
+    _tg_img="$(docker inspect --format '{{.Config.Image}}' "$_tg_cid" 2>/dev/null || printf '')"
+    _tg_id="$(docker inspect --format '{{.Image}}' "$_tg_cid" 2>/dev/null || printf '')"
+    case "${_tg_img##*/}" in *:*) _tg_img="${_tg_img%:*}" ;; esac
+    [ -n "$_tg_img" ] && [ -n "$_tg_id" ] || continue
+    # api and worker share one repository, so each image is tagged only when its
+    # own label is the release being kept, and never over a different image.
+    _tg_label="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$_tg_cid" 2>/dev/null || printf '')"
+    _tg_have="$(docker image inspect --format '{{.Id}}' "$_tg_img:$ROLLBACK_VERSION" 2>/dev/null || printf '')"
+    case "$_tg_img" in sha256|*@*) _tg_label="" ;; esac  # an id or digest names no repository
+    if [ "${_tg_label#v}" != "$ROLLBACK_VERSION" ] || { [ -n "$_tg_have" ] && [ "$_tg_have" != "$_tg_id" ]; }; then
+      warn "Not tagging the running $_tg_svc image as $ROLLBACK_VERSION; a restore will need the registry for it."
+      continue
+    fi
+    docker tag "$_tg_id" "$_tg_img:$ROLLBACK_VERSION" >/dev/null 2>&1 \
+      || warn "Could not tag the running $_tg_svc image as $ROLLBACK_VERSION; a restore will need the registry."
+  done
+fi
 compose pull --ignore-buildable \
   || fail "Could not pull prebuilt images for $TARGET_VERSION. Nothing was stopped, .env still pins ${PREVIOUS_VERSION}, and the database is untouched."
 say ""
@@ -764,7 +835,7 @@ BACKUP_DIR_OWNER="$(ls -ld "$BACKUP_DIR" | awk '{print $3}')"
 [ "$BACKUP_DIR_OWNER" = "$(id -un)" ] \
   || fail "$BACKUP_DIR is owned by $BACKUP_DIR_OWNER, not $(id -un). $BACKUP_TAIL"
 STAMP="$(date '+%Y%m%d_%H%M%S')"
-BACKUP_FILE="$BACKUP_DIR/${POSTGRES_DB}_pre_${CURRENT_VERSION:-unknown}_to_${TARGET_VERSION}_${STAMP}.dump"
+BACKUP_FILE="$BACKUP_DIR/${POSTGRES_DB}_pre_${ROLLBACK_VERSION}_to_${TARGET_VERSION}_${STAMP}.dump"
 # The name is predictable, so an entry planted while the directory was looser
 # would steer the dump; nobody else can add one now that it is owner-only.
 [ ! -e "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] \
@@ -779,7 +850,7 @@ BACKUP_FILE="$BACKUP_DIR/${POSTGRES_DB}_pre_${CURRENT_VERSION:-unknown}_to_${TAR
 # images; .env still names it (the pin does not move until Step 8).
 APP_DOWN=0
 restore_previous_app() {
-  export GEOLENS_VERSION="$PREVIOUS_VERSION"
+  export GEOLENS_VERSION="$ROLLBACK_VERSION"
   compose up -d --no-deps api worker >/dev/null 2>&1
 }
 
@@ -810,15 +881,15 @@ previous_app_settled() {
 
 report_restore() {
   if ! restore_previous_app; then
-    warn "Could not start api + worker on GeoLens ${PREVIOUS_VERSION} — this instance is DOWN."
+    warn "Could not start api + worker on GeoLens ${ROLLBACK_VERSION} — this instance is DOWN."
     warn "  docker compose $COMPOSE_FLAGS logs api"
     return 0
   fi
   if previous_app_settled; then
-    say "Restored GeoLens ${PREVIOUS_VERSION}: api + worker are running again."
+    say "Restored GeoLens ${ROLLBACK_VERSION}: api + worker are running again."
     return 0
   fi
-  warn "GeoLens ${PREVIOUS_VERSION}'s api did not stay up — this instance is DOWN."
+  warn "GeoLens ${ROLLBACK_VERSION}'s api did not stay up — this instance is DOWN."
   warn "If the migration got far enough to commit a revision, the previous release"
   warn "cannot start against it: its own boot-time 'alembic upgrade heads' does not"
   warn "know that revision. Check with:"
@@ -897,7 +968,7 @@ print_rollback() {
   # project name the recovery shell exports.
   say "1. Re-pin the previous version in .env, and clear any exported value in the"
   say "   shell you run the steps below from:"
-  say "     GEOLENS_VERSION=${CURRENT_VERSION:-<previous-version>}"
+  say "     GEOLENS_VERSION=${ROLLBACK_VERSION}"
   say "     unset GEOLENS_VERSION"
   # An exported empty name differs from none: Compose then skips .env's name.
   if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
@@ -907,9 +978,6 @@ print_rollback() {
   else
     say "     unset COMPOSE_PROJECT_NAME"
   fi
-  case "${CURRENT_VERSION:-latest}" in
-    latest) say "   'latest' now names the new release: pin the exact version you ran before." ;;
-  esac
   # Removed, not stopped: restore.sh restarts api and worker, which starts the
   # new release's containers it finds and, through depends_on, its migrate
   # one-shot; either would migrate the restored data forward again. A backup
