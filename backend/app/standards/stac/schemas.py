@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,6 +22,10 @@ class StacLink(BaseModel):
     )
     method: str | None = Field(
         default=None, description="HTTP method to use (defaults to GET)."
+    )
+    body: dict[str, Any] | None = Field(
+        default=None,
+        description="JSON request body to send when following a POST link.",
     )
 
 
