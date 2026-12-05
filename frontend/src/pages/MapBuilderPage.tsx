@@ -331,7 +331,7 @@ export function MapBuilderPage() {
     terrainConfig: basemapState.terrainConfig,
     localName: layers.localName,
     localDescription: layers.localDescription,
-    savedDescriptionRef: layers.savedDescriptionRef,
+    savedFieldsRef: layers.savedFieldsRef,
     legendTitle: layers.localLegendTitle,
     showAttributeTable: layers.localShowAttributeTable,
     dockNotes,

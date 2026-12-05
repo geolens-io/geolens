@@ -27,7 +27,7 @@ import { adoptMapWriteVersion, captureMapWriteBasis, forgetMapWriteVersion, mapW
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
-import type { SaveBaselineSync, SaveFence } from '@/components/builder/hooks/use-builder-save';
+import type { SavedMapFields, SaveBaselineSync, SaveFence } from '@/components/builder/hooks/use-builder-save';
 import {
   buildDuplicateRenderingInput,
   removePerLayerCompanions,
@@ -83,6 +83,22 @@ function savedTerrainConfig(mapData: { terrain_config?: MapTerrainConfig | null 
   return {
     ...mapData.terrain_config,
     exaggeration: normalizeTerrainExaggeration(mapData.terrain_config.exaggeration),
+  };
+}
+
+/** `mapData`'s save fields as hydration puts them in the builder. */
+function loadedSaveFields(mapData: MapResponse): SavedMapFields {
+  return {
+    name: mapData.name,
+    description: (mapData.description ?? '').trim(),
+    basemap_style: resolveBasemapId(mapData.basemap_style || 'positron'),
+    show_basemap_labels: mapData.show_basemap_labels ?? true,
+    basemap_config: mapData.basemap_config ?? null,
+    terrain_config: savedTerrainConfig(mapData),
+    legend_title: mapData.legend_title?.trim() || null,
+    show_attribute_table: mapData.show_attribute_table ?? true,
+    camera: savedMapCamera(mapData),
+    plugins: mapData.plugins ?? null,
   };
 }
 
@@ -230,11 +246,10 @@ export function useBuilderLayers(
   const [groupMeta, setGroupMeta] = useState<Record<string, { expanded: boolean }>>({});
   const [localName, setLocalName] = useState('');
   const [localDescription, setLocalDescription] = useState('');
-  // The trimmed description the input last loaded or saved (useBuilderSave
-  // updates it): a blank input clears the description only when this isn't.
-  // A new object per map visit, so a save still in flight from an earlier
-  // visit updates its own.
-  const savedDescriptionRef = useRef({ value: '' });
+  // The save fields this visit loaded or saved (useBuilderSave updates it). A
+  // new object per map visit, so a save still in flight from an earlier visit
+  // updates its own.
+  const savedFieldsRef = useRef<SavedMapFields>({});
   // Map-level custom legend title. Null means no override.
   const [localLegendTitle, setLocalLegendTitle] = useState<string | null>(null);
   // Whether readers can open the Map data table.
@@ -462,7 +477,7 @@ export function useBuilderLayers(
       });
       setLocalName(mapData.name);
       setLocalDescription(mapData.description ?? '');
-      savedDescriptionRef.current = { value: (mapData.description ?? '').trim() };
+      savedFieldsRef.current = loadedSaveFields(mapData);
       setLocalLegendTitle(mapData.legend_title ?? null);
       setLocalShowAttributeTable(mapData.show_attribute_table ?? true);
       initializedRef.current = true;
@@ -1381,7 +1396,7 @@ export function useBuilderLayers(
 
   return {
     localName, setLocalName,
-    localDescription, setLocalDescription, savedDescriptionRef,
+    localDescription, setLocalDescription, savedFieldsRef,
     localLegendTitle, setLocalLegendTitle,
     handleLegendTitleChange,
     handleLegendLabelChange,

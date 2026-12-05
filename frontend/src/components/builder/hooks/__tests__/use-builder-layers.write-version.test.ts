@@ -83,6 +83,30 @@ afterEach(() => {
 });
 
 describe('useBuilderLayers map write version', () => {
+  it('records the save fields a visit loads in the form the builder holds them', () => {
+    const map: MapResponse = {
+      ...mapAt('2026-12-03T10:00:00Z', ['a']),
+      description: '  Padded  ',
+      legend_title: '  ',
+      basemap_style: null as unknown as string,
+      show_basemap_labels: null as unknown as boolean,
+      terrain_config: { dataset_id: 'dem-1', exaggeration: 99 } as MapTerrainConfig,
+    };
+    const { result } = render(map);
+    const r = result.current;
+
+    expect(r.savedFieldsRef.current).toMatchObject({
+      name: r.localName,
+      description: r.localDescription.trim(),
+      basemap_style: r.localBasemap,
+      show_basemap_labels: r.showBasemapLabels,
+      basemap_config: r.basemapConfig,
+      terrain_config: r.localTerrainConfig,
+      legend_title: r.localLegendTitle?.trim() || null,
+      show_attribute_table: r.localShowAttributeTable,
+    });
+  });
+
   it('starts from the version the map loaded at and stops once the builder closes it', async () => {
     const { unmount } = render(mapAt('2026-12-03T10:00:00Z', ['a']));
     await act(async () => {});
