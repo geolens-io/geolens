@@ -312,8 +312,8 @@ EOSQL
 _disk_preflight
 
 # With the shipped configuration PostgreSQL logs to files under its data
-# directory, not to the container's output, and a full disk shows up only
-# there. The log directory and each file's size are recorded now, so a failed
+# directory; the container's output gets only what it cannot write there. The
+# log directory and each file's size are recorded now, so a failed
 # run reads only what the server wrote since. Empty when the server does not
 # log to files or the lookup fails.
 DB_LOG_DIR=""
@@ -334,6 +334,10 @@ if [ -n "$_db_log_lines" ]; then
     DB_LOG_DIR="${_db_log_lines%%$'\n'*}"
     [ "$DB_LOG_DIR" = "$_db_log_lines" ] || DB_LOG_SIZES="${_db_log_lines#*$'\n'}"
 fi
+# The container's output holds its whole history, so its line count now marks
+# where this run starts; empty when Compose cannot print it.
+DB_OUTPUT_LINES="$(compose logs --no-color db </dev/null 2>/dev/null | wc -l | tr -d ' ')" \
+    || DB_OUTPUT_LINES=""
 
 echo "Stopping API to prevent write conflicts during restore..."
 WRITERS_BEFORE_KNOWN=1
@@ -624,7 +628,9 @@ _cleanup() {
     if [ "$RESTORE_SUCCEEDED" != "1" ]; then
         # The container's output carries what the server could not write to
         # its log file, the full-disk error among it.
-        _db_log="$(_db_log_since_start; compose logs --no-color db </dev/null 2>/dev/null)"
+        _db_log="$(_db_log_since_start
+            [ -z "$DB_OUTPUT_LINES" ] || compose logs --no-color db </dev/null 2>/dev/null \
+                | tail -n "+$((DB_OUTPUT_LINES + 1))")"
         case "${_db_log}${_undo_out}" in
             *"No space left on device"*)
                 echo "The database server reported \"No space left on device\" during this run:" >&2

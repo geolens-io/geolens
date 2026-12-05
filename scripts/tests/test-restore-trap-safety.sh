@@ -73,7 +73,12 @@ if [ "$1" = "compose" ]; then
       [ -z "${START_STDERR:-}" ] || printf '%s\n' "$START_STDERR" >&2
       exit "${START_EXIT:-0}" ;;
     logs)
-      printf '%s\n' "${COMPOSE_LOGS_TEXT:-}"
+      # OLD_COMPOSE_LOGS_TEXT was there before the run; COMPOSE_LOGS_TEXT
+      # appears once api/worker were stopped.
+      [ -z "${OLD_COMPOSE_LOGS_TEXT:-}" ] || printf '%s\n' "$OLD_COMPOSE_LOGS_TEXT"
+      if grep -qx stop_app "$LOG" && [ -n "${COMPOSE_LOGS_TEXT:-}" ]; then
+        printf '%s\n' "$COMPOSE_LOGS_TEXT"
+      fi
       exit 0 ;;
     cp)
       # The server's log directory: OLD_LOG_TEXT was there when restore.sh
@@ -691,6 +696,29 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] \
   ok "a full disk in the container's output is named in the failure"
 else
   bad "a full disk in the container's output was not named"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A full disk the container's output reported before this run is not this
+# run's cause.
+OLD_COMPOSE_LOGS_TEXT='2026-11-30 03:00:00.000 GMT [31] FATAL:  could not write to log file: No space left on device'
+export OLD_COMPOSE_LOGS_TEXT
+run_restore
+if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'No space left on device' "$WORK/out.txt"; then
+  ok "a full disk in the container's output before the run is not reported"
+else
+  bad "a full disk in the container's output before the run was reported as this run's"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+COMPOSE_LOGS_TEXT='2026-12-05 17:28:04.123 GMT [31] FATAL:  could not write to log file: No space left on device'
+export COMPOSE_LOGS_TEXT
+run_restore
+unset OLD_COMPOSE_LOGS_TEXT COMPOSE_LOGS_TEXT
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && grep -q 'reported "No space left on device" during this run' "$WORK/out.txt"; then
+  ok "a full disk in the container's output after earlier lines is named"
+else
+  bad "a full disk in the container's output after earlier lines was not named"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
