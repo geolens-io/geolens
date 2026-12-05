@@ -28,6 +28,9 @@ _SIGNATURE_BYTES = 4
 _RANGE_RE = re.compile(r"^bytes=(\d{1,19})-(\d{0,19})$")
 _CONTENT_RANGE_RE = re.compile(r"^bytes (\d{1,19})-(\d{1,19})/(\d{1,19}|\*)$")
 
+# httpx's default pool sizes.
+_RELAY_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20)
+
 _clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
 
 
@@ -52,7 +55,11 @@ def _client() -> httpx.AsyncClient:
     if client is None or client.is_closed:
         for stale in [other for other in _clients if other.is_closed()]:
             del _clients[stale]
-        client = _clients[loop] = make_safe_client(timeout=RELAY_TIMEOUT)
+        # This client keeps connections for range reads. The pool matches on
+        # the pinned IP, so two host names at one address can share one.
+        client = _clients[loop] = make_safe_client(
+            timeout=RELAY_TIMEOUT, limits=_RELAY_LIMITS
+        )
     return client
 
 
