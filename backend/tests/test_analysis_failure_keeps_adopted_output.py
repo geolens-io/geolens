@@ -1,9 +1,10 @@
-"""A failed analysis never drops an output table another actor registered."""
+"""A failed analysis never drops an output table another actor registered, and only the worker registers one."""
 
 import asyncio
+import re
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import select, text
@@ -20,7 +21,12 @@ from app.processing.analysis.tasks import (
     drop_unadopted_analysis_output,
     recorded_analysis_output_tables,
 )
-from app.processing.ingest.schemas import RegisterRequest
+from app.platform.jobs.heartbeat import ANALYSIS_OUTPUT_NAME_PATTERN
+from app.processing.ingest.schemas import (
+    ANALYSIS_OUTPUT_TABLE_CODE,
+    RegisterRequest,
+    RegistrationRefusal,
+)
 
 from tests.factories import get_user_id
 from tests.test_analysis_preview import _create_polygon_dataset
@@ -72,6 +78,16 @@ async def _lock_waiters(session: AsyncSession, table: str) -> int:
     return waiting
 
 
+@pytest.fixture
+def _operator_may_register_an_output_name():
+    """Admit an operator's registration of an analysis output's name, as earlier releases did."""
+    with patch(
+        "app.processing.ingest.service.recorded_analysis_output",
+        AsyncMock(return_value=False),
+    ):
+        yield
+
+
 async def _fail_after_an_operator_registers(
     session: AsyncSession,
 ) -> tuple[IngestJob, str, Dataset]:
@@ -119,6 +135,65 @@ async def _fail_after_an_operator_registers(
     return job, out_tables[0], adopted
 
 
+@pytest.mark.parametrize(("base", "suffix"), [("parcels", None), ("p" * 63, 20)])
+def test_an_output_name_carries_its_job_where_registration_looks(base, suffix):
+    job_uuid, attempt_uuid = uuid.uuid4(), uuid.uuid4()
+    name = analysis_output_table_name(
+        base, job_uuid, attempt_uuid, collision_suffix=suffix
+    )
+
+    found = re.search(ANALYSIS_OUTPUT_NAME_PATTERN, name)
+
+    assert found is not None
+    assert found.group(1) == str(job_uuid)[:8]
+
+
+async def test_an_operator_registration_before_the_worker_is_refused(
+    test_db_session: AsyncSession,
+):
+    """The run registers its own output and completes."""
+    import app.processing.ingest.service as ingest_service
+
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    ds = await _create_polygon_dataset(session, created_by=admin_id)
+    job = await _create_job(session, admin_id)
+    real_register = ingest_service.register_existing_table
+    refusals: list[str] = []
+
+    async def operator_registers_first(worker, request, user, **kwargs):
+        async with core_db.async_session() as operator:
+            try:
+                await real_register(
+                    operator,
+                    RegisterRequest(table_name=request.table_name, title="Adopted"),
+                    SimpleNamespace(id=admin_id),
+                )
+            except RegistrationRefusal as exc:
+                refusals.append(exc.code)
+            await operator.commit()
+        return await real_register(worker, request, user, **kwargs)
+
+    with patch.object(
+        ingest_service, "register_existing_table", operator_registers_first
+    ):
+        await _materialize(
+            job_id=str(job.id),
+            dataset_id=str(ds.id),
+            user_id=str(admin_id),
+            operation="centroid",
+            title=f"Output {uuid.uuid4().hex[:6]}",
+        )
+
+    await session.refresh(job)
+    assert refusals == [ANALYSIS_OUTPUT_TABLE_CODE]
+    assert job.status == "complete"
+    output = await session.get(Dataset, job.dataset_id)
+    assert output.origin_ref["managed"] is True
+    assert await _table_exists(session, output.table_name)
+
+
+@pytest.mark.usefixtures("_operator_may_register_an_output_name")
 class TestFailedAnalysisKeepsAnAdoptedOutput:
     async def test_an_operator_registration_before_the_worker_keeps_the_table(
         self, test_db_session: AsyncSession

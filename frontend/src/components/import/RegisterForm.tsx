@@ -31,6 +31,7 @@ const FAILURE_CODES = new Set([
   'source_table_name_invalid',
   'source_table_staging',
   'source_table_previous_version',
+  'source_table_analysis_output',
   'source_table_missing',
   'source_matview_unpopulated',
   'source_table_registered',
