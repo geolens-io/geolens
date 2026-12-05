@@ -720,6 +720,96 @@ async def test_a_later_attempt_on_a_view_does_not_overwrite_another_writers_edit
     assert await _stored_name(test_db_session, view_dataset) == "theirs"
 
 
+@pytest.fixture
+async def foreign_dataset(client: AsyncClient, admin_auth_header, test_db_session):
+    """A dataset registered on a postgres_fdw foreign table that reads this database."""
+    session = test_db_session
+    try:
+        async with session.begin_nested():
+            await session.execute(text("CREATE EXTENSION IF NOT EXISTS postgres_fdw"))
+    except Exception as exc:  # broad: the extension or the privilege may be missing
+        pytest.skip(f"postgres_fdw is not available: {type(exc).__name__}")
+    admin_id = await get_user_id(session, "admin")
+    base = f"idem_remote_{uuid.uuid4().hex[:8]}"
+    foreign = f"idem_foreign_{uuid.uuid4().hex[:8]}"
+    server = f"{foreign}_srv"
+    dataset = await create_dataset(
+        session,
+        created_by=admin_id,
+        table_name=foreign,
+        record_type="vector_dataset",
+        geometry_type="Point",
+        feature_count=0,
+        column_info=[{"name": "name", "type": "character varying"}],
+    )
+    await _create_point_table(session, base)
+    port = await session.scalar(text("SELECT current_setting('port')"))
+    database = await session.scalar(text("SELECT current_database()"))
+    user = await session.scalar(text("SELECT current_user"))
+    await session.execute(
+        text(
+            f"CREATE SERVER {server} FOREIGN DATA WRAPPER postgres_fdw "
+            f"OPTIONS (host 'localhost', port '{port}', dbname '{database}')"
+        )
+    )
+    await session.execute(
+        text(
+            f"CREATE USER MAPPING FOR CURRENT_USER SERVER {server} OPTIONS (user '{user}')"
+        )
+    )
+    # postgres_fdw sends no remote default, so the id comes from the base
+    # table's sequence here.
+    await session.execute(
+        text(
+            f'CREATE FOREIGN TABLE "data"."{foreign}" ('
+            f'gid integer DEFAULT nextval(\'"data"."{base}_gid_seq"\'), '
+            "geom geometry(Point, 4326), geom_4326 geometry(Point, 4326), name text"
+            f") SERVER {server} OPTIONS (schema_name 'data', table_name '{base}')"
+        )
+    )
+    await session.commit()
+    dataset_id = dataset.id
+    yield dataset
+    await session.rollback()
+    await session.execute(
+        text("DELETE FROM catalog.feature_create_keys WHERE dataset_id = :id"),
+        {"id": dataset_id},
+    )
+    await session.execute(text(f"DROP SERVER IF EXISTS {server} CASCADE"))
+    await session.execute(text(f'DROP TABLE IF EXISTS "data"."{base}"'))
+    await session.commit()
+
+
+async def test_a_later_attempt_on_a_foreign_table_does_not_overwrite_another_writers_edit(
+    client: AsyncClient, admin_auth_header, foreign_dataset, test_db_session
+):
+    """A foreign table's rows all carry xmin 0, so its version is read from the row."""
+    sketch = uuid.uuid4().hex
+    created = await _create(
+        client, foreign_dataset, admin_auth_header, sketch, attempt=1
+    )
+    assert created.status_code == 201, created.text
+    same = await _create(client, foreign_dataset, admin_auth_header, sketch, attempt=2)
+    assert same.status_code == 201, same.text
+    await _patch_name(
+        client, foreign_dataset, admin_auth_header, created.json()["id"], "theirs"
+    )
+
+    refused = await _create(
+        client,
+        foreign_dataset,
+        admin_auth_header,
+        sketch,
+        attempt=3,
+        properties={"name": "edited"},
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "feature_changed"
+    assert await _row_count(test_db_session, foreign_dataset) == 1
+    assert await _stored_name(test_db_session, foreign_dataset) == "theirs"
+
+
 async def test_a_row_version_is_negative_on_a_view_and_xmin_on_a_table(
     view_dataset, admin_dataset, test_db_session
 ):

@@ -133,12 +133,12 @@ async def current_row_version(
 ) -> int | None:
     """A feature row's version, which changes when a transaction writes the row.
 
-    On a table it is the row's ``xmin``. A view has no ``xmin``, so its version
-    is a hash of the row's content, with the sign bit set: a view's version is
-    negative and a table's is not, so a version stored for one kind never
-    equals one read from the other and reads as changed. Rewriting a view row
-    with the values it already holds leaves its version alone, and nothing is
-    lost by that.
+    On a table it is the row's ``xmin``. A view has no ``xmin``, and a foreign
+    table's rows all read 0 there, so on those the version is a hash of the
+    row's content, with the sign bit set: their versions are negative and a
+    table's is not, so a version stored for one kind never equals one read
+    from the other and reads as changed. Rewriting such a row with the values
+    it already holds leaves its version alone, and nothing is lost by that.
 
     ``lock`` takes the row for update first, so a writer still in flight is
     waited out and what comes back is the version it left; the lock then keeps
@@ -148,7 +148,7 @@ async def current_row_version(
     overwritten.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    if await _relation_kind(db, table_name) == "v":
+    if await _relation_kind(db, table_name) in ("v", "f"):
         # A row's text form carries geometry as hex EWKB, so a change to any
         # coordinate, including Z or M, changes the hash. ROW(t.*), because a
         # bare t would name a view column called t before the row.

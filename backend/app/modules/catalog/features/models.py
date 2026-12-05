@@ -28,8 +28,9 @@ class FeatureCreateKey(Base):
     table at creation: a reupload swap or a registered-table overwrite drops and
     recreates it, after which ``gid`` means whatever row the new table gave that
     number. ``attempt`` is the highest attempt number whose body has been
-    applied to the feature, and ``row_xmin`` is the feature row's ``xmin`` as
-    that apply left it: any other writer changes it, which tells a later
+    applied to the feature, and ``row_xmin`` is the feature row's version as
+    that apply left it (its ``xmin`` on a table, a hash of its content on a
+    view or a foreign table): any other writer changes it, which tells a later
     attempt that its body would overwrite someone else's edit.
     """
 
