@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from urllib.parse import quote
+
 
 def has_text(value: str | None) -> bool:
     return bool(value and value.strip())
@@ -37,3 +40,54 @@ def license_node(value: str) -> dict[str, str]:
     ):
         return {"@id": text}
     return {"@type": "dcterms:LicenseDocument", "rdfs:label": text}
+
+
+def iri_reference(url: str) -> str:
+    """Percent-encode what an IRI can't hold, keeping existing ``%XX`` escapes."""
+    return "".join(c if _iri_safe(c) else quote(c, safe="") for c in url)
+
+
+_EU_FREQUENCY_BASE = "http://publications.europa.eu/resource/authority/frequency/"
+
+# ISO 19115 MD_MaintenanceFrequencyCode words, as stored, to EU frequency codes.
+_EU_FREQUENCY = {
+    "continual": "UPDATE_CONT",
+    "daily": "DAILY",
+    "weekly": "WEEKLY",
+    "monthly": "MONTHLY",
+    "quarterly": "QUARTERLY",
+    "biannually": "ANNUAL_2",
+    "annually": "ANNUAL",
+    "asNeeded": "IRREG",
+    "irregular": "IRREG",
+    "notPlanned": "NEVER",
+    "unknown": "UNKNOWN",
+}
+
+
+def frequency_node(value: str) -> dict[str, str]:
+    """``dcterms:accrualPeriodicity`` value: an EU frequency IRI, else a labelled node."""
+    code = _EU_FREQUENCY.get(value)
+    if code is not None:
+        return {"@id": f"{_EU_FREQUENCY_BASE}{code}"}
+    return {"@type": "dcterms:Frequency", "rdfs:label": value}
+
+
+_MEDIA_TYPE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$"
+)
+
+
+def media_type_node(value: str) -> dict[str, str]:
+    """``dcat:mediaType`` value: an IANA media type IRI, else a labelled node.
+
+    Text with parameters or anything else that isn't a bare ``type/subtype``
+    has no IANA registry page, so it is kept as a label.
+    """
+    text = value.strip()
+    if _MEDIA_TYPE.match(text):
+        return {
+            "@id": "https://www.iana.org/assignments/media-types/"
+            + iri_reference(text.lower())
+        }
+    return {"@type": "dcterms:MediaType", "rdfs:label": value}

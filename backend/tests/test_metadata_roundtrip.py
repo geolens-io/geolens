@@ -148,7 +148,9 @@ async def test_edited_metadata_surfaces_in_all_standards_outputs(
     assert dcat["dcterms:license"] == {"@id": patch["license"]}
     assert dcat["dcterms:publisher"]["foaf:name"] == "Edited Org"
     assert dcat["dcterms:provenance"]["@value"] == "Re-derived after edit"
-    assert dcat["dcterms:accrualPeriodicity"] == "monthly"
+    assert dcat["dcterms:accrualPeriodicity"] == {
+        "@id": "http://publications.europa.eu/resource/authority/frequency/MONTHLY"
+    }
 
     # --- DCAT-US 3.0 ---
     dcat_us = (
@@ -170,7 +172,9 @@ async def test_edited_metadata_surfaces_in_all_standards_outputs(
     assert geodcat["dcterms:provenance"]["rdfs:label"]["@value"] == (
         "Re-derived after edit"
     )
-    assert geodcat["dcterms:accrualPeriodicity"] == "monthly"
+    assert geodcat["dcterms:accrualPeriodicity"] == {
+        "@id": "http://publications.europa.eu/resource/authority/frequency/MONTHLY"
+    }
 
     # --- OGC API Records (GeoJSON Feature) ---
     ogc = (

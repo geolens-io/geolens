@@ -448,8 +448,15 @@ async def test_single_record_dcat_has_contacts(
     c = contacts[0]
     assert c["@type"] == "vcard:Kind"
     assert c["vcard:fn"] == "Jane Doe"
-    assert c["vcard:hasEmail"] == "jane@example.com"
+    assert c["vcard:hasEmail"] == {"@id": "mailto:jane@example.com"}
     assert c["vcard:organization-name"] == "GeoOrg"
+    assert data["dcterms:accrualPeriodicity"] == {
+        "@id": "http://publications.europa.eu/resource/authority/frequency/ANNUAL"
+    }
+    assert data["dcterms:accessRights"] == {
+        "@type": "dcterms:RightsStatement",
+        "rdfs:label": "Public access",
+    }
 
 
 @pytest.mark.anyio
@@ -1049,7 +1056,9 @@ async def test_dcat_raster_advertises_the_tile_template(
     tiles = _raster_tile_distributions(resp.json(), ds.id)
     assert len(tiles) == 1, resp.json().get("dcat:distribution")
     assert tiles[0]["dcterms:title"] == "Raster Tiles"
-    assert tiles[0]["dcat:mediaType"] == "image/png"
+    assert tiles[0]["dcat:mediaType"] == {
+        "@id": "https://www.iana.org/assignments/media-types/image/png"
+    }
     assert tiles[0]["dcat:accessURL"] == {"@id": f"http://test/api/datasets/{ds.id}"}
     assert "{z}/{x}/{y}.png" in tiles[0]["dcterms:description"]
 
@@ -1085,7 +1094,7 @@ async def test_dcat_public_raster_advertises_the_cog_download(
     cogs = _cog_download_distributions(entry, ds.id)
     assert len(cogs) == 1, entry.get("dcat:distribution")
     assert cogs[0]["dcat:accessURL"]["@id"].startswith("http")
-    assert cogs[0]["dcat:mediaType"].endswith("profile=cloud-optimized")
+    assert cogs[0]["dcat:mediaType"]["rdfs:label"].endswith("profile=cloud-optimized")
 
     cog_url = cogs[0]["dcat:accessURL"]["@id"]
     for path, key in (
