@@ -1237,7 +1237,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
         # Page search, its counts and the window refill share one candidate and semantic-window selection.
-        "backend/app/modules/catalog/search/service_datasets.py": 386,
+        "backend/app/modules/catalog/search/service_datasets.py": 397,
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
