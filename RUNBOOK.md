@@ -562,7 +562,11 @@ restore-test instance its own storage, or keep its worker stopped.
    running afterwards (a `docker compose run` one-off survives the stop), or
    Compose cannot say, the script exits nonzero before creating anything. It
    refuses a `POSTGRES_DB` of `postgres`, `template0` or `template1` before
-   this step, since it renames the target from the `postgres` database.
+   this step, since it renames the target from the `postgres` database. Also
+   before this step, it refuses when the database volume lacks room for a
+   second copy of the larger of the database and the dump, plus as much again
+   (up to `max_wal_size`) for WAL and a tenth for index builds; a check that
+   can't run warns and goes on.
 4. Creates a new, empty database, `<db>_restoring_<UTC timestamp>`, and copies
    onto it what lives on the database object rather than in the dump: owner,
    encoding and locale, tablespace, connection limit, comment, database grants,

@@ -67,9 +67,16 @@ fi
 # and decompressed, at the cost of one extra stream of the dump into the
 # container (~0.1s per 20 MB).
 echo "Validating backup integrity..."
-if ! compose exec -T db \
-    pg_restore -f /dev/null < "$BACKUP_FILE" > /dev/null 2>&1; then
+if ! _validate_err="$(compose exec -T db \
+    pg_restore -f /dev/null < "$BACKUP_FILE" 2>&1 > /dev/null)"; then
     echo "ERROR: Backup file is corrupt, truncated, or invalid: $BACKUP_FILE" >&2
+    # The reason tells a damaged file from one written by a newer pg_dump,
+    # which needs a newer pg_restore rather than another backup.
+    _validate_err="$(printf '%s\n' "$_validate_err" | tr -d '\r' | awk '
+        NF && first == "" { first = $0 }
+        tolower($0) ~ /error/ && err == "" { err = $0 }
+        END { print (err != "" ? err : first) }')"
+    [ -z "$_validate_err" ] || echo "  ${_validate_err}" >&2
     echo "pg_restore could not read the archive end-to-end. Aborting restore" >&2
     echo "BEFORE dropping anything — the existing database is untouched." >&2
     exit 1
@@ -223,6 +230,66 @@ running_writer_services() {
     printf '%s\n' "$_rows" | awk '$2 != "True" && ($1 == "api" || $1 == "worker") { print $1 }' | sort -u
 }
 
+# The restored copy is built next to the original, which keeps its space until
+# the operator drops it, so the volume must hold a second copy. Running out
+# partway does more than fail the restore: PostgreSQL stops when it cannot
+# write WAL and its crash recovery fails on the same full disk, which takes the
+# original offline too. The estimate is the larger of the database and the dump
+# (a restore onto a new install replaces a nearly empty database), plus the
+# WAL the load writes before a checkpoint recycles it (about as much as the
+# data, up to max_wal_size) and a tenth for the temporary files index builds
+# sort in. A check that cannot run warns and goes on rather than block a
+# restore because the image lacks df.
+_mb_up() { printf '%s MB' "$((($1 + 1048575) / 1048576))"; }
+_disk_preflight() {
+    local _row _db_bytes _wal_max _dir _dump_bytes _avail_kb _base _wal _need _avail
+    _row="$(cluster_psql -q -tA 2>/dev/null <<'EOSQL' | tr -d '\r'
+SELECT pg_database_size(d.oid) AS disk_preflight,
+       pg_size_bytes(current_setting('max_wal_size')),
+       COALESCE(NULLIF(pg_tablespace_location(d.dattablespace), ''),
+                current_setting('data_directory'))
+FROM pg_database AS d WHERE d.datname = :'target_db';
+EOSQL
+)" || _row=""
+    IFS='|' read -r _db_bytes _wal_max _dir <<< "$_row"
+    case "${_db_bytes}:${_wal_max}" in
+        *[!0-9:]* | :* | *:)
+            echo "WARNING: could not read the size of ${POSTGRES_DB}, so the free disk space"
+            echo "         was not checked. The restore needs room for a second copy of it."
+            return 0 ;;
+    esac
+    _avail_kb="$(db_exec df -Pk -- "$_dir" 2>/dev/null | awk 'NR == 2 { print $4 }')" \
+        || _avail_kb=""
+    case "$_avail_kb" in
+        "" | *[!0-9]*)
+            echo "WARNING: could not run df in the db container, so the free disk space"
+            echo "         was not checked. The restore needs room for a second copy of"
+            echo "         ${POSTGRES_DB}, which takes $(_mb_up "$_db_bytes") now."
+            return 0 ;;
+    esac
+    _dump_bytes="$(($(wc -c < "$BACKUP_FILE")))"
+    _base="$_db_bytes"
+    [ "$_dump_bytes" -le "$_base" ] || _base="$_dump_bytes"
+    _wal="$_wal_max"
+    [ "$_base" -ge "$_wal" ] || _wal="$_base"
+    _need="$((_base + _wal + _base / 10))"
+    _avail="$((_avail_kb * 1024))"
+    if [ "$_avail" -lt "$_need" ]; then
+        echo "ERROR: not enough free disk space to restore ${POSTGRES_DB}. The restore builds" >&2
+        echo "a second copy next to the original and needs about $(_mb_up "$_need") free on the" >&2
+        echo "volume holding ${_dir}: $(_mb_up "$_base") for the copy and the rest for WAL" >&2
+        echo "and index builds. $((_avail / 1048576)) MB is free. Nothing was stopped or changed." >&2
+        echo "Free space or grow that volume, then run the restore again. A database an" >&2
+        echo "earlier restore kept (${POSTGRES_DB}_before_restore_<timestamp>) holds its" >&2
+        echo "space until you drop it." >&2
+        exit 1
+    fi
+    echo "Free disk space: $((_avail / 1048576)) MB; the restore needs about $(_mb_up "$_need")."
+}
+_disk_preflight
+
+# The db log since this point is searched for a full disk when the run fails.
+RESTORE_STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Stopping API to prevent write conflicts during restore..."
 WRITERS_BEFORE_KNOWN=1
 WRITERS_BEFORE="$(running_writer_services)" || { WRITERS_BEFORE=""; WRITERS_BEFORE_KNOWN=0; }
@@ -469,7 +536,8 @@ _cleanup() {
     # directory (see the top of common.sh). This cleanup takes over that
     # job too rather than leaking the directory.
     _env_snapshot_cleanup 2>/dev/null
-    local _undo_rc=0 _undo_out="" _target_rc _orig_now _line _copy_fate=""
+    local _undo_rc=0 _undo_out="" _target_rc _orig_now _line _copy_fate="" _db_log
+    local _start_rc=0 _start_err _running_now _failed=""
     if [ "$RESTORE_SUCCEEDED" != "1" ] && [ "$NEW_DB_CREATED" = "1" ]; then
         _undo_out="$(_in_own_group _undo_restore 2>&1)"
         _undo_rc=$?
@@ -483,6 +551,20 @@ _cleanup() {
         esac
     done <<< "$_undo_out"
     echo ""
+    # A full disk stops PostgreSQL itself, and the client errors that follow
+    # read as a lost connection.
+    if [ "$RESTORE_SUCCEEDED" != "1" ]; then
+        _db_log="$(compose logs --no-color --since "$RESTORE_STARTED" db 2>&1)"
+        case "${_db_log}${_undo_out}" in
+            *"No space left on device"*)
+                echo "The database server reported \"No space left on device\" during this run:" >&2
+                echo "the volume holding its data is full, and PostgreSQL may have stopped." >&2
+                echo "Free space on that volume or grow it, and check that the db service is" >&2
+                echo "running again, before acting on anything below." >&2
+                echo "" >&2
+                ;;
+        esac
+    fi
     if [ "$RESTORE_SUCCEEDED" = "1" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
         # Starting both could start a restore-test instance's worker (below).
         echo "Compose could not say which services were running before the restore,"
@@ -493,13 +575,29 @@ _cleanup() {
         # delete objects in shared storage; a restore must not start it.
         if [ -n "$WRITERS_BEFORE" ]; then
             echo "Restarting services..."
+            # Compose's progress lines go to stderr; they are shown only when
+            # the start fails.
             # shellcheck disable=SC2086 # one service name per word
-            compose start $WRITERS_BEFORE 2>/dev/null
+            { _start_err="$(compose start $WRITERS_BEFORE 2>&1 1>&3)"; } 3>&1
+            _start_rc=$?
         fi
         for _svc in api worker; do
             printf '%s\n' "$WRITERS_BEFORE" | grep -qx "$_svc" \
                 || echo "Leaving $_svc stopped: it was not running before the restore."
         done
+        if [ "$_start_rc" -ne 0 ]; then
+            _running_now="$(running_writer_services)" || _running_now=""
+            for _svc in $WRITERS_BEFORE; do
+                printf '%s\n' "$_running_now" | grep -qx "$_svc" \
+                    || _failed="${_failed:+$_failed }$_svc"
+            done
+            [ -n "$_failed" ] || _failed="$(printf '%s\n' "$WRITERS_BEFORE" | paste -sd' ' -)"
+            echo "ERROR: the restore completed, but these services did not start: ${_failed}" >&2
+            printf '%s\n' "$_start_err" | tr -d '\r' | sed '/^$/d; s/^/  /' >&2
+            echo "Start them once the cause is fixed with:" >&2
+            # shellcheck disable=SC2086 # one service name per word
+            echo "  $(compose_cmdline start $_failed)" >&2
+        fi
     elif [ "$NEW_DB_CREATED" = "0" ]; then
         echo "Leaving api/worker STOPPED: the restore stopped before it created a"
         echo "database, so no database was changed. Fix the cause and run the restore"
@@ -564,6 +662,7 @@ _cleanup() {
             echo "the restore again."
         fi
     fi
+    [ "$_start_rc" -eq 0 ] || exit 1
 }
 trap _cleanup EXIT
 trap 'exit 129' HUP
