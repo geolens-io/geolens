@@ -72,6 +72,9 @@ if [ "$1" = "compose" ]; then
       [ "${START_LEAVES_RUNNING:-0}" = "0" ] || printf '%s\n' "$@" >> "$RUNNING"
       [ -z "${START_STDERR:-}" ] || printf '%s\n' "$START_STDERR" >&2
       exit "${START_EXIT:-0}" ;;
+    logs)
+      printf '%s\n' "${COMPOSE_LOGS_TEXT:-}"
+      exit 0 ;;
     cp)
       # The server's log directory: OLD_LOG_TEXT was there when restore.sh
       # recorded the file sizes, DB_LOG_TEXT was written after.
@@ -613,6 +616,23 @@ else
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 
+# A dump a little smaller than the database it replaces still restores to
+# about twice its size or more: 3 MB of dump over a 4 MB database needs more
+# than the 10 MB free.
+SIZE_ROW="4194304|1073741824|/var/lib/postgresql/data" DF_AVAIL_KB=$((10 * 1024))
+export SIZE_ROW DF_AVAIL_KB
+BACKUP_FILE="$BIG_DUMP"
+run_restore
+BACKUP_FILE="$SMALL_DUMP"
+unset SIZE_ROW DF_AVAIL_KB
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of stop_app)" ] \
+   && grep -q 'not enough free disk space' "$WORK/out.txt"; then
+  ok "a dump smaller than the database still counts at twice its size"
+else
+  bad "a dump smaller than the database was not counted at twice its size (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
 # A check that cannot run (no df in the image, an unreadable size) warns and
 # goes on.
 for spec in 'DF_EXIT=127|could not run df' 'SIZE_ROW=|could not read the size'; do
@@ -657,6 +677,20 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'No space left on device' "
   ok "a full disk logged before the run is not reported"
 else
   bad "a full disk logged before the run was reported as this run's"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A disk too full for the log file itself: the server's complaint about that
+# reaches only the container's output.
+COMPOSE_LOGS_TEXT='2026-12-05 17:28:04.123 GMT [31] FATAL:  could not write to log file: No space left on device'
+export COMPOSE_LOGS_TEXT
+run_restore
+unset COMPOSE_LOGS_TEXT
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && grep -q 'reported "No space left on device" during this run' "$WORK/out.txt"; then
+  ok "a full disk in the container's output is named in the failure"
+else
+  bad "a full disk in the container's output was not named"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 

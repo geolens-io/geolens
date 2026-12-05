@@ -234,20 +234,24 @@ running_writer_services() {
 # the operator drops it, so the volume must hold a second copy. Running out
 # partway does more than fail the restore: PostgreSQL stops when it cannot
 # write WAL and its crash recovery fails on the same full disk, which takes the
-# original offline too. The copy is estimated as the database's size, or, when
-# the dump is larger (a restore onto a new install, over a nearly empty
-# database), as DUMP_EXPANSION times the dump: a -Fc dump is compressed and
-# holds no index data. Restoring generated GeoLens-shaped tables into the db
-# image gave restored-to-dump ratios of 4.5 for points with a GiST index, 4.1
-# for a mix of points, polygons, embeddings and attributes, and 2.1 for
-# polygons or embeddings alone, but 20 for repetitive text under a trigram
-# index, so the estimate can still fall short for data like that. On top come
+# original offline too. The copy is estimated as the larger of the database's
+# size and DUMP_FLOOR times the dump, or, when the dump is larger than the
+# database (a restore onto a new install, over a nearly empty database), as
+# DUMP_EXPANSION times the dump: a -Fc dump is compressed and holds no index
+# data. Restoring generated GeoLens-shaped tables into the db image gave
+# restored-to-dump ratios of 4.5 for points with a GiST index, 4.1 for a mix
+# of points, polygons, embeddings and attributes, and 2.1 for polygons or
+# embeddings alone, but 20 for repetitive text under a trigram index, so the
+# estimate can still fall short for data like that. The floor stays under the
+# lowest ratio, 2.1, so it never outgrows a rollback, where the database is
+# about the size the dump restores to. On top come
 # the WAL the load writes before a checkpoint recycles it (about as much as the
 # data, up to max_wal_size) and a tenth for the temporary files index builds
 # sort in. A check that cannot run warns and goes on rather than block a
 # restore because the image lacks df, and RESTORE_SKIP_DISK_CHECK=1 turns a
 # refusal into a warning for an operator who knows the volume has room.
 DUMP_EXPANSION=5
+DUMP_FLOOR=2
 _mb_up() { printf '%s MB' "$((($1 + 1048575) / 1048576))"; }
 _disk_preflight() {
     local _row _db_bytes _wal_max _dir _dump_bytes _avail_kb _base _wal _need _avail
@@ -277,7 +281,11 @@ EOSQL
     esac
     _dump_bytes="$(($(wc -c < "$BACKUP_FILE")))"
     _base="$_db_bytes"
-    [ "$_dump_bytes" -le "$_base" ] || _base="$((_dump_bytes * DUMP_EXPANSION))"
+    if [ "$_dump_bytes" -gt "$_db_bytes" ]; then
+        _base="$((_dump_bytes * DUMP_EXPANSION))"
+    elif [ "$((_dump_bytes * DUMP_FLOOR))" -gt "$_base" ]; then
+        _base="$((_dump_bytes * DUMP_FLOOR))"
+    fi
     _wal="$_wal_max"
     [ "$_base" -ge "$_wal" ] || _wal="$_base"
     _need="$((_base + _wal + _base / 10))"
@@ -614,7 +622,9 @@ _cleanup() {
     # A full disk stops PostgreSQL itself, and the client errors that follow
     # read as a lost connection.
     if [ "$RESTORE_SUCCEEDED" != "1" ]; then
-        _db_log="$(_db_log_since_start)"
+        # The container's output carries what the server could not write to
+        # its log file, the full-disk error among it.
+        _db_log="$(_db_log_since_start; compose logs --no-color db </dev/null 2>/dev/null)"
         case "${_db_log}${_undo_out}" in
             *"No space left on device"*)
                 echo "The database server reported \"No space left on device\" during this run:" >&2
