@@ -174,6 +174,7 @@ export GEOLENS_VERSION="${CURRENT_VERSION:-latest}"
 PREVIOUS_VERSION="${CURRENT_VERSION:-latest}"
 
 ROLLBACK_VERSION="$PREVIOUS_VERSION"
+ROLLBACK_FROM_LABEL=0
 
 # --- Step 2: determine target version ---------------------------------------
 KEEP_CURRENT_FILES=0
@@ -203,11 +204,14 @@ case "$TARGET_VERSION" in
   *) fail "Target '$TARGET_RAW' is not a vX.Y.Z release version." ;;
 esac
 
-# The exact release to roll back to. A `latest` (or missing) pin names the new
-# release once the images are pulled, so read the version off the running api
-# container's image label, which also works with the container stopped. Asked
-# for or refused before anything changes when the label is unreadable.
+# The exact release to roll back to. A `latest` (or missing) pin names whatever
+# release the registry holds now, which is the new one, so read the version off
+# the running api container's image label, which also works with the container
+# stopped. Asked for or refused before anything changes when the label is
+# unreadable.
 valid_release() {
+  case "$1" in *'
+'*) return 1 ;; esac
   printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 }
 # One-off `compose run` containers share the service name; skip them.
@@ -228,8 +232,10 @@ if [ "$ROLLBACK_VERSION" = "latest" ]; then
   _rb_label="${_rb_label#v}"
   if valid_release "$_rb_label"; then
     ROLLBACK_VERSION="$_rb_label"
+    ROLLBACK_FROM_LABEL=1
   else
     _rb_label=""
+    # The test harness sets GEOLENS_UPGRADE_TTY so a run never waits on a terminal.
     _rb_tty="${GEOLENS_UPGRADE_TTY:-/dev/tty}"
     if (printf '' >>"$_rb_tty") 2>/dev/null; then
       printf 'GEOLENS_VERSION pins latest and the running release could not be read.\nExact version you are running now (e.g. 1.2.3): ' >>"$_rb_tty"
@@ -669,9 +675,10 @@ fi
 say ""
 
 # --- Step 5: pull the new images, rebuild db locally if needed (the last steps before any downtime) ---------
-# A `latest` pin is about to name the new release, which untags the running
-# images. Keep them under the exact version so the restore needs no registry.
-if [ "$PREVIOUS_VERSION" = "latest" ]; then
+# The running images carry only the `latest` tag. Tag them with the release read
+# from the label (never a typed one, which could overwrite another image) so a
+# restore under <repo>:<version> finds them locally instead of in the registry.
+if [ "$ROLLBACK_FROM_LABEL" = "1" ]; then
   for _tg_svc in api worker; do
     _tg_cid="$(service_container "$_tg_svc")"
     [ -n "$_tg_cid" ] || continue
@@ -679,7 +686,8 @@ if [ "$PREVIOUS_VERSION" = "latest" ]; then
     _tg_id="$(docker inspect --format '{{.Image}}' "$_tg_cid" 2>/dev/null || printf '')"
     case "${_tg_img##*/}" in *:*) _tg_img="${_tg_img%:*}" ;; esac
     [ -n "$_tg_img" ] && [ -n "$_tg_id" ] || continue
-    docker tag "$_tg_id" "$_tg_img:$ROLLBACK_VERSION" >/dev/null 2>&1 || true
+    docker tag "$_tg_id" "$_tg_img:$ROLLBACK_VERSION" >/dev/null 2>&1 \
+      || warn "Could not tag the running $_tg_svc image as $ROLLBACK_VERSION; a restore will need the registry."
   done
 fi
 compose pull --ignore-buildable \

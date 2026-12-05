@@ -174,8 +174,9 @@ if [ "$1" = "compose" ]; then
       case "$*" in
         *"-aq api"*|*"-aq worker"*)
           # The running api container, whose image label carries the release.
-          [ -n "${DOCKER_API_LABEL:-}" ] || exit 0
-          case "$*" in *worker*) echo "cid-runworker" ;; *) echo "cid-runapi" ;; esac
+          [ -n "${DOCKER_API_LABEL:-}${DOCKER_API_RUNNING:-}" ] || exit 0
+          # A one-off `compose run` container is listed first and must be skipped.
+          case "$*" in *worker*) echo "cid-oneoffworker"; echo "cid-runworker" ;; *) echo "cid-oneoffapi"; echo "cid-runapi" ;; esac
           exit 0 ;;
         *--format*)
           [ -n "${DOCKER_PS_STATUS:-}" ] && printf '%s\n' "$DOCKER_PS_STATUS"
@@ -235,8 +236,12 @@ if [ "$1" = "inspect" ]; then
   # errors on a nil Healthcheck and prints nothing to stdout. A non-timestamp
   # DOCKER_STARTED_<svc> models an unparseable StartedAt (also fail-open).
   case "$*" in
-    *oneoff*) echo False; exit 0 ;;
-    *Labels*) printf '%s\n' "${DOCKER_API_LABEL:-}"; exit 0 ;;
+    *oneoff*)
+      for a in "$@"; do cid="$a"; done
+      case "$cid" in cid-oneoff*) echo True ;; *) echo False ;; esac; exit 0 ;;
+    *Labels*)
+      for a in "$@"; do cid="$a"; done
+      case "$cid" in cid-oneoff*) echo 9.9.9 ;; *) printf '%s\n' "${DOCKER_API_LABEL:-}" ;; esac; exit 0 ;;
     *Config.Image*)
       for a in "$@"; do cid="$a"; done
       echo "registry.example:5000/geolens/geolens-${cid#cid-run}:latest"; exit 0 ;;
@@ -432,7 +437,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_backup="${STARTED_BACKUP:-}" \
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
-      DOCKER_API_LABEL="${API_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
+      DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
@@ -1655,8 +1660,10 @@ fi
 API_LABEL=
 printf 'v1.2.0\n' > "$WORK/typed-tty"
 UPGRADE_TTY="$WORK/typed-tty"
+API_RUNNING=1
 run_upgrade fail 1.2.4
-if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ]; then
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
+   && [ ! -s "$CALLLOG.tags" ]; then
   ok "a version typed at the prompt is used for the rollback"
 else
   bad "a typed version was not used for the rollback"
@@ -1671,6 +1678,7 @@ else
   bad "a malformed typed version was accepted"
 fi
 UPGRADE_TTY=
+API_RUNNING=
 
 # With no readable release and no terminal, nothing changes.
 API_LABEL=
