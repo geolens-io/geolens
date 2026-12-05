@@ -279,6 +279,7 @@ export function MapBuilderPage() {
     dispatchLayerAction,
     handleTabChange,
     handleRenderAsChange,
+    savedFieldsRef,
   } = layers;
   const basemapState = useMemo(
     () => createBuilderBasemapState({
@@ -317,6 +318,9 @@ export function MapBuilderPage() {
       ? getDefaultPluginIds(enabledPluginIds)
       : resolveAvailablePluginIds(mapData.plugins, enabledPluginIds);
     usePluginStore.getState().replace(nextPlugins);
+    // The plugins follow every refetch, so a save compares them with the
+    // stored value they were last restored from.
+    savedFieldsRef.current.plugins = mapData.plugins ?? null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see the block comment above
   }, [savedPluginKey, enabledPluginKey]);
 
@@ -331,7 +335,7 @@ export function MapBuilderPage() {
     terrainConfig: basemapState.terrainConfig,
     localName: layers.localName,
     localDescription: layers.localDescription,
-    savedFieldsRef: layers.savedFieldsRef,
+    savedFieldsRef,
     legendTitle: layers.localLegendTitle,
     showAttributeTable: layers.localShowAttributeTable,
     dockNotes,

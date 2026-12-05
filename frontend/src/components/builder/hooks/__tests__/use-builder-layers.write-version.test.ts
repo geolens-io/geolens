@@ -1,5 +1,6 @@
 /** The builder bases map writes on the version it shows and offers a reload when one is refused as stale. */
 
+import { createBuilderBasemapState } from '@/components/builder/basemap-state-controller';
 import { createElement } from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, cleanup, renderHook as renderBareHook } from '@testing-library/react';
@@ -83,25 +84,33 @@ afterEach(() => {
 });
 
 describe('useBuilderLayers map write version', () => {
-  it('records the save fields a visit loads in the form the builder holds them', () => {
+  it('records the save fields a visit loads in the form a save reads them', () => {
     const map: MapResponse = {
       ...mapAt('2026-12-03T10:00:00Z', ['a']),
       description: '  Padded  ',
       legend_title: '  ',
       basemap_style: null as unknown as string,
-      show_basemap_labels: null as unknown as boolean,
-      terrain_config: { dataset_id: 'dem-1', exaggeration: 99 } as MapTerrainConfig,
+      show_basemap_labels: false,
+      basemap_config: null,
+      terrain_config: { enabled: true, source_dataset_id: 'dem-1', exaggeration: 99 },
     };
     const { result } = render(map);
     const r = result.current;
+    // MapBuilderPage hands Save the basemap fields through this normalizer.
+    const basemap = createBuilderBasemapState({
+      basemapStyle: r.localBasemap,
+      showBasemapLabels: r.showBasemapLabels,
+      basemapConfig: r.basemapConfig,
+      terrainConfig: r.localTerrainConfig,
+    });
 
     expect(r.savedFieldsRef.current).toMatchObject({
       name: r.localName,
       description: r.localDescription.trim(),
-      basemap_style: r.localBasemap,
-      show_basemap_labels: r.showBasemapLabels,
-      basemap_config: r.basemapConfig,
-      terrain_config: r.localTerrainConfig,
+      basemap_style: basemap.basemapStyle,
+      show_basemap_labels: basemap.showBasemapLabels,
+      basemap_config: basemap.config,
+      terrain_config: basemap.terrainConfig,
       legend_title: r.localLegendTitle?.trim() || null,
       show_attribute_table: r.localShowAttributeTable,
     });

@@ -12,6 +12,7 @@ import {
   type BuilderLayerAction,
 } from '@/components/builder/builder-action-contract';
 import { resolveBasemapId } from '@/lib/basemap-utils';
+import { createBuilderBasemapState } from '@/components/builder/basemap-state-controller';
 import { queryKeys } from '@/lib/query-keys';
 import {
   hasSavedMapCamera,
@@ -88,13 +89,20 @@ function savedTerrainConfig(mapData: { terrain_config?: MapTerrainConfig | null 
 
 /** `mapData`'s save fields as hydration puts them in the builder. */
 function loadedSaveFields(mapData: MapResponse): SavedMapFields {
+  // Save reads the basemap fields through the same normalizer.
+  const basemap = createBuilderBasemapState({
+    basemapStyle: resolveBasemapId(mapData.basemap_style || 'positron'),
+    showBasemapLabels: mapData.show_basemap_labels ?? true,
+    basemapConfig: mapData.basemap_config ?? null,
+    terrainConfig: savedTerrainConfig(mapData),
+  });
   return {
     name: mapData.name,
     description: (mapData.description ?? '').trim(),
-    basemap_style: resolveBasemapId(mapData.basemap_style || 'positron'),
-    show_basemap_labels: mapData.show_basemap_labels ?? true,
-    basemap_config: mapData.basemap_config ?? null,
-    terrain_config: savedTerrainConfig(mapData),
+    basemap_style: basemap.basemapStyle,
+    show_basemap_labels: basemap.showBasemapLabels,
+    basemap_config: basemap.config,
+    terrain_config: basemap.terrainConfig,
     legend_title: mapData.legend_title?.trim() || null,
     show_attribute_table: mapData.show_attribute_table ?? true,
     camera: savedMapCamera(mapData),
