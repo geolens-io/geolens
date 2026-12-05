@@ -248,7 +248,7 @@ if [ "$1" = "inspect" ]; then
       esac; exit 0 ;;
     *Config.Image*)
       for a in "$@"; do cid="$a"; done
-      echo "registry.example:5000/geolens/geolens-api:latest"; exit 0 ;;
+      echo "${DOCKER_CONFIG_IMAGE:-registry.example:5000/geolens/geolens-api:latest}"; exit 0 ;;
     *StartPeriod*)
       for a in "$@"; do cid="$a"; done
       svc="${cid#cid-}"
@@ -290,6 +290,8 @@ if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
   # (nonzero exit, matching the real CLI's "No such image" failure);
   # otherwise answers DOCKER_DB_BUILT_IMAGE_ID (empty by default, the
   # existing no-op for every other test).
+  # DOCKER_TAGGED_IMAGE_ID models <repo>:<version> already pointing at an image.
+  case "$*" in *geolens-api:*) [ -n "${DOCKER_TAGGED_IMAGE_ID:-}" ] && { printf '%s\n' "$DOCKER_TAGGED_IMAGE_ID"; exit 0; } ;; esac
   if [ "${DOCKER_DB_BUILT_IMAGE_MISSING:-0}" = "1" ]; then
     exit 1
   fi
@@ -441,7 +443,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_backup="${STARTED_BACKUP:-}" \
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
-      DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" DOCKER_WORKER_LABEL="${WORKER_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
+      DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" DOCKER_CONFIG_IMAGE="${CONFIG_IMAGE:-}" DOCKER_TAGGED_IMAGE_ID="${TAGGED_IMAGE_ID:-}" DOCKER_WORKER_LABEL="${WORKER_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
@@ -1672,6 +1674,28 @@ else
   cat "$CALLLOG.tags"
 fi
 WORKER_LABEL=
+
+# A name that already points at another image is left alone.
+TAGGED_IMAGE_ID=sha256:someone-elses
+run_upgrade fail 1.2.4
+if [ ! -s "$CALLLOG.tags" ] && grep -q 'Not tagging the running api image' "$WORK/out.txt"; then
+  ok "a release tag that already names another image is not retagged"
+else
+  bad "an existing release tag was overwritten"
+  cat "$CALLLOG.tags"
+fi
+TAGGED_IMAGE_ID=
+
+# An image referenced by id or digest has no repository to tag under.
+CONFIG_IMAGE=sha256:0123456789abcdef
+run_upgrade fail 1.2.4
+if [ ! -s "$CALLLOG.tags" ] && grep -q 'Not tagging the running api image' "$WORK/out.txt"; then
+  ok "an image referenced by id is not tagged"
+else
+  bad "an image referenced by id got a junk tag"
+  cat "$CALLLOG.tags"
+fi
+CONFIG_IMAGE=
 
 # A version typed at the prompt is accepted, with or without a leading v.
 API_LABEL=
