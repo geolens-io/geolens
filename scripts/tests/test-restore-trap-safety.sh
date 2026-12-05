@@ -89,6 +89,7 @@ if [ "$1" = "compose" ]; then
       # $RUNNING holds "service" for a regular container and "service oneoff"
       # for a `compose run` one-off; `--format` asks for the oneoff label.
       [ "${PS_FAIL:-0}" = "1" ] && exit 1
+      [ "${PS_FAIL_AFTER_START:-0}" = "1" ] && grep -qx restart_app "$LOG" && exit 1
       if [ "${PS_FAIL_FIRST:-0}" = "1" ] && [ ! -e "$RUNNING.ps-failed" ]; then
         : > "$RUNNING.ps-failed"; exit 1
       fi
@@ -777,6 +778,24 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] \
   ok "a start that errs with both services running says they run and still fails"
 else
   bad "a start that errs with both services running was misreported (exit=$(cat "$WORK/code.txt"))"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# Compose errs and cannot say what runs: no service is named as started or
+# not started, and the run still fails.
+START_EXIT=1 PS_FAIL_AFTER_START=1 START_STDERR='service migrate did not complete successfully: exit 1'
+export START_EXIT PS_FAIL_AFTER_START START_STDERR
+run_restore
+unset START_EXIT PS_FAIL_AFTER_START START_STDERR
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && grep -q 'could not report which services are running' "$WORK/out.txt" \
+   && grep -q 'See which are running with:' "$WORK/out.txt" \
+   && grep -qE '^  docker compose .* ps$' "$WORK/out.txt" \
+   && grep -qE '^  docker compose .* start api worker$' "$WORK/out.txt" \
+   && ! grep -q 'did not start' "$WORK/out.txt"; then
+  ok "a start that errs when Compose cannot list services claims nothing and still fails"
+else
+  bad "a start that errs when Compose cannot list services was misreported (exit=$(cat "$WORK/code.txt"))"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 

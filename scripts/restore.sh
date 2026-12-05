@@ -609,7 +609,7 @@ _cleanup() {
     # job too rather than leaking the directory.
     _env_snapshot_cleanup 2>/dev/null
     local _undo_rc=0 _undo_out="" _target_rc _orig_now _line _copy_fate="" _db_log
-    local _start_rc=0 _start_err _running_now _failed=""
+    local _start_rc=0 _start_err _running_now _failed="" _ps_ok=1
     if [ "$RESTORE_SUCCEEDED" != "1" ] && [ "$NEW_DB_CREATED" = "1" ]; then
         _undo_out="$(_in_own_group _undo_restore 2>&1)"
         _undo_rc=$?
@@ -670,19 +670,31 @@ _cleanup() {
                 || echo "Leaving $_svc stopped: it was not running before the restore."
         done
         if [ "$_start_rc" -ne 0 ]; then
-            _running_now="$(running_writer_services)" || _running_now=""
-            for _svc in $WRITERS_BEFORE; do
-                printf '%s\n' "$_running_now" | grep -qx "$_svc" \
-                    || _failed="${_failed:+$_failed }$_svc"
-            done
-            if [ -n "$_failed" ]; then
+            if _running_now="$(running_writer_services)"; then
+                for _svc in $WRITERS_BEFORE; do
+                    printf '%s\n' "$_running_now" | grep -qx "$_svc" \
+                        || _failed="${_failed:+$_failed }$_svc"
+                done
+            else
+                _ps_ok=0
+            fi
+            if [ "$_ps_ok" -eq 0 ]; then
+                echo "ERROR: the restore completed, but starting $(printf '%s\n' "$WRITERS_BEFORE" | paste -sd' ' -) returned an error" >&2
+                echo "and Compose could not report which services are running:" >&2
+            elif [ -n "$_failed" ]; then
                 echo "ERROR: the restore completed, but these services did not start: ${_failed}" >&2
             else
                 echo "ERROR: the restore completed, and $(printf '%s\n' "$WRITERS_BEFORE" | paste -sd' ' -)" >&2
                 echo "report running, but starting them returned an error:" >&2
             fi
             printf '%s\n' "$_start_err" | tr -d '\r' | sed '/^$/d; s/^/  /' >&2
-            if [ -n "$_failed" ]; then
+            if [ "$_ps_ok" -eq 0 ]; then
+                echo "See which are running with:" >&2
+                echo "  $(compose_cmdline ps)" >&2
+                echo "and start any that are stopped with:" >&2
+                # shellcheck disable=SC2086 # one service name per word
+                echo "  $(compose_cmdline start $WRITERS_BEFORE)" >&2
+            elif [ -n "$_failed" ]; then
                 echo "Start them once the cause is fixed with:" >&2
                 # shellcheck disable=SC2086 # one service name per word
                 echo "  $(compose_cmdline start $_failed)" >&2
