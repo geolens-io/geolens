@@ -821,7 +821,6 @@ _B2 = {"min": 20, "max": 300, "mean": 95}
 _B3 = {"min": 30, "max": 400, "mean": 99}
 _B4 = {"min": 40, "max": 500, "mean": 99}
 _NO_RANGE = {"mean": 99}
-_UINT16_X3 = "rescale=0,65535&rescale=0,65535&rescale=0,65535"
 
 
 class TestRemoteStatisticsRescaleAuthCheck:
@@ -871,9 +870,18 @@ class TestRemoteStatisticsRescaleAuthCheck:
         [
             ([_NO_RANGE], "rescale=0,65535"),
             ([_NO_RANGE, _B2], "bidx=1&rescale=0,65535"),
-            ([_B1, _NO_RANGE, _B3], f"bidx=1&bidx=2&bidx=3&{_UINT16_X3}"),
-            ([_B1, _B2, {"min": 30}], f"bidx=1&bidx=2&bidx=3&{_UINT16_X3}"),
-            ([_B1, _B2, {"max": 400}, _B4], f"bidx=1&bidx=2&bidx=3&{_UINT16_X3}"),
+            (
+                [_B1, _NO_RANGE, _B3],
+                "bidx=1&bidx=2&bidx=3&rescale=10,200&rescale=0,65535&rescale=30,400",
+            ),
+            (
+                [_B1, _B2, {"min": 30}],
+                "bidx=1&bidx=2&bidx=3&rescale=10,200&rescale=20,300&rescale=0,65535",
+            ),
+            (
+                [_B1, _B2, {"max": 400}, _B4],
+                "bidx=1&bidx=2&bidx=3&rescale=10,200&rescale=20,300&rescale=0,65535",
+            ),
         ],
         ids=[
             "one-band-no-min",
@@ -883,10 +891,10 @@ class TestRemoteStatisticsRescaleAuthCheck:
             "four-bands-third-no-min",
         ],
     )
-    async def test_a_drawn_band_without_a_range_keeps_the_dtype_rescale_for_all(
+    async def test_a_drawn_band_without_a_range_takes_the_dtype_range_alone(
         self, client: AsyncClient, test_db_session, band_info, expected
     ):
-        """A rescale list shorter than the bands drawn stretches them all to the first."""
+        """Every drawn band gets a value, since a shorter list stretches them all to the first."""
         assert await self._render_params(client, test_db_session, band_info) == expected
 
     @pytest.mark.parametrize(
@@ -1618,3 +1626,50 @@ class TestRasterMinzoom:
 
     def test_no_asset_gives_zero(self):
         assert self._minzoom(None, self.SENTINEL) == 0
+
+
+def test_tile_rescale_matches_remote_quicklook_per_band():
+    from app.platform.storage.remote_quicklook import _render_query
+    from app.processing.tiles.router import _data_range_rescale
+
+    band_info = [
+        {"min": 10.0, "max": 900.0},
+        {"min": 7.0, "max": 7.0},
+        {"min": 0.0, "max": 4000.0},
+    ]
+    preview = [
+        v
+        for k, v in _render_query(
+            {"band_count": 3, "dtype": "uint16", "band_info": band_info}
+        )
+        if k == "rescale"
+    ]
+    tiles = _data_range_rescale(band_info, 3, "uint16")
+
+    assert [t.removeprefix("rescale=") for t in tiles] == preview
+    assert preview[1] == "0,65535"
+
+
+def test_tile_rescale_float_band_without_range_keeps_dtype_rescale():
+    from app.processing.tiles.router import _data_range_rescale
+
+    bands = [
+        {"min": 0.0, "max": 1.0},
+        {"min": 2.0, "max": 2.0},
+        {"min": 0.0, "max": 3.0},
+    ]
+    assert _data_range_rescale(bands, 3, "float32") == []
+
+
+def test_tile_rescale_uint8_band_without_range_keeps_no_rescale():
+    from app.platform.storage.remote_quicklook import _render_query
+    from app.processing.tiles.router import _data_range_rescale
+
+    band_info = [
+        {"min": 10, "max": 200},
+        {"min": 7, "max": 7},
+        {"min": 30, "max": 180},
+    ]
+    described = {"band_count": 3, "dtype": "uint8", "band_info": band_info}
+    assert not [k for k, _ in _render_query(described) if k == "rescale"]
+    assert _data_range_rescale(band_info, 3, "uint8") == []
