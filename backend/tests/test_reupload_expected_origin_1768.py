@@ -43,7 +43,8 @@ pytestmark = pytest.mark.anyio
 # (source_format, the origin kind classify_origin derives from it). Every
 # kind a vector dataset can carry, so the door is proven for the three the
 # clients refuse to replace (service, stac, postgis) as well as the two they
-# allow. `postgis` is spelled as a NULL source_format rather than by
+# allow. `postgis` is spelled as a NULL source_format on an analysis output,
+# the one postgis-origin dataset a file may replace, rather than by
 # registering a real table: registration mutates cluster-global reader grants
 # and would force this module into `_TENANCY_GLOBAL_STATE_MODULES`, and the
 # door reads nothing that a real registration would add.
@@ -72,6 +73,12 @@ async def _seed_committable_reupload(session, *, source_format: str | None):
     dataset = await create_dataset(
         session, created_by=admin_id, source_format=source_format
     )
+    if source_format is None:
+        dataset.origin_ref = {
+            "kind": "postgis",
+            "table_name": f"data.{dataset.table_name}",
+            "managed": True,
+        }
     job = IngestJob(
         dataset_id=dataset.id,
         status="pending",

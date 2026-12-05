@@ -32,6 +32,9 @@ export interface DatasetDetailHeaderAction {
   priority: number;
   visible: boolean;
   disabled?: boolean;
+  /** Why a disabled action is unavailable. Given, the action stays focusable
+   * and inert, shows the reason, and takes it as its accessible description. */
+  disabledReason?: string;
   variant?: ActionVariant;
   /** HTML tooltip string surfaced on the overflow DropdownMenuItem title attribute.
    * Allows audit-style DOM snapshots to discover the action without expanding the menu. */
@@ -52,6 +55,12 @@ interface DatasetDetailHeaderProps {
   leadingContent?: React.ReactNode;
   statsLine?: React.ReactNode;
   className?: string;
+}
+
+function disabledReasonId(action: DatasetDetailHeaderAction): string | undefined {
+  return action.disabled && action.disabledReason
+    ? `dataset-header-action-${action.id}-reason`
+    : undefined;
 }
 
 const DESKTOP_PRIMARY_ACTION_LIMIT = 1;
@@ -140,19 +149,41 @@ export function DatasetDetailHeader({
         {(leadingContent || primary.length > 0 || overflow.length > 0) && (
           <div className="flex items-center gap-2 flex-wrap @5xl:flex-nowrap @5xl:shrink-0">
             {leadingContent}
-            {primary.map((action) => (
-              <Button
-                key={action.id}
-                variant={action.variant ?? 'outline'}
-                size="sm"
-                onClick={action.onSelect}
-                disabled={action.disabled}
-                data-testid={`dataset-header-action-${action.id}`}
-              >
-                <action.icon className="h-4 w-4" />
-                {action.label}
-              </Button>
-            ))}
+            {primary.map((action) => {
+              const reasonId = disabledReasonId(action);
+              return (
+                <Fragment key={action.id}>
+                  <Button
+                    variant={action.variant ?? 'outline'}
+                    size="sm"
+                    onClick={reasonId ? undefined : action.onSelect}
+                    disabled={action.disabled && !reasonId}
+                    aria-disabled={reasonId ? true : undefined}
+                    aria-describedby={reasonId}
+                    className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                    data-testid={`dataset-header-action-${action.id}`}
+                  >
+                    <action.icon className="h-4 w-4" />
+                    {action.label}
+                  </Button>
+                  {reasonId && (
+                    <span aria-hidden="true" className="max-w-64 text-xs text-muted-foreground">
+                      {action.disabledReason}
+                    </span>
+                  )}
+                </Fragment>
+              );
+            })}
+            {/* The descriptions live outside the menu, whose children may only
+                be items, and are always in the document. */}
+            {[...primary, ...overflow].map((action) => {
+              const reasonId = disabledReasonId(action);
+              return reasonId ? (
+                <span key={reasonId} id={reasonId} className="sr-only">
+                  {action.disabledReason}
+                </span>
+              ) : null;
+            })}
 
             {overflow.length > 0 && (
               <DropdownMenu>
@@ -171,18 +202,35 @@ export function DatasetDetailHeader({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {overflow.map((action) => (
-                    <DropdownMenuItem
-                      key={action.id}
-                      disabled={action.disabled}
-                      onSelect={action.onSelect}
-                      data-testid={`dataset-header-overflow-${action.id}`}
-                      title={action.tooltip}
-                    >
-                      <action.icon className="h-4 w-4" />
-                      {action.label}
-                    </DropdownMenuItem>
-                  ))}
+                  {overflow.map((action) => {
+                    const reasonId = disabledReasonId(action);
+                    return (
+                      <DropdownMenuItem
+                        key={action.id}
+                        disabled={action.disabled && !reasonId}
+                        aria-disabled={reasonId ? true : undefined}
+                        onSelect={reasonId ? (event) => event.preventDefault() : action.onSelect}
+                        aria-describedby={reasonId}
+                        textValue={action.label}
+                        className="flex-wrap aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground"
+                        data-testid={`dataset-header-overflow-${action.id}`}
+                        title={action.tooltip}
+                      >
+                        <action.icon className="h-4 w-4" />
+                        {action.label}
+                        {/* Hidden here so it stays out of the item's name; the
+                            description reads the copy outside the menu. */}
+                        {reasonId && (
+                          <span
+                            aria-hidden="true"
+                            className="basis-full max-w-64 text-xs text-muted-foreground"
+                          >
+                            {action.disabledReason}
+                          </span>
+                        )}
+                      </DropdownMenuItem>
+                    );
+                  })}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

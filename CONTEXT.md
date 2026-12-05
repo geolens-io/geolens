@@ -56,6 +56,8 @@ _Avoid_: Origin (the derived kind alone), source URL (owner-editable text), `ori
 
 **Origin**: How a dataset's data entered the catalog: an upload, a registered table, a service, a database import, a STAC item, or drawing in the app. Derived from the source binding, never stored.
 
+**Registered table**: A dataset that reads a table, view or materialized view an operator already keeps in GeoLens's database, at the name they chose. GeoLens never renames or replaces it: its data changes when the operator writes to it, so replacing it from a file or a service is refused.
+
 **Managed copy**: A dataset whose data GeoLens copied from a source outside it and can read again, so a refresh brings it up to date. A service import or a database import makes one. An owner keeps at most one managed copy of a source: importing that source again, or while an import of it is still running, is refused, and the owner refreshes the copy instead.
 _Avoid_: Snapshot, mirror, duplicate dataset.
 

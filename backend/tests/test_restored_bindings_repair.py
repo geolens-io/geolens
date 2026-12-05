@@ -7,6 +7,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -30,6 +31,20 @@ from tests.test_registered_relation_versions import (
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
 
 _UPLOAD_REF = {"kind": "upload", "filename": "update.geojson"}
+
+
+@pytest.fixture(autouse=True)
+def _replaced_before_the_refusal():
+    """Admit the file replacements of a registered table that 1.35 and earlier ran.
+
+    This release refuses them; the datasets this repairs come from installs
+    that ran one.
+    """
+    with patch(
+        "app.processing.ingest.tasks_reupload._refuse_operator_relation",
+        new=AsyncMock(),
+    ):
+        yield
 
 
 async def _restored_under_upload(client: AsyncClient, headers, session, prefix: str):

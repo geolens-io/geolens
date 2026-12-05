@@ -1433,13 +1433,15 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # live-edit comparison each publication makes, a service re-upload's
     # review of the changes its preview showed, and the live-table comparison
     # that lets a refresh or file re-upload of unchanged data publish nothing,
-    # the rebuild of geometry from the columns a dataset's was built from, and
-    # the task names that keep earlier workers off newer replacements.
-    "backend/app/processing/ingest/tasks_reupload.py": 2022,
+    # the rebuild of geometry from the columns a dataset's was built from, the
+    # task names that keep earlier workers off newer replacements, and the
+    # refusal of a replacement over a registered table.
+    "backend/app/processing/ingest/tasks_reupload.py": 2082,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
-    # by the door it came through, which records the capability it admitted under.
-    "backend/app/modules/catalog/datasets/api/router_refresh.py": 1392,
+    # by the door it came through, which records the capability it admitted under,
+    # and refusing a service binding left over a registered table.
+    "backend/app/modules/catalog/datasets/api/router_refresh.py": 1412,
     # Config planning, signed dry runs, application and the embedding column
     # rebuild an applied width needs share one import workflow.
     "backend/app/platform/config_ops/service.py": 1500,
@@ -1461,9 +1463,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Backfill batches share vector/model validation and progress/cancellation
     # semantics.
     "backend/app/processing/embeddings/backfill.py": 937,
-    # Reupload preview, compatibility, the file and service review, and staged
-    # commit share an endpoint lifecycle and the capability its jobs record.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1787,
+    # Reupload preview, compatibility (a registered table's refusal included),
+    # the file and service review, and staged commit share an endpoint
+    # lifecycle and the capability its jobs record.
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1805,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.

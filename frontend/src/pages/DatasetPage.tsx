@@ -106,6 +106,21 @@ function getInitialTab(): string {
   return getTabFromHash(window.location.hash) ?? 'overview';
 }
 
+/**
+ * Whether the server refuses to replace this dataset's data, from a file or a
+ * service, as far as the dataset response shows: a replacement would rename
+ * the table an operator registered. A null `origin_ref` counts as registered,
+ * as on the server. The server also reads the live relation and its version
+ * row, which the response doesn't carry, so it can still refuse one this lets
+ * through.
+ */
+function refusesReplacement(dataset: DatasetResponse): boolean {
+  if (!recordTypeCapabilities(dataset.record_type).featureTable) return false;
+  if (dataset.origin !== 'postgis') return false;
+  const ref = dataset.origin_ref;
+  return !(ref && typeof ref === 'object' && ref.managed === true);
+}
+
 const FOCUSABLE_SELECTOR = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /**
@@ -444,6 +459,7 @@ export function DatasetPage() {
   const { featureTable, mapLayerType, tileToken: tileKind } = recordTypeCapabilities(dataset.record_type);
   const canAddToMap = !isTable && mapLayerType !== null;
   const canReupload = featureTable || isRaster;
+  const replacementRefused = refusesReplacement(dataset);
   // DetailPanel deep-links Data/Structure to Overview for record types without
   // those tabs. The page-level map must use the same effective tab, or an
   // activeTab left over from a table-backed dataset would render this one's
@@ -564,6 +580,10 @@ export function DatasetPage() {
       // Raster reupload skips the vector schema-preview step. VRT is excluded;
       // it keeps the regenerate action.
       visible: canEdit && canReupload,
+      disabled: replacementRefused,
+      disabledReason: replacementRefused
+        ? t('common:errors.reuploadRegisteredTableUnsupported')
+        : undefined,
       variant: 'outline',
     },
     {

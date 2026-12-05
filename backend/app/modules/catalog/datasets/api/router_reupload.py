@@ -28,6 +28,7 @@ from app.core.upload_errors import (
     CodedRefusal,
     geometry_loss_refusal,
     refusal_detail,
+    registered_table_reupload_refusal,
 )
 from app.core.identity import Identity
 from app.core.async_io import (
@@ -38,7 +39,8 @@ from app.modules.auth.dependencies import hold_preview_slot, require_permission
 from app.modules.catalog.authorization import check_dataset_write_access
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 from app.core.config import settings
-from app.core.db.tenant_session import defer_async_with_tenant
+from app.core.db.tenant_schema import tenant_data_schema
+from app.core.db.tenant_session import current_tenant_var, defer_async_with_tenant
 from app.modules.catalog.datasets.domain.schemas import (
     ReuploadCommitRequest,
     ReuploadCommitResponse,
@@ -81,7 +83,7 @@ from app.platform.refresh import verification as refresh_policy
 from app.platform.refresh.service import DatasetBusyError, create_pending_run
 from app.platform.column_names import stored_column_names
 from app.platform.request_credential import refuse_publish_key
-from app.platform.dataset_origin import classify_origin
+from app.platform.dataset_origin import classify_origin, operator_owns_live_relation
 from app.platform.extensions import get_catalog_port
 from app.core.persistent_config import UPLOAD_MAX_SIZE_MB, get_allowed_extensions_list
 from app.core.record_types import is_table_or_raster_backed
@@ -315,6 +317,16 @@ def _refuse_publish_key_irreversible_replace(db: AsyncSession, dataset) -> None:
         )
 
 
+async def refuse_registered_table_replace(db: AsyncSession, dataset) -> None:
+    """Raise the coded 409 when a replacement would rename a registered table."""
+    schema = tenant_data_schema(current_tenant_var.get())
+    if await operator_owns_live_relation(db, dataset, schema=schema):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=refusal_detail(registered_table_reupload_refusal()),
+        )
+
+
 def _assert_compatible_record_type(
     dataset,
     filename: str | None,
@@ -440,6 +452,7 @@ async def reupload_dataset(
             detail="Dataset not found",
         )
     await check_dataset_write_access(db, dataset, dataset_id, user)
+    await refuse_registered_table_replace(db, dataset)
     _refuse_publish_key_irreversible_replace(db, dataset)
     _assert_compatible_record_type(dataset, file.filename)
 
@@ -595,6 +608,7 @@ async def reupload_service_preview(
             detail="Dataset not found",
         )
     await check_dataset_write_access(db, dataset, dataset_id, user)
+    await refuse_registered_table_replace(db, dataset)
 
     # Surface cross-record-type swaps as a useful 400 before the
     # pipeline executes (vector→raster or any→VRT explodes deep otherwise).
@@ -824,6 +838,7 @@ async def reupload_preview(
         dataset_id=dataset_id,
         user_id=user.id,
     )
+    await refuse_registered_table_replace(db, dataset)
 
     if job.status != "pending":
         raise HTTPException(
@@ -1250,6 +1265,7 @@ async def reupload_commit(
         dataset_id=dataset_id,
         user_id=user.id,
     )
+    await refuse_registered_table_replace(db, dataset)
 
     if job.status != "pending":
         raise HTTPException(
@@ -1455,6 +1471,7 @@ async def request_presigned_reupload(
             detail="Dataset not found",
         )
     await check_dataset_write_access(db, dataset, dataset_id, user)
+    await refuse_registered_table_replace(db, dataset)
     _refuse_publish_key_irreversible_replace(db, dataset)
 
     refuse_control_characters(request.filename)
@@ -1657,6 +1674,7 @@ async def complete_presigned_reupload(
             detail="Dataset not found",
         )
     await check_dataset_write_access(db, dataset, dataset_id, user)
+    await refuse_registered_table_replace(db, dataset)
     _refuse_publish_key_irreversible_replace(db, dataset)
     _assert_compatible_record_type(dataset, None)
 

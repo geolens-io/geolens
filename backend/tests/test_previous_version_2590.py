@@ -2305,7 +2305,12 @@ async def test_a_restored_view_is_checked_for_repeated_feature_ids(
     )
     await session.commit()
     try:
-        await _replace(session, dataset, admin_id, ["paris"])
+        # A view at the live name is refused now; earlier releases kept it.
+        with patch(
+            "app.processing.ingest.tasks_reupload._refuse_operator_relation",
+            new=AsyncMock(),
+        ):
+            await _replace(session, dataset, admin_id, ["paris"])
         kept = previous_version_table(dataset.table_name, dataset.id, 1)
         assert (
             await session.scalar(

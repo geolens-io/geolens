@@ -48,6 +48,9 @@ from app.modules.catalog.datasets.api.router_refresh_database import (
     AcceptedRun,
     dispatch_database_refresh,
 )
+from app.modules.catalog.datasets.api.router_reupload import (
+    refuse_registered_table_replace,
+)
 from app.modules.catalog.datasets.domain.schemas import (
     DatasetRefreshRequest,
     DatasetRefreshResponse,
@@ -150,6 +153,20 @@ async def _prepare_blocked_refresh_acceptance(
         dataset_id=dataset_id,
         run_id=run_id,
     )
+
+
+async def _held_reupload_binding_off_registered_table(
+    db: AsyncSession, dataset, *, run_id: uuid.UUID | None
+) -> dict | None:
+    """The held re-upload's binding; one on an operator's table is refused.
+
+    Read before the origin check so the caller gets the registered-table code
+    rather than the generic refusal of a PostGIS origin.
+    """
+    binding = await held_reupload_binding(db, dataset_id=dataset.id, run_id=run_id)
+    if binding is not None:
+        await refuse_registered_table_replace(db, dataset)
+    return binding
 
 
 def _lease_releasing_rollback(
@@ -1044,14 +1061,14 @@ async def refresh_dataset(
             run_id=body.accept_blocked_run_id,
             token=service_token,
         )
+    reupload_binding = await _held_reupload_binding_off_registered_table(
+        db, dataset, run_id=body.accept_blocked_run_id
+    )
     accepted_fingerprint = await _prepare_blocked_refresh_acceptance(
         db,
         dataset_id=dataset_id,
         run_id=body.accept_blocked_run_id,
         origin_kind=origin_kind,
-    )
-    reupload_binding = await held_reupload_binding(
-        db, dataset_id=dataset_id, run_id=body.accept_blocked_run_id
     )
     strategy = _OWN_REFRESH_STRATEGIES.get(origin_kind)
     if strategy is not None:
@@ -1077,6 +1094,9 @@ async def refresh_dataset(
     # swap and would answer a refresh with advice about a different feature.
     if origin_kind != "service":
         raise _refresh_not_applicable(origin_kind, _NO_SERVICE_ORIGIN)
+    # A service binding left over an operator's table would have the swap
+    # rename that table; refused before the run row, as the worker refuses it.
+    await refuse_registered_table_replace(db, dataset)
 
     #
     # This read is a PRE-CHECK, not what gets dispatched --
