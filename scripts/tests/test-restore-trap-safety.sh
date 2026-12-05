@@ -83,7 +83,9 @@ if [ "$1" = "compose" ]; then
     cp)
       # The server's log directory: OLD_LOG_TEXT was there when restore.sh
       # recorded the file sizes, DB_LOG_TEXT was written after.
+      # LOG_FILE_TEXT stands for a file rotated and regrown since.
       printf '%s%s' "${OLD_LOG_TEXT:-}" "${DB_LOG_TEXT:-}" > "$3/postgresql-Sat.log"
+      [ -z "${LOG_FILE_TEXT:-}" ] || printf '%s' "$LOG_FILE_TEXT" > "$3/postgresql-Sat.log"
       exit 0 ;;
     ps)
       # $RUNNING holds "service" for a regular container and "service oneoff"
@@ -142,7 +144,7 @@ if [ "$1" = "compose" ]; then
           case "$(cat 2>/dev/null)" in
             *log_dir_preflight*)
               echo /var/lib/postgresql/18/docker/log
-              echo "$(printf '%s' "${OLD_LOG_TEXT:-}" | wc -c | tr -d ' ')|postgresql-Sat.log" ;;
+              echo "$(printf '%s' "${OLD_LOG_TEXT:-}" | wc -c | tr -d ' ')|$(printf '%s' "${OLD_LOG_TEXT:-}" | head -c 64 | od -An -v -tx1 | tr -d ' \n')|postgresql-Sat.log" ;;
             *disk_preflight*)
               # database bytes|max_wal_size bytes|data directory
               printf '%s\n' "${SIZE_ROW-1048576|1073741824|/var/lib/postgresql/data}" ;;
@@ -683,6 +685,23 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && ! grep -q 'No space left on device' "
   ok "a full disk logged before the run is not reported"
 else
   bad "a full disk logged before the run was reported as this run's"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+
+# A log file rotated and regrown past its recorded size since the baseline:
+# its start, where the full-disk line sits, still counts.
+OLD_LOG_TEXT="$(printf '2026-11-28 09:00:00.000 UTC [1] LOG:  last week, long enough to be recorded\n%.0s' 1 2 3)
+"
+LOG_FILE_TEXT="${ENOSPC_LINE}
+$(printf '2026-12-05 17:28:05.000 UTC [219] LOG:  filler line to outgrow the old size\n%.0s' 1 2 3 4 5 6 7 8)"
+export OLD_LOG_TEXT LOG_FILE_TEXT
+run_restore
+unset OLD_LOG_TEXT LOG_FILE_TEXT
+if [ "$(cat "$WORK/code.txt")" != "0" ] \
+   && grep -q 'reported "No space left on device" during this run' "$WORK/out.txt"; then
+  ok "a log file rotated and regrown past its recorded size is read from its start"
+else
+  bad "a log file rotated and regrown past its recorded size lost its start"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 

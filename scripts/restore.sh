@@ -313,7 +313,8 @@ _disk_preflight
 
 # With the shipped configuration PostgreSQL logs to files under its data
 # directory; the container's output gets only what it cannot write there. The
-# log directory and each file's size are recorded now, so a failed
+# log directory and each file's size and first 64 bytes (hex; empty when the
+# role cannot read files or the file went away) are recorded now, so a failed
 # run reads only what the server wrote since. Empty when the server does not
 # log to files or the lookup fails.
 DB_LOG_DIR=""
@@ -326,7 +327,17 @@ SELECT CASE WHEN current_setting('log_directory') LIKE '/%'
             THEN current_setting('log_directory')
             ELSE current_setting('data_directory') || '/' || current_setting('log_directory')
        END AS log_dir_preflight;
-SELECT size || '|' || name FROM pg_ls_logdir();
+SELECT l.size || '|'
+       || CASE WHEN l.size > 0 AND ((SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+                                    OR pg_has_role(current_user, 'pg_read_server_files', 'member'))
+               THEN COALESCE(encode(pg_read_binary_file(
+                        CASE WHEN current_setting('log_directory') LIKE '/%'
+                             THEN current_setting('log_directory')
+                             ELSE current_setting('data_directory') || '/' || current_setting('log_directory')
+                        END || '/' || l.name, 0, LEAST(l.size, 64), true), 'hex'), '')
+               ELSE ''
+          END || '|' || l.name
+FROM pg_ls_logdir() AS l;
 \endif
 EOSQL
 )" || _db_log_lines=""
@@ -568,20 +579,31 @@ _report_failed_undo() {
     esac
 }
 
-# What the server wrote to its log files since DB_LOG_SIZES was recorded; a
-# file that is new or shorter than recorded (rotated) counts whole. Prints
-# nothing when the files cannot be read. `compose cp` also reads them from a
-# stopped or restarting container.
+# What the server wrote to its log files since DB_LOG_SIZES was recorded. The
+# recorded size is an offset only while the file still starts with the bytes
+# recorded for it: a file that is new, shorter, or rotated and regrown (the
+# shipped configuration truncates a weekday's file on rotation) counts whole,
+# as does one whose start was not recorded. Prints nothing when the files
+# cannot be read. `compose cp` also reads them from a stopped or restarting
+# container.
 _db_log_since_start() {
-    local _tmp _f _old
+    local _tmp _f _old _hex _n
     [ -n "$DB_LOG_DIR" ] || return 0
     _tmp="$(mktemp -d)" || return 0
     if compose cp "db:${DB_LOG_DIR}/." "$_tmp" >/dev/null 2>&1; then
         for _f in "$_tmp"/*; do
             [ -f "$_f" ] || continue
-            _old="$(printf '%s\n' "$DB_LOG_SIZES" \
-                | awk -F'|' -v n="${_f##*/}" '$2 == n { print $1; exit }')"
-            if [ -n "$_old" ] && [ "$(($(wc -c < "$_f")))" -ge "$_old" ]; then
+            _old=""
+            _hex=""
+            _n="$(printf '%s\n' "$DB_LOG_SIZES" \
+                | awk -F'|' -v n="${_f##*/}" '$3 == n { print $1 "|" $2; exit }')"
+            if [ -n "$_n" ]; then
+                _old="${_n%%|*}"
+                _hex="${_n#*|}"
+            fi
+            if [ -n "$_old" ] && [ -n "$_hex" ] \
+               && [ "$(($(wc -c < "$_f")))" -ge "$_old" ] \
+               && [ "$(head -c "$((${#_hex} / 2))" "$_f" | od -An -v -tx1 | tr -d ' \n')" = "$_hex" ]; then
                 tail -c "+$((_old + 1))" "$_f"
             else
                 cat "$_f"
