@@ -422,6 +422,59 @@ test.describe('Builder residual-risk hardening', () => {
     }
   });
 
+  test('a save from a tab that missed another tab\'s layer delete is refused, and Reload shows that delete', async ({ page, request, browserName }) => {
+    test.skip(browserName !== 'chromium', 'concurrent-session saves are covered in the primary browser project');
+
+    const { mapId } = await createLayeredMap(request, `E2E Builder Two Tabs ${Date.now()}`, 2);
+    const [kept, removed] = (await getMapDetails(request, mapId)).layers ?? [];
+    // Same context, so both tabs share the rotating refresh cookie.
+    const a = page;
+    const b = await page.context().newPage();
+    try {
+      await a.goto(`/maps/${mapId}`);
+      await waitForBuilder(a);
+      await expect(a.locator(`#stack-row-${removed.id}`)).toBeVisible({ timeout: 10_000 });
+      await b.goto(`${BASE_URL}/maps/${mapId}`);
+      await waitForBuilder(b);
+
+      // Tab B deletes a layer, then saves.
+      const row = b.locator(`#stack-row-${removed.id}`);
+      await row.hover();
+      await row.locator('[data-kebab-trigger]').click();
+      await b.getByRole('menuitem', { name: /^Delete layer$/i }).click();
+      const deleted = b.waitForResponse(
+        (response) => response.url().includes(`/api/maps/${mapId}/layers/${removed.id}`) && response.request().method() === 'DELETE',
+      );
+      await b.getByRole('button', { name: /^Delete$/i }).click();
+      expect((await deleted).status()).toBe(204);
+      const bSave = b.getByRole('button', { name: /save/i }).first();
+      if (await bSave.isEnabled()) {
+        const bSaved = b.waitForResponse((response) => isMapUpdateResponse(response, mapId));
+        await bSave.click();
+        expect((await bSaved).status()).toBe(200);
+      }
+      const afterB = (await getMapDetails(request, mapId)).layers ?? [];
+      expect(afterB.map((l) => l.id)).toEqual([kept.id]);
+
+      // Tab A, which still shows the deleted layer, edits a layer and saves.
+      await a.locator(`#stack-row-${kept.id}`).getByRole('button', { name: /toggle visibility/i }).click();
+      await a.getByRole('button', { name: /save/i }).first().click();
+      await expect(a.getByTestId('builder-save-status')).toHaveAttribute('data-save-status', 'failed');
+      const conflict = a.locator('[data-sonner-toast]').filter({ hasText: /changed in another session/i });
+      await expect(conflict).toBeVisible();
+      expect((await getMapDetails(request, mapId)).layers ?? []).toEqual(afterB);
+
+      // Reload discards A's edit and shows B's delete.
+      await conflict.getByRole('button', { name: /reload/i }).click();
+      await waitForBuilder(a);
+      await expect(a.locator(`#stack-row-${kept.id}`)).toBeVisible({ timeout: 10_000 });
+      await expect(a.locator(`#stack-row-${removed.id}`)).toHaveCount(0);
+    } finally {
+      await b.close();
+      await deleteMap(request, mapId);
+    }
+  });
+
   test('public share, embed, and read-only map viewers work while unauthenticated editing stays protected', async ({ browser, request, browserName }, testInfo) => {
     test.skip(browserName !== 'chromium', 'permission/share variants are covered in the primary browser project');
 

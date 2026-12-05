@@ -1368,11 +1368,15 @@ export function useBuilderSave(state: SaveState) {
     // pre-save camera until the refetch lands (and forever if it fails). The
     // dirty check reads mapData, so publish what the server holds. updated_at
     // is left for the refetch: an auto capture pairs the cached timestamp with
-    // the cached layers, and the server's layers may differ from those.
+    // the cached layers, and the server's layers may differ from those. The
+    // data keeps the time it was read, so the builder doesn't take its
+    // pre-save updated_at as a read made after the save.
     const commitSaved = () => {
+      const key = queryKeys.maps.detail(id);
       queryClient.setQueryData<MapResponse>(
-        queryKeys.maps.detail(id),
+        key,
         (prev) => (prev ? { ...prev, ...camera } : prev),
+        { updatedAt: queryClient.getQueryState(key)?.dataUpdatedAt },
       );
       commitLayerBaseline();
     };

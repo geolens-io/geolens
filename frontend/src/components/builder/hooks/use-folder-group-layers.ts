@@ -22,6 +22,8 @@ interface UseFolderGroupLayersParams {
   setGroupMeta: React.Dispatch<React.SetStateAction<Record<string, { expanded: boolean }>>>;
   setHasUnsavedChanges: React.Dispatch<React.SetStateAction<boolean>>;
   mapInstanceRef: React.RefObject<MaplibreMap | null>;
+  /** Folder ids the user deleted, which a refused layer removal never brings back. */
+  deletedFoldersRef: React.RefObject<Set<string>>;
 }
 
 export function useFolderGroupLayers({
@@ -30,6 +32,7 @@ export function useFolderGroupLayers({
   setGroupMeta,
   setHasUnsavedChanges,
   mapInstanceRef,
+  deletedFoldersRef,
 }: UseFolderGroupLayersParams) {
   const { t } = useTranslation('builder');
   const handleCreateGroupWithLayer = useCallback((layerId: string) => {
@@ -150,6 +153,7 @@ export function useFolderGroupLayers({
     if (childIds.length > 0) {
       removePerLayerCompanions(mapInstanceRef.current, childIds);
     }
+    deletedFoldersRef.current.add(groupId);
     setLocalLayers((prev) => {
       const next = prev.filter((l) => {
         if (l.id === groupId) return false;
@@ -160,7 +164,7 @@ export function useFolderGroupLayers({
       return next.map((l, i) => ({ ...l, sort_order: i }));
     });
     setHasUnsavedChanges(true);
-  }, [layersRef, setLocalLayers, setHasUnsavedChanges, mapInstanceRef]);
+  }, [layersRef, setLocalLayers, setHasUnsavedChanges, mapInstanceRef, deletedFoldersRef]);
 
   const handleAddLayerToExistingGroup = useCallback((layerId: string, groupId: string) => {
     setLocalLayers((prev) => {

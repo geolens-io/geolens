@@ -44,7 +44,7 @@ import {
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 // Cohesive handler clusters live in focused hooks; this hook composes them.
 import { useFolderGroupLayers } from '@/components/builder/hooks/use-folder-group-layers';
-import { foldersEmptiedBy, useBulkLayerActions, layersStillOnServer, restoreFailedLayers } from '@/components/builder/hooks/use-bulk-layer-actions';
+import { useBulkLayerActions, layersStillOnServer, restoreFailedLayers } from '@/components/builder/hooks/use-bulk-layer-actions';
 import { useTerrainLayers } from '@/components/builder/hooks/use-terrain-layers';
 import { useRenderModeLayers } from '@/components/builder/hooks/use-render-mode-layers';
 import { useLayerStyleClipboard } from '@/components/builder/hooks/use-layer-style-clipboard';
@@ -180,6 +180,9 @@ export function useBuilderLayers(
   // The layers of the latest detail the builder took as its base: a refused
   // removal restores only rows it still lists.
   const acceptedLayersRef = useRef<MapLayerResponse[]>([]);
+  // Folders the user deleted. A removal also prunes a folder it empties, and
+  // a refused removal restores only that kind.
+  const deletedFoldersRef = useRef(new Set<string>());
   // A new object per map visit, so a write that settles after the builder
   // left its map, or left and came back, leaves the draft alone.
   const visit = useMemo(() => ({ mapId }), [mapId]);
@@ -361,6 +364,7 @@ export function useBuilderLayers(
     copiedStyleRef,
     pendingRemovalsRef,
     acceptedLayersRef,
+    deletedFoldersRef,
   });
 
   // Folder-group handlers (create / rename / ungroup / toggle-vis /
@@ -379,6 +383,7 @@ export function useBuilderLayers(
     setGroupMeta,
     setHasUnsavedChanges,
     mapInstanceRef,
+    deletedFoldersRef,
   });
 
   // DEM terrain bind, unbind, and exaggeration handlers.
@@ -725,7 +730,6 @@ export function useBuilderLayers(
     // Removing a group's last child prunes the empty group row in the same
     // write; the error rollback brings both back, but not a folder the user
     // deleted meanwhile.
-    const emptiedFolders = foldersEmptiedBy(previousLayers, new Set([layerId]));
     setLocalLayers((prev) =>
       pruneEmptyFolderGroups(prev.filter((l) => l.id !== layerId))
         .map((l, i) => ({ ...l, sort_order: i })),
@@ -788,7 +792,7 @@ export function useBuilderLayers(
         const restore = layersStillOnServer(
           new Set([layerId]), previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
         );
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, emptiedFolders));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
         // Restore terrain_config if the optimistic delete cleared it and
         // the user hasn't set terrain since.
         if (clearedTerrainOnRemove) {

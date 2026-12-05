@@ -315,4 +315,33 @@ describe('map write version', () => {
 
     expect(mapWriteVersion('map-1')).toBe(V2);
   });
+  it('reads the version again before the next write when the read after a versionless write failed', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ id: 'map-1', updated_at: V2 });
+    let sent: string | undefined;
+
+    await runMapWrite('map-1', async () => {}, () => undefined);
+    await runMapWrite('map-1', async (expected) => { sent = expected; }, () => V3);
+
+    expect(sent).toBe(V2);
+  });
+
+  it('does not send a write without a version when neither read succeeds, and sends a later one once a read does', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ id: 'map-1', updated_at: V2 });
+    await runMapWrite('map-1', async () => {}, () => undefined);
+    const refused = vi.fn(async () => {});
+
+    await expect(runMapWrite('map-1', refused, () => V3)).rejects.toThrow();
+    let sent: string | undefined;
+    await runMapWrite('map-1', async (expected) => { sent = expected; }, () => V3);
+
+    expect(refused).not.toHaveBeenCalled();
+    expect(sent).toBe(V2);
+  });
 });

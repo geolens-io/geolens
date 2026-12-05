@@ -178,6 +178,25 @@ describe('useBuilderLayers map write version', () => {
     expect((result.current.localLayers[0] as { parent_group_id?: string | null }).parent_group_id).toBeNull();
   });
 
+  it('puts both layers back in their folder when two removals from it are refused', async () => {
+    const removals = deferredRemovals();
+    const { result } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+    act(() => result.current.handleCreateGroupWithLayer('a'));
+    const folderId = result.current.localLayers.find((l) => (l as { layer_type?: string }).layer_type === 'group:folder')!.id;
+    act(() => result.current.handleAddLayerToExistingGroup('b', folderId));
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleRemove('b'));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+    await removals.settle(1, new ApiError('Service Unavailable', 503));
+
+    const parents = Object.fromEntries(
+      result.current.localLayers.map((l) => [l.id, (l as { parent_group_id?: string | null }).parent_group_id ?? null]),
+    );
+    expect(parents).toEqual({ [folderId]: null, a: folderId, b: folderId });
+  });
+
   it('restores each of two refused removals', async () => {
     const removals = deferredRemovals();
     const mapData = mapAt('2026-12-03T10:00:00Z', ['a', 'b', 'c']);

@@ -36,6 +36,9 @@ const shownWhileQueued = new Map<string, Shown>();
 // so a write the user asked for before leaving still follows on from it.
 type Success = { version: string | undefined; at: number; time: number };
 const lastSuccess = new Map<string, Success>();
+// Maps whose last write named no version and whose read after it failed. The
+// next write reads the version first and is not sent if that fails too.
+const unread = new Set<string>();
 
 /** What a builder action was based on when the user took it, for a write that
  *  may be sent later: one paused while offline, or a later step of a save. */
@@ -76,7 +79,10 @@ export function adoptMapWriteVersion(
     if (versions.get(k) === undefined) versions.set(k, success.version ?? updatedAt ?? undefined);
     return;
   }
-  if (updatedAt) versions.set(k, updatedAt);
+  if (updatedAt) {
+    versions.set(k, updatedAt);
+    unread.delete(k);
+  }
 }
 
 /** The basis of an action the user takes now on `mapId`, or undefined when the
@@ -100,13 +106,13 @@ async function basisVersion(k: string, basis: MapWriteBasis): Promise<string | u
 }
 
 // For a server that names no version after a write. Read after the write
-// settled, so it includes it.
-async function readMapVersion(mapId: string): Promise<string | undefined> {
+// settled, so it includes it. Null when the read failed.
+async function readMapVersion(mapId: string): Promise<{ version: string | undefined } | null> {
   try {
     const map = await apiFetch<{ updated_at?: string | null } | null>(`/maps/${encodeURIComponent(mapId)}`);
-    return map?.updated_at ?? undefined;
+    return { version: map?.updated_at ?? undefined };
   } catch {
-    return undefined;
+    return null;
   }
 }
 
@@ -137,8 +143,16 @@ export function runMapWrite<T>(
     ? prior.then((s) => ({ ...s, version: basedOn(s, shownAtEnqueue) }))
     : Promise.resolve({ version: versions.get(k), failed: false, successAt: 0 });
   const precondition = basis ? base.then(() => basisVersion(k, basis)) : base.then((s) => s.version);
-  const result = precondition.then((version) => {
+  const result = precondition.then(async (version) => {
     if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
+    if (version === undefined && unread.has(k) && (basis || versions.has(k))) {
+      const read = await readMapVersion(mapId);
+      // Sent unconditionally, it could overwrite a change the user never
+      // saw. Each later write tries the read again.
+      if (!read) throw new Error(i18n.t('common:errors.requestFailed'));
+      unread.delete(k);
+      version = read.version;
+    }
     if (basis && version === undefined && !versions.has(k)) {
       // Sent unconditionally, it could overwrite a change the user never saw.
       throw new Error(i18n.t('common:errors.requestFailed'));
@@ -148,7 +162,12 @@ export function runMapWrite<T>(
   const after: Promise<Settled> = result.then(
     async (value) => {
       let version = returned(value) ?? undefined;
-      if (version === undefined && (basis || versions.has(k))) version = await readMapVersion(mapId);
+      unread.delete(k);
+      if (version === undefined && (basis || versions.has(k))) {
+        const read = await readMapVersion(mapId);
+        if (read) version = read.version;
+        else unread.add(k);
+      }
       const at = ++clock;
       lastSuccess.set(k, { version, at, time: Date.now() });
       return { version, failed: false, successAt: at };
@@ -202,4 +221,5 @@ export function resetMapWriteVersions(): void {
   tails.clear();
   shownWhileQueued.clear();
   lastSuccess.clear();
+  unread.clear();
 }

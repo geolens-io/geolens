@@ -230,10 +230,10 @@ export async function removeLayerFromMapApi(
         );
       } catch (err) {
         // The route answers 404 for a missing map or a missing layer, with no
-        // code to tell them apart. If the map still reads, the layer is the
-        // one gone: the removal is done and the map is as the precondition
+        // code to tell them apart. Unless the map itself reads as gone, the
+        // layer is: the removal is done and the map is as the precondition
         // left it. Restoring the row would make the next save add it back.
-        if (err instanceof ApiError && err.status === 404 && (await mapReadable(mapId))) {
+        if (err instanceof ApiError && err.status === 404 && !(await mapGone(mapId))) {
           return expectedUpdatedAt ?? null;
         }
         throw err;
@@ -244,12 +244,14 @@ export async function removeLayerFromMapApi(
   );
 }
 
-async function mapReadable(mapId: string): Promise<boolean> {
+// Only a 404 or 403 says so; a read that fails for another reason leaves the
+// layer's removal standing.
+async function mapGone(mapId: string): Promise<boolean> {
   try {
     await apiFetch(`/maps/${encodeURIComponent(mapId)}`);
-    return true;
-  } catch {
     return false;
+  } catch (err) {
+    return err instanceof ApiError && (err.status === 404 || err.status === 403);
   }
 }
 

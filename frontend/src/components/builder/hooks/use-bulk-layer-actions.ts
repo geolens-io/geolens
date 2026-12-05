@@ -86,6 +86,8 @@ interface UseBulkLayerActionsParams {
   pendingRemovalsRef: React.RefObject<Set<string>>;
   /** The layers of the latest map detail the builder took as its base. */
   acceptedLayersRef: React.RefObject<MapLayerResponse[]>;
+  /** Folder ids the user deleted; a refused delete never brings them back. */
+  deletedFoldersRef: React.RefObject<Set<string>>;
 }
 
 // Failure-path restore that doesn't clobber concurrent edits. Restoring the
@@ -119,27 +121,24 @@ export function layersStillOnServer(
   return { ids: kept, from: latest };
 }
 
-/** The folder rows that removing `removedIds` from `layers` leaves empty. */
-export function foldersEmptiedBy(layers: MapLayerResponse[], removedIds: Set<string>): Set<string> {
-  const kept = new Set(pruneEmptyFolderGroups(layers.filter((l) => !removedIds.has(l.id))).map((l) => l.id));
-  return new Set(layers.filter((l) => isFolderGroupLayer(l) && !kept.has(l.id)).map((l) => l.id));
-}
-
-/** `current` with the failed rows of `previous` put back, and any folder in
- *  `emptied` (the ones the removal itself pruned) that a returning row needs. A
- *  returning row whose folder is gone otherwise comes back at the top level. */
+/** `current` with the failed rows of `previous` put back, and any folder of
+ *  theirs that is gone unless the user deleted it (`deletedFolders`): a
+ *  removal that emptied a folder pruned it, and so may an earlier pending
+ *  removal from the same folder. A returning row whose folder the user deleted
+ *  comes back at the top level. */
 export function restoreFailedLayers(
   current: MapLayerResponse[],
   previous: MapLayerResponse[],
   failedIds: Set<string>,
-  emptied: Set<string>,
+  deletedFolders: ReadonlySet<string>,
 ): MapLayerResponse[] {
   const currentIds = new Set(current.map((l) => l.id));
   const restoredFolders = new Set(
     previous
       .filter(
         (l) =>
-          emptied.has(l.id) &&
+          isFolderGroupLayer(l) &&
+          !deletedFolders.has(l.id) &&
           !currentIds.has(l.id) &&
           previous.some(
             (child) =>
@@ -197,6 +196,7 @@ export function useBulkLayerActions({
   copiedStyleRef,
   pendingRemovalsRef,
   acceptedLayersRef,
+  deletedFoldersRef,
 }: UseBulkLayerActionsParams) {
   const { t } = useTranslation('builder');
   const queryClient = useQueryClient();
@@ -450,7 +450,6 @@ export function useBulkLayerActions({
     // folder rows. Deleting every child of a folder group also prunes the empty
     // group row, which has no persisted carrier.
     const idsToDeleteSet = new Set(idsToDelete);
-    const emptiedFolders = foldersEmptiedBy(previousLayers, idsToDeleteSet);
     setLocalLayers((prev) =>
       pruneEmptyFolderGroups(prev.filter((l) => !idsToDeleteSet.has(l.id)))
         .map((l, i) => ({ ...l, sort_order: i })),
@@ -546,7 +545,7 @@ export function useBulkLayerActions({
 
       if (!result) {
         const restore = stillOnServer(idsToDeleteSet);
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, emptiedFolders));
+        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
         if (clearedTerrainOnBulk) restoreTerrain();
         return false;
       }
@@ -557,7 +556,7 @@ export function useBulkLayerActions({
         // survive, or the next save diff would DELETE the just-added layer.
         const restore = stillOnServer(idsToDeleteSet);
         setLocalLayers((current) =>
-          restoreFailedLayers(current, restore.from, restore.ids, emptiedFolders),
+          restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current),
         );
         // Nothing was actually deleted, so restore terrain_config too.
         if (clearedTerrainOnBulk) restoreTerrain();
@@ -589,7 +588,7 @@ export function useBulkLayerActions({
           current.filter((l) => !deletedIds.has(l.id)),
           restore.from,
           restore.ids,
-          emptiedFolders,
+          deletedFoldersRef.current,
         ),
       );
       // The optimistic terrain clear assumed the whole batch was deleted.
@@ -636,6 +635,7 @@ export function useBulkLayerActions({
     queryClient,
     pendingRemovalsRef,
     acceptedLayersRef,
+    deletedFoldersRef,
   ]);
   handleBulkDeleteRef.current = handleBulkDelete;
 

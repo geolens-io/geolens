@@ -1886,6 +1886,19 @@ describe('useBuilderSave', () => {
     expect(payload.data.plugins).toBeUndefined();
   });
 
+  it('keeps the read time of the cached map when a save writes its camera into it', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const readAt = Date.now() - 60_000;
+    queryClient.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', zoom: 3 }, { updatedAt: readAt });
+    const { result } = renderHookWithQueryClient(makeSaveState(), queryClient);
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(queryClient.getQueryState(queryKeys.maps.detail('map-1'))?.dataUpdatedAt).toBe(readAt);
+  });
+
   it('sends an empty description when the user clears the one the input loaded', async () => {
     const state = makeSaveState({ localDescription: '   ', savedDescriptionRef: { current: { value: 'Old description' } } });
     const { result } = renderHook(() => useBuilderSave(state));
