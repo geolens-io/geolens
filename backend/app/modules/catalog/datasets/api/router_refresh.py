@@ -155,6 +155,20 @@ async def _prepare_blocked_refresh_acceptance(
     )
 
 
+async def _held_reupload_binding_off_registered_table(
+    db: AsyncSession, dataset, *, run_id: uuid.UUID | None
+) -> dict | None:
+    """The held re-upload's binding; one on an operator's table is refused.
+
+    Read before the origin check so the caller gets the registered-table code
+    rather than the generic refusal of a PostGIS origin.
+    """
+    binding = await held_reupload_binding(db, dataset_id=dataset.id, run_id=run_id)
+    if binding is not None:
+        await refuse_registered_table_replace(db, dataset)
+    return binding
+
+
 def _lease_releasing_rollback(
     inner_rollback, *, credential_ref: str | None
 ) -> RollbackCallable:
@@ -1047,14 +1061,14 @@ async def refresh_dataset(
             run_id=body.accept_blocked_run_id,
             token=service_token,
         )
+    reupload_binding = await _held_reupload_binding_off_registered_table(
+        db, dataset, run_id=body.accept_blocked_run_id
+    )
     accepted_fingerprint = await _prepare_blocked_refresh_acceptance(
         db,
         dataset_id=dataset_id,
         run_id=body.accept_blocked_run_id,
         origin_kind=origin_kind,
-    )
-    reupload_binding = await held_reupload_binding(
-        db, dataset_id=dataset_id, run_id=body.accept_blocked_run_id
     )
     strategy = _OWN_REFRESH_STRATEGIES.get(origin_kind)
     if strategy is not None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -679,4 +680,45 @@ async def test_a_refresh_of_a_service_binding_left_over_the_operators_table_is_r
         select(DatasetRefreshRun.id).where(DatasetRefreshRun.dataset_id == dataset.id)
     )
     assert runs is None
+    assert await _notes(test_db_session, table) == ["1", "2"]
+
+
+async def test_accepting_a_held_service_reupload_on_the_operators_table_is_refused(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """Accepting a held service re-upload of the operator's table answers the registered-table 409."""
+    dataset, table = await _registered(test_db_session)
+    now = datetime.now(timezone.utc)
+    run = DatasetRefreshRun(
+        dataset_id=dataset.id,
+        origin_kind="service",
+        trigger="api",
+        status="blocked",
+        started_at=now,
+        created_at=now,
+        finished_at=now,
+        error_code="review_required",
+        verification={
+            "identity_check": "unavailable",
+            "source_binding": {"kind": "service"},
+            "review_fingerprint": "fp",
+        },
+    )
+    test_db_session.add(run)
+    await test_db_session.commit()
+    task = MagicMock()
+    task.defer_async = AsyncMock(return_value=None)
+    task.configure.return_value = task
+    port = MagicMock()
+    port.verified_refresh_service_task.return_value = task
+
+    with patch.object(router_refresh, "get_catalog_port", return_value=port):
+        response = await client.post(
+            f"/datasets/{dataset.id}/refresh",
+            headers=admin_auth_header,
+            json={"accept_blocked_run_id": str(run.id)},
+        )
+
+    _assert_refused(response)
+    task.defer_async.assert_not_awaited()
     assert await _notes(test_db_session, table) == ["1", "2"]

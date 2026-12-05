@@ -1441,7 +1441,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
     # and refusing a service binding left over a registered table.
-    "backend/app/modules/catalog/datasets/api/router_refresh.py": 1398,
+    "backend/app/modules/catalog/datasets/api/router_refresh.py": 1412,
     # Config planning, signed dry runs, application and the embedding column
     # rebuild an applied width needs share one import workflow.
     "backend/app/platform/config_ops/service.py": 1500,
