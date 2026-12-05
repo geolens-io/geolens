@@ -38,6 +38,7 @@ from app.standards.text import (
     has_text,
     iri_reference,
     license_node,
+    mailto,
     media_type_node,
     required_description,
 )
@@ -326,7 +327,7 @@ def _agent_from_contact(contact: RecordContact) -> dict | None:
         return None
     agent: dict = {"@type": "foaf:Agent", "foaf:name": name}
     if contact.email is not None:
-        agent["foaf:mbox"] = _mailto(contact.email)
+        agent["foaf:mbox"] = {"@id": iri_reference(mailto(contact.email))}
     if contact.organization is not None and contact.organization != name:
         agent["foaf:member"] = contact.organization
     return agent
@@ -424,9 +425,3 @@ def _crs_uri(dataset: Dataset) -> str | None:
     if srid is None:
         return None
     return f"{_OGC_CRS_URI_BASE}{srid}"
-
-
-def _mailto(value: str) -> str:
-    if value.startswith("mailto:"):
-        return value
-    return f"mailto:{value}"

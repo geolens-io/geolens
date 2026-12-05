@@ -246,7 +246,7 @@ async def test_single_record_geodcat_ap_pointofcontact_role(
     contacts = data["dcat:contactPoint"]
     assert contacts[0]["@type"] == "vcard:Kind"
     assert contacts[0]["vcard:fn"] == "Jane Doe"
-    assert contacts[0]["vcard:hasEmail"] == "mailto:jane@example.com"
+    assert contacts[0]["vcard:hasEmail"] == {"@id": "mailto:jane@example.com"}
 
 
 @pytest.mark.anyio
@@ -268,7 +268,7 @@ async def test_single_record_geodcat_ap_custodian_role(
     custodian = data["geodcat:custodian"]
     assert custodian["@type"] == "foaf:Agent"
     assert custodian["foaf:name"] == "Jane Doe"
-    assert custodian["foaf:mbox"] == "mailto:jane@example.com"
+    assert custodian["foaf:mbox"] == {"@id": "mailto:jane@example.com"}
     # custodian is not a contactPoint
     assert "dcat:contactPoint" not in data
 

@@ -24,6 +24,7 @@ from app.standards.text import (
     has_text,
     iri_reference,
     license_node,
+    mailto,
     media_type_node,
     required_description,
 )
@@ -423,16 +424,12 @@ def _contact_to_dcat(contact: RecordContact) -> dict:
     if contact.name is not None:
         result["vcard:fn"] = contact.name
     if contact.email is not None:
-        result["vcard:hasEmail"] = {"@id": iri_reference(_mailto(contact.email))}
+        result["vcard:hasEmail"] = {"@id": iri_reference(mailto(contact.email))}
     if contact.organization is not None:
         result["vcard:organization-name"] = contact.organization
     if contact.role is not None:
         result["vcard:role"] = contact.role
     return {k: v for k, v in result.items() if v is not None}
-
-
-def _mailto(value: str) -> str:
-    return value if value.startswith("mailto:") else f"mailto:{value}"
 
 
 def _distribution_to_dcat(dist: PublishedDistribution, landing_iri: str) -> dict:
