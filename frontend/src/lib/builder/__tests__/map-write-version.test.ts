@@ -358,4 +358,59 @@ describe('map write version', () => {
 
     expect(sent).toBe(V2);
   });
+  it('keeps a version read before a write that then failed, for the write after it', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ id: 'map-1', updated_at: V2 });
+    await runMapWrite('map-1', async () => {}, () => undefined);
+    const sent: (string | undefined)[] = [];
+    await expect(runMapWrite('map-1', async (expected) => {
+      sent.push(expected);
+      throw new ApiError('Service Unavailable', 503);
+    }, () => undefined)).rejects.toThrow();
+
+    await runMapWrite('map-1', async (expected) => { sent.push(expected); }, () => V3);
+
+    expect(sent).toEqual([V2, V2]);
+  });
+
+  it('bases the write after a failed delayed action on the version the builder shows, not its older basis', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    const basis = captureMapWriteBasis('map-1');
+    adoptMapWriteVersion('map-1', V2);
+    await expect(runMapWrite('map-1', async () => {
+      throw new ApiError('Service Unavailable', 503);
+    }, () => undefined, basis)).rejects.toThrow();
+    let sent: string | undefined;
+
+    await runMapWrite('map-1', async (expected) => { sent = expected; }, () => V3);
+
+    expect(sent).toBe(V2);
+  });
+
+  it('does not send a write once another sign-in replaced its session during the read before it', async () => {
+    adoptMapWriteVersion('map-1', V1);
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('offline'));
+    await runMapWrite('map-1', async () => {}, () => undefined);
+    vi.mocked(apiFetch).mockImplementationOnce(async () => {
+      useAuthStore.setState((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+      return { id: 'map-1', updated_at: V2 };
+    });
+    const write = vi.fn(async () => {});
+
+    await expect(runMapWrite('map-1', write, () => V3)).rejects.toMatchObject({ status: 401, unconfirmed: true });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("takes a reopened map's version from the read it opens with, even one older than this tab's last write", async () => {
+    adoptMapWriteVersion('map-1', V1);
+    const readBeforeWrite = Date.now() - 1000;
+    await runMapWrite('map-1', async () => {}, () => V2);
+    forgetMapWriteVersion('map-1');
+
+    adoptMapWriteVersion('map-1', V1, readBeforeWrite);
+
+    expect(mapWriteVersion('map-1')).toBe(V1);
+  });
 });

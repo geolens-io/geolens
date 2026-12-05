@@ -240,6 +240,25 @@ describe('useBuilderLayers map write version', () => {
     expect(parents).toEqual({ a: null, b: null });
   });
 
+  it('clears the folder marker of a layer that returns after the user deleted its folder', async () => {
+    const marker = { builder: { folderGroupId: 'group-F', folderGroupName: 'F', folderGroupExpanded: true } };
+    const base = mapAt('2026-12-03T10:00:00Z', ['a', 'b']);
+    const removals = deferredRemovals();
+    const { result } = render(
+      { ...base, layers: base.layers!.map((l) => ({ ...l, style_config: marker })) },
+      removals.mutateAsync,
+    );
+    await act(async () => {});
+    act(() => result.current.handleRemove('a'));
+    act(() => result.current.handleDeleteGroup('group-F'));
+
+    await removals.settle(0, new ApiError('Service Unavailable', 503));
+
+    const restored = result.current.localLayers.find((l) => l.id === 'a')!;
+    expect((restored as { parent_group_id?: string | null }).parent_group_id ?? null).toBeNull();
+    expect((restored.style_config as { builder?: { folderGroupId?: string } } | null)?.builder?.folderGroupId).toBeUndefined();
+  });
+
   it('restores each of two refused removals', async () => {
     const removals = deferredRemovals();
     const mapData = mapAt('2026-12-03T10:00:00Z', ['a', 'b', 'c']);

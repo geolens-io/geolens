@@ -76,8 +76,14 @@ export function adoptMapWriteVersion(
     return;
   }
   if (predatesOwnWrite) {
-    // While the map is unread, the next write reads its version first.
-    if (versions.get(k) === undefined && !unread.has(k)) versions.set(k, success.version ?? updatedAt ?? undefined);
+    // A builder that shows the map keeps the version its own writes left, or
+    // none while the map is unread, so the next write reads it first. One
+    // that opens the map from this read shows a draft without that write, so
+    // it takes this read's version: a save from that draft is refused rather
+    // than undoing the write.
+    if (!versions.has(k) || (versions.get(k) === undefined && !unread.has(k))) {
+      versions.set(k, updatedAt ?? undefined);
+    }
     return;
   }
   if (updatedAt) {
@@ -144,15 +150,17 @@ export function runMapWrite<T>(
     ? prior.then((s) => ({ ...s, version: basedOn(s, shownAtEnqueue) }))
     : Promise.resolve({ version: versions.get(k), failed: false, successAt: 0 });
   const precondition = basis ? base.then(() => basisVersion(k, basis)) : base.then((s) => s.version);
+  // A version read before the write; it stands if the write then fails.
+  let readFirst: string | undefined;
   const result = precondition.then(async (version) => {
     if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
     if (version === undefined && unread.has(k) && (basis || versions.has(k))) {
       const read = await readMapVersion(mapId);
+      if (useAuthStore.getState().sessionEpoch !== epoch) throw supersededSessionError();
       // Sent unconditionally, it could overwrite a change the user never
       // saw. Each later write tries the read again.
       if (!read) throw new Error(i18n.t('common:errors.requestFailed'));
-      unread.delete(k);
-      version = read.version;
+      version = readFirst = read.version;
     }
     if (basis && version === undefined && !versions.has(k)) {
       // Sent unconditionally, it could overwrite a change the user never saw.
@@ -173,12 +181,9 @@ export function runMapWrite<T>(
       lastSuccess.set(k, { version, at, time: Date.now() });
       return { version, failed: false, successAt: at };
     },
-    () =>
-      Promise.all([base, precondition]).then(([{ successAt }, version]) => ({
-        version,
-        failed: true,
-        successAt,
-      })),
+    // A failed write changed nothing: the next one is based on what the
+    // builder showed (`base`), not on a basis that may be older than that.
+    () => base.then(({ version, successAt }) => ({ version: readFirst ?? version, failed: true, successAt })),
   );
   tails.set(k, after);
   const settled = after.then((s) => {

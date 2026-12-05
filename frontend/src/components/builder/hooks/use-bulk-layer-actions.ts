@@ -154,7 +154,7 @@ export function restoreFailedLayers(
     .map((l) => {
       const parent = (l as GroupedLayer).parent_group_id;
       return parent && !currentIds.has(parent) && !restoredFolders.has(parent)
-        ? ({ ...l, parent_group_id: null } as MapLayerResponse)
+        ? ({ ...l, parent_group_id: null, style_config: clearPersistedFolderGroup(l.style_config) } as MapLayerResponse)
         : l;
     });
   if (toRestore.length === 0) return current;
