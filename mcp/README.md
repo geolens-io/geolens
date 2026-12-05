@@ -32,7 +32,7 @@ aggregate(dataset_id="<id>", request={"op": "group_by", "group_column": "borough
 
 ## Map authoring
 
-These tools need a `map_author` API key in `GEOLENS_API_KEY`. Create one in Settings under API Keys with the Map author scope. The key reads what a read-only key reads, and it can change only the maps it created: it can't edit a map made in the app or by another key, delete anything, rename a map or layer, or share a map. These tools refuse to run with any other credential, including a full or publish key or `GEOLENS_TOKEN`, and say so; the read tools keep working with it.
+These tools need a `map_author` API key in `GEOLENS_API_KEY`. Create one in Settings under API Keys with the Map author scope. The key reads the catalog as its owner would without admin rights, and it can change only the maps it created: it can't edit a map made in the app or by another key, delete anything, rename a map or layer, or share a map. These tools refuse to run with any other credential, including a full or publish key or `GEOLENS_TOKEN`, and say so; the read tools keep working with it. An administrator's read-only key reads everything its owner can, admin routes included, so give an agent a `map_author` key or a key from an account that isn't an administrator.
 
 - `create_map`: a private map with an optional description and basemap. Returns its id and app URL.
 - `add_layer`: adds a dataset as a layer, with an optional style and popup fields. Each new layer is drawn beneath the layers already on the map and the key can't reorder them, so add the layer you want on top first.
