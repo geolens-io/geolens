@@ -337,7 +337,9 @@ async def geolens_owns_live_relation(
     The binding must say so, the relation must be a table, and the live
     version's row, where there is one, must agree: a restore of a registered
     version once left the dataset bound to the file it had replaced, while
-    the row it wrote kept the registration's NULL format.
+    the row it wrote kept the registration's NULL format. A row records no
+    ``origin_ref``, so a registration's row is read with the binding's: a
+    restored analysis output is bound as managed.
     """
     from sqlalchemy import text
 
@@ -357,7 +359,9 @@ async def geolens_owns_live_relation(
             {"id": dataset.id, "number": dataset.current_version},
         )
     ).first()
-    return recorded is None or geolens_owns_table(recorded.source_format, None, None)
+    return recorded is None or geolens_owns_table(
+        recorded.source_format, None, dataset.origin_ref
+    )
 
 
 async def operator_owns_live_relation(

@@ -104,6 +104,7 @@ async def test_a_restored_registered_table_is_bound_as_registered(
             "relation": f"data.{table}",
             "version_number": 3,
             "restored_from_version": 1,
+            "managed": False,
         }
 
         await _delete(client, admin_auth_header, session, dataset)
@@ -158,11 +159,6 @@ async def test_a_restored_upload_is_left_alone(
 
 
 _EVIDENCE = {
-    "analysis_output": (
-        "UPDATE catalog.records SET derived_from = "
-        'CAST(\'{"operation": "buffer"}\' AS jsonb) '
-        "WHERE id = (SELECT record_id FROM catalog.datasets WHERE id = :id)"
-    ),
     "restore_audit_missing": (
         "DELETE FROM catalog.audit_logs WHERE resource_id = :id "
         "AND action = 'dataset.restore'"

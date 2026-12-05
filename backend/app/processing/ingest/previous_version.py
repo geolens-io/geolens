@@ -289,6 +289,24 @@ async def restores_a_registration(
     return False
 
 
+async def is_analysis_output(session: AsyncSession, record_id: Any) -> bool:
+    """Whether the record is an analysis result, whose registered table GeoLens made.
+
+    Only an analysis writes ``derived_from``. A version row records no
+    ``origin_ref``, so this is what tells such a registration from an
+    operator's when a restore or repair binds one again.
+    """
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT jsonb_typeof(derived_from) = 'object' "
+                "FROM catalog.records WHERE id = :id"
+            ),
+            {"id": record_id},
+        )
+    )
+
+
 _VERSION_GEOMETRY_COLUMNS = text(
     "SELECT geometry_columns, restored_from_version FROM catalog.dataset_versions "
     "WHERE dataset_id = :dataset_id AND version_number = :version"
