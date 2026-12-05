@@ -33,7 +33,15 @@ from app.standards.distributions import (
     published_distributions,
 )
 from app.standards.ogc.utils import normalize_language_tag
-from app.standards.text import has_text, license_node, required_description
+from app.standards.text import (
+    frequency_node,
+    has_text,
+    iri_reference,
+    license_node,
+    mailto,
+    media_type_node,
+    required_description,
+)
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -158,7 +166,7 @@ def record_to_geodcat_ap(
 
     # Maintenance / update frequency (ISO MD_MaintenanceFrequencyCode).
     if record.update_frequency is not None:
-        result["dcterms:accrualPeriodicity"] = record.update_frequency
+        result["dcterms:accrualPeriodicity"] = frequency_node(record.update_frequency)
 
     # Constraints. GeoDCAT-AP maps ISO access/use constraints to
     # dcterms:accessRights and dcterms:rights respectively (free text here).
@@ -319,7 +327,7 @@ def _agent_from_contact(contact: RecordContact) -> dict | None:
         return None
     agent: dict = {"@type": "foaf:Agent", "foaf:name": name}
     if contact.email is not None:
-        agent["foaf:mbox"] = _mailto(contact.email)
+        agent["foaf:mbox"] = {"@id": iri_reference(mailto(contact.email))}
     if contact.organization is not None and contact.organization != name:
         agent["foaf:member"] = contact.organization
     return agent
@@ -345,7 +353,7 @@ def _distribution_to_geodcat_ap(
     # A URI template is not an IRI: point at the dataset and keep the template
     # readable in the description.
     is_template = is_uri_template(dist.url)
-    url = landing_iri if is_template else dist.url
+    url = landing_iri if is_template else iri_reference(dist.url)
     description = dist.description
     if is_template:
         note = f"Tile URL template: {dist.url}"
@@ -359,7 +367,7 @@ def _distribution_to_geodcat_ap(
     if dist.distribution_type == "download" and not is_template:
         result["dcat:downloadURL"] = {"@id": url}
     if dist.media_type is not None:
-        result["dcat:mediaType"] = dist.media_type
+        result["dcat:mediaType"] = media_type_node(dist.media_type)
     if dist.format is not None:
         result["dcterms:format"] = dist.format
     if record.license is not None:
@@ -417,9 +425,3 @@ def _crs_uri(dataset: Dataset) -> str | None:
     if srid is None:
         return None
     return f"{_OGC_CRS_URI_BASE}{srid}"
-
-
-def _mailto(value: str) -> str:
-    if value.startswith("mailto:"):
-        return value
-    return f"mailto:{value}"
