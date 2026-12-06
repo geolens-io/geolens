@@ -168,3 +168,60 @@ def test_style_case_is_kept_as_sent_by_a_manifest_map_layer(case):
         if key in sent
     }
     assert named_columns(stored) == set(case["fields"])
+
+
+def _evaluate(expression, properties: dict):
+    """MapLibre's semantics for the few operators the rule-based case uses."""
+    if not isinstance(expression, list):
+        return expression
+    op, *args = expression
+
+    def value(index: int):
+        return _evaluate(args[index], properties)
+
+    if op == "get":
+        return properties.get(args[0])
+    if op == "typeof":
+        found = value(0)
+        return "null" if found is None else type(found).__name__
+    if op == "to-number":
+        for index in range(len(args)):
+            found = value(index)
+            # MapLibre reads null as 0, which is why the case guards with typeof.
+            if found is None:
+                return 0
+            if isinstance(found, (int, float)):
+                return found
+        raise ValueError("no argument converts to a number")
+    if op == "all":
+        return all(value(index) for index in range(len(args)))
+    if op in {"==", "!=", "<", ">="}:
+        left, right = value(0), value(1)
+        return {
+            "==": left == right,
+            "!=": left != right,
+            "<": left < right,
+            ">=": left >= right,
+        }[op]
+    if op == "case":
+        for index in range(0, len(args) - 1, 2):
+            if value(index):
+                return value(index + 1)
+        return value(len(args) - 1)
+    raise ValueError(f"operator {op!r} is not evaluated here")
+
+
+@pytest.mark.parametrize(
+    ("properties", "colour"),
+    [
+        ({"zoning": "commercial", "height_m": 60}, "#b2182b"),
+        ({"zoning": "commercial", "height_m": None}, "#ef8a62"),
+        ({"zoning": "residential", "height_m": 5}, "#67a9cf"),
+        ({"zoning": "residential", "height_m": None}, "#d1d5db"),
+        ({"zoning": "residential"}, "#d1d5db"),
+    ],
+)
+def test_rule_based_case_sends_a_null_height_to_the_fallback(properties, colour):
+    case = next(c for c in CASES if c["id"] == "polygon_rule_based_fallback")
+    fill = case["layer"]["paint"]["fill-color"]
+    assert _evaluate(fill, properties) == colour

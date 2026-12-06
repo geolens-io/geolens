@@ -179,7 +179,7 @@
     },
     {
       "id": "polygon_rule_based_fallback",
-      "intent": "Rules on two fields, first match wins, with a fallback colour for features no rule matches.",
+      "intent": "Rules on two fields, first match wins, with a fallback colour for features no rule matches, a null height included. The builder has no rule editor and reopens this style as a custom expression.",
       "geometry": "polygon",
       "fields": ["zoning", "height_m"],
       "layer": {
@@ -190,12 +190,17 @@
             [
               "all",
               ["==", ["get", "zoning"], "commercial"],
-              [">=", ["to-number", ["get", "height_m"], 0], 50]
+              ["!=", ["typeof", ["get", "height_m"]], "null"],
+              [">=", ["to-number", ["get", "height_m"], -1000000000000], 50]
             ],
             "#b2182b",
             ["==", ["get", "zoning"], "commercial"],
             "#ef8a62",
-            ["<", ["to-number", ["get", "height_m"], 0], 10],
+            [
+              "all",
+              ["!=", ["typeof", ["get", "height_m"]], "null"],
+              ["<", ["to-number", ["get", "height_m"], 1000000000000], 10]
+            ],
             "#67a9cf",
             "#d1d5db"
           ]
