@@ -4,7 +4,7 @@ import i18n from '@/i18n/i18n';
  *  Abbreviation starts at 10,000 — 4-digit values are often years
  *  (a year-built legend would render "1.9K – 1.9K"), and "5,000" is no
  *  harder to read than "5.0K". */
-function formatBreakValue(v: number): string {
+export function formatBreakValue(v: number): string {
   const locale = i18n.language;
   const abs = Math.abs(v);
   if (abs >= 1_000_000) return `${(v / 1_000_000).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;

@@ -1204,3 +1204,141 @@ describe('legendFacts size titles', () => {
     expect(titles(layer)?.[0]).toBe('mass kg');
   });
 });
+
+// Paint and style_config as GeoLibre 3.13's GeoLens publisher sends them.
+describe('legendFacts for styles GeoLibre publishes', () => {
+  const DEPTH_STEP = ['step', ['to-number', ['get', 'depth_km'], 0], '#fde725', 70, '#21918c', 300, '#440154'];
+  const MAG_RADIUS = ['interpolate', ['linear'], ['to-number', ['get', 'mag'], 4.5], 4.5, 3, 8, 18];
+  const quakes = (paint: Record<string, unknown>, style_config: Record<string, unknown>) => savedLayer({
+    dataset_geometry_type: 'POINT',
+    paint: { 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1, 'circle-opacity': 0.9, ...paint },
+    style_config,
+  });
+  const continuous = (title: string, color: string, sizes: number[], stops: number[]): LegendClasses =>
+    ({ ...graduated('radius', title, sized(color, sizes), []), stops });
+
+  it('titles graduated colours by their own field when proportional sizes read another', () => {
+    const layer = quakes(
+      { 'circle-color': DEPTH_STEP, 'circle-radius': MAG_RADIUS },
+      {
+        mode: 'graduated', column: 'depth_km', method: 'manual', ramp: 'custom', classCount: 3,
+        breaks: [70, 300], colors: ['#fde725', '#21918c', '#440154'], sizeLabel: 'mag',
+      },
+    );
+    expect(legendFacts(layer)?.classes).toEqual([
+      continuous('mag', '#fde725', [3, 18], [4.5, 8]),
+      graduated('color', 'depth km', colored(['#fde725', '#21918c', '#440154']), [70, 300]),
+    ]);
+  });
+
+  it('gives a continuous proportional size a size section at its stops', () => {
+    const layer = quakes({ 'circle-color': '#e31a1c', 'circle-radius': MAG_RADIUS }, { sizeLabel: 'mag' });
+    expect(legendFacts(layer)?.classes).toEqual([continuous('mag', '#e31a1c', [3, 18], [4.5, 8])]);
+  });
+
+  it('lists a categorized line under the polygon-outline test GeoLibre wraps it in', () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'MULTILINESTRING',
+      paint: {
+        'line-color': ['case', ['==', ['geometry-type'], 'Polygon'], '#3388ff',
+          ['match', ['to-string', ['get', 'kind']], 'ridge', '#d7191c', 'trench', '#2c7bb6', '#3388ff']],
+        'line-width': 2,
+      },
+      style_config: {
+        mode: 'categorical', column: 'kind', ramp: 'custom',
+        categories: [{ value: 'ridge', color: '#d7191c', label: 'Ridge' }, { value: 'trench', color: '#2c7bb6', label: 'Trench' }],
+      },
+    });
+    expect(legendFacts(layer)?.classes).toEqual([
+      categories('kind', [{ color: '#d7191c', label: 'Ridge' }, { color: '#2c7bb6', label: 'Trench' }, other('#3388ff')]),
+    ]);
+  });
+
+  it('lists a graduated line under the same polygon-outline test', () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'LINESTRING',
+      paint: {
+        'line-color': ['case', ['==', ['geometry-type'], 'Polygon'], '#3388ff',
+          ['step', ['to-number', ['get', 'slip_mm'], 0], '#fee8c8', 10, '#fdbb84', 40, '#e34a33']],
+      },
+      style_config: { mode: 'graduated', column: 'slip_mm', method: 'manual', ramp: 'custom', breaks: [10, 40], colors: ['#fee8c8', '#fdbb84', '#e34a33'] },
+    });
+    expect(legendFacts(layer)?.classes).toEqual([graduated('color', 'slip mm', colored(['#fee8c8', '#fdbb84', '#e34a33']), [10, 40])]);
+  });
+
+  const RULES = ['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'type'], 'port'], '#377eb8', '#999999'];
+  const RULE_CATEGORIES: MapLayerResponse['style_config'] = {
+    mode: 'categorical', column: 'type', ramp: 'custom',
+    categories: [{ value: 'capital', color: '#e41a1c', label: 'Capital city' }, { value: 'port', color: '#377eb8', label: 'port' }],
+  };
+  const cities = (circleColor: unknown, overrides: Partial<MapLayerResponse> = {}) => savedLayer({
+    dataset_geometry_type: 'POINT',
+    paint: { 'circle-color': circleColor, 'circle-radius': 5 },
+    style_config: RULE_CATEGORIES,
+    ...overrides,
+  });
+
+  it("lists rule-based points by each rule's colour and label, then the fallback", () => {
+    expect(legendFacts(cities(RULES))?.classes).toEqual([
+      categories('type', [{ color: '#e41a1c', label: 'Capital city' }, { color: '#377eb8', label: 'port' }, other('#999999')]),
+    ]);
+  });
+
+  it('leaves out the fallback when the else rule is off and the filter keeps only the rules', () => {
+    const layer = cities(RULES, { filter: ['any', ['==', ['get', 'type'], 'capital'], ['==', ['get', 'type'], 'port']] });
+    expect(legendFacts(layer)?.classes).toEqual([
+      categories('type', [{ color: '#e41a1c', label: 'Capital city' }, { color: '#377eb8', label: 'port' }]),
+    ]);
+  });
+
+  it('reads a rule written value first, and drops a later rule for a value an earlier one caught', () => {
+    const layer = cities(['case', ['==', 'capital', ['get', 'type']], '#e41a1c', ['==', ['get', 'type'], 'capital'], '#377eb8', '#999999']);
+    expect(legendFacts(layer)?.classes).toEqual([categories('type', [{ color: '#e41a1c', label: 'Capital city' }, other('#999999')])]);
+  });
+
+  it.each([
+    ['rules on two fields', ['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'country'], 'NZ'], '#377eb8', '#999999']],
+    ['a rule that is not an equality', ['case', ['>', ['get', 'pop'], 1000000], '#e41a1c', '#999999']],
+    ['a rule against null', ['case', ['==', ['get', 'type'], null], '#e41a1c', '#999999']],
+  ])('lists nothing for %s', (_label, circleColor) => {
+    expect(legendFacts(cities(circleColor, { style_config: null }))?.classes).toBeNull();
+  });
+});
+
+describe('legendFacts for builder styles that share these paths', () => {
+  it("lists nothing for the builder's rule-based fallback, whose rules test more than one value", () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'MULTIPOLYGON',
+      paint: {
+        'fill-color': ['case',
+          ['all', ['==', ['get', 'zoning'], 'commercial'], ['!=', ['typeof', ['get', 'height_m']], 'null'], ['>=', ['to-number', ['get', 'height_m'], -1000000000000], 50]], '#b2182b',
+          ['==', ['get', 'zoning'], 'commercial'], '#ef8a62',
+          ['all', ['!=', ['typeof', ['get', 'height_m']], 'null'], ['<', ['to-number', ['get', 'height_m'], 1000000000000], 10]], '#67a9cf',
+          '#d1d5db'],
+      },
+    });
+    expect(legendFacts(layer)?.classes).toBeNull();
+  });
+
+  it("keeps a geometry test on the layer's own geometry, which some features may pass", () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'MULTILINESTRING',
+      paint: { 'line-color': ['case', ['==', ['geometry-type'], 'LineString'], '#3388ff', ['match', ['get', 'kind'], 'ridge', '#d7191c', '#3388ff']] },
+    });
+    expect(legendFacts(layer)?.classes).toBeNull();
+  });
+
+  it('keeps the stored classes standing in for sizes that scale with zoom', () => {
+    const layer = { ...SAVED_LAYERS.graduatedRadius, paint: { 'circle-color': '#dc2626', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['step', ['get', 'mag'], 4, 5, 8, 6, 14], 12, ['step', ['get', 'mag'], 8, 5, 16, 6, 28]] } };
+    expect(legendFacts(layer)?.classes).toEqual([graduated('radius', 'Magnitude', sized('#dc2626', [4, 8, 14]), [5, 6])]);
+  });
+
+  it('keeps a categorical filter that names some values, inside an any, from dropping the fallback', () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'MULTIPOINT',
+      paint: { 'circle-color': buildCategoricalExpression('kind', [['a', '#ff0000']], '#cccccc') },
+      filter: ['any', ['==', ['get', 'kind'], 'a'], ['>', ['get', 'size'], 3]],
+    });
+    expect(legendFacts(layer)?.classes?.[0].items.at(-1)).toEqual(other('#cccccc'));
+  });
+});

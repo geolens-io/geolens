@@ -417,6 +417,17 @@ describe('legend swatches in forced colors', () => {
     }
   });
 
+  it('labels a continuous size by the value each circle is drawn at', () => {
+    render(
+      <LegendClassesList
+        geometryType="Point"
+        classes={[{ mode: 'graduated', target: 'radius', title: 'mag', items: [{ color: '#ef4444', size: 3 }, { color: '#ef4444', size: 18 }], breaks: [], stops: [4.5, 8] }]}
+      />,
+    );
+    expect(screen.getByText('Size: mag')).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['4.5', '8']);
+  });
+
   it('fits the largest radius class halo in its cell and keeps the classes distinct', () => {
     const { container } = render(
       <LegendClassesList
