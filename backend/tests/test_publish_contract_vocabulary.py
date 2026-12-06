@@ -3,8 +3,10 @@
 Plugins write ``MapLayerInput`` rows through ``POST /maps/`` and
 ``PUT /maps/{id}``, so the keys that survive the style sanitizers are a public
 contract. ``fixtures/publish_contract_v1.json`` is the frozen list. Adding a key
-updates this snapshot and the "Publishing maps from a desktop GIS" page in the
-same change; removing or renaming one also bumps the publish contract.
+updates this snapshot, and the key joins the "Publishing maps from a desktop
+GIS" page's list when the release that ships it goes out. Removing or renaming
+one also bumps ``PUBLISH_CONTRACT`` in
+``app/modules/settings/router_capabilities.py``.
 """
 
 from __future__ import annotations
@@ -59,8 +61,9 @@ def test_vocabulary_matches_frozen_snapshot(name: str) -> None:
     live = _live()[name]
     assert live == frozen, (
         f"{name} drifted from publish_contract_v1.json. Desktop GIS plugins "
-        "depend on this vocabulary: update the snapshot and the publishing "
-        "docs page together, and bump the publish contract for a removal."
+        "depend on this vocabulary: update the snapshot, add a new key to the "
+        "publishing docs page at release, and bump PUBLISH_CONTRACT in "
+        "router_capabilities.py for a removal or rename."
     )
 
 
