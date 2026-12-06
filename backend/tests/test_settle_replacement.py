@@ -297,8 +297,17 @@ async def _owes_followups(seed: _Seed) -> bool:
     )
 
 
-def _events(notifications: AsyncMock) -> list[str]:
-    return [call.kwargs["event_key"] for call in notifications.await_args_list]
+def _events(notifications: AsyncMock, job_id: uuid.UUID | None = None) -> list[str]:
+    """The events sent, in order; with ``job_id``, only those about that job.
+
+    A sweep mails every job it finds due, and the test database is shared by
+    every xdist worker, so a sweep's events include other tests' jobs.
+    """
+    return [
+        call.kwargs["event_key"]
+        for call in notifications.await_args_list
+        if job_id is None or call.kwargs["build"]().data.get("job_id") == str(job_id)
+    ]
 
 
 async def _end_lease(job_id: uuid.UUID) -> None:
@@ -622,9 +631,10 @@ async def test_a_failure_the_task_cannot_settle_is_mailed_once_by_the_sweep(
     assert await _owes_followups(seed)
 
     await run_owed_publish_followups()
-    assert _events(notifications) == ["ingest_failed"]
+    assert _events(notifications, seed.job_id) == ["ingest_failed"]
+    assert not await _owes_followups(seed)
     await run_owed_publish_followups()
-    assert _events(notifications) == ["ingest_failed"]
+    assert _events(notifications, seed.job_id) == ["ingest_failed"]
 
 
 async def test_a_failure_write_that_never_lands_mails_nothing(
@@ -639,7 +649,7 @@ async def test_a_failure_write_that_never_lands_mails_nothing(
     assert (await _state(seed))["job"] == "running"
     assert not await _owes_followups(seed)
     await run_owed_publish_followups()
-    assert _events(notifications) == []
+    assert _events(notifications, seed.job_id) == []
 
 
 async def test_a_failure_before_the_claim_ends_the_pending_job(
@@ -857,7 +867,7 @@ async def test_a_blocked_verdict_waits_for_review_without_notifying(
     assert state["catalog"] == (1, "Test Dataset", 1)
     assert not await _owes_followups(seed)
     await run_owed_publish_followups()
-    assert _events(notifications) == []
+    assert _events(notifications, seed.job_id) == []
     embedding.assert_not_awaited()
 
 
@@ -944,19 +954,35 @@ async def _origin(seed: _Seed) -> tuple:
         )
 
 
-def _in_order(steps: list[str], *, claim=None):
-    """Patch the catalog purge and the notice to record their order."""
+def _in_order(steps: list[str], job_id: uuid.UUID, *, claim=None):
+    """Patch the catalog purge and the notice to record their order for ``job_id``.
+
+    Steps for other jobs, which a sweep also runs, are not recorded.
+    """
+    import app.processing.ingest.publish_followups as publish_followups
+
+    real_run_item = publish_followups._run_item
+    running_for: uuid.UUID | None = None
+
+    async def _run_item(item, value, job_uuid, row, dataset):
+        nonlocal running_for
+        outer, running_for = running_for, job_uuid
+        try:
+            return await real_run_item(item, value, job_uuid, row, dataset)
+        finally:
+            running_for = outer
 
     async def _purge():
-        steps.append("purge")
+        if running_for == job_id:
+            steps.append("purge")
 
     async def _notice(*, event_key, build):
-        steps.append(event_key)
+        if build().data.get("job_id") == str(job_id):
+            steps.append(event_key)
 
     patches = [
-        patch(
-            "app.processing.ingest.publish_followups.invalidate_catalog_cache", _purge
-        ),
+        patch.object(publish_followups, "_run_item", _run_item),
+        patch.object(publish_followups, "invalidate_catalog_cache", _purge),
         patch("app.platform.notifications.events.emit_event_safe", _notice),
     ]
     if claim is not None:
@@ -969,7 +995,10 @@ def _in_order(steps: list[str], *, claim=None):
 async def test_a_stamped_failure_purges_the_catalog_before_its_notice(seed) -> None:
     """A failure that stamps the origin's health purges the catalog before ingest_failed goes out."""
     steps: list[str] = []
-    with _in_order(steps), pytest.raises(RuntimeError, match="fetch failed"):
+    with (
+        _in_order(steps, seed.job_id),
+        pytest.raises(RuntimeError, match="fetch failed"),
+    ):
         await _settle(_Fake(seed, fail_at="fetch", failure=await _missing(seed)))
 
     assert steps == ["purge", "ingest_failed"]
@@ -984,7 +1013,7 @@ async def test_a_stamped_failure_whose_acknowledgement_is_lost_still_purges_firs
     steps: list[str] = []
     lost = _LostAcknowledgement(seed.job_id, "failed", failure("dropped"))
     with (
-        _in_order(steps),
+        _in_order(steps, seed.job_id),
         lost.installed(),
         pytest.raises((RuntimeError, asyncio.CancelledError)),
     ):
@@ -1002,7 +1031,7 @@ async def test_a_follow_up_call_that_breaks_leaves_the_purge_and_notice_to_the_s
     steps: list[str] = []
     claim = AsyncMock(side_effect=claim_error("the claim broke"))
     with (
-        _in_order(steps, claim=claim),
+        _in_order(steps, seed.job_id, claim=claim),
         pytest.raises((RuntimeError, asyncio.CancelledError)),
     ):
         await _settle(_Fake(seed, fail_at="fetch", failure=await _missing(seed)))
@@ -1010,7 +1039,7 @@ async def test_a_follow_up_call_that_breaks_leaves_the_purge_and_notice_to_the_s
     assert steps == []
     claim.assert_awaited_once()
     await _end_lease(seed.job_id)
-    with _in_order(steps):
+    with _in_order(steps, seed.job_id):
         await run_owed_publish_followups()
     assert steps == ["purge", "ingest_failed"]
     assert not await _owes_followups(seed)
@@ -1203,12 +1232,14 @@ async def test_a_rejection_the_task_cannot_settle_is_sent_once_by_the_sweep(
     assert await _owes_followups(seed)
 
     await run_owed_publish_followups()
-    assert _events(notifications) == [], "the sweep took a record under its lease"
+    assert _events(notifications, seed.job_id) == [], (
+        "the sweep took a record under its lease"
+    )
     await _end_lease(seed.job_id)
     await run_owed_publish_followups()
-    assert _events(notifications) == ["ingest_failed"]
+    assert _events(notifications, seed.job_id) == ["ingest_failed"]
     await run_owed_publish_followups()
-    assert _events(notifications) == ["ingest_failed"]
+    assert _events(notifications, seed.job_id) == ["ingest_failed"]
 
 
 async def _retry(seed: _Seed) -> _Seed:
@@ -1240,7 +1271,7 @@ async def test_a_retry_that_fails_again_mails_only_its_own_failure(
     assert _events(notifications) == ["ingest_failed"]
 
     await run_owed_publish_followups()
-    assert _events(notifications) == ["ingest_failed"]
+    assert _events(notifications, seed.job_id) == ["ingest_failed"]
     assert not await _owes_followups(seed)
 
 
@@ -1254,7 +1285,7 @@ async def test_a_retry_that_publishes_clears_the_notice_it_superseded(
     assert (await _state(seed))["job"] == "complete"
 
     await run_owed_publish_followups()
-    assert _events(notifications) == []
+    assert _events(notifications, seed.job_id) == []
     assert not await _owes_followups(seed)
 
 
@@ -1271,7 +1302,7 @@ async def test_a_rejection_whose_commit_never_lands_owes_no_notice(
     assert (await _state(seed))["job"] == "running"
     assert not await _owes_followups(seed)
     await run_owed_publish_followups()
-    assert _events(notifications) == []
+    assert _events(notifications, seed.job_id) == []
 
 
 async def test_a_publication_parked_on_the_dataset_row_bumps_past_the_edit(
