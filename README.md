@@ -257,8 +257,9 @@ gh attestation verify install.sh --repo geolens-io/geolens \
 
 On AWS you can launch the free
 [GeoLens image on AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-gsitzygpjp2li)
-instead. The image's first boot starts GeoLens with Docker Compose from images already on the instance;
-[Install on AWS](https://docs.getgeolens.com/guides/quickstart/install-on-aws/) covers launching it.
+instead. The image's first boot starts GeoLens with Docker Compose from images already on the
+instance. [Install on AWS](https://docs.getgeolens.com/guides/quickstart/install-on-aws/) covers
+launching it.
 
 For production, read the
 [cloud deployment guide](https://docs.getgeolens.com/guides/quickstart/cloud-deployment/), which
