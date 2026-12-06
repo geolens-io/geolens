@@ -7,6 +7,7 @@ shares its file keeps it for the paths that already own it.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from pathlib import Path
 
@@ -120,6 +121,24 @@ async def test_a_storage_error_does_not_fail_the_cancel(
     assert await _status(test_db_session, job.id) == "cancelled"
 
 
+async def test_a_stalled_storage_delete_does_not_hold_the_cancel(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, monkeypatch
+):
+    job = await _staged_job(test_db_session)
+
+    class _Stalled:
+        async def delete(self, key: str) -> None:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.platform.storage.get_storage", lambda: _Stalled())
+    monkeypatch.setattr(jobs_router, "_STAGED_DELETE_TIMEOUT_SECONDS", 0.01)
+
+    resp = await client.post(f"/jobs/{job.id}/cancel", headers=admin_auth_header)
+
+    assert resp.status_code == 200, resp.text
+    assert await _status(test_db_session, job.id) == "cancelled"
+
+
 async def test_a_manifest_claim_that_wins_the_race_keeps_the_file(
     client: AsyncClient, admin_auth_header: dict, test_db_session, monkeypatch
 ):
@@ -152,9 +171,14 @@ async def test_a_manifest_claim_that_wins_the_race_keeps_the_file(
     assert staged.exists()
 
 
-async def test_cancelling_a_job_a_worker_claimed_keeps_the_file(
+async def test_cancelling_a_committed_upload_keeps_its_file_once_a_worker_claims_it(
     client: AsyncClient, admin_auth_header: dict, test_db_session, monkeypatch
 ):
+    """A committed upload carries the dispatch stamp, so it is not unclaimed.
+
+    The stamp is what keeps the file. The worker's claim, landing between the
+    cancel's read and its write, shows the cancel still ends the running job.
+    """
     job_id, staged = await _upload(client, admin_auth_header)
     job = await test_db_session.get(IngestJob, job_id)
     job.user_metadata = {**(job.user_metadata or {}), **commit_attempted_marker()}
@@ -193,9 +217,12 @@ async def test_a_staged_file_not_named_for_the_job_is_kept(
 ):
     seed = Path(settings.upload_staging_dir) / "operator-seed.geojson"
     seed.write_bytes(_GEOJSON)
-    job = await _staged_job(test_db_session, file_path=str(seed))
+    try:
+        job = await _staged_job(test_db_session, file_path=str(seed))
 
-    resp = await client.post(f"/jobs/{job.id}/cancel", headers=admin_auth_header)
+        resp = await client.post(f"/jobs/{job.id}/cancel", headers=admin_auth_header)
 
-    assert resp.status_code == 200, resp.text
-    assert seed.exists()
+        assert resp.status_code == 200, resp.text
+        assert seed.exists()
+    finally:
+        seed.unlink(missing_ok=True)

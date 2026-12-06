@@ -17,6 +17,7 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
 from app.core.db.sqlstate import is_lock_conflict
 from app.core.dependencies import get_client_ip, get_db
@@ -99,6 +100,10 @@ from app.platform.storage.titiler_url import resolve_current_storage_key
 from app.standards.ogc.errors import CONFLICT_RESPONSE, ERROR_RESPONSES_AUTH
 
 log = structlog.get_logger()
+
+# A cancel's staged-object delete is best-effort; past this, a cleanup pass
+# reaps the object instead.
+_STAGED_DELETE_TIMEOUT_SECONDS = 10
 
 # Contract: only these two keys may appear in temporal_parse_errors. The
 # alias lets ``cast`` narrow dict writes without ruff F821 on Literal strings.
@@ -1313,6 +1318,18 @@ async def cancel_job(
     return JobCancelResponse(id=job.id, status="cancelled", run_id=run_id)
 
 
+def _unlink_own_staged_upload(file_path: str, job_id: uuid.UUID) -> None:
+    """Unlink ``file_path`` if it is the file the upload door wrote for ``job_id``.
+
+    The staging directory also holds operators' manifest seed files, so only
+    a ``{job id}_`` name directly in it goes.
+    """
+    staged = Path(file_path).resolve()
+    staging_root = Path(settings.upload_staging_dir).resolve()
+    if staged.parent == staging_root and staged.name.startswith(f"{job_id}_"):
+        staged.unlink(missing_ok=True)
+
+
 async def _delete_cancelled_upload(db: AsyncSession, job_id: uuid.UUID) -> None:
     """Delete the staged file of an upload cancelled before anything took it.
 
@@ -1348,14 +1365,12 @@ async def _delete_cancelled_upload(db: AsyncSession, job_id: uuid.UUID) -> None:
         if file_path.startswith(f"staging/{job_id}/"):
             from app.platform.storage import get_storage
 
-            await get_storage().delete(resolve_current_storage_key(file_path))
+            # The cancel has committed; a stalled provider must not hold its
+            # response.
+            async with asyncio.timeout(_STAGED_DELETE_TIMEOUT_SECONDS):
+                await get_storage().delete(resolve_current_storage_key(file_path))
             return
-        staged = Path(file_path).resolve()
-        staging_root = Path(settings.upload_staging_dir).resolve()
-        # The staging directory also holds operators' manifest seed files, so
-        # only the `{job id}_` name the upload door wrote for this job goes.
-        if staged.parent == staging_root and staged.name.startswith(f"{job_id}_"):
-            staged.unlink(missing_ok=True)
+        await run_in_thread_draining(_unlink_own_staged_upload, file_path, job_id)
     except Exception:  # broad: best-effort; a later cleanup pass reaps the file
         log.warning(
             "job_cancel_staged_upload_delete_failed",
