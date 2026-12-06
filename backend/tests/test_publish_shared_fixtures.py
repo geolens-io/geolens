@@ -170,6 +170,22 @@ def test_style_case_is_kept_as_sent_by_a_manifest_map_layer(case):
     assert named_columns(stored) == set(case["fields"])
 
 
+def _maplibre_type(found) -> str:
+    if found is None:
+        return "null"
+    # bool before int: Python's bool is an int subclass.
+    for python_type, name in (
+        (bool, "boolean"),
+        ((int, float), "number"),
+        (str, "string"),
+        (list, "array"),
+        (dict, "object"),
+    ):
+        if isinstance(found, python_type):
+            return name
+    raise ValueError(f"{found!r} has no MapLibre type")
+
+
 def _evaluate(expression, properties: dict):
     """MapLibre's semantics for the few operators the rule-based case uses."""
     if not isinstance(expression, list):
@@ -182,8 +198,7 @@ def _evaluate(expression, properties: dict):
     if op == "get":
         return properties.get(args[0])
     if op == "typeof":
-        found = value(0)
-        return "null" if found is None else type(found).__name__
+        return _maplibre_type(value(0))
     if op == "to-number":
         for index in range(len(args)):
             found = value(index)
