@@ -17,6 +17,7 @@ and releases use semantic versioning.
 
 - A desktop publish refused because the dataset key belongs to someone else now carries code A050 in the entry's messages, as maps do, so a client can offer to publish as new.
 - Cancelling an upload that was never imported now deletes its staged file straight away. Before, the file stayed in staging until a cleanup pass removed it about a day later, so a desktop client that uploads a file only to check it and then cancels left a copy behind for that long.
+- A graduated style's colour for empty values now survives style export and import and a desktop publish.
 
 ## [1.36.0] - 2026-12-06
 
