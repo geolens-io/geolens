@@ -13,10 +13,11 @@ from typing import Any, Literal, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select, text
+from sqlalchemy import exists, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.db.sqlstate import is_lock_conflict
 from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
@@ -48,6 +49,7 @@ from app.platform.jobs.models import (
     URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY,
     IngestJob,
     held_run_submitter,
+    needs_staged_input,
     publication_owner,
 )
 from app.platform.jobs.schemas import (
@@ -91,6 +93,7 @@ from app.platform.jobs.sweep import (
     settle_stale_jobs,
     stale_pending_cutoff_seconds,  # noqa: F401 -- re-exported, see __all__
     sweep_stale_vrt_assets,  # noqa: F401 -- re-exported, see __all__
+    unclaimed_upload,
 )
 from app.platform.storage.titiler_url import resolve_current_storage_key
 from app.standards.ogc.errors import CONFLICT_RESPONSE, ERROR_RESPONSES_AUTH
@@ -1215,6 +1218,7 @@ async def cancel_job(
     # rows with it, and this request's audit event, then commit. The ledger's
     # 2 s lock_timeout covers the audit write too.
     previous_attempt_id = job.attempt_id
+    was_pending = job.status == "pending"
     try:
         ended = await cancel(db, job, actor=user.id)
         if ended.outcome is not Outcome.LANDED:
@@ -1303,7 +1307,61 @@ async def cancel_job(
                 exc_info=True,
             )
 
+    if was_pending:
+        await _delete_cancelled_upload(db, job.id)
+
     return JobCancelResponse(id=job.id, status="cancelled", run_id=run_id)
+
+
+async def _delete_cancelled_upload(db: AsyncSession, job_id: uuid.UUID) -> None:
+    """Delete the staged file of an upload cancelled before anything took it.
+
+    Call only after the cancel commits, and only for a job that was pending
+    when the cancel read it. A cancelled row never moves again, so nothing
+    can claim the file afterwards. The file goes only when the row is still
+    an unclaimed upload (never committed, dispatched or taken by a manifest),
+    the path is named for this job, and no other row still needs it.
+
+    Never raises: a failure is logged, and the retention purge and the
+    staging reconcilers still delete the file later.
+    """
+    try:
+        file_path = await db.scalar(
+            select(IngestJob.file_path).where(
+                IngestJob.id == job_id,
+                IngestJob.status == "cancelled",
+                unclaimed_upload(),
+            )
+        )
+        if not file_path:
+            return
+        if await db.scalar(
+            select(
+                exists().where(
+                    IngestJob.file_path == file_path,
+                    IngestJob.id != job_id,
+                    needs_staged_input(),
+                )
+            )
+        ):
+            return
+        if file_path.startswith(f"staging/{job_id}/"):
+            from app.platform.storage import get_storage
+
+            await get_storage().delete(resolve_current_storage_key(file_path))
+            return
+        staged = Path(file_path).resolve()
+        staging_root = Path(settings.upload_staging_dir).resolve()
+        # The staging directory also holds operators' manifest seed files, so
+        # only the `{job id}_` name the upload door wrote for this job goes.
+        if staged.parent == staging_root and staged.name.startswith(f"{job_id}_"):
+            staged.unlink(missing_ok=True)
+    except Exception:  # broad: best-effort; a later cleanup pass reaps the file
+        log.warning(
+            "job_cancel_staged_upload_delete_failed",
+            job_id=str(job_id),
+            exc_info=True,
+        )
 
 
 __all__ = [
