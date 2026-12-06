@@ -113,6 +113,25 @@ def test_bundled_v2_schema_equals_the_backend_fixture() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("bundled", "canonical"),
+    [
+        ("geolens-loss-kinds.json", "publish_loss_kinds.json"),
+        ("geolens-style-fixtures.json", "publish_style_fixtures.json"),
+    ],
+)
+def test_bundled_publish_fixtures_equal_the_backend_fixtures(
+    bundled: str, canonical: str
+) -> None:
+    backend = BACKEND_FIXTURE.parent / canonical
+    if not backend.is_file():
+        pytest.skip("backend fixture is not reachable outside the monorepo")
+    assert (BUNDLED_V2.parent / bundled).read_bytes() == backend.read_bytes(), (
+        f"cli/geolens_cli/manifest/schemas/{bundled} is out of date: copy "
+        f"backend/tests/fixtures/{canonical} over it."
+    )
+
+
 def test_schema_is_chosen_by_manifest_version() -> None:
     assert manifest_schema("1")["title"] == "GeoLens Manifest v1"
     assert manifest_schema("2")["$id"].endswith("publish_manifest_v2.schema.json")

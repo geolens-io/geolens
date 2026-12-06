@@ -1,0 +1,219 @@
+{
+  "$comment": "SPDX-License-Identifier: Apache-2.0 OR MIT. Style cases for publish manifest v2 map layers. Desktop and web publishing clients may vendor this file under either licence.",
+  "title": "GeoLens publish style fixtures",
+  "description": "Vector styles as the GeoLens map builder keeps them. A case's layer holds the styling fields of a manifest v2 map layer (maps[].layers[]); a client that converts the style the intent describes should send these values. fields names the columns the styling reads. Keys under style_config.builder use the stored snake_case spelling. A client test names a case by its id, and ids are never reused.",
+  "cases": [
+    {
+      "id": "polygon_single_fill",
+      "intent": "One fill colour with partial opacity and an outline.",
+      "geometry": "polygon",
+      "fields": [],
+      "layer": {
+        "style_config": {"builder": {"outline_color": "#1e3a5f", "outline_width": 1.5}},
+        "paint": {"fill-color": "#4f7cac", "fill-opacity": 0.6}
+      }
+    },
+    {
+      "id": "line_solid",
+      "intent": "One line colour and width.",
+      "geometry": "line",
+      "fields": [],
+      "layer": {
+        "style_config": null,
+        "paint": {"line-color": "#d95f02", "line-width": 2}
+      }
+    },
+    {
+      "id": "line_dashed",
+      "intent": "A dashed line: 4 units drawn, 2 left blank, in line widths.",
+      "geometry": "line",
+      "fields": [],
+      "layer": {
+        "style_config": null,
+        "paint": {"line-color": "#7570b3", "line-width": 1.5, "line-dasharray": [4, 2]}
+      }
+    },
+    {
+      "id": "point_circle",
+      "intent": "Points as circles of one colour and radius with a white stroke.",
+      "geometry": "point",
+      "fields": [],
+      "layer": {
+        "style_config": null,
+        "paint": {
+          "circle-color": "#1b9e77",
+          "circle-radius": 6,
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1
+        }
+      }
+    },
+    {
+      "id": "polygon_categorized",
+      "intent": "Fill colour by a text field's value, grey for null and unlisted values.",
+      "geometry": "polygon",
+      "fields": ["land_use"],
+      "layer": {
+        "style_config": {
+          "mode": "categorical",
+          "column": "land_use",
+          "ramp": "custom",
+          "categories": [
+            {"value": "residential", "label": "Residential", "color": "#fdbf6f"},
+            {"value": "commercial", "label": "Commercial", "color": "#e31a1c"},
+            {"value": "park", "label": "Park", "color": "#33a02c"}
+          ],
+          "builder": {"outline_color": "#ffffff", "outline_width": 0.5}
+        },
+        "paint": {
+          "fill-color": [
+            "case",
+            ["==", ["get", "land_use"], null],
+            "#cccccc",
+            [
+              "match",
+              ["get", "land_use"],
+              "residential", "#fdbf6f",
+              "commercial", "#e31a1c",
+              "park", "#33a02c",
+              "#cccccc"
+            ]
+          ],
+          "fill-opacity": 0.8
+        }
+      }
+    },
+    {
+      "id": "polygon_graduated_color",
+      "intent": "Fill colour in four classes of a numeric field with manual breaks, grey for null.",
+      "geometry": "polygon",
+      "fields": ["density"],
+      "layer": {
+        "style_config": {
+          "mode": "graduated",
+          "column": "density",
+          "ramp": "custom",
+          "classCount": 4,
+          "method": "manual",
+          "breaks": [100, 500, 2000],
+          "colors": ["#fee5d9", "#fcae91", "#fb6a4a", "#cb181d"],
+          "target": "color",
+          "builder": {"outline_color": "#ffffff", "outline_width": 0.5}
+        },
+        "paint": {
+          "fill-color": [
+            "case",
+            ["==", ["get", "density"], null],
+            "#cccccc",
+            ["step", ["get", "density"], "#fee5d9", 100, "#fcae91", 500, "#fb6a4a", 2000, "#cb181d"]
+          ],
+          "fill-opacity": 0.8
+        }
+      }
+    },
+    {
+      "id": "point_graduated_size",
+      "intent": "Circle radius in four classes of a numeric field, one colour, nothing drawn for null.",
+      "geometry": "point",
+      "fields": ["population"],
+      "layer": {
+        "style_config": {
+          "mode": "graduated",
+          "column": "population",
+          "classCount": 4,
+          "method": "manual",
+          "breaks": [10000, 100000, 1000000],
+          "target": "radius",
+          "sizes": [4, 8, 12, 16],
+          "sizeRange": [4, 16]
+        },
+        "paint": {
+          "circle-color": "#3182bd",
+          "circle-radius": [
+            "case",
+            ["==", ["get", "population"], null],
+            0,
+            ["step", ["get", "population"], 4, 10000, 8, 100000, 12, 1000000, 16]
+          ],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1
+        }
+      }
+    },
+    {
+      "id": "point_label_halo",
+      "intent": "Point labels from a field, above the point, with a white halo.",
+      "geometry": "point",
+      "fields": ["name"],
+      "layer": {
+        "style_config": null,
+        "paint": {"circle-color": "#1b9e77", "circle-radius": 5},
+        "label_config": {
+          "column": "name",
+          "fontSize": 12,
+          "textColor": "#1f2937",
+          "haloColor": "#ffffff",
+          "haloWidth": 1.5,
+          "textAnchor": "top",
+          "textOffset": [0, 0.8]
+        }
+      }
+    },
+    {
+      "id": "line_label_along_line",
+      "intent": "Line labels from a field, drawn along the line, with a white halo.",
+      "geometry": "line",
+      "fields": ["street"],
+      "layer": {
+        "style_config": null,
+        "paint": {"line-color": "#6b7280", "line-width": 3},
+        "label_config": {
+          "column": "street",
+          "fontSize": 11,
+          "textColor": "#374151",
+          "haloColor": "#ffffff",
+          "haloWidth": 1,
+          "placement": "line"
+        }
+      }
+    },
+    {
+      "id": "polygon_rule_based_fallback",
+      "intent": "Rules on two fields, first match wins, with a fallback colour for features no rule matches.",
+      "geometry": "polygon",
+      "fields": ["zoning", "height_m"],
+      "layer": {
+        "style_config": {"builder": {"outline_color": "#4b5563", "outline_width": 0.5}},
+        "paint": {
+          "fill-color": [
+            "case",
+            [
+              "all",
+              ["==", ["get", "zoning"], "commercial"],
+              [">=", ["to-number", ["get", "height_m"], 0], 50]
+            ],
+            "#b2182b",
+            ["==", ["get", "zoning"], "commercial"],
+            "#ef8a62",
+            ["<", ["to-number", ["get", "height_m"], 0], 10],
+            "#67a9cf",
+            "#d1d5db"
+          ]
+        }
+      }
+    },
+    {
+      "id": "polygon_zoom_limits",
+      "intent": "A layer shown from zoom 10 up to zoom 16, its labels from zoom 13.",
+      "geometry": "polygon",
+      "fields": ["name"],
+      "layer": {
+        "style_config": {"builder": {"outline_color": "#1e3a5f", "outline_width": 1}},
+        "paint": {"fill-color": "#a6cee3", "fill-opacity": 0.5},
+        "min_zoom": 10,
+        "max_zoom": 16,
+        "label_config": {"column": "name", "fontSize": 12, "minZoom": 13}
+      }
+    }
+  ]
+}

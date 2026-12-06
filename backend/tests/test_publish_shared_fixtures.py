@@ -1,0 +1,170 @@
+"""The loss kinds and style fixtures publishing clients share are sound.
+
+``fixtures/publish_loss_kinds.json`` names the losses clients write to a map's
+``loss_report``; ``fixtures/publish_style_fixtures.json`` holds the styling a
+client should send for each case. The CLI ships copies of both.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from app.modules.catalog.maps import manifest_messages, publish_vocabulary
+from app.modules.catalog.maps.manifest_apply import _check_layer, _Dataset
+from app.modules.catalog.maps.manifest_columns import named_columns
+from app.modules.catalog.maps.schemas import canonicalize_builder_style_config
+from app.modules.catalog.maps.style_sanitizers import (
+    clean_label_metadata,
+    clean_style_metadata,
+)
+from app.processing.ingest import manifest_dataset_fields
+from app.processing.ingest.manifest_schemas import ManifestApplyRequest
+
+FIXTURES = Path(__file__).parent / "fixtures"
+LOSS_KINDS = json.loads((FIXTURES / "publish_loss_kinds.json").read_text())
+STYLES = json.loads((FIXTURES / "publish_style_fixtures.json").read_text())
+CASES = STYLES["cases"]
+SCHEMA = json.loads((FIXTURES / "publish_manifest_v2.schema.json").read_text())
+EXAMPLES = json.loads((FIXTURES / "publish_contract_v2.json").read_text())["valid"]
+
+# Shipped in GeoLibre's GeoLensLossKind (opengeos/GeoLibre#3733).
+GEOLIBRE_RELEASED = {
+    "unsupported_layer",
+    "external_layer",
+    "local_raster",
+    "no_features",
+    "mixed_geometry",
+    "symbol_style",
+    "label_style",
+    "rule_style",
+    "computed_fields",
+    "nested_group",
+    "raster_style",
+    "basemap",
+    "excluded_field",
+    "server_dataset",
+    "upload_failed",
+    "publish_failed",
+}
+CLIENTS = {"geolibre", "qgis-geolens-plugin", "geolens-arcgis-import"}
+SNAKE_CASE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
+PAINT_PREFIX = {"point": "circle-", "line": "line-", "polygon": "fill-"}
+
+
+def _server_codes() -> set[str]:
+    return {
+        value
+        for module in (manifest_messages, manifest_dataset_fields)
+        for value in vars(module).values()
+        if isinstance(value, str) and re.fullmatch(r"A\d{3}", value)
+    }
+
+
+def test_loss_kinds_are_well_formed():
+    kinds = LOSS_KINDS["kinds"]
+    names = [kind["name"] for kind in kinds]
+    assert len(names) == len(set(names))
+    for kind in kinds:
+        assert set(kind) == {
+            "name",
+            "scope",
+            "meaning",
+            "still_publishes",
+            "related_code",
+            "used_by",
+        }
+        assert SNAKE_CASE.match(kind["name"]), kind["name"]
+        assert kind["scope"] in {"layer", "map", "field"}
+        assert kind["meaning"].strip() and kind["still_publishes"].strip()
+        assert kind["used_by"] and set(kind["used_by"]) <= CLIENTS
+
+
+def test_loss_kinds_keep_every_name_geolibre_released():
+    used = {kind["name"]: kind["used_by"] for kind in LOSS_KINDS["kinds"]}
+    assert GEOLIBRE_RELEASED <= set(used)
+    assert all("geolibre" in used[name] for name in GEOLIBRE_RELEASED)
+
+
+def test_a_related_code_is_one_the_server_answers_with():
+    codes = _server_codes()
+    related = [k["related_code"] for k in LOSS_KINDS["kinds"] if k["related_code"]]
+    assert related
+    assert set(related) <= codes
+
+
+def test_style_case_ids_are_unique_and_well_formed():
+    ids = [case["id"] for case in CASES]
+    assert len(ids) == len(set(ids))
+    assert all(SNAKE_CASE.match(case_id) for case_id in ids)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])
+def test_style_case_draws_its_geometry(case):
+    prefix = PAINT_PREFIX[case["geometry"]]
+    assert case["intent"].strip()
+    assert all(key.startswith(prefix) for key in case["layer"]["paint"])
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])
+def test_style_case_passes_the_style_sanitizers_unchanged(case):
+    style = case["layer"]["style_config"]
+    # The style export spells builder keys in camelCase; storage in snake_case.
+    assert canonicalize_builder_style_config(clean_style_metadata(style)) == style
+    builder = (style or {}).get("builder") or {}
+    assert set(builder) <= publish_vocabulary.BUILDER_STYLE_KEYS
+    labels = case["layer"].get("label_config")
+    assert clean_label_metadata(labels) == labels
+
+
+def _manifest_with(case: dict) -> dict:
+    manifest = copy.deepcopy(
+        next(e["manifest"] for e in EXAMPLES if e["name"] == "maps_only_by_dataset_id")
+    )
+    base = manifest["maps"][0]["layers"][0]
+    manifest["maps"][0]["layers"] = [
+        {"key": base["key"], "dataset_id": base["dataset_id"], **case["layer"]}
+    ]
+    return manifest
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])
+def test_style_case_is_kept_as_sent_by_a_manifest_map_layer(case):
+    manifest = _manifest_with(case)
+    assert list(Draft202012Validator(SCHEMA).iter_errors(manifest)) == []
+    layer = ManifestApplyRequest.model_validate(manifest).maps[0].layers[0]
+    dataset = _Dataset(
+        columns=[{"name": name, "type": "text"} for name in case["fields"]],
+        record_type="vector_dataset",
+        visibility="private",
+        record_status="published",
+        geometry_type=case["geometry"],
+        is_dem=None,
+        band_count=None,
+        tile_columns=None,
+    )
+
+    messages, stored = _check_layer(layer, layer.dataset_id, dataset, pending=False)
+
+    assert messages == []
+    assert stored is not None
+    sent = case["layer"]
+    assert stored.style_config == sent["style_config"]
+    assert stored.paint == sent["paint"]
+    assert stored.label_config == sent.get("label_config")
+    zooms = {
+        key: value
+        for key, value in (stored.layout or {}).items()
+        if key in {"_minzoom", "_maxzoom"}
+    }
+    assert zooms == {
+        stored_key: sent[key]
+        for key, stored_key in (("min_zoom", "_minzoom"), ("max_zoom", "_maxzoom"))
+        if key in sent
+    }
+    assert named_columns(stored) == set(case["fields"])
