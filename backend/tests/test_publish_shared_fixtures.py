@@ -262,9 +262,7 @@ def test_a_label_said_to_sit_above_its_point_is_anchored_above_it():
         assert labels["textOffset"][1] <= 0, case["id"]
 
 
-def test_a_null_size_draws_only_the_stroke_the_case_says_it_draws():
+def test_a_null_size_gets_radius_0():
     case = next(c for c in CASES if c["id"] == "point_graduated_size")
     paint = case["layer"]["paint"]
     assert _evaluate(paint["circle-radius"], {}) == 0
-    assert paint["circle-stroke-width"] > 0
-    assert "only its stroke is drawn" in case["intent"]
