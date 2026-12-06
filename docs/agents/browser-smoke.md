@@ -8,6 +8,7 @@ The dev stack serves the checkout it bind-mounts, normally the main checkout, wh
 
 - Check out or pull the code in the main checkout, then run `make migrate`.
 - The API reloads by itself when `backend/app/` changes. The worker does not: run `docker compose restart worker`.
+- The backend's Python packages are baked into the images. After a `backend/uv.lock` change, run `docker compose build migrate api worker` before `make migrate`, then `docker compose up -d --no-deps api worker`.
 - The frontend container runs Vite on the bind-mounted `frontend/`, so source changes hot-reload. After a `package-lock.json` change, run `docker compose up -d --build --no-deps frontend`; without `--no-deps`, compose recreates the database too.
 - Confirm what is served: `curl -s http://localhost:8080/health` reports `version`, and `build` is null on a local build, so also check `git -C <main checkout> log -1`. The frontend port is `FRONTEND_PORT` and the API port `API_PORT` in `.env`; the frontend proxies `/api` and `/health` to the API.
 
@@ -33,7 +34,7 @@ Leaving the builder or the story editor with unsaved edits raises a `beforeunloa
 
 ## Calling the API during a smoke
 
-From the shell, read the token without printing it: `TOKEN=$(python3 -c 'import json; print(json.load(open("playwright/.auth/smoke.token.json"))["token"])')`, then `curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/...`. The token expires after 15 minutes (`ACCESS_TOKEN_EXPIRE_MINUTES`); a fresh one means `make smoke-auth` and `browser_close` again.
+From the shell, read the token without printing it: `TOKEN=$(python3 -c 'import json; print(json.load(open("playwright/.auth/smoke.token.json"))["token"])')`, then `curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/...`. The token expires after 15 minutes by default (Access Token Expiry (min) in `/admin/settings/auth`). A fresh one means `make smoke-auth` and `browser_close` again, then the `TOKEN=` line again, since the shell keeps the old value.
 
 From the page, borrow the header the app sends, and return only the result:
 
@@ -64,7 +65,7 @@ Per-minute rate limits apply to a smoke too. A scripted walk over search answers
 
 ## Maps
 
-Map tiles paint only in a visible browser. A blank map in a hidden Chrome tab proves nothing, so verify map rendering in Playwright. Vector tiles load from `/tiles/.../{z}/{x}/{y}.pbf` and raster tiles from `/raster-tiles/...`; in dev the tile URLs may point at the API port rather than `/api`. Filter `browser_network_requests` on `tiles/` and expect 200 (204 is an empty tile, which is fine where there is no data). Then screenshot the map element and look at it: a canvas with only the basemap, or nothing, is a finding.
+Map tiles paint only in a visible browser. A blank map in a hidden Chrome tab proves nothing, so verify map rendering in Playwright. Vector tiles load from `/tiles/.../{z}/{x}/{y}.pbf` and raster tiles from `/raster-tiles/...`; in dev the tile URLs may point at the API port rather than `/api`. Filter `browser_network_requests` on `tiles/` and expect 200 (204 is an empty tile, which is fine where there is no data). Then screenshot the map element and look at it: a blank canvas is a finding, and so is one with only the basemap where the extent should show features.
 
 ## Uploads
 
@@ -114,7 +115,7 @@ The dev catalog is demo content, so a check that imports, re-uploads or edits wo
 - Map sharing needs a `public` map; otherwise `POST /api/maps/{id}/share/` answers 400. `GET /api/maps/{id}/share/`, and a POST while a link is live, return the token hint, not the raw token. To get a raw token, `DELETE /api/maps/{id}/share/` first, then POST. The DELETE also revokes the map's embed tokens (`/api/maps/{id}/embed-tokens/`), so embeds of that map stop working until new ones are created.
 - A story reads at `/stories/{id}` and edits at `/stories/{id}/edit`. Copy one with `POST /api/stories/{id}/duplicate` and delete the copy afterwards.
 - A relationship reports `broken` from the dataset's stored `column_info`, not the live table.
-- Register Table reads `GET /api/ingest/discover/`, which lists unregistered tables, views, materialized views and foreign tables in `data` with their `kind`. `POST /api/ingest/register/` takes `{table_name, title}` (optional `summary` and `visibility`; the table must be in the `data` schema), and `POST /api/ingest/register/bulk/` takes `{"tables": [{table_name, title}, ...]}` and reports each refusal's `refusal_code`. A view, materialized view or foreign table needs its own `geom_4326` column to register. Create the source tables with psql under a `smoke`-prefixed name.
+- Register Table reads `GET /api/ingest/discover/`, which lists unregistered tables, views, materialized views and foreign tables in `data` with their `kind`. `POST /api/ingest/register/` takes `{table_name, title}` (optional `summary` and `visibility`; the table must be in the `data` schema), and `POST /api/ingest/register/bulk/` takes `{"tables": [{table_name, title}, ...]}` and reports each refusal's `refusal_code`. A view, materialized view or foreign table registers only when it has its own `geom_4326` column and selects an integer `gid` that names one row each and doesn't change, such as its base table's key; GeoLens can add `gid` only to a table. Create the source tables with psql under a `smoke`-prefixed name.
 - An analysis output is `POST /api/datasets/{id}/analysis/preview/` with `{"operation": "centroid"}` (or `buffer` with `distance_meters`, and others), then `POST /api/datasets/{id}/analysis/materialize/` with the same and a `title`; poll `GET /api/jobs/{job_id}` until `complete`, which names the new `dataset_id`.
 - A throwaway user is `POST /api/admin/users/` with `{username, password, role}` as an admin. `role` is `admin`, `editor` or `viewer` and defaults to `viewer`. The password must meet the stack's policy and fit in 72 UTF-8 bytes; the defaults are 12 characters from three of the four character classes (`PASSWORD_MIN_LENGTH`, `PASSWORD_REQUIRE_CLASSES`). For API calls as that user, `POST /api/auth/login` with a form-encoded `username` and `password` returns its tokens in the response. It counts against the sign-in limit. Send it without the `X-GeoLens-Auth-Mode: cookie` header the web app adds: with that header the response replaces the browser's refresh cookie, and without it the open browser stays signed in as the admin.
 
