@@ -68,7 +68,7 @@ def test_schema_is_a_packaged_cli_resource_with_stable_identity() -> None:
 
     assert resource.is_file()
     assert manifest_schema()["$id"] == (
-        "https://schemas.getgeolens.com/geolens-manifest/v1/schema.json"
+        "https://getgeolens.com/schemas/geolens-manifest/v1/schema.json"
     )
 
 

@@ -87,7 +87,7 @@ def test_schema_command_exports_packaged_schema(
     schema = json.loads(output.read_text(encoding="utf-8"))
     assert (
         schema["$id"]
-        == "https://schemas.getgeolens.com/geolens-manifest/v1/schema.json"
+        == "https://getgeolens.com/schemas/geolens-manifest/v1/schema.json"
     )
     assert schema["properties"]["manifest_version"]["const"] == "1"
 
