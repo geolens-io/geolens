@@ -51,6 +51,7 @@ from app.platform.jobs.models import (
 )
 from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
+    KEY_NOT_WRITABLE,
     ManifestEntryRefused,
     attach_unchanged_entry,
     raster_not_replaced_message,
@@ -91,6 +92,7 @@ from app.processing.ingest.manifest_schemas import (
     ManifestApplyRequest,
     ManifestApplyResponse,
     ManifestDataset,
+    ManifestMessage,
 )
 from app.processing.ingest.manifest_sources import (
     ManifestPreparedSource,
@@ -570,6 +572,23 @@ MANIFEST_KEY_NOT_OWNED = (
 )
 
 
+def _key_not_owned() -> ManifestEntryRefused:
+    """A050 with the one wording every not-owned refusal shares."""
+    return ManifestEntryRefused(
+        [
+            ManifestMessage(
+                code=KEY_NOT_WRITABLE,
+                severity="error",
+                message=MANIFEST_KEY_NOT_OWNED,
+                fix=(
+                    "Publish as new with a new key, or ask an admin to transfer "
+                    "the dataset to you."
+                ),
+            )
+        ]
+    )
+
+
 async def _admit_key_dataset(db: AsyncSession, dataset: Any, user: Identity) -> None:
     """Admit the caller to the dataset a manifest key already names.
 
@@ -585,13 +604,13 @@ async def _admit_key_dataset(db: AsyncSession, dataset: Any, user: Identity) -> 
     try:
         await db.refresh(dataset.record, attribute_names=["created_by"])
     except InvalidRequestError as exc:
-        raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED) from exc
+        raise _key_not_owned() from exc
     if dataset.record.created_by != user.id:
-        raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED)
+        raise _key_not_owned()
     try:
         await check_dataset_write_access(db, dataset, dataset.id, user)
     except HTTPException as exc:
-        raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED) from exc
+        raise _key_not_owned() from exc
 
 
 def _skip_result_for_in_flight(
@@ -670,7 +689,7 @@ async def _classify_dataset(
         # an accept queued learns whether an entry matches someone else's job.
         if in_flight.created_by != user.id:
             if not accepted_run_retried(user, fields, fingerprint, in_flight):
-                raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED)
+                raise _key_not_owned()
             return "skip_accepted", prepared, in_flight, None, fingerprint
         in_flight_fingerprint = (in_flight.user_metadata or {}).get(
             MANIFEST_FINGERPRINT_METADATA_KEY
@@ -739,7 +758,7 @@ async def _admit_refresh_run(
     await db.refresh(dataset, attribute_names=["source_format"])
     await db.refresh(dataset.record, attribute_names=["created_by"])
     if dataset.record.created_by != user.id:
-        raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED)
+        raise _key_not_owned()
     try:
         _refuse_publish_key_irreversible_replace(db, dataset)
     except HTTPException as exc:
@@ -1305,7 +1324,7 @@ async def _reserve_or_settle_entry(
 
     if classification == "skip_complete" and job is not None:
         if existing_dataset is None:
-            raise ManifestSourceError(MANIFEST_KEY_NOT_OWNED)
+            raise _key_not_owned()
         await _admit_key_dataset(db, existing_dataset, user)
         await attach_unchanged_entry(
             db, dataset, user, fields, existing_dataset.id, dry_run=request.dry_run
@@ -1483,8 +1502,10 @@ async def apply_manifest(
             await db.rollback()
             results.append(_error_result(dataset, exc))
 
-    for result in results if request.manifest_version == "2" else ():
-        result.messages = result.messages or []
+    for result in results:
+        result.messages = (
+            (result.messages or []) if request.manifest_version == "2" else None
+        )
     maps = await run_manifest_maps(db, request, caller, results, http_request)
     if request.manifest_version == "2":
         await describe_results(db, request, caller, http_request, results, maps)

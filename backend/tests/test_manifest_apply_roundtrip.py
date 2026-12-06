@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,9 +60,11 @@ def _dataset_payload(
     }
 
 
-def _manifest_payload(*datasets: dict, dry_run: bool = False) -> dict:
-    return {
-        "manifest_version": "1",
+def _manifest_payload(
+    *datasets: dict, dry_run: bool = False, version: str = "1"
+) -> dict:
+    payload = {
+        "manifest_version": version,
         "catalog": {
             "title": "Round-trip manifest catalog",
             "organization": "Manifest QA",
@@ -69,6 +72,9 @@ def _manifest_payload(*datasets: dict, dry_run: bool = False) -> dict:
         "datasets": list(datasets),
         "dry_run": dry_run,
     }
+    if version == "2":
+        payload["client"] = {"id": "roundtrip-test", "version": "1"}
+    return payload
 
 
 async def _admin_user(session) -> User:
@@ -694,7 +700,7 @@ class TestManifestApplyEndpointRoundTrip:
         await test_db_session.commit()
         before_jobs = await test_db_session.scalar(select(func.count(IngestJob.id)))
 
-        for dry_run in (True, False):
+        for dry_run, version in itertools.product((True, False), ("1", "2")):
             with (
                 patch("app.platform.security.validate_url_for_ssrf", new=AsyncMock()),
                 patch(
@@ -704,12 +710,14 @@ class TestManifestApplyEndpointRoundTrip:
             ):
                 response = await client.post(
                     "/ingest/manifest/apply",
-                    json=_manifest_payload(admin_entry, in_flight, dry_run=dry_run),
+                    json=_manifest_payload(
+                        admin_entry, in_flight, dry_run=dry_run, version=version
+                    ),
                     headers=admin_auth_header,
                 )
                 skip = await client.post(
                     "/ingest/manifest/apply",
-                    json=_manifest_payload(held, dry_run=dry_run),
+                    json=_manifest_payload(held, dry_run=dry_run, version=version),
                     headers=admin_auth_header,
                 )
             assert response.status_code == 200
@@ -719,6 +727,13 @@ class TestManifestApplyEndpointRoundTrip:
             for entry in entries:
                 assert entry["action"] == "error", entry
                 assert entry["message"] == MANIFEST_KEY_NOT_OWNED
+                if version == "1":
+                    assert "messages" not in entry
+                else:
+                    assert [
+                        (m["code"], m["severity"], m["message"])
+                        for m in entry["messages"]
+                    ] == [("A050", "error", MANIFEST_KEY_NOT_OWNED)]
                 assert entry.get("dataset_id") is None
                 assert entry.get("job_id") is None
             reupload.assert_not_awaited()
@@ -777,12 +792,18 @@ class TestManifestApplyEndpointRoundTrip:
         with patch("app.platform.security.validate_url_for_ssrf", new=AsyncMock()):
             response = await client.post(
                 "/ingest/manifest/apply",
-                json=_manifest_payload(*payloads, dry_run=True),
+                json=_manifest_payload(*payloads, dry_run=True, version="2"),
                 headers=editor_auth_header,
             )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         messages = {entry["message"] for entry in response.json()["results"]}
         assert messages == {MANIFEST_KEY_NOT_OWNED}
+        coded = {
+            tuple((m["code"], m["message"], m["fix"]) for m in entry["messages"])
+            for entry in response.json()["results"]
+        }
+        assert len(coded) == 1
+        assert next(iter(coded))[0][0] == "A050"
 
 
 class TestManifestCompletedDatasetRoundTrip:

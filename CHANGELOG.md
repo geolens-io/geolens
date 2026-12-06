@@ -13,6 +13,10 @@ and releases use semantic versioning.
   schemas now name `$id`s on getgeolens.com, where they are served, instead of
   a host that never resolved. The schema contents are unchanged.
 
+### Fixed
+
+- A desktop publish refused because the dataset key belongs to someone else now carries code A050 in the entry's messages, as maps do, so a client can offer to publish as new.
+
 ## [1.36.0] - 2026-12-06
 
 1.36.0 adds three migrations, and each only adds. 0109 adds
