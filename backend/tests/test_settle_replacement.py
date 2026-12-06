@@ -962,14 +962,19 @@ def _in_order(steps: list[str], job_id: uuid.UUID, *, claim=None):
     import app.processing.ingest.publish_followups as publish_followups
 
     real_run_item = publish_followups._run_item
+    running_for: uuid.UUID | None = None
 
     async def _run_item(item, value, job_uuid, row, dataset):
-        if item == publish_followups._CATALOG_CACHE and job_uuid == job_id:
-            steps.append("purge")
-        return await real_run_item(item, value, job_uuid, row, dataset)
+        nonlocal running_for
+        outer, running_for = running_for, job_uuid
+        try:
+            return await real_run_item(item, value, job_uuid, row, dataset)
+        finally:
+            running_for = outer
 
     async def _purge():
-        return None
+        if running_for == job_id:
+            steps.append("purge")
 
     async def _notice(*, event_key, build):
         if build().data.get("job_id") == str(job_id):
