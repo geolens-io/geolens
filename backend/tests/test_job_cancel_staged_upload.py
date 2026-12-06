@@ -160,6 +160,7 @@ async def test_a_stalled_local_unlink_does_not_hold_the_cancel(
         assert not release.is_set()
     finally:
         release.set()
+        staged.unlink(missing_ok=True)
 
 
 async def test_a_manifest_claim_that_wins_the_race_keeps_the_file(
