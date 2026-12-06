@@ -1296,6 +1296,16 @@ describe('legendFacts for styles GeoLibre publishes', () => {
     expect(legendFacts(layer)?.classes).toEqual([categories('type', [{ color: '#e41a1c', label: 'Capital city' }, other('#999999')])]);
   });
 
+  it('leaves out the fallback when the else rule is off and the rules name their values first', () => {
+    const layer = cities(
+      ['case', ['==', 'capital', ['get', 'type']], '#e41a1c', ['==', 'port', ['get', 'type']], '#377eb8', '#999999'],
+      { filter: ['any', ['==', 'capital', ['get', 'type']], ['==', 'port', ['get', 'type']]] },
+    );
+    expect(legendFacts(layer)?.classes).toEqual([
+      categories('type', [{ color: '#e41a1c', label: 'Capital city' }, { color: '#377eb8', label: 'port' }]),
+    ]);
+  });
+
   it.each([
     ['rules on two fields', ['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'country'], 'NZ'], '#377eb8', '#999999']],
     ['a rule that is not an equality', ['case', ['>', ['get', 'pop'], 1000000], '#e41a1c', '#999999']],
@@ -1318,6 +1328,19 @@ describe('legendFacts for builder styles that share these paths', () => {
       },
     });
     expect(legendFacts(layer)?.classes).toBeNull();
+  });
+
+  it('keeps a geometry test when no geometry is stored, since polygons may take its other branch', () => {
+    const layer = savedLayer({
+      dataset_geometry_type: null,
+      paint: {
+        'line-color': ['case', ['==', ['geometry-type'], 'Polygon'], '#3388ff',
+          ['match', ['to-string', ['get', 'kind']], 'ridge', '#d7191c', 'trench', '#2c7bb6', '#3388ff']],
+        'line-width': 2,
+      },
+    });
+    expect(legendFacts(layer)?.classes).toBeNull();
+    expect(legendFacts(toSharedLayer(layer))?.classes).toBeNull();
   });
 
   it("keeps a geometry test on the layer's own geometry, which some features may pass", () => {

@@ -471,8 +471,9 @@ function isNumberAccessor(value: unknown, column: string): boolean {
 }
 
 /**
- * The values a layer filter lets through on `column`, from an `==` or a literal
- * `in` on it, alone or inside `all`; null when the filter names none.
+ * The values a layer filter lets through on `column`, from an `==` (either way
+ * round) or a literal `in` on it, alone or inside `all` or `any`; null when the
+ * filter names none.
  */
 function filteredValues(
   filter: unknown,
@@ -500,6 +501,8 @@ function filteredValues(
     // MapLibre turns a null into 0 before any fallback, so a zero comparison admits null.
     return operand === 0 && !excludesNull ? [0, null] : [operand];
   }
+  const test = equalityTest(filter);
+  if (test !== null && test.column === column) return [test.value];
   if (getColumn(input) !== column) return null;
   if (op === '==' && isLiteral(operand)) return [operand];
   if (op === 'in' && Array.isArray(operand) && operand[0] === 'literal' && Array.isArray(operand[1])) return operand[1];
@@ -610,8 +613,8 @@ function lineColor(linePaint: Record<string, unknown>): unknown {
 
 /**
  * The branch `['case', ['==', ['geometry-type'], type], branch, otherwise]` takes
- * for every feature of a layer whose geometry is of another family than `type`;
- * any other value as it is.
+ * for every feature of a layer whose stored geometry is of another family than
+ * `type`; any other value as it is, including when no geometry is stored.
  */
 function unwrapGeometryTest(value: unknown, geometry: string | null): unknown {
   if (!Array.isArray(value) || value[0] !== 'case' || value.length !== 4) return value;
@@ -623,12 +626,19 @@ function unwrapGeometryTest(value: unknown, geometry: string | null): unknown {
   return testsOtherFamily ? otherwise : value;
 }
 
-/** The colour a layer's features draw with; for a mixed layer, the one its fills, lines and points share, if any. */
-function drawnColor(paint: Record<string, unknown>, kind: LayerAdapter['type'], geometry: string | null): unknown {
+/**
+ * The colour a layer's features draw with; for a mixed layer, the one its fills,
+ * lines and points share, if any. A geometry inferred from the paint alone can't
+ * rule out features of another family, so only a stored one settles a geometry test.
+ */
+function drawnColor(layer: LegendLayer, kind: LayerAdapter['type']): unknown {
+  const paint = layer.paint ?? {};
+  const stored = layer.dataset_geometry_type ?? layer.geometry_type ?? null;
+  const geometry = inferGeometryType(paint, stored);
   if (kind !== 'mixed') {
     const property = getColorProperty(geometry);
-    if (property === 'line-color') return unwrapGeometryTest(lineColor(paint), geometry);
-    return unwrapGeometryTest(property === 'fill-color' ? fillColor(paint) : paint[property], geometry);
+    if (property === 'line-color') return unwrapGeometryTest(lineColor(paint), stored);
+    return unwrapGeometryTest(property === 'fill-color' ? fillColor(paint) : paint[property], stored);
   }
   const [fill, ...others] = [
     fillColor(resolveMixedFillPaint(paint)),
@@ -666,7 +676,7 @@ function classesFor(
   if (!CLASSED_KINDS.has(kind)) return null;
   const config = layer.style_config ?? {};
   const paint = layer.paint ?? {};
-  const color = drawnColor(paint, kind, inferGeometryType(paint, layer.dataset_geometry_type ?? layer.geometry_type));
+  const color = drawnColor(layer, kind);
   const match = colorCategories(color);
   const steps = match ? null : colorSteps(color);
   // Colour steps on zoom or a transformed input have no column, and list nothing.
@@ -684,7 +694,7 @@ function classesFor(
   if (!sized) return colors && [colors];
   // A colour step on the size column at the size breaks, over sizes that step there
   // too, gives each size class one colour, so the legend lists one classification.
-  const colorsEachSize = listed !== null && listed.isStep && !sized.stops && listed.column === sized.column
+  const colorsEachSize = listed !== null && listed.isStep && listed.column === sized.column
     && sameValues(listed.breaks, sized.breaks)
     && (sized.painted || sizeStepsMatch(sized.expression, sized.column, sized.breaks));
   // A ramp's first colour stands in for the sizes; one category's colour would claim them all.
@@ -841,8 +851,7 @@ export function categoryColors(layer: LegendLayer): { column: string; colorOf: (
   if (!legendFacts(layer)) return null;
   const kind = drawsAs(layer);
   if (!CLASSED_KINDS.has(kind)) return null;
-  const paint = layer.paint ?? {};
-  const match = colorCategories(drawnColor(paint, kind, inferGeometryType(paint, layer.dataset_geometry_type ?? layer.geometry_type)));
+  const match = colorCategories(drawnColor(layer, kind));
   if (!match) return null;
   return {
     column: match.column,
