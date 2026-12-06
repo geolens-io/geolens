@@ -954,19 +954,30 @@ async def _origin(seed: _Seed) -> tuple:
         )
 
 
-def _in_order(steps: list[str], *, claim=None):
-    """Patch the catalog purge and the notice to record their order."""
+def _in_order(steps: list[str], job_id: uuid.UUID, *, claim=None):
+    """Patch the catalog purge and the notice to record their order for ``job_id``.
+
+    Steps for other jobs, which a sweep also runs, are not recorded.
+    """
+    import app.processing.ingest.publish_followups as publish_followups
+
+    real_run_item = publish_followups._run_item
+
+    async def _run_item(item, value, job_uuid, row, dataset):
+        if item == publish_followups._CATALOG_CACHE and job_uuid == job_id:
+            steps.append("purge")
+        return await real_run_item(item, value, job_uuid, row, dataset)
 
     async def _purge():
-        steps.append("purge")
+        return None
 
     async def _notice(*, event_key, build):
-        steps.append(event_key)
+        if build().data.get("job_id") == str(job_id):
+            steps.append(event_key)
 
     patches = [
-        patch(
-            "app.processing.ingest.publish_followups.invalidate_catalog_cache", _purge
-        ),
+        patch.object(publish_followups, "_run_item", _run_item),
+        patch.object(publish_followups, "invalidate_catalog_cache", _purge),
         patch("app.platform.notifications.events.emit_event_safe", _notice),
     ]
     if claim is not None:
@@ -979,7 +990,10 @@ def _in_order(steps: list[str], *, claim=None):
 async def test_a_stamped_failure_purges_the_catalog_before_its_notice(seed) -> None:
     """A failure that stamps the origin's health purges the catalog before ingest_failed goes out."""
     steps: list[str] = []
-    with _in_order(steps), pytest.raises(RuntimeError, match="fetch failed"):
+    with (
+        _in_order(steps, seed.job_id),
+        pytest.raises(RuntimeError, match="fetch failed"),
+    ):
         await _settle(_Fake(seed, fail_at="fetch", failure=await _missing(seed)))
 
     assert steps == ["purge", "ingest_failed"]
@@ -994,7 +1008,7 @@ async def test_a_stamped_failure_whose_acknowledgement_is_lost_still_purges_firs
     steps: list[str] = []
     lost = _LostAcknowledgement(seed.job_id, "failed", failure("dropped"))
     with (
-        _in_order(steps),
+        _in_order(steps, seed.job_id),
         lost.installed(),
         pytest.raises((RuntimeError, asyncio.CancelledError)),
     ):
@@ -1012,7 +1026,7 @@ async def test_a_follow_up_call_that_breaks_leaves_the_purge_and_notice_to_the_s
     steps: list[str] = []
     claim = AsyncMock(side_effect=claim_error("the claim broke"))
     with (
-        _in_order(steps, claim=claim),
+        _in_order(steps, seed.job_id, claim=claim),
         pytest.raises((RuntimeError, asyncio.CancelledError)),
     ):
         await _settle(_Fake(seed, fail_at="fetch", failure=await _missing(seed)))
@@ -1020,7 +1034,7 @@ async def test_a_follow_up_call_that_breaks_leaves_the_purge_and_notice_to_the_s
     assert steps == []
     claim.assert_awaited_once()
     await _end_lease(seed.job_id)
-    with _in_order(steps):
+    with _in_order(steps, seed.job_id):
         await run_owed_publish_followups()
     assert steps == ["purge", "ingest_failed"]
     assert not await _owes_followups(seed)
