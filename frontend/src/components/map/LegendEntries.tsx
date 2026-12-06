@@ -1,7 +1,7 @@
 import { Fragment, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
-import { breakLabel } from '@/lib/legend-utils';
+import { breakLabel, formatBreakValue } from '@/lib/legend-utils';
 import { patternPreviewStyle } from '@/lib/fill-pattern-preview';
 import { rampGradient } from './legend-facts';
 import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
@@ -150,6 +150,7 @@ export function GeometrySwatch({ geometryType, color, style: s }: GeometrySwatch
 interface ClassListProps {
   items: LegendClasses['items'];
   breaks: number[];
+  stops?: number[];
   geometryType?: string | null;
   style?: LegendSwatch | null;
   /** The label of the class every other value falls in. */
@@ -173,8 +174,13 @@ function ColorClassList({ items, breaks, geometryType, style: s, otherLabel }: C
   );
 }
 
+/** A size item's label: the value a continuous size draws it at, else its class range. */
+function sizeLabel(i: number, breaks: number[], stops?: number[]): string {
+  return stops ? formatBreakValue(stops[i]) : breakLabel(i, breaks);
+}
+
 /** Radius classes as circles of each class's size. */
-function RadiusClassList({ items, breaks, style: s }: ClassListProps) {
+function RadiusClassList({ items, breaks, stops, style: s }: ClassListProps) {
   const opacityStyle = swatchOpacityStyle(s);
   const fit = haloFit(items, s);
   return (
@@ -195,7 +201,7 @@ function RadiusClassList({ items, breaks, style: s }: ClassListProps) {
               {...ringProps(s)}
             />
           </svg>
-          <span className="text-muted-foreground min-w-0 break-words" title={breakLabel(i, breaks)}>{breakLabel(i, breaks)}</span>
+          <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}
     </ul>
@@ -203,7 +209,7 @@ function RadiusClassList({ items, breaks, style: s }: ClassListProps) {
 }
 
 /** Width classes as lines of each class's width. */
-function WidthClassList({ items, breaks, style: s }: ClassListProps) {
+function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
   const opacityStyle = swatchOpacityStyle(s);
   return (
     <ul className="space-y-0.5">
@@ -218,7 +224,7 @@ function WidthClassList({ items, breaks, style: s }: ClassListProps) {
             )}
             <line x1="0" y1="8" x2="24" y2="8" stroke={item.color} strokeOpacity={s?.fillOpacity} strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" />
           </svg>
-          <span className="text-muted-foreground min-w-0 break-words" title={breakLabel(i, breaks)}>{breakLabel(i, breaks)}</span>
+          <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}
     </ul>
@@ -256,6 +262,7 @@ export const LegendClassesList = memo(function LegendClassesList({ classes, geom
             <ClassList
               items={entry.items}
               breaks={entry.breaks}
+              stops={entry.stops}
               geometryType={geometryType}
               style={style}
               otherLabel={t('viewer.legend.other')}

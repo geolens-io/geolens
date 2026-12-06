@@ -10,6 +10,16 @@ describe('categoryColors', () => {
     expect(['R', 'C', 'I'].map((value) => colors.colorOf(value))).toEqual(['#66c2a5', '#fc8d62', '#8da0cb']);
   });
 
+  it('gives each value a GeoLibre rule tests for the colour of the first rule that catches it', () => {
+    const layer = toSharedLayer({
+      ...SAVED_LAYERS.point,
+      paint: { 'circle-color': ['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'type'], 'capital'], '#000000', '#999999'] },
+    });
+    const colors = categoryColors(layer)!;
+    expect(colors.column).toBe('type');
+    expect(['capital', 'town', null].map((value) => colors.colorOf(value))).toEqual(['#e41a1c', '#999999', '#999999']);
+  });
+
   it('gives a value the paint does not list the fallback colour, as the map does', () => {
     expect(categoryColors(zones)!.colorOf('X')).toBe('#cccccc');
     expect(categoryColors(zones)!.colorOf(null)).toBe('#cccccc');
