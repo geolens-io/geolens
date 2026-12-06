@@ -243,6 +243,10 @@ and ports it expects. Each [release](https://github.com/geolens-io/geolens/relea
 `SHA256SUMS` file for checking `install.sh` before you run it. To build from source instead, clone
 the repository and run `bash scripts/install.sh`; the first build takes 5-10 minutes.
 
+On AWS, the free [GeoLens image on AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-gsitzygpjp2li)
+starts the same stack on an EC2 instance at first boot, with nothing to install.
+[Install on AWS](https://docs.getgeolens.com/guides/quickstart/install-on-aws/) covers launching it.
+
 Newer releases also include `install.sh.intoto.jsonl`, a signed build provenance record, unless
 signing it failed for that release. The checksum file can only show that a download wasn't
 corrupted, because it ships in the same release. The provenance shows that `install.sh` came from
