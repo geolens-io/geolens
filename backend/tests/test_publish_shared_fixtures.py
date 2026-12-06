@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import operator
 import re
 from pathlib import Path
 
@@ -211,13 +212,13 @@ def _evaluate(expression, properties: dict):
     if op == "all":
         return all(value(index) for index in range(len(args)))
     if op in {"==", "!=", "<", ">="}:
-        left, right = value(0), value(1)
-        return {
-            "==": left == right,
-            "!=": left != right,
-            "<": left < right,
-            ">=": left >= right,
+        compare = {
+            "==": operator.eq,
+            "!=": operator.ne,
+            "<": operator.lt,
+            ">=": operator.ge,
         }[op]
+        return compare(value(0), value(1))
     if op == "case":
         for index in range(0, len(args) - 1, 2):
             if value(index):
@@ -240,3 +241,12 @@ def test_rule_based_case_sends_a_null_height_to_the_fallback(properties, colour)
     case = next(c for c in CASES if c["id"] == "polygon_rule_based_fallback")
     fill = case["layer"]["paint"]["fill-color"]
     assert _evaluate(fill, properties) == colour
+
+
+def test_a_null_colour_is_the_colour_a_null_value_draws():
+    cases = [c for c in CASES if "nullColor" in (c["layer"]["style_config"] or {})]
+    assert cases
+    for case in cases:
+        prop = PAINT_PREFIX[case["geometry"]] + "color"
+        colour = _evaluate(case["layer"]["paint"][prop], {})
+        assert colour == case["layer"]["style_config"]["nullColor"], case["id"]

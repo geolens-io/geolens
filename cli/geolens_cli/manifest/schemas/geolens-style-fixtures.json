@@ -85,7 +85,7 @@
     },
     {
       "id": "polygon_graduated_color",
-      "intent": "Fill colour in four classes of a numeric field with manual breaks, grey for null.",
+      "intent": "Fill colour in four classes of a numeric field with manual breaks, and a chosen colour for null.",
       "geometry": "polygon",
       "fields": ["density"],
       "layer": {
@@ -97,6 +97,7 @@
           "method": "manual",
           "breaks": [100, 500, 2000],
           "colors": ["#fee5d9", "#fcae91", "#fb6a4a", "#cb181d"],
+          "nullColor": "#d9d9d9",
           "target": "color",
           "builder": {"outline_color": "#ffffff", "outline_width": 0.5}
         },
@@ -104,7 +105,7 @@
           "fill-color": [
             "case",
             ["==", ["get", "density"], null],
-            "#cccccc",
+            "#d9d9d9",
             ["step", ["get", "density"], "#fee5d9", 100, "#fcae91", 500, "#fb6a4a", 2000, "#cb181d"]
           ],
           "fill-opacity": 0.8
