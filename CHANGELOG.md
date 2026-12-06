@@ -7,6 +7,10 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Publishing clients get two shared files next to the publish manifest v2 schema. `publish_loss_kinds.json` lists the kind names a client writes to a map's `loss_report`, with each kind's scope, what it means, what still publishes, the related server code where there is one and the clients that declare it; it keeps the 16 names GeoLibre has released and adds `non_spatial_layer` and `scale_range_clamped`, which the QGIS plugin declares. `publish_style_fixtures.json` holds 11 vector styling cases, each a map layer's `style_config`, `paint`, labels and zoom range as the builder keeps them, for client tests to compare against. The CLI ships them as `cli/geolens_cli/manifest/schemas/geolens-loss-kinds.json` and `cli/geolens_cli/manifest/schemas/geolens-style-fixtures.json`. The server still accepts any loss kind.
+
 ### Changed
 
 - The CLI's v1 manifest schema and its ArcGIS inventory and migration plan

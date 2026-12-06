@@ -1,0 +1,151 @@
+{
+  "$comment": "SPDX-License-Identifier: Apache-2.0 OR MIT. Loss kinds for the loss_report of a publish manifest v2 map. Desktop and web publishing clients may vendor this file under either licence.",
+  "title": "GeoLens publish loss kinds",
+  "description": "The kind names publishing clients write to a map's loss_report items, so every client names the same loss the same way. GeoLens stores a kind as free text, checks none of them, and writes each item to the map's notes as 'path: kind (detail)'. A listed name is never renamed. A client may send a kind that isn't listed; propose it here once a second client needs it. related_code is the server message code for the same situation, where there is one. used_by lists the clients whose code declares the kind; a client may declare a kind before it sends one. Codes such as A050, A053, A059 and A070 are server messages in the apply response, not loss kinds.",
+  "kinds": [
+    {
+      "name": "unsupported_layer",
+      "scope": "layer",
+      "meaning": "GeoLens can't hold the layer: maps can't show its type, or its raster URL carries credentials that GeoLens would store and show.",
+      "still_publishes": "The rest of the map; the layer is left out.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "external_layer",
+      "scope": "layer",
+      "meaning": "The layer reads tiles or a service that GeoLens doesn't host.",
+      "still_publishes": "The rest of the map; the layer is left out.",
+      "related_code": null,
+      "used_by": ["geolibre", "qgis-geolens-plugin"]
+    },
+    {
+      "name": "local_raster",
+      "scope": "layer",
+      "meaning": "The raster is a local file, which the server can't fetch; GeoLens imports a raster from an http(s) COG URL.",
+      "still_publishes": "The rest of the map; the layer is left out.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "no_features",
+      "scope": "layer",
+      "meaning": "The project holds no features for the layer, so there is nothing to upload.",
+      "still_publishes": "The rest of the map; the layer is left out.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "mixed_geometry",
+      "scope": "layer",
+      "meaning": "The layer mixes points, lines and polygons, and a GeoLens layer is styled for one geometry type.",
+      "still_publishes": "Every feature, styled for the most common geometry type.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "symbol_style",
+      "scope": "layer",
+      "meaning": "Symbol settings GeoLens has no counterpart for, such as fill patterns, marker symbols, 3D, blend modes or sizes in map units, are dropped or approximated.",
+      "still_publishes": "The layer, drawn with the closest styling GeoLens has.",
+      "related_code": null,
+      "used_by": ["geolibre", "geolens-arcgis-import"]
+    },
+    {
+      "name": "label_style",
+      "scope": "layer",
+      "meaning": "Label settings GeoLens can't represent, such as text expressions, rotation, letter case, number formats or data-defined properties, are dropped.",
+      "still_publishes": "Labels from one field, with their size, colours, halo, placement and zoom range. Labels built only from an expression publish no labels.",
+      "related_code": null,
+      "used_by": ["geolibre", "geolens-arcgis-import"]
+    },
+    {
+      "name": "rule_style",
+      "scope": "layer",
+      "meaning": "Rules that can't become a categorical style on one field, such as equality rules with their own zoom range, stroke, opacity or radius, are published as one colour expression, without per-rule zoom ranges or symbol overrides.",
+      "still_publishes": "Each rule's colour, with a fallback colour for features no rule matches.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "computed_fields",
+      "scope": "layer",
+      "meaning": "Joined or computed fields are uploaded as their current values and no longer follow their source.",
+      "still_publishes": "Every feature, with those fields as they were at publish time.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "nested_group",
+      "scope": "layer",
+      "meaning": "A group inside a group is folded into its top-level group, because a GeoLens map has one level of folders.",
+      "still_publishes": "The layer, in the top-level folder, with the groups' visibility and opacity applied to it.",
+      "related_code": null,
+      "used_by": ["geolibre", "qgis-geolens-plugin", "geolens-arcgis-import"]
+    },
+    {
+      "name": "raster_style",
+      "scope": "layer",
+      "meaning": "Raster display settings GeoLens doesn't keep, such as a band combination or a value range, are dropped.",
+      "still_publishes": "The raster, with GeoLens's default display.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "basemap",
+      "scope": "map",
+      "meaning": "The project's basemap is hidden or has no exact match among the server's basemaps.",
+      "still_publishes": "The map, on the server's default basemap.",
+      "related_code": null,
+      "used_by": ["geolibre", "geolens-arcgis-import"]
+    },
+    {
+      "name": "excluded_field",
+      "scope": "field",
+      "meaning": "Fields the user excluded aren't uploaded, and styling, labels or filters that read them are left out; a layer that points at an existing GeoLens dataset uploads nothing, so the fields stay in that dataset.",
+      "still_publishes": "The layer, without those fields and without the styling that reads them.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "server_dataset",
+      "scope": "layer",
+      "meaning": "The layer came from a dataset on the same GeoLens server, so the map points at that dataset instead of uploading a copy; a partial load or unsaved edits in the project aren't published.",
+      "still_publishes": "The layer, drawing the whole dataset as it is on the server.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "upload_failed",
+      "scope": "layer",
+      "meaning": "The layer's upload failed, so its dataset wasn't created or replaced.",
+      "still_publishes": "The rest of the map.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "publish_failed",
+      "scope": "layer",
+      "meaning": "Reserved: GeoLibre declares this kind and sends none today. Settle its meaning here before a client sends it.",
+      "still_publishes": "Not settled.",
+      "related_code": null,
+      "used_by": ["geolibre"]
+    },
+    {
+      "name": "non_spatial_layer",
+      "scope": "layer",
+      "meaning": "The layer is a table without geometry, so its map layer draws nothing.",
+      "still_publishes": "The table's rows as a dataset, and a map layer that draws nothing.",
+      "related_code": "A032",
+      "used_by": ["qgis-geolens-plugin"]
+    },
+    {
+      "name": "scale_range_clamped",
+      "scope": "layer",
+      "meaning": "A scale-based visibility limit lies wholly outside GeoLens's zoom range of 0 to 24, a minimum zoom above 24 or a maximum zoom below 0, so it is moved to the range's edge. A minimum zoom at or below 0 or a maximum zoom at or above 24 limits nothing in GeoLens and is dropped without this loss.",
+      "still_publishes": "The layer, with its zoom limits inside 0 to 24.",
+      "related_code": null,
+      "used_by": ["qgis-geolens-plugin"]
+    }
+  ]
+}
