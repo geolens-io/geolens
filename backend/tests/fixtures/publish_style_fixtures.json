@@ -114,7 +114,7 @@
     },
     {
       "id": "point_graduated_size",
-      "intent": "Circle radius in four classes of a numeric field, one colour, nothing drawn for null.",
+      "intent": "Circle radius in four classes of a numeric field, one colour; a null value gets radius 0, so only its stroke is drawn.",
       "geometry": "point",
       "fields": ["population"],
       "layer": {
@@ -155,8 +155,8 @@
           "textColor": "#1f2937",
           "haloColor": "#ffffff",
           "haloWidth": 1.5,
-          "textAnchor": "top",
-          "textOffset": [0, 0.8]
+          "textAnchor": "bottom",
+          "textOffset": [0, -0.8]
         }
       }
     },
