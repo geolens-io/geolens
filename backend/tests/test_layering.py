@@ -1359,7 +1359,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # submitter too, the updates a publish key may not make, the maps section's
     # results beside the datasets', and quota admission that credits a
     # replacement with the bytes it supersedes.
-    "backend/app/processing/ingest/manifest_service.py": 1512,
+    "backend/app/processing/ingest/manifest_service.py": 1517,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the

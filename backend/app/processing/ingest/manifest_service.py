@@ -580,7 +580,10 @@ def _key_not_owned() -> ManifestEntryRefused:
                 code=KEY_NOT_WRITABLE,
                 severity="error",
                 message=MANIFEST_KEY_NOT_OWNED,
-                fix="Publish as new, or have the dataset transferred to you.",
+                fix=(
+                    "Publish as new with a new key, or ask an admin to transfer "
+                    "the dataset to you."
+                ),
             )
         ]
     )
@@ -1499,8 +1502,10 @@ async def apply_manifest(
             await db.rollback()
             results.append(_error_result(dataset, exc))
 
-    for result in results if request.manifest_version == "2" else ():
-        result.messages = result.messages or []
+    for result in results:
+        result.messages = (
+            (result.messages or []) if request.manifest_version == "2" else None
+        )
     maps = await run_manifest_maps(db, request, caller, results, http_request)
     if request.manifest_version == "2":
         await describe_results(db, request, caller, http_request, results, maps)
