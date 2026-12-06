@@ -518,11 +518,6 @@ function columnIsNumeric(layer: LegendLayer, column: string): boolean {
 }
 
 /**
- * Categories from a colour `match`: each arm, then its fallback when a value the
- * filter lets through reaches it. Stored categories on its column lend their
- * labels, and one that no arm lists, in the fallback's colour, names the fallback.
- */
-/**
  * The stored category for each of a `case`'s values, in arm order. `==` tells 1
  * from "1", but a client may store every value as a string, so a category of
  * the same type wins, then one that reads the same, and each labels one arm.
@@ -536,6 +531,11 @@ function strictLabels(stored: NonNullable<StyleConfig['categories']>) {
   };
 }
 
+/**
+ * Categories from a colour `match`: each arm, then its fallback when a value the
+ * filter lets through reaches it. Stored categories on its column lend their
+ * labels, and one that no arm lists, in the fallback's colour, names the fallback.
+ */
 function categoricalClasses(match: MatchClasses, config: StyleConfig, layer: LegendLayer, title: string): LegendClasses {
   const stored = config.column === match.column && Array.isArray(config.categories) ? config.categories : [];
   // A paint that coerces its input matches a stored value of another type.
