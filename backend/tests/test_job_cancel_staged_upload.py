@@ -8,6 +8,7 @@ shares its file keeps it for the paths that already own it.
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from pathlib import Path
 
@@ -137,6 +138,28 @@ async def test_a_stalled_storage_delete_does_not_hold_the_cancel(
 
     assert resp.status_code == 200, resp.text
     assert await _status(test_db_session, job.id) == "cancelled"
+
+
+async def test_a_stalled_local_unlink_does_not_hold_the_cancel(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, monkeypatch
+):
+    job_id, staged = await _upload(client, admin_auth_header)
+    release = threading.Event()
+
+    def stalled_unlink(file_path, owner_id):
+        release.wait()
+
+    monkeypatch.setattr(jobs_router, "_unlink_own_staged_upload", stalled_unlink)
+    monkeypatch.setattr(jobs_router, "_STAGED_DELETE_TIMEOUT_SECONDS", 0.01)
+    try:
+        resp = await client.post(f"/jobs/{job_id}/cancel", headers=admin_auth_header)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "cancelled"
+        # The answer came while the unlink was still blocked.
+        assert not release.is_set()
+    finally:
+        release.set()
 
 
 async def test_a_manifest_claim_that_wins_the_race_keeps_the_file(

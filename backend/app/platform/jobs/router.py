@@ -8,6 +8,7 @@ import asyncio
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -17,7 +18,6 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
 from app.core.db.sqlstate import is_lock_conflict
 from app.core.dependencies import get_client_ip, get_db
@@ -101,8 +101,8 @@ from app.standards.ogc.errors import CONFLICT_RESPONSE, ERROR_RESPONSES_AUTH
 
 log = structlog.get_logger()
 
-# A cancel's staged-object delete is best-effort; past this, a cleanup pass
-# reaps the object instead.
+# A cancel's staged-file delete is best-effort; past this, the response goes
+# and a cleanup pass reaps the file if the delete never finishes.
 _STAGED_DELETE_TIMEOUT_SECONDS = 10
 
 # Contract: only these two keys may appear in temporal_parse_errors. The
@@ -1330,6 +1330,16 @@ def _unlink_own_staged_upload(file_path: str, job_id: uuid.UUID) -> None:
         staged.unlink(missing_ok=True)
 
 
+def _log_late_unlink_failure(unlink: asyncio.Future, *, job_id: uuid.UUID) -> None:
+    """Log an unlink that failed after the cancel stopped waiting for it."""
+    if not unlink.cancelled() and (exc := unlink.exception()) is not None:
+        log.warning(
+            "job_cancel_staged_upload_delete_failed",
+            job_id=str(job_id),
+            exc_info=exc,
+        )
+
+
 async def _delete_cancelled_upload(db: AsyncSession, job_id: uuid.UUID) -> None:
     """Delete the staged file of an upload cancelled before anything took it.
 
@@ -1370,7 +1380,19 @@ async def _delete_cancelled_upload(db: AsyncSession, job_id: uuid.UUID) -> None:
             async with asyncio.timeout(_STAGED_DELETE_TIMEOUT_SECONDS):
                 await get_storage().delete(resolve_current_storage_key(file_path))
             return
-        await run_in_thread_draining(_unlink_own_staged_upload, file_path, job_id)
+        # Not drained: the thread holds no descriptor and nothing here cleans
+        # up after it, so a stalled filesystem may keep it past the response.
+        unlink = asyncio.ensure_future(
+            asyncio.to_thread(_unlink_own_staged_upload, file_path, job_id)
+        )
+        try:
+            async with asyncio.timeout(_STAGED_DELETE_TIMEOUT_SECONDS):
+                await asyncio.shield(unlink)
+        finally:
+            if not unlink.done():
+                unlink.add_done_callback(
+                    partial(_log_late_unlink_failure, job_id=job_id)
+                )
     except Exception:  # broad: best-effort; a later cleanup pass reaps the file
         log.warning(
             "job_cancel_staged_upload_delete_failed",
