@@ -48,10 +48,10 @@ class MapLayerInput:
         popup_config (None | PopupConfig | Unset): Popup configuration: {enabled, expression, visible_fields}
         style_config (MapLayerInputStyleConfigType0 | None | Unset): Data-driven and builder UI style configuration.
             Accepted top-level keys: breaks, builder, categories, classCount, colorLabel, colors, column, heatmapPaint,
-            legendLabel, method, mode, ramp, render_mode, reversed, savedCirclePaint, sizeLabel, sizeRange, sizes, symbol,
-            target; other top-level keys are dropped when the map is exported as a MapLibre style. Builder-only state lives
-            under builder, whose interpreted keys are arrow_color, arrow_size, arrow_spacing, cluster_color,
-            cluster_color_ramp, cluster_max_zoom, cluster_radius, cluster_show_counts, cluster_text_color,
+            legendLabel, method, mode, nullColor, ramp, render_mode, reversed, savedCirclePaint, sizeLabel, sizeRange,
+            sizes, symbol, target; other top-level keys are dropped when the map is exported as a MapLibre style. Builder-
+            only state lives under builder, whose interpreted keys are arrow_color, arrow_size, arrow_spacing,
+            cluster_color, cluster_color_ramp, cluster_max_zoom, cluster_radius, cluster_show_counts, cluster_text_color,
             cluster_text_size, colormap, extrusion_min_zoom, extrusion_opacity, fill_color_saved, fill_disabled,
             fill_opacity_saved, folder_group_expanded, folder_group_id, folder_group_name, heatmap_ramp, heatmap_reversed,
             heatmap_weight_column, height_column, height_scale, hypso_enabled, hypso_ramp, hypso_reversed, lineGradient,
