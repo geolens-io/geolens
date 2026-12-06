@@ -368,6 +368,8 @@ interface MatchClasses {
   fallback: string;
   /** Whether a null guard sends null features to the fallback before the match reads them. */
   guarded: boolean;
+  /** Whether arms compare values type-strictly, as a `case` of `==` tests does. */
+  strict: boolean;
 }
 
 /** The values one `match` arm lists, one label or an array of them; null for anything else. */
@@ -394,7 +396,7 @@ function matchClasses(value: unknown): MatchClasses | null {
     if (values === null || typeof color !== 'string') return null;
     arms.push({ values, color });
   }
-  return { column, input: match[1], arms, fallback, guarded: match !== value };
+  return { column, input: match[1], arms, fallback, guarded: match !== value, strict: false };
 }
 
 /** The column and literal an `==` condition compares, either way round; null for any other condition. */
@@ -424,7 +426,7 @@ function caseClasses(value: unknown): MatchClasses | null {
     column = test.column;
     if (!arms.some((arm) => arm.values.includes(test.value))) arms.push({ values: [test.value], color });
   }
-  return column === null ? null : { column, input: ['get', column], arms, fallback, guarded: false };
+  return column === null ? null : { column, input: ['get', column], arms, fallback, guarded: false, strict: true };
 }
 
 /** Colour categories from a `match` or from a `case` of equality tests on one column. */
@@ -520,13 +522,28 @@ function columnIsNumeric(layer: LegendLayer, column: string): boolean {
  * filter lets through reaches it. Stored categories on its column lend their
  * labels, and one that no arm lists, in the fallback's colour, names the fallback.
  */
+/**
+ * The stored category for each of a `case`'s values, in arm order. `==` tells 1
+ * from "1", but a client may store every value as a string, so a category of
+ * the same type wins, then one that reads the same, and each labels one arm.
+ */
+function strictLabels(stored: NonNullable<StyleConfig['categories']>) {
+  const unused = [...stored];
+  return (value: string | number) => {
+    const exact = unused.findIndex((category) => category.value === value);
+    const index = exact >= 0 ? exact : unused.findIndex((category) => String(category.value) === String(value));
+    return index >= 0 ? unused.splice(index, 1)[0] : undefined;
+  };
+}
+
 function categoricalClasses(match: MatchClasses, config: StyleConfig, layer: LegendLayer, title: string): LegendClasses {
   const stored = config.column === match.column && Array.isArray(config.categories) ? config.categories : [];
   // A paint that coerces its input matches a stored value of another type.
   const isListed = (value: unknown) => match.arms.some((arm) => arm.values.some((armValue) => String(armValue) === String(value)));
+  const labelOf = match.strict ? strictLabels(stored) : (value: string | number) => stored.find((category) => String(category.value) === String(value));
   const items: LegendClasses['items'] = match.arms.map(({ values, color }) => ({
     color,
-    label: values.map((value) => stored.find((category) => String(category.value) === String(value))?.label ?? String(value)).join(', '),
+    label: values.map((value) => labelOf(value)?.label ?? String(value)).join(', '),
   }));
   const allowed = filteredValues(layer.filter, match.column, columnIsNumeric(layer, match.column));
   const reachesFallback = allowed === null || allowed.some((value) => {

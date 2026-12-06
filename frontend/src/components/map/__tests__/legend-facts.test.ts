@@ -1306,6 +1306,35 @@ describe('legendFacts for styles GeoLibre publishes', () => {
     ]);
   });
 
+  describe('rules for a number and the same digits as text, which `==` tells apart', () => {
+    const ONES = ['case', ['==', ['get', 'code'], 1], '#e41a1c', ['==', ['get', 'code'], '1'], '#377eb8', '#999999'];
+    const coded = (stored: { value: string | number; label: string; color: string }[]) => savedLayer({
+      dataset_geometry_type: 'POINT',
+      paint: { 'circle-color': ONES },
+      style_config: { mode: 'categorical', column: 'code', categories: stored },
+    });
+    const ONES_LISTED = [categories('code', [
+      { color: '#e41a1c', label: 'Numeric one' }, { color: '#377eb8', label: 'Text one' }, other('#999999'),
+    ])];
+
+    it('labels each from its own stored category when the categories keep their types', () => {
+      const layer = coded([{ value: '1', label: 'Text one', color: '#377eb8' }, { value: 1, label: 'Numeric one', color: '#e41a1c' }]);
+      expect(legendFacts(layer)?.classes).toEqual(ONES_LISTED);
+    });
+
+    it('labels each in rule order when GeoLibre stores both values as text', () => {
+      const layer = coded([{ value: '1', label: 'Numeric one', color: '#e41a1c' }, { value: '1', label: 'Text one', color: '#377eb8' }]);
+      expect(legendFacts(layer)?.classes).toEqual(ONES_LISTED);
+    });
+  });
+
+  it('labels a rule on a number from the text value GeoLibre stores for it', () => {
+    const layer = cities(['case', ['==', ['get', 'rank'], 3], '#e41a1c', '#999999'], {
+      style_config: { mode: 'categorical', column: 'rank', categories: [{ value: '3', color: '#e41a1c', label: 'Third' }] },
+    });
+    expect(legendFacts(layer)?.classes).toEqual([categories('rank', [{ color: '#e41a1c', label: 'Third' }, other('#999999')])]);
+  });
+
   it.each([
     ['rules on two fields', ['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'country'], 'NZ'], '#377eb8', '#999999']],
     ['a rule that is not an equality', ['case', ['>', ['get', 'pop'], 1000000], '#e41a1c', '#999999']],
