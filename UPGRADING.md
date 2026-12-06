@@ -328,6 +328,9 @@ with 409. Give such a view a `gid` of its own on every row that doesn't change,
 such as its base table's key, then refresh the dataset. The command exits with
 status 1 when it couldn't read a view, or its dataset row stayed locked, or
 the dataset was republished during the check; run it again for those.
+A dataset whose view was already dropped before the command started is not
+checked, listed or counted, so exit status 0 doesn't show that every registered
+dataset was checked.
 
 `MAX_RASTER_UNCOMPRESSED_MB` is new, default 20480. A raster whose width,
 height, bands and data type come to more than that many megabytes
