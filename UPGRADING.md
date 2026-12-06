@@ -265,10 +265,13 @@ served. Once every instance is on 1.36, clear those images once:
 docker compose exec api /app/.venv/bin/python -m app.modules.catalog.maps.clear_unstamped_images
 ```
 
-The map builder stores a new image the next time each map is opened. Images
-stored by 1.36 are kept, so the command is safe to run again; add `--dry-run`
-to count what it would clear first. A map that another change holds is named
-and skipped: run the command again to clear it.
+The map builder stores a new image the next time someone who can edit the map
+opens it. Until then the map gallery shows a placeholder and a shared link
+previews with the site's card image, so open your public maps in the builder
+once after running the command. Images stored by 1.36 are kept, so the
+command is safe to run again; add `--dry-run` to count what it would clear
+first. A map that another change holds is named and skipped: run the command
+again to clear it.
 
 After upgrading to 1.36, run this once in a single-organization deployment:
 
