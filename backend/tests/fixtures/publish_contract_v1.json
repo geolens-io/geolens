@@ -12,6 +12,7 @@
     "legendLabel",
     "method",
     "mode",
+    "nullColor",
     "ramp",
     "render_mode",
     "reversed",
