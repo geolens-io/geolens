@@ -1356,6 +1356,24 @@ def test_parse_maplibre_style_import_restores_line_arrow_companion():
     }
 
 
+def test_build_maplibre_style_round_trip_preserves_graduated_null_color():
+    dataset_id = uuid.uuid4()
+    layer = _layer(
+        dataset_id=dataset_id,
+        dataset_geometry_type="POLYGON",
+        dataset_table_name="parcels",
+        filter=None,
+        label_config=None,
+        paint={"fill-color": "#94a3b8"},
+        style_config={"mode": "graduated", "column": "area", "nullColor": "#999999"},
+    )
+
+    imported = parse_maplibre_style_import(build_maplibre_style(_map(), [layer]))
+
+    [imported_layer] = imported.layers
+    assert imported_layer.style_config["nullColor"] == "#999999"
+
+
 def test_build_maplibre_style_round_trip_preserves_terrain_and_builder_state():
     dem_id = uuid.uuid4()
     polygon_dataset_id = uuid.uuid4()

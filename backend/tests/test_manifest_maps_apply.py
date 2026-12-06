@@ -1278,6 +1278,28 @@ async def test_a_saved_heatmap_paint_is_written_with_stored_names(
     }
 
 
+async def test_a_graduated_null_color_is_stored_without_a_dropped_key_message(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    style = {"mode": "graduated", "column": "PARK_TYPE", "nullColor": "#999999"}
+
+    [created] = (
+        await _apply(
+            test_db_session,
+            admin,
+            _map(
+                "qgis-map-null", _layer(dataset_id=str(dataset_id), style_config=style)
+            ),
+        )
+    ).maps
+
+    [layer] = await _layers(test_db_session, created.map_id)
+    assert layer.style_config["nullColor"] == "#999999"
+    assert "A062" not in [message.code for message in created.messages]
+
+
 async def test_a_layer_past_the_size_cap_once_renamed_is_refused(
     test_db_session, clean_tables
 ):

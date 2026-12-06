@@ -57,6 +57,7 @@ _STYLE_NON_COLUMN_KEYS = frozenset(
         "sizeRange",
         "sizeLabel",
         "colorLabel",
+        "nullColor",
     }
 )
 # The other builder keys the style export or the builder reads. None can name

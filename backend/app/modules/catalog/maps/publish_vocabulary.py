@@ -46,6 +46,7 @@ STYLE_METADATA_KEYS = frozenset(
         "sizeRange",
         "sizeLabel",
         "colorLabel",
+        "nullColor",
         "heatmapPaint",
         "savedCirclePaint",
     }

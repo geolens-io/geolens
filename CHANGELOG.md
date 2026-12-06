@@ -7,6 +7,10 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- A graduated style's colour for features with no value (`nullColor`) now survives style export and import and a manifest publish.
+
 ## [1.36.0] - 2026-12-06
 
 1.36.0 adds three migrations, and each only adds. 0109 adds
