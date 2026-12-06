@@ -31,32 +31,32 @@ a view whose `gid` repeats or is missing, dataset responses gain
 publish removed answers 409 `stale_write` with `detail.layers`, and a publish
 result's `removed_layers` lists only layers it removed; the map layer routes
 take `expected_updated_at` and answer 409 `stale_write`; job status responses
-gain `accepted_by_job_id`; replacing a registered table's data from a file or
-a service answers 409 `registered_table_reupload_unsupported`; STAC search
-reads a record with one temporal bound as that day; empty `bbox`, `datetime`,
-`ids`, `collections` and `intersects` values answer 400 on STAC, OGC API
-Features and Records and catalog search, and `/search/datasets` and
-`/search/facets` refuse a `datetime` that is not RFC 3339; OGC API Features
-`sortby` now sorts, and an invalid one answers 400; search `numberMatched`
-counts only the results paging can reach; `POST /auth/change-password/`
-refuses an unchanged password with 400, and requests from the first admin of
-an install that generated its password answer 403 `password_change_required`
-until that admin changes it, with `must_change_password` on `GET /auth/me/`;
-an enabled generic OIDC provider without a discovery URL or authorization
-endpoint answers 422;
+gain `accepted_by_job_id`; replacing a registered table's data from a file or a
+service answers 409 `registered_table_reupload_unsupported`; STAC search reads
+a record with one temporal bound as that day; empty `bbox`, `datetime`, `ids`,
+`collections` and `intersects` values answer 400 on STAC, OGC API Features and
+Records and catalog search, and `/search/datasets` and `/search/facets` refuse
+a `datetime` that is not RFC 3339; OGC API Features `sortby` now sorts, and an
+invalid one answers 400; search `numberMatched` counts only the results paging
+can reach; `POST /auth/change-password/` refuses an unchanged password with
+400, and requests from the first admin of an install that generated its
+password answer 403 `password_change_required` until that admin changes it,
+with `must_change_password` on `GET /auth/me/`; an enabled generic OIDC
+provider without a discovery URL or authorization endpoint answers 422;
 `POST /ai/generate-map/` needs `edit_metadata`; `PATCH` of an embed token
-without `allowed_origins` keeps its restriction; the 409 for deleting a
-raster that mosaics use gains `hidden_vrt_count` and names only mosaics the
-caller can read; a long STAC `POST` search pages with POST links and the
-`Link` header drops POST links and links over 1 KB (#4471); and the DCAT 3 and
-GeoDCAT-AP feeds write URLs, licenses and four more properties as resources.
-Registration refuses a table an analysis job records as its output (a bulk
-item's `refusal_code` is `source_table_analysis_output`), and discover stops
-listing it (#4474). A
-publish manifest entry sent again over a deleted queued replacement is refused
-in version 1, where it answered `skip`, and `A099` and `dataset_busy` carry
-`job_id` (#4475). Deleting a dataset moves the `updated_at` of the maps that
-lost a layer (#4473).
+without `allowed_origins` keeps its restriction; the 409 for deleting a raster
+that mosaics use gains `hidden_vrt_count` and names only mosaics the caller can
+read; a long STAC `POST` search pages with POST links and the `Link` header
+drops POST links and links over 1 KB (#4471); and the DCAT 3 and GeoDCAT-AP
+feeds write URLs, licenses and four more properties as resources. Registration
+refuses a table an analysis job records as its output (a bulk item's
+`refusal_code` is `source_table_analysis_output`), and discover stops listing
+it (#4474). A publish manifest entry sent again over a deleted queued
+replacement is refused in version 1, where it answered `skip`, and `A099` and
+`dataset_busy` carry `job_id` (#4475). Deleting a dataset moves the
+`updated_at` of the maps that lost a layer (#4473). Restoring a kept version of
+a dataset whose live data is a registered table, view or materialized view
+answers 409 `registered_table_reupload_unsupported` (#4478).
 
 Rendering: a remote two-band raster now draws its first band alone.
 
@@ -222,9 +222,8 @@ Three one-off commands and the other operator steps are in `UPGRADING.md`.
 - In the map builder, a description saved while you left the map and came back before the save finished is no longer cleared by the next save of the blank field.
 - `scripts/upgrade.sh` now stops before changing anything when the API, which migrates `DATABASE_URL_OVERRIDE` as it starts, would migrate a different database from the migrate step, including two external URLs that name different databases; it used to back up or confirm only one and let the API migrate the other with no backup. The rollback steps it prints, and those in `UPGRADING.md` and `RUNBOOK.md`, now clear an exported `GEOLENS_VERSION`, say to pin an exact version in place of `latest`, and remove the new release's `migrate`, `api`, `worker` and `backup` containers in the install's Compose project, exporting the `COMPOSE_PROJECT_NAME` the upgrade ran with, or unsetting it when it ran without one, before the restore, since `restore.sh` restarted them and their migrations moved the restored database forward again; they also say to stop any other writer before restoring an external database. When the migrate step and the API reach the same database name through different hosts or ports, the script says so without printing either.
 - In the map builder, Ctrl+S or Cmd+S while another map is still loading no longer writes the previous map's name, description and other settings into it.
-- Replacing the data of a dataset registered from a PostGIS table, view or materialized view, from a file or from a service, is now refused with 409 and code `registered_table_reupload_unsupported` before anything is staged or fetched. A refresh of a service binding left over such a table is refused the same way, and a replacement that is already queued, or that comes from a publish manifest, fails with the same code before anything is renamed. It used to rename the operator's table to a previous-version name and give the new data the original name, so other tools writing to that name wrote into GeoLens's copy. Change the data in the operator's table, or add the new data as a new dataset. The dataset page's Re-upload action is now disabled for such a dataset and says why; an analysis output GeoLens created can still be replaced.
-- Restoring a kept version of a dataset whose live data is a table, view or materialized view the operator registered is now refused with 409 and code `registered_table_reupload_unsupported`, and a restore that is already queued fails with the same code before anything is renamed. The restore used to rename the operator's table to a previous-version name and put the kept copy under the original name. Two kinds of dataset meet this: a registered table that a file replaced before such replacements were refused, once a restore has put the operator's table back, and a dataset whose live data was restored from a version kept before versions recorded their source, which can't show that it wasn't a registered table. An operator can change the data in their table; for a dataset of the second kind, add the data as a new dataset. Restoring the version that holds the operator's table, while a kept copy is live, still puts that table back.
 - Replacing the data of a dataset registered from a PostGIS table, view or materialized view, from a file or from a service, is now refused with 409 and code `registered_table_reupload_unsupported` before anything is staged or fetched. A refresh of a service binding left over such a table is refused the same way, and a replacement that is already queued, or that comes from a publish manifest, fails with the same code before anything is renamed. It used to rename the operator's table to a previous-version name and give the new data the original name, so other tools writing to that name wrote into GeoLens's copy. Change the data in the operator's table, or add the new data as a new dataset. The dataset page's Re-upload action is now disabled for such a dataset and says why; an analysis output GeoLens created can still be replaced. This changes the replacement contract: such a request used to be accepted.
+- Restoring a kept version of a dataset whose live data is a table, view or materialized view the operator registered is now refused with 409 and code `registered_table_reupload_unsupported`, and a restore that is already queued fails with the same code before anything is renamed. The restore used to rename the operator's table to a previous-version name and put the kept copy under the original name. Two kinds of dataset meet this: a registered table that a file replaced before such replacements were refused, once a restore has put the operator's table back, and a dataset whose live data was restored from a version kept before versions recorded their source, which can't show that it wasn't a registered table. An operator can change the data in their table; for a dataset of the second kind, add the data as a new dataset. Restoring the version that holds the operator's table, while a kept copy is live, still puts that table back.
 - A map's share link and embed now show the dashboard widgets that need no layer, such as Text, when the reader can see none of the map's layers or the map has none. `GET /maps/shared/{token}` used to leave out `dashboard_config` in that case, so the widgets showed only on the map's own page.
 - A check that reads many datasets' audiences in one statement, such as whether a VRT or a shared map reaches past its datasets' audiences, now gives each dataset's `record_audience` predicate bind parameter names of its own and starts a new statement before PostgreSQL's limit of 32,767 parameters. With a permission extension whose predicate bound a per-dataset value under a fixed name, one dataset's value was used for every dataset in the batch, and a batch of large predicates could fail. A predicate that builds a CTE under a fixed name is still not supported. (thanks @orshih6 for their first contribution, #4417)
 
