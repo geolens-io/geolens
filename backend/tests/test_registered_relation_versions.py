@@ -105,8 +105,19 @@ async def _binding(session, dataset_id):
 
 
 async def _drop_all(session, *relations: str) -> None:
-    """Drop whatever still holds each name, of any kind, and any dataset rows left."""
+    """Drop whatever still holds each name, of any kind, and any dataset rows left.
+
+    The jobs go too: a job whose follow-ups a test patched out still owes them,
+    and a later test's sweep would send its notice.
+    """
     await session.rollback()
+    await session.execute(
+        text(
+            "DELETE FROM catalog.ingest_jobs WHERE dataset_id IN "
+            "(SELECT id FROM catalog.datasets WHERE table_name = ANY(CAST(:t AS text[])))"
+        ),
+        {"t": list(relations)},
+    )
     kinds = {"v": "VIEW", "m": "MATERIALIZED VIEW", "r": "TABLE", "p": "TABLE"}
     for relation in relations:
         kind = await session.scalar(
