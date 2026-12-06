@@ -7,6 +7,12 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI's manifest and ArcGIS migration schemas now name `$id`s on
+  getgeolens.com, where the schemas are served, instead of a host that never
+  resolved. The schema contents are unchanged.
+
 ## [1.36.0] - 2026-12-06
 
 1.36.0 adds three migrations, and each only adds. 0109 adds

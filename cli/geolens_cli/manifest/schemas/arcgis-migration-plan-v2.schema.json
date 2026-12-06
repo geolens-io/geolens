@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.getgeolens.com/arcgis-migration-plan/v2/schema.json",
+  "$id": "https://getgeolens.com/schemas/arcgis-migration-plan/v2/schema.json",
   "title": "GeoLens ArcGIS migration plan v2",
   "description": "Editable plan written by `geolens arcgis plan` from an inventory. The operator edits it; the migration reads it. Running `plan` again merges a newer inventory into it, keeping the edits.",
   "type": "object",

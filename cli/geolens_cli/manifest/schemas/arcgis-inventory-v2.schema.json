@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.getgeolens.com/arcgis-inventory/v2/schema.json",
+  "$id": "https://getgeolens.com/schemas/arcgis-inventory/v2/schema.json",
   "title": "GeoLens ArcGIS inventory report v2",
   "description": "Read-only inventory of an ArcGIS Online or Portal for ArcGIS organization, written by `geolens arcgis inventory`.",
   "type": "object",
