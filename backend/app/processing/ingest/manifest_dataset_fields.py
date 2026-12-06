@@ -54,6 +54,7 @@ from sqlalchemy import text
 log = structlog.get_logger()
 
 PUBLIC_RESTRICTED = "A020"
+KEY_NOT_WRITABLE = "A050"
 COLLECTION_REFUSED = "A033"
 # What the port answers when the collection row stayed locked.
 COLLECTION_BUSY_CODE = "collection_busy"

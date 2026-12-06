@@ -719,6 +719,9 @@ class TestManifestApplyEndpointRoundTrip:
             for entry in entries:
                 assert entry["action"] == "error", entry
                 assert entry["message"] == MANIFEST_KEY_NOT_OWNED
+                assert [
+                    (m["code"], m["severity"], m["message"]) for m in entry["messages"]
+                ] == [("A050", "error", MANIFEST_KEY_NOT_OWNED)]
                 assert entry.get("dataset_id") is None
                 assert entry.get("job_id") is None
             reupload.assert_not_awaited()
@@ -783,6 +786,12 @@ class TestManifestApplyEndpointRoundTrip:
         assert response.status_code == 200
         messages = {entry["message"] for entry in response.json()["results"]}
         assert messages == {MANIFEST_KEY_NOT_OWNED}
+        coded = {
+            tuple((m["code"], m["message"], m["fix"]) for m in entry["messages"])
+            for entry in response.json()["results"]
+        }
+        assert len(coded) == 1
+        assert next(iter(coded))[0][0] == "A050"
 
 
 class TestManifestCompletedDatasetRoundTrip:
