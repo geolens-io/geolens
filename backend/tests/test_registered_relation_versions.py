@@ -8,9 +8,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import delete, event, text
 
 from app.platform.jobs.heartbeat import previous_version_table
+from app.platform.jobs.models import IngestJob
 from tests.factories import get_user_id
 from tests.test_previous_version_2590 import (
     _cleanup,
@@ -39,6 +40,32 @@ def _replaced_before_the_refusal():
         new=AsyncMock(),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+async def _delete_the_jobs_made(test_db_session):
+    """Delete every job the test inserts, once it ends.
+
+    A job whose follow-ups a test patched out still owes them, and a later
+    test's sweep would send its notice. Deleting a dataset leaves its jobs
+    with no dataset, so they are found by the ids recorded at insert.
+    """
+    made: list[uuid.UUID] = []
+
+    def _record(mapper, connection, job) -> None:
+        made.append(job.id)
+
+    event.listen(IngestJob, "after_insert", _record)
+    try:
+        yield
+    finally:
+        event.remove(IngestJob, "after_insert", _record)
+        if made:
+            await test_db_session.rollback()
+            await test_db_session.execute(
+                delete(IngestJob).where(IngestJob.id.in_(made))
+            )
+            await test_db_session.commit()
 
 
 def _name(prefix: str) -> str:
@@ -105,19 +132,8 @@ async def _binding(session, dataset_id):
 
 
 async def _drop_all(session, *relations: str) -> None:
-    """Drop whatever still holds each name, of any kind, and any dataset rows left.
-
-    The jobs go too: a job whose follow-ups a test patched out still owes them,
-    and a later test's sweep would send its notice.
-    """
+    """Drop whatever still holds each name, of any kind, and any dataset rows left."""
     await session.rollback()
-    await session.execute(
-        text(
-            "DELETE FROM catalog.ingest_jobs WHERE dataset_id IN "
-            "(SELECT id FROM catalog.datasets WHERE table_name = ANY(CAST(:t AS text[])))"
-        ),
-        {"t": list(relations)},
-    )
     kinds = {"v": "VIEW", "m": "MATERIALIZED VIEW", "r": "TABLE", "p": "TABLE"}
     for relation in relations:
         kind = await session.scalar(
