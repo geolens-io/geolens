@@ -154,6 +154,16 @@ If a PR template exists at `.github/PULL_REQUEST_TEMPLATE.md`, your PR descripti
 - Update documentation if your change affects user-facing behavior.
 - Add locale strings to all 5 language files if you introduce new UI text.
 
+## AI-assisted contributions
+
+Code written with AI tools is welcome from anyone, and it gets the same review as any other change.
+
+Whoever opens a pull request is responsible for it, however it was written:
+
+- You have read the change and can explain what it does and why.
+- You ran the checks it needs ([Running tests](#running-tests), the Testing list in the [PR template](PULL_REQUEST_TEMPLATE.md)) and read the results yourself.
+- The description and your replies to review say what is true of the change.
+
 ## Project Structure
 
 [ARCHITECTURE.md](ARCHITECTURE.md) covers the runtime layout, extension points and a "where do I change X?" map. `AGENTS.md` at the repository root lists the top-level directories.
@@ -177,6 +187,21 @@ direct imports of split internals from outside the domain.
 New to the project? Look for issues labeled [**good first issue**](https://github.com/geolens-io/geolens/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) in the issue tracker. These are scoped, well-described tasks suitable for getting familiar with the codebase.
 
 If you're unsure where to start, open an issue describing what you'd like to work on and we'll point you in the right direction.
+
+## Pick freely or coordinate first
+
+Pick up any issue labeled **good first issue**, and any self-contained bug fix, docs change or test without asking. A comment saying you're on it helps others avoid duplicate work.
+
+For the following, open an issue or comment on the existing one and wait for a maintainer to agree before you write code. These areas carry commitments a pull request can't settle alone:
+
+- Anything that moves a feature behind an edition or license check, or changes the extension Protocols ([Product](../AGENTS.md#product)).
+- A migration that drops, renames or narrows a column or table ([Code Review Rules](../AGENTS.md#code-review-rules)).
+- A change to the REST API, map or dashboard JSON, or CLI commands and flags ([Product](../AGENTS.md#product)).
+- A new outbound call, which needs an admin opt-in and a row in [EGRESS.md](../EGRESS.md).
+- The frontend CSP.
+- Access control, SSRF and GDAL handling, or credentials ([Security](../AGENTS.md#security), Rules 1 to 3).
+- A new dependency.
+- Any issue labeled `needs-design`.
 
 ## Reporting Security Issues
 
