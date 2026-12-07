@@ -3,8 +3,9 @@ name: Claude Review (label)
 # Advisory review of any open pull request, a fork's or a draft included, run
 # once each time someone adds the `claude-review` label. Only accounts with
 # triage or write access can label, so a fork author cannot start a review, and
-# the action itself refuses a labeller without write access. The label is
-# removed when the run ends, so another review needs the label added again.
+# the action itself refuses a labeller without write access. The remove-label
+# job takes the label off when the run ends, so another review needs the label
+# added again.
 # Same-repository pull requests are also reviewed on every push by
 # claude-review.yml; this workflow runs only on the label.
 #
@@ -25,8 +26,9 @@ on:
 
 permissions: {}
 
-# A run starts for every label, before the job's `if:` skips it, so other
-# labels get their own group rather than cancelling a review in progress.
+# Workflow-level, so adding the label again cancels the older run whole,
+# remove-label included. A run starts for every label before the jobs' `if:`
+# skips it, so other labels get their own group rather than cancelling a review.
 concurrency:
   group: claude-review-label-${{ github.event.pull_request.number }}${{ github.event.label.name != 'claude-review' && format('-{0}', github.event.label.name) || '' }}
   cancel-in-progress: true
@@ -43,7 +45,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: write  # inline comments, the summary comment, removing the label
+      pull-requests: write  # inline comments and the summary comment
     env:
       # A boolean, not the token, so the steps can skip until the secret exists.
       REVIEW_ENABLED: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
@@ -198,13 +200,25 @@ jobs:
             gh api "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" -f body="$body" > /dev/null
           fi
 
-      # Also after a failed or cancelled run, so the label never looks like a
-      # review in progress. A missing label is not an error.
+  # A job of its own so it also runs when `review` is skipped (a closed pull
+  # request, a bot sender) or fails. Concurrency is set for the whole workflow,
+  # so a run superseded by the label being added again is cancelled as a whole
+  # and `!cancelled()` keeps it from removing the label the newer run started
+  # from. A run a person cancels by hand leaves the label in place.
+  remove-label:
+    name: Remove the claude-review label
+    needs: review
+    if: ${{ !cancelled() && github.event.label.name == 'claude-review' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write  # removing the label
+    steps:
       - name: Remove the claude-review label
-        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if ! out=$(gh api -X DELETE "repos/${GH_REPO}/issues/${PR_NUMBER}/labels/claude-review" 2>&1 >/dev/null); then
             if [[ "$out" == *"HTTP 404"* ]]; then
