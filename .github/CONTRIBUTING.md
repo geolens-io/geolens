@@ -162,7 +162,7 @@ Whoever opens a pull request is responsible for it, however it was written:
 
 - You have read the change and can explain what it does and why.
 - You ran the checks it needs ([Running tests](#running-tests), the Testing list in the [PR template](PULL_REQUEST_TEMPLATE.md)) and read the results yourself.
-- The description and your replies to review say what is true of the change.
+- Your description and review replies are accurate about what the change does.
 
 ## Project Structure
 
@@ -190,18 +190,19 @@ If you're unsure where to start, open an issue describing what you'd like to wor
 
 ## Pick freely or coordinate first
 
-Pick up any issue labeled **good first issue**, and any self-contained bug fix, docs change or test without asking. A comment saying you're on it helps others avoid duplicate work.
+Beyond good first issues, pick up any self-contained bug fix, docs change or test without asking. A comment saying you're on it helps others avoid duplicate work.
 
-For the following, open an issue or comment on the existing one and wait for a maintainer to agree before you write code. These areas carry commitments a pull request can't settle alone:
+For the following, open an issue or comment on the existing one and wait for a maintainer to agree before you write code:
 
-- Anything that moves a feature behind an edition or license check, or changes the extension Protocols ([Product](../AGENTS.md#product)).
-- A migration that drops, renames or narrows a column or table ([Code Review Rules](../AGENTS.md#code-review-rules)).
-- A change to the REST API, map or dashboard JSON, or CLI commands and flags ([Product](../AGENTS.md#product)).
-- A new outbound call, which needs an admin opt-in and a row in [EGRESS.md](../EGRESS.md).
-- The frontend CSP.
-- Access control, SSRF and GDAL handling, or credentials ([Security](../AGENTS.md#security), Rules 1 to 3).
-- A new dependency.
+- A change to the extension Protocols or registry contracts ([Product](../AGENTS.md#product)).
+- A migration that drops or renames a column or table, narrows a column, or could lose existing data ([Code Review Rules](../AGENTS.md#code-review-rules)).
+- A change that breaks callers of the REST API, the map or dashboard JSON that clients write, or CLI commands and flags, and any change to how the OGC API, STAC, DCAT or tile endpoints behave ([Product](../AGENTS.md#product)).
+- A new outbound call, which needs an admin opt-in and a row in [EGRESS.md](../EGRESS.md), or a wider default CSP ([Product](../AGENTS.md#product)).
+- Access control, SSRF and GDAL handling, or credentials ([Security](../AGENTS.md#security), Rules 1 to 3). If the change fixes a vulnerability, report it privately as described below instead of opening an issue.
+- A new dependency ([Working Principles](../AGENTS.md#working-principles)).
 - Any issue labeled `needs-design`.
+
+One thing isn't open for discussion: an existing open feature never moves behind an edition, license or availability check, and the standards endpoints are never gated ([Product](../AGENTS.md#product)).
 
 ## Reporting Security Issues
 
