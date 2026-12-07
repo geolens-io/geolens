@@ -154,6 +154,16 @@ If a PR template exists at `.github/PULL_REQUEST_TEMPLATE.md`, your PR descripti
 - Update documentation if your change affects user-facing behavior.
 - Add locale strings to all 5 language files if you introduce new UI text.
 
+## AI-assisted contributions
+
+Code written with AI tools is welcome from anyone, and it gets the same review as any other change.
+
+Whoever opens a pull request is responsible for it, however it was written:
+
+- You have read the change and can explain what it does and why.
+- You ran the checks it needs ([Running tests](#running-tests), the Testing list in the [PR template](PULL_REQUEST_TEMPLATE.md)) and read the results yourself.
+- Your description and review replies are accurate about what the change does.
+
 ## Project Structure
 
 [ARCHITECTURE.md](ARCHITECTURE.md) covers the runtime layout, extension points and a "where do I change X?" map. `AGENTS.md` at the repository root lists the top-level directories.
@@ -177,6 +187,22 @@ direct imports of split internals from outside the domain.
 New to the project? Look for issues labeled [**good first issue**](https://github.com/geolens-io/geolens/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) in the issue tracker. These are scoped, well-described tasks suitable for getting familiar with the codebase.
 
 If you're unsure where to start, open an issue describing what you'd like to work on and we'll point you in the right direction.
+
+## Pick freely or coordinate first
+
+Beyond good first issues, pick up any self-contained bug fix, docs change or test without asking. A comment saying you're on it helps others avoid duplicate work.
+
+For the following, open an issue or comment on the existing one and wait for a maintainer to agree before you write code:
+
+- A change to the extension Protocols or registry contracts ([Product](../AGENTS.md#product)).
+- A migration that drops or renames a column or table, narrows a column, or could lose existing data ([Code Review Rules](../AGENTS.md#code-review-rules)).
+- A change that breaks callers of the REST API, the map or dashboard JSON that clients write, or CLI commands and flags, and any change to what the OGC API, STAC, DCAT or tile endpoints return other than a fix that brings them closer to their specification ([Product](../AGENTS.md#product)).
+- A new outbound call, which needs an admin opt-in and a row in [EGRESS.md](../EGRESS.md), or a wider default CSP ([Product](../AGENTS.md#product)).
+- Access control, SSRF and GDAL handling, or credentials ([Security](../AGENTS.md#security), Rules 1 to 3). If the change fixes a vulnerability, report it privately as described below instead of opening an issue.
+- A new dependency ([Working Principles](../AGENTS.md#working-principles)).
+- Any issue labeled `needs-design`.
+
+One thing isn't open for discussion: an existing open feature never moves behind an edition, license or availability check, and the standards endpoints are never gated ([Product](../AGENTS.md#product)).
 
 ## Reporting Security Issues
 
