@@ -11,13 +11,16 @@ name: Claude Review (label)
 #
 # pull_request_target gives fork pull requests the Claude token, so nothing
 # from the pull request runs here and the agent cannot run anything:
-#   - the checkout is the base branch, which supplies AGENTS.md; the pull
-#     request's code is never checked out, installed or executed;
+#   - the checkout is the base branch; the pull request's code is never
+#     checked out, installed or executed. AGENTS.md is the base branch's,
+#     except when the author lacks write access and the pull request targets
+#     a branch other than the default: the action then restores AGENTS.md and
+#     Claude's other config files from the default branch before Claude starts;
 #   - a workflow step writes the diff and metadata from the API into
 #     pr-context/, and untrusted fields reach shell steps only through env;
 #   - the agent has Read, Grep and Glob, confined to the checkout, and posts
 #     only through the action's inline-comment MCP server and its structured
-#     output, from which the last step builds the summary.
+#     output, from which a later step builds the summary.
 # A step that ran the pull request's code, or a shell tool for the agent, would
 # hand the Claude and GitHub tokens to the pull request's author.
 on:
