@@ -1005,6 +1005,7 @@ async def _until(probe, done, *, attempts: int = 600):
         value = await probe()
         if done(value):
             return value
+        # test-wait: poll interval until the probe's result satisfies the condition
         await asyncio.sleep(0.1)
     raise AssertionError(f"never reached: last value {value!r}")
 

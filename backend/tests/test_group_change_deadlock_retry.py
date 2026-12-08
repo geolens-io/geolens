@@ -81,6 +81,7 @@ async def _await_lock_wait(probe: AsyncSession, pid: int) -> None:
         await probe.rollback()
         if wait_event_type == "Lock":
             return
+        # test-wait: poll interval until the backend parks on a lock
         await asyncio.sleep(_BARRIER_INTERVAL_SECONDS)
     pytest.fail(f"backend {pid} never waited on a lock")
 

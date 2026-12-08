@@ -151,6 +151,7 @@ async def _wait_for_a_blocked_writer(session) -> None:
         ).scalar_one()
         if blocked:
             return
+        # test-wait: poll interval until the layer writer waits on the locked dataset
         await asyncio.sleep(0.1)
     pytest.fail("the layer writer never reached the locked dataset")
 

@@ -1057,6 +1057,7 @@ class TestDuringTheCheck:
         untouched = dict((await _row(test_db_session, job_id)).user_metadata)
 
         async def _slow_hash(file_path: str):
+            # test-wait: stands in for a hung hash step; the deadline cuts it off
             await asyncio.sleep(5)
 
         with (

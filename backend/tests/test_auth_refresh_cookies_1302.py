@@ -685,6 +685,7 @@ class TestRotationRevocationRace:
         original_create_access_token = AuthService.create_access_token
 
         async def _stalled_create_access_token(self, *args, **kwargs):
+            # test-wait: stalls minting so logout lands inside rotation's lock window
             await anyio.sleep(0.75)
             return await original_create_access_token(self, *args, **kwargs)
 
@@ -714,7 +715,7 @@ class TestRotationRevocationRace:
                 results["rotated_value"] = attrs["value"]  # type: ignore[assignment]
 
         async def _logout() -> None:
-            # Let rotation reach the stall (and take the lock) first.
+            # test-wait: lets rotation reach the stall and take the lock before logout runs
             await anyio.sleep(0.2)
             resp = await client.post(
                 "/auth/logout/", headers={"Authorization": f"Bearer {access}"}
@@ -771,6 +772,7 @@ class TestGraceWindowCannotRatchetOpen:
         stall_seconds = 2.5
 
         async def _stalled_create_access_token(self, *args, **kwargs):
+            # test-wait: stall long enough that a ratcheted cutoff clears the timing tolerance
             await anyio.sleep(stall_seconds)
             return await original_create_access_token(self, *args, **kwargs)
 

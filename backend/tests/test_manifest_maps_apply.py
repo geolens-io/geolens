@@ -819,6 +819,7 @@ async def test_applies_of_one_key_wait_for_its_lock(test_db_session, clean_table
             waiting = await holder.scalar(waiting_query)
             if waiting or apply.done():
                 break
+            # test-wait: poll interval until the apply waits on the lock
             await asyncio.sleep(0.05)
         assert waiting == 1
         assert not apply.done()
@@ -1028,6 +1029,7 @@ async def _racing_write(work):
             for _ in range(200):
                 if task.done() or await probe.scalar(waiting_query, {"pid": pid}):
                     break
+                # test-wait: poll interval until the second session waits on the lock
                 await asyncio.sleep(0.05)
             else:
                 raise AssertionError("the second session neither finished nor waited")
@@ -1501,6 +1503,7 @@ async def test_a_replacement_queued_while_the_apply_waits_answers_a052(
                 raise AssertionError("the apply didn't wait for the map's lock")
             if await probe.scalar(blocked_query, {"holder": holder_pid}):
                 break
+            # test-wait: poll interval until the apply is blocked by the holder
             await asyncio.sleep(0.05)
         else:
             raise AssertionError("the apply never waited on the holder's lock")

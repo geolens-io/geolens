@@ -864,6 +864,7 @@ async def test_a_stalling_resolver_is_cut_by_the_deadline(
     monkeypatch.setattr(arcgis_signin, "_DISCOVERY_DEADLINE_SECONDS", 0.2)
 
     async def _hang(_url: str) -> None:
+        # test-wait: stands in for a hung discovery call; the deadline cuts it off
         await asyncio.sleep(30)
 
     exchange = _Exchange({})
@@ -920,7 +921,7 @@ async def test_a_post_cancelled_by_the_deadline_spends_the_resolved_budget(
         if request.method == "GET":
             return _json_response(_info_payload(advertised)).build()
         posts.append(request)
-        # Longer than the deadline: the request is on the wire and then cut.
+        # test-wait: longer than the deadline: the request is on the wire, then cut
         await asyncio.sleep(5)
         return _json_response(_token_payload())
 
@@ -992,6 +993,7 @@ async def test_the_deadline_does_not_cover_the_durable_bookkeeping(
     real_sweep = signin_guard._sweep_expired_signin_attempts
 
     async def _slow_sweep(db):
+        # test-wait: a sweep slower than the combined deadlines, so the exchange overruns them
         await asyncio.sleep(0.9)
         await real_sweep(db)
 
@@ -2387,7 +2389,7 @@ async def test_a_settle_that_outruns_the_drain_still_leaves_cancellederror(
         raise AssertionError("unreachable: the wait above is never released")
 
     async def _hanging_write(*_args, **_kwargs):
-        # Far longer than the ceiling: the settle write has stopped answering.
+        # test-wait: stands in for a settle write that stopped answering; the ceiling cuts it
         await asyncio.sleep(30)
 
     monkeypatch.setattr(signin_guard, "_write_settled_outcome", _hanging_write)
@@ -2477,6 +2479,7 @@ async def test_one_cancellation_and_a_stalled_write_still_end_within_the_budget(
 
     async def _stalled_write(*_args, **_kwargs):
         try:
+            # test-wait: stands in for a stalled write; the drain's deadline cancels it
             await asyncio.sleep(30)
         except asyncio.CancelledError:
             write_cancelled.set()
@@ -2493,7 +2496,7 @@ async def test_one_cancellation_and_a_stalled_write_still_end_within_the_budget(
         signin_guard._signin_settle_shielded(uuid.uuid4(), target, "cancelled")
     )
     try:
-        # Let the drain start waiting on the write, then cancel it once.
+        # test-wait: lets the drain start waiting on the write before the single cancel
         await asyncio.sleep(0.05)
         settle.cancel()
         await asyncio.wait({settle}, timeout=3)

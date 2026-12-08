@@ -853,6 +853,7 @@ async def test_a_dataset_delete_waits_for_an_archive_being_written_then_reaps_it
                         _delete_as_the_api_does(dataset_id, record_id, raster_storage)
                     )
                 )
+                # test-wait: holds the write open so the concurrent delete runs while it is in flight
                 await asyncio.sleep(0.5)
                 finished_before_the_write.append(deletion[0].done())
             await real_put(written, data)

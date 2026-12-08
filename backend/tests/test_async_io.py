@@ -31,11 +31,13 @@ async def test_single_cancellation_drains_the_thread() -> None:
     state = {"done": False}
 
     def _slow() -> None:
+        # test-wait: thread work that outlasts the cancel; the drain must wait for it
         time.sleep(0.1)
         state["done"] = True
 
     task = asyncio.create_task(run_in_thread_draining(_slow))
-    await asyncio.sleep(0.02)  # let the thread start
+    # test-wait: lets the worker thread start before the task is cancelled
+    await asyncio.sleep(0.02)
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
@@ -49,14 +51,17 @@ async def test_repeated_cancellation_still_drains_the_thread() -> None:
     state = {"done": False}
 
     def _slow() -> None:
+        # test-wait: thread work that outlasts repeated cancels; the drain must wait for it
         time.sleep(0.15)
         state["done"] = True
 
     task = asyncio.create_task(run_in_thread_draining(_slow))
+    # test-wait: lets the worker thread start before the first cancel
     await asyncio.sleep(0.02)
 
     for _ in range(30):
         task.cancel()
+        # test-wait: spaces out the repeated cancels
         await asyncio.sleep(0.005)
         if task.done():
             break
@@ -75,10 +80,12 @@ async def test_cancellation_does_not_leak_the_thread_exception() -> None:
     """
 
     def _slow_then_raise() -> None:
+        # test-wait: thread work that outlasts the cancel and then raises
         time.sleep(0.08)
         raise OSError("write failed during shutdown")
 
     task = asyncio.create_task(run_in_thread_draining(_slow_then_raise))
+    # test-wait: lets the worker thread start before the task is cancelled
     await asyncio.sleep(0.02)
     task.cancel()
 

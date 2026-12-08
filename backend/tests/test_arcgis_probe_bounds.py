@@ -66,6 +66,7 @@ async def test_stalled_counts_end_at_one_deadline_and_keep_finished_counts(
     async def handle(request: httpx.Request) -> httpx.Response:
         if _layer_id(request) < 2:
             return _stream({"count": 3})
+        # test-wait: a count request that never answers; the shared deadline cuts it off
         await asyncio.sleep(3600)
         raise AssertionError("unreachable")
 

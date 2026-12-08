@@ -170,6 +170,7 @@ async def _await_lock_wait(probe, pid: int) -> None:
         await probe.rollback()
         if wait_event_type == "Lock":
             return
+        # test-wait: poll interval until the backend parks on a lock
         await asyncio.sleep(_BARRIER_INTERVAL_SECONDS)
     raise AssertionError(
         f"backend {pid} never parked on a lock; the refresh under test did not "
@@ -199,6 +200,7 @@ async def _await_waiter_on(probe, holder_xid: str) -> None:
         await probe.rollback()
         if waiters:
             return
+        # test-wait: poll interval until a waiter queues behind the holder's transaction
         await asyncio.sleep(_BARRIER_INTERVAL_SECONDS)
     raise AssertionError(
         f"nothing ever queued behind transaction {holder_xid}; the request "
@@ -253,6 +255,7 @@ async def _await_relation_waiter(probe, table_name: str) -> None:
         await probe.rollback()
         if waiters:
             return
+        # test-wait: poll interval until a waiter queues on the table
         await asyncio.sleep(_BARRIER_INTERVAL_SECONDS)
     raise AssertionError(f"nobody queued on data.{table_name}")
 

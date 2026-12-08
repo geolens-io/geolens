@@ -849,6 +849,7 @@ async def test_redeeming_a_trust_link_waits_for_a_credential_change(
             {"username": username},
         )
         redeem = asyncio.ensure_future(redeem_trust_token(redeeming, token))
+        # test-wait: gives the redeem time to reach the row lock; it must stay waiting
         await asyncio.sleep(0.5)
         assert not redeem.done()
         await resetting.commit()

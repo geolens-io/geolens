@@ -397,6 +397,7 @@ class TestExportDeadlineAnchor:
         dependency_delay = 1.0
 
         async def _slow_optional_user():
+            # test-wait: dependency time the request budget must deduct
             await asyncio.sleep(dependency_delay)
             return None
 

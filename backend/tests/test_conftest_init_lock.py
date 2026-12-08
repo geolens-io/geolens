@@ -160,6 +160,7 @@ def test_a_waiting_worker_holds_no_connection(monkeypatch, live_postgres, lock_k
         if not waiter_between_attempts.is_set():
             waiter_between_attempts.set()
             resume_waiter.wait(timeout=30)
+        # test-wait: replaces the retry back-off; the first call parks until the test releases it
         time.sleep(seconds)
 
     def waiter():
@@ -188,6 +189,7 @@ def test_a_waiting_worker_holds_no_connection(monkeypatch, live_postgres, lock_k
         assert backend_pids["waiter"]
         deadline = time.monotonic() + 5
         while live_backends(backend_pids["waiter"]) and time.monotonic() < deadline:
+            # test-wait: polls up to 5 s for the waiter to close its connection
             time.sleep(0.05)
         assert live_backends(backend_pids["waiter"]) == 0
 

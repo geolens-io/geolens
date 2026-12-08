@@ -173,6 +173,7 @@ class _Proc:
 
     async def communicate(self):
         if self._hang:
+            # test-wait: stands in for a hung subprocess; the timeout kills it
             await asyncio.sleep(3600)
         self.returncode = self._rc
         return self._out

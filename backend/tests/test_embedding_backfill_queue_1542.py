@@ -248,6 +248,7 @@ async def test_enqueue_returns_promptly_instead_of_waiting_for_the_run(
         session, *, force=False, should_continue=None, on_progress=None
     ):
         backfill_started.set()
+        # test-wait: stands in for a backfill still running when the second request arrives
         await anyio.sleep(2.0)
         return {"processed": 0, "created": 0, "skipped": 0, "errors": 0}
 
@@ -965,6 +966,7 @@ async def test_two_concurrent_transactions_cannot_both_create_an_active_run(
         # Give it room to either block or fail. Blocking is the correct
         # behaviour: PostgreSQL cannot decide uniqueness until the first
         # transaction resolves.
+        # test-wait: gives the second insert room to fail; blocking on the key is correct
         await asyncio.sleep(0.5)
         assert not contender.done(), (
             "the second insert did not contend for the key — the two "
@@ -1833,6 +1835,7 @@ async def test_one_run_gets_one_terminal_entry_whoever_writes_it_first(
     import asyncio as _asyncio
 
     worker = _asyncio.create_task(run_embedding_backfill(**kwargs))
+    # test-wait: lets the worker start and backdate its lease before the poll
     await _asyncio.sleep(0.2)
     poll = await client.get(f"/jobs/{job_id}", headers=admin_auth_header)
     assert poll.status_code == 200

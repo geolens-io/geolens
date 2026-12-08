@@ -153,6 +153,7 @@ async def _hold_until_waited_on(
                 )
             if waited:
                 break
+            # test-wait: poll interval until the editor shows as blocked
             await asyncio.sleep(0.05)
         await editor.commit()
         return waited

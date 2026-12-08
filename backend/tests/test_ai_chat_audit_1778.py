@@ -475,6 +475,7 @@ class TestUsageSurvivesEveryProviderLoopExit:
         """
 
         async def _hang(name, payload):
+            # test-wait: stands in for a hung tool call; the loop's timeout cancels it
             await asyncio.sleep(10)
 
         provider, executor = self._provider(
@@ -1116,6 +1117,7 @@ class TestUsageAccountingCoversCancellation:
             ):
                 started.set()
                 try:
+                    # test-wait: stands in for a long provider round; the test cancels the task
                     await asyncio.sleep(10)
                 except BaseException as exc:
                     # The provider wrapper stamps the round it already spent.
@@ -1132,6 +1134,7 @@ class TestUsageAccountingCoversCancellation:
         for _ in range(50):
             if recorded.calls:
                 break
+            # test-wait: poll interval until the cancelled call's usage write is recorded
             await asyncio.sleep(0.01)
         assert recorded.calls, "the write was dropped by the cancellation"
         assert recorded.calls[0]["input_tokens"] == 640

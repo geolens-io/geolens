@@ -181,6 +181,7 @@ class TestProbeReportsAttachments:
 
         class _Slow(httpx.AsyncBaseTransport):
             async def handle_async_request(self, request):
+                # test-wait: stands in for a stalled attachment read; the deadline abandons it
                 await asyncio.sleep(5)
 
         async with httpx.AsyncClient(transport=_Slow()) as client:

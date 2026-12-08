@@ -125,7 +125,8 @@ class HangingBillingExtension:
     """
 
     async def on_startup(self, app) -> None:
-        await asyncio.sleep(15.0)  # exceeds 10.0s timeout
+        # test-wait: stands in for a hung on_startup; the dispatcher's 10 s timeout cuts it
+        await asyncio.sleep(15.0)
 
 
 async def _dispatch(extensions, app, timeout: float = 10.0) -> None:

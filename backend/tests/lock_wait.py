@@ -43,5 +43,6 @@ async def await_lock_wait_query(blocked_by: int | None = None) -> str:
                 ).first()
             if again and again.query == first.query:
                 return again.query
+        # test-wait: poll interval while waiting for a backend to park on a lock
         await asyncio.sleep(0.01)
     raise AssertionError("no backend ever parked on a lock")

@@ -46,6 +46,7 @@ async def test_a_full_batch_never_runs_more_items_than_the_concurrency_cap(
         nonlocal in_flight, peak
         in_flight += 1
         peak = max(peak, in_flight)
+        # test-wait: keeps each registration in flight so peak concurrency is observable
         await asyncio.sleep(0.01)
         in_flight -= 1
         return SimpleNamespace(

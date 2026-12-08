@@ -450,6 +450,7 @@ class _WedgedSession:
     """A working session whose lock release never returns, as #700 anticipates."""
 
     async def rollback(self) -> None:
+        # test-wait: stands in for a lock release that never returns; the bound cuts it
         await asyncio.sleep(3600)
 
 

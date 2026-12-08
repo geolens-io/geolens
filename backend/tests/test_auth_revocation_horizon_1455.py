@@ -460,6 +460,7 @@ class TestASuccessorLoginSurvivesTheLogoutEndToEnd:
         horizon = (await _load_user(test_db_session, user_id)).sessions_revoked_at
         assert horizon is not None
         while int(datetime.now(UTC).timestamp()) <= int(horizon.timestamp()):
+            # test-wait: waits out the horizon's second; iat has one-second resolution
             await anyio.sleep(0.05)
 
         successor = await _login(client, username)

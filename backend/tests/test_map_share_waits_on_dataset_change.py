@@ -70,6 +70,7 @@ async def _until_blocked(holder, task: asyncio.Task) -> None:
             )
         ):
             return
+        # test-wait: poll interval until the request waits on the held rows
         await asyncio.sleep(0.05)
     pytest.fail("the request never waited on the held rows")
 

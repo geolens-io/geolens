@@ -50,6 +50,7 @@ async def test_conversion_overflow_gets_429_with_retry_after(
     running = asyncio.create_task(
         client.get(f"/datasets/{first.id}/export", params={"format": "gpkg"})
     )
+    # test-wait: lets the first export take the slot before the second is shed
     await asyncio.sleep(0.5)
     shed = await client.get(f"/datasets/{second.id}/export", params={"format": "gpkg"})
     assert shed.status_code == 429

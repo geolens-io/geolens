@@ -488,7 +488,7 @@ async def test_reset_is_not_overwritten_by_a_racing_change_password(
             select(User).where(User.id == target_uuid).with_for_update()
         )
         locked.set()
-        # Give the change-password request time to reach its own lock wait.
+        # test-wait: keeps the row locked while the change-password request queues behind it
         await anyio.sleep(0.5)
         await test_db_session.execute(
             update(User)
@@ -566,7 +566,7 @@ async def test_reset_is_not_outrun_by_a_racing_password_login(
             select(User).where(User.id == target_uuid).with_for_update()
         )
         locked.set()
-        # Give the login time to reach its own lock wait.
+        # test-wait: keeps the row locked while the login queues behind it
         await anyio.sleep(0.5)
         await test_db_session.execute(
             update(User)
@@ -666,6 +666,7 @@ async def test_login_does_not_deadlock_against_a_shared_lock_then_write(
             select(User).where(User.id == target_uuid).with_for_update(read=True)
         )
         holder_locked.set()
+        # test-wait: keeps the shared lock held while the competing write queues behind it
         await anyio.sleep(0.5)
         await test_db_session.execute(
             update(User).where(User.id == target_uuid).values(last_login_at=func.now())

@@ -178,7 +178,7 @@ async def test_probe_embeddings_total_time_capped_beyond_provider_retries(
 
     class _StallingEmbeddingProvider(_FakeEmbeddingProvider):
         async def embed(self, **kwargs):
-            # Simulates the provider retry loop outliving any per-attempt cap.
+            # test-wait: stands in for provider retries outliving the probe's cap; the probe abandons it
             await asyncio.sleep(5)
             return [[0.0]]
 

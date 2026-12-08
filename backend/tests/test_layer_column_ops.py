@@ -765,6 +765,7 @@ async def test_renames_on_datasets_joined_both_ways_queue_instead_of_deadlocking
                 )
                 if waiting:
                     return
+                # test-wait: poll interval until the other rename waits on a lock
                 await asyncio.sleep(0.05)
         raise AssertionError("the other rename never reached its join statements")
 

@@ -697,6 +697,7 @@ _consolidate_dead_cumulative_metric_files()
     deadline = time.monotonic() + 10
     while not (ready_a.exists() and ready_b.exists()):
         assert time.monotonic() < deadline, "sweeper subprocesses never became ready"
+        # test-wait: poll interval until both sweeper subprocesses report ready
         time.sleep(0.001)
     go.touch()
 
@@ -780,6 +781,7 @@ _consolidate_dead_cumulative_metric_files()
     deadline = time.monotonic() + 10
     while not (ready_a.exists() and ready_b.exists()):
         assert time.monotonic() < deadline, "sweeper subprocesses never became ready"
+        # test-wait: poll interval until both sweeper subprocesses report ready
         time.sleep(0.001)
     go.touch()
 

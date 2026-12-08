@@ -1487,6 +1487,7 @@ async def test_an_abort_racing_a_claim_ends_the_job_once(
             tg.start_soon(waiter)
             with anyio.fail_after(30):
                 while not await _a_settler_waits_on_a_row_lock(test_db_session):
+                    # test-wait: poll interval until a settler waits on the job row's lock
                     await anyio.sleep(0.05)
             await holding.commit()
         await waiting.commit()

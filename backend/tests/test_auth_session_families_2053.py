@@ -228,6 +228,7 @@ async def test_rotation_racing_current_session_revoke_cannot_leave_successor(
             group.start_soon(rotating)
             await entered.wait()
             group.start_soon(revoking)
+            # test-wait: lets the revoke task reach its lock wait before rotation is released
             await anyio.sleep(0.05)
             release.set()
     assert results["rotation"].status_code == 200
