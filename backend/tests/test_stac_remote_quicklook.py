@@ -132,7 +132,7 @@ def _slow_storage(monkeypatch, *, put: float = 0.0, delete: float = 0.0) -> None
         return await real_put(key, data)
 
     async def slow_delete(key):
-        # test-wait: slows storage deletes so cleanup of a refused item takes measurable time
+        # test-wait: slows storage deletes so dropping a quicklook (a refused one, or one a redraw replaces) takes measurable time
         await asyncio.sleep(delete)
         return await real_delete(key)
 
