@@ -1055,6 +1055,7 @@ class TestUrlImportWallClock:
         async def stalled(request: httpx.Request) -> httpx.Response:
             # Models an origin stalling before headers: nothing is produced
             # until far beyond the wall clock.
+            # test-wait: origin stalling before headers; the 1 s fetch budget cuts it
             await asyncio.sleep(10)
             return httpx.Response(200, content=GEOJSON)  # pragma: no cover
 
@@ -1218,7 +1219,8 @@ class TestUrlImportPreflightDnsBound:
         )
 
         async def stalled_resolve(url: str) -> None:
-            await asyncio.sleep(30)  # cancelled by wait_for at the bound
+            # test-wait: stands in for a stalled DNS lookup; wait_for cancels it at the bound
+            await asyncio.sleep(30)
 
         monkeypatch.setattr(
             "app.platform.security.validate_url_for_ssrf", stalled_resolve

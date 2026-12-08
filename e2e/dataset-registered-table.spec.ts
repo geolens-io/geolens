@@ -85,7 +85,7 @@ for (const viewport of [
       await expect(item.getByText(REASON)).toBeVisible();
 
       await page.keyboard.press('Enter');
-      // The dialog is lazy-loaded; give it the time it would take to appear.
+      // test-wait: gives the lazy-loaded dialog the time it would take to appear
       await page.waitForTimeout(500);
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(menu).toBeVisible();
@@ -94,6 +94,7 @@ for (const viewport of [
       // Forced: Playwright waits for an aria-disabled item to be enabled. The
       // pointer moves focus to the menu itself, so only the outcome is checked.
       await item.click({ force: true });
+      // test-wait: gives the lazy-loaded dialog the time it would take to appear
       await page.waitForTimeout(500);
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(menu).toBeVisible();

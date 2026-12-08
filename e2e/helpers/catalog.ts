@@ -52,6 +52,7 @@ function buildQueryCandidates(title: string): string[] {
 }
 
 function sleep(ms: number): Promise<void> {
+  // test-wait: shared back-off sleep for the retry loops in this file
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -217,6 +218,7 @@ async function seedFixtureDataset(
         throw new Error(`ingest job ${jobId} failed: ${JSON.stringify(job)}`);
       }
     }
+    // test-wait: poll interval for the ingest job
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   throw new Error(`ingest job ${jobId} did not produce a dataset in time`);
@@ -237,6 +239,7 @@ export async function deleteDataset(id: string, title: string): Promise<boolean>
       // Retry transient network failures before reporting cleanup failure.
     }
 
+    // test-wait: retry back-off that grows with the attempt for cleanup requests
     await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
   }
 

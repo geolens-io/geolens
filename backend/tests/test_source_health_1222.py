@@ -248,6 +248,7 @@ class TestProbeStatusMapping:
 
         class _StalledClient:
             async def __aenter__(self):
+                # test-wait: stands in for a stalling DNS resolver; the outer deadline cuts it
                 await asyncio.sleep(30)
                 return self
 

@@ -81,7 +81,7 @@ test.describe('Viewer Map data panel', () => {
     await canvas.focus();
     for (let step = 0; step < 3; step += 1) {
       await page.keyboard.press('=');
-      // Each step eases; a key pressed mid-ease is dropped.
+      // test-wait: each zoom step eases; a key pressed mid-ease is dropped
       await page.waitForTimeout(400);
     }
     await expect(panel.locator('header').getByText(/^Showing 1-[1-5] of [1-5] rows$/)).toBeVisible({ timeout: 15_000 });

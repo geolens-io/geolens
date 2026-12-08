@@ -4606,6 +4606,7 @@ class TestVrtStampNamesTheStateItWasBuiltFrom:
         ):
             import time
 
+            # test-wait: slow VRT build so its finish time is measurably after its start
             time.sleep(0.35)
             result = real_build(
                 vrt_type,
@@ -4693,8 +4694,10 @@ class TestVrtStampNamesTheStateItWasBuiltFrom:
         ):
             import time
 
+            # test-wait: first half of a slow VRT build; the mid-build timestamp is taken after it
             time.sleep(0.2)
             mid_build.append(datetime.now(timezone.utc))
+            # test-wait: second half of a slow VRT build, after the mid-build timestamp
             time.sleep(0.2)
             return real_build(
                 vrt_type,
@@ -4849,8 +4852,10 @@ class TestSnapshotPrecedesTheReadInBothTails:
         ):
             import time
 
+            # test-wait: first half of a slow VRT build; the mid-build timestamp is taken after it
             time.sleep(0.2)
             mid_build.append(datetime.now(timezone.utc))
+            # test-wait: second half of a slow VRT build, after the mid-build timestamp
             time.sleep(0.2)
             return real_build(
                 vrt_type,
@@ -5987,6 +5992,7 @@ class TestPublishCommitLandedProbe:
             async with db_module.async_session() as session:
                 xid = await self._end(session, job)
                 probe = asyncio.create_task(self._observe(job, xid))
+                # test-wait: checks the probe keeps retrying while the commit is still open
                 await asyncio.sleep(0.3)
                 assert not probe.done(), "the probe gave up while the commit was open"
                 if commits:

@@ -120,6 +120,18 @@ repos:
         entry: python3 backend/tests/finding_markers.py
         pass_filenames: false
 
+      - id: test-wait-reasons
+        name: "AGENTS.md — state why each test timer wait exists"
+        description: >
+          A time.sleep / asyncio.sleep / anyio.sleep with a non-zero argument
+          in backend, cli or mcp tests, and a waitForTimeout / setTimeout in
+          e2e/, needs `# test-wait: <reason>` (`// test-wait:` in TypeScript)
+          on its line or the line above. backend/tests/test_wait_reasons.py
+          runs the same check and pins the detector.
+        language: system
+        entry: python3 backend/tests/wait_reasons.py
+        pass_filenames: false
+
       - id: no-agent-tag-markers
         name: "AGENTS.md — remove agent tags"
         description: >

@@ -91,7 +91,7 @@ test('IA-P0-01 download-cog mints token before opening URL', async ({ page }) =>
   // Click the button
   await downloadButton.click();
 
-  // Give the async chain time to resolve
+  // test-wait: lets the async mint chain resolve before counting calls
   await page.waitForTimeout(1000);
 
   // Assert the mint endpoint was called exactly once

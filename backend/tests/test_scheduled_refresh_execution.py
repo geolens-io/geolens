@@ -181,6 +181,7 @@ async def test_keyed_execution_has_a_wall_clock_timeout(
     @require_scheduled_execution_claim
     async def execute(**_kwargs) -> None:
         nonlocal published
+        # test-wait: body outlasts the 10 ms execution timeout
         await anyio.sleep(1)
         published = True
 
@@ -228,6 +229,7 @@ async def test_keyed_timeout_does_not_settle_a_reclaimed_job_attempt(
 
     @require_scheduled_execution_claim
     async def execute(**_kwargs) -> None:
+        # test-wait: body outlasts the 10 ms execution timeout
         await anyio.sleep(1)
 
     with pytest.raises(TimeoutError):
@@ -265,6 +267,7 @@ async def test_a_timeout_before_the_claim_ends_the_pending_job_and_its_run(
 
     @require_scheduled_execution_claim
     async def execute(**_kwargs) -> None:
+        # test-wait: body outlasts the 10 ms execution timeout
         await anyio.sleep(1)
 
     with pytest.raises(TimeoutError):
@@ -306,6 +309,7 @@ async def test_a_timeout_whose_failure_write_loses_its_acknowledgement_mails_onc
 
     @require_scheduled_execution_claim
     async def execute(**_kwargs) -> None:
+        # test-wait: body outlasts the 10 ms execution timeout
         await anyio.sleep(1)
 
     lost = _LostAcknowledgement(job.id, "failed", ConnectionResetError("dropped"))

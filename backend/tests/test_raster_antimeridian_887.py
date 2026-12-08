@@ -572,7 +572,8 @@ class TestSeamDecisionOpensNothing:
         class _Handler(BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802 (BaseHTTPRequestHandler API)
                 requested.append(self.path)
-                time.sleep(stall)  # the stalled /vsi read this test is about
+                # test-wait: the stalled /vsi read this test is about
+                time.sleep(stall)
                 self.send_response(200)
                 self.send_header("Content-Type", "image/tiff")
                 self.end_headers()

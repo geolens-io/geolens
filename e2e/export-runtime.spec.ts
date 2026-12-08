@@ -607,6 +607,7 @@ async function seedRuntimeDataset(
         throw new Error(`Runtime export fixture ingest failed with status ${job.status}`);
       }
     }
+    // test-wait: poll interval for the fixture ingest job
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 

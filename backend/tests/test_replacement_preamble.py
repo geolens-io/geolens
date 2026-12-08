@@ -120,6 +120,7 @@ async def _waits_on(pid: int, task: asyncio.Task) -> bool:
             await probe.rollback()
             if waiting:
                 return True
+            # test-wait: poll interval until the task waits on the sibling's lock
             await asyncio.sleep(0.05)
     return False
 
@@ -266,6 +267,7 @@ async def test_the_raster_quota_wait_outlasts_the_worker_budget(
             task = asyncio.create_task(replacement.run())
             try:
                 reached = await _waits_on(sibling_pid, task)
+                # test-wait: checks the replacement is still waiting well past a short grace period
                 await asyncio.sleep(1.5)
                 outlasted = not task.done()
             finally:

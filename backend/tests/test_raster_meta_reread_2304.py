@@ -357,6 +357,7 @@ _CASES = pytest.mark.parametrize(
 
 async def _claimed(in_flight: dict, key: str) -> None:
     while key not in in_flight:
+        # test-wait: poll interval until the key is claimed in flight
         await asyncio.sleep(0.01)
 
 

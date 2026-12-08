@@ -130,6 +130,7 @@ def _origin() -> Iterator[_Origin]:
                 for index in range(len(chunk)):
                     self.wfile.write(chunk[index : index + 1])
                     self.wfile.flush()
+                    # test-wait: trickles the origin body one byte at a time to model a slow origin
                     time.sleep(0.2)
             elif with_body:
                 self.wfile.write(chunk)
@@ -185,6 +186,7 @@ def relay_base(monkeypatch) -> Iterator[str]:
     deadline = time.monotonic() + 10
     while not server.started:
         assert time.monotonic() < deadline, "relay server did not start"
+        # test-wait: poll interval until the relay's uvicorn thread has started
         time.sleep(0.02)
     port = server.servers[0].sockets[0].getsockname()[1]
     base = f"http://127.0.0.1:{port}"

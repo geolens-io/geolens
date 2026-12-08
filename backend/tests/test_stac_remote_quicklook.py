@@ -127,10 +127,12 @@ def _slow_storage(monkeypatch, *, put: float = 0.0, delete: float = 0.0) -> None
     real_put, real_delete = storage.put, storage.delete
 
     async def slow_put(key, data):
+        # test-wait: slows storage puts past the draw budget; the write must still be awaited
         await asyncio.sleep(put)
         return await real_put(key, data)
 
     async def slow_delete(key):
+        # test-wait: slows storage deletes so dropping a quicklook (a refused one, or one a redraw replaces) takes measurable time
         await asyncio.sleep(delete)
         return await real_delete(key)
 
@@ -238,6 +240,7 @@ class TestImport:
         monkeypatch.setattr(remote_quicklook, "DRAW_BUDGET_S", 0.3)
 
         async def _hang(request: httpx.Request) -> httpx.Response:
+            # test-wait: stands in for a hung renderer; the 0.3 s draw budget cuts it
             await asyncio.sleep(30)
             return httpx.Response(200, content=_PNG[256])
 
@@ -371,6 +374,7 @@ async def test_a_cancelled_batch_deletes_what_it_already_stored(
     for _ in range(100):
         if len(await _stored_quicklooks()) == 2:
             break
+        # test-wait: poll interval until both quicklooks are stored
         await asyncio.sleep(0.02)
     assert len(await _stored_quicklooks()) == 2
     batch.cancel()
@@ -401,6 +405,7 @@ async def test_a_batch_cancelled_mid_upload_waits_for_it_before_cleaning_up(
 
     async def _one_quick_one_stuck(request: httpx.Request) -> httpx.Response:
         if len(request.url.params.get_list("bidx")) == 3:
+            # test-wait: stands in for a stuck draw; the batch is cancelled meanwhile
             await asyncio.sleep(30)
         size = int(request.url.params["max_size"])
         return httpx.Response(200, content=_PNG[size])
@@ -418,6 +423,7 @@ async def test_a_batch_cancelled_mid_upload_waits_for_it_before_cleaning_up(
     batch.cancel()
     with pytest.raises(asyncio.CancelledError):
         await batch
+    # test-wait: waits out the slow put so a late write would show up
     await asyncio.sleep(0.6)
     assert await _stored_quicklooks() == []
 

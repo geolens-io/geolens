@@ -124,6 +124,7 @@ test.describe('Dataset AI chat', () => {
     await statusSeen;
     // One settle frame for React Query to apply the response before the
     // negative assertion.
+    // test-wait: one settle frame for React Query before the absence assertion
     await page.waitForTimeout(250);
     await expect(page.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
   });

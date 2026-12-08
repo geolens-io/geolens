@@ -32,7 +32,7 @@ async def test_cancellation_kills_the_child_process():
     task = asyncio.ensure_future(
         _communicate_with_timeout(proc, timeout=60, tool_name="test")
     )
-    # Let the subprocess start and _communicate_with_timeout begin awaiting it.
+    # test-wait: lets the subprocess start and the helper begin awaiting it
     await asyncio.sleep(0.2)
     assert proc.returncode is None, "child should still be running before cancel"
 

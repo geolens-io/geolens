@@ -208,6 +208,7 @@ async def test_readers_never_wait_behind_the_backfill() -> None:
             for _ in range(300):
                 if await _backfill_is_waiting() or upgrade.done():
                     break
+                # test-wait: poll interval until the backfill waits on a lock
                 await asyncio.sleep(0.1)
             assert await _backfill_is_waiting(), "precondition: the backfill waits"
 

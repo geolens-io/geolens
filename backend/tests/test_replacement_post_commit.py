@@ -1603,6 +1603,7 @@ async def test_a_cancel_after_the_publishing_commit_keeps_the_publication(
 
     async def _stall(*args, **kwargs):
         purging.set()
+        # test-wait: stands in for a stalled post-commit step; the test cancels it
         await asyncio.sleep(30)
 
     with (

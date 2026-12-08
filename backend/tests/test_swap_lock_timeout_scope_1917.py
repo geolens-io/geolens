@@ -170,6 +170,7 @@ class TestSwapLockTimeoutScope:
             swap = asyncio.create_task(_run_swap(api, stub, staging))
             try:
                 await _await_lock_wait(probe, api_pid)
+                # test-wait: waits past the lock-timeout clamp; the swap must still be waiting
                 await asyncio.sleep(_PAST_THE_CLAMP_SECONDS)
                 still_waiting = not swap.done()
             finally:

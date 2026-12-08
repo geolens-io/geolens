@@ -83,6 +83,7 @@ class TestValidationConcurrency:
             nonlocal live, peak
             live += 1
             peak = max(peak, live)
+            # test-wait: keeps each check in flight so peak concurrency is observable
             await asyncio.sleep(0.02)
             live -= 1
 
@@ -180,6 +181,7 @@ class TestCredentialScope:
 class TestBounds:
     async def test_a_hung_server_leaves_the_size_unknown(self, no_dns):
         async def handler(request: httpx.Request) -> httpx.Response:
+            # test-wait: stands in for a hung server; the probe timeout cuts it
             await asyncio.sleep(5)
             return httpx.Response(200, headers={"content-length": "1"})
 
@@ -194,6 +196,7 @@ class TestBounds:
             nonlocal live, peak
             live += 1
             peak = max(peak, live)
+            # test-wait: keeps each probe in flight so peak concurrency is observable
             await asyncio.sleep(0.02)
             live -= 1
             return httpx.Response(200, headers={"content-length": "1"})
@@ -209,6 +212,7 @@ class TestBatchDeadline:
     async def test_slow_assets_past_the_deadline_come_back_unknown(self, no_dns):
         async def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/slow.tif":
+                # test-wait: stands in for a slow asset; the batch deadline cuts it
                 await asyncio.sleep(5)
             return httpx.Response(200, headers={"content-length": "9"})
 
@@ -222,6 +226,7 @@ class TestBatchDeadline:
 
     async def test_assets_queued_behind_the_cap_are_cut_off_too(self, no_dns):
         async def handler(request: httpx.Request) -> httpx.Response:
+            # test-wait: stands in for a hung server; the batch deadline cuts it
             await asyncio.sleep(5)
             return httpx.Response(200, headers={"content-length": "1"})
 
@@ -297,6 +302,7 @@ class TestEndpoint:
         self, client: AsyncClient, admin_auth_header: dict
     ):
         async def slow(_url):
+            # test-wait: stands in for slow catalog validation; the request deadline cuts it
             await asyncio.sleep(5)
 
         probe = AsyncMock(return_value=[None])
@@ -326,6 +332,7 @@ class TestEndpoint:
         self, client: AsyncClient, admin_auth_header: dict
     ):
         async def slowish(_url):
+            # test-wait: validation that uses up part of the request budget
             await asyncio.sleep(0.15)
 
         probe = AsyncMock(return_value=[None])

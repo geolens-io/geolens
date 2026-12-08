@@ -289,6 +289,7 @@ async def _run_asgi(
             chunks += 1
             if await on_body(chunks, body):
                 disconnect.set()
+            # test-wait: slow client: paces the response body so a disconnect lands mid-stream
             await anyio.sleep(send_delay)
 
     await app(_scope(path, query, headers), receive, send)

@@ -152,7 +152,8 @@ async def test_slow_render_is_cancelled_by_timeout(test_db_session, monkeypatch)
     table_name = await _create_table_with_polygons(session, feature_count=5)
 
     def _slow_render(geojson_strings, view_bounds, size):
-        time.sleep(2.0)  # CPU/IO-bound block far exceeding the timeout
+        # test-wait: CPU/IO-bound block far exceeding the timeout
+        time.sleep(2.0)
         return b"SHOULD-NOT-BE-RETURNED"
 
     monkeypatch.setattr(quicklook_module, "_render_quicklook_png", _slow_render)

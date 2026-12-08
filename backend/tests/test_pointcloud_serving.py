@@ -980,7 +980,7 @@ async def test_parallel_reads_write_one_audit_row(
     emit = pointcloud_access.audit_emit
 
     async def slow_emit(db, event):
-        # Every read reaches the dedupe while the first is still writing.
+        # test-wait: keeps the first write open so every read reaches the dedupe meanwhile
         await asyncio.sleep(0.2)
         await emit(db, event)
 

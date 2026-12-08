@@ -14,7 +14,7 @@ async function anonymousPage(browser: Browser): Promise<Page> {
 async function moveMap(page: Page, keys: string[]) {
   await page.locator('canvas.maplibregl-canvas').focus();
   for (const key of keys) await page.keyboard.press(key);
-  // Keyboard moves ease for a moment.
+  // test-wait: keyboard moves ease for a moment, with no DOM signal to wait on
   await page.waitForTimeout(1200);
 }
 

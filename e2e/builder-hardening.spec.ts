@@ -318,6 +318,7 @@ test.describe('Builder residual-risk hardening', () => {
           await route.fallback();
           return;
         }
+        // test-wait: holds each failing tile request briefly in flight before the 503
         await new Promise((resolve) => setTimeout(resolve, 150));
         await route.fulfill({ status: 503, body: '' });
       });
@@ -331,6 +332,7 @@ test.describe('Builder residual-risk hardening', () => {
       await page.route(`**/api/maps/${mapId}`, async (route) => {
         if (route.request().method() === 'PUT' && !failedOnce) {
           failedOnce = true;
+          // test-wait: holds the failing save in flight briefly before the 500
           await new Promise((resolve) => setTimeout(resolve, 250));
           await route.fulfill({
             status: 500,

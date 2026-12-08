@@ -865,6 +865,7 @@ async def test_a_delete_waiting_on_a_restores_swap_leaves_the_registered_table(
             await observer.rollback()
             if waiting:
                 break
+            # test-wait: poll interval until the delete waits on the restore's swap
             await asyncio.sleep(0.05)
         else:
             pytest.fail("the delete never waited on the restore's swap")

@@ -136,6 +136,7 @@ def _kill_once_decoding(pid_file: Path, signum: int) -> None:
             os.kill(int(pid_file.read_text()), signum)
             return
         except (FileNotFoundError, ValueError):
+            # test-wait: poll interval until the decoder has written its pid
             time.sleep(0.01)
 
 
@@ -581,6 +582,7 @@ async def _decoding(pid_file: Path) -> None:
     for _ in range(2000):
         if pid_file.exists() and pid_file.read_text():
             return
+        # test-wait: poll interval until the stalled decoder has written its pid
         await asyncio.sleep(0.01)
     raise AssertionError("the decode child never started decoding")
 
@@ -617,6 +619,7 @@ async def test_a_cancelled_decode_keeps_its_slot_until_its_child_is_done(
     running = [_decode() for _ in range(cap)]
     cancelled = []
     for _ in range(3):
+        # test-wait: spaces the cancels so each frees a slot before the next
         await asyncio.sleep(0.2)
         running[0].cancel()
         cancelled.append(running.pop(0))
@@ -693,6 +696,7 @@ async def test_the_event_loop_keeps_serving_while_a_large_node_decodes(
     async def _tick() -> None:
         last = time.monotonic()
         while not decoded.is_set():
+            # test-wait: ticker that exposes event-loop stalls by its gaps
             await asyncio.sleep(0.005)
             now = time.monotonic()
             gaps.append(now - last)

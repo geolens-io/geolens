@@ -232,7 +232,7 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     await page.keyboard.press('ArrowUp'); // move up
     await page.keyboard.press('Space'); // drop
 
-    // Wait for potential re-render
+    // test-wait: lets the drag-and-drop re-render settle before reading the row order
     await page.waitForTimeout(300);
 
     const reorderedIds = await rows.evaluateAll((els: Element[]) => els.map((e) => e.id));

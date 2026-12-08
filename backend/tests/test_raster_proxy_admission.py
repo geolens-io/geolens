@@ -167,6 +167,7 @@ async def test_tiles_awaiting_one_statistics_scan_hold_no_slot(proxy, monkeypatc
         async def get(self, url):
             urls.append(url)
             if "/statistics" in url:
+                # test-wait: scan slower than the 0.5 s slot wait, so a second request is refused
                 await asyncio.sleep(1.5)
                 return _STATS
             return _PNG

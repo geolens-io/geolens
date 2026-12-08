@@ -49,6 +49,7 @@ async def _assert_blocks_until_lock_released(seed_coro_factory):
         task = asyncio.ensure_future(seed_coro_factory())
         # With the lock held, the seeder must block on its own lock acquisition.
         # Give it room; if the code skipped the lock it would finish here.
+        # test-wait: gives the seeder room to finish if it skipped the advisory lock
         await asyncio.sleep(0.5)
         assert not task.done(), "seeder did not block on the advisory lock"
     finally:
