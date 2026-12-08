@@ -52,6 +52,7 @@ test('MAPS-01: no duplicate createRoot warning under HMR-like re-exec', async ({
 
   // createRoot()'s warning fires synchronously inside the awaited import above;
   // this short buffer only covers CDP console-event delivery to the test process.
+  // test-wait: covers console-event delivery to the test process after the import
   await page.waitForTimeout(100);
 
   // Assert 0 duplicate-createRoot warnings across errors and warnings.

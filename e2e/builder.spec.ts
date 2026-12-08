@@ -61,6 +61,7 @@ async function waitForDatasetJob(jobId: string, authHeaders: Record<string, stri
     if (status.status === 'failed') {
       throw new Error(`Fallback dataset import failed: ${status.error_message ?? 'unknown error'}`);
     }
+    // test-wait: poll interval for the fixture import job
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
   throw new Error('Fallback dataset import did not complete in time');

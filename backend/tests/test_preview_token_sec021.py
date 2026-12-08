@@ -158,7 +158,8 @@ async def test_preview_timeout_raises_not_empty(monkeypatch):
         returncode = None
 
         async def communicate(self):
-            await aio.sleep(10)  # longer than the test timeout below
+            # test-wait: stands in for a hung subprocess; the preview timeout below cuts it
+            await aio.sleep(10)
             return (b"", b"")
 
         def kill(self):

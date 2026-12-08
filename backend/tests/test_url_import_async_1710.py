@@ -83,6 +83,7 @@ class TestEndpointReturnsBeforeTheDownload:
         def factory(timeout=None, **_kwargs):
             async def _handle(request: httpx.Request) -> httpx.Response:
                 touched.set()
+                # test-wait: a handler the request must not wait for; it parks until the test ends
                 await asyncio.sleep(3600)
                 raise AssertionError("unreachable")
 
@@ -1087,6 +1088,7 @@ class TestCrashRecovery:
         def factory(timeout=None, **_kwargs):
             async def _handle(request: httpx.Request) -> httpx.Response:
                 started.set()
+                # test-wait: stands in for a download that never completes; the test cancels it
                 await asyncio.sleep(3600)
                 raise AssertionError("unreachable")
 

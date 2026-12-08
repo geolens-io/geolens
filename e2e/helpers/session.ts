@@ -58,6 +58,7 @@ class RateBudget {
       if (times.length < this.startBudget) return;
       const waitMs = times[0] + RATE_WINDOW_MS - Date.now() + 100;
       testInfo?.setTimeout(testInfo.timeout + waitMs);
+      // test-wait: waits for the login rate-limit window to free a slot
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   }

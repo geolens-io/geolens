@@ -180,6 +180,7 @@ async def _flush_stats(session) -> None:
     can still be stale. A pause plus a no-op transaction gives the report
     a boundary to land on before the fresh-connection read.
     """
+    # test-wait: lets the writer backend flush its pending stats before the read
     await asyncio.sleep(1)
     await session.execute(text("SELECT 1"))
     await session.commit()
@@ -521,6 +522,7 @@ async def test_concurrent_generated_adds_both_succeed(test_db_session) -> None:
                 )
                 if waiting:
                     break
+                # test-wait: poll interval until the second add waits on the table lock
                 await asyncio.sleep(0.1)
             else:
                 second_add.cancel()

@@ -83,6 +83,8 @@ make env-test
 python3 backend/tests/finding_markers.py
 ```
 
+After adding or editing a timer wait in any test (`time.sleep`, `asyncio.sleep`, Playwright `waitForTimeout`, a `setTimeout` sleep), also run `python3 backend/tests/wait_reasons.py`: each needs a `test-wait: <reason>` comment on its line or the line above.
+
 Keep tracked `_MODULE_LOC_CAPS` entries in `test_layering.py` at exact line counts with a brief current rationale, not a history of cap changes; follow its inclusion test for newly oversized modules.
 
 `make ai-evals` costs live provider tokens and needs the dev DB/provider key (normally `ANTHROPIC_API_KEY`). Ensure `.env.test`, if present, does not override working dev credentials.

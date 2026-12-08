@@ -86,6 +86,7 @@ class _Padded:
         for _ in range(self.chunks):
             self.sent += 1
             if self.pause:
+                # test-wait: paces the streamed body so the read deadline trips
                 await asyncio.sleep(self.pause)
             yield b"a" * 512
         yield b'"}'

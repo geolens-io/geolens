@@ -321,6 +321,7 @@ async def _wait_for_a_blocked_writer(session) -> None:
         ).scalar_one()
         if blocked:
             return
+        # test-wait: poll interval until the write waits on the locked row
         await asyncio.sleep(0.1)
     pytest.fail("the write never waited on the locked row")
 

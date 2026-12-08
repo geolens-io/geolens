@@ -246,6 +246,7 @@ async def test_requests_waiting_on_that_re_read_get_its_404(
 
     async def all_waiting():
         while len(waiting) < 3:
+            # test-wait: poll interval until three requests are waiting
             await asyncio.sleep(0.01)
 
     claimant = asyncio.create_task(request())

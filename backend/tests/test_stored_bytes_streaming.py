@@ -116,7 +116,7 @@ async def test_a_client_that_leaves_early_leaves_no_stream_open(
         left.set()
         if spec_version == "2.4":
             raise OSError("client went away")
-        # Before 2.4 starlette listens for the disconnect and cancels this send.
+        # test-wait: stands in for a send that hangs until starlette (before 2.4) cancels it on disconnect
         await asyncio.sleep(60)
 
     with contextlib.suppress(ClientDisconnect):

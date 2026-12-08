@@ -2165,6 +2165,7 @@ async def _waits_on_session(session, task) -> bool:
         )
         if blocked:
             return True
+        # test-wait: poll interval until the reset waits on a lock
         await asyncio.sleep(0.05)
     pytest.fail("the model reset neither finished nor waited")
 

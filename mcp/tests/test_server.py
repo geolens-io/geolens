@@ -162,7 +162,7 @@ def test_slow_tool_call_does_not_block_the_event_loop(monkeypatch):
     async def scenario():
         call = asyncio.create_task(server.mcp.call_tool("get_map", {"map_id": "m"}))
         await asyncio.to_thread(slow.started.wait, 2)
-        # A blocked loop would never get past this sleep until release fires.
+        # test-wait: proves the event loop is not blocked while the tool call is in flight
         await asyncio.wait_for(asyncio.sleep(0.05), timeout=1)
         assert not call.done()
         slow.release.set()

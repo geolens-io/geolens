@@ -27,7 +27,7 @@ class _BlockedOgrinfo:
         self.events.append("kill")
 
     async def wait(self) -> int:
-        # Long enough for a second cancellation to land while it is pending.
+        # test-wait: long enough for a second cancellation to land while the wait is pending
         await asyncio.sleep(0.05)
         self.events.append("wait")
         self.returncode = -9

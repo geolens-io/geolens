@@ -41,6 +41,7 @@ def _fence_vrt_worker_helpers(monkeypatch):
     # teardown can cancel.
     async def _claim_and_start_heartbeat(session, job_uuid, attempt_uuid, **kwargs):
         del session, job_uuid, attempt_uuid, kwargs
+        # test-wait: dummy heartbeat task the teardown cancels
         return asyncio.create_task(asyncio.sleep(3600))
 
     monkeypatch.setattr(

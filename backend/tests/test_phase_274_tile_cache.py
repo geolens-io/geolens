@@ -103,6 +103,7 @@ async def test_in_memory_tile_cache_ttl_expiry():
     # monotonic() reading will be >=, triggering miss-path.
     import time
 
+    # test-wait: lets the monotonic clock pass the zero-ttl expiry
     time.sleep(0.001)
     assert await cache.get("foo", 0, 0, 0) is None
 

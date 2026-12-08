@@ -1284,6 +1284,7 @@ async def test_concurrent_band_stats_lookups_share_one_titiler_call(monkeypatch)
     ok.json.return_value = {"b1": {"min": 0.0, "max": 9.0}}
 
     async def slow_get(_url):
+        # test-wait: yields so concurrent band-stats callers overlap
         await asyncio.sleep(0.01)
         return ok
 

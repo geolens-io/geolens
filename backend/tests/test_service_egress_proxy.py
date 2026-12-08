@@ -582,6 +582,7 @@ class TestTheProxyRelaysOnlyToCheckedAddresses:
             for _ in range(6):
                 writer.write(b"x")
                 await writer.drain()
+                # test-wait: a relay that keeps moving; the idle timer must not cut it
                 await asyncio.sleep(0.2)
             writer.close()
 

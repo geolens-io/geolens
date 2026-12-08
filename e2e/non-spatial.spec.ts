@@ -38,6 +38,7 @@ test.describe.serial('Non-spatial CSV', () => {
           expect(response.ok).toBe(true);
           payload = await response.json();
           if (payload.deleted === 1 && payload.errors === 0) break;
+          // test-wait: retry interval for the delete request
           await new Promise((resolve) => setTimeout(resolve, 1_000));
         }
 

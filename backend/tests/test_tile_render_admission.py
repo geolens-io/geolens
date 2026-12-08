@@ -93,7 +93,7 @@ def held_slot(serving, monkeypatch):
             while len(rolled_back) == sent:
                 await asyncio.sleep(0)
             await rolled_back[sent].wait()
-        # Long enough for an immediate rejection to finish.
+        # test-wait: long enough for an immediate rejection to finish
         await asyncio.sleep(0.05)
         return task
 

@@ -47,6 +47,7 @@ test.describe('AttributeTable with an accessibility client attached (#820)', () 
     // timeout so the failure mode is an assertion, not a test timeout.
     const alive = await Promise.race([
       page.title().then(() => true),
+      // test-wait: turns a frozen renderer into a failed assertion instead of a test timeout
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 10_000)),
     ]);
     expect(alive, 'page froze after clicking the Data tab with AX attached').toBe(true);

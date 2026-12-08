@@ -441,6 +441,7 @@ async def _waits_on(pid: int, task: asyncio.Task) -> bool:
             await probe.rollback()
             if waiting:
                 return True
+            # test-wait: poll interval until the settle waits on a lock
             await asyncio.sleep(0.05)
     return False
 

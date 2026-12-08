@@ -71,7 +71,8 @@ test.describe('builder analysis tools', () => {
     // to the seeded New York layer after the panel opens and finalizes layout.
     await page.getByRole('button', { name: `Layer options for ${seed.title}` }).click();
     await page.getByTestId('kebab-zoom-to-layer').click();
-    await page.waitForTimeout(1500); // the fly-to animation
+    // test-wait: the map's fly-to animation, which has no DOM signal to wait on
+    await page.waitForTimeout(1500);
 
     // Default operation is buffer @ 500 m; the only dataset layer auto-selects.
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
@@ -130,6 +131,7 @@ test.describe('builder analysis tools', () => {
         }
         if (body.status === 'failed') throw new Error('analysis job failed');
       }
+      // test-wait: poll interval for the analysis job
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     expect(createdDatasetId).toBeTruthy();
@@ -180,6 +182,7 @@ test.describe('builder analysis tools', () => {
         if (body.status === 'complete' && body.dataset_id) return body.dataset_id;
         if (body.status === 'failed') throw new Error('analysis job failed');
       }
+      // test-wait: poll interval for the analysis job
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     throw new Error(`job ${jobId} did not complete in time`);
@@ -265,7 +268,8 @@ test.describe('builder analysis tools', () => {
     // Scoped by layer name: the basemap row's kebab shares the same prefix.
     await page.getByRole('button', { name: `Layer options for ${seed.title}` }).click();
     await page.getByTestId('kebab-zoom-to-layer').click();
-    await page.waitForTimeout(1500); // the fly-to animation
+    // test-wait: the map's fly-to animation, which has no DOM signal to wait on
+    await page.waitForTimeout(1500);
 
     await page.getByRole('button', { name: 'Draw clip area' }).click();
     await expect(page.getByText('Draw on the map — double-click to finish')).toBeVisible();

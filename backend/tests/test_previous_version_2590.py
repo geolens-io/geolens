@@ -845,6 +845,7 @@ async def test_a_scheduled_admission_waiting_on_a_restore_sees_its_hold(
             if await _admission_waits_on_a_lock(observer):
                 break
             assert not scheduler.done(), "the admission did not wait on the restore"
+            # test-wait: poll interval until the admission waits on the restore
             await asyncio.sleep(0.05)
         else:
             pytest.fail("the admission never waited on the restore")
@@ -1076,6 +1077,7 @@ async def test_a_delete_waiting_on_a_first_replacement_drops_what_it_kept(
             if await _admission_waits_on_a_lock(observer):
                 break
             assert not deleting.done(), "the delete did not wait on the job row"
+            # test-wait: poll interval until the delete waits on the job row
             await asyncio.sleep(0.05)
         else:
             pytest.fail("the delete never waited on the replacement")

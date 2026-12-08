@@ -75,6 +75,7 @@ async def test_a_live_send_can_succeed_near_its_deadline(monkeypatch):
             task = asyncio.create_task(smtp.send_email(MESSAGE))
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
+            # test-wait: lets most of the 1 s deadline pass while the peer is held at DATA
             await asyncio.sleep(0.7)
             pending = not task.done()
         finally:
@@ -184,6 +185,7 @@ async def test_unset_deadline_preserves_the_existing_unbounded_drain(monkeypatch
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
             task.cancel()
+            # test-wait: lets the cancel take effect; the unbounded drain must still be pending
             await asyncio.sleep(0.05)
             pending = not task.done()
         finally:

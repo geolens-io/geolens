@@ -970,6 +970,7 @@ async def test_decodes_run_on_their_own_threads_and_hold_memory_until_done(
     task = asyncio.ensure_future(images.prepare_story_image(data))
     await asyncio.to_thread(started.wait, 5)
     task.cancel()
+    # test-wait: gives the cancelled task time to finish if it wrongly released early
     await asyncio.sleep(0.05)
     # The thread still holds the decode, so its reservation stands.
     assert not task.done()
@@ -1059,6 +1060,7 @@ async def test_a_cancelled_copy_leaves_no_object_behind(
 
     def slow_copy(src, dst, **kwargs):
         copying.set()
+        # test-wait: slow copy in a worker thread that outlasts the cancel
         time.sleep(0.3)
         return real_copy(src, dst, **kwargs)
 
@@ -1070,6 +1072,7 @@ async def test_a_cancelled_copy_leaves_no_object_behind(
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    # test-wait: waits out the slow copy so any leaked asset would be listed
     await asyncio.sleep(0.5)
     assert set(await get_storage().list("stories/assets/")) == before
 

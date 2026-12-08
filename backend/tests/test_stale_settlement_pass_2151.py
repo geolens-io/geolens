@@ -556,10 +556,12 @@ async def test_a_concurrent_sweep_and_recovery_settle_each_row_once(
             if stale == "pending":
                 # The second caller's UPDATE blocks on a row the first holds.
                 while not await _a_settler_waits_on_a_row_lock(test_db_session):
+                    # test-wait: poll interval until the second caller waits on the first's row lock
                     await anyio.sleep(0.05)
             else:
                 # SKIP LOCKED: the second caller passes the held row by.
                 while len(outcomes) < 2:
+                    # test-wait: poll interval until both callers have returned
                     await anyio.sleep(0.05)
         release.set()
 
@@ -605,6 +607,7 @@ async def test_a_concurrent_poll_and_sweep_settle_a_stale_job_once(
         with anyio.fail_after(30):
             # The second caller's UPDATE blocks on the job row the first holds.
             while not await _a_settler_waits_on_a_row_lock(test_db_session):
+                # test-wait: poll interval until the second caller waits on the job row
                 await anyio.sleep(0.05)
         release.set()
 

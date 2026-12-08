@@ -72,6 +72,7 @@ async def test_put_does_not_stall_the_event_loop(tmp_path: Path) -> None:
         nonlocal ticks
         while not stop:
             ticks += 1
+            # test-wait: ticker that counts how often the event loop runs during the put
             await asyncio.sleep(0.001)
 
     class _SlowReader:
@@ -86,6 +87,7 @@ async def test_put_does_not_stall_the_event_loop(tmp_path: Path) -> None:
 
         def read(self, size: int = -1) -> bytes:
             if size is None or size < 0:
+                # test-wait: slow blocking read, stands in for a large source file
                 time.sleep(0.02 * self._chunks)
                 data = b"\x00" * (1024 * self._chunks)
                 self._chunks = 0
@@ -93,10 +95,12 @@ async def test_put_does_not_stall_the_event_loop(tmp_path: Path) -> None:
             if self._chunks == 0:
                 return b""
             self._chunks -= 1
+            # test-wait: slow blocking read, stands in for a large source file
             time.sleep(0.02)
             return b"\x00" * 1024
 
     task = asyncio.create_task(_ticker())
+    # test-wait: lets the ticker run while the copy thread works
     await asyncio.sleep(0.005)
     ticks_before = ticks
 
@@ -147,6 +151,7 @@ async def test_cancelled_put_waits_for_the_copy_thread(tmp_path: Path) -> None:
                 self.hit_eof = True
                 return b""
             self.chunks -= 1
+            # test-wait: slow blocking read the cancelled put must wait out
             time.sleep(0.03)
             return b"\x00" * 1024
 
@@ -155,7 +160,8 @@ async def test_cancelled_put_waits_for_the_copy_thread(tmp_path: Path) -> None:
 
     reader = _SlowReader()
     task = asyncio.create_task(provider.put("cancelled.bin", reader))
-    await asyncio.sleep(0.04)  # let the copy thread get going
+    # test-wait: lets the copy thread get going before the cancel
+    await asyncio.sleep(0.04)
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -168,6 +174,7 @@ async def test_cancelled_put_waits_for_the_copy_thread(tmp_path: Path) -> None:
     )
 
     reader.close()  # what the caller's `with open(...)` block does next
+    # test-wait: gives a late read a chance to hit the closed handle
     await asyncio.sleep(0.1)
     assert not reader.read_after_close
 
@@ -208,6 +215,7 @@ async def test_repeated_cancellation_still_drains_the_copy_thread(
                 self.hit_eof = True
                 return b""
             self.chunks -= 1
+            # test-wait: slow blocking read the cancelled put must wait out
             time.sleep(0.02)
             return b"\x00" * 1024
 
@@ -216,12 +224,14 @@ async def test_repeated_cancellation_still_drains_the_copy_thread(
 
     reader = _SlowReader()
     task = asyncio.create_task(provider.put("hammered.bin", reader))
-    await asyncio.sleep(0.03)  # let the copy thread get going
+    # test-wait: lets the copy thread get going before the repeated cancels
+    await asyncio.sleep(0.03)
 
     # Hammer cancel() while the thread is still reading. A single-cancel drain would
     # be interrupted by one of these and return before the thread finishes.
     for _ in range(30):
         task.cancel()
+        # test-wait: spaces the repeated cancels
         await asyncio.sleep(0.005)
         if task.done():
             break
@@ -234,6 +244,7 @@ async def test_repeated_cancellation_still_drains_the_copy_thread(
         "reading the caller's handle"
     )
     reader.close()  # the caller's `with open(...)` block closes the handle next
+    # test-wait: gives a late read a chance to hit the closed handle
     await asyncio.sleep(0.05)
     assert not reader.read_after_close
 

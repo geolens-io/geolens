@@ -34,6 +34,7 @@ async function waitForDatasetJob(jobId: string, authHeaders: Record<string, stri
     if (status.status === 'failed') {
       throw new Error(`Collection fixture import failed: ${status.error_message ?? 'unknown error'}`);
     }
+    // test-wait: poll interval for the fixture import job
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
   throw new Error('Collection fixture import did not complete in time');
@@ -127,6 +128,7 @@ test.describe.serial('Collections', () => {
       // job could land during the final delay and never be looked at again.
       if (attempt > 0) {
         if (Date.now() >= CLEANUP_DEADLINE) break;
+        // test-wait: poll interval for the cleanup job lookup, bounded by CLEANUP_DEADLINE
         await new Promise((resolve) => setTimeout(resolve, 2_000));
       }
       const res = await fetch(`${BASE_URL}/api/jobs/${createdJobId}`, {

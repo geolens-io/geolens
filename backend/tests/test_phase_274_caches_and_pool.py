@@ -377,7 +377,7 @@ async def test_has_embeddings_eviction_bounded(monkeypatch):
     for i in range(helpers._HAS_EMBEDDINGS_MAX):
         model_holder["name"] = f"m{i}"
         await helpers.has_embeddings(sess)  # type: ignore[arg-type]
-        # Stagger timestamps so eviction has a unique oldest entry.
+        # test-wait: staggers timestamps so eviction has a unique oldest entry
         time.sleep(0.001)
 
     assert len(helpers._has_embeddings_cache) == helpers._HAS_EMBEDDINGS_MAX

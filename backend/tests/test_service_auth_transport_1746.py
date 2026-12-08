@@ -4697,6 +4697,7 @@ class TestTheCallersClockCoversTheDownload:
             page = int(request.url.params.get("page", 0))
 
             async def _chunks():
+                # test-wait: per-page delay that eats into the shared deadline
                 await asyncio.sleep(delay)
                 yield json.dumps(
                     {
@@ -4773,6 +4774,7 @@ class TestTheCallersClockCoversTheDownload:
 
         async def _fake_materialise(url, collection, **kwargs):
             assert kwargs["deadline"] is not None
+            # test-wait: a materialise step that takes measurable time against the deadline
             await asyncio.sleep(0.05)
             local = tmp_path / "items.geojson"
             local.write_text('{"type": "FeatureCollection", "features": []}')
@@ -5965,6 +5967,7 @@ class TestTheDescriptionReadHasTheItemsPathsProtections:
         def handle(request: httpx.Request) -> httpx.Response:
             async def _chunks():
                 for start in range(0, len(raw), 8):
+                    # test-wait: trickles the capabilities body so the read deadline, not size, trips
                     await asyncio.sleep(0.02)
                     yield raw[start : start + 8]
 
@@ -6323,6 +6326,7 @@ class TestEveryCallerNamesItsClock:
 
             async def _chunks():
                 for start in range(0, len(raw), 4):
+                    # test-wait: trickles the capabilities body so the read deadline, not size, trips
                     await asyncio.sleep(0.05)
                     yield raw[start : start + 4]
 
@@ -9471,6 +9475,7 @@ class TestAdapterProbeReadsAreBounded:
 
         async def _chunks():
             yield b'{"con'
+            # test-wait: stalls the body past the 50 ms check timeout
             await asyncio.sleep(0.3)
             yield b'formsTo": []}'
 

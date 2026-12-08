@@ -74,6 +74,7 @@ async function seedDatasetViaAPI(
   const commitJobId = commitData.job_id ?? jobId;
 
   for (let i = 0; i < 30; i++) {
+    // test-wait: poll interval for the re-upload job
     await new Promise((r) => setTimeout(r, 1000));
     const statusResp = await request.get(`${API_URL}/jobs/${commitJobId}`, { headers });
     if (statusResp.ok()) {

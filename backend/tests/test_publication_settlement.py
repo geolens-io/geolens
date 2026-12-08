@@ -616,6 +616,7 @@ async def _hold_dataset_row(dataset_id: uuid.UUID, ready: asyncio.Event) -> None
                 .with_for_update(read=True, key_share=True)
             )
             ready.set()
+            # test-wait: holds a share lock while the settlement under test runs; released in finally
             await asyncio.sleep(3)
         finally:
             await holder.commit()

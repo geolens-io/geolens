@@ -55,6 +55,7 @@ class _LoopGate:
         while not task.done():
             while self._pending:
                 self._pending.pop().set()
+            # test-wait: poll interval while the gate releases pending hashes
             await asyncio.sleep(0.001)
         return task.result()
 

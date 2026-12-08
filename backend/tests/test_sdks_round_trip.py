@@ -152,6 +152,7 @@ async def _serving_over_http(app):
     serve_task = asyncio.create_task(server.serve())
     try:
         for _ in range(50):
+            # test-wait: polls up to 5 s for the in-process uvicorn server to start
             await asyncio.sleep(0.1)
             if server.started:
                 break

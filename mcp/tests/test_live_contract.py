@@ -501,7 +501,8 @@ def test_aggregate_matches_the_rest_route_for_each_operation(live):
     ]
     with _api_client(live) as http:
         for body in requests:
-            time.sleep(0.4)  # the route allows 10 requests a second per caller
+            # test-wait: paces calls under the route's 10 requests a second per caller limit
+            time.sleep(0.4)
             rest = http.post(f"/datasets/{live.dataset_id}/aggregate/", json=body)
             assert rest.status_code == 200, (body, rest.text)
             tool = server.aggregate(live.dataset_id, body)
