@@ -39,7 +39,9 @@ SKIP_PARTS = {
 
 SLEEP_MODULES = {"time", "asyncio", "anyio", "trio"}
 REASON_RE = re.compile(r"\btest-wait:(.*)$")
-TS_WAIT_RE = re.compile(r"(?<![\w.])(?:setTimeout|waitForTimeout)\(|\.waitForTimeout\(")
+TS_WAIT_RE = re.compile(
+    r"(?<![\w.])(?:setTimeout|waitForTimeout)\s*\(|\.waitForTimeout\s*\("
+)
 
 # A floor so a path change that empties the scan fails instead of passing.
 MIN_PY_FILES = 100

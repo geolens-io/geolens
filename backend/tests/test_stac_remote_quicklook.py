@@ -127,12 +127,12 @@ def _slow_storage(monkeypatch, *, put: float = 0.0, delete: float = 0.0) -> None
     real_put, real_delete = storage.put, storage.delete
 
     async def slow_put(key, data):
-        # test-wait: slow storage put, to hold the upload open when the batch is cancelled
+        # test-wait: slows storage puts past the draw budget; the write must still be awaited
         await asyncio.sleep(put)
         return await real_put(key, data)
 
     async def slow_delete(key):
-        # test-wait: slow storage delete, to hold cleanup open
+        # test-wait: slows storage deletes so cleanup of a refused item takes measurable time
         await asyncio.sleep(delete)
         return await real_delete(key)
 

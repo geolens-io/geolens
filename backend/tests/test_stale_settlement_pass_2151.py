@@ -561,7 +561,7 @@ async def test_a_concurrent_sweep_and_recovery_settle_each_row_once(
             else:
                 # SKIP LOCKED: the second caller passes the held row by.
                 while len(outcomes) < 2:
-                    # test-wait: poll interval until both callers have returned
+                    # test-wait: poll interval until both settlement outcomes are recorded
                     await anyio.sleep(0.05)
         release.set()
 

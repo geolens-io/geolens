@@ -23,7 +23,16 @@ def _ts(tmp_path: Path, source: str) -> list[str]:
     return wr.check_typescript(path, tmp_path)
 
 
+# The API container mounts only backend/tests, so REPO_ROOT is not a checkout
+# there; the pre-commit hook covers the tree in CI.
+needs_checkout = pytest.mark.skipif(
+    not (REPO_ROOT / ".pre-commit-config.yaml").exists(),
+    reason="needs a full repository checkout, not the API container's /app/tests",
+)
+
+
 class TestTree:
+    @needs_checkout
     def test_every_timer_wait_states_its_reason(self):
         problems = wr.check()
         assert not problems, "\n".join(problems)
@@ -31,6 +40,7 @@ class TestTree:
     def test_an_emptied_scan_fails_instead_of_passing(self, tmp_path):
         assert wr.check(tmp_path), "no test files must trip the floor"
 
+    @needs_checkout
     def test_the_precommit_hook_runs_the_detector(self):
         config = yaml.safe_load((REPO_ROOT / ".pre-commit-config.yaml").read_text())
         entries = [
@@ -148,3 +158,10 @@ class TestTypeScript:
     def test_a_reason_after_a_url_on_the_same_line_counts(self, tmp_path):
         line = "await page.goto('http://x'); await page.waitForTimeout(5); // test-wait: why\n"
         assert not _ts(tmp_path, line)
+
+    def test_whitespace_before_the_parenthesis_is_still_a_wait(self, tmp_path):
+        assert _ts(tmp_path, "await page.waitForTimeout (500);\n")
+        assert _ts(tmp_path, "await new Promise((r) => setTimeout  (r, 5));\n")
+
+    def test_a_spaced_test_budget_call_is_still_not_a_wait(self, tmp_path):
+        assert not _ts(tmp_path, "test.setTimeout (120_000);\n")

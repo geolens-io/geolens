@@ -538,7 +538,7 @@ def _trickle(prefix: bytes):
                 try:
                     sock.sendall(head)
                     for _ in range(60):
-                        # test-wait: trickles the request body so the callback server's read deadline trips
+                        # test-wait: extends the unfinished request line or headers so the listener's whole-request timer cuts it off
                         time.sleep(0.1)
                         sock.sendall(b"x")
                 except OSError:
