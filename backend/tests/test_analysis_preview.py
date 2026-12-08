@@ -387,6 +387,7 @@ class TestPreviewGlobalBound:
             settled = inside + sum(1 for t in tasks if t.done())
             if settled >= len(tasks):
                 break
+            # test-wait: poll interval until every request is parked in the gate or refused
             await asyncio.sleep(0.01)
         assert inside + sum(1 for t in tasks if t.done()) == len(tasks), (
             f"only {inside} parked and "

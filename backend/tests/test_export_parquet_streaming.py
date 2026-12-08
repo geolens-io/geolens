@@ -189,6 +189,7 @@ class TestExportStreams:
 
         def _slow_write(self, geom, cols):
             started.set()
+            # test-wait: slow write in a worker thread that the cancel must wait for
             time.sleep(0.2)
             finished["write"] = True
 
@@ -251,6 +252,7 @@ class TestExportStreams:
         def _slow_read_row_group(self, i, *args, **kwargs):
             reads.append(i)
             loop.call_soon_threadsafe(first_read.set)
+            # test-wait: slow row-group read in a worker thread so the cancel lands mid-read
             time.sleep(0.5)
             return real_read_row_group(self, i, *args, **kwargs)
 

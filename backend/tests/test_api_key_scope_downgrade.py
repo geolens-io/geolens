@@ -48,6 +48,7 @@ def _wait_until_blocked(connection, pid: int) -> bool:
         ).first()
         if waiting:
             return True
+        # test-wait: poll interval until the backend shows as waiting on a lock
         time.sleep(0.05)
     return False
 

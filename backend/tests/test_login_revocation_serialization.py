@@ -198,6 +198,7 @@ class TestLoginIsSerializedAgainstRevocation:
             with anyio.fail_after(30):
                 await login_reached_the_lock.wait()
                 while not await _login_write_is_waiting_on_the_lock():
+                    # test-wait: poll interval until the login's write waits on the lock
                     await anyio.sleep(0.05)
             return result
 

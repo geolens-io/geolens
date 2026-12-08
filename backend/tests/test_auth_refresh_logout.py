@@ -156,6 +156,7 @@ class TestRotationGraceWindow:
         )
         assert resp1.status_code == 200
 
+        # test-wait: outlasts the one-second rotation grace window
         await anyio.sleep(1.2)
 
         resp2 = await client.post(

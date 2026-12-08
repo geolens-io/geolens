@@ -172,6 +172,7 @@ async def uvicorn_url(client, admin_auth_header):
 
     # Wait for server-up (mirrors test_sdks_round_trip.py:341-353 verbatim).
     for _ in range(50):
+        # test-wait: polls up to 5 s for the in-process uvicorn server to start
         await asyncio.sleep(0.1)
         if server.started:
             break

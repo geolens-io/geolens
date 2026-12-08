@@ -240,6 +240,7 @@ async def test_storage_probes_for_failed_jobs_run_concurrently(
         nonlocal in_flight, peak
         in_flight += 1
         peak = max(peak, in_flight)
+        # test-wait: keeps each probe in flight so peak concurrency is observable
         await asyncio.sleep(0.05)
         in_flight -= 1
         return True, None

@@ -1743,11 +1743,13 @@ class TestMaterializeWorker:
             # the cancellation lands inside the guarded body, then give the
             # CTAS a beat to start.
             for _ in range(100):
+                # test-wait: poll interval until the worker's claim commits and the job is running
                 await asyncio.sleep(0.1)
                 await test_db_session.refresh(job)
                 if job.status == "running":
                     break
             assert job.status == "running"
+            # test-wait: gives the CTAS a moment to start before the test cancels the run
             await asyncio.sleep(0.3)
             run.cancel()
             with pytest.raises(asyncio.CancelledError):

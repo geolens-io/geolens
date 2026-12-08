@@ -1445,6 +1445,7 @@ async def test_cold_feed_renders_are_capped_and_identical_ones_coalesce(
             state["live"] += 1
             state["calls"] += 1
             state["peak"] = max(state["peak"], state["live"])
+        # test-wait: holds each export in its worker thread so concurrent calls overlap
         time.sleep(0.2)
         try:
             return real(*args, **kwargs)
@@ -1498,6 +1499,7 @@ async def test_feed_waiting_for_a_render_slot_holds_no_pooled_connection(
         baseline = live["n"]
         await slots.acquire()
         waiting = asyncio.create_task(client.get("/datasets/dcat/"))
+        # test-wait: gives the request time to reach the held slot; it must stay waiting
         await asyncio.sleep(0.5)
         assert not waiting.done()
         held_while_waiting = live["n"]

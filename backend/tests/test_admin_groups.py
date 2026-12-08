@@ -77,6 +77,7 @@ async def _wait_until_blocking(holder: AsyncSession) -> None:
         ).scalar_one()
         if blocked:
             return
+        # test-wait: poll interval until the add shows up as blocked on the held lock
         await asyncio.sleep(0.1)
     pytest.fail("the add never waited on the held lock")
 

@@ -196,6 +196,7 @@ async def test_a_failed_delivery_is_retried_by_another_replica_after_the_backoff
         await _poll()
     assert len(calls) == 1
 
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     with _replica(other):
         await _poll()
@@ -217,6 +218,7 @@ async def test_a_slow_failed_delivery_leaves_a_newer_incidents_claim_alone(
 
     answers.append(UNDELIVERED)
     await slow.background()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
 
     assert await get_cache().get(health_svc._HEALTH_ALERT_KEY) == newer
@@ -241,6 +243,7 @@ async def test_a_slow_failed_delivery_leaves_a_newer_alerts_cooldown_alone(
 
     answers.append(UNDELIVERED)
     await slow.background()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
 
@@ -257,6 +260,7 @@ async def test_attempts_are_spaced_out_while_the_channel_stays_down(monkeypatch,
         await _poll()
     assert len(calls) == 1
 
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
     assert len(calls) == 2
@@ -277,6 +281,7 @@ async def test_a_partly_failed_alert_is_retried_to_every_channel_by_another_repl
         await _poll()
     answers.append(PARTLY_DELIVERED)
     await claimed.background()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     with _replica(other):
         await _poll()
@@ -294,14 +299,17 @@ async def test_early_retries_stop_after_the_incidents_first_cooldown(monkeypatch
     other: dict = {}
 
     await _poll()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
     assert len(calls) == 2
 
     health_svc._health_incident_started_at -= health_svc.HEALTH_ALERT_COOLDOWN_SECS
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
     assert len(calls) == 3
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
     with _replica(other):
@@ -330,6 +338,7 @@ async def test_a_failed_send_gets_the_backoff_only_inside_the_first_cooldown(
     answers.append(PARTLY_DELIVERED)
 
     await _poll()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     with _replica({}):
         await _poll()
@@ -392,6 +401,7 @@ async def test_with_the_cache_down_a_partly_failed_alert_waits_out_the_cooldown(
 
     for _ in range(3):
         await _poll()
+        # test-wait: outlasts the 50 ms alert retry back-off
         await asyncio.sleep(0.1)
 
     assert len(calls) == 1
@@ -422,6 +432,7 @@ async def test_an_alert_sent_without_holding_the_key_waits_out_the_cooldown(
     answers.append(PARTLY_DELIVERED)
 
     await _poll()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
 
@@ -471,6 +482,7 @@ async def test_a_claim_held_in_process_memory_gets_no_early_retry(
     answers.append(PARTLY_DELIVERED)
 
     await _poll()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
 
@@ -502,6 +514,7 @@ async def test_a_failing_sink_beside_an_env_sink_with_nothing_to_send_is_retried
     _checks(monkeypatch, DEGRADED, DEGRADED)
 
     await _poll()
+    # test-wait: outlasts the 50 ms alert retry back-off
     await asyncio.sleep(0.1)
     await _poll()
 
@@ -750,6 +763,7 @@ async def test_threaded_delivery_keeps_ownership_until_the_send_terminates(
                 assert await health_svc.claim_health_alert(["database"]) is None
             # Pass the original lease while the peer is gated. A hard abort must
             # have joined the first worker before the next replica can acquire.
+            # test-wait: passes the first lease's expiry while the peer is held at the DATA gate
             await asyncio.sleep(0.75)
             first_finished = task.done()
             live_before_successor = active

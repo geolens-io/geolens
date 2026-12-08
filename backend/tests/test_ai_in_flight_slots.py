@@ -31,6 +31,7 @@ class _HeldStreams:
     async def wait_for_entered(self, count: int) -> None:
         async with asyncio.timeout(5):
             while self.entered < count:
+                # test-wait: poll interval until the expected number of calls have entered
                 await asyncio.sleep(0.01)
 
 

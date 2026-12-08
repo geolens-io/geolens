@@ -87,6 +87,7 @@ async def _poll_until(predicate, *, timeout: float, interval: float = 0.01) -> b
     while loop.time() < deadline:
         if predicate():
             return True
+        # test-wait: poll interval for the predicate helper
         await asyncio.sleep(interval)
     return predicate()
 
@@ -217,6 +218,7 @@ async def test_counterfactual_a_larger_drain_deadline_is_the_thing_that_hangs(
         await asyncio.wait_for(entered_tick.wait(), timeout=1.0)
         heartbeat_task.cancel()
 
+        # test-wait: checks the heartbeat is still draining the stuck tick after the cancel
         await asyncio.sleep(0.3)
         assert not heartbeat_task.done(), (
             "expected the heartbeat to still be draining the stuck tick at "

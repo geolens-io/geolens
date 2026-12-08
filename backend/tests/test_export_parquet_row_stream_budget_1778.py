@@ -70,6 +70,7 @@ class TestParquetRowStreamBudget:
         )
 
         async def _slow_stream_batches(db, sql, params, attr_names, geom_idx):
+            # test-wait: stands in for a row source that never finishes; the budget cuts it
             await asyncio.sleep(30)
             raise AssertionError(
                 "the row source ran to completion instead of being bounded"

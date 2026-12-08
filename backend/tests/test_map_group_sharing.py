@@ -259,6 +259,7 @@ async def _blocked_or_done(holder, task) -> None:
         )
         if blocked:
             return
+        # test-wait: poll interval until the request is blocked on the held lock
         await asyncio.sleep(0.05)
 
 

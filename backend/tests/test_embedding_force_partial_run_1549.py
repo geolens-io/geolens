@@ -1086,6 +1086,7 @@ async def test_a_restore_that_lands_between_the_recheck_and_the_delete_is_not_lo
         current = await real_get_record(sess, record_id)
         if record_id == restored and "task" not in editor_task:
             editor_task["task"] = asyncio.create_task(_editor())
+            # test-wait: lets the editor reach the lock (or, unfixed, finish)
             await asyncio.sleep(
                 0.5
             )  # let the editor reach the lock (or, unfixed, finish)

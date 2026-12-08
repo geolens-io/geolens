@@ -1262,6 +1262,7 @@ def _invoke_sleep_in_sync_context(sleep_fn, seconds):
         # (b) the `_init_tile_pool_for_tests` fixtures go through
         # `_run_with_too_many_clients_retry`, so they no longer bypass the
         # engine-wrapper layer.
+        # test-wait: sync-context back-off between setup retries; asyncio.run cannot nest here
         time.sleep(seconds)
     elif asyncio.iscoroutinefunction(sleep_fn):
         # Test-injected async sleep: drive it via asyncio.run so the
@@ -1897,6 +1898,7 @@ def _test_db_lifecycle():
                     # deployments may need more, but the next run's
                     # `DROP DATABASE IF EXISTS` is idempotent so a stale
                     # connection only delays cleanup, never breaks it.
+                    # test-wait: lets killed asyncpg backends exit before the DROP DATABASE below
                     time.sleep(0.05)
                     conn.execute(
                         text(

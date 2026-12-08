@@ -511,6 +511,7 @@ async def test_a_long_read_that_runs_out_of_time_is_not_a_failed_connect(
 
     class _Slow(_Proc):
         async def communicate(self):
+            # test-wait: stands in for a hung subprocess; the timeout kills it
             await asyncio.sleep(1)
 
         def kill(self):

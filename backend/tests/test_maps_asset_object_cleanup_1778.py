@@ -274,6 +274,7 @@ class TestOverlappingReplacements:
         # UPDATE genuinely blocks on it in Postgres. The window is generous in
         # the direction that matters: well under the 2s lock_timeout, so a
         # slow machine does not turn this into a false 409 instead of a wait.
+        # test-wait: gives the second upload time to block on the row lock; under the 2 s lock_timeout
         await asyncio.sleep(0.5)
         assert not second.done(), (
             "the second upload was not serialized behind the first"
@@ -343,6 +344,7 @@ class TestOverlappingReplacements:
                 headers=admin_auth_header,
             )
         )
+        # test-wait: gives the second upload time to block on the row lock
         await asyncio.sleep(0.5)
         assert not second.done(), "the second OG upload was not serialized"
 

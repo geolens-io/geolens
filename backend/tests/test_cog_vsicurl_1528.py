@@ -169,6 +169,7 @@ async def uvicorn_url(client):
     serve_task = asyncio.create_task(server.serve())
 
     for _ in range(50):
+        # test-wait: polls up to 5 s for the in-process uvicorn server to start
         await asyncio.sleep(0.1)
         if server.started:
             break

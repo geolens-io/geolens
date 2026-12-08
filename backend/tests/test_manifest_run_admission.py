@@ -551,6 +551,7 @@ async def _wait_until_it_blocks_a_writer(session) -> None:
             )
         ):
             return
+        # test-wait: poll interval until the re-upload commit waits on the manifest
         await asyncio.sleep(0.1)
     pytest.fail("the re-upload commit never waited on the manifest")
 

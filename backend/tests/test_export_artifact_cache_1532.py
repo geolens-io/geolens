@@ -2163,7 +2163,8 @@ async def test_a_remote_put_drains_its_thread_before_the_caller_cleans_up(
 
             def _upload():
                 upload_started.set()
-                time.sleep(0.3)  # the SDK still working after the cancel
+                # test-wait: SDK upload still running after the cancel
+                time.sleep(0.3)
                 events.append("upload-returned")
 
             await run_in_thread_draining(_upload)
@@ -2400,7 +2401,8 @@ async def test_a_slow_upload_does_not_expire_its_own_artifact(
             return getattr(self._inner, name)
 
         async def put(self, key, data):
-            await asyncio.sleep(1.4)  # longer than the TTL
+            # test-wait: upload slower than the cache TTL
+            await asyncio.sleep(1.4)
             return await self._inner.put(key, data)
 
     monkeypatch.setattr(
@@ -2677,7 +2679,8 @@ def test_two_gpkg_conversions_of_unchanged_data_are_byte_identical(tmp_path):
         return out
 
     first = _convert("a.gpkg")
-    time.sleep(0.05)  # `last_change` has millisecond precision
+    # test-wait: separates the two files' millisecond last_change stamps
+    time.sleep(0.05)
     second = _convert("b.gpkg")
 
     def _last_change(path: Path) -> str:
@@ -3400,6 +3403,7 @@ def test_every_export_format_is_byte_deterministic(format_key, tmp_path):
 
     evidence: dict = {}
     first = _build_export(format_key, tmp_path, "first", evidence=evidence)
+    # test-wait: gap so the two builds differ in any embedded timestamp
     time.sleep(_DISTINGUISHABLE_BUILD_GAP_SECONDS)
     second = _build_export(format_key, tmp_path, "second", evidence=evidence)
 
@@ -3433,6 +3437,7 @@ def test_the_source_files_a_shapefile_zip_wraps_really_did_move(tmp_path):
 
     (tmp_path / "source.geojson").write_text(_SAMPLE_GEOJSON)
     _build_export("shp", tmp_path, "first")
+    # test-wait: gap so the two builds differ in any embedded timestamp
     time.sleep(_DISTINGUISHABLE_BUILD_GAP_SECONDS)
     _build_export("shp", tmp_path, "second")
 
@@ -3650,6 +3655,7 @@ def test_the_scratch_sweep_interval_follows_the_horizon_it_is_given(tmp_path):
         first_walk_at = staging._last_scratch_sweep_at
         assert first_walk_at > 0, "the first pass did not record a walk"
 
+        # test-wait: lets the monotonic clock advance between the two sweeps
         time.sleep(0.01)
         staging.sweep_orphaned_write_scratch_occasionally(
             tmp_path, age_threshold_seconds=0
@@ -4497,6 +4503,7 @@ async def test_the_artifact_is_stamped_with_the_snapshot_not_the_upload(
     async def _slow(*args, **kwargs):
         nonlocal conversion_started_at
         conversion_started_at = time.time()
+        # test-wait: slow conversion so the snapshot stamp predates its finish
         await asyncio.sleep(2.0)
         return await real_conversion(*args, **kwargs)
 

@@ -212,6 +212,7 @@ async def _mint_while_holding_the_map(
     )
     await change()
     mint = asyncio.create_task(_mint(client, map_id, headers))
+    # test-wait: gives the mint time to reach the map row lock; it must stay waiting
     await asyncio.sleep(0.8)
     assert not mint.done(), "the mint should be waiting on the map row"
     await session.commit()

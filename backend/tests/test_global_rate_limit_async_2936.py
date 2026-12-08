@@ -424,12 +424,14 @@ async def test_a_hung_store_is_bounded_and_never_blocks_the_loop(unanswering_sto
     async def _ticker() -> None:
         last = time.monotonic()
         while not stop.is_set():
+            # test-wait: ticker that exposes event-loop stalls by its gaps
             await asyncio.sleep(0.005)
             now = time.monotonic()
             gaps.append(now - last)
             last = now
 
     ticker = asyncio.create_task(_ticker())
+    # test-wait: lets the ticker record a few ticks before the limited call starts
     await asyncio.sleep(0.02)
     started = time.monotonic()
     try:

@@ -1603,6 +1603,7 @@ class TestManifestAdmitBound:
         staged = _staged_bytes("manifest_2017_slow_admit.geojson")
 
         async def _slow_admit(*args, **kwargs):
+            # test-wait: slow admission so the reservation is held while the second run arrives
             await anyio.sleep(0.3)
             return manifest_service._StagedManifestSource(
                 file_path=str(staged), incoming_bytes=4096

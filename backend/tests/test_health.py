@@ -60,6 +60,7 @@ async def test_probe_timeout():
     """Slow probe is aborted by timeout."""
 
     async def slow_coro():
+        # test-wait: stands in for a hung probe; the health timeout cuts it
         await asyncio.sleep(60)
 
     with patch("app.observability.health.service.HEALTH_TIMEOUT", 0.1):

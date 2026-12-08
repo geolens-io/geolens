@@ -307,6 +307,7 @@ class TestFailedAnalysisKeepsAnAdoptedOutput:
                 for _ in range(200):
                     if await _lock_waiters(test_db_session, table) or drop.done():
                         break
+                    # test-wait: poll interval until the cleanup is queued on the table's lock
                     await asyncio.sleep(0.05)
                 await operator.commit()
                 await asyncio.wait_for(drop, timeout=30)
@@ -355,6 +356,7 @@ class TestFailedAnalysisKeepsAnAdoptedOutput:
                     for _ in range(200):
                         if await _lock_waiters(test_db_session, table) or drop.done():
                             break
+                        # test-wait: poll interval until the cleanup is queued on the table's lock
                         await asyncio.sleep(0.05)
                     await operator.commit()
                     outcome = await asyncio.wait_for(drop, timeout=30)
