@@ -29,7 +29,7 @@
   },
   "overrides": {
     "undici": "^7.28.0",
-    "@loaders.gl/core": "4.5.5",
+    "@loaders.gl/core": "5.0.3",
     "@loaders.gl/images": "4.5.4",
     "@loaders.gl/3d-tiles": "4.5.5",
     "@loaders.gl/gis": "4.5.4",
@@ -70,7 +70,7 @@
     "@fontsource-variable/ibm-plex-sans": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@loaders.gl/3d-tiles": "4.5.5",
-    "@loaders.gl/core": "4.5.5",
+    "@loaders.gl/core": "5.0.3",
     "@maplibre/maplibre-gl-style-spec": "^26.6.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-query": "^5.108.4",
