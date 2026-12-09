@@ -224,6 +224,31 @@ os.execv(real, [real] + sys.argv[1:])
 """
 
 
+# Stands in for an audit-writing transaction that began before the cutoff and
+# commits after the archive was verified: created_at is the transaction's start
+# time, so the row lands inside the already-verified window. It does that once,
+# just before the first DELETE statement reaches the real psql.
+_PSQL_LATE_COMMIT = r"""#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+
+real = os.environ["RETENTION_REAL_PSQL"]
+marker = os.environ["RETENTION_LATE_ROW_MARKER"]
+sql = sys.stdin.read()
+if "DELETE FROM catalog.audit_logs" in sql and not os.path.exists(marker):
+    open(marker, "w").close()
+    subprocess.run(
+        [real, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+         "INSERT INTO catalog.audit_logs (action, resource_type, created_at) "
+         "VALUES ('audit.late', 'dataset', now() - interval '200 days')"],
+        check=True,
+    )
+proc = subprocess.run([real] + sys.argv[1:], input=sql, text=True)
+sys.exit(proc.returncode)
+"""
+
+
 def _pg_env(dbname: str) -> dict[str, str]:
     env = os.environ.copy()
     env.update(
@@ -519,6 +544,69 @@ def test_boundary_row_at_the_cutoff_is_archived_and_deleted(
     assert _row_count(db) == 1
     surviving = _psql("SELECT DISTINCT action FROM catalog.audit_logs", db)
     assert surviving == "audit.test"
+
+
+def test_row_committed_after_verification_is_kept_for_the_next_run(
+    clean_audit_table, curl_stub_dir, tmp_path
+):
+    """The delete removes the verified ids, not whatever the window holds then.
+
+    A row that commits into the window between verification and the delete was
+    never archived. The run must keep it, name it and exit non-zero, and the
+    next run must archive it before deleting it.
+    """
+    db = clean_audit_table
+    _seed_rows(db, days_ago=[200, 150, 120])
+    _seed_rows(db, days_ago=[10])
+
+    bindir = tmp_path / "late-commit-bin"
+    bindir.mkdir()
+    shim = bindir / "psql"
+    shim.write_text(_PSQL_LATE_COMMIT)
+    shim.chmod(0o755)
+    shim_env = {
+        "RETENTION_REAL_PSQL": shutil.which("psql"),
+        "RETENTION_LATE_ROW_MARKER": str(tmp_path / "late-row-inserted"),
+    }
+    args = ("--days", "90", "--confirm-single-tenant", CONFIRM_PHRASE)
+
+    first_archives = tmp_path / "first"
+    first = _run_script(
+        db,
+        curl_stub_dir,
+        *args,
+        "--archive-dir",
+        str(first_archives),
+        # One row per statement, so the batching is exercised too.
+        "--batch-size",
+        "1",
+        env_overrides=shim_env,
+        extra_path_dirs=[bindir],
+    )
+
+    late_id = _psql("SELECT id FROM catalog.audit_logs WHERE action = 'audit.late'", db)
+    assert late_id, f"the late row was deleted unarchived:\n{first.stdout}"
+    assert first.returncode != 0
+    assert late_id in first.stderr
+    assert "Run the script again" in first.stderr
+    assert "audit.late" not in {r["action"] for r in _archived_rows(first_archives)}
+    assert len(_archived_rows(first_archives)) == 3
+    assert _row_count(db) == 2
+
+    second_archives = tmp_path / "second"
+    second = _run_script(
+        db,
+        curl_stub_dir,
+        *args,
+        "--archive-dir",
+        str(second_archives),
+        env_overrides=shim_env,
+        extra_path_dirs=[bindir],
+    )
+
+    assert second.returncode == 0, second.stderr
+    assert [r["id"] for r in _archived_rows(second_archives)] == [late_id]
+    assert _row_count(db) == 1
 
 
 def test_window_over_the_export_cap_is_split_and_fully_archived(

@@ -26,6 +26,7 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- `scripts/audit_retention.sh` now deletes only the audit rows whose archive it verified. Before, it deleted by date, so a row whose transaction began before the cutoff and committed after the check was deleted without being archived. Such a row is now kept, the run names it and exits non-zero, and the next run archives and deletes it.
 - A refresh, replacement, restore, held-run accept or manifest apply refused because another run holds the dataset no longer says a refresh is running. The message, and the refresh panel's "already in progress" hint, now say a refresh, replacement or restore is running.
 - A publish manifest update of a dataset that reads a table registered from the database is now refused when it is applied, and in the dry run, with `registered_table_reupload_unsupported` in the entry's `errors` and `A099` in a version 2 entry's messages. Before, the apply answered `update`, fetched an `https://` source, and queued a job the worker then refused.
 - A map republish that keeps the map's styling and moves a layer to another dataset now takes every dataset its layer writes touch in one id order. Before, it took the move's datasets first and the added layers' datasets after, so a relationship created between two of them at the same moment could deadlock with it, and one of the two requests failed with a 409.
