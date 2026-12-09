@@ -563,7 +563,7 @@ def _translate_again(
     Only a map as this command last left it is written, and the save names the
     ``updated_at`` recorded then, so GeoLens refuses it after any edit made
     since. A translated layer keeps the map layer made for its operational
-    layer.
+    layer, and a map layer no run recorded is sent unchanged.
     """
     from geolens.api.maps import (
         import_arcgis_webmap_endpoint_maps_import_arcgis_webmap_post as import_webmap,
@@ -618,6 +618,7 @@ def _translate_again(
         for layer, s in zip(result.layers, sources)
     ]
     kept = _kept_rows(entry, found, set(matches) - set(readable))
+    foreign = _foreign_rows(entry, found)
     place = _layer_order(webmap)
     pairs = sorted(zip(sources, translated), key=lambda pair: -place.get(pair[0], -1))
     # A save holds every layer it names and the rows it keeps hidden from the
@@ -627,7 +628,10 @@ def _translate_again(
     room = len(pairs)
     while (
         room
-        and room + len(kept) + _hidden_rows(entry, found, [s for s, _ in pairs[:room]])
+        and room
+        + len(kept)
+        + len(foreign)
+        + _hidden_rows(entry, found, [s for s, _ in pairs[:room]])
         > _MAX_LAYERS
     ):
         room -= 1
@@ -662,7 +666,13 @@ def _translate_again(
         # keeps its rotation with its view.
         "bearing": result.view.bearing if kept_view else result.view.bearing or 0.0,
         "notes": notes,
-        "layers": layers,
+        "layers": [
+            *layers,
+            *(
+                {**row, "sort_order": n}
+                for n, row in enumerate(foreign, start=len(layers))
+            ),
+        ],
         "expected_updated_at": seen["updated_at"],
     }
     skipped = sorted(set(matches) - set(readable))
@@ -673,6 +683,7 @@ def _translate_again(
         "sent_datasets": [str(layer.get("dataset_id")) for layer in layers],
         "server_version": _server_version(ctx),
         "readable": sorted(str(row.id) for row in getattr(found, "layers", None) or []),
+        "foreign": [row["id"] for row in foreign],
         "skipped": skipped,
         "kept_view": kept_view,
         "modified": modified,
@@ -738,7 +749,11 @@ def _record_write(entry: ItemState, after: Mapping[str, Any], saved: Any) -> Non
         after["sent_ids"],
         after["sources"],
         set(after["readable"]),
-        [str(layer.id) for layer in getattr(saved, "layers", None) or []],
+        [
+            str(layer.id)
+            for layer in getattr(saved, "layers", None) or []
+            if str(layer.id) not in after.get("foreign", ())
+        ],
     )
     entry.portal_modified = after["modified"]
     nulls = {
@@ -1108,6 +1123,26 @@ def _kept_rows(
         for source in skipped
         if entry.layer_ids.get(source) in rows
     }
+
+
+def _foreign_rows(entry: ItemState, before: Any) -> list[dict[str, Any]]:
+    """The map layers the saver could read *before* the save that no run
+    recorded, bottom last, as a save sends them unchanged: a full save deletes
+    a readable row it doesn't name, and a row can turn readable after the run
+    that kept it hidden, or be added in GeoLens."""
+    own = set(entry.layer_ids.values())
+    rows = sorted(
+        (
+            row.to_dict()
+            for row in getattr(before, "layers", None) or []
+            if str(row.id) not in own
+        ),
+        key=lambda row: row.get("sort_order", 0),
+    )
+    return [
+        {key: value for key, value in row.items() if key in _LAYER_INPUT_KEYS}
+        for row in rows
+    ]
 
 
 def _layer_order(webmap: Mapping[str, Any]) -> dict[str, int]:

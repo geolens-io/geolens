@@ -464,7 +464,14 @@ async def update_map_endpoint(
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> MapResponse:
-    """Update a map's metadata and/or replace its layers."""
+    """Update a map's metadata and/or replace its layers.
+
+    A ``layers`` list replaces the map's layers: every stored layer the caller
+    can read when the update runs and doesn't name is deleted, so one that
+    became readable after the caller's last read goes too. Layers hidden from
+    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
+    deletes only the layers it names.
+    """
     map_obj = await get_map(db, map_id)
     if map_obj is None:
         raise HTTPException(
