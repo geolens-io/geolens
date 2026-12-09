@@ -2491,7 +2491,8 @@ export interface paths {
          *     Supports GeoPackage, GeoJSON, Shapefile (zipped), CSV, GeoParquet,
          *     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
          *     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
-         *     always emitted in EPSG:4326 (OGC:CRS84); KML styling is not exported. PMTiles renders zooms 0..N where N is extent-budgeted (ceiling 14).
+         *     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
+         *     ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is extent-budgeted (ceiling 14).
          */
         get: operations["export_dataset_endpoint_datasets__dataset_id__export_get"];
         put?: never;

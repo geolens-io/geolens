@@ -16,6 +16,11 @@ and releases use semantic versioning.
 - The CLI's v1 manifest schema and its ArcGIS inventory and migration plan
   schemas now name `$id`s on getgeolens.com, where they are served, instead of
   a host that never resolved. The schema contents are unchanged.
+- GeoJSON export now writes WGS 84 longitude and latitude (EPSG:4326), as
+  RFC 7946 requires, when the request names no `target_crs`. Before, a dataset
+  stored in another CRS came out in that CRS. A request that names a
+  `target_crs` still gets that CRS, so a caller who wants the old projected
+  output passes the dataset's CRS as `target_crs`.
 
 ### Fixed
 
