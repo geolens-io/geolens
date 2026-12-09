@@ -71,6 +71,10 @@ updates:
       # Remove this entry when #1836 is closed.
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
+      # deck.gl 9.4 depends on @loaders.gl/* ^4. Remove this entry when
+      # deck.gl moves to loaders.gl 5.
+      - dependency-name: "@loaders.gl/*"
+        update-types: ["version-update:semver-major"]
 
   # --- Root E2E (Playwright) — was untracked ---
   - package-ecosystem: "npm"
