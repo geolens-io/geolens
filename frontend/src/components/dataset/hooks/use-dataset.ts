@@ -32,6 +32,7 @@ import type {
   DatasetOrigin,
   DatasetResponse,
   DatasetUpdateRequest,
+  SearchResponse,
   DatasetRetention,
   AttributeMetadataUpdate,
   ReuploadServicePreviewRequest,
@@ -203,7 +204,24 @@ export function useDeleteDataset() {
         queryKey: queryKeys.datasets.all,
         predicate: (query) => query.queryKey[1] !== variables.datasetId,
       });
+      // Invalidation alone leaves the cached catalog pages in place, and the next
+      // visit to the catalog paints them, deleted dataset included, before the
+      // refetch lands. Drop the row from the cached pages first.
+      qc.setQueriesData<SearchResponse>({ queryKey: queryKeys.search.all }, (cached) => {
+        if (!cached || !Array.isArray(cached.features)) return cached;
+        const features = cached.features.filter((feature) => feature.id !== variables.datasetId);
+        const removed = cached.features.length - features.length;
+        if (removed === 0) return cached;
+        return {
+          ...cached,
+          features,
+          numberReturned: cached.numberReturned - removed,
+          numberMatched: Math.max(0, cached.numberMatched - removed),
+        };
+      });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
+      qc.invalidateQueries({ queryKey: queryKeys.search.facetsAll });
+      qc.invalidateQueries({ queryKey: queryKeys.search.summary });
       qc.invalidateQueries({ queryKey: queryKeys.admin.stats });
     },
   });

@@ -237,6 +237,8 @@ export function isStaleWriteError(error: unknown): boolean {
 export function toastMapWriteConflict(message: string): void {
   toast.error(message, {
     id: 'map-write-conflict',
+    // The save was refused; the toast stays until the user reloads or closes it.
+    duration: Infinity,
     action: { label: i18n.t('common:reload'), onClick: () => window.location.reload() },
   });
 }

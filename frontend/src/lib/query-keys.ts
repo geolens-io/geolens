@@ -129,6 +129,7 @@ export const queryKeys = {
   search: {
     all: ['search'] as const,
     results: (params: Record<string, string>) => ['search', params] as const,
+    facetsAll: ['facets'] as const,
     facets: (params: Record<string, string>) => ['facets', params] as const,
     summary: ['catalog-summary'] as const,
     // Parallel maps lookup driven by the same `q` as the dataset catalog search.

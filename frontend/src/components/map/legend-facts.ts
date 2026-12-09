@@ -45,6 +45,7 @@ interface LegendLayer {
   /** The viewer shape's column types. */
   column_info?: { name: string; type: string }[] | null;
   paint?: Record<string, unknown> | null;
+  layout?: Record<string, unknown> | null;
   /** The saved filter, which can keep every value from a `match`'s fallback colour. */
   filter?: unknown;
   opacity?: number | null;
@@ -61,6 +62,8 @@ export interface LegendSwatch {
   opacity: number;
   stroke: { color: string; width: number } | null;
   pattern: { id: string; tint: string | null } | null;
+  /** A line's dash pattern, in line widths as MapLibre reads it; null for a solid line. */
+  dash?: number[] | null;
 }
 
 /** One classification the map draws, as the legend lists it. */
@@ -218,6 +221,14 @@ function patternOf(
   return id ? { id, tint: fillPatternTint(paint, builder) ?? null } : null;
 }
 
+/** The dash pattern the map draws for a line; legacy maps kept it in layout. */
+function lineDash(layer: LegendLayer): number[] | null {
+  const dash = layer.paint?.['line-dasharray'] ?? layer.layout?.['line-dasharray'];
+  return Array.isArray(dash) && dash.length > 0 && dash.every((v) => typeof v === 'number' && v >= 0)
+    ? (dash as number[])
+    : null;
+}
+
 function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch | null {
   const paint = layer.paint ?? {};
   const opacity = layer.opacity ?? 1;
@@ -241,14 +252,17 @@ function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch
         stroke: resolveMixedOutline(),
         pattern: patternOf(paint, builder),
       };
-    case 'line':
+    case 'line': {
+      const dash = lineDash(layer);
       return {
         fill: stringOrNull(resolveLinePaint(paint)['line-color']),
         fillOpacity: featureOpacity(paint, 'line'),
         opacity,
         stroke: null,
         pattern: null,
+        ...(dash ? { dash } : {}),
       };
+    }
     // A cluster's unclustered points and a symbol layer's swatch follow the circle rules.
     case 'circle':
     case 'cluster':

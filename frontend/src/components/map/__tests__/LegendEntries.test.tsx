@@ -284,6 +284,29 @@ describe('GeometrySwatch — points', () => {
   });
 });
 
+describe('GeometrySwatch - lines', () => {
+  it('draws the layer dash pattern, and a solid line without one', () => {
+    const { container } = render(
+      <>
+        <LegendClassesList
+          geometryType="LineString"
+          classes={[categories([{ value: 'a', label: 'A', color: '#a16207' }])]}
+          style={legendSwatch({ dash: [4, 2] })}
+        />
+        <LegendClassesList
+          geometryType="LineString"
+          classes={[categories([{ value: 'b', label: 'B', color: '#a16207' }])]}
+          style={legendSwatch()}
+        />
+      </>,
+    );
+    const colored = Array.from(container.querySelectorAll('line[stroke="#a16207"]'));
+    expect(colored).toHaveLength(2);
+    expect(colored[0]).toHaveAttribute('stroke-dasharray', '6 3');
+    expect(colored[1]).not.toHaveAttribute('stroke-dasharray');
+  });
+});
+
 describe('HeatmapLegend', () => {
   function gradientOf(ramp: Pick<LegendRamp, 'colors' | 'stops' | 'mode'>): string {
     const { container } = render(

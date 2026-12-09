@@ -101,12 +101,13 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     // The chips share PluginHost's top-left anchor with the MapLibre
     // NavigationControl (index.css pins it at margin-top 32px / left 10px,
     // ~29px wide) and the MapCoordReadout pill. Collapsing to a summary pill +
-    // `ml-12` (clears the zoom control) keeps both usable. max-h-[40vh] +
+    // `ml-12` (clears the zoom control) keeps both usable. `mt-8` drops the pill
+    // below the readout's band, which a narrow map column stretches across it. max-h-[40vh] +
     // overflow-y-auto caps the expanded column so it cannot run down into the
     // bottom-left LegendPlugin. The outer wrapper stays pointer-events-none for
     // map-drag passthrough; the inner column restores pointer-events-auto for
     // scroll.
-    <div className="pointer-events-none ml-12">
+    <div className="pointer-events-none ml-12 mt-8">
       <div className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto">
         <button
           type="button"

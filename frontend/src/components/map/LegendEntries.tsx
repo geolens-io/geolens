@@ -75,6 +75,9 @@ function ringProps(s?: LegendSwatch | null) {
 }
 
 
+// A 14px swatch holds a few dashes only when each dash length is scaled well below the map's line widths.
+const LINE_DASH_UNIT = 1.5;
+
 interface GeometrySwatchProps {
   geometryType?: string | null;
   color: string;
@@ -100,16 +103,20 @@ export function GeometrySwatch({ geometryType, color, style: s }: GeometrySwatch
   }
 
   if (gt.includes('LINE')) {
+    // A dash of zero length is a dot, which only a round cap draws.
+    const dash = s?.dash?.length ? s.dash.map((v) => v * LINE_DASH_UNIT).join(' ') : undefined;
+    const cap = dash && !s?.dash?.includes(0) ? 'butt' : 'round';
     return (
       <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle} aria-hidden="true">
-        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={4.5} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
-        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={2.5} strokeLinecap="round" className={KNOCKOUT} />
+        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={4.5} strokeLinecap={cap} strokeDasharray={dash} className={`${UNDERLAY} stroke-[CanvasText]`} />
+        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={2.5} strokeLinecap={cap} strokeDasharray={dash} className={KNOCKOUT} />
         <line
           x1="1" y1="7" x2="13" y2="7"
           stroke={color}
           strokeOpacity={s?.fillOpacity}
           strokeWidth={2.5}
-          strokeLinecap="round"
+          strokeLinecap={cap}
+          strokeDasharray={dash}
         />
       </svg>
     );

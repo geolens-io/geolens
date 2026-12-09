@@ -226,7 +226,7 @@ describe('DistributionsList', () => {
       const row = screen.getByText('GeoPackage Download').closest('li') as HTMLElement;
       expect(within(row).getByText('gpkg')).toBeInTheDocument();
       expect(within(row).getByText('https://catalog.example.com/api/datasets/1/export?format=gpkg')).toBeInTheDocument();
-      expect(within(row).getByRole('button', { name: 'Download' })).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: 'Download GeoPackage Download' })).toBeInTheDocument();
       expect(within(row).getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
       expect(screen.queryByText(/\(auto\)/)).not.toBeInTheDocument();
     });
@@ -249,7 +249,7 @@ describe('DistributionsList', () => {
       } as unknown as ReturnType<typeof useDistributions>);
       render(<DistributionsList recordId="record-1" datasetTitle="Manhattan Building Heights" />);
 
-      await user.click(screen.getByRole('button', { name: 'Download' }));
+      await user.click(screen.getByRole('button', { name: /^Download / }));
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(
         '/api/datasets/1/export?format=shp',
@@ -276,7 +276,7 @@ describe('DistributionsList', () => {
       } as unknown as ReturnType<typeof useDistributions>);
       render(<DistributionsList recordId="record-1" datasetTitle="Manhattan Building Heights" />);
 
-      await user.click(screen.getByRole('button', { name: 'Download' }));
+      await user.click(screen.getByRole('button', { name: /^Download / }));
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(expect.any(String), 'Raw roads.shp');
     });
@@ -330,8 +330,9 @@ describe('DistributionsList', () => {
 
       // Relative-url rows (download-1, ogc-1) are buttons, not links — a
       // bare <a href> would carry no auth token.
-      const buttons = screen.getAllByRole('button', { name: 'Download' });
+      const buttons = screen.getAllByRole('button', { name: /^Download / });
       expect(buttons).toHaveLength(2);
+      expect(new Set(buttons.map((b) => b.getAttribute('aria-label'))).size).toBe(2);
 
       await user.click(buttons[0]);
 
@@ -345,7 +346,7 @@ describe('DistributionsList', () => {
     it('keeps a plain external link for an absolute-url manual distribution, never routing it through the authenticated fetch', () => {
       render(<DistributionsList recordId="record-1" />);
 
-      const links = screen.getAllByRole('link', { name: 'Download' });
+      const links = screen.getAllByRole('link', { name: 'Download Viewer App' });
       expect(links).toHaveLength(1);
       expect(links[0]).toHaveAttribute('href', 'https://example.com/app');
       expect(links[0]).toHaveAttribute('target', '_blank');
@@ -386,7 +387,7 @@ describe('DistributionsList', () => {
       const user = userEvent.setup();
       render(<DistributionsList recordId="record-1" />);
 
-      const button = screen.getByRole('button', { name: 'Download' });
+      const button = screen.getByRole('button', { name: /^Download / });
       await user.click(button);
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledTimes(1);
@@ -401,7 +402,7 @@ describe('DistributionsList', () => {
       const user = userEvent.setup();
       render(<DistributionsList recordId="record-1" />);
 
-      const [firstButton] = screen.getAllByRole('button', { name: 'Download' });
+      const [firstButton] = screen.getAllByRole('button', { name: /^Download / });
       await user.click(firstButton);
 
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Access denied'));
@@ -463,8 +464,8 @@ describe('DistributionsList', () => {
 
       render(<DistributionsList recordId="record-1" />);
 
-      expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: 'Download' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Download / })).not.toBeInTheDocument();
       // The value is still reachable — just not fetchable as one file.
       expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
       expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
@@ -495,8 +496,8 @@ describe('DistributionsList', () => {
 
       render(<DistributionsList recordId="record-1" />);
 
-      expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: 'Download' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Download / })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
       expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
     });

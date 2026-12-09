@@ -402,6 +402,25 @@ describe('useDeleteDataset', () => {
     expect(predicate({ queryKey: queryKeys.datasets.all } as never)).toBe(true);
     expect(predicate({ queryKey: queryKeys.datasets.related('ds-2') } as never)).toBe(true);
   });
+
+  it('drops the deleted dataset from cached catalog pages so the next visit does not paint it', async () => {
+    mockDeleteDataset.mockResolvedValueOnce({ message: 'ok' } as never);
+    const { result, qc } = renderWithClient();
+    const key = queryKeys.search.results({ q: '' });
+    qc.setQueryData(key, {
+      type: 'FeatureCollection',
+      features: [{ id: 'ds-1' }, { id: 'ds-2' }],
+      numberMatched: 2,
+      numberReturned: 2,
+    });
+
+    await result.current.mutateAsync({ datasetId: 'ds-1', confirmName: 'Test' });
+
+    const cached = qc.getQueryData<{ features: { id: string }[]; numberMatched: number; numberReturned: number }>(key);
+    expect(cached?.features.map((f) => f.id)).toEqual(['ds-2']);
+    expect(cached?.numberMatched).toBe(1);
+    expect(cached?.numberReturned).toBe(1);
+  });
 });
 
 /**

@@ -87,6 +87,9 @@ function CopyableUrl({
 }) {
   const { t } = useTranslation('dataset');
   const [downloading, setDownloading] = useState(false);
+  const downloadLabel = t('distributions.downloadNamed', {
+    name: distribution.title?.trim() || distribution.format,
+  });
   const resolvedUrl = resolveDistributionUrl(distribution.url, publicApiUrl);
   // Same-origin (relative, or absolute matching this
   // instance's own API) gets the bearer token; a genuinely external url
@@ -147,8 +150,8 @@ function CopyableUrl({
             className="h-7 w-7 shrink-0"
             onClick={handleAuthenticatedDownload}
             disabled={downloading}
-            aria-label={t('distributions.downloadUrl')}
-            title={t('distributions.downloadUrl')}
+            aria-label={downloadLabel}
+            title={downloadLabel}
           >
             {downloading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -162,8 +165,8 @@ function CopyableUrl({
               href={resolvedUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={t('distributions.downloadUrl')}
-              title={t('distributions.downloadUrl')}
+              aria-label={downloadLabel}
+              title={downloadLabel}
             >
               <Download className="h-3.5 w-3.5" />
             </a>
