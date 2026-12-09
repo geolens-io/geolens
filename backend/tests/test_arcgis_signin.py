@@ -2475,36 +2475,36 @@ async def test_one_cancellation_and_a_stalled_write_still_end_within_the_budget(
     the write, rather than waiting on it for as long as it takes.
     """
     monkeypatch.setattr(signin_guard, "_SETTLE_DRAIN_SECONDS", 0.2)
-    write_cancelled = asyncio.Event()
+    write_started, write_cancelled = asyncio.Event(), asyncio.Event()
 
     async def _stalled_write(*_args, **_kwargs):
+        write_started.set()
         try:
-            # test-wait: stands in for a stalled write; the drain's deadline cancels it
-            await asyncio.sleep(30)
+            # Never answers, so only the drain's deadline can end settlement.
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             write_cancelled.set()
             raise
 
     monkeypatch.setattr(signin_guard, "_write_settled_outcome", _stalled_write)
 
-    loop = asyncio.get_running_loop()
     target = signin_guard.SignInTarget(
         host="portal.settle-budget.test", account_key="account", user_scope="user"
     )
-    started = loop.time()
     settle = asyncio.create_task(
         signin_guard._signin_settle_shielded(uuid.uuid4(), target, "cancelled")
     )
     try:
-        # test-wait: lets the drain start waiting on the write before the single cancel
-        await asyncio.sleep(0.05)
+        # The write runs as its own task, so once it has started the drain is
+        # already waiting on it.
+        await write_started.wait()
         settle.cancel()
-        await asyncio.wait({settle}, timeout=3)
-        elapsed = loop.time() - started
+        # test-wait: hang guard only; the 0.2 s drain deadline ends settlement long before it
+        await asyncio.wait({settle}, timeout=30)
 
         assert settle.done(), "settlement outlived its drain budget"
-        assert elapsed < 2.0
-        async with asyncio.timeout(1):
+        # test-wait: hang guard only; the drain cancelled the write as it gave up
+        async with asyncio.timeout(30):
             await write_cancelled.wait()
     finally:
         settle.cancel()

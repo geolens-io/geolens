@@ -93,8 +93,6 @@ def held_slot(serving, monkeypatch):
             while len(rolled_back) == sent:
                 await asyncio.sleep(0)
             await rolled_back[sent].wait()
-        # test-wait: long enough for an immediate rejection to finish
-        await asyncio.sleep(0.05)
         return task
 
     return start, entered, release
@@ -103,6 +101,17 @@ def held_slot(serving, monkeypatch):
 async def _first_render_holds_the_slot(start, entered, path):
     task = await start(path)
     await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    return task
+
+
+async def _queued(start, path):
+    """Send a miss and return once it waits in the queue, or has been answered."""
+    budget = admission._vector_renders
+    waiting = budget.waiters
+    task = await start(path)
+    async with asyncio.timeout(_HANG_GUARD):
+        while budget.waiters == waiting and not task.done():
+            await asyncio.sleep(0)
     return task
 
 
@@ -133,7 +142,7 @@ async def test_a_miss_waits_for_a_free_slot_without_holding_an_api_connection(
     holder = await _first_render_holds_the_slot(
         start, entered, f"/tiles/{first}data.roads/0/0/0.pbf"
     )
-    waiter = await start(f"/tiles/{second}data.roads/0/0/0.pbf")
+    waiter = await _queued(start, f"/tiles/{second}data.roads/0/0/0.pbf")
     try:
         assert not waiter.done()
         assert not api_connections.locked()
@@ -192,7 +201,7 @@ async def test_misses_beyond_the_waiter_cap_shed_at_once(
     holder = await _first_render_holds_the_slot(
         start, entered, "/tiles/data.roads/0/0/0.pbf"
     )
-    waiter = await start("/tiles/clusters/data.roads/0/0/0.pbf")
+    waiter = await _queued(start, "/tiles/clusters/data.roads/0/0/0.pbf")
     try:
         assert not waiter.done()
         response = await asyncio.wait_for(
@@ -219,7 +228,7 @@ async def test_a_cancelled_waiter_returns_only_what_it_took(
     holder = await _first_render_holds_the_slot(
         start, entered, "/tiles/data.roads/0/0/0.pbf"
     )
-    waiter = await start("/tiles/clusters/data.roads/0/0/0.pbf")
+    waiter = await _queued(start, "/tiles/clusters/data.roads/0/0/0.pbf")
     try:
         assert not waiter.done()
         assert quota.locked()

@@ -17,6 +17,8 @@ class _BlockedOgrinfo:
         self.events = events
         self.returncode: int | None = None
         self.communicating = asyncio.Event()
+        self.reaping = asyncio.Event()
+        self.reaped = asyncio.Event()
 
     async def communicate(self) -> tuple[bytes, bytes]:
         self.communicating.set()
@@ -27,8 +29,8 @@ class _BlockedOgrinfo:
         self.events.append("kill")
 
     async def wait(self) -> int:
-        # test-wait: long enough for a second cancellation to land while the wait is pending
-        await asyncio.sleep(0.05)
+        self.reaping.set()
+        await self.reaped.wait()
         self.events.append("wait")
         self.returncode = -9
         return self.returncode
@@ -66,8 +68,11 @@ async def test_cancelling_a_preview_reaps_ogrinfo_before_its_inputs_are_removed(
     async with asyncio.timeout(10):
         await ogrinfo.communicating.wait()
     request.cancel()
-    await asyncio.sleep(0)
+    # test-wait: hang guard only; the cancel starts the reap at once
+    async with asyncio.timeout(10):
+        await ogrinfo.reaping.wait()
     request.cancel()
+    ogrinfo.reaped.set()
 
     with pytest.raises(asyncio.CancelledError):
         await request

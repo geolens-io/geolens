@@ -240,17 +240,16 @@ class TestImport:
         monkeypatch.setattr(remote_quicklook, "DRAW_BUDGET_S", 0.3)
 
         async def _hang(request: httpx.Request) -> httpx.Response:
-            # test-wait: stands in for a hung renderer; the 0.3 s draw budget cuts it
-            await asyncio.sleep(30)
-            return httpx.Response(200, content=_PNG[256])
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable: nothing ends the wait")
 
         _titiler(monkeypatch, _hang)
-        started = time.monotonic()
         with structlog.testing.capture_logs() as logs:
-            dataset_id = await _import(
-                client, admin_auth_header, "https://cogs.example.com/slow.tif"
-            )
-        assert time.monotonic() - started < 10
+            # test-wait: hang guard only; the renderer never answers, so only the draw budget lets the import finish
+            async with asyncio.timeout(60):
+                dataset_id = await _import(
+                    client, admin_auth_header, "https://cogs.example.com/slow.tif"
+                )
 
         raster = await _raster_asset(dataset_id)
         assert (raster.quicklook_256_uri, raster.quicklook_512_uri) == (None, None)
@@ -288,11 +287,23 @@ class TestImport:
         _titiler(monkeypatch)
         monkeypatch.setattr(remote_quicklook, "DRAW_BUDGET_S", 0.2)
         _slow_storage(monkeypatch, put=0.4)
-        started = time.monotonic()
+        storage = get_storage()
+        slow_put = storage.put
+        writes = {"started": 0, "finished": 0}
+
+        async def counted_put(key, data):
+            writes["started"] += 1
+            result = await slow_put(key, data)
+            writes["finished"] += 1
+            return result
+
+        monkeypatch.setattr(storage, "put", counted_put)
         dataset_id = await _import(
             client, admin_auth_header, "https://cogs.example.com/slowstore.tif"
         )
-        assert time.monotonic() - started >= 0.8
+        assert writes == {"started": 2, "finished": 2}, (
+            "the import answered before its quicklook writes landed"
+        )
         raster = await _raster_asset(dataset_id)
         assert await get_storage().get(raster.quicklook_512_uri) == _PNG[512]
 

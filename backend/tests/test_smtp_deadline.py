@@ -185,8 +185,11 @@ async def test_unset_deadline_preserves_the_existing_unbounded_drain(monkeypatch
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
             task.cancel()
-            # test-wait: lets the cancel take effect; the unbounded drain must still be pending
-            await asyncio.sleep(0.05)
+            # A send that let go on the cancel would finish within a few loop
+            # turns; one that aborted its socket is caught by the delivery
+            # check below.
+            for _ in range(20):
+                await asyncio.sleep(0)
             pending = not task.done()
         finally:
             transport.release_data.set()

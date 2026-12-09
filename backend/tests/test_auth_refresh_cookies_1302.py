@@ -24,6 +24,7 @@ from app.modules.auth.cookies import (
     api_path_is_cookie_scoped,
     is_same_origin,
 )
+from tests.lock_wait import await_lock_wait_query
 
 ADMIN_USER = settings.geolens_admin_username
 ADMIN_PASS = settings.geolens_admin_password.get_secret_value()
@@ -677,16 +678,18 @@ class TestRotationRevocationRace:
 
         # Force the interleaving instead of hoping for it. Firing both requests
         # and hoping to land in the window passes with or without the fix, which
-        # would make this test decorative. Stalling rotation right after it has
-        # read its row and taken the owner lock puts logout squarely inside the
-        # danger window: unserialized, logout commits its revocation first and
-        # rotation then inserts a live successor; serialized, logout blocks on
-        # the lock and its revocation sees the successor.
+        # would make this test decorative. Holding rotation right after it has
+        # read its row and taken the owner lock, until logout is queued on that
+        # lock, puts logout squarely inside the danger window: unserialized,
+        # logout commits its revocation first and rotation then inserts a live
+        # successor; serialized, logout blocks on the lock and its revocation
+        # sees the successor.
         original_create_access_token = AuthService.create_access_token
+        minting, release = anyio.Event(), anyio.Event()
 
         async def _stalled_create_access_token(self, *args, **kwargs):
-            # test-wait: stalls minting so logout lands inside rotation's lock window
-            await anyio.sleep(0.75)
+            minting.set()
+            await release.wait()
             return await original_create_access_token(self, *args, **kwargs)
 
         login = await _login(client, cookie_mode=True)
@@ -715,8 +718,6 @@ class TestRotationRevocationRace:
                 results["rotated_value"] = attrs["value"]  # type: ignore[assignment]
 
         async def _logout() -> None:
-            # test-wait: lets rotation reach the stall and take the lock before logout runs
-            await anyio.sleep(0.2)
             resp = await client.post(
                 "/auth/logout/", headers={"Authorization": f"Bearer {access}"}
             )
@@ -726,9 +727,15 @@ class TestRotationRevocationRace:
         monkeypatch.setattr(
             AuthService, "create_access_token", _stalled_create_access_token
         )
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(_refresh)
-            tg.start_soon(_logout)
+        # test-wait: hang guard only; each step below waits on a signal, not a clock
+        with anyio.fail_after(60):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(_refresh)
+                await minting.wait()
+                tg.start_soon(_logout)
+                # Serialized, logout queues behind the owner lock rotation holds.
+                await await_lock_wait_query()
+                release.set()
         monkeypatch.undo()
 
         assert results["logout"] == 204
