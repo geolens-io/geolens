@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 import structlog
@@ -69,6 +69,7 @@ from app.modules.catalog.maps.manifest_messages import (
     STYLE_KEY_DROPPED,
     COLUMN_MISSING,
     OTHER_REFUSAL,
+    layer_label,
     MAX_ERROR_LENGTH as _MAX_ERROR_LENGTH,
     MAX_REPORTED_ERRORS as _MAX_REPORTED_ERRORS,
     error_result as _error_result,
@@ -144,7 +145,7 @@ log = structlog.get_logger()
 # One answer for a dataset that doesn't exist, isn't ready and can't be read,
 # so the answer tells a caller nothing about datasets they can't see.
 DATASET_UNAVAILABLE = (
-    "Layer {layer}: its dataset doesn't exist, hasn't finished publishing, "
+    "{layer}: its dataset doesn't exist, hasn't finished publishing, "
     "or you can't read it."
 )
 
@@ -403,10 +404,11 @@ def _layer_refused(layer: Any, exc: ValidationError) -> dict[str, Any]:
         _problem(error)
         for error in exc.errors(include_input=False)[:_MAX_REPORTED_ERRORS]
     )
+    label = layer_label(layer.key, layer.display_name)
     return _message(
         OTHER_REFUSAL,
         "error",
-        f"Layer {layer.key} can't be saved: {problems}",
+        f"{label} can't be saved: {problems}",
         layer=layer.key,
     )
 
@@ -427,12 +429,13 @@ def _check_layer(
     or a dataset whose columns were never recorded, keeps the name it had.
     """
     messages: list[dict[str, Any]] = []
+    label = layer_label(layer.key, layer.display_name)
     if dataset is None and not pending:
         messages.append(
             _message(
                 DATASET_NOT_READY,
                 "error",
-                DATASET_UNAVAILABLE.format(layer=layer.key),
+                DATASET_UNAVAILABLE.format(layer=label),
                 fix="Wait for its job.",
                 layer=layer.key,
             )
@@ -444,7 +447,7 @@ def _check_layer(
             _message(
                 OTHER_REFUSAL,
                 "error",
-                f"Layer {layer.key}: its dataset is a kind a map can't show, "
+                f"{label}: its dataset is a kind a map can't show, "
                 "such as 3D Tiles or a point cloud.",
                 fix="Remove the layer.",
                 layer=layer.key,
@@ -455,7 +458,7 @@ def _check_layer(
             _message(
                 TABLE_LAYER,
                 "info",
-                f"Layer {layer.key}: its dataset is a table without geometry, "
+                f"{label}: its dataset is a table without geometry, "
                 "so the layer draws nothing on the map.",
                 layer=layer.key,
             )
@@ -466,8 +469,7 @@ def _check_layer(
             _message(
                 OTHER_REFUSAL,
                 "error",
-                f"Layer {layer.key}: a symbol icon must be an icon name, not an "
-                "expression.",
+                f"{label}: a symbol icon must be an icon name, not an expression.",
                 fix="Send the name of an icon in the GeoLens sprite.",
                 layer=layer.key,
             )
@@ -509,7 +511,7 @@ def _check_layer(
             _message(
                 OTHER_REFUSAL,
                 "error",
-                f"Layer {layer.key} can't be saved: its styling is nested too deeply.",
+                f"{label} can't be saved: its styling is nested too deeply.",
                 layer=layer.key,
             )
         )
@@ -566,12 +568,17 @@ def _shown_datasets(
     shown = []
     for layer, key in zip(plan.layers, plan.layer_keys, strict=False):
         if key in named_pending:
-            shown.append(named_pending[key])
+            shown.append(replace(named_pending[key], name=layer.display_name))
             continue
         dataset = readable.get(layer.dataset_id)
         planned = request.pending_datasets.get(layer.dataset_id)
         if planned is not None:
-            shown.append(planned_dataset(key, layer.dataset_id, dataset, planned))
+            shown.append(
+                replace(
+                    planned_dataset(key, layer.dataset_id, dataset, planned),
+                    name=layer.display_name,
+                )
+            )
         elif dataset is not None and layer.dataset_id not in unsettled:
             shown.append(
                 ShownDataset(
@@ -580,6 +587,7 @@ def _shown_datasets(
                     dataset.title,
                     dataset.visibility,
                     dataset.record_status,
+                    name=layer.display_name,
                 )
             )
     return shown
@@ -892,7 +900,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
         _message(
             LAYER_REMOVED,
             "info",
-            f"Layer {_short(layer.manifest_key)} is no longer in the map. Its "
+            f"{layer_label(layer.manifest_key, layer.display_name)} is no "
+            "longer in the map. Its "
             "dataset stays on the server.",
             fix="Open the dataset in GeoLens to delete it.",
             layer=layer.manifest_key,

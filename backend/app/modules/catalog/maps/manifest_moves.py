@@ -46,6 +46,7 @@ from app.modules.catalog.maps.manifest_messages import (
     DATASET_NOT_READY,
     MOVED_LAYER_RESTYLED,
     OTHER_REFUSAL,
+    layer_label,
     listed,
     message,
     short,
@@ -455,7 +456,7 @@ def unsettled_sources(
         message(
             DATASET_NOT_READY,
             "error",
-            f"Layer {short(layer.manifest_key)} can't move to the dataset the "
+            f"{layer_label(layer.manifest_key, layer.display_name)} can't move to the dataset the "
             "manifest names yet: the dataset it is on hasn't finished "
             "publishing.",
             fix="Send the maps again once its job finishes.",
@@ -470,7 +471,7 @@ def _stranded(layer: MapLayer) -> dict[str, Any]:
     return message(
         OTHER_REFUSAL,
         "error",
-        f"Layer {short(layer.manifest_key)} can't move to the dataset "
+        f"{layer_label(layer.manifest_key, layer.display_name)} can't move to the dataset "
         "the manifest names: some who can read that dataset can't "
         "read the one it left, and this map's dashboard holds "
         "widgets this server can't read, saved by a newer GeoLens, "
@@ -488,12 +489,12 @@ def _judged_once_published(
     """The warning for a layer moving to a dataset that isn't published
     yet: it takes the manifest's styling when the move ``widens`` who reads
     it, and its styling is judged once the dataset is published otherwise."""
-    key = short(layer.manifest_key)
+    key = layer_label(layer.manifest_key, layer.display_name)
     if not widens:
         return message(
             DATASET_NOT_READY,
             "warning",
-            f"Layer {key} moves to the dataset the manifest names once that "
+            f"{key} moves to the dataset the manifest names once that "
             "dataset is published, and its styling is judged then: where it "
             "doesn't fit, the layer takes the manifest's styling.",
             fix="Send the maps again once the dataset's job finishes.",
@@ -507,7 +508,7 @@ def _judged_once_published(
     return message(
         MOVED_LAYER_RESTYLED,
         "warning",
-        f"Layer {key} moves to the dataset the manifest names once that "
+        f"{key} moves to the dataset the manifest names once that "
         "dataset is published, and takes the manifest's styling, because "
         "some who can read it can't read the dataset the layer left, so the "
         f"layer's earlier styling isn't carried over.{removed}",
@@ -594,7 +595,7 @@ def move_kept_layers(
             message(
                 MOVED_LAYER_RESTYLED,
                 "warning",
-                f"Layer {short(layer.manifest_key)} moved to the dataset the "
+                f"{layer_label(layer.manifest_key, layer.display_name)} moved to the dataset the "
                 "manifest names and took the manifest's styling, because its "
                 f"styling doesn't fit that dataset: {'; '.join(misfits)}.{removed}",
                 fix="Check the layer's styling in GeoLens.",
