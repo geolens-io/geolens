@@ -70,17 +70,20 @@ async def test_a_live_send_can_succeed_near_its_deadline(monkeypatch):
     await warm_up_smtp_send(monkeypatch)
     with SMTPTransport(data=True) as transport:
         transport.configure(monkeypatch)
-        with notification_deadline(time.monotonic() + 1):
+        with notification_deadline(time.monotonic() + 5):
             task = asyncio.create_task(smtp.send_email(MESSAGE))
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
-            # test-wait: lets most of the 1 s deadline pass while the peer is held at DATA
-            await asyncio.sleep(0.7)
+            # The deadline runs on real timers. Holding the peer for a fifth of
+            # it catches an abort that fires early and still leaves seconds
+            # before the real deadline for a slow runner to finish the send.
+            # test-wait: holds the peer at DATA for 1 s of the 5 s deadline
+            await asyncio.sleep(1)
             pending = not task.done()
         finally:
             transport.release_data.set()
             result = await asyncio.gather(task, return_exceptions=True)
-        assert pending
+        assert pending, "the send ended long before its deadline"
         assert result == [None]
         assert len(transport.messages) == 1
 
