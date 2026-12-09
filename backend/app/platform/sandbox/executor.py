@@ -97,8 +97,9 @@ def _rewrite_logical_data_schema(sql: str, physical_schema: str) -> str:
     Only the schema identifier spans of the ORIGINAL text are
     replaced, right to left, so every other byte reaches PostgreSQL as the
     caller wrote it, as in single-tenant. Serializing the parsed tree would
-    re-render the whole statement, and sqlglot parses the pgvector cosine
-    operator ``<=>`` as NullSafeEQ, so the output would drift from the
+    re-render the whole statement (``'[1,2]'::vector`` comes back as a
+    ``CAST``, and sqlglot before 30.36 turned the pgvector cosine operator
+    ``<=>`` into IS NOT DISTINCT FROM), so the output would drift from the
     query that was validated.
 
     ``physical_schema`` comes from :func:`tenant_data_schema`, which accepts
