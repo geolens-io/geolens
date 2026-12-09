@@ -255,6 +255,23 @@ jobs:
             || missing "Uploading the bundle failed."
           report "attached install.sh.intoto.jsonl for ${TAG}"
 
+      # The org's GitHub App for the image rebuild is installed only on
+      # geolens-io/geolens-deploy, so this token can start workflows there and
+      # nothing else, lasts an hour, and doesn't depend on any member's access.
+      # Without the App's client ID the step is skipped, and the next step
+      # reports that.
+      - name: Token for the marketplace image rebuild
+        id: deploy-token
+        if: ${{ !contains(env.TAG, '-') && vars.DEPLOY_DISPATCH_APP_CLIENT_ID != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.DEPLOY_DISPATCH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_DISPATCH_APP_KEY }}
+          owner: geolens-io
+          repositories: geolens-deploy
+          permission-actions: write
+
       # The site repo (geolens-io/getgeolens.com) listens for this dispatch to
       # run release-drift immediately and to open its docs-contract sync PR
       # (release-sync.yml).
@@ -287,13 +304,13 @@ jobs:
         # this" behavior visible instead of silent.
         if: ${{ !contains(env.TAG, '-') }}
         env:
-          # Three tokens for three jobs: reading THIS repo's latest release
-          # needs only the default GITHUB_TOKEN, and each dispatch target
-          # needs a PAT scoped to that target (neither dispatch token has
-          # read access here, and the default token has access to neither
-          # target). Fine-grained PATs, Contents: read/write on
-          # geolens-io/getgeolens.com and on geolens-io/geolens-examples
-          # respectively; absent = skipped with a ::notice::.
+          # Reading THIS repo's latest release needs only the default
+          # GITHUB_TOKEN, and each dispatch target needs a token scoped to that
+          # target (no dispatch token has read access here, and the default
+          # token has access to no target). Fine-grained PATs: Contents:
+          # read/write on geolens-io/getgeolens.com and on
+          # geolens-io/geolens-examples. geolens-io/geolens-deploy gets the App
+          # token from the step above. Absent = skipped with a ::notice::.
           #
           # EXAMPLES_DISPATCH_TOKEN falls back to SITE_DISPATCH_TOKEN, so one
           # PAT scoped to both targets is enough and two separate ones also
@@ -303,14 +320,17 @@ jobs:
           DEFAULT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SITE_DISPATCH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
           EXAMPLES_DISPATCH_TOKEN: ${{ secrets.EXAMPLES_DISPATCH_TOKEN }}
+          DEPLOY_DISPATCH_APP_CLIENT_ID: ${{ vars.DEPLOY_DISPATCH_APP_CLIENT_ID }}
+          DEPLOY_DISPATCH_TOKEN: ${{ steps.deploy-token.outputs.token }}
           # Buttondown API key (Buttondown -> Settings -> Programming). Absent
           # = skipped with a ::notice::, like the dispatch tokens above.
           BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
         # The release is already published by this point in the job. A failed
         # dispatch must never fail the release on a downstream repo's account —
         # worst case, the site's own nightly release-drift check catches the
-        # gap, the examples repo's daily pin check warns, and the manual sync
-        # step still exists as a fallback for both.
+        # gap, the examples repo's daily pin check warns, the manual sync
+        # step still exists as a fallback for both, and the marketplace images
+        # still rebuild on their monthly schedule.
         continue-on-error: true
         timeout-minutes: 5
         run: |
@@ -348,7 +368,8 @@ jobs:
           # Each target is reported on its own and NEITHER short-circuits the
           # other: a site outage must not cost the examples repo its release
           # notification, and vice versa. So the failures below set a flag and
-          # the step exits on it once, at the end, after both have been tried.
+          # the step exits on it once, at the end, after every target has been
+          # tried.
           failed=0
 
           if [ -z "$SITE_DISPATCH_TOKEN" ]; then
@@ -375,6 +396,22 @@ jobs:
           else
             echo "::warning title=Examples dispatch failed::Could not notify geolens-io/geolens-examples of release ${TAG}. The GeoLens release itself published fine; the examples repo's daily ci/check-pins.py run will still warn that the demo has moved past its pins."
             summary "examples: FAILED for ${TAG} (see the warning above)"
+            failed=1
+          fi
+
+          # The AWS and DigitalOcean marketplace images rebuild from the newest
+          # release. Only the App token is tried there: a configured App whose
+          # token step failed must show as a failure, not as a skip.
+          if [ -z "$DEPLOY_DISPATCH_APP_CLIENT_ID" ]; then
+            echo "::notice title=Image rebuild not started::DEPLOY_DISPATCH_APP_CLIENT_ID is not set, so no marketplace image rebuild was started for ${TAG}. To enable this, set that variable and the secret DEPLOY_DISPATCH_APP_KEY from the org's GitHub App with Actions: read/write, installed on geolens-io/geolens-deploy."
+            summary "images: skipped (no DEPLOY_DISPATCH_APP_CLIENT_ID)"
+          elif [ -n "$DEPLOY_DISPATCH_TOKEN" ] \
+            && GH_TOKEN="$DEPLOY_DISPATCH_TOKEN" gh api repos/geolens-io/geolens-deploy/actions/workflows/image-rebuild.yml/dispatches \
+              -f ref=main; then
+            summary "images: started the marketplace image rebuild for ${TAG}"
+          else
+            echo "::warning title=Image rebuild dispatch failed::Could not start the marketplace image rebuild for ${TAG}: the App token step failed or the dispatch was refused. The GeoLens release itself published fine; the images still rebuild on their monthly schedule, or image-rebuild.yml can be started by hand."
+            summary "images: FAILED for ${TAG} (see the warning above)"
             failed=1
           fi
 
