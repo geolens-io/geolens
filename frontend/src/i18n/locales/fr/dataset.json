@@ -730,7 +730,9 @@
     "setPrimary": "Définir {{name}} comme principal",
     "currentPrimary": "{{name}} est la distribution principale",
     "primaryUpdated": "Distribution principale mise à jour.",
-    "setPrimaryFailed": "Impossible de définir la distribution principale."
+    "setPrimaryFailed": "Impossible de définir la distribution principale.",
+    "nameWithFormat": "{{name}} ({{format}})",
+    "nameWithPosition": "{{name}} n° {{position}}"
   },
   "publish": {
     "publish": "Publier",

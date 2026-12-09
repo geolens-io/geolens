@@ -501,7 +501,7 @@ export function useBulkLayerActions({
       } catch (err) {
         // Nothing was deleted, whatever the error; the rollback below shows
         // the rows again, including any a refetch kept hidden meanwhile.
-        toastMapWriteFailed(err, 'builder:bulkActions.deleteRollback');
+        toastMapWriteFailed(err, 'builder:bulkActions.deleteRollback', mapId);
       }
 
       if (result && result.failed.length === 0) {

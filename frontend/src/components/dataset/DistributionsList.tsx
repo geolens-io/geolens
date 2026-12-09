@@ -83,18 +83,29 @@ export function distributionShortName(distribution: DistributionResponse): strin
   return stripped || distribution.format || distribution.distribution_type;
 }
 
-/** Button names for every row: the short name, plus the format and then the row's position where names collide. */
-function buttonNames(distributions: DistributionResponse[]): Map<string, string> {
-  const shorts = distributions.map(distributionShortName);
-  const count = (names: string[], name: string) => names.filter((n) => n === name).length;
-  const withFormat = distributions.map((d, i) =>
-    count(shorts, shorts[i]) > 1 ? `${shorts[i]} (${d.format || d.distribution_type})` : shorts[i],
+/**
+ * Button names for rows in render order: the short name, plus the format where names
+ * collide, then a 1..k position within any set that still collides.
+ */
+function buttonNames(
+  ordered: DistributionResponse[],
+  t: (key: string, options: Record<string, unknown>) => string,
+): Map<string, string> {
+  const shorts = ordered.map(distributionShortName);
+  const withFormat = ordered.map((d, i) =>
+    shorts.filter((n) => n === shorts[i]).length > 1
+      ? t('distributions.nameWithFormat', { name: shorts[i], format: d.format || d.distribution_type })
+      : shorts[i],
   );
+  const seen = new Map<string, number>();
   return new Map(
-    distributions.map((d, i) => [
-      d.id,
-      count(withFormat, withFormat[i]) > 1 ? `${withFormat[i]} #${i + 1}` : withFormat[i],
-    ]),
+    ordered.map((d, i) => {
+      const name = withFormat[i];
+      if (withFormat.filter((n) => n === name).length === 1) return [d.id, name];
+      const position = (seen.get(name) ?? 0) + 1;
+      seen.set(name, position);
+      return [d.id, t('distributions.nameWithPosition', { name, position })];
+    }),
   );
 }
 
@@ -313,7 +324,10 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
   }
 
   const grouped = groupByType(distributions);
-  const names = buttonNames(distributions);
+  const names = buttonNames(
+    TYPE_ORDER.flatMap((type) => grouped.get(type) ?? []),
+    t,
+  );
 
   const parquet = grouped.get('download')?.find((dist) => dist.format === 'parquet');
 

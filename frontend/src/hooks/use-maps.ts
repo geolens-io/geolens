@@ -183,9 +183,9 @@ export function useCreateMap() {
 
 /** Toast a failed map write. One refused because the map changed in another
  *  session offers a reload, once however many callers report it. */
-export function toastMapWriteFailed(err: unknown, failedKey: string): void {
+export function toastMapWriteFailed(err: unknown, failedKey: string, mapId?: string): void {
   if (isStaleWriteError(err)) {
-    toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'));
+    toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'), mapId);
     return;
   }
   toast.error(i18n.t(failedKey));
@@ -282,7 +282,7 @@ export function useAddLayer() {
     },
     onError: (err, variables) => {
       useAnalysisAddedStore.getState().clearPending(variables.data.dataset_id);
-      toastMapWriteFailed(err, 'builder:toasts.layerAddFailed');
+      toastMapWriteFailed(err, 'builder:toasts.layerAddFailed', variables.mapId);
     },
   });
 }
@@ -413,9 +413,9 @@ export function usePublishMap(mapId?: string) {
     },
     // The non-public-datasets refusal has its own inline message in
     // SharePanel; every other publishMap failure gets this toast.
-    onError: (err) => {
+    onError: (err, variables) => {
       if (nonPublicDatasetsFromError(err)) return;
-      toastMapWriteFailed(err, 'builder:toasts.visibilityFailed');
+      toastMapWriteFailed(err, 'builder:toasts.visibilityFailed', variables.id);
     },
   });
 }
@@ -445,8 +445,8 @@ export function useSetMapGroups(mapId?: string) {
       qc.invalidateQueries({ queryKey: queryKeys.maps.all });
       invalidateMapHistory(qc, variables.mapId);
     },
-    onError: (err) => {
-      if (isStaleWriteError(err)) toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'));
+    onError: (err, variables) => {
+      if (isStaleWriteError(err)) toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'), variables.mapId);
     },
   });
 }

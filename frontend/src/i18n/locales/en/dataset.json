@@ -692,7 +692,9 @@
     "setPrimary": "Set {{name}} as primary",
     "currentPrimary": "{{name}} is the primary distribution",
     "primaryUpdated": "Primary distribution updated.",
-    "setPrimaryFailed": "Failed to set primary distribution."
+    "setPrimaryFailed": "Failed to set primary distribution.",
+    "nameWithFormat": "{{name}} ({{format}})",
+    "nameWithPosition": "{{name}} #{{position}}"
   },
   "publish": {
     "publish": "Publish",

@@ -14,7 +14,7 @@ import {
   makeBuilderLayer,
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
-import { mapWriteVersion, resetMapWriteVersions, runMapWrite } from '@/lib/builder/map-write-version';
+import { mapWriteVersion, resetMapWriteVersions, runMapWrite, setOpenBuilderMap } from '@/lib/builder/map-write-version';
 import { queryKeys } from '@/lib/query-keys';
 import type { MapResponse, MapTerrainConfig } from '@/types/api';
 
@@ -70,6 +70,7 @@ function render(initial: MapResponse, removeMutateAsync: ReturnType<typeof vi.fn
   );
   return {
     ...out,
+    addLayerMutation,
     show: (next: MapResponse) => {
       mapData = next;
       out.rerender();
@@ -202,6 +203,7 @@ describe('useBuilderLayers map write version', () => {
 
     act(() => result.current.handleRemove('b'));
     await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['c'], 'map-2')));
+    setOpenBuilderMap('map-2');
     await removals.settle(0, STALE());
 
     expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
@@ -389,6 +391,19 @@ describe('useBuilderLayers map write version', () => {
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['a']);
   });
 
+  it('shows no conflict toast for a duplicate refused after the builder moved to another map', async () => {
+    const { result, show, addLayerMutation } = render(mapAt('2026-12-03T10:00:00Z', ['a']));
+    await act(async () => {});
+
+    act(() => result.current.handleDuplicateRendering('a'));
+    const callbacks = vi.mocked(addLayerMutation.mutate).mock.calls[0][1] as { onError: (err: unknown) => void };
+    await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['c'], 'map-2')));
+    setOpenBuilderMap('map-2');
+    act(() => callbacks.onError(STALE()));
+
+    expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
+  });
+
   it('leaves the next map alone when a bulk delete fails after a switch', async () => {
     let answer!: (value: unknown) => void;
     vi.mocked(bulkDeleteLayersApi).mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
@@ -484,12 +499,13 @@ describe('useBuilderLayers map write version', () => {
     act(() => { deleting = result.current.handleBulkDelete(new Set(['b'])); });
 
     await act(async () => show(mapAt('2026-12-03T11:00:00Z', ['x'], 'map-2')));
+    setOpenBuilderMap('map-2');
     await act(async () => {
       refuse(STALE());
       await deleting;
     });
 
-    expect(toast.error).toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
+    expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['x']);
   });
   it("keeps its own write's version when it turns clean on a map read before that write", async () => {

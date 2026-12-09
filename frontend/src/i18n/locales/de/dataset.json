@@ -730,7 +730,9 @@
     "setPrimary": "{{name}} als primär festlegen",
     "currentPrimary": "{{name}} ist die primäre Distribution",
     "primaryUpdated": "Primäre Distribution aktualisiert.",
-    "setPrimaryFailed": "Primäre Distribution konnte nicht festgelegt werden."
+    "setPrimaryFailed": "Primäre Distribution konnte nicht festgelegt werden.",
+    "nameWithFormat": "{{name}} ({{format}})",
+    "nameWithPosition": "{{name}} Nr. {{position}}"
   },
   "publish": {
     "publish": "Veröffentlichen",

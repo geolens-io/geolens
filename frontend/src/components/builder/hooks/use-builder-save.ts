@@ -1566,7 +1566,7 @@ export function useBuilderSave(state: SaveState) {
         // takes it.
         conflicted = true;
         void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
-        toastMapWriteConflict(t('toasts.saveConflictReload'));
+        toastMapWriteConflict(t('toasts.saveConflictReload'), id);
         return;
       }
       // Surface a FastAPI 422 popup_config rejection as a structured toast.

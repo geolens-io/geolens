@@ -688,9 +688,29 @@ describe('distribution button names', () => {
     expect(labels).toEqual([
       'Copy Roads (html) #1 URL',
       'Copy Roads (csv) URL',
-      'Copy Roads (html) #3 URL',
+      'Copy Roads (html) #2 URL',
       'Copy Rivers URL',
     ]);
+  });
+});
+
+describe('distribution button names in render order', () => {
+  it('numbers colliding rows by their position on screen, not in the API list', () => {
+    const base = DISTRIBUTIONS_WITH_MANUAL_ROW[0];
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [
+          { ...DISTRIBUTIONS_WITH_MANUAL_ROW[2], id: 'w1', title: 'Roads', format: 'html', url: '/d/w1', auto_generated: false },
+          { ...base, id: 'd1', title: 'Roads', format: 'html', url: '/d/d1', auto_generated: false, is_primary: false },
+        ],
+        total: 2,
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<DistributionsList recordId="record-1" />);
+
+    const labels = screen.getAllByRole('button', { name: /^Copy .* URL$/ }).map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual(['Copy Roads (html) #1 URL', 'Copy Roads (html) #2 URL']);
   });
 });
 

@@ -1,7 +1,16 @@
 import { useEffect } from 'react';
-import { dismissMapWriteConflict } from './map-write-version';
+import { dismissMapWriteConflict, setOpenBuilderMap } from './map-write-version';
 
-/** Clears the stay-open conflict toast when the builder leaves a map, by unmounting or by opening another. */
+/**
+ * Tells conflict toasts which map the builder shows and clears the stay-open toast
+ * when the builder leaves a map, by unmounting or by opening another.
+ */
 export function useDismissMapWriteConflict(mapId: string | undefined): void {
-  useEffect(() => dismissMapWriteConflict, [mapId]);
+  useEffect(() => {
+    setOpenBuilderMap(mapId ?? null);
+    return () => {
+      setOpenBuilderMap(null);
+      dismissMapWriteConflict();
+    };
+  }, [mapId]);
 }

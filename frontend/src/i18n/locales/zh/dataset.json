@@ -692,7 +692,9 @@
     "setPrimary": "将 {{name}} 设为主要分发",
     "currentPrimary": "{{name}} 是主要分发",
     "primaryUpdated": "主要分发已更新。",
-    "setPrimaryFailed": "设置主要分发失败。"
+    "setPrimaryFailed": "设置主要分发失败。",
+    "nameWithFormat": "{{name}}（{{format}}）",
+    "nameWithPosition": "{{name}} 第 {{position}} 项"
   },
   "publish": {
     "publish": "发布",
