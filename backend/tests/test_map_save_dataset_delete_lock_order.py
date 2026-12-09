@@ -391,10 +391,31 @@ def _target_id(order: str, old: uuid.UUID) -> uuid.UUID:
     return target
 
 
+def _wait_out_any_hold(monkeypatch) -> None:
+    """Let every ``bounded_row_lock`` wait in ``service_layers`` last until
+    the holder lets go, so only the rows a save then finds can end it. That
+    includes the map-row wait in ``lock_map_layers``, which is harmless here
+    because no other session holds the map row. The 60 s bound is far beyond
+    the hold and only stops a real deadlock from hanging the run."""
+    real = service_layers.bounded_row_lock
+
+    async def long_bound(session, stmt, **kwargs):
+        return await real(session, stmt, **{**kwargs, "lock_timeout": "60s"})
+
+    monkeypatch.setattr(service_layers, "bounded_row_lock", long_bound)
+
+
 @pytest.mark.parametrize("order", ["target-first", "old-first"])
 @pytest.mark.parametrize("writer", ["put", "manifest", "manifest-keep"])
 async def test_a_repoint_that_waited_while_a_delete_took_its_layer_answers_409(
-    client: AsyncClient, world, test_db_session, children, caplog, writer, order
+    client: AsyncClient,
+    world,
+    test_db_session,
+    children,
+    caplog,
+    monkeypatch,
+    writer,
+    order,
 ):
     """A full replace that repoints a layer to a busy dataset takes both
     datasets in id order. With the target first, it waits holding only the
@@ -405,6 +426,10 @@ async def test_a_repoint_that_waited_while_a_delete_took_its_layer_answers_409(
     with the same 409. A publish that keeps its styling takes both datasets
     before it reads the layers it writes."""
     caplog.set_level(logging.INFO)
+    if order == "target-first":
+        # The save's own lock bound would otherwise end its wait with the same
+        # 409 before the delete lands on a slow runner.
+        _wait_out_any_hold(monkeypatch)
     target = await create_dataset(
         test_db_session,
         created_by=world["owner"].id,
@@ -495,12 +520,15 @@ async def _publish(world, styling: str, *layers: dict) -> tuple[str, str]:
 
 
 async def test_a_kept_publish_whose_unmoved_layer_went_while_a_move_waited_is_busy(
-    client: AsyncClient, world, test_db_session, children
+    client: AsyncClient, world, test_db_session, children, monkeypatch
 ):
     """A publish keeping its styling waits for the datasets of a layer it
     moves while holding only the map row. A delete of another layer's
     dataset meanwhile removes that layer, so the publish answers that the
     map is busy and writes nothing."""
+    # The publish's own lock bound would otherwise end its wait with the same
+    # answer before the delete lands on a slow runner.
+    _wait_out_any_hold(monkeypatch)
     other = await create_dataset(
         test_db_session, created_by=world["owner"].id, visibility="private"
     )
