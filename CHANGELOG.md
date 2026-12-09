@@ -10,6 +10,7 @@ and releases use semantic versioning.
 ### Added
 
 - Publishing clients get two shared files next to the publish manifest v2 schema. `publish_loss_kinds.json` lists the kind names a client writes to a map's `loss_report`, with each kind's scope, what it means, what still publishes, the related server code where there is one and the clients that declare it; it keeps the 16 names GeoLibre has released and adds `non_spatial_layer` and `scale_range_clamped`, which the QGIS plugin declares. `publish_style_fixtures.json` holds 11 vector styling cases, each a map layer's `style_config`, `paint`, labels and zoom range as the builder keeps them, for client tests to compare against. The CLI ships them as `cli/geolens_cli/manifest/schemas/geolens-loss-kinds.json` and `cli/geolens_cli/manifest/schemas/geolens-style-fixtures.json`. The server still accepts any loss kind.
+- `python -m scripts.repair_restored_bindings --as-upload <dataset_id>` lets an operator record an upload as an upload again after a restore of a version it kept on 1.22. The 1.27 upgrade recorded those versions with no source, so GeoLens can't tell one from a registered table's, and after a restore it refused to replace the dataset's data and left its table behind on delete. The command prints what it would change and what it can't check; `--apply` makes the change and records a `dataset.binding_repair` audit event. It refuses a dataset whose live data doesn't trace to such a version, or whose version GeoLens recorded from a registered table.
 
 ### Changed
 

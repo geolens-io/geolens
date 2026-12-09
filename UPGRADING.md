@@ -316,6 +316,54 @@ Some skips need you to decide:
   database import and then restored keeps that binding. The command leaves it
   as it is.
 
+A dataset replaced on 1.22 kept the version it replaced, usually its first
+import, with no record of where that version came from, and the upgrade to
+1.27 recorded it that way. GeoLens can't tell such a version of an upload from
+one of a table you registered. Restoring it leaves the dataset's table looking
+like one you registered: replacing the dataset's data is refused with
+`registered_table_reupload_unsupported`, and deleting the dataset leaves the
+table in the database. An upload's version kept on 1.23 or later records its
+format and restores as an upload.
+
+If such a dataset is an upload, you can tell GeoLens so. First check that a
+GeoLens import created its table: you didn't create that table in the database
+and register it. GeoLens can't check this for you. Then run:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings --as-upload <dataset_id>
+```
+
+The command prints what it would change and changes nothing. A dry run that
+passes means only that nothing GeoLens recorded contradicts an upload. Run it
+again with `--apply` to record the dataset's live data as an upload. The
+format it records is the one the dataset carries, which is the format of the
+file that replaced the version, not necessarily the one first uploaded. From
+then on GeoLens treats the table as its own:
+
+- replacing the dataset's data is accepted and keeps the table as a previous
+  version;
+- deleting the dataset drops the table;
+- restoring another kept version over the table is no longer refused;
+- once that version is kept, retention pruning or deleting the version drops
+  its table.
+
+If the table was in fact one you registered, a delete drops it, and a
+replacement keeps it only until pruning or a version delete drops it.
+
+The command refuses, with the reason, and exits with status 1 when:
+
+- the dataset isn't bound as an upload;
+- its live data wasn't restored from a kept version;
+- the version it was restored from records a format, or GeoLens recorded it
+  from the dataset, as it records a registered table's version;
+- the version it was restored from has no row at all. An upload replaced on
+  1.22 and restored before 1.27 is in this state, and the command can't help
+  with it;
+- nothing holds the dataset's table name, or a view or foreign table does.
+
+Each change records a `dataset.binding_repair` audit event, and running it
+again changes nothing.
+
 From 1.36, registering a view, materialized view or foreign table whose `gid`
 repeats, or is missing on a row, is refused, and a refresh flags such a
 dataset. Views registered earlier are checked only at their next refresh. Check
