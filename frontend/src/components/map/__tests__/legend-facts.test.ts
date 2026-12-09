@@ -44,7 +44,7 @@ const fixtureFacts: Record<keyof typeof SAVED_LAYERS, Omit<LegendFacts, 'name' |
   },
   extrusion: { drawsAs: 'fill', swatch: swatch({ fill: '#f97316', fillOpacity: 0.6, stroke: DEFAULT_OUTLINE }) },
   line: { drawsAs: 'line', swatch: swatch({ fill: '#ef4444' }) },
-  dashedLine: { drawsAs: 'line', swatch: swatch({ fill: '#a16207' }) },
+  dashedLine: { drawsAs: 'line', swatch: swatch({ fill: '#a16207', dash: [4, 2] }) },
   arrowLine: { drawsAs: 'line', swatch: swatch({ fill: '#2563eb' }) },
   point: { drawsAs: 'circle', swatch: swatch({ fill: '#3b82f6', stroke: { color: '#1d4ed8', width: 1 } }) },
   ringlessPoint: { drawsAs: 'circle', swatch: swatch({ fill: '#f59e0b' }) },
@@ -898,6 +898,16 @@ describe('legendFacts', () => {
       expect(legendFacts(toSharedLayer(layer))).toEqual(expected);
     },
   );
+});
+
+describe('legendFacts line dash', () => {
+  it('reads a constant dash array wrapped as a literal expression', () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'MULTILINESTRING',
+      paint: { 'line-color': '#a16207', 'line-dasharray': ['literal', [4, 2]] },
+    });
+    expect(legendFacts(layer)?.swatch?.dash).toEqual([4, 2]);
+  });
 });
 
 describe('legendFacts classes', () => {

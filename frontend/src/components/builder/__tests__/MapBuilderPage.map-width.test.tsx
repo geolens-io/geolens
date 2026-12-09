@@ -4,6 +4,7 @@ import { render } from '@/test/test-utils';
 import { MapBuilderPage } from '@/pages/MapBuilderPage';
 import { storageKeys } from '@/lib/storage';
 import { builderCrampedBelow } from '@/components/builder/hooks/use-builder-map-width';
+import { useDismissMapWriteConflict } from '@/lib/builder/use-dismiss-map-write-conflict';
 
 // Pins MapBuilderPage closing the editor flyout or the right panel when both would leave the map too narrow.
 
@@ -40,6 +41,8 @@ vi.mock('react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router')>();
   return { ...actual, useParams: vi.fn() };
 });
+
+vi.mock('@/lib/builder/use-dismiss-map-write-conflict', () => ({ useDismissMapWriteConflict: vi.fn() }));
 
 vi.mock('@/components/builder/BuilderMap', () => ({
   BuilderMap: () => <div data-testid="builder-map" />,
@@ -247,6 +250,13 @@ describe('MapBuilderPage map width budget', () => {
 
   afterEach(() => {
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
+  });
+
+  it('tells the conflict toast which map the builder shows', async () => {
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    await screen.findByRole('radio', { name: 'Globe' });
+
+    expect(useDismissMapWriteConflict).toHaveBeenCalledWith('map-1');
   });
 
   it('closes the editor when the Dashboard panel would leave the map under the minimum', async () => {

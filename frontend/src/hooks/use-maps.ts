@@ -183,9 +183,9 @@ export function useCreateMap() {
 
 /** Toast a failed map write. One refused because the map changed in another
  *  session offers a reload, once however many callers report it. */
-export function toastMapWriteFailed(err: unknown, failedKey: string): void {
+export function toastMapWriteFailed(err: unknown, failedKey: string, mapId?: string): void {
   if (isStaleWriteError(err)) {
-    toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'));
+    toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'), mapId);
     return;
   }
   toast.error(i18n.t(failedKey));
@@ -280,9 +280,11 @@ export function useAddLayer() {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.mapId) });
       invalidateMapHistory(qc, variables.mapId);
     },
+    // The only reporter of a failed add: per-call callbacks are dropped when a second
+    // add overlaps on the shared mutation observer.
     onError: (err, variables) => {
       useAnalysisAddedStore.getState().clearPending(variables.data.dataset_id);
-      toastMapWriteFailed(err, 'builder:toasts.layerAddFailed');
+      toastMapWriteFailed(err, 'builder:toasts.layerAddFailed', variables.mapId);
     },
   });
 }
@@ -326,13 +328,13 @@ export function useRemoveLayer() {
   return useMutation({
     // The basis is taken when the user acts: a delete paused while offline
     // runs when the connection returns, maybe after the builder left the map.
+    // The caller reports a failure, since only it knows whether its visit is still open.
     mutationFn: ({ mapId, layerId, basis }: { mapId: string; layerId: string; basis?: MapWriteBasis }) =>
       removeLayerFromMapApi(mapId, layerId, basis),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.mapId) });
       invalidateMapHistory(qc, variables.mapId);
     },
-    onError: (err) => { toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed'); },
   });
 }
 
@@ -413,9 +415,9 @@ export function usePublishMap(mapId?: string) {
     },
     // The non-public-datasets refusal has its own inline message in
     // SharePanel; every other publishMap failure gets this toast.
-    onError: (err) => {
+    onError: (err, variables) => {
       if (nonPublicDatasetsFromError(err)) return;
-      toastMapWriteFailed(err, 'builder:toasts.visibilityFailed');
+      toastMapWriteFailed(err, 'builder:toasts.visibilityFailed', variables.id);
     },
   });
 }
@@ -445,8 +447,8 @@ export function useSetMapGroups(mapId?: string) {
       qc.invalidateQueries({ queryKey: queryKeys.maps.all });
       invalidateMapHistory(qc, variables.mapId);
     },
-    onError: (err) => {
-      if (isStaleWriteError(err)) toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'));
+    onError: (err, variables) => {
+      if (isStaleWriteError(err)) toastMapWriteConflict(i18n.t('builder:toasts.layerChangeConflictReload'), variables.mapId);
     },
   });
 }

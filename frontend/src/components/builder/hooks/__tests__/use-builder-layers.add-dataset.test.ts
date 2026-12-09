@@ -135,7 +135,7 @@ describe('handleAddDataset (BSR-18)', () => {
     expect(onSuccessCb).toHaveBeenCalledWith('new-layer-id');
   });
 
-  it('Test C: does NOT call onSuccessCb when mutation errors', () => {
+  it('Test C: reports a failure through the mutation alone and never calls onSuccessCb', () => {
     const layer = makeMockLayer();
     const { result, mutate } = renderBuilderLayers(makeMapData([layer]));
     const onSuccessCb = vi.fn();
@@ -144,9 +144,8 @@ describe('handleAddDataset (BSR-18)', () => {
       result.current.handleAddDataset('ds-42', onSuccessCb);
     });
 
-    const [, { onError }] = mutate.mock.calls[0];
-    act(() => { onError(); });
-
+    const [, callbacks] = mutate.mock.calls[0];
+    expect(callbacks).not.toHaveProperty('onError');
     expect(onSuccessCb).not.toHaveBeenCalled();
   });
 

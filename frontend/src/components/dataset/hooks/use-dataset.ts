@@ -32,6 +32,7 @@ import type {
   DatasetOrigin,
   DatasetResponse,
   DatasetUpdateRequest,
+  SearchResponse,
   DatasetRetention,
   AttributeMetadataUpdate,
   ReuploadServicePreviewRequest,
@@ -203,7 +204,34 @@ export function useDeleteDataset() {
         queryKey: queryKeys.datasets.all,
         predicate: (query) => query.queryKey[1] !== variables.datasetId,
       });
+      // Invalidation alone leaves the cached catalog pages in place, and the next
+      // visit to the catalog paints them, deleted dataset included, before the
+      // refetch lands. Drop the row from the cached pages first.
+      qc.setQueriesData<SearchResponse>({ queryKey: queryKeys.search.all }, (cached) => {
+        if (!cached || !Array.isArray(cached.features)) return cached;
+        const features = cached.features.filter((feature) => feature.id !== variables.datasetId);
+        const removed = cached.features.length - features.length;
+        if (removed === 0) return cached;
+        return {
+          ...cached,
+          features,
+          numberReturned: cached.numberReturned - removed,
+          numberMatched: Math.max(0, cached.numberMatched - removed),
+          ...(typeof cached.numberMatchedAllTypes === 'number' && {
+            numberMatchedAllTypes: Math.max(0, cached.numberMatchedAllTypes - removed),
+          }),
+        };
+      });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
+      qc.invalidateQueries({ queryKey: queryKeys.search.facetsAll });
+      qc.invalidateQueries({ queryKey: queryKeys.search.summary });
+      // Other lists that can name the dataset: collection pages and counts, the
+      // builder's Add-data picker and the typeahead.
+      qc.invalidateQueries({ queryKey: queryKeys.collections.all });
+      qc.invalidateQueries({ queryKey: queryKeys.collections.datasetsAll });
+      qc.invalidateQueries({ queryKey: queryKeys.collections.detailAll });
+      qc.invalidateQueries({ queryKey: queryKeys.datasetSearch.all });
+      qc.invalidateQueries({ queryKey: queryKeys.typeahead.all });
       qc.invalidateQueries({ queryKey: queryKeys.admin.stats });
     },
   });

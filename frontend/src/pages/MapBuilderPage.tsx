@@ -73,6 +73,7 @@ const StyleJsonDialog = lazy(() =>
   import('@/components/builder/StyleJsonDialog').then((m) => ({ default: m.StyleJsonDialog }))
 );
 import { KeyboardShortcutsSheet } from '@/components/builder/KeyboardShortcutsSheet';
+import { useDismissMapWriteConflict } from '@/lib/builder/use-dismiss-map-write-conflict';
 import { ActiveFilterChips } from '@/components/builder/ActiveFilterChips';
 import { computeNextSelection, computeSelectableRowIds } from '@/components/builder/selection-utils';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -234,6 +235,7 @@ export function MapBuilderPage() {
     notesEditsRef.current.edits += 1;
     setDockNotes(value);
   }, []);
+  useDismissMapWriteConflict(id);
   useEffect(() => {
     if (!mapData) return;
     if (notesMapIdRef.current !== id) {

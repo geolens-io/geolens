@@ -232,17 +232,42 @@ export function isStaleWriteError(error: unknown): boolean {
   return (error.body as { code?: unknown }).code === 'stale_write';
 }
 
+// The map the open builder shows. Undefined until a builder mounts (callers outside
+// a builder), null once it has left.
+let openMapId: string | null | undefined;
+
+/** Called by the builder as it opens a map, and with null as it leaves. */
+export function setOpenBuilderMap(mapId: string | null | undefined): void {
+  openMapId = mapId;
+}
+
+/** False once the builder has left the map a write was issued for, so its late conflict is no one's to see. */
+function isMapVisitOpen(mapId: string): boolean {
+  return openMapId === undefined || openMapId === mapId;
+}
+
 /** Say the map changed in another session and offer a reload, which discards
- *  this tab's unsaved edits. One toast however many callers report it. */
-export function toastMapWriteConflict(message: string): void {
+ *  this tab's unsaved edits. One toast however many callers report it.
+ *  Pass `mapId` only from inside the builder, which silences a conflict for a map it
+ *  no longer shows; omit it elsewhere so the toast always appears. */
+export function toastMapWriteConflict(message: string, mapId?: string): void {
+  if (mapId !== undefined && !isMapVisitOpen(mapId)) return;
   toast.error(message, {
     id: 'map-write-conflict',
+    // The save was refused; the toast stays until the user reloads or closes it.
+    duration: Infinity,
     action: { label: i18n.t('common:reload'), onClick: () => window.location.reload() },
   });
 }
 
+/** Clear the conflict toast; it is meaningless once the builder that raised it is gone. */
+export function dismissMapWriteConflict(): void {
+  toast.dismiss('map-write-conflict');
+}
+
 /** Forget every map's version and queue. For tests. */
 export function resetMapWriteVersions(): void {
+  openMapId = undefined;
   versions.clear();
   tails.clear();
   shownWhileQueued.clear();

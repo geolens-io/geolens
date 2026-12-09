@@ -113,6 +113,8 @@ describe('ActiveFilterChips — collapsible summary pill', () => {
     expect(outerWrapper).toHaveClass('pointer-events-none');
     // ml-12 offsets the pill clear of the top-left NavigationControl.
     expect(outerWrapper).toHaveClass('ml-12');
+    // mt-8 keeps the pill under the coordinate readout's band.
+    expect(outerWrapper).toHaveClass('mt-8');
     expect(outerWrapper).not.toHaveClass('max-h-[40vh]');
     expect(outerWrapper).not.toHaveClass('overflow-y-auto');
 

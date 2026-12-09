@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { breakLabel, formatBreakValue } from '@/lib/legend-utils';
 import { patternPreviewStyle } from '@/lib/fill-pattern-preview';
+import { lineStrokeParts } from './line-dash';
 import { rampGradient } from './legend-facts';
 import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
 
@@ -100,17 +101,23 @@ export function GeometrySwatch({ geometryType, color, style: s }: GeometrySwatch
   }
 
   if (gt.includes('LINE')) {
+    const parts = lineStrokeParts(s?.dash ?? undefined, 2.5);
     return (
       <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle} aria-hidden="true">
-        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={4.5} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
-        <line x1="1" y1="7" x2="13" y2="7" strokeWidth={2.5} strokeLinecap="round" className={KNOCKOUT} />
-        <line
-          x1="1" y1="7" x2="13" y2="7"
-          stroke={color}
-          strokeOpacity={s?.fillOpacity}
-          strokeWidth={2.5}
-          strokeLinecap="round"
-        />
+        {parts.map((part, i) => (
+          <line key={`u${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={4.5 * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={`${UNDERLAY} stroke-[CanvasText]`} />
+        ))}
+        {parts.map((part, i) => (
+          <line key={`k${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={2.5 * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={KNOCKOUT} />
+        ))}
+        {parts.map((part, i) => (
+          <line
+            key={`f${i}`} x1="1" y1="7" x2="13" y2="7" stroke={color} strokeOpacity={s?.fillOpacity}
+            strokeWidth={2.5} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset}
+            className={part.scale < 1 ? 'forced-colors:[stroke-width:var(--dot-width)]' : undefined}
+            style={part.scale < 1 ? ({ '--dot-width': 2.5 * part.scale } as React.CSSProperties) : undefined}
+          />
+        ))}
       </svg>
     );
   }

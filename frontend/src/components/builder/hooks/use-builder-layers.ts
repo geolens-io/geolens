@@ -808,7 +808,7 @@ export function useBuilderLayers(
         toast.success(t('toasts.layerRemoved'));
       },
       (err) => {
-        toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed');
+        toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed', mapId);
         // The builder moved to another map; refetch this one when reopened.
         if (visitRef.current !== issuedIn) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
@@ -956,12 +956,6 @@ export function useBuilderLayers(
               }, 200);
             }
           },
-          onError: (err) => {
-            // The analysis add-to-map guard settles in useAddLayer's global
-            // callbacks (use-maps.ts); per-call callbacks are dropped when a
-            // second add overlaps on the shared mutation observer.
-            toastMapWriteFailed(err, 'builder:toasts.layerAddFailed');
-          },
         },
       );
     },
@@ -1095,9 +1089,6 @@ export function useBuilderLayers(
             }, 200);
           }
           toast.success(t('toasts.layerDuplicated'));
-        },
-        onError: (err) => {
-          toastMapWriteFailed(err, 'builder:toasts.layerAddFailed');
         },
       },
     );

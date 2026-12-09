@@ -14,7 +14,7 @@ import {
   makeBuilderLayer,
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
-import { mapWriteVersion, resetMapWriteVersions, runMapWrite } from '@/lib/builder/map-write-version';
+import { mapWriteVersion, resetMapWriteVersions, runMapWrite, setOpenBuilderMap } from '@/lib/builder/map-write-version';
 import { queryKeys } from '@/lib/query-keys';
 import type { MapResponse, MapTerrainConfig } from '@/types/api';
 
@@ -193,6 +193,19 @@ describe('useBuilderLayers map write version', () => {
 
     expect(toast.error).toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['a', 'b']);
+  });
+
+  it('shows no conflict toast for a removal refused after the builder moved to another map', async () => {
+    const removals = deferredRemovals();
+    const { result, show } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+
+    act(() => result.current.handleRemove('b'));
+    await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['c'], 'map-2')));
+    setOpenBuilderMap('map-2');
+    await removals.settle(0, STALE());
+
+    expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
   });
 
   it('does not bring back a folder the user deleted while a removal from it was pending', async () => {
@@ -472,12 +485,13 @@ describe('useBuilderLayers map write version', () => {
     act(() => { deleting = result.current.handleBulkDelete(new Set(['b'])); });
 
     await act(async () => show(mapAt('2026-12-03T11:00:00Z', ['x'], 'map-2')));
+    setOpenBuilderMap('map-2');
     await act(async () => {
       refuse(STALE());
       await deleting;
     });
 
-    expect(toast.error).toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
+    expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['x']);
   });
   it("keeps its own write's version when it turns clean on a map read before that write", async () => {

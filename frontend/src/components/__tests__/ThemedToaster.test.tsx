@@ -31,4 +31,12 @@ describe('ThemedToaster', () => {
     expect(style).toContain('--offset-bottom: max(24px, calc(var(--map-attribution-clearance, 0px) + 12px))');
     expect(style).toContain('--mobile-offset-bottom: max(16px, calc(var(--map-attribution-clearance, 0px) + 12px))');
   });
+
+  it('names the close button in the interface language', async () => {
+    await act(() => changeTestLanguage('es'));
+    render(<ThemedToaster />);
+    act(() => { toast('Heads up', { duration: Infinity }); });
+    await waitFor(() => expect(document.querySelector('[data-close-button]')).not.toBeNull());
+    expect(document.querySelector('[data-close-button]')).toHaveAttribute('aria-label', 'Cerrar');
+  });
 });
