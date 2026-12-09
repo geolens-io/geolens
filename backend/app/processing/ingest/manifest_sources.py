@@ -170,23 +170,26 @@ def manifest_dataset_fingerprint(dataset: ManifestDataset) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def fingerprint_matches(
+def repeated_entry(
     dataset: ManifestDataset, fingerprint: str, stored: dict
-) -> bool:
-    """Whether a run with metadata ``stored`` applied this entry, ``fingerprint``
-    being the entry's. An entry that omits ``publication`` also matches a run
-    of the same entry with the intent that run set, since omitting it changes
-    nothing that run published."""
+) -> ManifestDataset | None:
+    """``dataset`` as the run with metadata ``stored`` applied it, when this
+    apply repeats that run, ``fingerprint`` being the entry's; None when it
+    doesn't. An entry that omits ``publication`` repeats a run of the same
+    entry that set an intent, and is returned with that intent, since
+    omitting it asks for nothing that run doesn't publish."""
     stored_fingerprint = stored.get(MANIFEST_FINGERPRINT_METADATA_KEY)
     if stored_fingerprint == fingerprint:
-        return True
+        return dataset
     intent = stored.get("manifest_publication_intent")
     if dataset.publication is not None or not isinstance(intent, str):
-        return False
+        return None
     with_intent = dataset.model_copy(
         update={"publication": ManifestPublication(intent=intent)}
     )
-    return stored_fingerprint == manifest_dataset_fingerprint(with_intent)
+    if stored_fingerprint == manifest_dataset_fingerprint(with_intent):
+        return with_intent
+    return None
 
 
 def _validate_existing_dataset_update(

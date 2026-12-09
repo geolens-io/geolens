@@ -51,7 +51,6 @@ from app.platform.request_credential import (
 from app.platform.jobs import ledger
 from app.platform.jobs.models import (
     ADMITTED_RAW_SOURCE_METADATA_KEY,
-    MANIFEST_FINGERPRINT_METADATA_KEY,
     IngestJob,
 )
 from app.processing.ingest.manifest_dataset_fields import (
@@ -104,13 +103,13 @@ from app.processing.ingest.manifest_sources import (
     ManifestPreparedSource,
     ManifestSourceError,
     claim_upload_source,
-    fingerprint_matches,
     intended_status,
     manifest_dataset_fingerprint,
     parse_manifest_crs,
     prepare_manifest_source,
     publication_to_catalog_fields,
     refuse_used_upload,
+    repeated_entry,
     skip_complete_message,
     _validate_existing_dataset_update,
 )
@@ -694,23 +693,27 @@ async def _classify_dataset(
 
     in_flight = await latest_in_flight_manifest_job(db, dataset.key)
     if in_flight is not None:
-        # Before the fingerprint comparison, so only the submitter of the run
-        # an accept queued learns whether an entry matches someone else's job.
+        repeated = repeated_entry(dataset, fingerprint, in_flight.user_metadata or {})
+        # One refusal either way, so only the submitter of the run an accept
+        # queued learns whether an entry matches someone else's job.
         if in_flight.created_by != user.id:
-            if not accepted_run_retried(user, fields, fingerprint, in_flight):
+            if repeated is None or not accepted_run_retried(user, fields, in_flight):
                 raise _key_not_owned()
-            return "skip_accepted", prepared, in_flight, None, fingerprint
-        in_flight_fingerprint = (in_flight.user_metadata or {}).get(
-            MANIFEST_FINGERPRINT_METADATA_KEY
-        )
-        if in_flight_fingerprint == fingerprint:
-            return "skip_in_flight", prepared, in_flight, None, fingerprint
-        raise ManifestSourceError("Manifest dataset key already has an in-flight apply")
+            classification = "skip_accepted"
+        elif repeated is not None:
+            classification = "skip_in_flight"
+        else:
+            raise ManifestSourceError(
+                "Manifest dataset key already has an in-flight apply"
+            )
+        # An entry without an intent is answered as the run it repeats.
+        dataset.publication = repeated.publication
+        return classification, prepared, in_flight, None, fingerprint
 
     completed = await _latest_completed_manifest_job(db, dataset.key)
     if completed is not None:
         completed_job, existing_dataset = completed
-        if fingerprint_matches(dataset, fingerprint, completed_job.user_metadata or {}):
+        if repeated_entry(dataset, fingerprint, completed_job.user_metadata or {}):
             return (
                 "skip_complete",
                 prepared,
@@ -1328,6 +1331,26 @@ async def _answer_accepted_retry(
     return result
 
 
+async def _held_repeat(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    fingerprint: str,
+    completed_job: IngestJob,
+    existing_dataset: object,
+) -> tuple[ManifestApplyEntryResult | None, str]:
+    """The ``held_entry`` result, and the entry's fingerprint. An entry
+    without an intent that repeats the held run takes that run's intent, so
+    it is judged as that run."""
+    held = await held_entry(db, dataset, fingerprint, completed_job, existing_dataset)
+    if held is None or dataset.publication is not None:
+        return held, fingerprint
+    stored = await db.get(IngestJob, held.job_id)
+    dataset.publication = repeated_entry(
+        dataset, fingerprint, stored.user_metadata or {}
+    ).publication
+    return held, manifest_dataset_fingerprint(dataset)
+
+
 async def _reserve_or_settle_entry(
     db: AsyncSession,
     request: ManifestApplyRequest,
@@ -1380,7 +1403,9 @@ async def _reserve_or_settle_entry(
     if classification == "update" and existing_dataset is not None:
         # Before the blocked and dry-run responses, which name the dataset.
         await _admit_key_dataset(db, existing_dataset, user)
-        held = await held_entry(db, dataset, fingerprint, job, existing_dataset)
+        held, fingerprint = await _held_repeat(
+            db, dataset, fingerprint, job, existing_dataset
+        )
         if fields is None and await held_job_matches(
             db, held, None, {}, user=user, dataset=dataset, existing=existing_dataset
         ):

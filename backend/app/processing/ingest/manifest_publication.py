@@ -28,7 +28,6 @@ from app.platform.jobs.models import (
     ADMITTED_RAW_SOURCE_METADATA_KEY,
     ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
     ADMITTED_PUBLISH_KEY_METADATA_KEY,
-    MANIFEST_FINGERPRINT_METADATA_KEY,
     IngestJob,
     held_run_submitter,
     publication_owner,
@@ -384,20 +383,19 @@ async def in_flight_job_matches(
 def accepted_run_retried(
     user: Identity,
     fields: ManifestEntryFields | None,
-    fingerprint: str,
     job: IngestJob,
 ) -> bool:
-    """Whether this apply repeats the held run the in-flight ``job`` accepted,
-    sent by the account that submitted it.
+    """Whether this apply, whose entry repeats the in-flight ``job``'s
+    (``repeated_entry``), repeats the held run that job accepted, sent by
+    the account that submitted it.
 
-    Judged on what the accepted job carries from the held one: its entry
-    fingerprint, its manifest version and, in version 2, its public fallback.
-    The caller's roles and groups now are not judged."""
+    Judged on what the accepted job carries from the held one besides its
+    entry: its manifest version and, in version 2, its public fallback. The
+    caller's roles and groups now are not judged."""
     metadata = job.user_metadata or {}
     return (
         held_run_submitter(job) == user.id
         and isinstance(metadata.get(ACCEPTED_FROM_JOB_METADATA_KEY), str)
-        and metadata.get(MANIFEST_FINGERPRINT_METADATA_KEY) == fingerprint
         and is_version_2(metadata) == (fields is not None)
         and (
             fields is None

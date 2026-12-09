@@ -248,10 +248,14 @@ async def test_a_publish_key_update_without_intent_keeps_a_public_draft(
     assert await _record(test_db_session, dataset_id) == ("public", "draft")
 
 
-def _held_request(*, dry_run: bool = False) -> ManifestApplyRequest:
-    """The held fixture's resurvey in version 2, with no publication."""
-    entry = _held_entry(_KEY, title="Resurveyed roads", intent="published")
-    del entry["publication"]
+def _held_request(
+    *, intent: str | None = None, dry_run: bool = False
+) -> ManifestApplyRequest:
+    """The held fixture's resurvey in version 2, with no publication unless
+    it names an ``intent``."""
+    entry = _held_entry(_KEY, title="Resurveyed roads", intent=intent or "draft")
+    if intent is None:
+        del entry["publication"]
     return ManifestApplyRequest.model_validate(
         {
             "manifest_version": "2",
@@ -297,3 +301,62 @@ async def test_the_submitters_retry_of_an_accepted_run_reports_the_status_kept(
 
     assert (result.action, result.job_id) == ("skip", accepted_id), result.errors
     assert result.decided_status == "draft"
+
+
+async def test_a_retry_without_intent_answers_for_its_in_flight_run(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "keep-status-in-flight"
+    await _manifest_dataset(test_db_session, user, key, "internal", "draft")
+    first, _ = await _queue_update(
+        test_db_session,
+        user,
+        _entry(key, title="Resurveyed", publication={"intent": "internal"}),
+    )
+    assert first.action == "update", first
+
+    retry, task = await _queue_update(
+        test_db_session, user, _without_intent(key, title="Resurveyed")
+    )
+
+    assert (retry.action, retry.job_id) == ("skip", first.job_id), retry
+    assert ("A022", "info") not in _codes(retry)
+    assert retry.decided_status == "internal"
+    task.defer_async.assert_not_awaited()
+
+
+@_needs_ogr2ogr
+@pytest.mark.requires_ogr2ogr
+async def test_a_retry_without_intent_answers_for_its_held_run(
+    test_db_session, clean_tables
+):
+    held = await _held_by(
+        test_db_session, _held_request(intent="published"), None, visibility="internal"
+    )
+
+    result = await _apply_as(test_db_session, _held_request(), held.user)
+
+    assert (result.action, result.job_id) == ("blocked", held.job_id), result
+    assert result.decided_status == "published"
+
+
+@_needs_ogr2ogr
+@pytest.mark.requires_ogr2ogr
+async def test_a_retry_without_intent_answers_for_the_run_that_accepted_its_hold(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    submitter = await _second_admin(test_db_session, client, admin_auth_header)
+    held = await _held_by(
+        test_db_session,
+        _held_request(intent="published"),
+        submitter.id,
+        visibility="internal",
+    )
+    accepted_id = await _accept_queued(test_db_session, held)
+
+    result = await _apply_as(test_db_session, _held_request(), submitter)
+
+    assert (result.action, result.job_id) == ("skip", accepted_id), result.errors
+    assert result.decided_status == "published"

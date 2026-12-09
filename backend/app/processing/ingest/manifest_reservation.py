@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.platform.jobs import ledger
 from app.platform.jobs.models import (
     ACTIVE_STATUSES,
-    MANIFEST_FINGERPRINT_METADATA_KEY,
     MANIFEST_STAGE_METADATA_KEY,
     IngestJob,
     commit_attempted_marker,
@@ -172,8 +171,11 @@ async def held_entry(
         return None
     job, run = row
     verification = run.verification or {}
+    # Local: manifest_sources imports this module.
+    from app.processing.ingest.manifest_sources import repeated_entry
+
     if (
-        (job.user_metadata or {}).get(MANIFEST_FINGERPRINT_METADATA_KEY) != fingerprint
+        repeated_entry(entry, fingerprint, job.user_metadata or {}) is None
         or job.dataset_id != getattr(dataset, "id", None)
         or run.created_at <= (completed_job.completed_at or completed_job.created_at)
         or "acceptance_consumed_by_run_id" in verification
