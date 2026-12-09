@@ -1327,6 +1327,9 @@ class TestRefreshRefusals:
         assert first.status_code == 202
         assert second.status_code == 409
         assert second.json()["detail"]["code"] == "dataset_busy"
+        assert second.json()["detail"]["message"].startswith(
+            "A refresh, replacement or restore is running"
+        )
 
         jobs = (
             (

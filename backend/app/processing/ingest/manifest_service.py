@@ -1233,8 +1233,8 @@ def _dataset_busy_result(
         action="error",
         job_id=getattr(exc, "job_id", None),
         message=(
-            "A refresh is already running for this dataset. Wait for it to "
-            "finish, then apply the manifest again."
+            "A refresh, replacement or restore is running for this dataset. "
+            "Wait for it to finish, then apply the manifest again."
         ),
         errors=["dataset_busy"],
     )

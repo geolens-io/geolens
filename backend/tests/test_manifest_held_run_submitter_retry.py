@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
@@ -20,6 +21,7 @@ from app.core.config import settings
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.platform.jobs.models import IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
+from app.platform.refresh.service import create_pending_run
 from app.platform.request_credential import (
     _SESSION_KEY,
     ApiKeyCredential,
@@ -586,3 +588,37 @@ async def test_a_dry_run_map_waits_on_a_dataset_the_submitter_no_longer_owns(
     assert entry.action == "error", entry
     [checked] = response.maps
     assert ("A052", "roads") in [(m.code, m.layer) for m in checked.messages]
+
+
+async def test_accepting_a_held_run_while_another_run_holds_the_dataset(
+    client: AsyncClient, admin_auth_header, test_db_session, clean_tables
+):
+    held = await _held_by(test_db_session, _request("1"), None)
+    other = IngestJob(
+        dataset_id=held.dataset_id,
+        status="pending",
+        source_filename="other.gpkg",
+        created_by=held.user.id,
+        user_metadata={"reupload": True, "dataset_id": str(held.dataset_id)},
+    )
+    test_db_session.add(other)
+    await test_db_session.flush()
+    await create_pending_run(
+        test_db_session,
+        dataset_id=held.dataset_id,
+        origin_kind="upload",
+        trigger="manual",
+        triggered_by=held.user.id,
+        ingest_job_id=other.id,
+        feature_count_before=None,
+    )
+    await test_db_session.commit()
+
+    with pytest.raises(HTTPException) as refused:
+        await _accept_queued(test_db_session, held)
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail["code"] == "dataset_busy"
+    assert refused.value.detail["message"].startswith(
+        "A refresh, replacement or restore is running"
+    )

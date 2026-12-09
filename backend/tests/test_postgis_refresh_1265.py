@@ -512,6 +512,9 @@ class TestPostgisRefreshDispatch:
 
         assert second.status_code == 409, second.text
         assert second.json()["detail"]["code"] == "dataset_busy"
+        assert second.json()["detail"]["message"].startswith(
+            "A refresh, replacement or restore is running"
+        )
         task.defer_async.assert_not_awaited()
 
         jobs = (

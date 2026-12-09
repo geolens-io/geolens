@@ -259,6 +259,7 @@ class TestManifestUpdateRunAdmission:
             None,
         )
         assert response.accepted is False
+        assert result.message.startswith("A refresh, replacement or restore is running")
         task.defer_async.assert_not_awaited()
         runs = await _runs(test_db_session, dataset_id)
         assert [(run.id, run.status) for run in runs] == [(active_run_id, "pending")]

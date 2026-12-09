@@ -461,7 +461,7 @@ describe('SourceRefreshAction', () => {
   // credential rather than dropping it.
   it('resends the same credential on retry after a failed refresh, without the user retyping it', async () => {
     mutateAsync
-      .mockRejectedValueOnce(new ApiError('A refresh is already running for this dataset. Wait for it to finish, then try again.', 409))
+      .mockRejectedValueOnce(new ApiError('A refresh, replacement or restore is running for this dataset. Wait for it to finish, then try again.', 409))
       .mockResolvedValueOnce({
         run_id: 'run-10',
         job_id: 'job-10',
@@ -507,7 +507,7 @@ describe('SourceRefreshAction', () => {
   it.each([
     [
       'dataset_busy',
-      'A refresh is already running for this dataset. Wait for it to finish, then try again.',
+      'A refresh, replacement or restore is running for this dataset. Wait for it to finish, then try again.',
     ],
     [
       'origin_changed',
@@ -559,7 +559,7 @@ describe('SourceRefreshAction', () => {
 
     expect(screen.getByRole('button', { name: 'Refresh from source' })).toBeDisabled();
     expect(
-      screen.getByText('A refresh is already in progress. See refresh history below.'),
+      screen.getByText('A refresh, replacement or restore is already in progress. See refresh history below.'),
     ).toBeInTheDocument();
   });
 

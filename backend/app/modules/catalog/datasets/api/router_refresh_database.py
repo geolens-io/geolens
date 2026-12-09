@@ -142,8 +142,8 @@ async def dispatch_database_refresh(
             detail={
                 "code": "dataset_busy",
                 "message": (
-                    "A refresh is already running for this dataset. "
-                    "Wait for it to finish, then try again."
+                    "A refresh, replacement or restore is running for this "
+                    "dataset. Wait for it to finish, then try again."
                 ),
             },
         ) from exc
