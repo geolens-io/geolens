@@ -404,3 +404,31 @@ async def test_a_retry_without_intent_queued_past_its_held_run_keeps_the_status(
     assert result.decided_status == "internal"
     job = await test_db_session.get(IngestJob, result.job_id)
     assert job.user_metadata["record_status"] is None
+
+
+@_needs_ogr2ogr
+@pytest.mark.requires_ogr2ogr
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+async def test_a_retry_without_intent_with_another_fallback_keeps_the_status(
+    test_db_session, clean_tables, dry_run
+):
+    """A held run with an intent doesn't answer a retry that asks for
+    another public fallback; the retry is the entry as sent, and keeps the
+    status the owner moved the dataset to."""
+    held = await _held_by(
+        test_db_session, _held_request(intent="published"), None, visibility="internal"
+    )
+    await _set_record(test_db_session, held.dataset_id, "internal", "draft")
+    entry = _held_request().datasets[0].model_dump(mode="json", exclude_none=True)
+
+    result, _ = await _queue_update(
+        test_db_session, held.user, entry, public_fallback="internal", dry_run=dry_run
+    )
+
+    assert result.action == "update", result
+    assert result.job_id != held.job_id
+    assert ("A022", "info") in _codes(result)
+    assert result.decided_status == "draft"
+    if not dry_run:
+        job = await test_db_session.get(IngestJob, result.job_id)
+        assert job.user_metadata["record_status"] is None
