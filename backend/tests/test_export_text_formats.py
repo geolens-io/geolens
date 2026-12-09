@@ -79,6 +79,44 @@ class TestGeojsonNameEndToEnd:
             await _drop_table(test_db_session, table)
         assert document["name"] == title
 
+    async def _export_projected(self, session, monkeypatch, tmp_path, **kwargs):
+        from app.processing.export import service as export_service
+
+        monkeypatch.setattr(
+            export_service.settings, "upload_staging_dir", str(tmp_path)
+        )
+        table = await _make_table(
+            session, "Point", 3857, [("a", "POINT (-74.5 41.25)")]
+        )
+        try:
+            path, _name, _media = await export_service.export_dataset(
+                table, "Projected", "geojson", schema="data", **kwargs
+            )
+            with open(path, encoding="utf-8") as handle:
+                return json.load(handle)
+        finally:
+            await _drop_table(session, table)
+
+    @pytest.mark.anyio
+    async def test_a_projected_dataset_is_written_in_wgs84(
+        self, test_db_session, monkeypatch, tmp_path
+    ):
+        document = await self._export_projected(test_db_session, monkeypatch, tmp_path)
+        lon, lat = document["features"][0]["geometry"]["coordinates"][:2]
+        assert lon == pytest.approx(-74.5)
+        assert lat == pytest.approx(41.25)
+        assert "3857" not in json.dumps(document.get("crs"))
+
+    @pytest.mark.anyio
+    async def test_an_explicit_target_crs_is_kept(
+        self, test_db_session, monkeypatch, tmp_path
+    ):
+        document = await self._export_projected(
+            test_db_session, monkeypatch, tmp_path, target_srs="EPSG:3857"
+        )
+        x, _y = document["features"][0]["geometry"]["coordinates"][:2]
+        assert x == pytest.approx(-8293302.06, abs=1.0)
+
 
 @pytest.mark.requires_ogr2ogr
 @pytest.mark.skipif(shutil.which("ogr2ogr") is None, reason="ogr2ogr not available")

@@ -423,6 +423,10 @@ async def export_dataset(
     driver = fmt["driver"]
     ext = fmt["ext"]
     target_srs = "EPSG:4326" if format_key in KML_FORMATS else target_srs
+    if format_key == "geojson" and target_srs is None:
+        # RFC 7946 GeoJSON is WGS 84 longitude/latitude; GDAL would otherwise
+        # write the table's own CRS. An explicit target still wins.
+        target_srs = "EPSG:4326"
     filename, media_type = export_descriptor(dataset_name, format_key)
 
     exports_root = ensure_staging_ready(
