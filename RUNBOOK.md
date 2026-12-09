@@ -2155,7 +2155,13 @@ The script exits non-zero and deletes nothing if any of these fails:
   archive describes the wrong history. If your server predates this check it
   will not send the id at all, and the script stops rather than guessing;
   upgrade the deployment.
-- **After the delete**, no row at or before the cutoff remains in scope.
+
+The delete then removes only the ids that passed the identity check. An audit
+row is stamped when its transaction starts, so a row can commit into the window
+after its archive was verified. The script keeps such a row instead of deleting
+it unarchived. After the delete it checks the window again. If rows remain, it
+lists them and exits non-zero, with the verified rows already deleted and
+archived. Run the script again to archive and delete the rest.
 
 Two structural properties sit behind those checks:
 

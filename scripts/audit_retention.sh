@@ -4,10 +4,10 @@
 # RUNBOOK.md §8 is the operator-facing documentation; this script is the
 # procedure itself.
 #
-# The table has no built-in expiry and no in-app pruning endpoint, so a
-# retention window is applied out of band. Deleting rows that were never
-# exported is data loss rather than retention, so every step below is ordered
-# to make the archive provably complete BEFORE anything is deleted:
+# The in-app prune (the audit_retention_days setting) deletes without
+# archiving, so archive-then-delete is applied out of band. Deleting rows that
+# were never exported is data loss rather than retention, so every step below
+# is ordered to make the archive provably complete BEFORE anything is deleted:
 #
 #   1. One cutoff timestamp is evaluated ONCE, in the database, and every later
 #      step reuses that frozen string. Nothing re-evaluates `now() - interval`,
@@ -28,8 +28,9 @@
 #      window, and carry exactly the row ids the delete is about to remove.
 #      That last check is the only one that separates a correct archive from a
 #      same-sized, same-era slice of another tenant's history.
-#   5. The delete reuses the same predicate the count used -- one string, two
-#      uses -- and runs only after every window passed every check above.
+#   5. The delete removes only the ids that passed that identity check, and
+#      runs only after every window passed every check above. A row that commits inside the window
+#      after its window was verified is kept and reported, not deleted.
 #   6. Nothing this script writes is world-readable; see the umask below.
 #
 # Connection: the bundled Postgres via `docker compose exec db` by default, or
@@ -463,14 +464,14 @@ psql_value() {
         | "${PSQL[@]}" -X -q -v ON_ERROR_STOP=1 -tA "$@"
 }
 
-# Scope predicate: one definition, used by the count, the window search and the
-# delete, so they cannot drift.
+# Scope predicate: one definition, used by the count, the window search, the
+# identity check and the leftover check, so they cannot drift.
 if [ "$MODE" = "tenant" ]; then
     SCOPE_SQL="tenant_id = :'tenant_id'::uuid"
 else
     # Unscoped by explicit confirmation. Deliberately not `tenant_id IS NULL`:
     # the export endpoint returns every row the host can see, so a narrower
-    # delete predicate here would leave behind rows the archive claims to cover.
+    # predicate here would no longer describe the rows the archive holds.
     SCOPE_SQL="TRUE"
 fi
 
@@ -480,10 +481,10 @@ fi
 # another -- at the export cap, that boundary row can displace an older in-range
 # row out of the archive while the delete still removes it.
 #
-# Rows are only ever inserted with created_at = now(), so a window ending in the
-# past is immutable for the length of the run: nothing new can appear inside it
-# between the count and the delete. That is what lets a count taken now still
-# describe the rows deleted later.
+# created_at = now() is the inserting transaction's START time, so a window
+# ending in the past can still gain a row from a transaction that was open at
+# the cutoff and commits mid-run. The delete therefore removes verified ids,
+# not whatever this predicate matches at delete time.
 window_predicate() {
     # $1 = lower-bound expression, or empty for no lower bound. $2 = upper bound.
     if [ -n "$1" ]; then
@@ -524,14 +525,11 @@ else
 fi
 [ -n "$CUTOFF" ] || die "failed to resolve the retention cutoff."
 
-# The cutoff must lie strictly in the past, and this is a
-# correctness precondition rather than a nicety. Everything downstream rests on
-# the window being immutable for the length of the run -- rows are only ever
-# inserted with created_at = now(), so nothing new can appear inside a window
-# that ends in the past, which is what lets a count taken now still describe
-# the rows deleted later. A cutoff at or after now() breaks that premise
-# outright: ordinary activity keeps landing inside the window while the script
-# works, so no count it takes could be trusted.
+# The cutoff must lie strictly in the past. Rows are inserted with created_at =
+# now(), so a past window gains a row only from a transaction already open at
+# the cutoff, and the id-based delete keeps such a row for the next run. A
+# cutoff at or after now() would have ordinary activity landing inside the
+# window all through the run, so no count or archive of it could be complete.
 #
 # The export makes that concrete. Exporting writes its own audit.export request
 # and outcome rows, at now(), and the endpoint excludes them from its output
@@ -621,6 +619,10 @@ printf 'Authorization: Bearer %s\n' "$ADMIN_TOKEN" > "$AUTH_HEADER_FILE"
 # row from every export instead.
 ARCHIVED_TOTAL=0
 WINDOW_INDEX=0
+# Every id that passed export_window's identity check, across all windows.
+# This list, not the window predicate, is what the delete removes.
+VERIFIED_IDS="$WORK_DIR/verified-ids"
+: > "$VERIFIED_IDS"
 
 export_window() {
     local window_from="$1"
@@ -675,8 +677,8 @@ export_window() {
         # have the same number of rows in the window every check above passes:
         # the count matches, and the other tenant's timestamps legitimately
         # fall inside the same range. Comparing the archive's row ids against
-        # the ids the delete predicate selects is what separates "archived the
-        # rows I am about to delete" from "archived somebody else's".
+        # the database's ids for the same window is what separates "archived
+        # the rows I am about to delete" from "archived somebody else's".
         jq -e 'all(.[]; (.id? // "") != "")' "$out" >/dev/null \
             || die "$out has a row with no \"id\". This script requires an API that exports the audit-log id, which ships alongside it -- the server is older than the script, so upgrade the deployment rather than working around this. Nothing has been deleted."
 
@@ -692,6 +694,7 @@ export_window() {
         # one side and a missing one on the other cannot cancel out.
         cmp -s "$archive_ids" "$db_ids" \
             || die "$out does not hold the rows this window would delete: $(LC_ALL=C comm -13 "$archive_ids" "$db_ids" | wc -l | tr -d ' ') row(s) in the database are missing from the archive and $(LC_ALL=C comm -23 "$archive_ids" "$db_ids" | wc -l | tr -d ' ') row(s) in the archive are not in the window. Check that --api-url points at the host for this tenant. Nothing has been deleted."
+        cat "$db_ids" >> "$VERIFIED_IDS"
     fi
 
     ARCHIVED_TOTAL=$((ARCHIVED_TOTAL + got))
@@ -838,49 +841,62 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 # Delete.
-# Batched: the only DELETE-supporting index is
-# ix_catalog_audit_logs_created_action_resource (created_at DESC, action,
-# resource_type), so an unbounded DELETE on a multi-million-row table holds
-# locks and bloats the table. Run this in a low-traffic maintenance window.
+# Only ids that passed the identity check, never "whatever the window matches
+# now": a transaction open at the cutoff can commit a row into the window after
+# its archive was verified, and a predicate delete would remove that row
+# unarchived. Every id here is in a verified archive, so the delete needs no
+# window filter of its own.
 #
-# The loop lives in the shell rather than in a PL/pgSQL DO block on purpose.
-# psql's :name substitution is skipped inside quoted SQL literals, and a
-# dollar-quoted $$...$$ body is one -- parameters passed that way silently never
-# reach the delete. Here every statement is a plain statement, psql binds and
-# quotes :'cutoff' and :'tenant_id' itself, and the predicate is the same string
-# the count above used.
+# Batched to bound each statement's locks and WAL; each batch is a primary-key
+# lookup. Run this in a low-traffic maintenance window.
+#
+# The ids are spliced into the SQL text, which goes to psql on stdin, rather
+# than bound with -v: a 5000-id -v argument passes Linux's 128 KiB limit on one
+# argv string. They came from the database's own uuid output, and the check
+# below makes that the only shape that can reach the statement.
+LC_ALL=C sort -u -o "$VERIFIED_IDS" "$VERIFIED_IDS"
+if LC_ALL=C grep -qvE '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' "$VERIFIED_IDS"; then
+    die "internal error: a verified id is not a lowercase uuid. Nothing has been deleted."
+fi
+VERIFIED_COUNT="$(wc -l < "$VERIFIED_IDS" | tr -d ' ')"
 
-say "Deleting in batches of $BATCH_SIZE ..."
+BATCH_DIR="$WORK_DIR/delete-batches"
+mkdir "$BATCH_DIR"
+# -a 8 so a table of any realistic size cannot exhaust split's file suffixes.
+split -a 8 -l "$BATCH_SIZE" "$VERIFIED_IDS" "$BATCH_DIR/batch-"
+
+say "Deleting $VERIFIED_COUNT verified rows in batches of $BATCH_SIZE ..."
 DELETED_TOTAL=0
-while :; do
+for batch in "$BATCH_DIR"/batch-*; do
+    [ -e "$batch" ] || continue
     deleted="$(psql_value "
-        WITH doomed AS (
-            SELECT id FROM catalog.audit_logs
-            WHERE $(window_predicate '' ":'cutoff'::timestamptz")
-            ORDER BY created_at
-            LIMIT $BATCH_SIZE
-        ), removed AS (
-            DELETE FROM catalog.audit_logs a USING doomed d WHERE a.id = d.id
+        WITH removed AS (
+            DELETE FROM catalog.audit_logs
+            WHERE id = ANY('{$(paste -sd, "$batch")}'::uuid[])
             RETURNING 1
         )
         SELECT count(*) FROM removed" "${PSQL_VARS[@]}")"
     [ -n "$deleted" ] || die "a delete batch returned no row count; stopping with $DELETED_TOTAL rows deleted so far."
-    if [ "$deleted" -eq 0 ]; then
-        break
-    fi
     DELETED_TOTAL=$((DELETED_TOTAL + deleted))
-    say "  deleted $DELETED_TOTAL / $TOTAL_IN_WINDOW"
+    say "  deleted $DELETED_TOTAL / $VERIFIED_COUNT"
 done
-
-LEFTOVER="$(psql_value \
-    "SELECT count(*) FROM catalog.audit_logs WHERE $(window_predicate '' ":'cutoff'::timestamptz")" \
-    "${PSQL_VARS[@]}")"
-[ "$LEFTOVER" -eq 0 ] \
-    || die "$LEFTOVER rows at or before the cutoff remain in scope after the delete loop; investigate before re-running."
 
 say "Deleted $DELETED_TOTAL rows. The archives are in $ARCHIVE_DIR -- keep them offsite (RUNBOOK.md §1)."
 
 if [ "$RUN_VACUUM" -eq 1 ]; then
     say "Running VACUUM (ANALYZE) catalog.audit_logs ..."
     psql_value "VACUUM (ANALYZE) catalog.audit_logs" >/dev/null
+fi
+
+LEFTOVER="$(psql_value \
+    "SELECT count(*) FROM catalog.audit_logs WHERE $(window_predicate '' ":'cutoff'::timestamptz")" \
+    "${PSQL_VARS[@]}")"
+if [ "$LEFTOVER" -ne 0 ]; then
+    LEFTOVER_IDS="$(psql_value \
+        "SELECT id || ' (created ' || to_char(created_at AT TIME ZONE 'UTC', '$TS_FORMAT') || ')'
+         FROM catalog.audit_logs WHERE $(window_predicate '' ":'cutoff'::timestamptz")
+         ORDER BY created_at, id LIMIT 20" \
+        "${PSQL_VARS[@]}")"
+    die "$LEFTOVER row(s) at or before the cutoff are still in scope and were not deleted. Rows that commit into the window after it was checked are not in this run's verified archive, so they are kept. Run the script again to archive and delete them. The oldest:
+$LEFTOVER_IDS"
 fi
