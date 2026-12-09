@@ -232,17 +232,80 @@ async def test_the_retention_purge_keeps_a_row_whose_table_remains(
     await test_db_session.execute(
         text(f'CREATE VIEW data."{view}" AS SELECT * FROM data."{staging}"')
     )
+    # A row with no attempt owns no table, even while another row's table stands.
+    unnumbered = await _job(test_db_session, "failed", completed_at=old, created_at=old)
+    await test_db_session.execute(
+        text("UPDATE catalog.ingest_jobs SET attempt_id = NULL WHERE id = :id"),
+        {"id": unnumbered.id},
+    )
+    # Only the data schema counts, as for the drop itself.
+    elsewhere = await _job(test_db_session, "failed", completed_at=old, created_at=old)
+    outside = attempt_scoped_staging_table(_base(), elsewhere.attempt_id)
+    await test_db_session.execute(text(f'CREATE TABLE public."{outside}" (gid int)'))
     await test_db_session.commit()
     kept_id, purged_id = kept.id, purged.id
+    unnumbered_id, elsewhere_id = unnumbered.id, elsewhere.id
 
-    await fail_stale_jobs(test_db_session)
+    try:
+        await fail_stale_jobs(test_db_session)
 
-    test_db_session.expire_all()
-    assert await test_db_session.get(IngestJob, kept_id) is not None
-    assert await test_db_session.get(IngestJob, purged_id) is None
-    assert await _exists(test_db_session, staging)
-    await test_db_session.execute(text(f'DROP VIEW data."{view}"'))
-    await _drop(test_db_session, staging)
+        test_db_session.expire_all()
+        assert await test_db_session.get(IngestJob, kept_id) is not None
+        assert await test_db_session.get(IngestJob, purged_id) is None
+        assert await test_db_session.get(IngestJob, unnumbered_id) is None
+        assert await test_db_session.get(IngestJob, elsewhere_id) is None
+        assert await _exists(test_db_session, staging)
+    finally:
+        await test_db_session.rollback()
+        await test_db_session.execute(text(f'DROP TABLE IF EXISTS public."{outside}"'))
+        await test_db_session.execute(text(f'DROP VIEW IF EXISTS data."{view}"'))
+        await _drop(test_db_session, staging)
+
+
+async def test_the_purge_reads_the_staging_catalog_once(
+    test_db_session, monkeypatch
+) -> None:
+    """The staging check is one hashed set, not a catalog scan per job row."""
+    from sqlalchemy.sql.dml import Delete
+
+    from app.core.config import settings
+    from app.platform.jobs.sweep import fail_stale_jobs
+
+    monkeypatch.setattr(settings, "ingest_jobs_retention_days", 1)
+    plans: list[list[str]] = []
+    execute = type(test_db_session).execute
+
+    async def _explain_the_purge(self, statement, *args, **kwargs):
+        if isinstance(statement, Delete):
+            sql = str(
+                statement.compile(
+                    dialect=self.get_bind().dialect,
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+            if "pg_catalog.pg_class" in sql:
+                result = await execute(self, text(f"EXPLAIN (COSTS OFF) {sql}"))
+                plans.append(list(result.scalars()))
+                raise _Explained
+        return await execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(type(test_db_session), "execute", _explain_the_purge)
+    with pytest.raises(_Explained):
+        await fail_stale_jobs(test_db_session)
+    monkeypatch.undo()
+    await test_db_session.rollback()
+
+    plan = plans[0]
+    assert not [line for line in plan if "relname" in line and "attempt_id" in line], (
+        "the staging check is correlated with each job row:\n" + "\n".join(plan)
+    )
+    assert [
+        line for line in plan if "attempt_id" in line and "hashed SubPlan" in line
+    ], "the staging check is not a hashed set:\n" + "\n".join(plan)
+
+
+class _Explained(Exception):
+    pass
 
 
 async def test_only_the_drop_takes_a_tenant_role(monkeypatch) -> None:
