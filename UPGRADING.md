@@ -316,6 +316,26 @@ Some skips need you to decide:
   database import and then restored keeps that binding. The command leaves it
   as it is.
 
+The upgrade to 1.27 recorded each version a dataset kept before then with no
+source, so GeoLens can't tell an upload's kept version from a registered
+table's. Restoring such a version of an upload leaves its table looking like
+one you registered: replacing the dataset's data is refused with
+`registered_table_reupload_unsupported`, and deleting the dataset leaves the
+table in the database. If you know the dataset is an upload, check it:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings --as-upload <dataset_id>
+```
+
+The command prints what it would change and changes nothing. Run it again with
+`--apply` to record the dataset's live data as its upload, after which a
+replacement is accepted and a delete drops the table. It refuses, with the
+reason, a dataset that isn't bound as an upload, whose live data wasn't
+restored from a version the upgrade recorded that way, or whose live version
+was recorded from a registered table; it exits with status 1 then. Each change
+records a `dataset.binding_repair` audit event, and running it again changes
+nothing.
+
 From 1.36, registering a view, materialized view or foreign table whose `gid`
 repeats, or is missing on a row, is refused, and a refresh flags such a
 dataset. Views registered earlier are checked only at their next refresh. Check
