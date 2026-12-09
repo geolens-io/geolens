@@ -326,6 +326,24 @@ def _moving(
             yield layer, was, target
 
 
+def _saved_onto(
+    stored: Iterable[tuple[MapLayer, Any]], targets: Mapping[str, Target]
+) -> set[uuid.UUID]:
+    """The datasets the save may insert or repoint a layer onto, and those a
+    repointed layer leaves: what ``lock_new_layer_datasets`` takes, or more."""
+    on = {
+        layer.manifest_key: layer.dataset_id
+        for layer, _ in stored
+        if layer.manifest_key is not None
+    }
+    saved: set[uuid.UUID] = set()
+    for key, target in targets.items():
+        was = on.get(key)
+        if target.dataset_id is not None and target.dataset_id != was:
+            saved |= {target.dataset_id} | ({was} if was is not None else set())
+    return saved
+
+
 async def widening_moves(
     session: AsyncSession,
     stored: Sequence[tuple[MapLayer, Any]],
@@ -349,8 +367,11 @@ async def widening_moves(
     With ``lock``, both datasets of every move are held from before the
     judgement to the commit (``lock_layer_move_ends``), and a stored layer
     a dataset delete removed during the wait answers
-    ``CatalogLockConflict``. Call holding the map row and before writing any
-    layer row."""
+    ``CatalogLockConflict``. The datasets the save later takes for its added
+    and repointed layers are taken in the same statement, in one id order
+    with the move ends, so a writer taking two of them for update in id
+    order queues behind the publish instead of deadlocking with it. Call
+    holding the map row and before writing any layer row."""
     if not kept and can_drop_widgets(dashboard):
         return set()
     stated: dict[uuid.UUID, AudienceEnd] = {}
@@ -386,14 +407,17 @@ async def widening_moves(
         for layer, was, to in _moving(stored, targets)
     ]
     pairs = [(was, now) for _, was, now in moves]
-    if lock:
+    if lock and pairs:
         await lock_layer_move_ends(
             session,
-            {
-                end if isinstance(end, uuid.UUID) else end.dataset_id
-                for pair in pairs
-                for end in pair
-            }
+            (
+                {
+                    end if isinstance(end, uuid.UUID) else end.dataset_id
+                    for pair in pairs
+                    for end in pair
+                }
+                | _saved_onto(stored, targets)
+            )
             - {None},
             read_layers=[layer for layer, _ in stored],
         )

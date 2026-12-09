@@ -25,6 +25,8 @@ and releases use semantic versioning.
 ### Fixed
 
 - A refresh, replacement, restore, held-run accept or manifest apply refused because another run holds the dataset no longer says a refresh is running. The message, and the refresh panel's "already in progress" hint, now say a refresh, replacement or restore is running.
+- A publish manifest update of a dataset that reads a table registered from the database is now refused when it is applied, and in the dry run, with `registered_table_reupload_unsupported` in the entry's `errors` and `A099` in a version 2 entry's messages. Before, the apply answered `update`, fetched an `https://` source, and queued a job the worker then refused.
+- A map republish that keeps the map's styling and moves a layer to another dataset now takes every dataset its layer writes touch in one id order. Before, it took the move's datasets first and the added layers' datasets after, so a relationship created between two of them at the same moment could deadlock with it, and one of the two requests failed with a 409.
 - A desktop publish refused because the dataset key belongs to someone else now carries code A050 in the entry's messages, as maps do, so a client can offer to publish as new.
 - Cancelling an upload that was never imported now deletes its staged file straight away. Before, the file stayed in staging until a cleanup pass removed it about a day later, so a desktop client that uploads a file only to check it and then cancels left a copy behind for that long.
 - A graduated style's colour for features with no value (`nullColor`) now survives style export and import and a manifest publish.

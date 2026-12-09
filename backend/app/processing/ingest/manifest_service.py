@@ -28,7 +28,13 @@ from app.core.geo import unknown_srid_refusal
 from app.core.db.tenant_session import defer_async_with_tenant
 from app.core.identity import Identity, IdentitySnapshot
 from app.core.persistent_config import UPLOAD_MAX_SIZE_MB, get_allowed_extensions_list
-from app.platform.dataset_origin import classify_origin
+from app.core.db.tenant_schema import tenant_data_schema
+from app.core.db.tenant_session import current_tenant_var
+from app.core.upload_errors import (
+    REGISTERED_TABLE_REUPLOAD_MESSAGE,
+    registered_table_reupload_refusal,
+)
+from app.platform.dataset_origin import classify_origin, operator_owns_live_relation
 from app.platform.extensions import get_catalog_port, get_processing_port
 from app.platform.extensions.entitlement import enforce_limit
 from app.platform.jobs.defer_guard import (
@@ -63,7 +69,7 @@ from app.processing.ingest.manifest_dataset_fields import (
     resolve_entry_collection,
 )
 from app.processing.ingest.manifest_links import describe_results
-from app.processing.ingest.manifest_maps import run_manifest_maps
+from app.processing.ingest.manifest_maps import OTHER_REFUSAL, run_manifest_maps
 from app.processing.ingest.manifest_publication import (
     decide_publication,
     is_version_2,
@@ -856,6 +862,34 @@ def _refuse_unreplaceable_update(
         raise ManifestEntryRefused([raster_not_replaced_message(dataset)]) from exc
 
 
+class _RegisteredTableRefused(ManifestSourceError):
+    """An update over a table the operator registered, refused with the
+    code the worker and the other doors refuse it with."""
+
+    code = registered_table_reupload_refusal().code
+
+    def __init__(self, *, coded: bool) -> None:
+        super().__init__(REGISTERED_TABLE_REUPLOAD_MESSAGE)
+        if coded:
+            self.messages = [
+                ManifestMessage(
+                    code=OTHER_REFUSAL,
+                    severity="error",
+                    message=REGISTERED_TABLE_REUPLOAD_MESSAGE,
+                )
+            ]
+
+
+async def _refuse_registered_table(
+    db: AsyncSession, existing_dataset, fields: ManifestEntryFields | None
+) -> None:
+    """Refuse an update whose dataset reads a table the operator registered,
+    which the worker would refuse once the source is fetched."""
+    schema = tenant_data_schema(current_tenant_var.get())
+    if await operator_owns_live_relation(db, existing_dataset, schema=schema):
+        raise _RegisteredTableRefused(coded=fields is not None)
+
+
 def _job_metadata(
     db: AsyncSession,
     dataset: ManifestDataset,
@@ -1210,7 +1244,7 @@ def _error_result(dataset: ManifestDataset, exc: Exception) -> ManifestApplyEntr
         action="error",
         job_id=getattr(exc, "job_id", None),
         message=message,
-        errors=[message],
+        errors=[exc.code if isinstance(exc, _RegisteredTableRefused) else message],
         messages=getattr(exc, "messages", None),
     )
 
@@ -1353,6 +1387,7 @@ async def _reserve_or_settle_entry(
         # Run after authorization (to avoid leaking another user's dataset
         # type) but before dry-run reporting, staging, or queue creation.
         _refuse_unreplaceable_update(db, dataset, existing_dataset, prepared, fields)
+        await _refuse_registered_table(db, existing_dataset, fields)
         update_dataset_id = existing_dataset.id
         await judge_update(
             db,
