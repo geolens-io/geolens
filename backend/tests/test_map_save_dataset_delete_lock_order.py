@@ -392,9 +392,11 @@ def _target_id(order: str, old: uuid.UUID) -> uuid.UUID:
 
 
 def _wait_out_any_hold(monkeypatch) -> None:
-    """Let a save's dataset waits last until the holder lets go, so only the
-    rows it then finds can end them. The 60 s bound is far beyond the hold and
-    only stops a real deadlock from hanging the run."""
+    """Let every ``bounded_row_lock`` wait in ``service_layers`` last until
+    the holder lets go, so only the rows a save then finds can end it. That
+    includes the map-row wait in ``lock_map_layers``, which is harmless here
+    because no other session holds the map row. The 60 s bound is far beyond
+    the hold and only stops a real deadlock from hanging the run."""
     real = service_layers.bounded_row_lock
 
     async def long_bound(session, stmt, **kwargs):
@@ -518,12 +520,15 @@ async def _publish(world, styling: str, *layers: dict) -> tuple[str, str]:
 
 
 async def test_a_kept_publish_whose_unmoved_layer_went_while_a_move_waited_is_busy(
-    client: AsyncClient, world, test_db_session, children
+    client: AsyncClient, world, test_db_session, children, monkeypatch
 ):
     """A publish keeping its styling waits for the datasets of a layer it
     moves while holding only the map row. A delete of another layer's
     dataset meanwhile removes that layer, so the publish answers that the
     map is busy and writes nothing."""
+    # The publish's own lock bound would otherwise end its wait with the same
+    # answer before the delete lands on a slow runner.
+    _wait_out_any_hold(monkeypatch)
     other = await create_dataset(
         test_db_session, created_by=world["owner"].id, visibility="private"
     )
