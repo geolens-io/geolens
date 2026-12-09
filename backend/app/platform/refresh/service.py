@@ -466,7 +466,9 @@ async def create_pending_run(
         {"dataset_id": dataset_id, "dispatching_job_id": ingest_job_id},
     )
     if legacy_live is not None:
-        raise DatasetBusyError("A refresh is already in progress for this dataset.")
+        raise DatasetBusyError(
+            "A refresh, replacement or restore is running for this dataset."
+        )
 
     now = datetime.now(timezone.utc)
     admitted_execution = execution_key is not None
@@ -520,7 +522,7 @@ async def create_pending_run(
         if _ACTIVE_RUN_INDEX not in str(getattr(exc, "orig", exc)):
             raise
         raise DatasetBusyError(
-            "A refresh is already in progress for this dataset."
+            "A refresh, replacement or restore is running for this dataset."
         ) from exc
     # In the caller's transaction, so a dispatch the caller then rolls back
     # (a busy dataset, a defer that never happened) leaves no

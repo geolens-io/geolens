@@ -1452,7 +1452,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/platform/jobs/sweep.py": 1935,
     # Refresh admission, claim fencing, terminal transitions and the job-scoped
     # abandoned-run sweep stay domain-neutral.
-    "backend/app/platform/refresh/service.py": 1201,
+    "backend/app/platform/refresh/service.py": 1203,
     # Central settings and boot-validation debt, including the service-credential
     # http allowlist and the upload size limits; split by configuration domain before
     # raising further.
