@@ -527,8 +527,9 @@ class TestEveryPublicationStateWriterIsAccountedFor:
         and ``manifest_publication.py``'s item writes fill a manifest job's
         metadata, which the worker applies through the metadata edit (which
         rolls the counter) or a create; ``manifest_publication.py``'s attribute
-        writes set a request's ``ManifestEntryFields``, not a record, and narrow
-        a record a create made in the same uncommitted transaction, and
+        writes set a request's ``ManifestEntryFields``, not a record (its
+        ``record_status`` is only the status an apply result reports), and
+        narrow a record a create made in the same uncommitted transaction, and
         ``manifest_links.py``'s sets the level an apply result reports.
         ``manifest_dataset_fields.py``'s attribute write clears a request's
         ``ManifestEntryFields`` when the job it answers for will be refused,
@@ -563,6 +564,7 @@ class TestEveryPublicationStateWriterIsAccountedFor:
             ],
             "processing/ingest/manifest_links.py": ["attr:visibility"] * 4,
             "processing/ingest/manifest_publication.py": [
+                *["attr:record_status"] * 5,
                 "attr:visibility",
                 "attr:visibility",
                 "attr:visibility",
