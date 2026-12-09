@@ -23,13 +23,12 @@ from app.core.async_io import (
     run_in_thread_draining_capture_cancel,
 )
 from app.core.config import settings
+from app.core.db.tenant_schema import tenant_data_schema
+from app.core.db.tenant_session import current_tenant_var, defer_async_with_tenant
 from app.core.failure_reason import prefixed_failure_reason
 from app.core.geo import unknown_srid_refusal
-from app.core.db.tenant_session import defer_async_with_tenant
 from app.core.identity import Identity, IdentitySnapshot
 from app.core.persistent_config import UPLOAD_MAX_SIZE_MB, get_allowed_extensions_list
-from app.core.db.tenant_schema import tenant_data_schema
-from app.core.db.tenant_session import current_tenant_var
 from app.core.upload_errors import (
     REGISTERED_TABLE_REUPLOAD_MESSAGE,
     registered_table_reupload_refusal,

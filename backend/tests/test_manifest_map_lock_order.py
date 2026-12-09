@@ -14,7 +14,8 @@ from httpx import AsyncClient
 from sqlalchemy.exc import DBAPIError
 
 import app.core.db as db_module
-from app.modules.catalog.datasets.domain.models import Dataset
+from app.modules.auth.models import User
+from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.processing.ingest.manifest_schemas import ManifestApplyRequest
 from app.processing.ingest.manifest_service import apply_manifest
@@ -135,3 +136,93 @@ async def test_a_move_and_an_add_wait_on_the_lowest_dataset_holding_no_other(
             )
         )
     assert on == {world["added"], world["reached"]}
+
+
+async def test_a_dataset_the_caller_cannot_read_is_not_waited_on(
+    world, test_db_session
+):
+    """A layer naming another account's private dataset refuses the map as
+    it would with nobody holding that dataset's row."""
+    admin = await test_db_session.scalar(
+        sa.select(User).where(User.username == "admin")
+    )
+    private = await _vector_dataset(test_db_session, admin.id, visibility="private")
+    try:
+        async with db_module.async_session() as holder:
+            await holder.execute(
+                sa.select(Dataset.id).where(Dataset.id == private.id).with_for_update()
+            )
+            async with db_module.async_session() as session:
+                result = await _publish(
+                    session,
+                    world["owner"],
+                    world["key"],
+                    [
+                        _layer("parks", dataset_id=str(world["reached"])),
+                        _layer("secret", dataset_id=str(private.id)),
+                    ],
+                )
+            await holder.rollback()
+    finally:
+        await _cleanup_data_table(test_db_session, private.table_name)
+
+    assert result.action == "error", result
+    assert [message.layer for message in result.messages] == ["secret"]
+
+
+async def test_a_kept_layer_on_a_dataset_the_caller_cannot_read_is_not_waited_on(
+    world, test_db_session
+):
+    """Its layer stays as it is, so the save never takes that dataset."""
+    admin = await test_db_session.scalar(
+        sa.select(User).where(User.username == "admin")
+    )
+    hidden = await _vector_dataset(test_db_session, admin.id)
+    key = f"{world['key']}-kept"
+    created = await _publish(
+        test_db_session,
+        world["owner"],
+        key,
+        [
+            _layer("parks", dataset_id=str(world["left"])),
+            _layer("secret", dataset_id=str(hidden.id)),
+        ],
+    )
+    assert created.action == "create", created
+    await test_db_session.execute(
+        sa.update(Record)
+        .where(Record.id == hidden.record_id)
+        .values(visibility="private")
+    )
+    await test_db_session.commit()
+    try:
+        async with db_module.async_session() as holder:
+            await holder.execute(
+                sa.select(Dataset.id).where(Dataset.id == hidden.id).with_for_update()
+            )
+            async with db_module.async_session() as session:
+                result = await _publish(
+                    session,
+                    world["owner"],
+                    key,
+                    [
+                        _layer("parks", dataset_id=str(world["reached"])),
+                        _layer("secret", dataset_id=str(world["added"])),
+                    ],
+                )
+            await holder.rollback()
+        async with db_module.async_session() as session:
+            on = set(
+                await session.scalars(
+                    sa.select(MapLayer.dataset_id).where(
+                        MapLayer.map_id == created.map_id
+                    )
+                )
+            )
+    finally:
+        await test_db_session.execute(sa.delete(Map).where(Map.id == created.map_id))
+        await test_db_session.commit()
+        await _cleanup_data_table(test_db_session, hidden.table_name)
+
+    assert result.action == "update", result
+    assert on == {world["reached"], hidden.id}

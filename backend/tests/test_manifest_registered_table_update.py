@@ -1,6 +1,6 @@
 """A manifest update of a dataset that reads a registered table is refused at
 apply, in the dry run too, with the code the worker refuses it with; nothing
-is fetched or queued and the operator's table keeps its rows."""
+is queued and the operator's table keeps its rows."""
 
 from __future__ import annotations
 

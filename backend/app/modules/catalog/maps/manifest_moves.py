@@ -327,20 +327,31 @@ def _moving(
 
 
 def _saved_onto(
-    stored: Iterable[tuple[MapLayer, Any]], targets: Mapping[str, Target]
+    stored: Iterable[tuple[MapLayer, Any]],
+    targets: Mapping[str, Target],
+    *,
+    kept: bool,
 ) -> set[uuid.UUID]:
     """The datasets the save may insert or repoint a layer onto, and those a
-    repointed layer leaves: what ``lock_new_layer_datasets`` takes, or more."""
+    repointed layer leaves: what ``lock_new_layer_datasets`` takes, or more.
+    A dataset the caller can't read is left out, as the save never waits on
+    one."""
     on = {
-        layer.manifest_key: layer.dataset_id
-        for layer, _ in stored
+        layer.manifest_key: (layer.dataset_id, was)
+        for layer, was in stored
         if layer.manifest_key is not None
     }
     saved: set[uuid.UUID] = set()
     for key, target in targets.items():
-        was = on.get(key)
-        if target.dataset_id is not None and target.dataset_id != was:
-            saved |= {target.dataset_id} | ({was} if was is not None else set())
+        # An unreadable target refuses the map before any save.
+        if target.dataset_id is None or not target.readable:
+            continue
+        was_id, was = on.get(key, (None, None))
+        # A kept layer on a dataset the caller can't read stays, unsent.
+        if kept and key in on and was is None:
+            continue
+        if target.dataset_id != was_id:
+            saved |= {target.dataset_id} | ({was_id} if was_id is not None else set())
     return saved
 
 
@@ -416,7 +427,7 @@ async def widening_moves(
                     for pair in pairs
                     for end in pair
                 }
-                | _saved_onto(stored, targets)
+                | _saved_onto(stored, targets, kept=kept)
             )
             - {None},
             read_layers=[layer for layer, _ in stored],
