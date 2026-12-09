@@ -73,14 +73,20 @@ _CANDIDATES_SQL = text(
 )
 
 # The same name test as the candidate query, against the job row's attempt.
+# Uncorrelated, so the catalog is read once and hashed: a correlated form ran
+# as a nested loop that rescanned pg_class for every purge candidate. A
+# relname is never NULL, and a row without an attempt owns no table, so the
+# NOT IN can't turn NULL.
 _OWNS_NO_STAGING_TABLE_SQL = """
-NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_class c
-    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = :staging_schema
-      AND c.relkind = 'r'
-      AND c.relname ~ :staging_pattern
-      AND right(c.relname, 32) = replace(ingest_jobs.attempt_id::text, '-', '')
+(
+    ingest_jobs.attempt_id IS NULL
+    OR replace(ingest_jobs.attempt_id::text, '-', '') NOT IN (
+        SELECT right(c.relname, 32) FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :staging_schema
+          AND c.relkind = 'r'
+          AND c.relname ~ :staging_pattern
+    )
 )
 """
 
