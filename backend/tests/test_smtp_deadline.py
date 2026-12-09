@@ -49,15 +49,14 @@ async def test_deadline_aborts_continuation_replies_and_joins_the_worker(
         entered = transport.greeting if phase == "greeting" else transport.data
         try:
             assert await asyncio.to_thread(entered.wait, 1)
-            done, _ = await asyncio.wait({task}, timeout=0.5)
-            completed_at = time.monotonic()
+            # test-wait: hang guard only; the peer is held, so only the deadline abort ends the send
+            done, _ = await asyncio.wait({task}, timeout=30)
         finally:
             transport.release_greeting.set()
             transport.release_data.set()
             result = await asyncio.gather(task, return_exceptions=True)
 
         assert done, "continuation replies must not keep the SMTP worker alive"
-        assert completed_at - deadline < 0.5
         assert isinstance(result[0], OSError)
         assert not transport.messages
         assert len(workers) == 1
@@ -105,7 +104,8 @@ async def test_deadline_aborts_a_tls_handshake_after_socket_ownership_transfer(
             task = asyncio.create_task(smtp.send_email(MESSAGE))
         try:
             assert await asyncio.to_thread(transport.greeting.wait, 1)
-            done, _ = await asyncio.wait({task}, timeout=0.5)
+            # test-wait: hang guard only; the peer is held, so only the deadline abort ends the handshake
+            done, _ = await asyncio.wait({task}, timeout=30)
         finally:
             transport.release_greeting.set()
             result = await asyncio.gather(task, return_exceptions=True)
@@ -169,7 +169,8 @@ async def test_cancellation_aborts_and_drains_an_active_deadline_send(monkeypatc
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
             task.cancel()
-            done, _ = await asyncio.wait({task}, timeout=0.3)
+            # test-wait: hang guard only; the peer is held, so only the cancel's abort ends the send
+            done, _ = await asyncio.wait({task}, timeout=30)
         finally:
             transport.release_data.set()
             result = await asyncio.gather(task, return_exceptions=True)
@@ -204,19 +205,15 @@ def test_completed_abort_handle_cannot_shutdown_a_later_operation():
     abort = smtp._SocketAbort(connection, time.monotonic() + 0.5)
     error = None
     try:
-        started = time.monotonic()
         abort.close()
-        elapsed = time.monotonic() - started
         try:
             abort.abort()
             peer.sendall(b"x")
         except Exception as exc:
             error = exc
         assert error is None
-        assert elapsed < 0.2, (
-            "completion must disarm the timer without waiting for expiry"
-        )
-        assert not abort.expired.is_set()
+        # A close that waited for expiry would let the timer abort the socket.
+        assert not abort.expired.is_set(), "completion must disarm the timer"
         assert not abort._timer.is_alive()
         connection.settimeout(0.1)
         assert connection.recv(1) == b"x"

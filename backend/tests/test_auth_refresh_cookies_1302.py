@@ -16,6 +16,7 @@ jar by hand via ``_arm_cookies``.
 from datetime import UTC, datetime
 
 from httpx import AsyncClient
+from sqlalchemy import text
 
 from app.core.config import settings
 from app.modules.auth.cookies import (
@@ -686,8 +687,10 @@ class TestRotationRevocationRace:
         # sees the successor.
         original_create_access_token = AuthService.create_access_token
         minting, release = anyio.Event(), anyio.Event()
+        rotation_pid: list[int] = []
 
         async def _stalled_create_access_token(self, *args, **kwargs):
+            rotation_pid.append(await self.db.scalar(text("SELECT pg_backend_pid()")))
             minting.set()
             await release.wait()
             return await original_create_access_token(self, *args, **kwargs)
@@ -734,7 +737,7 @@ class TestRotationRevocationRace:
                 await minting.wait()
                 tg.start_soon(_logout)
                 # Serialized, logout queues behind the owner lock rotation holds.
-                await await_lock_wait_query()
+                await await_lock_wait_query(blocked_by=rotation_pid[0])
                 release.set()
         monkeypatch.undo()
 

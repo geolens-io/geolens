@@ -2497,7 +2497,9 @@ async def test_one_cancellation_and_a_stalled_write_still_end_within_the_budget(
     try:
         # The write runs as its own task, so once it has started the drain is
         # already waiting on it.
-        await write_started.wait()
+        # test-wait: hang guard only; settlement starts the write on its first turns
+        async with asyncio.timeout(30):
+            await write_started.wait()
         settle.cancel()
         # test-wait: hang guard only; the 0.2 s drain deadline ends settlement long before it
         await asyncio.wait({settle}, timeout=30)

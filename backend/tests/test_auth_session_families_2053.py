@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from app.core.config import settings
 from app.modules.auth.models import RefreshToken
@@ -206,8 +206,10 @@ async def test_rotation_racing_current_session_revoke_cannot_leave_successor(
     pair = await login(client)
     entered, release = anyio.Event(), anyio.Event()
     original_create = AuthService.create_access_token
+    rotation_pid: list[int] = []
 
     async def stalled_create(self, *args, **kwargs):
+        rotation_pid.append(await self.db.scalar(text("SELECT pg_backend_pid()")))
         entered.set()
         await release.wait()
         return await original_create(self, *args, **kwargs)
@@ -231,7 +233,7 @@ async def test_rotation_racing_current_session_revoke_cannot_leave_successor(
             await entered.wait()
             group.start_soon(revoking)
             # The revoke queues behind the locks rotation holds.
-            await await_lock_wait_query()
+            await await_lock_wait_query(blocked_by=rotation_pid[0])
             release.set()
     assert results["rotation"].status_code == 200
     assert results["revoke"].status_code == 204

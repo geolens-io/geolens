@@ -418,8 +418,10 @@ async def test_a_hung_store_is_bounded_by_its_socket_timeout(unanswering_store):
     app = _app(limiter)
 
     started = time.monotonic()
-    # test-wait: hang guard only; the store's own socket timeout ends the wait long before it
-    statuses = await asyncio.wait_for(_statuses(app, "/plain", 1), 30)
+    # 5 s is 20 times the 0.25 s socket timeout and under the ~10 s a client
+    # without one takes to give up, so only the configured timeout can end it.
+    # test-wait: hang guard that fails when the store's socket timeout is missing
+    statuses = await asyncio.wait_for(_statuses(app, "/plain", 1), 5)
 
     assert statuses == [200], "a hung store fails open, as an unreachable one does"
     assert limiter._storage_dead is True
@@ -463,7 +465,7 @@ async def test_a_store_call_never_blocks_the_event_loop():
 
     assert statuses == [200], "a failed store call fails open"
     assert dead_when_served[:1] == [False], (
-        "the store was served only after the limiter gave up on it"
+        "the store never heard from the limiter while the loop was free"
     )
     assert limiter._storage_dead is True
 
