@@ -287,7 +287,13 @@
       "refreshCancelled": "Refresh cancelled",
       "refreshBlocked": "Refresh blocked",
       "refreshAbandoned": "Refresh abandoned",
-      "reuploadCommit": "Data replaced by upload"
+      "reuploadCommit": "Data replaced",
+      "layerAddColumn": "Column added",
+      "layerRenameColumn": "Column renamed",
+      "layerDropColumn": "Column removed",
+      "layerAlterColumnType": "Column type changed",
+      "attributeEdit": "Attribute metadata edited",
+      "attributeReset": "Attribute metadata reset"
     },
     "retentionPruned_one": "{{formattedCount}} row deleted",
     "retentionPruned_other": "{{formattedCount}} rows deleted",
@@ -680,6 +686,7 @@
     "primary": "Primary",
     "copyUrl": "Copy URL",
     "downloadNamed": "Download {{name}}",
+    "copyNamedUrl": "Copy {{name}} URL",
     "downloadFailed": "Failed to download.",
     "loadError": "Failed to load distributions.",
     "setPrimary": "Set {{name}} as primary",

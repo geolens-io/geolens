@@ -307,6 +307,36 @@ describe('GeometrySwatch - lines', () => {
   });
 });
 
+describe('GeometrySwatch - mixed dash and dot lines', () => {
+  it('draws the dashes with butt caps and the dots with round caps', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="LineString"
+        classes={[categories([{ value: 'a', label: 'A', color: '#a16207' }])]}
+        style={legendSwatch({ dash: [4, 2, 0, 2] })}
+      />,
+    );
+    const caps = Array.from(container.querySelectorAll('line[stroke="#a16207"]')).map((l) => l.getAttribute('stroke-linecap'));
+    expect(caps).toEqual(['butt', 'round']);
+  });
+});
+
+describe('GeometrySwatch - dot lines in forced colors', () => {
+  it('shrinks a dot to its halo width so the halo stays visible', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="LineString"
+        classes={[categories([{ value: 'a', label: 'A', color: '#a16207' }])]}
+        style={legendSwatch({ dash: [0, 1.5] })}
+      />,
+    );
+    const dot = container.querySelector('line[stroke="#a16207"]') as SVGLineElement;
+    expect(dot.className.baseVal).toContain('forced-colors:[stroke-width:var(--dot-width)]');
+    const knockout = container.querySelector('line[class*="stroke-[Canvas]"]') as SVGLineElement;
+    expect(Number(dot.style.getPropertyValue('--dot-width'))).toBe(Number(knockout.getAttribute('stroke-width')));
+  });
+});
+
 describe('HeatmapLegend', () => {
   function gradientOf(ramp: Pick<LegendRamp, 'colors' | 'stops' | 'mode'>): string {
     const { container } = render(

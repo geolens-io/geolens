@@ -900,6 +900,16 @@ describe('legendFacts', () => {
   );
 });
 
+describe('legendFacts line dash', () => {
+  it('reads a constant dash array wrapped as a literal expression', () => {
+    const layer = savedLayer({
+      dataset_geometry_type: 'MULTILINESTRING',
+      paint: { 'line-color': '#a16207', 'line-dasharray': ['literal', [4, 2]] },
+    });
+    expect(legendFacts(layer)?.swatch?.dash).toEqual([4, 2]);
+  });
+});
+
 describe('legendFacts classes', () => {
   it.each(classRows)('%s gives the same classes in the builder and viewer shapes', (_label, layer, expected) => {
     expect(legendFacts(layer)?.classes).toEqual(expected);

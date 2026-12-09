@@ -23,7 +23,7 @@ and releases use semantic versioning.
 - Cancelling an upload that was never imported now deletes its staged file straight away. Before, the file stayed in staging until a cleanup pass removed it about a day later, so a desktop client that uploads a file only to check it and then cancels left a copy behind for that long.
 - A graduated style's colour for features with no value (`nullColor`) now survives style export and import and a manifest publish.
 - The legend now describes maps published from GeoLibre the way they draw. Colour classes are titled with the field they colour, not the field that sizes the points. Categorized and graduated line layers list their classes with line swatches. Rule-based layers whose rules each test one field for one value list each rule's colour and label, plus the fallback colour when some features get it. Points sized continuously by a field get a size section with a circle and the value at each end of the scale. Rules with other conditions still list no classes.
-- Each Download button on a dataset's Access tab now names what it downloads, and Change History shows a readable label for refresh, upload, feature-edit and export events instead of the raw event name.
+- Each Download and Copy URL button on a dataset's Access tab now names the row it belongs to ("Download GeoParquet", "Copy GeoParquet URL"), and Change History shows a readable label for refresh, upload, feature-edit and export events instead of the raw event name.
 - Dashed lines now draw dashed in the map legend, and a deleted dataset no longer reappears in the catalog on the next visit.
 - The "map changed in another session" toast stays until it is dismissed, and the builder's Filters pill no longer overlaps the coordinate readout.
 

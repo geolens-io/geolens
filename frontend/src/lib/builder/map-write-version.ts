@@ -243,6 +243,11 @@ export function toastMapWriteConflict(message: string): void {
   });
 }
 
+/** Clear the conflict toast; it is meaningless once the builder that raised it is gone. */
+export function dismissMapWriteConflict(): void {
+  toast.dismiss('map-write-conflict');
+}
+
 /** Forget every map's version and queue. For tests. */
 export function resetMapWriteVersions(): void {
   versions.clear();

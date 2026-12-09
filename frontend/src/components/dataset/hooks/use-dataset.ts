@@ -222,6 +222,12 @@ export function useDeleteDataset() {
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
       qc.invalidateQueries({ queryKey: queryKeys.search.facetsAll });
       qc.invalidateQueries({ queryKey: queryKeys.search.summary });
+      // Other lists that can name the dataset: collection pages and counts, the
+      // builder's Add-data picker and the typeahead.
+      qc.invalidateQueries({ queryKey: queryKeys.collections.all });
+      qc.invalidateQueries({ queryKey: queryKeys.collections.datasetsAll });
+      qc.invalidateQueries({ queryKey: queryKeys.datasetSearch.all });
+      qc.invalidateQueries({ queryKey: queryKeys.typeahead.all });
       qc.invalidateQueries({ queryKey: queryKeys.admin.stats });
     },
   });

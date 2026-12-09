@@ -15,6 +15,7 @@ export function ThemedToaster() {
       closeButton
       offset={{ bottom: `max(24px, calc(var(--map-attribution-clearance, 0px) + ${ATTRIBUTION_GAP_PX}px))` }}
       mobileOffset={{ bottom: `max(16px, calc(var(--map-attribution-clearance, 0px) + ${ATTRIBUTION_GAP_PX}px))` }}
+      toastOptions={{ closeButtonAriaLabel: t('close') }}
       containerAriaLabel={t('notificationsRegion')}
     />
   );

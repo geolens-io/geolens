@@ -10,6 +10,7 @@ import { resolveDistributionUrl } from '@/lib/dataset-access';
 import { authenticatedDownload } from '@/api/datasets';
 import {
   DistributionsList,
+  distributionShortName,
   getDistributionGroup,
 } from '@/components/dataset/DistributionsList';
 
@@ -226,8 +227,8 @@ describe('DistributionsList', () => {
       const row = screen.getByText('GeoPackage Download').closest('li') as HTMLElement;
       expect(within(row).getByText('gpkg')).toBeInTheDocument();
       expect(within(row).getByText('https://catalog.example.com/api/datasets/1/export?format=gpkg')).toBeInTheDocument();
-      expect(within(row).getByRole('button', { name: 'Download GeoPackage Download' })).toBeInTheDocument();
-      expect(within(row).getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: 'Download GeoPackage' })).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: 'Copy GeoPackage URL' })).toBeInTheDocument();
       expect(screen.queryByText(/\(auto\)/)).not.toBeInTheDocument();
     });
 
@@ -249,7 +250,7 @@ describe('DistributionsList', () => {
       } as unknown as ReturnType<typeof useDistributions>);
       render(<DistributionsList recordId="record-1" datasetTitle="Manhattan Building Heights" />);
 
-      await user.click(screen.getByRole('button', { name: /^Download / }));
+      await user.click(screen.getByRole('button', { name: /^Download\b/ }));
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(
         '/api/datasets/1/export?format=shp',
@@ -276,7 +277,7 @@ describe('DistributionsList', () => {
       } as unknown as ReturnType<typeof useDistributions>);
       render(<DistributionsList recordId="record-1" datasetTitle="Manhattan Building Heights" />);
 
-      await user.click(screen.getByRole('button', { name: /^Download / }));
+      await user.click(screen.getByRole('button', { name: /^Download\b/ }));
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(expect.any(String), 'Raw roads.shp');
     });
@@ -330,7 +331,7 @@ describe('DistributionsList', () => {
 
       // Relative-url rows (download-1, ogc-1) are buttons, not links — a
       // bare <a href> would carry no auth token.
-      const buttons = screen.getAllByRole('button', { name: /^Download / });
+      const buttons = screen.getAllByRole('button', { name: /^Download\b/ });
       expect(buttons).toHaveLength(2);
       expect(new Set(buttons.map((b) => b.getAttribute('aria-label'))).size).toBe(2);
 
@@ -387,7 +388,7 @@ describe('DistributionsList', () => {
       const user = userEvent.setup();
       render(<DistributionsList recordId="record-1" />);
 
-      const button = screen.getByRole('button', { name: /^Download / });
+      const button = screen.getByRole('button', { name: /^Download\b/ });
       await user.click(button);
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledTimes(1);
@@ -402,7 +403,7 @@ describe('DistributionsList', () => {
       const user = userEvent.setup();
       render(<DistributionsList recordId="record-1" />);
 
-      const [firstButton] = screen.getAllByRole('button', { name: /^Download / });
+      const [firstButton] = screen.getAllByRole('button', { name: /^Download\b/ });
       await user.click(firstButton);
 
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Access denied'));
@@ -421,7 +422,7 @@ describe('DistributionsList', () => {
       });
       render(<DistributionsList recordId="record-1" />);
 
-      const copyButtons = screen.getAllByRole('button', { name: 'Copy URL' });
+      const copyButtons = screen.getAllByRole('button', { name: /^Copy .* URL$/ });
       expect(copyButtons).toHaveLength(3);
 
       await user.click(copyButtons[0]);
@@ -464,10 +465,10 @@ describe('DistributionsList', () => {
 
       render(<DistributionsList recordId="record-1" />);
 
-      expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^Download / })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Download\b/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Download\b/ })).not.toBeInTheDocument();
       // The value is still reachable — just not fetchable as one file.
-      expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Copy .* URL$/ })).toBeInTheDocument();
       expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
     });
 
@@ -496,9 +497,9 @@ describe('DistributionsList', () => {
 
       render(<DistributionsList recordId="record-1" />);
 
-      expect(screen.queryByRole('button', { name: /^Download / })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^Download / })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Download\b/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Download\b/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Copy .* URL$/ })).toBeInTheDocument();
       expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
     });
   });
@@ -663,5 +664,20 @@ describe('DistributionsList', () => {
       fireEvent.click(buttons[1]);
       expect(mutate).toHaveBeenCalledWith('mirror-2');
     });
+  });
+});
+
+describe('distributionShortName', () => {
+  const row = (title: string | null) =>
+    ({ title, format: 'parquet' }) as Parameters<typeof distributionShortName>[0];
+
+  it('drops a leading or trailing Download word from the title', () => {
+    expect(distributionShortName(row('GeoParquet Download'))).toBe('GeoParquet');
+    expect(distributionShortName(row('download: CSV'))).toBe('CSV');
+  });
+
+  it('falls back to the format when nothing is left', () => {
+    expect(distributionShortName(row('Download'))).toBe('parquet');
+    expect(distributionShortName(row(null))).toBe('parquet');
   });
 });

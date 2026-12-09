@@ -1,7 +1,7 @@
 import { toast } from 'sonner';
-import { toastMapWriteConflict } from '../map-write-version';
+import { dismissMapWriteConflict, toastMapWriteConflict } from '../map-write-version';
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }));
 
 describe('toastMapWriteConflict', () => {
   it('stays until dismissed, since it reports a refused save', () => {
@@ -11,5 +11,11 @@ describe('toastMapWriteConflict', () => {
       'The map changed elsewhere.',
       expect.objectContaining({ id: 'map-write-conflict', duration: Infinity }),
     );
+  });
+
+  it('can be dismissed by id', () => {
+    dismissMapWriteConflict();
+
+    expect(toast.dismiss).toHaveBeenCalledWith('map-write-conflict');
   });
 });

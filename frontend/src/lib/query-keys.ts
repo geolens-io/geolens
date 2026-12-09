@@ -123,6 +123,7 @@ export const queryKeys = {
     detail: (id: string) => ['collection', id] as const,
     datasets: (collectionId: string, skip: number, limit: number) =>
       ['collection-datasets', collectionId, skip, limit] as const,
+    datasetsAll: ['collection-datasets'] as const,
     datasetsPrefix: (collectionId: string) => ['collection-datasets', collectionId] as const,
   },
 
@@ -312,6 +313,7 @@ export const queryKeys = {
   },
 
   typeahead: {
+    all: ['typeahead'] as const,
     results: (query: string) => ['typeahead', query] as const,
   },
 } as const;

@@ -223,7 +223,9 @@ function patternOf(
 
 /** The dash pattern the map draws for a line; legacy maps kept it in layout. */
 function lineDash(layer: LegendLayer): number[] | null {
-  const dash = layer.paint?.['line-dasharray'] ?? layer.layout?.['line-dasharray'];
+  const raw = layer.paint?.['line-dasharray'] ?? layer.layout?.['line-dasharray'];
+  // Imported styles wrap a constant array as ["literal", [...]].
+  const dash = Array.isArray(raw) && raw[0] === 'literal' ? raw[1] : raw;
   return Array.isArray(dash) && dash.length > 0 && dash.every((v) => typeof v === 'number' && v >= 0)
     ? (dash as number[])
     : null;

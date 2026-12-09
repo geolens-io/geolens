@@ -287,7 +287,13 @@
       "refreshCancelled": "刷新已取消",
       "refreshBlocked": "刷新已阻止",
       "refreshAbandoned": "刷新已放弃",
-      "reuploadCommit": "数据已通过上传替换"
+      "reuploadCommit": "数据已替换",
+      "layerAddColumn": "列已添加",
+      "layerRenameColumn": "列已重命名",
+      "layerDropColumn": "列已删除",
+      "layerAlterColumnType": "列类型已更改",
+      "attributeEdit": "属性元数据已编辑",
+      "attributeReset": "属性元数据已重置"
     },
     "retentionPruned_one": "已删除 {{formattedCount}} 行",
     "retentionPruned_other": "已删除 {{formattedCount}} 行",
@@ -680,6 +686,7 @@
     "primary": "主要",
     "copyUrl": "复制 URL",
     "downloadNamed": "下载 {{name}}",
+    "copyNamedUrl": "复制 {{name}} 的 URL",
     "downloadFailed": "下载失败。",
     "loadError": "加载分发失败。",
     "setPrimary": "将 {{name}} 设为主要分发",

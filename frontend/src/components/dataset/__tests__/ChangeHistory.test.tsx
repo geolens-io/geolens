@@ -24,12 +24,14 @@ function logs(...actions: string[]) {
 
 describe('ChangeHistory', () => {
   it('shows readable labels for dataset events instead of raw identifiers', () => {
-    logs('refresh.succeeded', 'reupload.commit', 'feature.bulk_insert');
+    logs('refresh.succeeded', 'reupload.commit', 'feature.bulk_insert', 'layer.rename_column', 'attribute.reset');
     render(<ChangeHistory datasetId="d1" />);
 
     expect(screen.getByText('Refresh succeeded')).toBeInTheDocument();
-    expect(screen.getByText('Data replaced by upload')).toBeInTheDocument();
+    expect(screen.getByText('Data replaced')).toBeInTheDocument();
     expect(screen.getByText('Features added in bulk')).toBeInTheDocument();
+    expect(screen.getByText('Column renamed')).toBeInTheDocument();
+    expect(screen.getByText('Attribute metadata reset')).toBeInTheDocument();
   });
 
   it('humanizes an event it has no label for', () => {

@@ -287,7 +287,13 @@
       "refreshCancelled": "Aktualisierung abgebrochen",
       "refreshBlocked": "Aktualisierung blockiert",
       "refreshAbandoned": "Aktualisierung aufgegeben",
-      "reuploadCommit": "Daten durch Upload ersetzt"
+      "reuploadCommit": "Daten ersetzt",
+      "layerAddColumn": "Spalte hinzugefügt",
+      "layerRenameColumn": "Spalte umbenannt",
+      "layerDropColumn": "Spalte entfernt",
+      "layerAlterColumnType": "Spaltentyp geändert",
+      "attributeEdit": "Attributmetadaten bearbeitet",
+      "attributeReset": "Attributmetadaten zurückgesetzt"
     },
     "retentionPruned_one": "{{formattedCount}} Zeile gelöscht",
     "retentionPruned_other": "{{formattedCount}} Zeilen gelöscht",
@@ -718,6 +724,7 @@
     "primary": "Primär",
     "copyUrl": "URL kopieren",
     "downloadNamed": "{{name}} herunterladen",
+    "copyNamedUrl": "URL von {{name}} kopieren",
     "downloadFailed": "Herunterladen fehlgeschlagen.",
     "loadError": "Verteilungen konnten nicht geladen werden.",
     "setPrimary": "{{name}} als primär festlegen",

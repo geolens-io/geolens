@@ -74,6 +74,15 @@ function distributionFilename(distribution: DistributionResponse, datasetTitle?:
   return `${base}.${distribution.format}`;
 }
 
+/** The row's title without a leading or trailing "Download" word, so "GeoParquet Download" reads "Download GeoParquet" in a button name. */
+export function distributionShortName(distribution: DistributionResponse): string {
+  const stripped = (distribution.title ?? '')
+    .replace(/^\s*download\b[\s:-]*/i, '')
+    .replace(/[\s:-]*\bdownload\s*$/i, '')
+    .trim();
+  return stripped || distribution.format || distribution.distribution_type;
+}
+
 function CopyableUrl({
   distribution,
   publicApiUrl,
@@ -87,9 +96,8 @@ function CopyableUrl({
 }) {
   const { t } = useTranslation('dataset');
   const [downloading, setDownloading] = useState(false);
-  const downloadLabel = t('distributions.downloadNamed', {
-    name: distribution.title?.trim() || distribution.format,
-  });
+  const name = distributionShortName(distribution);
+  const downloadLabel = t('distributions.downloadNamed', { name });
   const resolvedUrl = resolveDistributionUrl(distribution.url, publicApiUrl);
   // Same-origin (relative, or absolute matching this
   // instance's own API) gets the bearer token; a genuinely external url
@@ -172,7 +180,7 @@ function CopyableUrl({
             </a>
           </Button>
         ))}
-      <CopyButton value={resolvedUrl} label={t('distributions.copyUrl')} />
+      <CopyButton value={resolvedUrl} label={t('distributions.copyNamedUrl', { name })} />
     </div>
   );
 }

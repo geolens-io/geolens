@@ -407,6 +407,7 @@ describe('useDeleteDataset', () => {
     mockDeleteDataset.mockResolvedValueOnce({ message: 'ok' } as never);
     const { result, qc } = renderWithClient();
     const key = queryKeys.search.results({ q: '' });
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
     qc.setQueryData(key, {
       type: 'FeatureCollection',
       features: [{ id: 'ds-1' }, { id: 'ds-2' }],
@@ -420,6 +421,16 @@ describe('useDeleteDataset', () => {
     expect(cached?.features.map((f) => f.id)).toEqual(['ds-2']);
     expect(cached?.numberMatched).toBe(1);
     expect(cached?.numberReturned).toBe(1);
+    for (const queryKey of [
+      queryKeys.search.facetsAll,
+      queryKeys.search.summary,
+      queryKeys.collections.all,
+      queryKeys.collections.datasetsAll,
+      queryKeys.datasetSearch.all,
+      queryKeys.typeahead.all,
+    ]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey });
+    }
   });
 });
 

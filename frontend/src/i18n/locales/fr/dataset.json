@@ -287,7 +287,13 @@
       "refreshCancelled": "Actualisation annulée",
       "refreshBlocked": "Actualisation bloquée",
       "refreshAbandoned": "Actualisation abandonnée",
-      "reuploadCommit": "Données remplacées par un téléversement"
+      "reuploadCommit": "Données remplacées",
+      "layerAddColumn": "Colonne ajoutée",
+      "layerRenameColumn": "Colonne renommée",
+      "layerDropColumn": "Colonne supprimée",
+      "layerAlterColumnType": "Type de colonne modifié",
+      "attributeEdit": "Métadonnées d'attribut modifiées",
+      "attributeReset": "Métadonnées d'attribut réinitialisées"
     },
     "retentionPruned_one": "{{formattedCount}} ligne supprimée",
     "retentionPruned_other": "{{formattedCount}} lignes supprimées",
@@ -718,6 +724,7 @@
     "primary": "Principal",
     "copyUrl": "Copier l'URL",
     "downloadNamed": "Télécharger {{name}}",
+    "copyNamedUrl": "Copier l'URL de {{name}}",
     "downloadFailed": "Échec du téléchargement.",
     "loadError": "Impossible de charger les distributions.",
     "setPrimary": "Définir {{name}} comme principal",

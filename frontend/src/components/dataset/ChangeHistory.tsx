@@ -36,6 +36,12 @@ const actionLabelKeys: Record<string, string> = {
   'refresh.blocked': 'changeHistory.actions.refreshBlocked',
   'refresh.abandoned': 'changeHistory.actions.refreshAbandoned',
   'reupload.commit': 'changeHistory.actions.reuploadCommit',
+  'layer.add_column': 'changeHistory.actions.layerAddColumn',
+  'layer.rename_column': 'changeHistory.actions.layerRenameColumn',
+  'layer.drop_column': 'changeHistory.actions.layerDropColumn',
+  'layer.alter_column_type': 'changeHistory.actions.layerAlterColumnType',
+  'attribute.edit': 'changeHistory.actions.attributeEdit',
+  'attribute.reset': 'changeHistory.actions.attributeReset',
 };
 
 export function ChangeHistory({ datasetId }: ChangeHistoryProps) {
