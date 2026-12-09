@@ -24,6 +24,10 @@ and releases use semantic versioning.
   `target_crs` still gets that CRS, so a caller who wants the old projected
   output passes the dataset's CRS as `target_crs`.
 
+### Deprecated
+
+- The flat `token` field on service probe, service preview, ingest commit, STAC connect and search, re-upload preview and commit, and dataset refresh requests still works as a bearer credential. From 2027-03-12 those requests refuse it; send `"auth": {"method": "bearer", "token": "..."}` instead.
+
 ### Fixed
 
 - A refresh, replacement, restore, held-run accept or manifest apply refused because another run holds the dataset no longer says a refresh is running. The message, and the refresh panel's "already in progress" hint, now say a refresh, replacement or restore is running.

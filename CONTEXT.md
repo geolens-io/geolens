@@ -75,7 +75,7 @@ _Avoid_: Migration on its own (that is a database schema migration), AGOL import
 
 **Portal**: The ArcGIS Online organization or self-hosted ArcGIS portal an ArcGIS migration reads from.
 
-**Loss report**: The list of items and properties an ArcGIS migration did not carry over, each with its reason.
+**Loss report**: The list of items and properties an import did not carry over (an ArcGIS migration, or a map published from a desktop GIS), each with its kind and reason.
 
 **Migration plan**: The operator-editable list of a portal's items that says what an ArcGIS migration does with each one and who owns the result.
 
@@ -88,6 +88,9 @@ _Avoid_: Publish key, which is a credential.
 
 **Publish key**: An API key that can only add content or make changes that can be undone, such as uploading, applying a manifest, or replacing a dataset's data while keeping its previous version. It can't delete anything, edit features or make anything public; those take a full key or a signed-in user.
 _Avoid_: Manifest key.
+
+**Desktop publish**: A desktop GIS sending its layers and a map to GeoLens by applying a manifest. Republishing updates the same items by their manifest keys.
+_Avoid_: Publish on its own (a story's).
 
 **Role**: A user's permission tier (admin, editor or viewer). It decides what a user may do; it is not an audience that content is shared with.
 _Avoid_: Group, when meaning an audience.
@@ -131,5 +134,6 @@ _Avoid_: Animation, camera move.
 **Draft**: The version of a story its owner edits. A save replaces the whole draft; readers don't see it until it's published.
 
 **Publish**: Copying a story's draft to its published version, once every map its scenes use reaches the story's audience.
+_Avoid_: Desktop publish, which sends a desktop GIS's layers and map to GeoLens.
 
 **Published version**: The copy of a story that readers see. It changes only when a draft is published.
