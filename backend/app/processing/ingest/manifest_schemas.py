@@ -348,12 +348,22 @@ _GROUPS_DESCRIPTION = (
 class ManifestDataset(_ManifestBaseModel):
     key: ManifestDatasetKey
     title: NonEmptyString500
+    # Before the other optional fields: generated SDK constructors take it
+    # fourth, after the required ones, as callers already pass it.
+    publication: ManifestPublication | None = Field(
+        default=None,
+        description=(
+            "The workflow status to set. Required in version 1 and on a "
+            "version 2 create, which is refused with error A021 without it. "
+            "Omitted on a version 2 update, the dataset keeps its current "
+            "status, with info A022."
+        ),
+    )
     description: NonEmptyString5000 | None = None
     # Exactly one source per ingest job — extra entries would join the
     # idempotency fingerprint while silently being ignored.
     sources: list[ManifestSource] = Field(min_length=1, max_length=1)
     metadata: ManifestMetadata | None = None
-    publication: ManifestPublication
     # Version 2 only, and after the version 1 fields so generated SDK
     # constructors keep their positional order.
     visibility: Literal["private", "internal", "public"] | None = Field(
@@ -767,6 +777,8 @@ class ManifestApplyRequest(_ManifestBaseModel):
             for source in dataset.sources
         ):
             raise ValueError("upload: sources require manifest_version '2'")
+        if any(dataset.publication is None for dataset in self.datasets):
+            raise ValueError("manifest_version '1' requires publication")
         return self
 
 
@@ -887,11 +899,12 @@ class ManifestApplyEntryResult(BaseModel):
     _pending: bool = PrivateAttr(default=False)
     _pending_visibility: str | None = PrivateAttr(default=None)
     # What a version 2 entry decided, once it has: the visibility its job
-    # writes (None keeps the dataset's), the groups it shares with, by name
+    # writes (None keeps the dataset's), the status it leaves, the groups it shares with, by name
     # and by id (None keeps the dataset's groups), and whether a role grant
     # keeps the dataset restricted without groups. Not part of the response.
     _decided: bool = PrivateAttr(default=False)
     _decided_visibility: str | None = PrivateAttr(default=None)
+    _decided_status: str | None = PrivateAttr(default=None)
     _planned_groups: list[str] | None = PrivateAttr(default=None)
     _planned_group_ids: list[uuid.UUID] | None = PrivateAttr(default=None)
     _role_granted: bool = PrivateAttr(default=False)
@@ -915,10 +928,13 @@ class ManifestApplyEntryResult(BaseModel):
         groups: list[str] | None,
         role_granted: bool,
         group_ids: list[uuid.UUID] | None = None,
+        *,
+        record_status: str | None = None,
     ) -> None:
         """Record what the entry decided its job publishes."""
         self._decided = True
         self._decided_visibility = visibility
+        self._decided_status = record_status
         self._planned_groups = groups
         self._planned_group_ids = group_ids
         self._role_granted = role_granted
@@ -930,6 +946,10 @@ class ManifestApplyEntryResult(BaseModel):
     @property
     def decided_visibility(self) -> str | None:
         return self._decided_visibility
+
+    @property
+    def decided_status(self) -> str | None:
+        return self._decided_status
 
     @property
     def planned_groups(self) -> list[str] | None:

@@ -71,6 +71,7 @@ from app.processing.ingest.manifest_links import describe_results
 from app.processing.ingest.manifest_maps import OTHER_REFUSAL, run_manifest_maps
 from app.processing.ingest.manifest_publication import (
     decide_publication,
+    intent_required_message,
     is_version_2,
     entry_job_metadata,
     judge_update,
@@ -103,6 +104,7 @@ from app.processing.ingest.manifest_sources import (
     ManifestPreparedSource,
     ManifestSourceError,
     claim_upload_source,
+    intended_status,
     manifest_dataset_fingerprint,
     parse_manifest_crs,
     prepare_manifest_source,
@@ -110,7 +112,6 @@ from app.processing.ingest.manifest_sources import (
     refuse_used_upload,
     skip_complete_message,
     _validate_existing_dataset_update,
-    validate_publication_intent,
 )
 from app.processing.ingest.pointcloud import require_pointcloud_file
 from app.processing.ingest.service import queue_ingest_job, validate_file_extension
@@ -644,7 +645,7 @@ async def _classify_dataset(
     # Reject an intent the live workflow extension does not define before any
     # staging, download or queue work, and before the dry_run early return,
     # which is the branch operators use to validate a manifest.
-    validate_publication_intent(dataset.publication)
+    intended_status(dataset)
     # The manifest's own spelling of srid_override, refused here so a dry run
     # reports it too.
     crs_refusal = await unknown_srid_refusal(
@@ -663,11 +664,13 @@ async def _classify_dataset(
     # app.modules.catalog.* at module level.
     from app.modules.catalog.authorization import check_public_visibility_allowed
 
-    visibility, _ = publication_to_catalog_fields(dataset.publication)
+    requested = (
+        publication_to_catalog_fields(dataset.publication)[0]
+        if fields is None
+        else dataset.visibility
+    )
     try:
-        await check_public_visibility_allowed(
-            db, user, visibility if fields is None else dataset.visibility
-        )
+        await check_public_visibility_allowed(db, user, requested)
     except HTTPException as exc:
         if fields is None or exc.status_code != 403:
             raise
@@ -719,6 +722,8 @@ async def _classify_dataset(
             )
         return "update", prepared, completed_job, existing_dataset, fingerprint
 
+    if dataset.publication is None:
+        raise ManifestEntryRefused([intent_required_message(dataset)])
     return "create", prepared, None, None, fingerprint
 
 

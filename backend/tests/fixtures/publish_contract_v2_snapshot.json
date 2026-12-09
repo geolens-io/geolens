@@ -14,6 +14,8 @@
   "message_codes": [
     "A003",
     "A020",
+    "A021",
+    "A022",
     "A032",
     "A033",
     "A050",
@@ -241,8 +243,8 @@
         "type": "ManifestMetadata|null"
       },
       "publication": {
-        "required": true,
-        "type": "ManifestPublication"
+        "required": false,
+        "type": "ManifestPublication|null"
       },
       "sources": {
         "required": true,

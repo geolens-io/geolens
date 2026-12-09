@@ -22,6 +22,8 @@ from geolens.models.manifest_apply_request import (  # noqa: E402
 )
 from geolens.models.manifest_catalog import ManifestCatalog  # noqa: E402
 from geolens.models.manifest_dataset import ManifestDataset  # noqa: E402
+from geolens.models.manifest_publication import ManifestPublication  # noqa: E402
+from geolens.models.manifest_source import ManifestSource  # noqa: E402
 
 
 def test_the_fourth_positional_argument_is_still_dry_run():
@@ -41,6 +43,21 @@ def test_the_fourth_positional_argument_is_still_dry_run():
     assert body["dry_run"] is True
     assert "client" not in body
     assert ManifestApplyRequest.model_validate(body).dry_run is True
+
+
+def test_the_fourth_positional_dataset_argument_is_still_publication():
+    dataset = ManifestDataset(
+        "roads",
+        "Roads",
+        [
+            ManifestSource.from_dict(
+                {"type": "vector", "uri": "https://example.com/r.fgb"}
+            )
+        ],
+        ManifestPublication(intent="draft"),
+    )
+
+    assert dataset.to_dict()["publication"] == {"intent": "draft"}
 
 
 _CONTRACT = json.loads(

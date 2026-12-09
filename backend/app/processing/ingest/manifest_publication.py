@@ -63,11 +63,13 @@ from app.processing.ingest.manifest_maps import OTHER_REFUSAL
 from app.processing.ingest.manifest_schemas import ManifestDataset, ManifestMessage
 from app.processing.ingest.manifest_sources import (
     ManifestSourceError,
+    intended_status,
     manifest_job_metadata,
-    publication_to_catalog_fields,
 )
 
 PUBLIC_FALLBACK_KIND = "manifest_public_fallback"
+INTENT_REQUIRED = "A021"
+STATUS_KEPT = "A022"
 
 # What a job publishes besides its source, which depends on who applies and
 # when, and so can differ for an unchanged entry: the decision and the policy
@@ -142,6 +144,31 @@ def entry_job_metadata(
     return metadata
 
 
+def intent_required_message(dataset: ManifestDataset) -> ManifestMessage:
+    """Error A021: an entry that creates a dataset names no status for it."""
+    return ManifestMessage(
+        code=INTENT_REQUIRED,
+        severity="error",
+        message=(
+            f"{dataset.title!r} would be a new dataset, and a new dataset needs "
+            "publication.intent to set its status."
+        ),
+        fix="Send publication.intent, for example draft or published.",
+    )
+
+
+def status_kept_message(dataset: ManifestDataset, status: str) -> ManifestMessage:
+    """Info A022: an update that names no status keeps the dataset's."""
+    return ManifestMessage(
+        code=STATUS_KEPT,
+        severity="info",
+        message=(
+            f"{dataset.title!r} keeps its current status, {status!r}: the "
+            "entry sets no publication.intent."
+        ),
+    )
+
+
 def replaced_dataset_gone_message(dataset: ManifestDataset) -> ManifestMessage:
     """Error A099 for an entry whose queued or running job replaces a dataset
     deleted since: that job ends without publishing, and the key is free once
@@ -182,14 +209,13 @@ def _record_now(record: Any) -> tuple[str, str]:
 async def _entry_publication(
     db: AsyncSession, fields: ManifestEntryFields, dataset: ManifestDataset, record
 ) -> Publication:
-    _, record_status = publication_to_catalog_fields(dataset.publication)
     now = None
     if record is not None:
         await db.refresh(record, attribute_names=["visibility", "record_status"])
         now = _record_now(record)
     return effective_publication(
         dataset.visibility,
-        record_status,
+        intended_status(dataset),
         fields.public_fallback,
         may_set_public=fields.may_set_public,
         is_key=is_publish_key(db),
@@ -204,8 +230,9 @@ async def decide_publication(
     existing: Any,
 ) -> None:
     """Decide what a version 2 entry that writes will publish: the visibility
-    its job stores, warning A020 when public fell back to internal, and A056
-    when a publish key keeps a level it may not widen. A refusal fails the
+    its job stores and the status it leaves, warning A020 when public fell
+    back to internal, A056 when a publish key keeps a level it may not widen,
+    and info A022 when an update keeps its status. A refusal fails the
     entry."""
     if fields is None:
         return
@@ -223,6 +250,10 @@ async def decide_publication(
             ]
         ) from refused
     fields.visibility = result.visibility
+    fields.record_status = result.record_status
+    if result.record_status is None and record is not None:
+        fields.record_status = record.record_status
+        fields.messages.append(status_kept_message(dataset, record.record_status))
     if result.widening_refused:
         level = "internal" if dataset.visibility == "public" else dataset.visibility
         fields.messages.append(widening_kept_message(dataset, str(level)))
@@ -335,10 +366,9 @@ async def in_flight_job_matches(
             raise
         fields.messages.clear()
         return False
-    _, record_status = publication_to_catalog_fields(dataset.publication)
     effective = {
         "visibility": fields.visibility,
-        "record_status": record_status,
+        "record_status": intended_status(dataset),
         PUBLIC_FALLBACK_METADATA_KEY: fields.public_fallback,
         ADMITTED_PUBLISH_KEY_METADATA_KEY: is_publish_key(db),
     }
@@ -384,12 +414,17 @@ async def settle_accepted_retry(
 ) -> str | None:
     """Set a version 2 retry ``accepted_run_retried`` matched to the
     visibility the accepted ``job`` publishes, which an accept may have
-    narrowed, and return it. Raises the refusal of a replacement whose
-    dataset is gone."""
-    await _replaced_dataset(db, dataset, job, fields)
+    narrowed, and the status it leaves, and return the visibility. Raises the
+    refusal of a replacement whose dataset is gone."""
+    existing = await _replaced_dataset(db, dataset, job, fields)
     if fields is None:
         return None
-    fields.visibility = (job.user_metadata or {}).get("visibility")
+    metadata = job.user_metadata or {}
+    fields.visibility = metadata.get("visibility")
+    fields.record_status = metadata.get("record_status")
+    if fields.record_status is None and existing is not None:
+        await db.refresh(existing.record, attribute_names=["record_status"])
+        fields.record_status = existing.record.record_status
     return fields.visibility
 
 
@@ -463,7 +498,7 @@ async def settle_stored_publication(
     try:
         result = effective_publication(
             user_metadata.get(REQUESTED_VISIBILITY_METADATA_KEY),
-            user_metadata["record_status"],
+            user_metadata.get("record_status"),
             user_metadata.get(PUBLIC_FALLBACK_METADATA_KEY),
             may_set_public=may_set_public(
                 is_key=is_key,

@@ -13,6 +13,7 @@ and releases use semantic versioning.
 
 ### Changed
 
+- In publish manifest version 2 (still a preview), `publication` is optional on an update. An entry that leaves it out keeps the dataset's current status, says so with info `A022`, and its job stores no status, so a status changed in GeoLens before the job runs is kept too. Before, every entry had to send `publication.intent`, so a republish from a desktop client reset a dataset its owner had moved to another status. A create without it is refused with error `A021`, in the dry run too. Entries that send it work as before, and version 1 still requires it. The publish manifest v2 schema and the SDKs' `ManifestDataset` mark the field optional; the Python SDK keeps it the fourth constructor argument.
 - The CLI's v1 manifest schema and its ArcGIS inventory and migration plan
   schemas now name `$id`s on getgeolens.com, where they are served, instead of
   a host that never resolved. The schema contents are unchanged.

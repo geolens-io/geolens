@@ -148,6 +148,14 @@ def publication_to_catalog_fields(
     return visibility, raw_intent
 
 
+def intended_status(dataset: ManifestDataset) -> str | None:
+    """The status an entry sets, checked as ``validate_publication_intent``
+    checks it, or None when it sets none and so keeps the dataset's."""
+    if dataset.publication is None:
+        return None
+    return validate_publication_intent(dataset.publication)
+
+
 def manifest_dataset_fingerprint(dataset: ManifestDataset) -> str:
     """Return a deterministic fingerprint for a manifest dataset entry.
 
@@ -356,9 +364,14 @@ def manifest_job_metadata(
 
     A version 2 entry passes ``fields``: its visibility is the explicit one,
     never the intent's, and an omitted one is left out so a create is private
-    and an update keeps what the dataset has.
+    and an update keeps what the dataset has. An omitted intent leaves out the
+    status the same way.
     """
-    visibility, record_status = publication_to_catalog_fields(dataset.publication)
+    visibility, record_status = (
+        publication_to_catalog_fields(dataset.publication)
+        if dataset.publication is not None
+        else (None, None)
+    )
     metadata = dataset.metadata
     srid_override = parse_manifest_crs(metadata.crs if metadata else None)
     from app.core.url_redaction import redact_url_credentials
@@ -372,9 +385,13 @@ def manifest_job_metadata(
         MANIFEST_FINGERPRINT_METADATA_KEY: fingerprint,
         "manifest_source_type": prepared.source.type,
         "manifest_source_uri": redact_url_credentials(prepared.source_uri),
-        "manifest_publication_intent": dataset.publication.intent,
+        "manifest_publication_intent": record_status,
         "manifest_tags": list(metadata.tags or []) if metadata else [],
     }
+    if record_status is None:
+        # A version 2 update without an intent: the dataset keeps its status.
+        for key in ("record_status", "manifest_publication_intent"):
+            job_metadata.pop(key)
     if srid_override is not None:
         job_metadata["srid_override"] = srid_override
     if prepared.source_layer:

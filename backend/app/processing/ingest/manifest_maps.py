@@ -32,7 +32,7 @@ from app.processing.ingest.manifest_schemas import (
     ManifestMessage,
 )
 from app.processing.ingest.manifest_sources import (
-    publication_to_catalog_fields,
+    intended_status,
     published_title,
 )
 from app.processing.ingest.manifest_share_links import (
@@ -88,8 +88,9 @@ def planned_publication(
     """The visibility (None keeps the dataset's), status and groups (None
     keeps the dataset's) an entry that didn't fail publishes: what it
     decided, which a refused public, a publish key's refused widening or a
-    group held back or left off changed from what it asked for."""
-    _, record_status = publication_to_catalog_fields(dataset.publication)
+    group held back or left off changed from what it asked for. An entry
+    that names no status decided the dataset's own."""
+    record_status = result.decided_status or intended_status(dataset)
     if not result.decided:
         # Its own ids aren't filtered by what the caller may grant, so the
         # dataset is judged on the groups it has.
