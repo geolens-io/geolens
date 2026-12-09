@@ -170,6 +170,25 @@ def manifest_dataset_fingerprint(dataset: ManifestDataset) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def fingerprint_matches(
+    dataset: ManifestDataset, fingerprint: str, stored: dict
+) -> bool:
+    """Whether a run with metadata ``stored`` applied this entry, ``fingerprint``
+    being the entry's. An entry that omits ``publication`` also matches a run
+    of the same entry with the intent that run set, since omitting it changes
+    nothing that run published."""
+    stored_fingerprint = stored.get(MANIFEST_FINGERPRINT_METADATA_KEY)
+    if stored_fingerprint == fingerprint:
+        return True
+    intent = stored.get("manifest_publication_intent")
+    if dataset.publication is not None or not isinstance(intent, str):
+        return False
+    with_intent = dataset.model_copy(
+        update={"publication": ManifestPublication(intent=intent)}
+    )
+    return stored_fingerprint == manifest_dataset_fingerprint(with_intent)
+
+
 def _validate_existing_dataset_update(
     existing_dataset: object,
     prepared: ManifestPreparedSource,
@@ -364,8 +383,9 @@ def manifest_job_metadata(
 
     A version 2 entry passes ``fields``: its visibility is the explicit one,
     never the intent's, and an omitted one is left out so a create is private
-    and an update keeps what the dataset has. An omitted intent leaves out the
-    status the same way.
+    and an update keeps what the dataset has. An omitted intent stores a null
+    status, which keeps the dataset's when the job runs: absent, a 1.36 worker
+    would fail the job, and it reads null as keep too.
     """
     visibility, record_status = (
         publication_to_catalog_fields(dataset.publication)
@@ -388,10 +408,6 @@ def manifest_job_metadata(
         "manifest_publication_intent": record_status,
         "manifest_tags": list(metadata.tags or []) if metadata else [],
     }
-    if record_status is None:
-        # A version 2 update without an intent: the dataset keeps its status.
-        for key in ("record_status", "manifest_publication_intent"):
-            job_metadata.pop(key)
     if srid_override is not None:
         job_metadata["srid_override"] = srid_override
     if prepared.source_layer:

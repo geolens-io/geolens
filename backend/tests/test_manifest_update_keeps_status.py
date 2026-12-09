@@ -2,32 +2,47 @@
 
 A desktop client republishing a dataset its owner moved to another status in
 GeoLens sends no ``publication``: the replacement keeps that status, in the
-dry run, the apply, the worker and an accepted held run. A create still needs
-an intent, refused with A021 when it has none.
+dry run, the apply, the worker and an accepted held run, and an unchanged
+entry is still skipped. A create still needs an intent, refused with A021
+when it has none.
 """
 
 from __future__ import annotations
 
 import shutil
+
 import pytest
 from pydantic import ValidationError
 
 from app.platform.jobs.models import IngestJob
 from app.processing.ingest.manifest_maps import planned_publication
-from app.processing.ingest.manifest_schemas import ManifestApplyEntryResult
-from tests.test_manifest_accept_publish_key import _accept, _hold, _v2
+from app.processing.ingest.manifest_schemas import (
+    ManifestApplyEntryResult,
+    ManifestApplyRequest,
+)
+from tests.test_manifest_accept_publish_key import _accept
+from tests.test_manifest_blocked_reapply import _KEY
 from tests.test_manifest_dataset_fields import (
     _admin,
     _apply,
     _entry,
     _manifest_dataset,
+    _publish_key,
     _queue_update,
     _record,
     _request,
     _run_update,
     _set_record,
     _stage_fixture,
+    _uploaded,
 )
+from tests.test_manifest_held_run_submitter_retry import (
+    _accept_queued,
+    _held_by,
+    _second_admin,
+)
+from tests.test_manifest_held_run_submitter_retry import _apply as _apply_as
+from tests.test_manifest_reapply_publication import _entry as _held_entry
 
 pytestmark = pytest.mark.anyio
 
@@ -67,8 +82,8 @@ async def test_an_update_without_intent_keeps_the_status(
     assert _codes(result) == [("A022", "info")]
     assert repr(record[1]) in result.messages[0].message
     job = await test_db_session.get(IngestJob, result.job_id)
-    assert "record_status" not in job.user_metadata
-    assert "manifest_publication_intent" not in job.user_metadata
+    assert job.user_metadata["record_status"] is None
+    assert job.user_metadata["manifest_publication_intent"] is None
 
     job = await _run_update(test_db_session, result, task)
 
@@ -79,7 +94,7 @@ async def test_an_update_without_intent_keeps_the_status(
 async def test_the_status_kept_is_the_one_the_dataset_has_when_the_job_runs(
     test_db_session, clean_tables
 ):
-    """The job stores no status, so an edit made while it waits survives."""
+    """The job stores a null status, so an edit made while it waits survives."""
     _stage_fixture()
     user = await _admin(test_db_session)
     key = "keep-status-moved"
@@ -87,7 +102,9 @@ async def test_the_status_kept_is_the_one_the_dataset_has_when_the_job_runs(
         test_db_session, user, key, "internal", "published"
     )
 
-    result, task = await _queue_update(test_db_session, user, _without_intent(key))
+    result, task = await _queue_update(
+        test_db_session, user, _without_intent(key, title="Resurveyed")
+    )
     await _set_record(test_db_session, dataset_id, "internal", "internal")
     job = await _run_update(test_db_session, result, task)
 
@@ -106,7 +123,7 @@ async def test_a_dry_run_update_without_intent_reports_the_status_kept(
     )
 
     result, task = await _queue_update(
-        test_db_session, user, _without_intent(key), dry_run=True
+        test_db_session, user, _without_intent(key, title="Resurveyed"), dry_run=True
     )
 
     assert (result.action, result.dataset_id) == ("update", dataset_id)
@@ -177,22 +194,106 @@ def test_a_map_in_the_same_dry_run_sees_the_status_the_entry_kept():
     assert (planned.visibility, planned.record_status) == ("public", "draft")
 
 
+async def test_an_unchanged_entry_without_intent_is_skipped(
+    test_db_session, clean_tables
+):
+    """Leaving out the intent the last run set changes nothing to re-ingest."""
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "keep-status-unchanged"
+    dataset_id = await _manifest_dataset(
+        test_db_session, user, key, "internal", "draft"
+    )
+
+    result, task = await _queue_update(test_db_session, user, _without_intent(key))
+
+    assert (result.action, result.dataset_id) == ("skip", dataset_id), result
+    task.defer_async.assert_not_awaited()
+    assert await _record(test_db_session, dataset_id) == ("internal", "draft")
+
+
+async def test_an_unchanged_entry_with_another_intent_is_not_skipped(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "keep-status-new-intent"
+    await _manifest_dataset(test_db_session, user, key, "internal", "draft")
+
+    result, _ = await _queue_update(
+        test_db_session, user, _entry(key, publication={"intent": "internal"})
+    )
+
+    assert result.action == "update", result
+
+
+async def test_a_publish_key_update_without_intent_keeps_a_public_draft(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    """With the intent "published" a key is refused this update (A020)."""
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "keep-status-key"
+    dataset_id = await _manifest_dataset(test_db_session, user, key, "public", "draft")
+    entry = await _uploaded(client, admin_auth_header, key, title="Resurveyed")
+    del entry["publication"]
+
+    with _publish_key(test_db_session):
+        result, task = await _queue_update(test_db_session, user, entry)
+    assert result.action == "update", result
+    job = await _run_update(test_db_session, result, task)
+
+    assert _codes(result) == [("A022", "info")]
+    assert (job.status, job.error_message) == ("complete", None)
+    assert await _record(test_db_session, dataset_id) == ("public", "draft")
+
+
+def _held_request(*, dry_run: bool = False) -> ManifestApplyRequest:
+    """The held fixture's resurvey in version 2, with no publication."""
+    entry = _held_entry(_KEY, title="Resurveyed roads", intent="published")
+    del entry["publication"]
+    return ManifestApplyRequest.model_validate(
+        {
+            "manifest_version": "2",
+            "client": {"id": "geolens-qgis", "version": "0.2.0"},
+            "catalog": {"title": "Manifest catalog"},
+            "datasets": [entry],
+            "dry_run": dry_run,
+        }
+    )
+
+
 @_needs_ogr2ogr
 @pytest.mark.requires_ogr2ogr
 async def test_an_accepted_held_run_without_intent_keeps_the_status(
     test_db_session, clean_tables
 ):
-    held = await _hold(test_db_session, record=("internal", "internal"), **_v2())
-    job = await test_db_session.get(IngestJob, held.job_id)
-    job.user_metadata = {
-        k: v
-        for k, v in job.user_metadata.items()
-        if k not in ("record_status", "manifest_publication_intent", "visibility")
-    }
-    await test_db_session.commit()
+    held = await _held_by(test_db_session, _held_request(), None, visibility="internal")
+    await _set_record(test_db_session, held.dataset_id, "internal", "draft")
+    stored = await test_db_session.get(IngestJob, held.job_id)
+    assert stored.user_metadata["record_status"] is None
 
     accepted = await _accept(test_db_session, held, publish_key=False)
 
     assert (accepted.status, accepted.error_message) == ("complete", None)
-    assert "record_status" not in accepted.user_metadata
-    assert await _record(test_db_session, held.dataset_id) == ("internal", "internal")
+    assert accepted.user_metadata["record_status"] is None
+    assert await _record(test_db_session, held.dataset_id) == ("internal", "draft")
+
+
+@_needs_ogr2ogr
+@pytest.mark.requires_ogr2ogr
+@pytest.mark.parametrize("dry_run", [False, True], ids=["apply", "dry_run"])
+async def test_the_submitters_retry_of_an_accepted_run_reports_the_status_kept(
+    client, admin_auth_header, test_db_session, clean_tables, dry_run
+):
+    submitter = await _second_admin(test_db_session, client, admin_auth_header)
+    held = await _held_by(
+        test_db_session, _held_request(), submitter.id, visibility="internal"
+    )
+    await _set_record(test_db_session, held.dataset_id, "internal", "draft")
+    accepted_id = await _accept_queued(test_db_session, held)
+
+    result = await _apply_as(test_db_session, _held_request(dry_run=dry_run), submitter)
+
+    assert (result.action, result.job_id) == ("skip", accepted_id), result.errors
+    assert result.decided_status == "draft"

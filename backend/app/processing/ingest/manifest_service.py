@@ -104,6 +104,7 @@ from app.processing.ingest.manifest_sources import (
     ManifestPreparedSource,
     ManifestSourceError,
     claim_upload_source,
+    fingerprint_matches,
     intended_status,
     manifest_dataset_fingerprint,
     parse_manifest_crs,
@@ -709,10 +710,7 @@ async def _classify_dataset(
     completed = await _latest_completed_manifest_job(db, dataset.key)
     if completed is not None:
         completed_job, existing_dataset = completed
-        completed_fingerprint = (completed_job.user_metadata or {}).get(
-            MANIFEST_FINGERPRINT_METADATA_KEY
-        )
-        if completed_fingerprint == fingerprint:
+        if fingerprint_matches(dataset, fingerprint, completed_job.user_metadata or {}):
             return (
                 "skip_complete",
                 prepared,
