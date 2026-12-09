@@ -29,6 +29,9 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/geolens-io/geolens/badge)](https://securityscorecards.dev/viewer/?uri=github.com/geolens-io/geolens)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15857/badge)](https://www.bestpractices.dev/projects/15857)
 
+[![AWS Marketplace](https://img.shields.io/badge/AWS_Marketplace-FF9900?style=flat-square)](https://aws.amazon.com/marketplace/pp/prodview-gsitzygpjp2li)
+[![Azure Marketplace](https://img.shields.io/badge/Azure_Marketplace-0078D4?style=flat-square)](https://marketplace.microsoft.com/en-us/product/cartoconcepts.geolens)
+
 </div>
 
 <p align="center">
@@ -254,12 +257,6 @@ gh attestation verify install.sh --repo geolens-io/geolens \
   --bundle install.sh.intoto.jsonl --source-ref refs/tags/vX.Y.Z \
   --signer-workflow geolens-io/geolens/.github/workflows/publish.yml
 ```
-
-On AWS you can launch the free
-[GeoLens image on AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-gsitzygpjp2li)
-instead. The image's first boot starts GeoLens with Docker Compose from images already on the
-instance. [Install on AWS](https://docs.getgeolens.com/guides/quickstart/install-on-aws/) covers
-launching it.
 
 For production, read the
 [cloud deployment guide](https://docs.getgeolens.com/guides/quickstart/cloud-deployment/), which
