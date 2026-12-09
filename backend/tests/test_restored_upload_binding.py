@@ -139,7 +139,10 @@ async def test_a_dry_run_then_apply_binds_the_upload_and_replace_and_delete_foll
         dry = await _bind(dataset.id, apply=False)
         assert dry.outcome == "would_bind", dry.message
         assert "can't tell it from a table you registered" in dry.message
-        assert "a later delete or replacement destroys it" in dry.message
+        assert (
+            "a delete drops it, and a replacement keeps it only until pruning "
+            "or a version delete drops it." in dry.message
+        )
         assert await _live_format(session, dataset.id) is None
 
         applied = await _bind(dataset.id, apply=True)

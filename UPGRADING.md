@@ -347,8 +347,8 @@ then on GeoLens treats the table as its own:
 - once that version is kept, retention pruning or deleting the version drops
   its table.
 
-If the table was in fact one you registered, a later delete or replacement
-destroys it.
+If the table was in fact one you registered, a delete drops it, and a
+replacement keeps it only until pruning or a version delete drops it.
 
 The command refuses, with the reason, and exits with status 1 when:
 

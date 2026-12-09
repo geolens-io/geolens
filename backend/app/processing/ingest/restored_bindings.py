@@ -480,8 +480,8 @@ def _consequences(dataset: Any, live: Any, root: Any, *, schema: str) -> str:
 
 _NOT_YOURS = (
     " Apply it only if a GeoLens import created {relation}. If you created it "
-    "in the database and registered it, a later delete or replacement "
-    "destroys it."
+    "in the database and registered it, a delete drops it, and a replacement "
+    "keeps it only until pruning or a version delete drops it."
 )
 
 
