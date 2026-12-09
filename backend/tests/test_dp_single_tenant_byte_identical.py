@@ -226,7 +226,7 @@ class TestNoPerTenantSchemaExistsFromSingleTenantBoot:
         """No data_t_* schemas exist beyond the two init-test-db.sh fixtures."""
         from app.core.config import settings
 
-        engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        engine = create_async_engine(settings.test_database_url, poolclass=NullPool)
         try:
             async with engine.connect() as conn:
                 rows = (
@@ -254,7 +254,7 @@ class TestNoPerTenantSchemaExistsFromSingleTenantBoot:
         """No geolens_reader_t_* roles exist beyond the two init-test-db.sh fixtures."""
         from app.core.config import settings
 
-        engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        engine = create_async_engine(settings.test_database_url, poolclass=NullPool)
         try:
             async with engine.connect() as conn:
                 rows = (
@@ -307,7 +307,7 @@ class TestGucUnsetInSingleTenantDataPlane:
         monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: False)
         from app.core.config import settings
 
-        engine = create_async_engine(settings.database_url)
+        engine = create_async_engine(settings.test_database_url)
         try:
             async with engine.begin() as conn:
                 row = await conn.execute(

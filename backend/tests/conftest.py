@@ -236,9 +236,6 @@ _DISPOSE_SHARED_ENGINE_MODULES = {
     # longer traceable to one deterministic source module.
     "test_embed_tokens",
     "test_embed_token_expiry_cache",
-    # Its real-GDAL test reads the staged table through the shared engine, so
-    # a connection pooled by an earlier module's loop would fail it.
-    "test_arcgis_service_z_values",
     # The scan's advisory lock opens its own shared-engine session, without a
     # test session fixture to repoint the pool first.
     "test_orphan_scan_guard",
@@ -843,6 +840,71 @@ def _drop_test_database_if_exists(db_name: str) -> None:
         pass
     finally:
         teardown_engine.dispose()
+
+
+_ORPHAN_TEST_DB_MIN_AGE_SECONDS = 24 * 60 * 60
+
+
+def _prune_orphaned_test_databases(
+    conn,
+    *,
+    prefix: str,
+    min_age_seconds: float = _ORPHAN_TEST_DB_MIN_AGE_SECONDS,
+) -> list[str]:
+    """Drop the per-session test databases that killed runs left behind.
+
+    A database qualifies when its name starts with ``prefix`` and ends in the
+    ``_{worker_id}_{8 hex}`` suffix of `_worker_test_database_name`, nobody is
+    connected to it, and its ``PG_VERSION`` file is older than
+    ``min_age_seconds``. Age is the real guard: under NullPool a live run can
+    hold no connection between tests, and a stuck run can last hours.
+
+    ``conn`` must be an AUTOCOMMIT connection. Returns the names dropped; a
+    DROP that fails (someone connected meanwhile, a peer dropped it first) is
+    skipped.
+    """
+    candidates = (
+        conn.execute(
+            text(
+                "SELECT d.datname FROM pg_database AS d "
+                "WHERE starts_with(d.datname, :prefix) "
+                "AND d.datname ~ '_(master|gw[0-9]+)_[0-9a-f]{8}$' "
+                "AND d.datname <> current_database() "
+                "AND NOT d.datistemplate "
+                "AND NOT EXISTS ("
+                "  SELECT 1 FROM pg_stat_activity AS a WHERE a.datid = d.oid"
+                ") "
+                "AND (pg_stat_file('base/' || d.oid || '/PG_VERSION', true)).modification"
+                "  < now() - :min_age * interval '1 second'"
+            ),
+            {"prefix": prefix, "min_age": float(min_age_seconds)},
+        )
+        .scalars()
+        .all()
+    )
+    dropped = []
+    for name in candidates:
+        try:
+            conn.execute(
+                text(f"DROP DATABASE IF EXISTS {_quote_database_identifier(name)}")
+            )
+        except SQLAlchemyError:
+            continue
+        dropped.append(name)
+    return dropped
+
+
+def _prune_orphaned_test_databases_best_effort(base_name: str) -> None:
+    engine = sqlalchemy.create_engine(
+        settings.database_url_sync, isolation_level="AUTOCOMMIT"
+    )
+    try:
+        with engine.connect() as conn:
+            _prune_orphaned_test_databases(conn, prefix=base_name or "geolens_test")
+    except Exception:  # broad: housekeeping only; a role without pg_stat_file or an unreachable server must not stop the run
+        pass
+    finally:
+        engine.dispose()
 
 
 # Retry budget for transient "too many clients already" contention during
@@ -1710,6 +1772,10 @@ def _test_db_lifecycle():
         # Saturation is retried and then fails setup, so a worker never runs
         # without its database; an unreachable host skips only DB-backed tests.
         quoted_db_name = _quote_database_identifier(db_name)
+
+        # One worker is enough, and spares the server a burst of identical scans.
+        if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
+            _prune_orphaned_test_databases_best_effort(original_test_db_name)
 
         def _open_dev_engine():
             return sqlalchemy.create_engine(

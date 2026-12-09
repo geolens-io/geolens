@@ -8,8 +8,8 @@ Verifies:
      same username in SAME tenant raises.
 
 Requires:
-  - A running Postgres database with alembic migrations applied (alembic upgrade head).
-  - The test DB is the live database (POSTGRES_DB from .env.test).
+  - A running Postgres server; conftest.py creates and migrates the per-session
+    test database these tests use.
 
 These tests are NOT marked @pytest.mark.asyncio; they are owned by AnyIO
 (anyio_mode = "auto" in pyproject.toml) and run via the test_db_session fixture.
