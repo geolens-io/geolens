@@ -327,8 +327,8 @@ def sync_detailed(
      OGC API Records items endpoint -- mirrors /search/datasets.
 
     Args:
-        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated values
-            (for example, type=dataset,collection)
+        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated
+            values. Only type=dataset is listed; other types return no records.
         ids (list[str] | Unset): Record IDs as repeated or comma-separated UUID values
         external_ids (list[str] | Unset): Source-system resource identifiers as repeated or comma-
             separated values
@@ -441,8 +441,8 @@ def sync(
      OGC API Records items endpoint -- mirrors /search/datasets.
 
     Args:
-        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated values
-            (for example, type=dataset,collection)
+        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated
+            values. Only type=dataset is listed; other types return no records.
         ids (list[str] | Unset): Record IDs as repeated or comma-separated UUID values
         external_ids (list[str] | Unset): Source-system resource identifiers as repeated or comma-
             separated values
@@ -550,8 +550,8 @@ async def asyncio_detailed(
      OGC API Records items endpoint -- mirrors /search/datasets.
 
     Args:
-        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated values
-            (for example, type=dataset,collection)
+        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated
+            values. Only type=dataset is listed; other types return no records.
         ids (list[str] | Unset): Record IDs as repeated or comma-separated UUID values
         external_ids (list[str] | Unset): Source-system resource identifiers as repeated or comma-
             separated values
@@ -662,8 +662,8 @@ async def asyncio(
      OGC API Records items endpoint -- mirrors /search/datasets.
 
     Args:
-        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated values
-            (for example, type=dataset,collection)
+        type_ (list[str] | Unset): Public OGC resource types as repeated or comma-separated
+            values. Only type=dataset is listed; other types return no records.
         ids (list[str] | Unset): Record IDs as repeated or comma-separated UUID values
         external_ids (list[str] | Unset): Source-system resource identifiers as repeated or comma-
             separated values

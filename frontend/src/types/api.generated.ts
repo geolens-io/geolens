@@ -27210,7 +27210,7 @@ export interface operations {
     collection_items_collections_datasets_items_get: {
         parameters: {
             query?: {
-                /** @description Public OGC resource types as repeated or comma-separated values (for example, type=dataset,collection) */
+                /** @description Public OGC resource types as repeated or comma-separated values. Only type=dataset is listed; other types return no records. */
                 type?: string[];
                 /** @description Record IDs as repeated or comma-separated UUID values */
                 ids?: string[];

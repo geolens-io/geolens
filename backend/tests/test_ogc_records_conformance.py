@@ -15,7 +15,6 @@ Covers all 10 conformance gaps:
 
 import uuid
 from datetime import datetime
-from urllib.parse import urlparse
 
 import pytest
 from httpx import AsyncClient
@@ -350,102 +349,67 @@ async def test_records_array_query_parameters(client: AsyncClient, test_db_sessi
 
 
 @pytest.mark.anyio
-async def test_records_ids_filter_collection_resources(
-    client: AsyncClient, test_db_session
+async def test_records_never_list_collection_records(
+    client: AsyncClient, test_db_session, clean_tables
 ):
+    """A collection has no record item URL, so no Records query may list one."""
     admin_id = await _get_admin_id(test_db_session)
-    token = f"collection-ids-{uuid.uuid4().hex[:8]}"
-    requested = Collection(
-        name=f"{token} requested",
-        description="Collection selected by the OGC ids filter",
+    token = f"no-coll-{uuid.uuid4().hex[:8]}"
+    collection = Collection(
+        name=f"{token} collection",
+        description="Collection that Records must not list",
         created_by=admin_id,
     )
-    excluded = Collection(
-        name=f"{token} excluded",
-        description="Collection omitted by the OGC ids filter",
-        created_by=admin_id,
-    )
-    test_db_session.add_all([requested, excluded])
+    test_db_session.add(collection)
     await test_db_session.commit()
-    await test_db_session.refresh(requested)
+    await test_db_session.refresh(collection)
+    dataset = await _create_dataset(
+        test_db_session, admin_id=admin_id, name=f"{token} dataset"
+    )
 
     for params in (
-        {"q": token, "type": "collection", "ids": str(requested.id)},
-        {"type": "collection", "ids": str(requested.id)},
+        {},
+        {"q": token},
+        {"type": "collection"},
+        {"type": "collection", "q": token},
+        {"type": "dataset,collection"},
+        {"type": "collection", "ids": str(collection.id)},
+        {"ids": str(collection.id)},
     ):
-        resp = await client.get("/collections/datasets/items", params=params)
+        resp = await client.get(
+            "/collections/datasets/items", params={**params, "limit": 100}
+        )
 
-        assert resp.status_code == 200
+        assert resp.status_code == 200, params
         body = resp.json()
-        assert body["numberMatched"] == 1
-        assert body["numberReturned"] == 1
-        assert [feature["id"] for feature in body["features"]] == [str(requested.id)]
-        assert body["features"][0]["properties"]["type"] == "collection"
+        types = {f["properties"]["type"] for f in body["features"]}
+        assert "collection" not in types, params
+        assert str(collection.id) not in {f["id"] for f in body["features"]}, params
+        assert body["numberMatched"] == len(body["features"]), params
+
+    resp = await client.get("/collections/datasets/items", params={"q": token})
+    assert [f["id"] for f in resp.json()["features"]] == [str(dataset.id)]
 
 
 @pytest.mark.anyio
-async def test_records_explicit_collection_types_are_paginated(
+async def test_every_listed_record_resolves_at_its_item_url(
     client: AsyncClient, test_db_session, clean_tables
 ):
     admin_id = await _get_admin_id(test_db_session)
-    token = uuid.uuid4().hex[:8]
-    collections = [
-        Collection(
-            name=f"explicit-type-{token}-{index}",
-            description="Collection selected by the OGC type filter",
-            created_by=admin_id,
-        )
-        for index in range(3)
-    ]
-    test_db_session.add_all(collections)
+    token = f"resolves-{uuid.uuid4().hex[:8]}"
+    test_db_session.add(Collection(name=f"{token} collection", created_by=admin_id))
     await test_db_session.commit()
-    dataset = await _create_dataset(
-        test_db_session,
-        admin_id=admin_id,
-        name=f"explicit-type-dataset-{token}",
-    )
+    await _create_dataset(test_db_session, admin_id=admin_id, name=f"{token} one")
+    await _create_dataset(test_db_session, admin_id=admin_id, name=f"{token} two")
 
-    collection_ids = {str(collection.id) for collection in collections}
-    for resource_type, expected_types, expected_ids in (
-        ("collection", {"collection"}, collection_ids),
-        (
-            "dataset,collection",
-            {"dataset", "collection"},
-            collection_ids | {str(dataset.id)},
-        ),
-    ):
-        response = await client.get(
-            "/collections/datasets/items",
-            params={"type": resource_type, "limit": 2},
-        )
-        seen_ids: set[str] = set()
-        number_matched: int | None = None
-
-        while True:
-            assert response.status_code == 200
-            body = response.json()
-            if number_matched is None:
-                number_matched = body["numberMatched"]
-            assert body["numberMatched"] == number_matched
-            assert body["numberReturned"] == len(body["features"])
-            assert body["numberReturned"] <= 2
-            assert {
-                feature["properties"]["type"] for feature in body["features"]
-            } <= expected_types
-
-            page_ids = {feature["id"] for feature in body["features"]}
-            assert seen_ids.isdisjoint(page_ids)
-            seen_ids.update(page_ids)
-
-            next_link = _find_link(body["links"], "next")
-            if next_link is None:
-                break
-            assert len(seen_ids) < number_matched
-            parsed = urlparse(next_link["href"])
-            response = await client.get(f"{parsed.path}?{parsed.query}")
-
-        assert len(seen_ids) == number_matched
-        assert expected_ids <= seen_ids
+    for params in ({"limit": 50}, {"q": token, "limit": 50}):
+        listing = await client.get("/collections/datasets/items", params=params)
+        assert listing.status_code == 200
+        features = listing.json()["features"]
+        assert features
+        for feature in features:
+            item = await client.get(f"/collections/datasets/items/{feature['id']}")
+            assert item.status_code == 200, feature["id"]
 
 
 @pytest.mark.anyio

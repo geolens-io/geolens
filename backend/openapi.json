@@ -40449,13 +40449,13 @@
         "operationId": "collection_items_collections_datasets_items_get",
         "parameters": [
           {
-            "description": "Public OGC resource types as repeated or comma-separated values (for example, type=dataset,collection)",
+            "description": "Public OGC resource types as repeated or comma-separated values. Only type=dataset is listed; other types return no records.",
             "explode": false,
             "in": "query",
             "name": "type",
             "required": false,
             "schema": {
-              "description": "Public OGC resource types as repeated or comma-separated values (for example, type=dataset,collection)",
+              "description": "Public OGC resource types as repeated or comma-separated values. Only type=dataset is listed; other types return no records.",
               "items": {
                 "type": "string"
               },

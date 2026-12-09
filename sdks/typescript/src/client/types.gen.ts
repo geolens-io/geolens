@@ -21538,7 +21538,7 @@ export type CollectionItemsCollectionsDatasetsItemsGetData = {
         /**
          * Type
          *
-         * Public OGC resource types as repeated or comma-separated values (for example, type=dataset,collection)
+         * Public OGC resource types as repeated or comma-separated values. Only type=dataset is listed; other types return no records.
          */
         type?: Array<string>;
         /**

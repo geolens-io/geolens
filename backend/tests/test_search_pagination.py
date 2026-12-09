@@ -269,7 +269,7 @@ async def _follow_next_links(
         assert len(pages) < 10, "next links never ran out"
         target = urlsplit(href)
         # A next link stays on the route that was asked: native search and
-        # OGC Records page collections differently.
+        # OGC Records list different items.
         assert target.path.endswith(path)
         response = await client.get(f"{path}?{target.query}", headers=headers)
 
