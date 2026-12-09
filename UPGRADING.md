@@ -343,8 +343,9 @@ then on GeoLens treats the table as its own:
 - replacing the dataset's data is accepted and keeps the table as a previous
   version;
 - deleting the dataset drops the table;
+- restoring another kept version over the table is no longer refused;
 - once that version is kept, retention pruning or deleting the version drops
-  its table, and restoring it is no longer refused.
+  its table.
 
 If the table was in fact one you registered, a later delete or replacement
 destroys it.

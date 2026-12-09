@@ -398,7 +398,8 @@ def _replaced_before_the_refusal():
 async def test_a_registered_tables_version_recorded_before_1_27_is_refused(
     client: AsyncClient, test_db_session, admin_auth_header
 ) -> None:
-    """A registration's row from 1.23 to 1.26 has no format but records its data, so it is refused and the table kept."""
+    """A registration's row written by a real replace is refused even with its
+    facts and owner gone: it is still dated at the record's creation."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     table = _name("as_upload_registered")
@@ -407,11 +408,14 @@ async def test_a_registered_tables_version_recorded_before_1_27_is_refused(
     kept = _kept_names(dataset, 1, 2, 3)
     try:
         await _replace(session, dataset, admin_id, ["paris"])
-        # 1.23 to 1.26 wrote the live version's row from the dataset, with its
-        # measured facts but no columns.
+        # A non-spatial registration records no measured facts, and deleting
+        # its owner's account clears uploaded_by. uploaded_at is the one the
+        # replace wrote.
         await session.execute(
             text(
-                "UPDATE catalog.dataset_versions SET column_info = NULL "
+                "UPDATE catalog.dataset_versions SET source_filename = NULL, "
+                "file_hash = NULL, feature_count = NULL, srid = NULL, "
+                "geometry_type = NULL, column_info = NULL, uploaded_by = NULL "
                 "WHERE dataset_id = :id AND version_number = 1"
             ),
             {"id": dataset.id},

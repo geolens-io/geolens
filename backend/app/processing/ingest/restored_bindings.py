@@ -471,9 +471,10 @@ def _consequences(dataset: Any, live: Any, root: Any, *, schema: str) -> str:
         "means only that nothing recorded contradicts an upload. "
         f"{dataset.source_format!r} is the format of the file that replaced "
         "that version, the only one the dataset records. From then on GeoLens "
-        f"treats {relation} as its own: replacing or deleting the dataset, or "
-        "pruning or deleting this version once it is kept, drops the table, "
-        "and a restore over it is no longer refused."
+        f"treats {relation} as its own: deleting the dataset drops the table, "
+        "replacing its data keeps the table as a previous version that "
+        "pruning or a version delete drops, and a restore over it is no "
+        "longer refused."
     )
 
 
