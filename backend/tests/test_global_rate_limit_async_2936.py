@@ -36,13 +36,15 @@ from app.platform.ratelimit import _FallbackAnnouncingLimiter
 pytestmark = pytest.mark.anyio
 
 
-def _limiter(storage_uri: str, limit: str = "2/minute") -> _FallbackAnnouncingLimiter:
+def _limiter(
+    storage_uri: str, limit: str = "2/minute", **storage_options: object
+) -> _FallbackAnnouncingLimiter:
     return _FallbackAnnouncingLimiter(
         key_func=get_remote_address,
         default_limits=[limit],
         key_style="endpoint",
         storage_uri=storage_uri,
-        storage_options=dict(ratelimit.limiter._storage_options),
+        storage_options={**ratelimit.limiter._storage_options, **storage_options},
         in_memory_fallback_enabled=True,
     )
 
@@ -410,42 +412,62 @@ def unanswering_store() -> Iterator[int]:
         server.close()
 
 
-async def test_a_hung_store_is_bounded_and_never_blocks_the_loop(unanswering_store):
-    """The store waits its socket timeout without stalling other requests.
-
-    Against the sync storage the loop froze for the whole timeout, so the
-    ticker below saw one gap as long as the wait.
-    """
+async def test_a_hung_store_is_bounded_by_its_socket_timeout(unanswering_store):
+    """A store that never answers costs one socket timeout, then fails open."""
     limiter = _limiter(f"redis://127.0.0.1:{unanswering_store}/0", limit="100/minute")
     app = _app(limiter)
-    gaps: list[float] = []
-    stop = asyncio.Event()
 
-    async def _ticker() -> None:
-        last = time.monotonic()
-        while not stop.is_set():
-            # test-wait: ticker that exposes event-loop stalls by its gaps
-            await asyncio.sleep(0.005)
-            now = time.monotonic()
-            gaps.append(now - last)
-            last = now
-
-    ticker = asyncio.create_task(_ticker())
-    # test-wait: lets the ticker record a few ticks before the limited call starts
-    await asyncio.sleep(0.02)
     started = time.monotonic()
-    try:
-        statuses = await _statuses(app, "/plain", 1)
-    finally:
-        elapsed = time.monotonic() - started
-        stop.set()
-        await ticker
+    # 5 s is 20 times the 0.25 s socket timeout and under the ~10 s a client
+    # without one takes to give up, so only the configured timeout can end it.
+    # test-wait: hang guard that fails when the store's socket timeout is missing
+    statuses = await asyncio.wait_for(_statuses(app, "/plain", 1), 5)
 
     assert statuses == [200], "a hung store fails open, as an unreachable one does"
     assert limiter._storage_dead is True
-    assert elapsed >= ratelimit.STORAGE_SOCKET_TIMEOUT_SECONDS
-    assert elapsed < 1.5, f"the store wait was not bounded: {elapsed:.2f}s"
-    assert max(gaps) < 0.1, f"the event loop stalled for {max(gaps):.3f}s"
+    assert time.monotonic() - started >= ratelimit.STORAGE_SOCKET_TIMEOUT_SECONDS
+
+
+async def test_a_store_call_never_blocks_the_event_loop():
+    """The loop keeps serving other work while a store call waits on the network.
+
+    The store here is served from this same loop: it notes whether the
+    limiter has given up on the store yet, then drops the connection. A
+    client that blocked the loop would hold it until its socket timeout ran
+    out, so the store would first hear from it after the limiter had already
+    marked the store dead. The socket timeout is stretched so that only a
+    blocked loop, never a slow one, can reach it.
+    """
+    dead_when_served: list[bool] = []
+    limiter: _FallbackAnnouncingLimiter | None = None
+
+    async def _serve_then_drop(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.read(1)
+        dead_when_served.append(limiter._storage_dead)
+        writer.close()
+
+    store = await asyncio.start_server(_serve_then_drop, "127.0.0.1", 0)
+    port = store.sockets[0].getsockname()[1]
+    limiter = _limiter(
+        f"redis://127.0.0.1:{port}/0",
+        limit="100/minute",
+        socket_timeout=30,
+        socket_connect_timeout=30,
+    )
+    app = _app(limiter)
+    try:
+        # test-wait: hang guard only; a dropped connection fails the store call at once
+        statuses = await asyncio.wait_for(_statuses(app, "/plain", 1), 60)
+    finally:
+        store.close()
+
+    assert statuses == [200], "a failed store call fails open"
+    assert dead_when_served[:1] == [False], (
+        "the store never heard from the limiter while the loop was free"
+    )
+    assert limiter._storage_dead is True
 
 
 async def test_concurrent_checks_on_a_hung_store_all_get_normal_enforcement(

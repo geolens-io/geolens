@@ -970,8 +970,10 @@ async def test_decodes_run_on_their_own_threads_and_hold_memory_until_done(
     task = asyncio.ensure_future(images.prepare_story_image(data))
     await asyncio.to_thread(started.wait, 5)
     task.cancel()
-    # test-wait: gives the cancelled task time to finish if it wrongly released early
-    await asyncio.sleep(0.05)
+    # A task that let go on the cancel would finish within a few loop turns,
+    # with no thread or I/O to wait for.
+    for _ in range(20):
+        await asyncio.sleep(0)
     # The thread still holds the decode, so its reservation stands.
     assert not task.done()
     assert images._decode_reserved == cost
@@ -1045,7 +1047,6 @@ async def test_a_cancelled_copy_leaves_no_object_behind(
     import asyncio
     import shutil
     import threading
-    import time
 
     from app.platform.storage.provider import get_storage
 
@@ -1055,25 +1056,41 @@ async def test_a_cancelled_copy_leaves_no_object_behind(
     await _saved(client, owner, story, [_chapter(blocks=[_image_block(image["id"])])])
     before = set(await get_storage().list("stories/assets/"))
 
-    copying = threading.Event()
+    copying, release = threading.Event(), threading.Event()
+    copies = {"started": 0, "finished": 0}
+    lock = threading.Lock()
     real_copy = shutil.copy
 
-    def slow_copy(src, dst, **kwargs):
+    def held_copy(src, dst, **kwargs):
+        with lock:
+            copies["started"] += 1
         copying.set()
-        # test-wait: slow copy in a worker thread that outlasts the cancel
-        time.sleep(0.3)
-        return real_copy(src, dst, **kwargs)
+        # test-wait: hang guard only; the test lets the copies go itself
+        release.wait(60)
+        try:
+            return real_copy(src, dst, **kwargs)
+        finally:
+            with lock:
+                copies["finished"] += 1
 
-    monkeypatch.setattr(shutil, "copy", slow_copy)
+    monkeypatch.setattr(shutil, "copy", held_copy)
     task = asyncio.ensure_future(
         client.post(f"/stories/{story['id']}/duplicate", headers=owner)
     )
-    await asyncio.to_thread(copying.wait, 5)
+    await asyncio.to_thread(copying.wait, 60)
     task.cancel()
+    # A copy that abandoned its threads ends here while they are still held. A
+    # draining one is still waiting on them when the park runs out, so its
+    # expiry can only let the copies go, never fail the test.
+    # test-wait: bounded park before the held copies are let go
+    await asyncio.wait({task}, timeout=0.5)
+    release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    # test-wait: waits out the slow copy so any leaked asset would be listed
-    await asyncio.sleep(0.5)
+    with lock:
+        assert copies["finished"] == copies["started"], (
+            "the cancelled copy ended while its copies were still running"
+        )
     assert set(await get_storage().list("stories/assets/")) == before
 
 

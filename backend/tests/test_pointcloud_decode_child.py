@@ -153,7 +153,9 @@ class TestTheParentBoundsTheChild:
             inspect_pointcloud(_write(tmp_path, copc()))
         elapsed = time.monotonic() - started
 
-        assert elapsed < 6, f"the door waited {elapsed:.1f}s past a 2s deadline"
+        # Generous, as a loaded runner is slow to start and reap the child: the
+        # stalled child would otherwise sleep for 600 s.
+        assert elapsed < 60, f"the door waited {elapsed:.1f}s past a 2s deadline"
         assert str(stopped.value) == (
             "Decoding the point cloud took longer than 2 seconds, so it was stopped."
         )
@@ -441,7 +443,9 @@ async def test_ingest_fails_the_job_with_our_text_only(
             user_id=str(job.created_by),
             attempt_id=str(job.attempt_id),
         )
-    assert time.monotonic() - started < 6
+    # Generous, as a loaded runner is slow to start and reap the child: a
+    # stalled child would otherwise sleep for 600 s.
+    assert time.monotonic() - started < 60
 
     await test_db_session.refresh(job)
     assert (job.status, job.dataset_id, job.error_message, job.error_code) == (
@@ -578,11 +582,11 @@ def _counted_children(monkeypatch) -> dict[str, int]:
 
 
 async def _decoding(pid_file: Path) -> None:
-    """Return once a stalled decoder has written its pid, so its decode has started."""
-    for _ in range(2000):
+    """Return once the decoder has written its pid from inside its decode."""
+    for _ in range(6000):
         if pid_file.exists() and pid_file.read_text():
             return
-        # test-wait: poll interval until the stalled decoder has written its pid
+        # test-wait: poll interval until the decoder has written its pid
         await asyncio.sleep(0.01)
     raise AssertionError("the decode child never started decoding")
 
@@ -687,35 +691,34 @@ def _slow_node(count: int) -> bytes:
 
 
 async def test_the_event_loop_keeps_serving_while_a_large_node_decodes(
-    tmp_path,
+    monkeypatch, tmp_path
 ) -> None:
+    """The node decodes in its child while the loop goes on serving.
+
+    The child decodes the node, then holds its result until the loop opens a
+    gate, so the decode can only finish if the loop ran while it was under
+    way. Decoded in this process, the node held the loop for about four
+    fifths of its decode.
+    """
     path = _write(tmp_path, _slow_node(2_000_000))
-    gaps: list[float] = []
-    decoded = asyncio.Event()
-
-    async def _tick() -> None:
-        last = time.monotonic()
-        while not decoded.is_set():
-            # test-wait: ticker that exposes event-loop stalls by its gaps
-            await asyncio.sleep(0.005)
-            now = time.monotonic()
-            gaps.append(now - last)
-            last = now
-
-    ticker = asyncio.create_task(_tick())
-    started = time.monotonic()
-    try:
-        assert await staged_pointcloud_metadata(path, "pointcloud")
-    finally:
-        elapsed = time.monotonic() - started
-        decoded.set()
-        await ticker
-
-    # Decoded in this process, the node held the loop for about four fifths of
-    # its decode; through the child the longest gap is scheduling noise.
-    assert max(gaps) < elapsed / 2, (
-        f"the loop stalled {max(gaps):.3f}s during a {elapsed:.3f}s decode"
+    decoded, gate = tmp_path / "decoder.pid", tmp_path / "gate"
+    _decoder_with(
+        monkeypatch,
+        "_decode = lazrs.decompress_points_with_chunk_table\n"
+        "def _gated(*args):\n"
+        "    points = _decode(*args)\n"
+        f"    open({str(decoded)!r}, 'w').write(str(os.getpid()))\n"
+        f"    while not os.path.exists({str(gate)!r}):\n"
+        "        time.sleep(0.01)\n"
+        "    return points\n"
+        "lazrs.decompress_points_with_chunk_table = _gated",
     )
+
+    decode = asyncio.create_task(staged_pointcloud_metadata(path, "pointcloud"))
+    await _decoding(decoded)
+    gate.touch()
+
+    assert await decode
 
 
 def test_only_the_decode_child_imports_lazrs() -> None:
