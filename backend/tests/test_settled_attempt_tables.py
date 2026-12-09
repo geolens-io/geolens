@@ -266,7 +266,6 @@ async def test_the_purge_reads_the_staging_catalog_once(
     test_db_session, monkeypatch
 ) -> None:
     """The staging check is one hashed set, not a catalog scan per job row."""
-    from sqlalchemy.dialects import postgresql
     from sqlalchemy.sql.dml import Delete
 
     from app.core.config import settings
@@ -280,7 +279,7 @@ async def test_the_purge_reads_the_staging_catalog_once(
         if isinstance(statement, Delete):
             sql = str(
                 statement.compile(
-                    dialect=postgresql.dialect(),
+                    dialect=self.get_bind().dialect,
                     compile_kwargs={"literal_binds": True},
                 )
             )
