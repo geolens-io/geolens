@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -36,12 +37,14 @@ from tests.test_registered_relation_versions import (
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
 
 # What migration 0088 wrote for a version kept before versions recorded their
-# source: the kept table's name and size, and nothing about the data.
+# source: the kept table's name and size, nothing about the data, and the time
+# a later replacement kept it rather than the record's creation time.
 _AS_MIGRATION_0088_WROTE_IT = text(
     "UPDATE catalog.dataset_versions SET source_format = NULL, "
     "source_filename = NULL, file_hash = NULL, feature_count = NULL, srid = NULL, "
     "geometry_type = NULL, column_info = NULL, geometry_columns = NULL, "
-    "original_srid = NULL, is_3d = NULL, n_dims = NULL, uploaded_by = NULL "
+    "original_srid = NULL, is_3d = NULL, n_dims = NULL, uploaded_by = NULL, "
+    "uploaded_at = uploaded_at + interval '1 day' "
     "WHERE dataset_id = :id AND version_number = 1"
 )
 
@@ -135,6 +138,8 @@ async def test_a_dry_run_then_apply_binds_the_upload_and_replace_and_delete_foll
 
         dry = await _bind(dataset.id, apply=False)
         assert dry.outcome == "would_bind", dry.message
+        assert "can't tell it from a table you registered" in dry.message
+        assert "a later delete or replacement destroys it" in dry.message
         assert await _live_format(session, dataset.id) is None
 
         applied = await _bind(dataset.id, apply=True)
@@ -146,6 +151,7 @@ async def test_a_dry_run_then_apply_binds_the_upload_and_replace_and_delete_foll
             "relation": f"data.{dataset.table_name}",
             "version_number": 3,
             "restored_from_version": 1,
+            "migrated_version": 1,
             "as_upload": "geojson",
         }
 
@@ -170,43 +176,210 @@ async def test_a_dry_run_then_apply_binds_the_upload_and_replace_and_delete_foll
         await _cleanup(session, dataset)
 
 
+def _on_version(number: int, assignment: str) -> list[str]:
+    return [
+        f"UPDATE catalog.dataset_versions SET {assignment} "
+        f"WHERE dataset_id = :id AND version_number = {number}"
+    ]
+
+
+# The table under the dataset's name, moved aside.
+_MOVE_TABLE = 'ALTER TABLE "data"."{table}" RENAME TO "{table}_moved"'
+
+# Each: the statements that make the history disagree, and the outcome.
 _NOT_FROM_A_MIGRATED_VERSION = {
-    # A row GeoLens wrote from the dataset records the data it held.
-    "registration_recorded": (
-        "UPDATE catalog.dataset_versions SET feature_count = 1 "
-        "WHERE dataset_id = :id AND version_number = 1"
+    # One recorded fact on the root is enough to show GeoLens wrote it from
+    # the dataset, as it writes a registered table's version.
+    "fact_feature_count_zero": (
+        _on_version(1, "feature_count = 0"),
+        "registration_recorded",
     ),
-    "not_restored": (
-        "UPDATE catalog.dataset_versions SET restored_from_version = NULL "
-        "WHERE dataset_id = :id AND version_number = 3"
+    "fact_srid": (_on_version(1, "srid = 4326"), "registration_recorded"),
+    "fact_geometry_type": (
+        _on_version(1, "geometry_type = 'Point'"),
+        "registration_recorded",
+    ),
+    "fact_column_info": (
+        _on_version(1, "column_info = '[]'::jsonb"),
+        "registration_recorded",
+    ),
+    "fact_column_info_json_null": (
+        _on_version(1, "column_info = 'null'::jsonb"),
+        "registration_recorded",
+    ),
+    "fact_uploaded_by": (
+        _on_version(
+            1,
+            "uploaded_by = (SELECT id FROM catalog.users WHERE username = 'admin')",
+        ),
+        "registration_recorded",
+    ),
+    "fact_source_filename": (
+        _on_version(1, "source_filename = 'parcels.shp'"),
+        "registration_recorded",
+    ),
+    "fact_file_hash": (
+        _on_version(1, f"file_hash = '{'a' * 64}'"),
+        "registration_recorded",
+    ),
+    # Every fact gone, as a registration's row is once its owner's account is
+    # deleted, but dated at the record's creation as GeoLens dates it.
+    "dated_at_the_records_creation": (
+        _on_version(
+            1,
+            "uploaded_at = (SELECT r.created_at FROM catalog.records r "
+            "JOIN catalog.datasets d ON d.record_id = r.id WHERE d.id = :id)",
+        ),
+        "registration_recorded",
+    ),
+    "root_with_a_format": (
+        _on_version(1, "source_format = 'shapefile'"),
+        "not_migrated",
+    ),
+    "root_row_missing": (
+        [
+            "DELETE FROM catalog.dataset_versions "
+            "WHERE dataset_id = :id AND version_number = 1"
+        ],
+        "chain_broken",
+    ),
+    "restore_loop": (_on_version(1, "restored_from_version = 3"), "chain_broken"),
+    "not_restored": (_on_version(3, "restored_from_version = NULL"), "not_restored"),
+    "live_row_missing": (
+        [
+            "DELETE FROM catalog.dataset_versions "
+            "WHERE dataset_id = :id AND version_number = 3"
+        ],
+        "changed",
     ),
     "binding_not_upload": (
-        "UPDATE catalog.datasets SET source_format = NULL WHERE id = :id"
+        ["UPDATE catalog.datasets SET source_format = NULL WHERE id = :id"],
+        "binding_not_upload",
+    ),
+    "not_a_feature_table": (
+        [
+            "UPDATE catalog.records SET record_type = 'raster_dataset' "
+            "WHERE id = (SELECT record_id FROM catalog.datasets WHERE id = :id)"
+        ],
+        "not_feature_table",
+    ),
+    "vacant_name": ([_MOVE_TABLE], "relation_missing"),
+    "view": (
+        [
+            _MOVE_TABLE,
+            'CREATE VIEW "data"."{table}" AS SELECT * FROM "data"."{table}_moved"',
+        ],
+        "relation_not_table",
+    ),
+    "materialized_view": (
+        [
+            _MOVE_TABLE,
+            'CREATE MATERIALIZED VIEW "data"."{table}" AS '
+            'SELECT * FROM "data"."{table}_moved"',
+        ],
+        "relation_not_table",
     ),
 }
 
 
-@pytest.mark.parametrize("reason", sorted(_NOT_FROM_A_MIGRATED_VERSION))
+@pytest.mark.parametrize("case", sorted(_NOT_FROM_A_MIGRATED_VERSION))
 async def test_a_dataset_not_restored_from_a_migrated_version_is_refused(
-    client: AsyncClient, test_db_session, admin_auth_header, reason: str
+    client: AsyncClient, test_db_session, admin_auth_header, case: str
 ) -> None:
     """Each refusal names its reason and changes nothing, with or without --apply."""
+    session = test_db_session
+    statements, outcome = _NOT_FROM_A_MIGRATED_VERSION[case]
+    dataset = await _upload_restored_from_a_migrated_version(
+        client, admin_auth_header, session
+    )
+    table = dataset.table_name
+    try:
+        for statement in statements:
+            await session.execute(
+                text(statement.format(table=table)), {"id": dataset.id}
+            )
+        await session.commit()
+        before = await _version_formats(session, dataset.id)
+
+        for apply in (False, True):
+            result = await _bind(dataset.id, apply=apply)
+            assert result.outcome == outcome, result.message
+            assert result.message
+        assert await _version_formats(session, dataset.id) == before
+        assert await _audits(session, dataset.id, "dataset.binding_repair") == []
+    finally:
+        await _drop_all(session, table, f"{table}_moved")
+        await _cleanup(session, dataset)
+
+
+async def _version_formats(session, dataset_id) -> dict[int, str | None]:
+    await session.rollback()
+    rows = await session.execute(
+        text(
+            "SELECT version_number, source_format FROM catalog.dataset_versions "
+            "WHERE dataset_id = :id"
+        ),
+        {"id": dataset_id},
+    )
+    return dict(rows.all())
+
+
+async def test_an_unknown_dataset_is_not_found() -> None:
+    for apply in (False, True):
+        result = await _bind(uuid.uuid4(), apply=apply)
+        assert result.outcome == "not_found", result.message
+
+
+async def test_a_held_dataset_answers_locked_and_changes_nothing(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """--apply takes the dataset's row lock like a restore or delete and gives up
+    without writing; a dry run takes no lock, so it still answers."""
     session = test_db_session
     dataset = await _upload_restored_from_a_migrated_version(
         client, admin_auth_header, session
     )
     try:
         await session.execute(
-            text(_NOT_FROM_A_MIGRATED_VERSION[reason]), {"id": dataset.id}
+            text("SELECT 1 FROM catalog.datasets WHERE id = :id FOR UPDATE"),
+            {"id": dataset.id},
         )
-        await session.commit()
-
-        for apply in (False, True):
-            result = await _bind(dataset.id, apply=apply)
-            assert result.outcome == reason, result.message
-            assert result.message
+        result = await _bind(dataset.id, apply=True)
+        assert result.outcome == "locked", result.message
+        dry = await _bind(dataset.id, apply=False)
+        assert dry.outcome == "would_bind", dry.message
+        await session.rollback()
         assert await _live_format(session, dataset.id) is None
         assert await _audits(session, dataset.id, "dataset.binding_repair") == []
+    finally:
+        await _cleanup(session, dataset)
+
+
+async def test_a_dataset_deleted_before_the_locks_is_not_found(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """The read under the locks finds no dataset and answers not_found, writing nothing."""
+    from app.processing.ingest import restored_bindings
+
+    session = test_db_session
+    dataset = await _upload_restored_from_a_migrated_version(
+        client, admin_auth_header, session
+    )
+    real = restored_bindings._dataset_for_upload
+    reads: list[int] = []
+
+    async def _gone_on_the_second_read(db, dataset_id):
+        reads.append(1)
+        return await real(db, dataset_id) if len(reads) == 1 else None
+
+    try:
+        with patch.object(
+            restored_bindings, "_dataset_for_upload", _gone_on_the_second_read
+        ):
+            result = await _bind(dataset.id, apply=True)
+        assert result.outcome == "not_found", result.message
+        assert len(reads) == 2
+        assert await _live_format(session, dataset.id) is None
     finally:
         await _cleanup(session, dataset)
 
@@ -295,12 +468,12 @@ async def test_the_command_changes_nothing_without_apply(
     try:
         dry = _run_command("--as-upload", str(dataset.id))
         assert dry.returncode == 0, dry.stderr
-        assert "\nWould record live version 3," in dry.stdout, dry.stdout
+        assert "\nWould record live version 3 as" in dry.stdout, dry.stdout
         assert await _live_format(session, dataset.id) is None
 
         applied = _run_command("--as-upload", str(dataset.id), "--apply")
         assert applied.returncode == 0, applied.stderr
-        assert "\nRecorded live version 3," in applied.stdout, applied.stdout
+        assert "\nRecorded live version 3 as" in applied.stdout, applied.stdout
         assert await _live_format(session, dataset.id) == "geojson"
     finally:
         await _cleanup(session, dataset)
@@ -311,3 +484,12 @@ async def test_apply_without_a_dataset_is_refused() -> None:
     result = _run_command("--apply")
     assert result.returncode == 2
     assert "--apply goes with --as-upload" in result.stderr
+
+
+async def test_a_refusal_exits_1(client: AsyncClient) -> None:
+    """The command exits 1 with the reason when it refuses."""
+    # The client fixture points the staging directory at a writable path.
+    missing = uuid.uuid4()
+    result = _run_command("--as-upload", str(missing))
+    assert result.returncode == 1, result.stdout
+    assert f"No dataset has the id {missing}." in result.stdout
