@@ -37,6 +37,7 @@ and releases use semantic versioning.
 - Each Download and Copy URL button on a dataset's Access tab now names the row it belongs to ("Download GeoParquet", "Copy GeoParquet URL"), and Change History shows a readable label for refresh, upload, feature-edit and export events instead of the raw event name.
 - Dashed lines now draw dashed in the map legend, and a deleted dataset no longer reappears in the catalog on the next visit.
 - The "map changed in another session" toast stays until it is dismissed, and the builder's Filters pill no longer overlaps the coordinate readout.
+- `configure-runtime-db-role.sh` now removes the temporary membership it grants the provider admin, or the migration role, in the runtime role when the admin holds ADMIN through another role, as on Amazon RDS. Before, the revoke named the wrong grantor, printed `has not been granted membership ... by role`, and left the membership in place. It also puts back the options of an existing migration-role membership that its grant changed. If a change still can't be undone, the script prints a warning with the SQL to run and finishes. An install that already ran the script on Amazon RDS keeps the old membership: RUNBOOK lists the query that finds it and the `REVOKE` the master user runs once.
 
 ## [1.36.0] - 2026-12-06
 

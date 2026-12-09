@@ -530,7 +530,28 @@ that authority to grant the runtime reader transition. It likewise preserves
 the automatic ADMIN-only membership on a runtime role it creates, enables SET
 through a separate grant only inside the reconciliation transaction, and
 revokes that grant before commit so only the original SET=false ADMIN authority
-remains. Start runtime services only after that command succeeds. Provider
+remains. Where the admin holds ADMIN through another role, as on Amazon RDS,
+PostgreSQL records that role (RDS records `rdsadmin`) as the grantor; the
+script removes the grant with a plain `REVOKE` and puts back the options of any
+membership its grant changed. If that fails, the script warns which membership
+is left, prints the SQL to fix it, and commits anyway: the leftover lets a
+privileged role act as the runtime role, never the reverse.
+
+An install that ran an earlier version of this script on Amazon RDS kept that
+grant, and later runs don't report it. List the runtime role's members:
+
+```sql
+SELECT pg_get_userbyid(member) AS member, pg_get_userbyid(grantor) AS grantor,
+       admin_option, inherit_option, set_option
+FROM pg_auth_members
+WHERE roleid = 'geolens_app'::regrole;
+```
+
+If the master user appears with grantor `rdsadmin` and `set_option` true,
+connect as the master user and run `REVOKE geolens_app FROM <master_user>;`.
+Use your `GEOLENS_RUNTIME_DB_ROLE` in place of `geolens_app`.
+
+Start runtime services only after the reconciliation script succeeds. Provider
 snapshot/PITR restore normally preserves the database-scoped marker; a globals
 backup preserves it as a role comment. After any logical restore, rerun the
 same script before restarting writers, using the explicit rebind procedure
