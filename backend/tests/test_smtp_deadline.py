@@ -40,7 +40,10 @@ async def test_deadline_aborts_continuation_replies_and_joins_the_worker(
     monkeypatch.setattr(smtp, "_SocketAbort", TrackedAbort)
     monkeypatch.setattr(smtplib, "SMTP", TrackedSMTP)
     with SMTPTransport(
-        greeting=phase == "greeting", data=phase == "data", continuation=True
+        greeting=phase == "greeting",
+        data=phase == "data",
+        continuation=True,
+        fail_safe=10,
     ) as transport:
         transport.configure(monkeypatch)
         deadline = time.monotonic() + 0.25
@@ -49,7 +52,7 @@ async def test_deadline_aborts_continuation_replies_and_joins_the_worker(
         entered = transport.greeting if phase == "greeting" else transport.data
         try:
             assert await asyncio.to_thread(entered.wait, 1)
-            # test-wait: hang guard only; the peer is held, so only the deadline abort ends the send
+            # test-wait: hang guard only; the gate's 10 s fail-safe ends a send whose abort broke
             done, _ = await asyncio.wait({task}, timeout=30)
         finally:
             transport.release_greeting.set()
@@ -57,6 +60,9 @@ async def test_deadline_aborts_continuation_replies_and_joins_the_worker(
             result = await asyncio.gather(task, return_exceptions=True)
 
         assert done, "continuation replies must not keep the SMTP worker alive"
+        # The peer held its gate until the send had ended, so the deadline
+        # abort, not the fail-safe or a completed exchange, ended it.
+        assert not transport.gate_expired, "the deadline never aborted the send"
         assert isinstance(result[0], OSError)
         assert not transport.messages
         assert len(workers) == 1
@@ -68,17 +74,17 @@ async def test_deadline_aborts_continuation_replies_and_joins_the_worker(
 
 async def test_a_live_send_can_succeed_near_its_deadline(monkeypatch):
     await warm_up_smtp_send(monkeypatch)
-    with SMTPTransport(data=True) as transport:
+    with SMTPTransport(data=True, fail_safe=30) as transport:
         transport.configure(monkeypatch)
         with notification_deadline(time.monotonic() + 5):
             task = asyncio.create_task(smtp.send_email(MESSAGE))
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
-            # The deadline runs on real timers. Holding the peer for a fifth of
-            # it catches an abort that fires early and still leaves seconds
-            # before the real deadline for a slow runner to finish the send.
-            # test-wait: holds the peer at DATA for 1 s of the 5 s deadline
-            await asyncio.sleep(1)
+            # The deadline runs on real timers. Holding the peer for 70% of it
+            # catches an abort that fires early and leaves 1.5 s for a slow
+            # runner to finish the send; the fail-safe outlasts the deadline.
+            # test-wait: holds the peer at DATA for 3.5 s of the 5 s deadline
+            await asyncio.sleep(3.5)
             pending = not task.done()
         finally:
             transport.release_data.set()
@@ -95,7 +101,7 @@ async def test_deadline_aborts_a_tls_handshake_after_socket_ownership_transfer(
 
     await warm_up_smtp_send(monkeypatch)
     open_socket = smtp._open_deadline_socket
-    with SMTPTransport(greeting=True) as transport:
+    with SMTPTransport(greeting=True, fail_safe=10) as transport:
         transport.configure(monkeypatch)
         monkeypatch.setattr(settings, "smtp_port", 465)
 
@@ -107,12 +113,13 @@ async def test_deadline_aborts_a_tls_handshake_after_socket_ownership_transfer(
             task = asyncio.create_task(smtp.send_email(MESSAGE))
         try:
             assert await asyncio.to_thread(transport.greeting.wait, 1)
-            # test-wait: hang guard only; the peer is held, so only the deadline abort ends the handshake
+            # test-wait: hang guard only; the gate's 10 s fail-safe ends a handshake whose abort broke
             done, _ = await asyncio.wait({task}, timeout=30)
         finally:
             transport.release_greeting.set()
             result = await asyncio.gather(task, return_exceptions=True)
         assert done, "aborting the original socket must also interrupt SSL handshake"
+        assert not transport.gate_expired, "the deadline never aborted the handshake"
         assert isinstance(result[0], OSError)
         assert not transport.messages
 
@@ -165,19 +172,21 @@ async def test_abort_before_worker_start_prevents_smtp_construction(monkeypatch)
 
 
 async def test_cancellation_aborts_and_drains_an_active_deadline_send(monkeypatch):
-    with SMTPTransport(data=True) as transport:
+    with SMTPTransport(data=True, fail_safe=10) as transport:
         transport.configure(monkeypatch)
-        with notification_deadline(time.monotonic() + 10):
+        # Past the gate's fail-safe, so only the cancel can abort the send.
+        with notification_deadline(time.monotonic() + 60):
             task = asyncio.create_task(smtp.send_email(MESSAGE))
         try:
             assert await asyncio.to_thread(transport.data.wait, 1)
             task.cancel()
-            # test-wait: hang guard only; the peer is held, so only the cancel's abort ends the send
+            # test-wait: hang guard only; the gate's 10 s fail-safe ends a send the cancel didn't abort
             done, _ = await asyncio.wait({task}, timeout=30)
         finally:
             transport.release_data.set()
             result = await asyncio.gather(task, return_exceptions=True)
         assert done
+        assert not transport.gate_expired, "the cancel never aborted the send"
         assert isinstance(result[0], asyncio.CancelledError)
         assert not transport.messages
 

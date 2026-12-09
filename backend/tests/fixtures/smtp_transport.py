@@ -8,7 +8,15 @@ import time
 class SMTPTransport(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
-    def __init__(self, *, greeting=False, data=False, continuation=False, fail=False):
+    def __init__(
+        self,
+        *,
+        greeting=False,
+        data=False,
+        continuation=False,
+        fail=False,
+        fail_safe=1.5,
+    ):
         self.greeting = threading.Event()
         self.data = threading.Event()
         self.release_greeting = threading.Event()
@@ -19,8 +27,12 @@ class SMTPTransport(socketserver.ThreadingTCPServer):
             self.release_data.set()
         self.continuation = continuation
         self.fail = fail
+        self.fail_safe = fail_safe
         self.messages = []
         self.connections = 0
+        # Set when a gate gave up waiting for its release, so a test can tell
+        # a send its abort ended from one the fail-safe let through.
+        self.gate_expired = False
         super().__init__(("127.0.0.1", 0), _SMTPHandler)
         self.thread = threading.Thread(
             target=self.serve_forever, kwargs={"poll_interval": 0.01}
@@ -69,9 +81,13 @@ async def warm_up_smtp_send(monkeypatch):
 class _SMTPHandler(socketserver.StreamRequestHandler):
     def _gate(self, entered, release, code):
         entered.set()
-        # A finite fail-safe also lets a missing-abort mutant finish for assertion.
-        until = time.monotonic() + 1.5
-        while not release.wait(0.01) and time.monotonic() < until:
+        # A finite fail-safe lets a send with a broken abort finish, so the
+        # test fails on its assertions instead of hanging.
+        until = time.monotonic() + self.server.fail_safe
+        while not release.wait(0.01):
+            if time.monotonic() >= until:
+                self.server.gate_expired = True
+                return
             if self.server.continuation:
                 self.wfile.write(f"{code}-still waiting\r\n".encode())
 
