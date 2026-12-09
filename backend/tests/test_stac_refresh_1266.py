@@ -2289,6 +2289,9 @@ class TestDispatch:
             )
         assert resp.status_code == 409, resp.text
         assert resp.json()["detail"]["code"] == "dataset_busy"
+        assert resp.json()["detail"]["message"].startswith(
+            "A refresh, replacement or restore is running"
+        )
 
     async def test_a_binding_with_no_item_href_cannot_be_refreshed(
         self, client, admin_auth_header, test_db_session

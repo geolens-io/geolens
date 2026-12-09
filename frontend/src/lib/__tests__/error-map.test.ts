@@ -254,6 +254,17 @@ describe('API error localization boundary', () => {
     expect(
       classifyApiError(
         {
+          code: 'dataset_busy',
+          message:
+            'A refresh, replacement or restore is running for this dataset. Wait for it to finish, then try again.',
+        },
+        409,
+      ),
+    ).toEqual({ key: 'errors.datasetRunBusy' });
+
+    expect(
+      classifyApiError(
+        {
           code: 'review_superseded',
           message: 'The dataset changed after this replacement was held. Upload the file again.',
         },

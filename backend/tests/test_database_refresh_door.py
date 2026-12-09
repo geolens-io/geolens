@@ -215,3 +215,22 @@ async def test_the_publication_fence_reads_a_database_fingerprint(
         )
     assert raised.value.code == "source_changed"
     await test_db_session.rollback()
+
+
+async def test_refresh_refused_while_another_run_holds_the_dataset(
+    client: AsyncClient, editor_auth_header, configured, deferred, test_db_session
+):
+    dataset = await _database_dataset(client, editor_auth_header, test_db_session)
+    first = await client.post(
+        f"/datasets/{dataset.id}/refresh", headers=editor_auth_header
+    )
+    assert first.status_code == 202, first.text
+
+    second = await client.post(
+        f"/datasets/{dataset.id}/refresh", headers=editor_auth_header
+    )
+
+    assert second.status_code == 409, second.text
+    detail = second.json()["detail"]
+    assert detail["code"] == "dataset_busy"
+    assert detail["message"].startswith("A refresh, replacement or restore is running")

@@ -1715,6 +1715,9 @@ class TestDispatchCreatesTheRun:
 
         assert refused.status_code == 409, refused.text
         assert refused.json()["detail"]["code"] == "dataset_busy"
+        # What holds the dataset here is another replacement, not a refresh.
+        message = refused.json()["detail"]["message"]
+        assert message.startswith("A refresh, replacement or restore is running")
 
         # Exactly one run, and the refused job stays committable later.
         runs, total = await list_runs_for_dataset(test_db_session, dataset.id)

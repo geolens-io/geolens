@@ -900,7 +900,7 @@
     },
     "refresh": {
       "action": "从数据源刷新",
-      "busyHint": "刷新已在进行中。请查看下方的刷新历史。",
+      "busyHint": "刷新、替换或恢复已在进行中。请查看下方的刷新历史。",
       "featureEditBlockedHint": "请在刷新前完成编辑或取消选中要素。",
       "dialogTitle": "从数据源刷新",
       "dialogDescription": "从最初导入的位置重新拉取此数据集的数据。在新数据就绪之前，数据集会继续提供当前数据。",

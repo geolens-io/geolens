@@ -374,6 +374,7 @@
     "duplicateSource": "来自此数据源的数据集已注册（{{title}}）。",
     "duplicateSourceImporting": "此数据源正在导入中。请等待该导入完成，然后刷新它创建的数据集。",
     "refreshDatasetBusy": "此数据集已有刷新任务正在运行。请等待其完成后再试。",
+    "datasetRunBusy": "此数据集正在进行其他刷新、替换或恢复。请等待其完成后再试。",
     "refreshReviewSuperseded": "此替换被暂缓后，数据集已发生变化。请重新上传文件。",
     "refreshOriginChanged": "在此刷新排队期间，该数据集的数据源发生了变化。请检查数据源后重试。",
     "refreshOriginUnavailable": "此数据集的数据源绑定不完整，因此无法自动刷新。请重新导入或重新注册数据源以修复此问题。",

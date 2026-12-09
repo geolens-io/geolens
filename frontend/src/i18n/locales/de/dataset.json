@@ -938,7 +938,7 @@
     },
     "refresh": {
       "action": "Von der Quelle aktualisieren",
-      "busyHint": "Es läuft bereits eine Aktualisierung. Siehe Aktualisierungsverlauf unten.",
+      "busyHint": "Es läuft bereits eine Aktualisierung, ein Ersetzen oder eine Wiederherstellung. Siehe Aktualisierungsverlauf unten.",
       "featureEditBlockedHint": "Schließen Sie die Bearbeitung ab oder heben Sie die Auswahl des Features auf, bevor Sie aktualisieren.",
       "dialogTitle": "Von der Quelle aktualisieren",
       "dialogDescription": "Die Daten dieses Datensatzes werden erneut von der ursprünglichen Importquelle abgerufen. Der Datensatz liefert weiterhin seine aktuellen Daten, bis die neuen Daten bereit sind.",
