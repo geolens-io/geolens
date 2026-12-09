@@ -112,10 +112,11 @@ class TestGeojsonNameEndToEnd:
         self, test_db_session, monkeypatch, tmp_path
     ):
         document = await self._export_projected(
-            test_db_session, monkeypatch, tmp_path, target_srs="EPSG:3857"
+            test_db_session, monkeypatch, tmp_path, target_srs="EPSG:32618"
         )
-        x, _y = document["features"][0]["geometry"]["coordinates"][:2]
-        assert x == pytest.approx(-8293302.06, abs=1.0)
+        x, y = document["features"][0]["geometry"]["coordinates"][:2]
+        assert x == pytest.approx(541891.55, abs=1.0)
+        assert y == pytest.approx(4566630.56, abs=1.0)
 
 
 @pytest.mark.requires_ogr2ogr

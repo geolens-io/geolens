@@ -19,7 +19,8 @@ and releases use semantic versioning.
 - GeoJSON export now writes WGS 84 longitude and latitude (EPSG:4326), as
   RFC 7946 requires, when the request names no `target_crs`. Before, a dataset
   stored in another CRS came out in that CRS. A request that names a
-  `target_crs` still gets that CRS.
+  `target_crs` still gets that CRS, so a caller who wants the old projected
+  output passes the dataset's CRS as `target_crs`.
 
 ### Fixed
 
