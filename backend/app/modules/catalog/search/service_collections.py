@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-from collections.abc import Sequence
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,11 +20,10 @@ async def search_collections(
     *,
     limit: int = 10,
     offset: int = 0,
-    collection_ids: Sequence[uuid.UUID] | None = None,
 ) -> list[dict]:
-    """Search collections by text/ID and return with visible member counts.
+    """Search collections by text and return with visible member counts.
 
-    When q and collection_ids are absent, returns all collections (up to limit).
+    When q is absent, returns all collections (up to limit).
     """
     coll_stmt = (
         select(Collection)
@@ -43,8 +40,6 @@ async def search_collections(
                 func.lower(func.coalesce(Collection.description, "")).like(q_like),
             )
         )
-    if collection_ids is not None:
-        coll_stmt = coll_stmt.where(Collection.id.in_(collection_ids))
     coll_result = await session.execute(coll_stmt)
     collections = coll_result.scalars().all()
 
@@ -89,8 +84,6 @@ async def search_collections(
 async def count_collections(
     session: AsyncSession,
     q: str,
-    *,
-    collection_ids: Sequence[uuid.UUID] | None = None,
 ) -> int:
     """Page-independent total for ``numberMatched``; mirrors ``search_collections``
     filters exactly (no LIMIT, no visibility filter on Collection rows)."""
@@ -103,6 +96,4 @@ async def count_collections(
                 func.lower(func.coalesce(Collection.description, "")).like(q_like),
             )
         )
-    if collection_ids is not None:
-        count_stmt = count_stmt.where(Collection.id.in_(collection_ids))
     return (await session.execute(count_stmt)).scalar_one()

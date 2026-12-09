@@ -163,7 +163,6 @@ async def _handle_search(
     params: SearchQueryParams,
     *,
     record_ids: tuple[uuid.UUID, ...] | None = None,
-    collection_ids: tuple[uuid.UUID, ...] | None = None,
     external_ids: tuple[str, ...] | None = None,
     resource_types: frozenset[str] | None = None,
     extra_pagination_params: dict[str, str | list[str]] | None = None,
@@ -171,10 +170,9 @@ async def _handle_search(
 ) -> OGCFeatureCollectionResponse:
     """Parse parameters, run search, and return OGC FeatureCollection.
 
-    With ``page_collections`` (OGC API Records), matching collections follow
-    the datasets in one sequence sliced by ``offset`` and ``limit``, so no
-    page holds more than ``limit`` items. Without it, the catalog's own
-    search adds up to five matching collections to its first page.
+    With ``page_collections`` (OGC API Records), only dataset records are
+    listed, since a collection has no record item URL. Without it, the
+    catalog's own search adds up to five matching collections to page 0.
     """
     public_api_url = await get_public_api_url(db, request=request)
     # Raster/VRT raster_tiles assets are served at the
@@ -217,7 +215,7 @@ async def _handle_search(
         # skip both reads.
         semantic_enabled_for_key = await SEMANTIC_SEARCH_ENABLED.get(db)
         cache_key = search_cache.build_cache_key(
-            # Records pages collections differently, so it can't share entries.
+            # Records lists no collections, so it can't share entries.
             endpoint="records" if page_collections else "search",
             filters=filters,
             user_roles=user_roles,
@@ -285,43 +283,19 @@ async def _handle_search(
         for d in datasets
     ]
 
-    collection_type_requested = bool(
-        resource_types is not None and "collection" in resource_types
-    )
-    text_search_requested = bool(params.q and params.q.strip())
-
-    # Collections are surfaced for text searches, explicit collection IDs, or
-    # an explicit public collection type when the request is not scoped to an
-    # internal record type or collection membership.
+    # The catalog's own text search adds up to five collections to page 0.
+    # Records lists none: a collection has no record item URL.
+    page0_collection_cap = 5
     collections_in_scope = bool(
-        (
-            text_search_requested
-            or collection_ids is not None
-            or collection_type_requested
-        )
+        not page_collections
+        and params.q
+        and params.q.strip()
         and not params.collection_id
-        and (resource_types is None or "collection" in resource_types)
     )
     collections_applicable = collections_in_scope and not params.record_type
-    collections_paginated = bool(
-        collections_applicable
-        and (
-            page_collections or collection_type_requested or collection_ids is not None
-        )
-    )
-
-    # The catalog's own text search adds up to five collections to page 0.
-    # Records and explicit collection filters page collections after the
-    # datasets, counted in the total and the next link.
-    page0_collection_cap = 5
 
     async def _collection_total() -> int:
-        count = await count_collections(
-            db, params.q or "", collection_ids=collection_ids
-        )
-        if collection_type_requested or collection_ids is not None:
-            return count
-        return min(count, page0_collection_cap)
+        return min(await count_collections(db, params.q or ""), page0_collection_cap)
 
     collection_total = await _collection_total() if collections_applicable else 0
 
@@ -335,15 +309,7 @@ async def _handle_search(
         if collections_in_scope:
             matched_all_types += await _collection_total()
 
-    if collections_paginated:
-        # Collections follow the datasets counted.
-        collection_offset = max(0, params.offset - dataset_page.counted)
-        collection_limit = max(
-            0, min(params.limit - len(features), collection_total - collection_offset)
-        )
-    else:
-        collection_limit = page0_collection_cap if params.offset == 0 else 0
-        collection_offset = 0
+    collection_limit = page0_collection_cap if params.offset == 0 else 0
 
     if collections_applicable and collection_limit:
         coll_results = await search_collections(
@@ -352,8 +318,7 @@ async def _handle_search(
             user,
             user_roles,
             limit=collection_limit,
-            offset=collection_offset,
-            collection_ids=collection_ids,
+            offset=0,
         )
         for coll in coll_results:
             features.append(collection_search_feature(coll, public_api_url))
@@ -391,10 +356,7 @@ async def _handle_search(
         ),
     ]
 
-    pagination_total = total + collection_total if collections_paginated else total
-    if collections_paginated and len(datasets) < params.limit:
-        pagination_total = dataset_page.counted + collection_total
-    if params.offset + params.limit < pagination_total:
+    if params.offset + params.limit < total:
         links.append(
             OGCRecordLink(
                 rel="next",
@@ -429,8 +391,7 @@ async def _handle_search(
         timeStamp=datetime.now(timezone.utc)
         .isoformat(timespec="seconds")
         .replace("+00:00", "Z"),
-        # Stable across pages; explicitly selected
-        # collections are counted and paginated with datasets.
+        # Stable across pages.
         numberMatched=total + collection_total,
         numberMatchedAllTypes=matched_all_types,
         numberReturned=len(features),
@@ -1176,8 +1137,8 @@ async def collection_items(
         default_factory=list,
         alias="type",
         description=(
-            "Public OGC resource types as repeated or comma-separated values "
-            "(for example, type=dataset,collection)"
+            "Public OGC resource types as repeated or comma-separated values. "
+            "Only type=dataset is listed; other types return no records."
         ),
     ),
     ids: list[str] = Query(
@@ -1235,10 +1196,6 @@ async def collection_items(
         matching_ids = set.intersection(*identifier_sets)
         record_ids = tuple(sorted(matching_ids, key=str))
 
-    collection_ids = parsed_ids
-    if legacy_external_id is not None or parsed_external_ids is not None:
-        collection_ids = ()
-
     # Only the public Records type "dataset" is an accepted OGC resource type;
     # internal storage subtypes stay reachable via record_type instead.
     if resource_types is not None and "dataset" not in resource_types:
@@ -1273,7 +1230,6 @@ async def collection_items(
         request,
         effective_params,
         record_ids=record_ids,
-        collection_ids=collection_ids,
         external_ids=parsed_external_ids,
         resource_types=resource_types,
         extra_pagination_params=pagination_params,

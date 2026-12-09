@@ -1,4 +1,4 @@
-"""OGC Records items pages hold at most ``limit`` items, collections included."""
+"""OGC Records items pages hold at most ``limit`` dataset items."""
 
 import uuid
 from urllib.parse import urlsplit
@@ -49,32 +49,18 @@ async def test_text_search_pages_stay_within_limit_and_cover_every_match(
     ids = [f["id"] for p in pages for f in p["features"]]
     assert all(len(p["features"]) <= limit for p in pages)
     assert all(p["numberReturned"] == len(p["features"]) for p in pages)
-    assert len(ids) == len(set(ids)) == 7
-    assert {p["numberMatched"] for p in pages} == {7}
+    assert len(ids) == len(set(ids)) == 4
+    assert {p["numberMatched"] for p in pages} == {4}
 
 
-async def test_explicit_collection_type_pages_stay_within_limit(
-    client: AsyncClient, test_db_session
-):
-    token = await _seed(test_db_session, datasets=3, collections=4)
-    pages = await _walk(client, {"q": token, "limit": 2, "type": "dataset,collection"})
-
-    ids = [f["id"] for p in pages for f in p["features"]]
-    assert all(len(p["features"]) <= 2 for p in pages)
-    assert len(ids) == len(set(ids)) == 7
-    assert {p["numberMatched"] for p in pages} == {7}
-
-
-async def test_text_search_surfaces_at_most_five_collections(
+async def test_catalog_search_surfaces_at_most_five_collections(
     client: AsyncClient, test_db_session
 ):
     token = await _seed(test_db_session, datasets=1, collections=7)
-    pages = await _walk(client, {"q": token, "limit": 3})
+    resp = await client.get("/search/datasets/", params={"q": token, "limit": 10})
 
-    ids = [f["id"] for p in pages for f in p["features"]]
-    assert all(len(p["features"]) <= 3 for p in pages)
-    assert len(ids) == len(set(ids)) == 6
-    assert {p["numberMatched"] for p in pages} == {6}
+    types = [f["properties"]["record_type"] for f in resp.json()["features"]]
+    assert types.count("collection") == 5
 
 
 async def test_catalog_search_keeps_matching_collections_on_its_first_page(
