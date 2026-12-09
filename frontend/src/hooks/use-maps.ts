@@ -326,13 +326,13 @@ export function useRemoveLayer() {
   return useMutation({
     // The basis is taken when the user acts: a delete paused while offline
     // runs when the connection returns, maybe after the builder left the map.
+    // The caller reports a failure, since only it knows whether its visit is still open.
     mutationFn: ({ mapId, layerId, basis }: { mapId: string; layerId: string; basis?: MapWriteBasis }) =>
       removeLayerFromMapApi(mapId, layerId, basis),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.mapId) });
       invalidateMapHistory(qc, variables.mapId);
     },
-    onError: (err) => { toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed'); },
   });
 }
 

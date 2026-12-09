@@ -217,6 +217,9 @@ export function useDeleteDataset() {
           features,
           numberReturned: cached.numberReturned - removed,
           numberMatched: Math.max(0, cached.numberMatched - removed),
+          ...(typeof cached.numberMatchedAllTypes === 'number' && {
+            numberMatchedAllTypes: Math.max(0, cached.numberMatchedAllTypes - removed),
+          }),
         };
       });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
@@ -226,6 +229,7 @@ export function useDeleteDataset() {
       // builder's Add-data picker and the typeahead.
       qc.invalidateQueries({ queryKey: queryKeys.collections.all });
       qc.invalidateQueries({ queryKey: queryKeys.collections.datasetsAll });
+      qc.invalidateQueries({ queryKey: queryKeys.collections.detailAll });
       qc.invalidateQueries({ queryKey: queryKeys.datasetSearch.all });
       qc.invalidateQueries({ queryKey: queryKeys.typeahead.all });
       qc.invalidateQueries({ queryKey: queryKeys.admin.stats });

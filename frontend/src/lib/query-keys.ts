@@ -120,6 +120,7 @@ export const queryKeys = {
   collections: {
     all: ['collections'] as const,
     list: (skip: number, limit: number) => ['collections', skip, limit] as const,
+    detailAll: ['collection'] as const,
     detail: (id: string) => ['collection', id] as const,
     datasets: (collectionId: string, skip: number, limit: number) =>
       ['collection-datasets', collectionId, skip, limit] as const,

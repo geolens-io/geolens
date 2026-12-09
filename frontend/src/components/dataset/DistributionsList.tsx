@@ -83,12 +83,30 @@ export function distributionShortName(distribution: DistributionResponse): strin
   return stripped || distribution.format || distribution.distribution_type;
 }
 
+/** Button names for every row: the short name, plus the format and then the row's position where names collide. */
+function buttonNames(distributions: DistributionResponse[]): Map<string, string> {
+  const shorts = distributions.map(distributionShortName);
+  const count = (names: string[], name: string) => names.filter((n) => n === name).length;
+  const withFormat = distributions.map((d, i) =>
+    count(shorts, shorts[i]) > 1 ? `${shorts[i]} (${d.format || d.distribution_type})` : shorts[i],
+  );
+  return new Map(
+    distributions.map((d, i) => [
+      d.id,
+      count(withFormat, withFormat[i]) > 1 ? `${withFormat[i]} #${i + 1}` : withFormat[i],
+    ]),
+  );
+}
+
 function CopyableUrl({
+  name,
   distribution,
   publicApiUrl,
   datasetTitle,
   className,
 }: {
+  /** Names this row's buttons for assistive technology. */
+  name: string;
   distribution: DistributionResponse;
   datasetTitle?: string;
   publicApiUrl: string | null | undefined;
@@ -96,7 +114,6 @@ function CopyableUrl({
 }) {
   const { t } = useTranslation('dataset');
   const [downloading, setDownloading] = useState(false);
-  const name = distributionShortName(distribution);
   const downloadLabel = t('distributions.downloadNamed', { name });
   const resolvedUrl = resolveDistributionUrl(distribution.url, publicApiUrl);
   // Same-origin (relative, or absolute matching this
@@ -296,6 +313,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
   }
 
   const grouped = groupByType(distributions);
+  const names = buttonNames(distributions);
 
   const parquet = grouped.get('download')?.find((dist) => dist.format === 'parquet');
 
@@ -330,6 +348,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
                     />
                   )}
                   <CopyableUrl
+                    name={names.get(dist.id) ?? dist.id}
                     distribution={dist}
                     publicApiUrl={publicApiBaseUrl}
                     datasetTitle={datasetTitle}

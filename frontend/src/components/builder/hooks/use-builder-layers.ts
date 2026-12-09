@@ -24,7 +24,7 @@ import {
 import { deepEqual } from '@/lib/deep-equal';
 import type { MapBasemapConfig, MapBookmark, MapLayerResponse, MapResponse, MapTerrainConfig, StyleConfig } from '@/types/api';
 import { toastMapWriteFailed, type useAddLayer, type useRemoveLayer } from '@/hooks/use-maps';
-import { adoptMapWriteVersion, captureMapWriteBasis, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
+import { adoptMapWriteVersion, captureMapWriteBasis, forgetMapWriteVersion, isStaleWriteError, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
@@ -808,9 +808,14 @@ export function useBuilderLayers(
         toast.success(t('toasts.layerRemoved'));
       },
       (err) => {
-        toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed');
+        const visitEnded = visitRef.current !== issuedIn;
+        // A conflict toast stays until dismissed, so one for a map the builder has left
+        // would sit over whatever page comes next.
+        if (!visitEnded || !isStaleWriteError(err)) {
+          toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed');
+        }
         // The builder moved to another map; refetch this one when reopened.
-        if (visitRef.current !== issuedIn) {
+        if (visitEnded) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
           return;
         }

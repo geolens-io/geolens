@@ -403,6 +403,17 @@ describe('useDeleteDataset', () => {
     expect(predicate({ queryKey: queryKeys.datasets.related('ds-2') } as never)).toBe(true);
   });
 
+  it('leaves an absent all-types count absent so readers keep falling back to numberMatched', async () => {
+    mockDeleteDataset.mockResolvedValueOnce({ message: 'ok' } as never);
+    const { result, qc } = renderWithClient();
+    const key = queryKeys.search.results({ q: 'x' });
+    qc.setQueryData(key, { features: [{ id: 'ds-1' }], numberMatched: 1, numberMatchedAllTypes: null, numberReturned: 1 });
+
+    await result.current.mutateAsync({ datasetId: 'ds-1', confirmName: 'Test' });
+
+    expect(qc.getQueryData<{ numberMatchedAllTypes: number | null }>(key)?.numberMatchedAllTypes).toBeNull();
+  });
+
   it('drops the deleted dataset from cached catalog pages so the next visit does not paint it', async () => {
     mockDeleteDataset.mockResolvedValueOnce({ message: 'ok' } as never);
     const { result, qc } = renderWithClient();
@@ -412,6 +423,7 @@ describe('useDeleteDataset', () => {
       type: 'FeatureCollection',
       features: [{ id: 'ds-1' }, { id: 'ds-2' }],
       numberMatched: 2,
+      numberMatchedAllTypes: 5,
       numberReturned: 2,
     });
 
@@ -421,11 +433,13 @@ describe('useDeleteDataset', () => {
     expect(cached?.features.map((f) => f.id)).toEqual(['ds-2']);
     expect(cached?.numberMatched).toBe(1);
     expect(cached?.numberReturned).toBe(1);
+    expect((cached as { numberMatchedAllTypes?: number }).numberMatchedAllTypes).toBe(4);
     for (const queryKey of [
       queryKeys.search.facetsAll,
       queryKeys.search.summary,
       queryKeys.collections.all,
       queryKeys.collections.datasetsAll,
+      queryKeys.collections.detailAll,
       queryKeys.datasetSearch.all,
       queryKeys.typeahead.all,
     ]) {

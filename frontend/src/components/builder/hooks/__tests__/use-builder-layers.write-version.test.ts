@@ -195,6 +195,18 @@ describe('useBuilderLayers map write version', () => {
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['a', 'b']);
   });
 
+  it('shows no conflict toast for a removal refused after the builder moved to another map', async () => {
+    const removals = deferredRemovals();
+    const { result, show } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);
+    await act(async () => {});
+
+    act(() => result.current.handleRemove('b'));
+    await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['c'], 'map-2')));
+    await removals.settle(0, STALE());
+
+    expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
+  });
+
   it('does not bring back a folder the user deleted while a removal from it was pending', async () => {
     const removals = deferredRemovals();
     const { result } = render(mapAt('2026-12-03T10:00:00Z', ['a', 'b']), removals.mutateAsync);

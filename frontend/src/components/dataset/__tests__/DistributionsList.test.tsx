@@ -667,6 +667,33 @@ describe('DistributionsList', () => {
   });
 });
 
+describe('distribution button names', () => {
+  const manual = (id: string, title: string, format = 'html') => ({
+    ...DISTRIBUTIONS_WITH_MANUAL_ROW[2],
+    id,
+    title,
+    format,
+    url: `/datasets/1/${id}`,
+    auto_generated: false,
+  });
+
+  it('tells rows apart when their shortened names collide, and keeps the short name otherwise', () => {
+    mockUseDistributions.mockReturnValue({
+      data: { distributions: [manual('r1', 'Roads', 'html'), manual('r2', 'Roads Download', 'csv'), manual('r3', 'Roads', 'html'), manual('s1', 'Rivers')], total: 4 },
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<DistributionsList recordId="record-1" />);
+
+    const labels = screen.getAllByRole('button', { name: /^Copy .* URL$/ }).map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual([
+      'Copy Roads (html) #1 URL',
+      'Copy Roads (csv) URL',
+      'Copy Roads (html) #3 URL',
+      'Copy Rivers URL',
+    ]);
+  });
+});
+
 describe('distributionShortName', () => {
   const row = (title: string | null) =>
     ({ title, format: 'parquet' }) as Parameters<typeof distributionShortName>[0];
