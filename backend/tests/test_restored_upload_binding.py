@@ -327,7 +327,8 @@ async def _version_formats(session, dataset_id) -> dict[int, str | None]:
     return dict(rows.all())
 
 
-async def test_an_unknown_dataset_is_not_found() -> None:
+async def test_an_unknown_dataset_is_not_found(client: AsyncClient) -> None:
+    """``client`` points the command's session factory at this worker's test database."""
     for apply in (False, True):
         result = await _bind(uuid.uuid4(), apply=apply)
         assert result.outcome == "not_found", result.message
