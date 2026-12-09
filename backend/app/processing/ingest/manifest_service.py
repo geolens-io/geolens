@@ -51,7 +51,6 @@ from app.platform.request_credential import (
 from app.platform.jobs import ledger
 from app.platform.jobs.models import (
     ADMITTED_RAW_SOURCE_METADATA_KEY,
-    MANIFEST_FINGERPRINT_METADATA_KEY,
     IngestJob,
 )
 from app.processing.ingest.manifest_dataset_fields import (
@@ -71,6 +70,7 @@ from app.processing.ingest.manifest_links import describe_results
 from app.processing.ingest.manifest_maps import OTHER_REFUSAL, run_manifest_maps
 from app.processing.ingest.manifest_publication import (
     decide_publication,
+    intent_required_message,
     is_version_2,
     entry_job_metadata,
     judge_update,
@@ -103,14 +103,15 @@ from app.processing.ingest.manifest_sources import (
     ManifestPreparedSource,
     ManifestSourceError,
     claim_upload_source,
+    intended_status,
     manifest_dataset_fingerprint,
     parse_manifest_crs,
     prepare_manifest_source,
     publication_to_catalog_fields,
     refuse_used_upload,
+    repeated_entry,
     skip_complete_message,
     _validate_existing_dataset_update,
-    validate_publication_intent,
 )
 from app.processing.ingest.pointcloud import require_pointcloud_file
 from app.processing.ingest.service import queue_ingest_job, validate_file_extension
@@ -644,7 +645,7 @@ async def _classify_dataset(
     # Reject an intent the live workflow extension does not define before any
     # staging, download or queue work, and before the dry_run early return,
     # which is the branch operators use to validate a manifest.
-    validate_publication_intent(dataset.publication)
+    intended_status(dataset)
     # The manifest's own spelling of srid_override, refused here so a dry run
     # reports it too.
     crs_refusal = await unknown_srid_refusal(
@@ -663,11 +664,13 @@ async def _classify_dataset(
     # app.modules.catalog.* at module level.
     from app.modules.catalog.authorization import check_public_visibility_allowed
 
-    visibility, _ = publication_to_catalog_fields(dataset.publication)
+    requested = (
+        publication_to_catalog_fields(dataset.publication)[0]
+        if fields is None
+        else dataset.visibility
+    )
     try:
-        await check_public_visibility_allowed(
-            db, user, visibility if fields is None else dataset.visibility
-        )
+        await check_public_visibility_allowed(db, user, requested)
     except HTTPException as exc:
         if fields is None or exc.status_code != 403:
             raise
@@ -690,26 +693,27 @@ async def _classify_dataset(
 
     in_flight = await latest_in_flight_manifest_job(db, dataset.key)
     if in_flight is not None:
-        # Before the fingerprint comparison, so only the submitter of the run
-        # an accept queued learns whether an entry matches someone else's job.
+        repeated = repeated_entry(dataset, fingerprint, in_flight.user_metadata or {})
+        # One refusal either way, so only the submitter of the run an accept
+        # queued learns whether an entry matches someone else's job.
         if in_flight.created_by != user.id:
-            if not accepted_run_retried(user, fields, fingerprint, in_flight):
+            if repeated is None or not accepted_run_retried(user, fields, in_flight):
                 raise _key_not_owned()
-            return "skip_accepted", prepared, in_flight, None, fingerprint
-        in_flight_fingerprint = (in_flight.user_metadata or {}).get(
-            MANIFEST_FINGERPRINT_METADATA_KEY
-        )
-        if in_flight_fingerprint == fingerprint:
-            return "skip_in_flight", prepared, in_flight, None, fingerprint
-        raise ManifestSourceError("Manifest dataset key already has an in-flight apply")
+            classification = "skip_accepted"
+        elif repeated is not None:
+            classification = "skip_in_flight"
+        else:
+            raise ManifestSourceError(
+                "Manifest dataset key already has an in-flight apply"
+            )
+        # An entry without an intent is answered as the run it repeats.
+        dataset.publication = repeated.publication
+        return classification, prepared, in_flight, None, fingerprint
 
     completed = await _latest_completed_manifest_job(db, dataset.key)
     if completed is not None:
         completed_job, existing_dataset = completed
-        completed_fingerprint = (completed_job.user_metadata or {}).get(
-            MANIFEST_FINGERPRINT_METADATA_KEY
-        )
-        if completed_fingerprint == fingerprint:
+        if repeated_entry(dataset, fingerprint, completed_job.user_metadata or {}):
             return (
                 "skip_complete",
                 prepared,
@@ -719,6 +723,8 @@ async def _classify_dataset(
             )
         return "update", prepared, completed_job, existing_dataset, fingerprint
 
+    if dataset.publication is None:
+        raise ManifestEntryRefused([intent_required_message(dataset)])
     return "create", prepared, None, None, fingerprint
 
 

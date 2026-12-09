@@ -1359,12 +1359,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # submitter too, the updates a publish key may not make and those over a
     # registered table, the maps section's results beside the datasets', and
     # quota admission that credits a replacement with the bytes it supersedes.
-    "backend/app/processing/ingest/manifest_service.py": 1551,
+    "backend/app/processing/ingest/manifest_service.py": 1557,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1308,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1317,
     # One map's check, plan and write: the styling decision, layer matching, the
     # history event, the share link and the result's visibility, groups and
     # removed layers share the row lock the apply holds, which is also where its
@@ -1374,7 +1374,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/manifest_apply.py": 1254,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1065,
+    "backend/app/processing/ingest/manifest_schemas.py": 1085,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,

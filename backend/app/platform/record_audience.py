@@ -86,14 +86,15 @@ def publish_key_widening(
 
 @dataclass(frozen=True)
 class Publication:
-    """The visibility and status an apply writes. ``visibility`` None keeps
-    the record's; ``fell_back_for`` names who was refused public when the
-    fallback wrote internal instead: ``"key"`` or ``"restriction"``.
+    """The visibility and status an apply writes. ``visibility`` or
+    ``record_status`` None keeps the record's; ``fell_back_for`` names who
+    was refused public when the fallback wrote internal instead: ``"key"``
+    or ``"restriction"``.
     ``widening_refused`` is set when a publish key asked for a wider level
     than the record has, which is then kept."""
 
     visibility: str | None
-    record_status: str
+    record_status: str | None
     fell_back_for: str | None = None
     widening_refused: bool = False
 
@@ -117,7 +118,7 @@ def may_set_public(*, is_key: bool, is_admin: bool, restricted: bool) -> bool:
 
 def effective_publication(
     requested_visibility: str | None,
-    record_status: str,
+    record_status: str | None,
     public_fallback: str | None,
     *,
     may_set_public: bool,
@@ -132,7 +133,8 @@ def effective_publication(
     ``"internal"`` and is refused otherwise. A publish key never opens a
     record to anonymous readers, which is a refused public too, and never
     widens: a wider level it asks for, fallback included, keeps the record's
-    level with ``widening_refused`` set. The status is the intent's. Raises
+    level with ``widening_refused`` set. The status is the intent's; None
+    keeps the record's, and a create needs one. Raises
     ``PublicationRefused``.
     """
     visibility, fell_back_for = requested_visibility, None
@@ -140,6 +142,8 @@ def effective_publication(
     if visibility == "public" and (is_key or not may_set_public):
         visibility, fell_back_for = _fall_back(public_fallback, refused_for)
     if now is None:
+        if record_status is None:
+            raise ValueError("a create needs a record status")
         return Publication(visibility or "private", record_status, fell_back_for)
     widening_refused = False
     if is_key:

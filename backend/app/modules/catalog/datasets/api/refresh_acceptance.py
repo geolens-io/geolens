@@ -264,7 +264,8 @@ def _accepted_upload_metadata(
             carried[ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY] = True
         if publication.visibility is not None:
             carried["visibility"] = publication.visibility
-        carried["record_status"] = publication.record_status
+        if publication.record_status is not None:
+            carried["record_status"] = publication.record_status
         if publication.fell_back_for is not None:
             carried["warnings"] = [
                 {
@@ -327,7 +328,7 @@ async def _accepted_publication(
     try:
         result = effective_publication(
             requested,
-            stored["record_status"],
+            stored.get("record_status"),
             stored.get("manifest_public_fallback"),
             may_set_public=may_set_public,
             is_key=is_publish_key(db),

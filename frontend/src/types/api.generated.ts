@@ -12976,12 +12976,13 @@ export interface components {
             key: string;
             /** Title */
             title: string;
+            /** @description The workflow status to set. Required in version 1 and on a version 2 create, which is refused with error A021 without it. Omitted on a version 2 update, the dataset keeps its current status, with info A022. */
+            publication?: components["schemas"]["ManifestPublication"] | null;
             /** Description */
             description?: string | null;
             /** Sources */
             sources: components["schemas"]["ManifestSource"][];
             metadata?: components["schemas"]["ManifestMetadata"] | null;
-            publication: components["schemas"]["ManifestPublication"];
             /**
              * Visibility
              * @description Who can see the dataset. Version 2 only. Omitted on create the dataset is private; omitted on update the current level is kept.

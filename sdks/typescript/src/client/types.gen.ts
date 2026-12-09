@@ -8277,6 +8277,10 @@ export type ManifestDataset = {
      */
     title: string;
     /**
+     * The workflow status to set. Required in version 1 and on a version 2 create, which is refused with error A021 without it. Omitted on a version 2 update, the dataset keeps its current status, with info A022.
+     */
+    publication?: ManifestPublication | null;
+    /**
      * Description
      */
     description?: string | null;
@@ -8287,7 +8291,6 @@ export type ManifestDataset = {
         ManifestSource
     ];
     metadata?: ManifestMetadata | null;
-    publication: ManifestPublication;
     /**
      * Visibility
      *

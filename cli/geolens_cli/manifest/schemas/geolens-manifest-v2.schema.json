@@ -112,6 +112,7 @@
       }
     },
     "publication": {
+      "$comment": "Required to create a dataset (error A021 without it). Left out on an update, the dataset keeps its current status (info A022).",
       "type": "object",
       "additionalProperties": false,
       "required": ["intent"],
@@ -149,7 +150,7 @@
     "dataset": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "title", "sources", "publication"],
+      "required": ["key", "title", "sources"],
       "properties": {
         "key": {"$ref": "#/$defs/key"},
         "title": {"$ref": "#/$defs/text500"},

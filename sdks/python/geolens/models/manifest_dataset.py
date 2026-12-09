@@ -32,7 +32,9 @@ class ManifestDataset:
         key (str): Stable dataset identity key used for idempotent apply operations.
         title (str):
         sources (list[ManifestSource]):
-        publication (ManifestPublication):
+        publication (ManifestPublication | None | Unset): The workflow status to set. Required in version 1 and on a
+            version 2 create, which is refused with error A021 without it. Omitted on a version 2 update, the dataset keeps
+            its current status, with info A022.
         description (None | str | Unset):
         metadata (ManifestMetadata | None | Unset):
         visibility (ManifestDatasetVisibilityType0 | None | Unset): Who can see the dataset. Version 2 only. Omitted on
@@ -56,7 +58,7 @@ class ManifestDataset:
     key: str
     title: str
     sources: list[ManifestSource]
-    publication: ManifestPublication
+    publication: ManifestPublication | None | Unset = UNSET
     description: None | str | Unset = UNSET
     metadata: ManifestMetadata | None | Unset = UNSET
     visibility: ManifestDatasetVisibilityType0 | None | Unset = UNSET
@@ -67,6 +69,7 @@ class ManifestDataset:
     def to_dict(self) -> dict[str, Any]:
         from ..models.manifest_collection_ref import ManifestCollectionRef
         from ..models.manifest_metadata import ManifestMetadata
+        from ..models.manifest_publication import ManifestPublication
 
         key = self.key
 
@@ -77,7 +80,13 @@ class ManifestDataset:
             sources_item = sources_item_data.to_dict()
             sources.append(sources_item)
 
-        publication = self.publication.to_dict()
+        publication: dict[str, Any] | None | Unset
+        if isinstance(self.publication, Unset):
+            publication = UNSET
+        elif isinstance(self.publication, ManifestPublication):
+            publication = self.publication.to_dict()
+        else:
+            publication = self.publication
 
         description: None | str | Unset
         if isinstance(self.description, Unset):
@@ -140,9 +149,10 @@ class ManifestDataset:
                 "key": key,
                 "title": title,
                 "sources": sources,
-                "publication": publication,
             }
         )
+        if publication is not UNSET:
+            field_dict["publication"] = publication
         if description is not UNSET:
             field_dict["description"] = description
         if metadata is not UNSET:
@@ -178,7 +188,22 @@ class ManifestDataset:
 
             sources.append(sources_item)
 
-        publication = ManifestPublication.from_dict(d.pop("publication"))
+        def _parse_publication(data: object) -> ManifestPublication | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                publication_type_0 = ManifestPublication.from_dict(data)
+
+                return publication_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ManifestPublication | None | Unset, data)
+
+        publication = _parse_publication(d.pop("publication", UNSET))
 
         def _parse_description(data: object) -> None | str | Unset:
             if data is None:

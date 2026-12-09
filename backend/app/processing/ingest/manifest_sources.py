@@ -148,6 +148,14 @@ def publication_to_catalog_fields(
     return visibility, raw_intent
 
 
+def intended_status(dataset: ManifestDataset) -> str | None:
+    """The status an entry sets, checked as ``validate_publication_intent``
+    checks it, or None when it sets none and so keeps the dataset's."""
+    if dataset.publication is None:
+        return None
+    return validate_publication_intent(dataset.publication)
+
+
 def manifest_dataset_fingerprint(dataset: ManifestDataset) -> str:
     """Return a deterministic fingerprint for a manifest dataset entry.
 
@@ -160,6 +168,28 @@ def manifest_dataset_fingerprint(dataset: ManifestDataset) -> str:
             source["uri"] = source["checksum"]
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def repeated_entry(
+    dataset: ManifestDataset, fingerprint: str, stored: dict
+) -> ManifestDataset | None:
+    """``dataset`` as the run with metadata ``stored`` applied it, when this
+    apply repeats that run, ``fingerprint`` being the entry's; None when it
+    doesn't. An entry that omits ``publication`` repeats a run of the same
+    entry that set an intent, and is returned with that intent, since
+    omitting it asks for nothing that run doesn't publish."""
+    stored_fingerprint = stored.get(MANIFEST_FINGERPRINT_METADATA_KEY)
+    if stored_fingerprint == fingerprint:
+        return dataset
+    intent = stored.get("manifest_publication_intent")
+    if dataset.publication is not None or not isinstance(intent, str):
+        return None
+    with_intent = dataset.model_copy(
+        update={"publication": ManifestPublication(intent=intent)}
+    )
+    if stored_fingerprint == manifest_dataset_fingerprint(with_intent):
+        return with_intent
+    return None
 
 
 def _validate_existing_dataset_update(
@@ -356,9 +386,15 @@ def manifest_job_metadata(
 
     A version 2 entry passes ``fields``: its visibility is the explicit one,
     never the intent's, and an omitted one is left out so a create is private
-    and an update keeps what the dataset has.
+    and an update keeps what the dataset has. An omitted intent stores a null
+    status, which keeps the dataset's when the job runs: absent, a 1.36 worker
+    would fail the job, and it reads null as keep too.
     """
-    visibility, record_status = publication_to_catalog_fields(dataset.publication)
+    visibility, record_status = (
+        publication_to_catalog_fields(dataset.publication)
+        if dataset.publication is not None
+        else (None, None)
+    )
     metadata = dataset.metadata
     srid_override = parse_manifest_crs(metadata.crs if metadata else None)
     from app.core.url_redaction import redact_url_credentials
@@ -372,7 +408,7 @@ def manifest_job_metadata(
         MANIFEST_FINGERPRINT_METADATA_KEY: fingerprint,
         "manifest_source_type": prepared.source.type,
         "manifest_source_uri": redact_url_credentials(prepared.source_uri),
-        "manifest_publication_intent": dataset.publication.intent,
+        "manifest_publication_intent": record_status,
         "manifest_tags": list(metadata.tags or []) if metadata else [],
     }
     if srid_override is not None:

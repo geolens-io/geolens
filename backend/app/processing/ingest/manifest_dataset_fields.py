@@ -45,7 +45,7 @@ from app.processing.ingest.manifest_schemas import (
 )
 from app.processing.ingest.manifest_sources import (
     ManifestSourceError,
-    publication_to_catalog_fields,
+    intended_status,
 )
 
 import structlog
@@ -151,6 +151,9 @@ class ManifestEntryFields:
 
     visibility: str | None
     public_fallback: str | None = None
+    # The status the entry's job leaves: its intent's, or the dataset's own
+    # for an update that names none.
+    record_status: str | None = None
     collection_id: uuid.UUID | None = None
     # The groups the entry shares its dataset with, None to keep its groups.
     groups: list[uuid.UUID] | None = None
@@ -333,7 +336,13 @@ def report_entry(
     if fields is not None and result.action != "error":
         result.messages = [*(result.messages or []), *fields.messages]
         ends = fields.settled or fields
-        result.decide(ends.visibility, ends.group_names, ends.role_granted, ends.groups)
+        result.decide(
+            ends.visibility,
+            ends.group_names,
+            ends.role_granted,
+            ends.groups,
+            record_status=ends.record_status,
+        )
     return result
 
 
@@ -686,7 +695,7 @@ def note_more_visible(
     if fields.groups is not None and after in ("private", "restricted"):
         kept_by_role = after == "restricted" and fields.role_granted
         after = "restricted" if fields.groups or kept_by_role else "private"
-    _, record_status = publication_to_catalog_fields(dataset.publication)
+    record_status = intended_status(dataset) or record.record_status
     if not widens_audience(
         readable_level(before, record.record_status),
         readable_level(after, record_status),
