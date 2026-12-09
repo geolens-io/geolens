@@ -293,9 +293,9 @@ def query(
     ST_Centroid, ST_Collect, ST_Contains, ST_Distance, ST_DWithin,
     ST_GeometryType, ST_GeomFromGeoJSON, ST_GeomFromText, ST_Intersects,
     ST_IsValid, ST_Length, ST_MakeEnvelope, ST_MakePoint, ST_NPoints, ST_Point,
-    ST_SetSRID, ST_Transform, ST_Union, ST_Within, ST_X, ST_Y. ST_Collect and
-    ST_Union take two geometries (no aggregate form). The `&&` bounding-box
-    operator works, as do `::geography` / `::geometry` and `geography(geom)`.
+    ST_SetSRID, ST_Transform, ST_Union, ST_Within, ST_X, ST_Y, ST_YMax,
+    ST_YMin. ST_Collect and ST_Union take two geometries (no aggregate form).
+    The `&&` bounding-box operator works, as do `::geography` / `::geometry` and `geography(geom)`.
 
     Requires credentials with AI-chat permission — anonymous configurations
     cannot use this tool. Workflow: `search_datasets` to find a dataset, then

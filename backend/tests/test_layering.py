@@ -1533,7 +1533,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the Enterprise overlay pins _check_cold_rehydrate here.
     "backend/app/processing/tiles/router.py": 3415,
     # SQL allowlisting and cost validation must share canonical AST resolution.
-    "backend/app/platform/sandbox/validator.py": 1766,
+    "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
     # release and truncated-reply refusal around provider calls and SSE failures.
     "backend/app/processing/ai/service.py": 984,

@@ -16,6 +16,7 @@ from app.processing.ai.sql_generator import (
     build_sql_schema_context,
     build_sql_user_message,
 )
+from app.platform.sandbox.validator import validate_sql
 from app.platform.extensions.defaults import DefaultProcessingPort
 from app.platform.sandbox.schemas import SandboxError, SandboxResult
 
@@ -163,6 +164,111 @@ class TestSqlPrompt:
 
     def test_includes_geography_cast(self):
         assert "::geography" in self.prompt
+
+    def test_does_not_claim_geography_st_dwithin_uses_the_spatial_index(self):
+        for claim in ("uses spatial index", "uses the spatial index"):
+            for line in SQL_SYSTEM_PROMPT.splitlines():
+                assert not (claim in line and "ST_DWithin" in line), line
+        assert "ST_DWithin on geography" in SQL_SYSTEM_PROMPT
+        assert "CANNOT use the spatial index" in SQL_SYSTEM_PROMPT
+
+    def test_proximity_examples_pair_the_geography_test_with_a_planar_one(self):
+        examples = SQL_SYSTEM_PROMPT.split("## Example Queries", 1)[1].split(
+            "## Constraints", 1
+        )[0]
+        lines = examples.splitlines()
+        exact = [
+            i
+            for i, ln in enumerate(lines)
+            if "ST_DWithin(" in ln and "::geography" in ln
+        ]
+        assert exact
+        for i in exact:
+            before = lines[i - 1]
+            assert "ST_DWithin(" in before and "::geography" not in before, before
+            assert "cos(radians(" in before, before
+
+    def test_the_planar_prefilter_form_passes_the_sandbox_validator(self):
+        validate_sql(
+            "SELECT count(*) FROM data.a a JOIN data.b b "
+            "ON ST_DWithin(a.geom_4326, b.geom_4326, 50 / (100000.0 * "
+            "cos(radians(LEAST(90.0, GREATEST(abs(ST_YMin(b.geom_4326)), "
+            "abs(ST_YMax(b.geom_4326))) + 50 / 100000.0))))) "
+            "AND ST_DWithin(a.geom_4326::geography, b.geom_4326::geography, 50)"
+        )
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("lat", [0, 60, 89.5])
+    @pytest.mark.parametrize("azimuth", [0, 45, 90])
+    async def test_planar_prefilter_keeps_a_pair_the_geography_test_keeps(
+        self, test_db_session, lat, azimuth
+    ):
+        from sqlalchemy import text
+
+        template = next(
+            line
+            for line in SQL_SYSTEM_PROMPT.splitlines()
+            if line.strip().startswith("ST_DWithin(a.geom_4326, b.geom_4326")
+        )
+        clause = template.strip().replace("<METERS>", "10000")
+        row = (
+            await test_db_session.execute(
+                text(
+                    "WITH p AS (SELECT ST_SetSRID(ST_MakePoint(10, :lat), 4326) AS g), "
+                    "a AS (SELECT g AS geom_4326 FROM p), "
+                    "b AS (SELECT ST_Project(g::geography, 9990, radians(:az))"
+                    "::geometry AS geom_4326 FROM p) "
+                    f"SELECT {clause}, "
+                    "ST_DWithin(a.geom_4326::geography, b.geom_4326::geography, 10000) "
+                    "FROM a, b"
+                ),
+                {"lat": lat, "az": azimuth},
+            )
+        ).one()
+        assert tuple(row) == (True, True)
+
+    @pytest.mark.anyio
+    async def test_planar_prefilter_keeps_a_pair_beside_a_tall_polygon(
+        self, test_db_session
+    ):
+        """A polygon's centroid latitude is far from its northern part, where
+        a neighbour 9.99 km east is further apart in degrees of longitude."""
+        from sqlalchemy import text
+
+        template = next(
+            line
+            for line in SQL_SYSTEM_PROMPT.splitlines()
+            if line.strip().startswith("ST_DWithin(a.geom_4326, b.geom_4326")
+        )
+        clause = template.strip().replace("<METERS>", "10000")
+        row = (
+            await test_db_session.execute(
+                text(
+                    "WITH b AS (SELECT ST_MakeEnvelope(10, 50, 10.1, 70, 4326) "
+                    "AS geom_4326), "
+                    "a AS (SELECT ST_Project(ST_SetSRID(ST_MakePoint(10.1, 69.5), "
+                    "4326)::geography, 9990, radians(90))::geometry AS geom_4326) "
+                    f"SELECT {clause}, "
+                    "ST_DWithin(a.geom_4326::geography, b.geom_4326::geography, 10000) "
+                    "FROM a, b"
+                )
+            )
+        ).one()
+        assert tuple(row) == (True, True)
+
+    def test_the_prompt_tells_the_model_to_skip_the_planar_test_near_longitude_180(
+        self,
+    ):
+        assert "near it (Fiji" in SQL_SYSTEM_PROMPT
+        assert "use the geography test alone" in SQL_SYSTEM_PROMPT
+
+    def test_the_prompt_allows_the_math_functions_its_proximity_form_uses(self):
+        assert "cos, radians, abs, least and greatest are allowed" in SQL_SYSTEM_PROMPT
+
+    def test_metric_buffers_keeps_its_own_body(self):
+        proximity, buffers = SQL_SYSTEM_PROMPT.split("## Metric Buffers\n", 1)
+        assert "geolens_buffer(<GEOM>, <METERS>)" in buffers.split("## ", 1)[0]
+        assert "geolens_buffer" not in proximity.split("## Proximity", 1)[1]
 
     def test_includes_spatial_join_group_by_example(self):
         assert "GROUP BY" in self.prompt
