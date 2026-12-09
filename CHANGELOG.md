@@ -19,6 +19,7 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Confirming a data replacement while another replacement or a restore of the same dataset runs no longer says a refresh is running. The message now says a refresh, replacement or restore is running.
 - A desktop publish refused because the dataset key belongs to someone else now carries code A050 in the entry's messages, as maps do, so a client can offer to publish as new.
 - Cancelling an upload that was never imported now deletes its staged file straight away. Before, the file stayed in staging until a cleanup pass removed it about a day later, so a desktop client that uploads a file only to check it and then cancels left a copy behind for that long.
 - A graduated style's colour for features with no value (`nullColor`) now survives style export and import and a manifest publish.

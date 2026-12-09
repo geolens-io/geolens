@@ -215,6 +215,7 @@
     "duplicateSource": "Ein Datensatz aus dieser Quelle ist bereits registriert ({{title}}).",
     "duplicateSourceImporting": "Diese Quelle wird bereits importiert. Warten Sie, bis dieser Import abgeschlossen ist, und aktualisieren Sie dann den Datensatz, den er erstellt.",
     "refreshDatasetBusy": "Für diesen Datensatz läuft bereits eine Aktualisierung. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es erneut.",
+    "datasetRunBusy": "Für diesen Datensatz läuft bereits eine andere Aktualisierung, ein Ersetzen oder eine Wiederherstellung. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es erneut.",
     "refreshReviewSuperseded": "Der Datensatz hat sich geändert, nachdem diese Ersetzung zurückgehalten wurde. Laden Sie die Datei erneut hoch.",
     "refreshOriginChanged": "Die Quelle dieses Datensatzes hat sich geändert, während die Aktualisierung in der Warteschlange war. Prüfen Sie die Quelle und versuchen Sie es erneut.",
     "refreshOriginUnavailable": "Die Quellbindung dieses Datensatzes ist unvollständig und kann daher nicht automatisch aktualisiert werden. Importieren oder registrieren Sie die Quelle erneut, um dies zu beheben.",

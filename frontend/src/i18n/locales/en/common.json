@@ -374,6 +374,7 @@
     "duplicateSource": "A dataset from this source is already registered ({{title}}).",
     "duplicateSourceImporting": "This source is already being imported. Wait for that import to finish, then refresh the dataset it creates.",
     "refreshDatasetBusy": "A refresh is already running for this dataset. Wait for it to finish, then try again.",
+    "datasetRunBusy": "Another refresh, replacement or restore is running for this dataset. Wait for it to finish, then try again.",
     "refreshReviewSuperseded": "The dataset changed after this replacement was held. Upload the file again.",
     "refreshOriginChanged": "This dataset's source changed while the refresh was being queued. Review the source and try again.",
     "refreshOriginUnavailable": "This dataset's source binding is incomplete, so it can't be refreshed automatically. Re-import or re-register the source to fix this.",
