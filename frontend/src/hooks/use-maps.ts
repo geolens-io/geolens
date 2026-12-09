@@ -280,6 +280,8 @@ export function useAddLayer() {
       qc.invalidateQueries({ queryKey: queryKeys.maps.detail(variables.mapId) });
       invalidateMapHistory(qc, variables.mapId);
     },
+    // The only reporter of a failed add: per-call callbacks are dropped when a second
+    // add overlaps on the shared mutation observer.
     onError: (err, variables) => {
       useAnalysisAddedStore.getState().clearPending(variables.data.dataset_id);
       toastMapWriteFailed(err, 'builder:toasts.layerAddFailed', variables.mapId);

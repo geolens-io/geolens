@@ -70,7 +70,6 @@ function render(initial: MapResponse, removeMutateAsync: ReturnType<typeof vi.fn
   );
   return {
     ...out,
-    addLayerMutation,
     show: (next: MapResponse) => {
       mapData = next;
       out.rerender();
@@ -389,19 +388,6 @@ describe('useBuilderLayers map write version', () => {
     await removals.settle(0, new Error('offline'));
 
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['a']);
-  });
-
-  it('shows no conflict toast for a duplicate refused after the builder moved to another map', async () => {
-    const { result, show, addLayerMutation } = render(mapAt('2026-12-03T10:00:00Z', ['a']));
-    await act(async () => {});
-
-    act(() => result.current.handleDuplicateRendering('a'));
-    const callbacks = vi.mocked(addLayerMutation.mutate).mock.calls[0][1] as { onError: (err: unknown) => void };
-    await act(async () => show(mapAt('2026-12-03T10:00:00Z', ['c'], 'map-2')));
-    setOpenBuilderMap('map-2');
-    act(() => callbacks.onError(STALE()));
-
-    expect(toast.error).not.toHaveBeenCalledWith(expect.any(String), CONFLICT_TOAST);
   });
 
   it('leaves the next map alone when a bulk delete fails after a switch', async () => {

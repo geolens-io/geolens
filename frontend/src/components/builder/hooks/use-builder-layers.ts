@@ -956,12 +956,6 @@ export function useBuilderLayers(
               }, 200);
             }
           },
-          onError: (err) => {
-            // The analysis add-to-map guard settles in useAddLayer's global
-            // callbacks (use-maps.ts); per-call callbacks are dropped when a
-            // second add overlaps on the shared mutation observer.
-            toastMapWriteFailed(err, 'builder:toasts.layerAddFailed', mapId);
-          },
         },
       );
     },
@@ -1095,9 +1089,6 @@ export function useBuilderLayers(
             }, 200);
           }
           toast.success(t('toasts.layerDuplicated'));
-        },
-        onError: (err) => {
-          toastMapWriteFailed(err, 'builder:toasts.layerAddFailed', mapId);
         },
       },
     );
