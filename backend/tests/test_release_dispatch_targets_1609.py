@@ -223,13 +223,20 @@ class TestImageRebuildTarget:
         )
         # A failed token must not fail the already-published release.
         assert token.get("continue-on-error") is True
+        condition = str(token.get("if", ""))
+        assert "!contains(env.TAG, '-')" in condition, condition
+        assert "vars.DEPLOY_DISPATCH_APP_CLIENT_ID != ''" in condition, condition
+        assert token["with"].get("skip-token-revoke") in (None, False)
 
     def test_it_uses_only_its_own_token(self):
         """The site's and examples' tokens must never be tried there."""
         env = _dispatch_step().get("env", {})
-        assert "steps.deploy-token.outputs.token" in str(
+        assert (
             env.get("DEPLOY_DISPATCH_TOKEN")
-        ), f"DEPLOY_DISPATCH_TOKEN must be the App token; env keys: {sorted(env)}"
+            == "${{ steps.deploy-token.outputs.token }}"
+        ), (
+            f"DEPLOY_DISPATCH_TOKEN must be the App token alone: {env.get('DEPLOY_DISPATCH_TOKEN')!r}"
+        )
         run = _run_text()
         call = run[: run.index(IMAGE_REBUILD_API)].rsplit("\n", 1)[-1]
         assert 'GH_TOKEN="$DEPLOY_DISPATCH_TOKEN"' in call, call
@@ -242,6 +249,25 @@ class TestImageRebuildTarget:
             "An `exit 1` between the examples dispatch and the image rebuild would "
             "let an examples outage skip the rebuild."
         )
+
+    def test_its_failure_does_not_skip_the_newsletter(self):
+        run = _run_text()
+        after = run[run.index(IMAGE_REBUILD_API) : run.index('"$BUTTONDOWN_API_KEY"')]
+        assert "exit" not in after, (
+            "An exit between the image rebuild and the newsletter would let a "
+            "geolens-deploy failure skip the newsletter draft."
+        )
+
+    def test_it_waits_for_the_latest_release_guard(self):
+        run = _run_text()
+        assert run.index('"$LATEST" != "$TAG"') < run.index(IMAGE_REBUILD_API)
+
+    def test_a_failed_token_reads_as_a_failure_not_a_skip(self):
+        """Only an unset App is a skip; a configured App with no token warns."""
+        run = _run_text()
+        block = run[: run.index(IMAGE_REBUILD_API)].rsplit("# The AWS and", 1)[-1]
+        assert 'if [ -z "$DEPLOY_DISPATCH_APP_CLIENT_ID" ]; then' in block, block
+        assert 'elif [ -n "$DEPLOY_DISPATCH_TOKEN" ]' in block, block
 
 
 class TestUnchangedGuards:

@@ -256,8 +256,9 @@ jobs:
           report "attached install.sh.intoto.jsonl for ${TAG}"
 
       # The org's GitHub App for the image rebuild is installed only on
-      # geolens-io/geolens-deploy, so this token can start workflows there and
-      # nothing else, lasts an hour, and doesn't depend on any member's access.
+      # geolens-io/geolens-deploy, so this token has Actions: write on that one
+      # repository and nothing else, the narrowest grant that can start a
+      # workflow. It lasts an hour and doesn't depend on any member's access.
       # Without the App's client ID the step is skipped, and the next step
       # reports that.
       - name: Token for the marketplace image rebuild
