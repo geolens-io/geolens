@@ -830,10 +830,11 @@ SELECT current_setting('server_version_num')::integer >= 160000
 -- with their INHERIT and SET options, and the row it added. PostgreSQL stores
 -- the grantor it chose, which is not current_user when ADMIN comes through
 -- another role (Amazon RDS records rdsadmin), so REVOKE ... GRANTED BY
--- current_user can miss the row. A plain REVOKE chooses its grantor the same
--- way the GRANT did. A GRANT with options rewrites an existing row from that
--- grantor in place instead of adding one, so release also restores the
--- recorded options, naming the grantor when this session may act as it. Each
+-- current_user can miss the row. Release names the recorded grantor when this
+-- session may act as it; otherwise (rdsadmin on RDS) a plain REVOKE lets
+-- PostgreSQL choose the grantor, normally the one the GRANT chose. A GRANT
+-- with options rewrites an existing row from that grantor in place instead of
+-- adding one, so release also restores the recorded options the same way. Each
 -- step runs in a subtransaction that is undone if it removed a pre-existing
 -- row, added an untracked one, or changed any row other than its target. A
 -- temporary change that survives is reported rather than failing
@@ -899,15 +900,12 @@ AS $state$
       AND membership.member = checked_member
       AND membership.grantor <> excluded_grantor
 $state$;
--- GRANTED BY needs the grantor's privileges, which a provider's grantor
--- (rdsadmin on Amazon RDS) never gives a customer role. A plain REVOKE is
--- offered only while no other row for the pair could match it.
+-- The script has already tried the statement in the form this session can
+-- run, so a fix that needs no other authority names the grantor. GRANTED BY
+-- needs the grantor's privileges, which a provider's grantor (rdsadmin on
+-- Amazon RDS) never gives a customer role.
 CREATE FUNCTION pg_temp.geolens_membership_hint(
-    statement text,
-    target_roleid oid,
-    target_member oid,
-    target_grantor oid,
-    plain_allowed boolean
+    statement text, target_grantor oid
 ) RETURNS text
 LANGUAGE sql
 AS $hint$
@@ -916,16 +914,11 @@ AS $hint$
             'As %I, run: %s GRANTED BY %I;',
             current_user, statement, pg_get_userbyid(target_grantor)
         )
-        WHEN plain_allowed AND NOT EXISTS (
-            SELECT 1
-            FROM pg_auth_members AS membership
-            WHERE membership.roleid = target_roleid
-              AND membership.member = target_member
-              AND membership.grantor <> target_grantor
-        ) THEN format('As %I, run: %s;', current_user, statement)
         ELSE format(
-            'A superuser or the provider has to run: %s GRANTED BY %I;',
-            statement, pg_get_userbyid(target_grantor)
+            '%I cannot act as grantor %I. Run this as a role that can (a superuser, the provider, or %I once it has %I''s privileges again): %s GRANTED BY %I;',
+            current_user, pg_get_userbyid(target_grantor), current_user,
+            pg_get_userbyid(target_grantor), statement,
+            pg_get_userbyid(target_grantor)
         )
     END
 $hint$;
@@ -938,6 +931,7 @@ DECLARE
     tracked record;
     all_released boolean := true;
     restore_sql text;
+    revoke_sql text;
     other_rows_before text;
 BEGIN
     FOR tracked IN
@@ -996,12 +990,21 @@ BEGIN
         WHERE temporary_grant.purpose = release_purpose
           AND temporary_grant.added
     LOOP
+        revoke_sql := format(
+            'REVOKE %I FROM %I',
+            pg_get_userbyid(tracked.roleid),
+            pg_get_userbyid(tracked.member)
+        );
+        -- With more than one ADMIN path PostgreSQL may pick another grantor
+        -- for the REVOKE than it recorded for the GRANT. PostgreSQL before 16
+        -- doesn't honor GRANTED BY for role membership, so it keeps the plain form.
+        IF current_setting('server_version_num')::integer >= 160000
+           AND pg_has_role(current_user, tracked.grantor, 'USAGE') THEN
+            revoke_sql := revoke_sql
+                || format(' GRANTED BY %I', pg_get_userbyid(tracked.grantor));
+        END IF;
         BEGIN
-            EXECUTE format(
-                'REVOKE %I FROM %I',
-                pg_get_userbyid(tracked.roleid),
-                pg_get_userbyid(tracked.member)
-            );
+            EXECUTE revoke_sql;
             IF NOT pg_temp.geolens_tracked_memberships_intact(
                 release_purpose, tracked.roleid, tracked.member
             ) THEN
@@ -1040,7 +1043,7 @@ BEGIN
                         pg_get_userbyid(tracked.roleid),
                         pg_get_userbyid(tracked.member)
                     ),
-                    tracked.roleid, tracked.member, tracked.grantor, true
+                    tracked.grantor
                 );
         END IF;
     END LOOP;
@@ -1080,7 +1083,7 @@ BEGIN
                     tracked.inherit_option::text,
                     tracked.set_option::text
                 ),
-                tracked.roleid, tracked.member, tracked.grantor, false
+                tracked.grantor
             );
     END LOOP;
     RETURN all_released;

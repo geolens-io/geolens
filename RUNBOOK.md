@@ -548,8 +548,13 @@ WHERE roleid = 'geolens_app'::regrole;
 ```
 
 If the master user appears with grantor `rdsadmin` and `set_option` true,
-connect as the master user and run `REVOKE geolens_app FROM <master_user>;`.
-Use your `GEOLENS_RUNTIME_DB_ROLE` in place of `geolens_app`.
+connect as the master user, run `REVOKE geolens_app FROM <master_user>;`, and
+run the query again. Use your `GEOLENS_RUNTIME_DB_ROLE` in place of
+`geolens_app`. If the `rdsadmin` row is still there, the master user can't
+remove it: that takes `REVOKE geolens_app FROM <master_user> GRANTED BY
+rdsadmin;` run by a role that can act as `rdsadmin`, which on RDS only the
+provider can. The row lets the master user act as the runtime role and gives
+the runtime role nothing, so it can stay until then.
 
 Start runtime services only after the reconciliation script succeeds. Provider
 snapshot/PITR restore normally preserves the database-scoped marker; a globals
