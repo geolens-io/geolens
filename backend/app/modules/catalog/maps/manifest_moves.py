@@ -326,6 +326,35 @@ def _moving(
             yield layer, was, target
 
 
+def _saved_onto(
+    stored: Iterable[tuple[MapLayer, Any]],
+    targets: Mapping[str, Target],
+    *,
+    kept: bool,
+) -> set[uuid.UUID]:
+    """The datasets the save may insert or repoint a layer onto, and those a
+    repointed layer leaves: what ``lock_new_layer_datasets`` takes, or more.
+    A dataset the caller can't read is left out, as the save never waits on
+    one."""
+    on = {
+        layer.manifest_key: (layer.dataset_id, was)
+        for layer, was in stored
+        if layer.manifest_key is not None
+    }
+    saved: set[uuid.UUID] = set()
+    for key, target in targets.items():
+        # An unreadable target refuses the map before any save.
+        if target.dataset_id is None or not target.readable:
+            continue
+        was_id, was = on.get(key, (None, None))
+        # A kept layer on a dataset the caller can't read stays, unsent.
+        if kept and key in on and was is None:
+            continue
+        if target.dataset_id != was_id:
+            saved |= {target.dataset_id} | ({was_id} if was_id is not None else set())
+    return saved
+
+
 async def widening_moves(
     session: AsyncSession,
     stored: Sequence[tuple[MapLayer, Any]],
@@ -349,8 +378,11 @@ async def widening_moves(
     With ``lock``, both datasets of every move are held from before the
     judgement to the commit (``lock_layer_move_ends``), and a stored layer
     a dataset delete removed during the wait answers
-    ``CatalogLockConflict``. Call holding the map row and before writing any
-    layer row."""
+    ``CatalogLockConflict``. The datasets the save later takes for its added
+    and repointed layers are taken in the same statement, in one id order
+    with the move ends, so a writer taking two of them for update in id
+    order queues behind the publish instead of deadlocking with it. Call
+    holding the map row and before writing any layer row."""
     if not kept and can_drop_widgets(dashboard):
         return set()
     stated: dict[uuid.UUID, AudienceEnd] = {}
@@ -386,14 +418,17 @@ async def widening_moves(
         for layer, was, to in _moving(stored, targets)
     ]
     pairs = [(was, now) for _, was, now in moves]
-    if lock:
+    if lock and pairs:
         await lock_layer_move_ends(
             session,
-            {
-                end if isinstance(end, uuid.UUID) else end.dataset_id
-                for pair in pairs
-                for end in pair
-            }
+            (
+                {
+                    end if isinstance(end, uuid.UUID) else end.dataset_id
+                    for pair in pairs
+                    for end in pair
+                }
+                | _saved_onto(stored, targets, kept=kept)
+            )
             - {None},
             read_layers=[layer for layer, _ in stored],
         )
