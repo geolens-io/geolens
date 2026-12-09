@@ -26,6 +26,9 @@ export function LineEditor({
   const isArrow = styleConfig?.render_mode === 'arrow';
   const pickedArrowColor = (builder as BuilderStyleConfig).arrowColor;
   const lineColor = typeof paint['line-color'] === 'string' ? paint['line-color'] as string : undefined;
+  const currentDashValue = paint['line-dasharray'] ?? (layer.layout as Record<string, unknown>)?.['line-dasharray'];
+  const isCustomDash =
+    currentDashValue !== undefined && !LINE_DASH_SERIALIZED.includes(JSON.stringify(currentDashValue));
   const arrowColor = pickedArrowColor ?? lineColor ?? LINE_DEFAULTS['line-color'];
 
   return (
@@ -121,16 +124,23 @@ export function LineEditor({
         </div>
       )}
       <div className="text-xs font-medium mt-2">{t('style.pattern')}</div>
-      <div className="flex gap-1">
+      <div className="flex flex-wrap gap-1">
+        {isCustomDash && (
+          <button
+            type="button" disabled aria-pressed="true"
+            className="grow px-2 py-1 text-xs rounded-sm border bg-primary text-primary-foreground border-primary"
+          >
+            {t('style.dash.custom')}
+          </button>
+        )}
         {LINE_DASH_PRESETS.map((preset, idx) => {
-          const currentDashValue = paint['line-dasharray'] ?? (layer.layout as Record<string, unknown>)?.['line-dasharray'];
-          const activeIdx = LINE_DASH_SERIALIZED.findIndex((s) => s === JSON.stringify(currentDashValue));
-          const isActive = (activeIdx === -1 ? 0 : activeIdx) === idx;
+          const activeIdx = isCustomDash ? -1 : Math.max(0, LINE_DASH_SERIALIZED.indexOf(JSON.stringify(currentDashValue)));
+          const isActive = activeIdx === idx;
           return (
             <button
-              key={preset.key} type="button"
+              key={preset.key} type="button" aria-pressed={isActive}
               className={cn(
-                'flex-1 cursor-pointer px-2 py-1 text-xs rounded-sm border transition-colors',
+                'grow cursor-pointer px-2 py-1 text-xs rounded-sm border transition-colors',
                 isActive ? 'bg-primary text-primary-foreground border-primary' : 'bg-muted/50 text-muted-foreground border-border hover:bg-muted',
               )}
               onClick={() => {

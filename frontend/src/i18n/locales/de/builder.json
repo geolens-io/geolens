@@ -268,7 +268,8 @@
       "solid": "Durchgezogen",
       "dashed": "Gestrichelt",
       "dotted": "Gepunktet",
-      "dashDot": "Strich-Punkt"
+      "dashDot": "Strich-Punkt",
+      "custom": "Benutzerdefiniert"
     },
     "advancedJson": "Erweitertes JSON",
     "paintJson": "Paint",

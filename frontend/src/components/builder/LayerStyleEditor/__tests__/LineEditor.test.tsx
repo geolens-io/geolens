@@ -75,6 +75,7 @@ function makeProps(layer: MapLayerResponse, overrides: Partial<BaseStyleEditorPr
         'style.dash.dashed': 'Dashed',
         'style.dash.dotted': 'Dotted',
         'style.dash.dashDot': 'Dash-dot',
+        'style.dash.custom': 'Custom',
         'style.styledBy': 'Styled by',
         'style.widthByColumn': 'Width by',
         // LineGradientControls i18n keys
@@ -89,6 +90,30 @@ function makeProps(layer: MapLayerResponse, overrides: Partial<BaseStyleEditorPr
 }
 
 describe('LineEditor', () => {
+  it('shows Custom, not Solid, for a dasharray that matches no preset, and leaves it untouched', () => {
+    const onPaintChange = vi.fn();
+    render(
+      <LineEditor {...makeProps(makeLineLayer({ paint: { 'line-color': '#ff0000', 'line-width': 2, 'line-dasharray': [3, 5] } }), { onPaintChange })} />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Solid' }).className).not.toContain('bg-primary');
+    expect(screen.getByRole('button', { name: 'Solid' })).toHaveAttribute('aria-pressed', 'false');
+    expect(onPaintChange).not.toHaveBeenCalled();
+  });
+
+  it('lets the pattern chips wrap onto a second line', () => {
+    render(<LineEditor {...makeProps(makeLineLayer())} />);
+    expect(screen.getByRole('button', { name: 'Solid' }).parentElement).toHaveClass('flex-wrap');
+  });
+
+  it('shows no Custom state for a preset or an unset dasharray', () => {
+    render(<LineEditor {...makeProps(makeLineLayer())} />);
+    expect(screen.queryByRole('button', { name: 'Custom' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Solid' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Dashed' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('renders line-color, line-width, line-opacity, gap width, blur, offset controls', () => {
     render(<LineEditor {...makeProps(makeLineLayer())} />);
 
