@@ -7,10 +7,11 @@ import { addLayerToMapApi } from '@/api/maps';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
 import { makeBuilderLayer, makeBuilderMap } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { useAddLayer } from '@/hooks/use-maps';
-import { resetMapWriteVersions, setOpenBuilderMap } from '@/lib/builder/map-write-version';
+import { resetMapWriteVersions } from '@/lib/builder/map-write-version';
+import { useDismissMapWriteConflict } from '@/lib/builder/use-dismiss-map-write-conflict';
 
 vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
 }));
 
 vi.mock('@/api/maps', async (importOriginal) => ({
@@ -18,12 +19,15 @@ vi.mock('@/api/maps', async (importOriginal) => ({
   addLayerToMapApi: vi.fn(),
 }));
 
-function mount() {
-  const map = makeBuilderMap([makeBuilderLayer({ id: 'a', sort_order: 0, dataset_record_type: 'vector_dataset' })]);
+const map = makeBuilderMap([makeBuilderLayer({ id: 'a', sort_order: 0, dataset_record_type: 'vector_dataset' })]);
+const map1 = map.id;
+
+function mount(openMapId: string) {
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: new QueryClient({ defaultOptions: { mutations: { retry: false } } }) }, children);
   return renderHook(
     () => {
+      useDismissMapWriteConflict(openMapId);
       const add = useAddLayer();
       const layers = useBuilderLayers(
         map,
@@ -47,7 +51,7 @@ afterEach(() => {
 describe('a failed add layer', () => {
   it('shows exactly one error toast', async () => {
     vi.mocked(addLayerToMapApi).mockRejectedValue(new ApiError('Service Unavailable', 503));
-    const { result } = mount();
+    const { result } = mount(map1);
 
     await act(async () => { result.current.layers.handleDuplicateRendering('a'); });
     await vi.waitFor(() => expect(result.current.add.isError).toBe(true));
@@ -55,16 +59,20 @@ describe('a failed add layer', () => {
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
-  it('shows no conflict toast when the builder has moved to another map', async () => {
+  it('shows a conflict for the map the builder has open and none for another map', async () => {
     vi.mocked(addLayerToMapApi).mockRejectedValue(
       new ApiError('changed', 409, { code: 'stale_write', message: 'changed' }),
     );
-    const { result } = mount();
-    setOpenBuilderMap('map-2');
+    const open = mount(map1);
+    await act(async () => { open.result.current.layers.handleDuplicateRendering('a'); });
+    await vi.waitFor(() => expect(open.result.current.add.isError).toBe(true));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    open.unmount();
+    vi.mocked(toast.error).mockClear();
 
-    await act(async () => { result.current.layers.handleDuplicateRendering('a'); });
-    await vi.waitFor(() => expect(result.current.add.isError).toBe(true));
-
+    const elsewhere = mount('map-2');
+    await act(async () => { elsewhere.result.current.layers.handleDuplicateRendering('a'); });
+    await vi.waitFor(() => expect(elsewhere.result.current.add.isError).toBe(true));
     expect(toast.error).not.toHaveBeenCalled();
   });
 });

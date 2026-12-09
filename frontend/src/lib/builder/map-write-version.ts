@@ -247,7 +247,9 @@ function isMapVisitOpen(mapId: string): boolean {
 }
 
 /** Say the map changed in another session and offer a reload, which discards
- *  this tab's unsaved edits. One toast however many callers report it. */
+ *  this tab's unsaved edits. One toast however many callers report it.
+ *  Pass `mapId` only from inside the builder, which silences a conflict for a map it
+ *  no longer shows; omit it elsewhere so the toast always appears. */
 export function toastMapWriteConflict(message: string, mapId?: string): void {
   if (mapId !== undefined && !isMapVisitOpen(mapId)) return;
   toast.error(message, {
