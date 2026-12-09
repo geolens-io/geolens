@@ -262,6 +262,53 @@ async def test_the_retention_purge_keeps_a_row_whose_table_remains(
         await _drop(test_db_session, staging)
 
 
+async def test_the_purge_reads_the_staging_catalog_once(
+    test_db_session, monkeypatch
+) -> None:
+    """The staging check is one hashed set, not a catalog scan per job row."""
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.sql.dml import Delete
+
+    from app.core.config import settings
+    from app.platform.jobs.sweep import fail_stale_jobs
+
+    monkeypatch.setattr(settings, "ingest_jobs_retention_days", 1)
+    plans: list[list[str]] = []
+    execute = type(test_db_session).execute
+
+    async def _explain_the_purge(self, statement, *args, **kwargs):
+        if isinstance(statement, Delete):
+            sql = str(
+                statement.compile(
+                    dialect=postgresql.dialect(),
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+            if "pg_catalog.pg_class" in sql:
+                result = await execute(self, text(f"EXPLAIN (COSTS OFF) {sql}"))
+                plans.append(list(result.scalars()))
+                raise _Explained
+        return await execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(type(test_db_session), "execute", _explain_the_purge)
+    with pytest.raises(_Explained):
+        await fail_stale_jobs(test_db_session)
+    monkeypatch.undo()
+    await test_db_session.rollback()
+
+    plan = plans[0]
+    assert not [line for line in plan if "relname" in line and "attempt_id" in line], (
+        "the staging check is correlated with each job row:\n" + "\n".join(plan)
+    )
+    assert [
+        line for line in plan if "attempt_id" in line and "hashed SubPlan" in line
+    ], "the staging check is not a hashed set:\n" + "\n".join(plan)
+
+
+class _Explained(Exception):
+    pass
+
+
 async def test_only_the_drop_takes_a_tenant_role(monkeypatch) -> None:
     """Catalog reads keep the runtime role; the drop runs as the tenant writer."""
     from types import SimpleNamespace
