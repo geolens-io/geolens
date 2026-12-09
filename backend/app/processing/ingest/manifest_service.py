@@ -1331,26 +1331,6 @@ async def _answer_accepted_retry(
     return result
 
 
-async def _held_repeat(
-    db: AsyncSession,
-    dataset: ManifestDataset,
-    fingerprint: str,
-    completed_job: IngestJob,
-    existing_dataset: object,
-) -> tuple[ManifestApplyEntryResult | None, str]:
-    """The ``held_entry`` result, and the entry's fingerprint. An entry
-    without an intent that repeats the held run takes that run's intent, so
-    it is judged as that run."""
-    held = await held_entry(db, dataset, fingerprint, completed_job, existing_dataset)
-    if held is None or dataset.publication is not None:
-        return held, fingerprint
-    stored = await db.get(IngestJob, held.job_id)
-    dataset.publication = repeated_entry(
-        dataset, fingerprint, stored.user_metadata or {}
-    ).publication
-    return held, manifest_dataset_fingerprint(dataset)
-
-
 async def _reserve_or_settle_entry(
     db: AsyncSession,
     request: ManifestApplyRequest,
@@ -1403,9 +1383,7 @@ async def _reserve_or_settle_entry(
     if classification == "update" and existing_dataset is not None:
         # Before the blocked and dry-run responses, which name the dataset.
         await _admit_key_dataset(db, existing_dataset, user)
-        held, fingerprint = await _held_repeat(
-            db, dataset, fingerprint, job, existing_dataset
-        )
+        held = await held_entry(db, dataset, fingerprint, job, existing_dataset)
         if fields is None and await held_job_matches(
             db, held, None, {}, user=user, dataset=dataset, existing=existing_dataset
         ):

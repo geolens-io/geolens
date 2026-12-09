@@ -14,6 +14,7 @@ import shutil
 import pytest
 from pydantic import ValidationError
 
+import app.core.persistent_config as persistent_config
 from app.platform.jobs.models import IngestJob
 from app.processing.ingest.manifest_maps import planned_publication
 from app.processing.ingest.manifest_schemas import (
@@ -248,12 +249,22 @@ async def test_a_publish_key_update_without_intent_keeps_a_public_draft(
     assert await _record(test_db_session, dataset_id) == ("public", "draft")
 
 
+class _RestrictionOn:
+    async def get(self, _db):
+        return True
+
+    get_uncached = get
+
+
 def _held_request(
-    *, intent: str | None = None, dry_run: bool = False
+    *, intent: str | None = None, dry_run: bool = False, **fields
 ) -> ManifestApplyRequest:
-    """The held fixture's resurvey in version 2, with no publication unless
-    it names an ``intent``."""
-    entry = _held_entry(_KEY, title="Resurveyed roads", intent=intent or "draft")
+    """The held fixture's resurvey in version 2 with ``fields``, with no
+    publication unless it names an ``intent``."""
+    entry = {
+        **_held_entry(_KEY, title="Resurveyed roads", intent=intent or "draft"),
+        **fields,
+    }
     if intent is None:
         del entry["publication"]
     return ManifestApplyRequest.model_validate(
@@ -335,10 +346,12 @@ async def test_a_retry_without_intent_answers_for_its_held_run(
     held = await _held_by(
         test_db_session, _held_request(intent="published"), None, visibility="internal"
     )
+    await _set_record(test_db_session, held.dataset_id, "internal", "draft")
 
     result = await _apply_as(test_db_session, _held_request(), held.user)
 
     assert (result.action, result.job_id) == ("blocked", held.job_id), result
+    assert ("A022", "info") not in _codes(result)
     assert result.decided_status == "published"
 
 
@@ -360,3 +373,34 @@ async def test_a_retry_without_intent_answers_for_the_run_that_accepted_its_hold
 
     assert (result.action, result.job_id) == ("skip", accepted_id), result.errors
     assert result.decided_status == "published"
+
+
+@_needs_ogr2ogr
+@pytest.mark.requires_ogr2ogr
+async def test_a_retry_without_intent_queued_past_its_held_run_keeps_the_status(
+    test_db_session, clean_tables, monkeypatch
+):
+    """Once the restriction on public is turned on, the admin's retry is
+    admitted by it where the held run wasn't, so the hold doesn't answer;
+    the new job is the entry as sent, and keeps the status the owner set."""
+    held = await _held_by(
+        test_db_session, _held_request(intent="published", visibility="public"), None
+    )
+    await _set_record(test_db_session, held.dataset_id, "public", "internal")
+    monkeypatch.setattr(
+        persistent_config, "RESTRICT_PUBLIC_VISIBILITY", _RestrictionOn()
+    )
+    entry = (
+        _held_request(visibility="public")
+        .datasets[0]
+        .model_dump(mode="json", exclude_none=True)
+    )
+
+    result, _ = await _queue_update(test_db_session, held.user, entry)
+
+    assert result.action == "update", result
+    assert result.job_id != held.job_id
+    assert _codes(result) == [("A022", "info")]
+    assert result.decided_status == "internal"
+    job = await test_db_session.get(IngestJob, result.job_id)
+    assert job.user_metadata["record_status"] is None

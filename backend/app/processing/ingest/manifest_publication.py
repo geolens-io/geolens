@@ -59,7 +59,11 @@ from app.processing.ingest.manifest_dataset_fields import (
     widening_kept_message,
 )
 from app.processing.ingest.manifest_maps import OTHER_REFUSAL
-from app.processing.ingest.manifest_schemas import ManifestDataset, ManifestMessage
+from app.processing.ingest.manifest_schemas import (
+    ManifestDataset,
+    ManifestMessage,
+    ManifestPublication,
+)
 from app.processing.ingest.manifest_sources import (
     ManifestSourceError,
     intended_status,
@@ -441,7 +445,12 @@ async def held_job_matches(
     ``effective``. Otherwise the entry is queued past the hold, as a changed
     entry is. For a version 2 entry over ``existing``, ``fields`` then holds
     the groups an Accept of that job leaves, judged as its publish judges
-    them."""
+    them.
+
+    An entry without an intent that repeats a held run with one is judged
+    with that run's status and, when the run answers, takes its intent and
+    reports its status. When it doesn't, the entry is left as sent, so its
+    own job keeps the dataset's status."""
     if held is None:
         return False
     job = await db.get(IngestJob, held.job_id)
@@ -452,9 +461,20 @@ async def held_job_matches(
         return False
     if fields is None:
         return True
+    adopted = dataset.publication is None and isinstance(
+        stored.get("manifest_publication_intent"), str
+    )
+    if adopted:
+        effective = {**effective, "record_status": stored.get("record_status")}
     if not _same_policy(stored, effective, _HELD_KEYS):
         return False
     await settle_job_groups(db, user, dataset, fields, existing, stored)
+    if adopted:
+        dataset.publication = ManifestPublication(
+            intent=stored["manifest_publication_intent"]
+        )
+        fields.record_status = stored.get("record_status")
+        fields.messages[:] = [m for m in fields.messages if m.code != STATUS_KEPT]
     return True
 
 
