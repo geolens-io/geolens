@@ -40,6 +40,7 @@ from app.modules.catalog.maps.service import (
     with_visible_vrt_extents,
 )
 from app.modules.catalog.maps.visibility_contract import map_visibility_contract
+from app.modules.catalog.write_recheck import expect_caller_row
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 
 router = APIRouter(
@@ -153,6 +154,8 @@ async def import_arcgis_webmap_endpoint(
             notes=notes,
         )
 
+    # The map row references its owner's account.
+    expect_caller_row(db, user)
     map_obj = await create_map(
         db, translation.name, body.description, user.id, notes=notes
     )

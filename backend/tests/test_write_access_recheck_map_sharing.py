@@ -137,7 +137,7 @@ async def test_share_revoke_is_refused_after_a_deactivation(
     )
     resp = await client.delete(f"/maps/{map_id}/share/", headers=owner_headers)
 
-    assert resp.status_code == 403, resp.text
+    assert resp.status_code == 401, resp.text
     active_shares = await test_db_session.scalar(
         select(func.count())
         .select_from(MapShareToken)

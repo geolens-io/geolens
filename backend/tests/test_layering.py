@@ -1219,9 +1219,9 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 146,
+        "backend/app/modules/catalog/maps/service.py": 148,
         "backend/app/modules/catalog/search/service.py": 80,
-        "backend/app/modules/catalog/datasets/domain/service.py": 153,
+        "backend/app/modules/catalog/datasets/domain/service.py": 155,
         "backend/app/processing/ai/chat_service.py": 487,
         "backend/app/platform/extensions/defaults.py": 75,
     }
@@ -1232,17 +1232,17 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset
         # lifecycle, and the asset key carries the image's dataset stamp.
-        "backend/app/modules/catalog/maps/service_crud.py": 870,
+        "backend/app/modules/catalog/maps/service_crud.py": 921,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
-        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 356,
+        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 392,
         # Page search, its counts and the window refill share one candidate and semantic-window selection.
         "backend/app/modules/catalog/search/service_datasets.py": 397,
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
         # stated grants, without writing them.
-        "backend/app/modules/catalog/maps/service_public.py": 1191,
+        "backend/app/modules/catalog/maps/service_public.py": 1195,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 663,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1251,16 +1251,16 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
-        "backend/app/modules/catalog/maps/service_diff.py": 560,
+        "backend/app/modules/catalog/maps/service_diff.py": 573,
         # A layer write takes the map row, checks the version its caller read,
         # then takes the datasets it adds layers on or moves them from, before
         # any layer row, refusing a move when a layer went during that wait.
-        "backend/app/modules/catalog/maps/service_layers.py": 450,
+        "backend/app/modules/catalog/maps/service_layers.py": 494,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
         # beyond the builder's rounding.
-        "backend/app/modules/catalog/maps/service_update.py": 494,
+        "backend/app/modules/catalog/maps/service_update.py": 497,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
         "backend/app/modules/catalog/datasets/domain/service_relationships.py": 666,
@@ -1268,7 +1268,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # manifest saves its per-column text beside the attribute edit it reuses;
         # the shared-map guard also judges stated grants, as a manifest job's
         # publication will meet it.
-        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 762,
+        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 769,
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
@@ -1284,7 +1284,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/platform/extensions/defaults_ai_anthropic.py": 372,
         "backend/app/platform/extensions/defaults_catalog_port.py": 579,
         # ProcessingPort signatures remain explicit across the catalog boundary.
-        "backend/app/platform/extensions/defaults_processing_port.py": 779,
+        "backend/app/platform/extensions/defaults_processing_port.py": 795,
         "backend/app/platform/extensions/defaults_extensions.py": 443,
         "backend/app/modules/catalog/search/service_filters.py": 415,
     }
@@ -1342,7 +1342,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_import.py": 604,
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
     "backend/app/modules/catalog/maps/router_assets.py": 190,
-    "backend/app/modules/catalog/maps/router_sharing.py": 510,
+    "backend/app/modules/catalog/maps/router_sharing.py": 513,
     "backend/app/modules/catalog/search/query_params.py": 206,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     "backend/app/modules/admin/router_operations.py": 348,
@@ -1419,7 +1419,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
     # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1715,
+    "backend/app/processing/ingest/router.py": 1718,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1520,7 +1520,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the map_author key's limits on the routes it may write, the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling, and
     # the map version layer writes check and return.
-    "backend/app/modules/catalog/maps/router.py": 1424,
+    "backend/app/modules/catalog/maps/router.py": 1446,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
@@ -1538,7 +1538,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
     # release and truncated-reply refusal around provider calls and SSE failures.
-    "backend/app/processing/ai/service.py": 1010,
+    "backend/app/processing/ai/service.py": 1016,
     # Record children share ownership, ordering and publication-version invariants.
     "backend/app/modules/catalog/records/service.py": 871,
     # Export formats and catalog feeds share visibility, lineage, raster-asset
@@ -1549,7 +1549,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/export/artifact_cache.py": 624,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
-    "backend/app/modules/embed_tokens/service.py": 1195,
+    "backend/app/modules/embed_tokens/service.py": 1199,
     # Feature reads/writes share schema typing, safe SQL and geometry/metadata
     # invariants; temporal writes reuse the validated filter parsers, batch
     # inserts reuse the single-insert validation, batch deletes the prior-envelope
@@ -1571,7 +1571,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # today or by its sharing rules, as stored or as a publish plans either
     # end, share the permission extension's one audience; map reads, and which
     # groups can't read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1764,
+    "backend/app/modules/catalog/authorization.py": 1770,
 }
 
 

@@ -692,6 +692,11 @@ async def _validate_and_persist_map(
             }
         )
 
+    # The map row references its creator, who is judged again here and once
+    # more when the layers' datasets are held.
+    await port.recheck_after_locks(
+        session, user, dataset_reads=dataset_ids, references_caller=True
+    )
     # Map and layers persist atomically in a savepoint.
     async with session.begin_nested():
         map_obj = await port.create_map(
@@ -708,6 +713,7 @@ async def _validate_and_persist_map(
             zoom=spec.zoom,
             basemap_style=spec.basemap_style,
             layers=layer_dicts,
+            user=user,
         )
 
     # In spec.layers order, duplicates preserved.

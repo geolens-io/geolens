@@ -19,11 +19,16 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError, OperationalError, InvalidRequestError
 from sqlalchemy.pool import NullPool
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.modules.auth.models import Role, User, UserRole
 from app.modules.auth.providers.local import hash_password
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.platform.write_fence import write_scope
 from app.modules.embed_tokens.service import create_embed_token
 from app.platform.cache import init_cache
 from app.core.config import Settings, settings
@@ -1994,6 +1999,32 @@ def _test_db_lifecycle():
             os.environ.pop("POSTGRES_DB_TEST", None)
         else:
             os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
+
+
+_TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+_SQLALCHEMY_DIR = os.path.dirname(sqlalchemy.__file__)
+_session_init = AsyncSession.__init__
+
+
+def _leave_test_sessions_unfenced(self, *args, **kwargs):
+    """Run the write fence as production does, except on a session a test
+    opens itself, on any factory.
+
+    Test code writes fixture rows for no caller, so its own sessions are left
+    unfenced; a write a guard recorded a caller for is still judged on them.
+    A session the app opens, for a request or a worker task, stays fenced.
+    """
+    _session_init(self, *args, **kwargs)
+    frame = sys._getframe(1)
+    while frame is not None and frame.f_code.co_filename.startswith(_SQLALCHEMY_DIR):
+        frame = frame.f_back
+    if frame is not None and os.path.abspath(frame.f_code.co_filename).startswith(
+        _TESTS_DIR
+    ):
+        write_scope(self).fenced = False
+
+
+AsyncSession.__init__ = _leave_test_sessions_unfenced
 
 
 # FastAPI caches each dependency callable it resolves (a process-wide LRU of

@@ -97,6 +97,33 @@ def _deactivate(user_id: uuid.UUID):
     )
 
 
+@pytest.fixture
+def at_recheck(monkeypatch: pytest.MonkeyPatch):
+    """Commit statements from another session when the request's write is
+    judged after its locks: once every lock is held and before the caller is
+    read again, the order of a change that lands while the write waits.
+
+    A change is a statement to commit or an async callable to run. The
+    returned callable says whether the write was judged at all.
+    """
+    from app.modules.catalog import write_recheck
+
+    def arm(*changes) -> Callable[[], bool]:
+        calls = 0
+
+        async def change() -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                for step in changes:
+                    await (step() if callable(step) else _commit(step))
+
+        monkeypatch.setattr(write_recheck, "_before_recheck", change)
+        return lambda: calls >= 1
+
+    return arm
+
+
 def _then(guard: Callable[..., Awaitable], statement) -> Callable[..., Awaitable]:
     """``guard``, followed by committing ``statement`` from another session."""
 

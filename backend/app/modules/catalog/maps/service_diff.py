@@ -34,6 +34,11 @@ from app.modules.catalog.maps.service_layers import (
     refuse_stale_map,
     touch_map,
 )
+from app.modules.catalog.write_recheck import (
+    expect_dataset_read,
+    expect_map_edit,
+    recheck_after_locks,
+)
 from app.modules.catalog.maps.service_shared import (
     LayerRow,
     _fetch_layer_rows_ordered,
@@ -55,6 +60,10 @@ _NULLABLE_PATCH_FIELDS = {
     "popup_config",
     "style_config",
 }
+
+
+def _cannot_access_layers(dataset_ids: set[uuid.UUID]) -> Exception:
+    return PermissionError("Cannot access one or more layer datasets")
 
 
 def _coerce_uuid(value: object) -> uuid.UUID | None:
@@ -192,6 +201,7 @@ async def _apply_layer_diff(
     user_roles: set[str],
     expected_updated_at: datetime | None,
 ) -> tuple[Map, list[LayerRow], str | None, str | None]:
+    expect_map_edit(session, user, map_id)
     await lock_map_layers(session, map_id)
     await refuse_stale_map(session, map_id, expected_updated_at)
     # A diff can't repoint a layer, so only the added layers reference a
@@ -206,7 +216,10 @@ async def _apply_layer_diff(
         if any(dataset_id not in readable for dataset_id in added_dataset_ids):
             raise PermissionError("Cannot access one or more layer datasets")
     if await lock_new_layer_datasets(session, added_dataset_ids):
-        raise PermissionError("Cannot access one or more layer datasets")
+        raise _cannot_access_layers(set())
+    # The checks above ran before the diff waited on the map and its datasets.
+    expect_dataset_read(session, user, added_dataset_ids, _cannot_access_layers)
+    await recheck_after_locks(session)
     # Read the stored dashboard and filters, not the copies the caller loaded.
     fresh = {"populate_existing": True}
     result = await session.execute(
@@ -241,13 +254,6 @@ async def _apply_layer_diff(
     final_layer_count = len(existing_layers) - len(removed_ids) + len(added)
     if final_layer_count > _MAX_LAYERS_PER_MAP:
         raise ValueError(f"Layer count exceeds maximum {_MAX_LAYERS_PER_MAP}")
-
-    accessible = await bulk_check_dataset_access(
-        session, added_dataset_ids, user, user_roles
-    )
-    inaccessible = [str(did) for did in added_dataset_ids if did not in accessible]
-    if inaccessible:
-        raise PermissionError("Cannot access one or more layer datasets")
 
     if removed_ids:
         await session.execute(
@@ -400,7 +406,7 @@ async def _replace_layers(
     session: AsyncSession,
     map_id: uuid.UUID,
     layers: list[dict],
-    user: Identity | None,
+    user: Identity,
     keep_layer_ids: Collection[uuid.UUID] = (),
 ) -> dict[uuid.UUID, uuid.UUID]:
     """Reconcile a map's layers against ``layers`` by id.
@@ -413,7 +419,9 @@ async def _replace_layers(
     when map reads hide its dataset from ``user`` or it is in
     ``keep_layer_ids``.
     Applies default styles if paint/layout is None. Raises 403 when a dataset
-    a row is inserted or repointed onto is gone once the save holds it, and
+    a row is inserted or repointed onto is gone once the save holds it, what
+    a new request would get when ``user`` can no longer edit the map or read
+    a dataset ``layers`` names by then (``recheck_after_locks``), and
     ``CatalogLockConflict`` (409) when a stored layer went while it waited.
     Flushes but does NOT commit.
 
@@ -453,6 +461,11 @@ async def _replace_layers(
                 "datasets": sorted(str(dataset_id) for dataset_id in gone),
             },
         )
+    # Read access to what the save sends was checked before it waited.
+    expect_dataset_read(
+        session, user, {layer_data["dataset_id"] for layer_data in layers}
+    )
+    await recheck_after_locks(session)
     # Only the map row was held during that wait, so a dataset delete's
     # cascade may have removed a stored layer this save would write.
     if new_dataset_ids and set(existing_by_id) != set(

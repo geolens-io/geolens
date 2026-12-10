@@ -419,7 +419,7 @@ async def test_map_lock_refuses_a_deactivated_owner(
     )
     await test_db_session.commit()
 
-    assert await _refused(lock_map_layers(request_session, map_id)) == 403
+    assert await _refused(lock_map_layers(request_session, map_id)) == 401
 
 
 async def test_a_map_deleted_before_the_lock_is_not_found(

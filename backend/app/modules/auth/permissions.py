@@ -133,6 +133,16 @@ def _role_names(user_id: Any) -> Select[tuple[str]]:
     )
 
 
+def account_key_share(user_id: Any) -> Select:
+    """``user_id``'s account row under the lock a row that references the
+    account takes: a change to the account waits for the holder."""
+    return (
+        select(User.id)
+        .where(User.id == user_id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
 def user_standing_columns(user_id: Any) -> tuple[ColumnElement, ...]:
     """``user_id``'s role names (``roles``, an array), whether the account is
     active (``active``, NULL for no account), and its ``username``, ``email``
@@ -172,11 +182,30 @@ async def refresh_caller(db: AsyncSession, user: Identity | None) -> set[str]:
     admit_next_snapshot(db)
     if user is None:
         return set()
+    return request_roles(db, await caller_roles_now(db, user))
+
+
+async def caller_roles_now(
+    db: AsyncSession,
+    user: Identity,
+    *,
+    session_token: tuple[Any, Any] | None = None,
+) -> set[str]:
+    """Every role ``user`` holds as committed now, admin included whatever
+    credential the request carries, or 401 once the account, the session or
+    the API key ``db`` records stopped being valid.
+
+    ``session_token`` is the ``(token_version, sessions_revoked_at)`` a stored
+    account was admitted with, for a caller whose instance may have expired
+    since; without it they are read off ``user``.
+    """
     key = api_key_credential(db)
     key_live = (
         exists()
         .where(
             ApiKey.id == key.id,
+            ApiKey.user_id == User.id,
+            ApiKey.scope == key.scope,
             ApiKey.is_active.is_(True),
             ApiKey.key_epoch == User.key_epoch,
             or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
@@ -196,8 +225,8 @@ async def refresh_caller(db: AsyncSession, user: Identity | None) -> set[str]:
     row = (await db.execute(statement)).one_or_none()
     if row is None:
         if isinstance(user, User):
-            raise _caller_revoked()
-        return request_roles(db, await get_user_roles(db, user))
+            raise caller_revoked()
+        return await get_user_roles(db, user)
     revoked = (
         not row.is_active
         or row.status != "active"
@@ -206,17 +235,22 @@ async def refresh_caller(db: AsyncSession, user: Identity | None) -> set[str]:
     if key is None and isinstance(user, User):
         # A session token ends with a token_version bump or a revocation
         # horizon; an API key outlives both and is judged by key_live.
+        token_version, sessions_revoked_at = session_token or (
+            user.token_version,
+            user.sessions_revoked_at,
+        )
         revoked = (
             revoked
-            or row.token_version != user.token_version
-            or row.sessions_revoked_at != user.sessions_revoked_at
+            or row.token_version != token_version
+            or row.sessions_revoked_at != sessions_revoked_at
         )
     if revoked:
-        raise _caller_revoked()
-    return request_roles(db, set(row.roles))
+        raise caller_revoked()
+    return set(row.roles)
 
 
-def _caller_revoked() -> HTTPException:
+def caller_revoked() -> HTTPException:
+    """The 401 a request gets once its account, session or API key ended."""
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -257,15 +291,21 @@ async def user_has_capability(db: AsyncSession, user: Any, capability: str) -> b
     return any(matrix.get(role, {}).get(capability, False) for role in roles)
 
 
-async def get_effective_permissions(db: AsyncSession) -> dict[str, dict[str, bool]]:
+async def get_effective_permissions(
+    db: AsyncSession, *, uncached: bool = False
+) -> dict[str, dict[str, bool]]:
     """Return the effective permission matrix, merging DB overrides with defaults.
 
     New capabilities added in code updates will get their default values even if
-    a custom matrix was saved before the capability existed.
+    a custom matrix was saved before the capability existed. ``uncached`` reads
+    the stored matrix as committed now, for a caller judging a write after a
+    lock wait: the cache can hold the value from before a change committed.
     """
     from app.core.persistent_config import ROLE_PERMISSIONS
 
-    stored: dict = await ROLE_PERMISSIONS.get(db)
+    stored: dict = await (
+        ROLE_PERMISSIONS.get_uncached(db) if uncached else ROLE_PERMISSIONS.get(db)
+    )
 
     result: dict[str, dict[str, bool]] = copy.deepcopy(DEFAULT_ROLE_PERMISSIONS)
     for role, caps in stored.items():

@@ -47,7 +47,7 @@ from app.processing.ingest.manifest_service import (
     apply_manifest,
 )
 from app.processing.ingest.manifest_sources import manifest_dataset_fingerprint
-from tests.factories import create_user
+from tests.factories import create_user, stored_api_key
 from tests.test_api_key_scope_875 import _remove_keys_minted_by_the_test  # noqa: F401
 from tests.test_dataset_group_sharing import _mint_key
 from tests.test_manifest_accept_publish_key import _accept
@@ -330,7 +330,7 @@ async def test_a_publish_key_adds_no_group_to_an_existing_private_map(
     layer = _layer(dataset_id=str(dataset_id))
     [created] = (await _apply(test_db_session, editor, _map("groups-key", layer))).maps
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, editor)):
         [widened] = (
             await _apply(
                 test_db_session,
@@ -396,7 +396,7 @@ async def test_a_publish_keys_map_reaches_no_group_its_entry_leaves_out(
     assert (created.action, created.visibility) == ("create", "restricted")
     named = [str(wanted.id), *([str(current.id)] if names_current else [])]
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, editor)):
         [republished] = (
             await _apply(
                 test_db_session,
@@ -449,7 +449,9 @@ async def test_a_private_map_that_kept_a_grant_is_reported_private(
     results = []
     for dry_run in (True, False):
         if held_back:
-            with _publish_key(test_db_session):
+            with _publish_key(
+                test_db_session, await stored_api_key(test_db_session, editor)
+            ):
                 response = await _apply(test_db_session, editor, entry, dry_run=dry_run)
         else:
             response = await _apply(test_db_session, editor, entry, dry_run=dry_run)
@@ -912,7 +914,7 @@ async def test_a_publish_key_may_narrow_an_internal_map_to_its_group(
         )
     ).maps
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, editor)):
         [narrowed] = (
             await _apply(
                 test_db_session,
@@ -3714,7 +3716,7 @@ async def test_a_retry_isnt_refused_for_a_share_its_queued_job_publishes(
         key,
         groups=[str(groups[letter].id) for letter in "ab"],
     )
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         queued, task = await _queue_update(test_db_session, user, entry)
     assert queued.action == "update", queued
     await _change_dataset(test_db_session, dataset_id, "revoke-b", groups)
@@ -3722,7 +3724,7 @@ async def test_a_retry_isnt_refused_for_a_share_its_queued_job_publishes(
 
     for dry_run in (True, False):
         user = await _admin_user(test_db_session)
-        with _publish_key(test_db_session):
+        with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
             response, _ = await _apply_entries(
                 test_db_session, user, _entries_request(entry, dry_run=dry_run)
             )

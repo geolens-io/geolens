@@ -49,7 +49,13 @@ from app.modules.catalog.maps.service_layers import (
     touch_map,
 )
 from app.modules.catalog.maps.service_links import retire_map_links
-from app.modules.catalog.write_recheck import refuse_stale_write
+from app.modules.catalog.write_recheck import (
+    expect_map_edit,
+    hold_caller_row,
+    recheck_after_locks,
+    refuse_stale_write,
+    write_scope,
+)
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.extensions import get_permission_extension
 
@@ -122,7 +128,7 @@ async def lock_layer_datasets(
             wanted = or_(wanted, Dataset.id == uuid.UUID(str(source)))
         except ValueError:
             pass
-    await bounded_row_lock(
+    locked = await bounded_row_lock(
         session,
         select(Dataset.id)
         .where(wanted)
@@ -130,6 +136,7 @@ async def lock_layer_datasets(
         .with_for_update(read=True, key_share=True),
         message=DATASET_BUSY,
     )
+    write_scope(session).hold("datasets", locked.scalars())
 
 
 async def map_has_groups(session: AsyncSession, map_id: uuid.UUID) -> bool:
@@ -256,7 +263,9 @@ async def set_map_groups(
     ``check_map_ownership``. Raises
     ``UnknownGroupsError`` for a group that doesn't exist or belongs to
     another tenant, ``GroupNotJoinedError`` when a non-admin adds a group
-    they aren't in, 403 ``api_key_scope`` when a publish key's change lets
+    they aren't in, as ``is_admin`` says before the share waits and as the
+    caller's roles and memberships say once it holds its rows
+    (``recheck_after_locks``), 403 ``api_key_scope`` when a publish key's change lets
     more people read the map than at ``audience_before`` (its stored
     visibility, the level before a publish that just wrote one, or None for
     a map this transaction created), and ``LayersHiddenFromGroupsError`` for
@@ -265,6 +274,10 @@ async def set_map_groups(
     """
     wanted = set(group_ids)
     granted = _granted(map_obj.id)
+    expect_map_edit(session, actor, map_obj.id)
+    # First, the order an account change takes: the account, then the
+    # datasets its groups reach, which a share of the layers' datasets holds.
+    await hold_caller_row(session, actor)
     await lock_share_groups(session, wanted, granted, map_obj.tenant_id)
     await lock_map_layers(session, map_obj.id)
     # Loaded before the lock: judge the row as committed, not as first read.
@@ -307,6 +320,8 @@ async def set_map_groups(
             gaps = [gap for gap in gaps if gap.dataset_id not in result.shared_datasets]
         result.hidden_layers = gaps
 
+    # ``is_admin`` and the group memberships were read before these waits.
+    await recheck_after_locks(session)
     await write_group_grants(
         session,
         MapGroupGrant,

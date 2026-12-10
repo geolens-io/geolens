@@ -1079,10 +1079,13 @@ _KEY_REFUSAL = "A publish key can't make anything public"
 
 
 @contextmanager
-def _publish_key(session):
-    """The session as a publish-scoped key's request sees it."""
+def _publish_key(session, key: ApiKeyCredential | None = None):
+    """The session as a publish-scoped key's request sees it. ``key`` is a
+    stored key (``stored_api_key``), which a write that judges its caller
+    again needs; without one the key is made up."""
     record_api_key(
-        session, ApiKeyCredential(id=uuid.uuid4(), scope="publish", dataset_id=None)
+        session,
+        key or ApiKeyCredential(id=uuid.uuid4(), scope="publish", dataset_id=None),
     )
     try:
         yield

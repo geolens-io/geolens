@@ -1549,6 +1549,8 @@ async def add_vrt_source(
     ]
 
     await lock_dataset_rows_for_write(db, vrt_dataset, raster_asset_cls=RasterAsset)
+    # The source's extent lands on the VRT, so reading it is judged again too.
+    await _port.recheck_after_locks(db, user, dataset_reads=[request.source_dataset_id])
     job, generation = await stage_vrt_regeneration(
         db, vrt_asset, dataset_id, staged_source_ids, user
     )
@@ -1682,6 +1684,7 @@ async def remove_vrt_source(
     ]
 
     await lock_dataset_rows_for_write(db, vrt_dataset, raster_asset_cls=RasterAsset)
+    await _port.recheck_after_locks(db, user)
     job, generation = await stage_vrt_regeneration(
         db, vrt_asset, dataset_id, staged_source_ids, user
     )

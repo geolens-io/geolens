@@ -16,6 +16,7 @@ from app.modules.catalog.maps.service_crud import (
     lock_map_for_asset_write,
 )
 from app.modules.catalog.maps.service_layers import touch_map
+from app.modules.catalog.write_recheck import system_write
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -89,12 +90,13 @@ async def touch_maps_after_dataset_delete(
     for map_id in ids:
         remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
         try:
-            locked = await lock_map_for_asset_write(
-                session, map_id, lock_timeout=f"{remaining_ms}ms"
-            )
-            keys = await clear_map_images(session, map_id, locked)
-            await touch_map(session, map_id)
-            await session.commit()
+            with system_write(session, "maps a committed dataset delete left stale"):
+                locked = await lock_map_for_asset_write(
+                    session, map_id, lock_timeout=f"{remaining_ms}ms"
+                )
+                keys = await clear_map_images(session, map_id, locked)
+                await touch_map(session, map_id)
+                await session.commit()
         except Exception as exc:  # broad: the delete has committed; leave this map
             await session.rollback()
             if (

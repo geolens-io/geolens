@@ -33,6 +33,7 @@ from app.platform.cache.revocation import (
     is_usable_generation,
 )
 from app.modules.catalog.authorization import datasets_account_can_read
+from app.modules.catalog.write_recheck import recheck_after_locks, system_write
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.schemas import (
     ADVANCED_SHARING_ERROR,
@@ -480,6 +481,8 @@ async def create_embed_token(
         )
         .with_for_update()
     )
+    # The last rows the mint waits on.
+    await recheck_after_locks(db)
     revoked_hashes: list[str] = []
     for old_token in existing.scalars().all():
         old_token.is_active = False
@@ -1080,15 +1083,16 @@ async def _bump_embed_token_usage(token_id: uuid.UUID) -> None:
     from app.core.db import async_session
 
     async with async_session() as side_session:
-        await side_session.execute(
-            sa_update(EmbedToken)
-            .where(EmbedToken.id == token_id)
-            .values(
-                use_count=EmbedToken.use_count + 1,
-                last_used_at=datetime.now(timezone.utc),
+        with system_write(side_session, "an embed token's use counter"):
+            await side_session.execute(
+                sa_update(EmbedToken)
+                .where(EmbedToken.id == token_id)
+                .values(
+                    use_count=EmbedToken.use_count + 1,
+                    last_used_at=datetime.now(timezone.utc),
+                )
             )
-        )
-        await side_session.commit()
+            await side_session.commit()
 
 
 async def list_admin_embed_tokens(

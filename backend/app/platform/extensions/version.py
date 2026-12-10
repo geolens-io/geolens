@@ -206,7 +206,10 @@ logger = logging.getLogger(__name__)
 # provisioning a user, must open a session of its own. ProcessingPort gained
 # the required ``refresh_caller`` and ``search_datasets`` the optional keyword
 # ``embedding``; a port without them fails the AI search and details tools.
-EXTENSION_API_VERSION: int = 30
+# 30 -> 31: ProcessingPort gained the required ``recheck_after_locks``, which
+# judges the caller again once a write holds the rows it waits on; a port
+# without it fails AI map generation and the VRT source routes.
+EXTENSION_API_VERSION: int = 31
 
 
 def check_extension_api_version(name: str, declared_version: int | None) -> None:

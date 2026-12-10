@@ -38,6 +38,7 @@ from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.datasets.domain.service import get_dataset
 from app.core.db.tenant_session import current_tenant_var, defer_async_with_tenant
 from app.core.dependencies import get_db
+from app.modules.catalog.write_recheck import recheck_after_locks
 from app.platform.catalog_locks import admit_vrt_mutation
 from app.platform.extensions import get_catalog_port, get_permission_extension
 from app.modules.catalog.sources.origin_probe import remote_asset_exists
@@ -461,6 +462,7 @@ async def regenerate_vrt_endpoint(
     src_count = count_result.scalar() or 0
 
     await lock_dataset_rows_for_write(db, dataset, raster_asset_cls=RasterAsset)
+    await recheck_after_locks(db)
     generation = VrtGeneration(
         vrt_dataset_id=dataset_id,
         status="pending",

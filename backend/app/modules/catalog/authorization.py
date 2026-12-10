@@ -48,8 +48,11 @@ from app.modules.catalog.write_recheck import (
     admit_public_visibility,
     admit_writer,
     admitted_public_visibility as admitted_public_visibility,
+    expect_dataset_write,
+    expect_public,
     forget_public_visibility,
     recheck_dataset_write_access,
+    write_scope,
 )
 from app.platform.catalog_locks import lock_catalog_rows
 from app.platform.record_audience import may_set_public
@@ -692,6 +695,7 @@ async def check_dataset_write_access(
     created_by = dataset.record.created_by
     if (created_by is not None and created_by == user.id) or "admin" in user_roles:
         admit_writer(db, ("dataset", dataset_id), user)
+        expect_dataset_write(db, user, dataset)
         return user_roles
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN, detail=DATASET_WRITE_DENIED
@@ -726,6 +730,7 @@ async def lock_dataset_rows_for_write(
             record_id=held[dataset_id].record_id,
             raster_asset_cls=raster_asset_cls if dataset_id == dataset.id else None,
         )
+    write_scope(db).hold("datasets", held)
     await recheck_dataset_write_access(db, dataset)
 
 
@@ -805,6 +810,7 @@ async def check_public_visibility_allowed(
         )
     if restricted:
         admit_public_visibility(db, user.id)
+    expect_public(db, user)
     return user_roles
 
 

@@ -101,6 +101,11 @@ class FakeProcessingPort:
     async def refresh_caller(self, session, user):
         return {"viewer"}
 
+    async def recheck_after_locks(
+        self, session, user, *, dataset_reads=(), references_caller=False
+    ):
+        return None
+
     async def vrt_members_beyond_audience(self, session, member_ids, vrt):
         return []
 

@@ -12,7 +12,7 @@ import uuid
 import pytest
 import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 import app.core.db as db_module
@@ -251,6 +251,29 @@ async def test_a_save_that_adds_no_layer_waits_on_no_dataset_change(
     assert resp.status_code == 200, resp.text
 
 
+def _after_the_layers_are_read(monkeypatch, action) -> None:
+    """Run ``action`` once, straight after a request reads a map's stored
+    layers afresh, which is what a layer diff decides its writes from."""
+    real = AsyncSession.execute
+    pending = [action]
+
+    async def execute(self, statement, *args, **kwargs):
+        result = await real(self, statement, *args, **kwargs)
+        entities = [
+            column.get("entity")
+            for column in getattr(statement, "column_descriptions", ())
+        ]
+        if (
+            pending
+            and entities == [MapLayer]
+            and statement.get_execution_options().get("populate_existing")
+        ):
+            await pending.pop()()
+        return result
+
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+
+
 async def test_a_layer_update_a_delete_removed_meanwhile_is_refused(
     client: AsyncClient, world, monkeypatch, caplog
 ):
@@ -259,13 +282,11 @@ async def test_a_layer_update_a_delete_removed_meanwhile_is_refused(
     retry gets."""
     caplog.set_level(logging.INFO)
     deleted = []
-    real = service_diff.bulk_check_dataset_access
 
-    async def delete_first(*args, **kwargs):
+    async def delete_now():
         deleted.append(await _delete(client, world))
-        return await real(*args, **kwargs)
 
-    monkeypatch.setattr(service_diff, "bulk_check_dataset_access", delete_first)
+    _after_the_layers_are_read(monkeypatch, delete_now)
     resp = await client.patch(
         f"/maps/{world['map_id']}/layers",
         json={
@@ -308,13 +329,11 @@ async def test_a_reorder_naming_a_layer_a_delete_removed_meanwhile_is_refused(
     )
     await test_db_session.commit()
     deleted = []
-    real = service_diff.bulk_check_dataset_access
 
-    async def delete_first(*args, **kwargs):
+    async def delete_now():
         deleted.append(await _delete(client, gone))
-        return await real(*args, **kwargs)
 
-    monkeypatch.setattr(service_diff, "bulk_check_dataset_access", delete_first)
+    _after_the_layers_are_read(monkeypatch, delete_now)
     body: dict = {"order": [moved_id, kept_id]}
     if change == "paint-and-order":
         body["updated"] = [{"id": kept_id, "paint": {"circle-color": "#123456"}}]

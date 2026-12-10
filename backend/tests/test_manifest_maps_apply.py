@@ -29,10 +29,10 @@ from app.modules.catalog.maps.schemas import MapLayerInput
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.service import create_embed_token
 from app.platform.jobs.models import IngestJob
-from app.platform.request_credential import ApiKeyCredential, record_api_key
+from app.platform.request_credential import record_api_key
 from app.processing.ingest.manifest_schemas import ManifestApplyRequest
 from app.processing.ingest.manifest_service import apply_manifest
-from tests.factories import create_dataset
+from tests.factories import create_dataset, stored_api_key
 from tests.test_manifest_maps_dry_run import (
     _READS,
     _COLUMNS,
@@ -143,10 +143,9 @@ async def _count(session, model, *keys: str) -> int:
     )
 
 
-def _as_publish_key(session) -> None:
-    record_api_key(
-        session, ApiKeyCredential(id=uuid.uuid4(), scope="publish", dataset_id=None)
-    )
+async def _as_publish_key(session, owner) -> None:
+    """Make ``session`` a request made with a publish key of ``owner``."""
+    record_api_key(session, await stored_api_key(session, owner))
 
 
 # ---------------------------------------------------------------------------
@@ -832,7 +831,7 @@ async def test_a_publish_key_never_makes_a_map_public_or_wider(
 ):
     editor, _ = await _person(client, test_db_session, admin_auth_header)
     dataset_id = await _dataset(test_db_session, editor.id)
-    _as_publish_key(test_db_session)
+    await _as_publish_key(test_db_session, editor)
     layer = _layer(dataset_id=str(dataset_id))
 
     [public] = (
@@ -886,7 +885,7 @@ async def test_a_republish_that_omits_visibility_keeps_a_public_maps_share_link(
     )
     assert share.status_code in (200, 201), share.text
     token = share.json()["token"]
-    _as_publish_key(test_db_session)
+    await _as_publish_key(test_db_session, admin)
 
     [republished] = (await _apply(test_db_session, admin, entry)).maps
 
@@ -1298,7 +1297,7 @@ async def test_an_owners_private_during_a_key_republish_is_not_widened(
         )
     ).maps
     assert created.visibility == "public"
-    _as_publish_key(test_db_session)
+    await _as_publish_key(test_db_session, editor)
 
     async def owner_makes_it_private(other):
         await _lock_map_row(other, created.map_id)

@@ -430,6 +430,16 @@ the same module.
 `ProcessingPort` gains the required `refresh_caller`, and `search_datasets`
 gains the optional keyword `embedding`.
 
+Also from 1.37, a map, layer or sharing write is judged again once it has
+waited on the rows it changes. A caller whose account, session or API key
+ended during that wait gets 401 where 1.36 answered 403, and one whose
+permission was withdrawn gets 403 `Missing permission` where the write used
+to go ahead. Overlay authors: `EXTENSION_API_VERSION` is 31, and
+`ProcessingPort` gains the required `recheck_after_locks`; code that writes a
+map, its layers, share or embed tokens, a group grant or a record's visibility
+on a request session for no caller wraps the write in `system_write` from
+`app.platform.write_fence`.
+
 From 1.37, user names and emails are unique regardless of letter case.
 Migration 0113 adds four unique indexes on `catalog.users` and changes no
 account. 1.36 already refuses every write they refuse, so instances still on

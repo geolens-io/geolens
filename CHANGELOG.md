@@ -43,6 +43,17 @@ and releases use semantic versioning.
   request session during a GET must open a session of its own, `ProcessingPort`
   gains the required `refresh_caller`, and `search_datasets` gains the optional
   keyword `embedding`. See UPGRADING.md.
+- A map, layer or sharing change is judged again, as a new request would be,
+  once it has waited on the rows it changes; a caller whose account or key
+  ended meanwhile gets 401, and one who lost a permission or access gets the
+  refusal a new request would. Before, an account that ended during the wait
+  got 403, and a permission withdrawn during it did not stop the change. This
+  covers map and layer saves, map and dataset sharing with groups, share links,
+  embed tokens, ownership transfer, style and ArcGIS web map import, generated
+  maps, VRT source changes and manifest map applies. Sharing a dataset and
+  deactivating its sharer at the same moment no longer makes one of the two
+  fail and need a retry. `EXTENSION_API_VERSION` moves from 30 to 31:
+  `ProcessingPort` gains the required `recheck_after_locks`.
 
 ### Deprecated
 

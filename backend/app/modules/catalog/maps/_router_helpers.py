@@ -40,6 +40,7 @@ from app.modules.catalog.maps.service import (
 from app.modules.catalog.maps.sharing import StoredImage, readable_stored_images
 from app.modules.catalog.maps.dashboard import render_dashboard
 from app.modules.catalog.maps.style_json import project_terrain_config
+from app.modules.catalog.write_recheck import expect_dataset_read
 from app.platform.extensions import get_permission_extension
 from app.platform.extensions.reader_theme import current_reader_theme
 from app.platform.http.ranges import stored_object_response
@@ -480,10 +481,17 @@ async def _readable_terrain(
     if parsed is not None and parsed in await bulk_check_dataset_access(
         db, [parsed], user, await get_user_roles(db, user)
     ):
+        # The DEM's row is not held, so the write is judged on it again once
+        # it has waited on the rows it changes.
+        expect_dataset_read(db, user, [parsed], _terrain_refusal)
         return terrain_config
     if not refuse:
         return None
-    raise HTTPException(
+    raise _terrain_refusal({parsed} if parsed is not None else set())
+
+
+def _terrain_refusal(dataset_ids: set[uuid.UUID]) -> Exception:
+    return HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Cannot access the terrain dataset",
     )

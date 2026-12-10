@@ -40,6 +40,7 @@ from app.platform.record_audience import (
     settled_visibility,
 )
 from app.platform.request_credential import is_publish_key, stamp_publish_key
+from app.platform.write_fence import system_write
 from app.processing.ingest.manifest_dataset_fields import (
     COLLECTION_METADATA_KEY,
     GROUPS_METADATA_KEY,
@@ -601,4 +602,7 @@ async def settle_created_publication(
     visibility = settled.get("visibility", "private")
     if visibility == "private" and record.visibility == "restricted":
         return
-    record.visibility = visibility
+    # ``settle_stored_publication`` judged the submitter just above.
+    with system_write(session, "a worker narrowing the record it created"):
+        record.visibility = visibility
+        await session.flush()
