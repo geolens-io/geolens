@@ -786,11 +786,11 @@ RESET ROLE;
 -- role. Temporarily add only that capability and restore the exact prior
 -- membership shape before commit. PostgreSQL 18 gives a CREATEROLE creator an
 -- ADMIN-only membership on roles it creates, normally granted by the session's
--- bootstrap identity. A separate current-user grant supplies SET during this
--- transaction and is revoked by that same grantor, leaving the durable ADMIN
--- authority untouched for future reconciliation. PostgreSQL 13-15 have one
--- membership row per role/member pair and no SET option; any direct membership
--- already permits SET ROLE, so use the portable legacy check there.
+-- bootstrap identity. A separate grant supplies SET during this transaction and
+-- is revoked before commit, leaving the durable ADMIN authority untouched for
+-- future reconciliation. PostgreSQL 13-15 have one membership row per
+-- role/member pair and no SET option; any direct membership already permits
+-- SET ROLE, so use the portable legacy check there.
 SELECT current_setting('server_version_num')::integer >= 160000
     AS membership_options_supported
 \gset
@@ -826,7 +826,270 @@ SELECT current_setting('server_version_num')::integer >= 160000
     \gset
 \endif
 
-\set revoke_temporary_runtime_membership false
+-- Each temporary GRANT records the rows that existed before it (added=false),
+-- with their INHERIT and SET options, and the row it added. PostgreSQL stores
+-- the grantor it chose, which is not current_user when ADMIN comes through
+-- another role (Amazon RDS records rdsadmin), so REVOKE ... GRANTED BY
+-- current_user can miss the row. Release names the recorded grantor when this
+-- session may act as it; otherwise (rdsadmin on RDS) a plain REVOKE lets
+-- PostgreSQL choose the grantor, normally the one the GRANT chose. A GRANT
+-- with options rewrites an existing row from that grantor in place instead of
+-- adding one, so release also restores the recorded options the same way. Each
+-- step runs in a subtransaction that is undone if it removed a pre-existing
+-- row, added an untracked one, or changed any row other than its target. A
+-- temporary change that survives is reported rather than failing
+-- reconciliation: it leaves a privileged role able to use the runtime role,
+-- never the reverse, and the runtime least-privilege check before commit still
+-- applies. Options are read through to_jsonb because PostgreSQL 13-15 have no
+-- option columns.
+CREATE TEMP TABLE pg_temp.geolens_temporary_memberships (
+    purpose text NOT NULL,
+    roleid oid NOT NULL,
+    member oid NOT NULL,
+    grantor oid NOT NULL,
+    added boolean NOT NULL,
+    inherit_option boolean,
+    set_option boolean,
+    PRIMARY KEY (purpose, roleid, member, grantor)
+) ON COMMIT DROP;
+CREATE FUNCTION pg_temp.geolens_tracked_memberships_intact(
+    release_purpose text, checked_roleid oid, checked_member oid
+) RETURNS boolean
+LANGUAGE sql
+AS $intact$
+    SELECT NOT EXISTS (
+        SELECT 1
+        FROM pg_temp.geolens_temporary_memberships AS prior
+        WHERE prior.purpose = release_purpose
+          AND NOT prior.added
+          AND prior.roleid = checked_roleid
+          AND prior.member = checked_member
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pg_auth_members AS membership
+              WHERE membership.roleid = prior.roleid
+                AND membership.member = prior.member
+                AND membership.grantor = prior.grantor
+          )
+    ) AND NOT EXISTS (
+        SELECT 1
+        FROM pg_auth_members AS membership
+        WHERE membership.roleid = checked_roleid
+          AND membership.member = checked_member
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pg_temp.geolens_temporary_memberships AS tracked
+              WHERE tracked.purpose = release_purpose
+                AND tracked.roleid = membership.roleid
+                AND tracked.member = membership.member
+                AND tracked.grantor = membership.grantor
+          )
+    )
+$intact$;
+CREATE FUNCTION pg_temp.geolens_membership_state(
+    checked_roleid oid, checked_member oid, excluded_grantor oid
+) RETURNS text
+LANGUAGE sql
+AS $state$
+    SELECT string_agg(
+        membership.grantor::text || ':' || (to_jsonb(membership)::text),
+        ',' ORDER BY membership.grantor
+    )
+    FROM pg_auth_members AS membership
+    WHERE membership.roleid = checked_roleid
+      AND membership.member = checked_member
+      AND membership.grantor <> excluded_grantor
+$state$;
+-- The script has already tried the statement in the form this session can
+-- run, so a fix that needs no other authority names the grantor. GRANTED BY
+-- needs the grantor's privileges, which a provider's grantor (rdsadmin on
+-- Amazon RDS) never gives a customer role.
+CREATE FUNCTION pg_temp.geolens_membership_hint(
+    statement text, target_grantor oid
+) RETURNS text
+LANGUAGE sql
+AS $hint$
+    SELECT CASE
+        WHEN pg_has_role(current_user, target_grantor, 'USAGE') THEN format(
+            'As %I, run: %s GRANTED BY %I;',
+            current_user, statement, pg_get_userbyid(target_grantor)
+        )
+        ELSE format(
+            '%I cannot act as grantor %I. Run this as a role that can (a superuser, the provider, or %I once it has %I''s privileges again): %s GRANTED BY %I;',
+            current_user, pg_get_userbyid(target_grantor), current_user,
+            pg_get_userbyid(target_grantor), statement,
+            pg_get_userbyid(target_grantor)
+        )
+    END
+$hint$;
+CREATE FUNCTION pg_temp.geolens_release_temporary_memberships(
+    release_purpose text
+) RETURNS boolean
+LANGUAGE plpgsql
+AS $release$
+DECLARE
+    tracked record;
+    all_released boolean := true;
+    restore_sql text;
+    revoke_sql text;
+    other_rows_before text;
+BEGIN
+    FOR tracked IN
+        SELECT prior.roleid, prior.member, prior.grantor,
+               prior.inherit_option, prior.set_option
+        FROM pg_temp.geolens_temporary_memberships AS prior
+        JOIN pg_auth_members AS membership
+          ON membership.roleid = prior.roleid
+         AND membership.member = prior.member
+         AND membership.grantor = prior.grantor
+        WHERE prior.purpose = release_purpose
+          AND NOT prior.added
+          AND (
+              (to_jsonb(membership) ->> 'inherit_option')::boolean
+                  IS DISTINCT FROM prior.inherit_option
+              OR (to_jsonb(membership) ->> 'set_option')::boolean
+                  IS DISTINCT FROM prior.set_option
+          )
+    LOOP
+        restore_sql := format(
+            'GRANT %I TO %I WITH INHERIT %s, SET %s',
+            pg_get_userbyid(tracked.roleid),
+            pg_get_userbyid(tracked.member),
+            tracked.inherit_option::text,
+            tracked.set_option::text
+        );
+        IF pg_has_role(current_user, tracked.grantor, 'USAGE') THEN
+            restore_sql := restore_sql
+                || format(' GRANTED BY %I', pg_get_userbyid(tracked.grantor));
+        END IF;
+        BEGIN
+            other_rows_before := pg_temp.geolens_membership_state(
+                tracked.roleid, tracked.member, tracked.grantor
+            );
+            EXECUTE restore_sql;
+            IF NOT pg_temp.geolens_tracked_memberships_intact(
+                release_purpose, tracked.roleid, tracked.member
+            ) OR pg_temp.geolens_membership_state(
+                tracked.roleid, tracked.member, tracked.grantor
+            ) IS DISTINCT FROM other_rows_before THEN
+                RAISE EXCEPTION 'restoring the options changed a different membership';
+            END IF;
+        -- Any failure leaves the roles as they were; the report below names it.
+        EXCEPTION WHEN OTHERS THEN
+            RAISE WARNING 'could not restore the options of the membership of role % in role %: %',
+                pg_get_userbyid(tracked.member),
+                pg_get_userbyid(tracked.roleid),
+                SQLERRM;
+        END;
+    END LOOP;
+
+    FOR tracked IN
+        SELECT temporary_grant.roleid, temporary_grant.member,
+               temporary_grant.grantor
+        FROM pg_temp.geolens_temporary_memberships AS temporary_grant
+        WHERE temporary_grant.purpose = release_purpose
+          AND temporary_grant.added
+    LOOP
+        revoke_sql := format(
+            'REVOKE %I FROM %I',
+            pg_get_userbyid(tracked.roleid),
+            pg_get_userbyid(tracked.member)
+        );
+        -- With more than one ADMIN path PostgreSQL may pick another grantor
+        -- for the REVOKE than it recorded for the GRANT. PostgreSQL before 16
+        -- doesn't honor GRANTED BY for role membership, so it keeps the plain form.
+        IF current_setting('server_version_num')::integer >= 160000
+           AND pg_has_role(current_user, tracked.grantor, 'USAGE') THEN
+            revoke_sql := revoke_sql
+                || format(' GRANTED BY %I', pg_get_userbyid(tracked.grantor));
+        END IF;
+        BEGIN
+            EXECUTE revoke_sql;
+            IF NOT pg_temp.geolens_tracked_memberships_intact(
+                release_purpose, tracked.roleid, tracked.member
+            ) THEN
+                RAISE EXCEPTION 'the REVOKE removed a membership that existed before reconciliation';
+            END IF;
+        EXCEPTION WHEN OTHERS THEN
+            RAISE WARNING 'could not revoke the temporary membership of role % in role %: %',
+                pg_get_userbyid(tracked.member),
+                pg_get_userbyid(tracked.roleid),
+                SQLERRM;
+        END;
+        IF EXISTS (
+            SELECT 1
+            FROM pg_auth_members AS membership
+            WHERE membership.roleid = tracked.roleid
+              AND membership.member = tracked.member
+              AND membership.grantor = tracked.grantor
+        ) THEN
+            all_released := false;
+            RAISE WARNING USING
+                MESSAGE = format(
+                    'role %I still holds the membership in role %I that reconciliation granted temporarily (grantor %I).',
+                    pg_get_userbyid(tracked.member),
+                    pg_get_userbyid(tracked.roleid),
+                    pg_get_userbyid(tracked.grantor)
+                ),
+                DETAIL = format(
+                    'It lets role %I use role %I; role %I gains nothing from it.',
+                    pg_get_userbyid(tracked.member),
+                    pg_get_userbyid(tracked.roleid),
+                    pg_get_userbyid(tracked.roleid)
+                ),
+                HINT = pg_temp.geolens_membership_hint(
+                    format(
+                        'REVOKE %I FROM %I',
+                        pg_get_userbyid(tracked.roleid),
+                        pg_get_userbyid(tracked.member)
+                    ),
+                    tracked.grantor
+                );
+        END IF;
+    END LOOP;
+
+    -- Report every pre-existing row whose options differ from before the run,
+    -- whatever changed it.
+    FOR tracked IN
+        SELECT prior.roleid, prior.member, prior.grantor,
+               prior.inherit_option, prior.set_option
+        FROM pg_temp.geolens_temporary_memberships AS prior
+        JOIN pg_auth_members AS membership
+          ON membership.roleid = prior.roleid
+         AND membership.member = prior.member
+         AND membership.grantor = prior.grantor
+        WHERE prior.purpose = release_purpose
+          AND NOT prior.added
+          AND (
+              (to_jsonb(membership) ->> 'inherit_option')::boolean
+                  IS DISTINCT FROM prior.inherit_option
+              OR (to_jsonb(membership) ->> 'set_option')::boolean
+                  IS DISTINCT FROM prior.set_option
+          )
+    LOOP
+        all_released := false;
+        RAISE WARNING USING
+            MESSAGE = format(
+                'the membership of role %I in role %I (grantor %I) no longer has the options it had before reconciliation.',
+                pg_get_userbyid(tracked.member),
+                pg_get_userbyid(tracked.roleid),
+                pg_get_userbyid(tracked.grantor)
+            ),
+            HINT = pg_temp.geolens_membership_hint(
+                format(
+                    'GRANT %I TO %I WITH INHERIT %s, SET %s',
+                    pg_get_userbyid(tracked.roleid),
+                    pg_get_userbyid(tracked.member),
+                    tracked.inherit_option::text,
+                    tracked.set_option::text
+                ),
+                tracked.grantor
+            );
+    END LOOP;
+    RETURN all_released;
+END
+$release$;
+
 \if :reconciler_can_set_runtime
 \else
     \if :reconciler_has_self_granted_runtime_membership
@@ -836,8 +1099,28 @@ SELECT current_setting('server_version_num')::integer >= 160000
         END
         $error$;
     \else
+        INSERT INTO pg_temp.geolens_temporary_memberships
+        SELECT 'runtime', membership.roleid, membership.member,
+               membership.grantor, false,
+               (to_jsonb(membership) ->> 'inherit_option')::boolean,
+               (to_jsonb(membership) ->> 'set_option')::boolean
+        FROM pg_auth_members AS membership
+        JOIN pg_roles AS granted ON granted.oid = membership.roleid
+        JOIN pg_roles AS member_role ON member_role.oid = membership.member
+        WHERE granted.rolname = :'runtime_role'
+          AND member_role.rolname = current_user;
         SELECT format('GRANT %I TO %I', :'runtime_role', current_user)\gexec
-        \set revoke_temporary_runtime_membership true
+        INSERT INTO pg_temp.geolens_temporary_memberships
+        SELECT 'runtime', membership.roleid, membership.member,
+               membership.grantor, true,
+               (to_jsonb(membership) ->> 'inherit_option')::boolean,
+               (to_jsonb(membership) ->> 'set_option')::boolean
+        FROM pg_auth_members AS membership
+        JOIN pg_roles AS granted ON granted.oid = membership.roleid
+        JOIN pg_roles AS member_role ON member_role.oid = membership.member
+        WHERE granted.rolname = :'runtime_role'
+          AND member_role.rolname = current_user
+        ON CONFLICT DO NOTHING;
     \endif
 \endif
 
@@ -902,10 +1185,33 @@ WHERE runtime.rolname <> :'runtime_role'
       );
 \endif
 
+INSERT INTO pg_temp.geolens_temporary_memberships
+SELECT 'superseded', membership.roleid, membership.member,
+       membership.grantor, false,
+       (to_jsonb(membership) ->> 'inherit_option')::boolean,
+       (to_jsonb(membership) ->> 'set_option')::boolean
+FROM pg_temp.geolens_superseded_runtime_roles AS superseded
+JOIN pg_roles AS granted ON granted.rolname = superseded.role_name
+JOIN pg_auth_members AS membership ON membership.roleid = granted.oid
+JOIN pg_roles AS member_role ON member_role.oid = membership.member
+WHERE superseded.revoke_temporary_membership
+  AND member_role.rolname = current_user;
 SELECT format('GRANT %I TO %I', superseded.role_name, current_user)
 FROM pg_temp.geolens_superseded_runtime_roles AS superseded
 WHERE superseded.revoke_temporary_membership
 \gexec
+INSERT INTO pg_temp.geolens_temporary_memberships
+SELECT 'superseded', membership.roleid, membership.member,
+       membership.grantor, true,
+       (to_jsonb(membership) ->> 'inherit_option')::boolean,
+       (to_jsonb(membership) ->> 'set_option')::boolean
+FROM pg_temp.geolens_superseded_runtime_roles AS superseded
+JOIN pg_roles AS granted ON granted.rolname = superseded.role_name
+JOIN pg_auth_members AS membership ON membership.roleid = granted.oid
+JOIN pg_roles AS member_role ON member_role.oid = membership.member
+WHERE superseded.revoke_temporary_membership
+  AND member_role.rolname = current_user
+ON CONFLICT DO NOTHING;
 
 -- DROP OWNED can revoke only ACL entries issued by the active grantor. Catalog
 -- grants come from migration_role, so remove its direct and default grants
@@ -1093,22 +1399,9 @@ SELECT NOT EXISTS (
 
 -- Remove only memberships this transaction added. Provider-created ADMIN-only
 -- memberships and any pre-existing SET authority retain their exact shape.
-\if :membership_options_supported
-    SELECT format(
-        'REVOKE %I FROM %I GRANTED BY %I',
-        superseded.role_name, current_user, current_user
-    )
-    FROM pg_temp.geolens_superseded_runtime_roles AS superseded
-    WHERE superseded.revoke_temporary_membership
-    \gexec
-\else
-    SELECT format(
-        'REVOKE %I FROM %I', superseded.role_name, current_user
-    )
-    FROM pg_temp.geolens_superseded_runtime_roles AS superseded
-    WHERE superseded.revoke_temporary_membership
-    \gexec
-\endif
+SELECT pg_temp.geolens_release_temporary_memberships('superseded')
+    AS superseded_memberships_released
+\gset
 
 -- Transfer only data-schema runtime relations, never the migration-owned
 -- catalog schema or its tables.
@@ -1154,7 +1447,6 @@ SELECT EXISTS (
 ) AS migration_owned_data_routines_exist
 \gset
 
-\set revoke_temporary_migration_runtime_membership false
 \if :migration_owned_data_routines_exist
     \if :membership_options_supported
         SELECT
@@ -1199,6 +1491,16 @@ SELECT EXISTS (
             END
             $error$;
         \else
+            INSERT INTO pg_temp.geolens_temporary_memberships
+            SELECT 'migration', membership.roleid, membership.member,
+                   membership.grantor, false,
+                   (to_jsonb(membership) ->> 'inherit_option')::boolean,
+                   (to_jsonb(membership) ->> 'set_option')::boolean
+            FROM pg_auth_members AS membership
+            JOIN pg_roles AS granted ON granted.oid = membership.roleid
+            JOIN pg_roles AS member_role ON member_role.oid = membership.member
+            WHERE granted.rolname = :'runtime_role'
+              AND member_role.rolname = :'migration_role';
             \if :membership_options_supported
                 SELECT format(
                     'GRANT %I TO %I WITH INHERIT FALSE, SET TRUE',
@@ -1209,7 +1511,17 @@ SELECT EXISTS (
                     'GRANT %I TO %I', :'runtime_role', :'migration_role'
                 )\gexec
             \endif
-            \set revoke_temporary_migration_runtime_membership true
+            INSERT INTO pg_temp.geolens_temporary_memberships
+            SELECT 'migration', membership.roleid, membership.member,
+                   membership.grantor, true,
+                   (to_jsonb(membership) ->> 'inherit_option')::boolean,
+                   (to_jsonb(membership) ->> 'set_option')::boolean
+            FROM pg_auth_members AS membership
+            JOIN pg_roles AS granted ON granted.oid = membership.roleid
+            JOIN pg_roles AS member_role ON member_role.oid = membership.member
+            WHERE granted.rolname = :'runtime_role'
+              AND member_role.rolname = :'migration_role'
+            ON CONFLICT DO NOTHING;
         \endif
     \endif
 
@@ -1258,18 +1570,9 @@ WHERE namespace.nspname = 'data'
   AND owner_role.rolname <> :'runtime_role'
 \gexec
 
-\if :revoke_temporary_migration_runtime_membership
-    \if :membership_options_supported
-        SELECT format(
-            'REVOKE %I FROM %I GRANTED BY %I',
-            :'runtime_role', :'migration_role', current_user
-        )\gexec
-    \else
-        SELECT format(
-            'REVOKE %I FROM %I', :'runtime_role', :'migration_role'
-        )\gexec
-    \endif
-\endif
+SELECT pg_temp.geolens_release_temporary_memberships('migration')
+    AS migration_runtime_membership_released
+\gset
 
 SELECT NOT EXISTS (
     SELECT 1
@@ -1339,16 +1642,9 @@ SELECT format(
 )\gexec
 RESET ROLE;
 
-\if :revoke_temporary_runtime_membership
-    \if :membership_options_supported
-        SELECT format(
-            'REVOKE %I FROM %I GRANTED BY %I',
-            :'runtime_role', current_user, current_user
-        )\gexec
-    \else
-        SELECT format('REVOKE %I FROM %I', :'runtime_role', current_user)\gexec
-    \endif
-\endif
+SELECT pg_temp.geolens_release_temporary_memberships('runtime')
+    AS runtime_membership_released
+\gset
 
 -- Fail closed if the role can still inherit/assume a powerful role, can create
 -- in a protected schema, lacks its reader transition, or does not own every

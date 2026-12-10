@@ -347,7 +347,6 @@ def test_role_script_requires_managed_marker_and_targets_migration_owner() -> No
     assert "server_version_num" in source
     assert "pg_has_role(current_user" in source
     assert "'GRANT %I TO %I'" in source
-    assert "'REVOKE %I FROM %I GRANTED BY %I'" in source
     assert "'REVOKE %I FROM %I'" in source
     assert "BEGIN;" in source
     assert "COMMIT;" in source

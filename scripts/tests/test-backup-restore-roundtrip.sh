@@ -128,6 +128,13 @@ PROVIDER_FAIL_PASSWORD="provider-failure-original-password-947-padding"
 PROVIDER_FAIL_REPLACEMENT_ROLE="geolens_bkp_provider_fail_new_${SUFFIX}"
 PROVIDER_FAIL_REPLACEMENT_ROLE="${PROVIDER_FAIL_REPLACEMENT_ROLE//[^a-zA-Z0-9_]/_}"
 PROVIDER_FAIL_REPLACEMENT_PASSWORD="provider-failure-new-password-947-padding"
+ADMIN_SOURCE_ROLE="geolens_bkp_provider_admin_source_${SUFFIX}"
+ADMIN_SOURCE_ROLE="${ADMIN_SOURCE_ROLE//[^a-zA-Z0-9_]/_}"
+ADMIN_SOURCE_ALT_ROLE="geolens_bkp_provider_admin_alt_${SUFFIX}"
+ADMIN_SOURCE_ALT_ROLE="${ADMIN_SOURCE_ALT_ROLE//[^a-zA-Z0-9_]/_}"
+ADMIN_SOURCE_HOP_ROLE="geolens_bkp_provider_admin_hop_${SUFFIX}"
+ADMIN_SOURCE_HOP_ROLE="${ADMIN_SOURCE_HOP_ROLE//[^a-zA-Z0-9_]/_}"
+ADMIN_SOURCE_HOLD_PID=""
 OLD_SESSION_PID=""
 WORKDIR="$(mktemp -d)"
 DUMP_FILE="${WORKDIR}/roundtrip.dump"
@@ -139,10 +146,11 @@ psql_admin() { psql -X -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$ADMIN_DB" "$@
 
 cleanup() {
     set +e
-    if [ -n "$OLD_SESSION_PID" ]; then
-        kill "$OLD_SESSION_PID" >/dev/null 2>&1
-        wait "$OLD_SESSION_PID" >/dev/null 2>&1
-    fi
+    for pid in "$OLD_SESSION_PID" "$ADMIN_SOURCE_HOLD_PID"; do
+        [ -n "$pid" ] || continue
+        kill "$pid" >/dev/null 2>&1
+        wait "$pid" >/dev/null 2>&1
+    done
     # Terminate any lingering connections, then drop ALL throwaway DBs.
     for db in \
         "$SRC_DB" "$DST_DB" "$SNAP_DB" "$PROVIDER_DB" "$PROVIDER_FAIL_DB" \
@@ -158,6 +166,7 @@ cleanup() {
         "$UNMANAGED_ROLE" "$RESTORE_ROLE" "$LEGACY_UNTRUSTED_ROLE" \
         "$PROVIDER_RUNTIME_ROLE" "$PROVIDER_ROTATED_ROLE" \
         "$PROVIDER_FAIL_ROLE" "$PROVIDER_FAIL_REPLACEMENT_ROLE" \
+        "$ADMIN_SOURCE_HOP_ROLE" "$ADMIN_SOURCE_ROLE" "$ADMIN_SOURCE_ALT_ROLE" \
         "$RECONCILER_ROLE"; do
         psql_admin -v ON_ERROR_STOP=1 -c "DROP ROLE IF EXISTS \"${role}\"" \
             >/dev/null 2>&1
@@ -1372,6 +1381,259 @@ env PGPASSWORD="$PROVIDER_ROTATED_PASSWORD" \
     "SET ROLE geolens_reader; SELECT count(*) FROM data.provider_probe;" \
     | grep -qx 0 \
     || fail "provider replacement cannot use its same-database reader path"
+
+# A provider admin may hold ADMIN on the runtime only through another role
+# (Amazon RDS routes it through rds_superuser and records rdsadmin as the
+# grantor). PostgreSQL then records the temporary SET grant under that role,
+# not under the admin. Model it with a NOLOGIN role holding ADMIN, plus a
+# direct membership that grants nothing and must survive reconciliation. The
+# migration role already holds a non-SET membership from that same grantor,
+# which the run's SET grant rewrites in place and must restore, and owns a
+# data routine so the run needs that SET authority.
+psql_admin -v ON_ERROR_STOP=1 >/dev/null <<EOSQL
+CREATE ROLE "${ADMIN_SOURCE_ROLE}" NOLOGIN;
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${ADMIN_SOURCE_ROLE}"
+    WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+GRANT "${ADMIN_SOURCE_ROLE}" TO "${RECONCILER_ROLE}" WITH INHERIT TRUE, SET FALSE;
+REVOKE "${PROVIDER_ROTATED_ROLE}" FROM "${RECONCILER_ROLE}";
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${RECONCILER_ROLE}"
+    WITH ADMIN FALSE, INHERIT FALSE, SET FALSE;
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${MIGRATION_ROLE}"
+    WITH ADMIN FALSE, INHERIT TRUE, SET FALSE GRANTED BY "${ADMIN_SOURCE_ROLE}";
+EOSQL
+psql_admin -d "$PROVIDER_DB" -v ON_ERROR_STOP=1 >/dev/null <<EOSQL
+GRANT USAGE, CREATE ON SCHEMA data TO "${MIGRATION_ROLE}";
+SET ROLE "${MIGRATION_ROLE}";
+CREATE FUNCTION data.admin_source_migration_probe() RETURNS integer
+LANGUAGE sql AS 'SELECT 1';
+RESET ROLE;
+EOSQL
+provider_rotated_memberships() {
+    psql_admin -tAc \
+        "SELECT string_agg(
+                    pg_get_userbyid(grantor) || ':' || admin_option || '|' ||
+                        inherit_option || '|' || set_option,
+                    ',' ORDER BY pg_get_userbyid(grantor)
+                )
+           FROM pg_auth_members
+          WHERE roleid = (SELECT oid FROM pg_roles WHERE rolname = '${PROVIDER_ROTATED_ROLE}')
+            AND member = (SELECT oid FROM pg_roles WHERE rolname = '${1:-$RECONCILER_ROLE}');" \
+        | tr -d '[:space:]'
+}
+ADMIN_SOURCE_PRIOR_MEMBERSHIP="$(provider_rotated_memberships)"
+case "$ADMIN_SOURCE_PRIOR_MEMBERSHIP" in
+    *,* | "${ADMIN_SOURCE_ROLE}:"*)
+        fail "intermediate-grantor fixture has an unexpected shape: ${ADMIN_SOURCE_PRIOR_MEMBERSHIP}" ;;
+    *:"false|false|false") ;;
+    *) fail "intermediate-grantor fixture has an unexpected shape: ${ADMIN_SOURCE_PRIOR_MEMBERSHIP}" ;;
+esac
+reconcile_admin_source_runtime() {
+    env \
+        PGPASSWORD="$RECONCILER_PASSWORD" \
+        POSTGRES_PASSWORD="$RECONCILER_PASSWORD" \
+        POSTGRES_HOST="$PGHOST" POSTGRES_PORT="$PGPORT" \
+        POSTGRES_USER="$RECONCILER_ROLE" POSTGRES_DB="$PROVIDER_DB" \
+        GEOLENS_MIGRATION_DB_ROLE="$MIGRATION_ROLE" \
+        GEOLENS_RUNTIME_DB_ROLE="$PROVIDER_ROTATED_ROLE" \
+        GEOLENS_RUNTIME_DB_PASSWORD="$PROVIDER_ROTATED_PASSWORD" \
+        bash "${REPO_ROOT}/scripts/lib/configure-runtime-db-role.sh"
+}
+reconciler_creates_data_table() {
+    env PGPASSWORD="$RECONCILER_PASSWORD" \
+        psql -X -h "$PGHOST" -p "$PGPORT" -U "$RECONCILER_ROLE" \
+        -d "$PROVIDER_DB" -v ON_ERROR_STOP=1 \
+        -c "CREATE TABLE data.$1 (id integer)" >/dev/null
+}
+data_table_owner() {
+    psql_admin -d "$PROVIDER_DB" -tAc \
+        "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'data.$1'::regclass;" \
+        | tr -d '[:space:]'
+}
+# A reconciler-owned table makes the run use its temporary SET authority.
+reconciler_creates_data_table admin_source_probe
+ADMIN_SOURCE_LOG="${WORKDIR}/admin-source.log"
+reconcile_admin_source_runtime >"$ADMIN_SOURCE_LOG" 2>&1 \
+    || { cat "$ADMIN_SOURCE_LOG" >&2; fail "intermediate-grantor reconciliation failed"; }
+[ "$(data_table_owner admin_source_probe)" = "$PROVIDER_ROTATED_ROLE" ] \
+    || fail "intermediate-grantor reconciliation did not transfer its data table"
+ADMIN_SOURCE_AFTER="$(provider_rotated_memberships)"
+[ "$ADMIN_SOURCE_AFTER" = "$ADMIN_SOURCE_PRIOR_MEMBERSHIP" ] \
+    || { cat "$ADMIN_SOURCE_LOG" >&2; fail "intermediate-grantor reconciliation left ${ADMIN_SOURCE_AFTER}, expected only ${ADMIN_SOURCE_PRIOR_MEMBERSHIP}"; }
+ADMIN_SOURCE_MIGRATION_AFTER="$(provider_rotated_memberships "$MIGRATION_ROLE")"
+[ "$ADMIN_SOURCE_MIGRATION_AFTER" = "${ADMIN_SOURCE_ROLE}:false|true|false" ] \
+    || { cat "$ADMIN_SOURCE_LOG" >&2; fail "migration role's pre-existing membership was not restored: ${ADMIN_SOURCE_MIGRATION_AFTER}"; }
+[ "$(psql_admin -d "$PROVIDER_DB" -tAc \
+    "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'data.admin_source_migration_probe()'::regprocedure;" \
+    | tr -d '[:space:]')" = "$PROVIDER_ROTATED_ROLE" ] \
+    || fail "intermediate-grantor reconciliation did not transfer the migration-owned routine"
+if grep -Eq "still holds the membership|no longer has the options" "$ADMIN_SOURCE_LOG"; then
+    cat "$ADMIN_SOURCE_LOG" >&2
+    fail "intermediate-grantor reconciliation warned although it undid its grants"
+fi
+
+# Release must never take or widen a membership that existed before the run.
+# Hold the row of a migration-owned routine that the run alters after both its
+# temporary GRANTs. Once it waits, swap the admin's path from the role that
+# granted those rows to the grantor of other pre-existing rows. A plain REVOKE
+# and an unpinned option restore would now act on those other rows. The run
+# must undo both, commit, and name each leftover change with the SQL to fix it.
+psql_admin -v ON_ERROR_STOP=1 >/dev/null <<EOSQL
+CREATE ROLE "${ADMIN_SOURCE_ALT_ROLE}" NOLOGIN;
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${ADMIN_SOURCE_ALT_ROLE}"
+    WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+REVOKE "${PROVIDER_ROTATED_ROLE}" FROM "${RECONCILER_ROLE}";
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${RECONCILER_ROLE}"
+    WITH ADMIN FALSE, INHERIT FALSE, SET FALSE
+    GRANTED BY "${ADMIN_SOURCE_ALT_ROLE}";
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${MIGRATION_ROLE}"
+    WITH ADMIN FALSE, INHERIT FALSE, SET FALSE
+    GRANTED BY "${ADMIN_SOURCE_ALT_ROLE}";
+EOSQL
+psql_admin -d "$PROVIDER_DB" -v ON_ERROR_STOP=1 >/dev/null <<EOSQL
+SET ROLE "${MIGRATION_ROLE}";
+CREATE FUNCTION data.admin_source_guard_probe() RETURNS integer
+LANGUAGE sql AS 'SELECT 1';
+RESET ROLE;
+EOSQL
+ADMIN_SOURCE_GUARDED_MEMBERSHIP="$(provider_rotated_memberships)"
+[ "$ADMIN_SOURCE_GUARDED_MEMBERSHIP" = "${ADMIN_SOURCE_ALT_ROLE}:false|false|false" ] \
+    || fail "guard fixture has an unexpected shape: ${ADMIN_SOURCE_GUARDED_MEMBERSHIP}"
+ADMIN_SOURCE_MIGRATION_GUARDED="$(provider_rotated_memberships "$MIGRATION_ROLE")"
+[ "$ADMIN_SOURCE_MIGRATION_GUARDED" = "$(printf '%s\n' \
+    "${ADMIN_SOURCE_ALT_ROLE}:false|false|false" "${ADMIN_SOURCE_ROLE}:false|true|false" \
+    | LC_ALL=C sort | paste -sd, -)" ] \
+    || fail "migration guard fixture has an unexpected shape: ${ADMIN_SOURCE_MIGRATION_GUARDED}"
+# Hold what the run needs between its temporary GRANTs and their release.
+# Once reconciliation waits on it, commit the admin-path change so release
+# sees a path the GRANTs did not use. The run's output goes to $3.
+reconcile_while_admin_path_changes() {
+    local hold_sql="$1" change_sql="$2" run_log="$3"
+    local hold_app="geolens_bkp_hold_${SUFFIX}"
+    local hold_log="${WORKDIR}/admin-source-hold.log"
+    local held=false
+    PGAPPNAME="$hold_app" psql_admin -d "$PROVIDER_DB" -v ON_ERROR_STOP=1 \
+        >"$hold_log" 2>&1 <<EOSQL &
+BEGIN;
+${hold_sql}
+DO \$wait\$
+BEGIN
+    FOR attempt IN 1..300 LOOP
+        PERFORM pg_stat_clear_snapshot();
+        IF EXISTS (
+            SELECT 1
+              FROM pg_stat_activity
+             WHERE datname = current_database()
+               AND usename = '${RECONCILER_ROLE}'
+               AND wait_event_type = 'Lock'
+        ) THEN
+            RETURN;
+        END IF;
+        -- test-wait: poll until reconciliation queues behind this lock.
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RAISE EXCEPTION 'reconciliation never waited on the held lock';
+END
+\$wait\$;
+SET LOCAL lock_timeout = '10s';
+${change_sql}
+COMMIT;
+EOSQL
+    ADMIN_SOURCE_HOLD_PID=$!
+    for _ in $(seq 1 100); do
+        if [ "$(psql_admin -tAc \
+            "SELECT count(*) FROM pg_stat_activity WHERE application_name = '${hold_app}' AND wait_event = 'PgSleep';")" -gt 0 ]; then
+            held=true
+            break
+        fi
+        # test-wait: poll until the holding session owns the lock.
+        sleep 0.1
+    done
+    [ "$held" = true ] \
+        || { cat "$hold_log" >&2; fail "lock-holding session never took its lock"; }
+    reconcile_admin_source_runtime >"$run_log" 2>&1 \
+        || { cat "$run_log" >&2; fail "reconciliation failed while its admin path changed"; }
+    wait "$ADMIN_SOURCE_HOLD_PID" \
+        || { cat "$hold_log" >&2; fail "lock-holding session failed"; }
+    ADMIN_SOURCE_HOLD_PID=""
+}
+ADMIN_SOURCE_WARN_LOG="${WORKDIR}/admin-source-warning.log"
+reconcile_while_admin_path_changes \
+    "SELECT 1 FROM pg_proc WHERE oid = 'data.admin_source_guard_probe()'::regprocedure FOR UPDATE;" \
+    "REVOKE \"${ADMIN_SOURCE_ROLE}\" FROM \"${RECONCILER_ROLE}\";
+GRANT \"${ADMIN_SOURCE_ALT_ROLE}\" TO \"${RECONCILER_ROLE}\" WITH INHERIT TRUE, SET FALSE;" \
+    "$ADMIN_SOURCE_WARN_LOG"
+[ "$(psql_admin -d "$PROVIDER_DB" -tAc \
+    "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'data.admin_source_guard_probe()'::regprocedure;" \
+    | tr -d '[:space:]')" = "$PROVIDER_ROTATED_ROLE" ] \
+    || fail "blocked reconciliation did not transfer the migration-owned routine"
+ADMIN_SOURCE_MIGRATION_LEFTOVER="$(provider_rotated_memberships "$MIGRATION_ROLE")"
+[ "$ADMIN_SOURCE_MIGRATION_LEFTOVER" = "$(printf '%s\n' \
+    "${ADMIN_SOURCE_ALT_ROLE}:false|false|false" "${ADMIN_SOURCE_ROLE}:false|false|true" \
+    | LC_ALL=C sort | paste -sd, -)" ] \
+    || { cat "$ADMIN_SOURCE_WARN_LOG" >&2; fail "option restore changed another membership: ${ADMIN_SOURCE_MIGRATION_LEFTOVER}"; }
+if ! grep -q "the membership of role ${MIGRATION_ROLE} in role ${PROVIDER_ROTATED_ROLE} (grantor ${ADMIN_SOURCE_ROLE}) no longer has the options" \
+        "$ADMIN_SOURCE_WARN_LOG" \
+    || ! grep -q "cannot act as grantor ${ADMIN_SOURCE_ROLE}\..*: GRANT ${PROVIDER_ROTATED_ROLE} TO ${MIGRATION_ROLE} WITH INHERIT true, SET false GRANTED BY ${ADMIN_SOURCE_ROLE};" \
+        "$ADMIN_SOURCE_WARN_LOG"; then
+    cat "$ADMIN_SOURCE_WARN_LOG" >&2
+    fail "unrestored membership options were not reported with their GRANT"
+fi
+ADMIN_SOURCE_LEFTOVER="$(provider_rotated_memberships)"
+[ "$ADMIN_SOURCE_LEFTOVER" = "$(printf '%s\n' \
+    "$ADMIN_SOURCE_GUARDED_MEMBERSHIP" "${ADMIN_SOURCE_ROLE}:false|true|true" \
+    | LC_ALL=C sort | paste -sd, -)" ] \
+    || { cat "$ADMIN_SOURCE_WARN_LOG" >&2; fail "guarded REVOKE changed memberships unexpectedly: ${ADMIN_SOURCE_LEFTOVER}"; }
+if ! grep -q "the REVOKE removed a membership that existed before reconciliation" \
+        "$ADMIN_SOURCE_WARN_LOG" \
+    || ! grep -q "role ${RECONCILER_ROLE} still holds the membership in role ${PROVIDER_ROTATED_ROLE}" \
+        "$ADMIN_SOURCE_WARN_LOG" \
+    || ! grep -q "${RECONCILER_ROLE} cannot act as grantor ${ADMIN_SOURCE_ROLE}\..*: REVOKE ${PROVIDER_ROTATED_ROLE} FROM ${RECONCILER_ROLE} GRANTED BY ${ADMIN_SOURCE_ROLE};" \
+        "$ADMIN_SOURCE_WARN_LOG"; then
+    cat "$ADMIN_SOURCE_WARN_LOG" >&2
+    fail "leftover temporary membership was not reported with its REVOKE"
+fi
+
+# With two ADMIN paths PostgreSQL may record one grantor for the GRANT and
+# choose another for a plain REVOKE. Reach the admin-source role through an
+# intermediate role, then, between GRANT and release, add a shorter path through
+# the other admin role. Release must still remove the row it granted.
+psql_admin -v ON_ERROR_STOP=1 >/dev/null <<EOSQL
+REVOKE "${PROVIDER_ROTATED_ROLE}" FROM "${RECONCILER_ROLE}" GRANTED BY "${ADMIN_SOURCE_ROLE}";
+REVOKE "${PROVIDER_ROTATED_ROLE}" FROM "${RECONCILER_ROLE}" GRANTED BY "${ADMIN_SOURCE_ALT_ROLE}";
+REVOKE "${PROVIDER_ROTATED_ROLE}" FROM "${MIGRATION_ROLE}" GRANTED BY "${ADMIN_SOURCE_ROLE}";
+REVOKE "${PROVIDER_ROTATED_ROLE}" FROM "${MIGRATION_ROLE}" GRANTED BY "${ADMIN_SOURCE_ALT_ROLE}";
+REVOKE "${ADMIN_SOURCE_ALT_ROLE}" FROM "${RECONCILER_ROLE}";
+CREATE ROLE "${ADMIN_SOURCE_HOP_ROLE}" NOLOGIN;
+GRANT "${ADMIN_SOURCE_ROLE}" TO "${ADMIN_SOURCE_HOP_ROLE}" WITH INHERIT TRUE, SET FALSE;
+GRANT "${ADMIN_SOURCE_HOP_ROLE}" TO "${RECONCILER_ROLE}" WITH INHERIT TRUE, SET FALSE;
+EOSQL
+[ -z "$(provider_rotated_memberships)" ] \
+    || fail "two-path fixture left a direct membership: $(provider_rotated_memberships)"
+reconciler_creates_data_table admin_source_path_probe
+ADMIN_SOURCE_PATH_LOG="${WORKDIR}/admin-source-path.log"
+reconcile_while_admin_path_changes \
+    "LOCK TABLE data.admin_source_path_probe IN ACCESS SHARE MODE;" \
+    "GRANT \"${ADMIN_SOURCE_ALT_ROLE}\" TO \"${RECONCILER_ROLE}\" WITH INHERIT TRUE, SET FALSE;" \
+    "$ADMIN_SOURCE_PATH_LOG"
+[ "$(data_table_owner admin_source_path_probe)" = "$PROVIDER_ROTATED_ROLE" ] \
+    || fail "two-path reconciliation did not transfer its data table"
+ADMIN_SOURCE_PATH_AFTER="$(provider_rotated_memberships)"
+[ -z "$ADMIN_SOURCE_PATH_AFTER" ] \
+    || { cat "$ADMIN_SOURCE_PATH_LOG" >&2; fail "two-path reconciliation left ${ADMIN_SOURCE_PATH_AFTER}"; }
+if grep -Eq "still holds the membership|no longer has the options" "$ADMIN_SOURCE_PATH_LOG"; then
+    cat "$ADMIN_SOURCE_PATH_LOG" >&2
+    fail "two-path reconciliation warned although it removed its grant"
+fi
+psql_admin -v ON_ERROR_STOP=1 >/dev/null <<EOSQL
+REVOKE "${ADMIN_SOURCE_ALT_ROLE}" FROM "${RECONCILER_ROLE}";
+REVOKE "${ADMIN_SOURCE_HOP_ROLE}" FROM "${RECONCILER_ROLE}";
+GRANT "${PROVIDER_ROTATED_ROLE}" TO "${RECONCILER_ROLE}"
+    WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+DROP ROLE "${ADMIN_SOURCE_HOP_ROLE}";
+DROP ROLE "${ADMIN_SOURCE_ROLE}";
+DROP ROLE "${ADMIN_SOURCE_ALT_ROLE}";
+EOSQL
+echo "      intermediate-grantor OK — temporary grants undone, prior memberships kept, leftover reported."
 
 # Induce an ownership error after the temporary membership is granted. The
 # runtime SQL transaction must roll back its password/owner changes and remove
