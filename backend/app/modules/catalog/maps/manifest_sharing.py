@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy import select
@@ -39,6 +39,7 @@ from app.modules.catalog.maps.manifest_messages import (
     SHARING_KEPT,
     listed,
     message,
+    layer_label,
     short,
 )
 from app.modules.catalog.maps.models import Map, MapGroupGrant
@@ -198,6 +199,8 @@ class ShownDataset:
     record_status: str
     planned: bool = False
     groups: frozenset[uuid.UUID] | None = None
+    # Not part of the identity, so layers on one dataset still dedupe.
+    name: str | None = field(default=None, compare=False)
 
 
 def planned_dataset(
@@ -332,7 +335,7 @@ async def _narrowed_datasets(
 
 def _layer_name(shown: ShownDataset) -> str:
     if shown.key is not None:
-        return f"Layer {short(shown.key)}"
+        return layer_label(shown.key, shown.name)
     return "A layer added in GeoLens"
 
 

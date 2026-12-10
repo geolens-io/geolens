@@ -43,6 +43,14 @@ def short(name: object, limit: int = _MAX_LISTED_NAME_LENGTH) -> str:
     return value[: limit - 3] + "..."
 
 
+def layer_label(key: object, name: object = None) -> str:
+    """A layer as a message names it: by its title, or by its manifest key
+    when it has none."""
+    if name and str(name).strip():
+        return f"Layer {short(str(name).strip())!r}"
+    return f"Layer {short(key)}"
+
+
 def problem(error: Mapping[str, Any]) -> str:
     where = ".".join(short(part) for part in error["loc"]) or "layer"
     return f"{where}: {short(error['msg'], MAX_ERROR_LENGTH)}"

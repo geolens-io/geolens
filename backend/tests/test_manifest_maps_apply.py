@@ -9,6 +9,8 @@ import asyncio
 import contextlib
 import json
 import uuid
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -16,7 +18,8 @@ from sqlalchemy import event, func, select, text, update
 from sqlalchemy.engine import Engine
 
 from app.modules.catalog.datasets.domain.models import Dataset, Record
-from app.modules.catalog.maps import manifest_apply
+from app.modules.catalog.maps import manifest_apply, manifest_moves
+from app.modules.catalog.maps.manifest_sharing import ShownDataset
 from app.modules.catalog.maps.manifest_columns import (
     named_columns,
     rename_layer_columns,
@@ -517,6 +520,118 @@ async def test_a_dataset_a_map_cant_show_is_refused_and_a_table_is_noted(
     )
 
 
+async def test_layer_messages_name_the_layer_by_its_title_when_it_has_one(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    tileset = await _dataset(
+        test_db_session, admin.id, record_type="tiles3d_dataset", geometry_type=None
+    )
+    table = await _dataset(
+        test_db_session, admin.id, record_type="table", geometry_type=None
+    )
+    entry = _map(
+        "qgis-map-names",
+        _layer("qgis-22d0aa", dataset_id=str(tileset), display_name="City skyline"),
+        _layer("qgis-77e1bb", dataset_id=str(table)),
+    )
+
+    [checked] = (await _apply(test_db_session, admin, entry, dry_run=True)).maps
+
+    by_layer = {m.layer: m.message for m in checked.messages}
+    assert by_layer["qgis-22d0aa"].startswith("Layer 'City skyline': ")
+    assert by_layer["qgis-77e1bb"].startswith("Layer qgis-77e1bb: ")
+
+    blank = _layer("qgis-99aa00", dataset_id=str(table), display_name="   ")
+    [checked] = (
+        await _apply(
+            test_db_session, admin, _map("qgis-map-blank", blank), dry_run=True
+        )
+    ).maps
+    assert checked.messages[0].message.startswith("Layer qgis-99aa00: ")
+
+
+async def test_the_sharing_warning_names_the_layer_by_its_title(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    editor, _ = await _person(client, test_db_session, admin_auth_header)
+    private_id = await _dataset(test_db_session, editor.id, visibility="private")
+
+    async def fall_back(**layer_fields):
+        entry = _map(
+            "qgis-map-shared",
+            _layer("qgis-22d0aa", dataset_id=str(private_id), **layer_fields),
+            visibility="public",
+        )
+        [result] = (
+            await _apply(test_db_session, editor, entry, public_fallback="internal")
+        ).maps
+        [gap] = [m for m in result.messages if m.code == "A056"]
+        return gap.message
+
+    assert (await fall_back(display_name="Park edges")).startswith(
+        "Layer 'Park edges': the dataset"
+    )
+    assert (await fall_back()).startswith("Layer qgis-22d0aa: the dataset")
+    await test_db_session.rollback()
+
+
+def test_a_layers_title_does_not_split_its_dataset_for_the_sharing_checks():
+    dataset_id = uuid.uuid4()
+    plain = ShownDataset("a", dataset_id, "Parks", "private", "published")
+    titled = replace(plain, name="Park edges")
+
+    assert titled.name == "Park edges"
+    assert titled == plain
+    assert len({replace(titled, key=None), replace(plain, key=None)}) == 1
+
+
+def test_a_stored_layers_move_messages_name_it_by_its_title():
+    titled = SimpleNamespace(manifest_key="qgis-22d0aa", display_name="Park edges")
+    untitled = SimpleNamespace(manifest_key="qgis-22d0aa", display_name=None)
+
+    assert manifest_moves._stranded(titled)["message"].startswith(
+        "Layer 'Park edges' can't move"
+    )
+    assert manifest_moves._stranded(untitled)["message"].startswith(
+        "Layer qgis-22d0aa can't move"
+    )
+
+
+def test_a_restyled_move_names_the_layer_by_the_title_it_is_saved_with(monkeypatch):
+    layer = SimpleNamespace(
+        id=uuid.uuid4(),
+        manifest_key="qgis-22d0aa",
+        display_name="Old title",
+        dataset_id=uuid.uuid4(),
+        sort_order=2,
+        visible=True,
+    )
+    target = manifest_moves.Target(
+        uuid.uuid4(),
+        SimpleNamespace(),
+        MapLayerInput(dataset_id=uuid.uuid4(), display_name="New title"),
+    )
+    monkeypatch.setattr(manifest_moves, "kept_layer", lambda stored: stored)
+    monkeypatch.setattr(
+        manifest_moves, "styling_misfits", lambda *a, **k: ["it has no such column"]
+    )
+
+    moves = manifest_moves.move_kept_layers(
+        [(layer, SimpleNamespace())],
+        {"qgis-22d0aa": target},
+        None,
+        kept=True,
+        widening=(),
+    )
+
+    [warning] = moves.warnings
+    assert warning["code"] == manifest_moves.MOVED_LAYER_RESTYLED
+    assert warning["message"].startswith("Layer 'New title' moved")
+    assert "Old title" not in warning["message"]
+    assert warning["layer"] == "qgis-22d0aa"
+
+
 # ---------------------------------------------------------------------------
 # Visibility
 # ---------------------------------------------------------------------------
@@ -548,6 +663,101 @@ async def test_a_public_map_over_a_private_dataset_is_a020_in_both_runs(
     ]
     assert (await _map_row(test_db_session, fell_back.map_id)).visibility == "internal"
     assert await _count(test_db_session, Map, "qgis-map-open") == 1
+
+
+async def test_the_sharing_warning_names_a_layer_on_a_dataset_the_request_publishes(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    admin = await _admin(test_db_session)
+    entry = {**_local_dataset_entry("qgis-parks"), "visibility": "private"}
+    body = _body(
+        _map(
+            "qgis-map-own",
+            _layer("qgis-22d0aa", dataset_key="qgis-parks", display_name="Park edges"),
+            visibility="internal",
+        ),
+        datasets=[entry],
+    )
+
+    response = await apply_manifest(
+        test_db_session,
+        ManifestApplyRequest.model_validate(body),
+        admin,
+        _http_request(),
+    )
+
+    [gap] = [m for m in response.maps[0].messages if m.code == "A056"]
+    assert gap.message.startswith("Layer 'Park edges': the dataset")
+
+
+async def test_the_sharing_warning_names_a_layer_on_a_dataset_the_request_updates(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    admin = await _admin(test_db_session)
+    stored = await _dataset(test_db_session, admin.id, visibility="private")
+    await _published_under(test_db_session, admin.id, "qgis-parks", stored)
+    entry = {**_local_dataset_entry("qgis-parks"), "visibility": "private"}
+    body = _body(
+        _map(
+            "qgis-map-own",
+            _layer("qgis-22d0aa", dataset_id=str(stored), display_name="Park edges"),
+            visibility="internal",
+        ),
+        datasets=[entry],
+    )
+
+    response = await apply_manifest(
+        test_db_session,
+        ManifestApplyRequest.model_validate(body),
+        admin,
+        _http_request(),
+    )
+
+    [gap] = [m for m in response.maps[0].messages if m.code == "A056"]
+    assert gap.message.startswith("Layer 'Park edges': the dataset")
+
+
+async def test_the_sharing_warning_names_a_kept_layer_whose_dataset_the_request_updates(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    admin = await _admin(test_db_session)
+    shared = await _dataset(test_db_session, admin.id, visibility="internal")
+    private = await _dataset(test_db_session, admin.id, visibility="private")
+    await _published_under(test_db_session, admin.id, "qgis-parks", private)
+    await _apply(
+        test_db_session,
+        admin,
+        _map(
+            "qgis-map-own",
+            _layer("qgis-11aa", dataset_id=str(shared)),
+            _layer("qgis-22d0aa", dataset_id=str(private), display_name="Park edges"),
+            visibility="private",
+        ),
+    )
+
+    # The entry no longer lists the second layer, and "keep" leaves it on the map.
+    body = _body(
+        _map(
+            "qgis-map-own",
+            _layer("qgis-11aa", dataset_id=str(shared)),
+            visibility="internal",
+            styling="keep",
+        ),
+        datasets=[{**_local_dataset_entry("qgis-parks"), "visibility": "private"}],
+    )
+    response = await apply_manifest(
+        test_db_session,
+        ManifestApplyRequest.model_validate(body),
+        admin,
+        _http_request(),
+    )
+
+    [gap] = [m for m in response.maps[0].messages if m.code == "A056"]
+    assert gap.layer == "qgis-22d0aa"
+    assert gap.message.startswith("Layer 'Park edges': the dataset")
 
 
 async def test_a_dry_run_judges_the_requests_own_datasets_as_they_publish(
