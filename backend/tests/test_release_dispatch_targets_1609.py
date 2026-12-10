@@ -37,6 +37,9 @@ STEP_NAME_MARKER = "Notify downstream"
 
 SITE_DISPATCH_API = "repos/geolens-io/getgeolens.com/dispatches"
 EXAMPLES_DISPATCH_API = "repos/geolens-io/geolens-examples/dispatches"
+IMAGE_REBUILD_API = (
+    "repos/geolens-io/geolens-deploy/actions/workflows/image-rebuild.yml/dispatches"
+)
 
 
 def _dispatch_step() -> dict[str, Any]:
@@ -187,6 +190,84 @@ class TestFailureIsolation:
             "Each target needs its own ::warning:: on failure, or one repo's "
             f"outage reads as the other's; found {len(warnings)}."
         )
+
+
+class TestImageRebuildTarget:
+    """A GA release starts the marketplace image rebuild with its own token."""
+
+    def test_the_image_rebuild_is_started_on_main(self):
+        run = _run_text()
+        assert IMAGE_REBUILD_API in run and "-f ref=main" in run, (
+            f"The release step no longer starts {IMAGE_REBUILD_API} on main, so "
+            "the marketplace images wait for their monthly rebuild."
+        )
+
+    def test_its_token_is_an_app_token_for_that_repo_only(self):
+        """Actions: write on geolens-deploy and nothing else, minted per run."""
+        workflow = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
+        [token] = [
+            step
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("id") == "deploy-token"
+        ]
+        action, _, ref = token["uses"].partition("@")
+        assert action == "actions/create-github-app-token"
+        assert re.fullmatch(r"[0-9a-f]{40}", ref), "pin the action by commit"
+        assert token["with"]["owner"] == "geolens-io"
+        assert token["with"]["repositories"] == "geolens-deploy"
+        assert token["with"]["permission-actions"] == "write"
+        assert not any(
+            key.startswith("permission-") and key != "permission-actions"
+            for key in token["with"]
+        )
+        # A failed token must not fail the already-published release.
+        assert token.get("continue-on-error") is True
+        condition = str(token.get("if", ""))
+        assert "!contains(env.TAG, '-')" in condition, condition
+        assert "vars.DEPLOY_DISPATCH_APP_CLIENT_ID != ''" in condition, condition
+        assert token["with"].get("skip-token-revoke") in (None, False)
+
+    def test_it_uses_only_its_own_token(self):
+        """The site's and examples' tokens must never be tried there."""
+        env = _dispatch_step().get("env", {})
+        assert (
+            env.get("DEPLOY_DISPATCH_TOKEN")
+            == "${{ steps.deploy-token.outputs.token }}"
+        ), (
+            f"DEPLOY_DISPATCH_TOKEN must be the App token alone: {env.get('DEPLOY_DISPATCH_TOKEN')!r}"
+        )
+        run = _run_text()
+        call = run[: run.index(IMAGE_REBUILD_API)].rsplit("\n", 1)[-1]
+        assert 'GH_TOKEN="$DEPLOY_DISPATCH_TOKEN"' in call, call
+        assert "DEPLOY_DISPATCH_TOKEN:-" not in run
+
+    def test_an_earlier_failure_does_not_skip_it(self):
+        run = _run_text()
+        between = run[run.index(EXAMPLES_DISPATCH_API) : run.index(IMAGE_REBUILD_API)]
+        assert "exit 1" not in between, (
+            "An `exit 1` between the examples dispatch and the image rebuild would "
+            "let an examples outage skip the rebuild."
+        )
+
+    def test_its_failure_does_not_skip_the_newsletter(self):
+        run = _run_text()
+        after = run[run.index(IMAGE_REBUILD_API) : run.index('"$BUTTONDOWN_API_KEY"')]
+        assert "exit" not in after, (
+            "An exit between the image rebuild and the newsletter would let a "
+            "geolens-deploy failure skip the newsletter draft."
+        )
+
+    def test_it_waits_for_the_latest_release_guard(self):
+        run = _run_text()
+        assert run.index('"$LATEST" != "$TAG"') < run.index(IMAGE_REBUILD_API)
+
+    def test_a_failed_token_reads_as_a_failure_not_a_skip(self):
+        """Only an unset App is a skip; a configured App with no token warns."""
+        run = _run_text()
+        block = run[: run.index(IMAGE_REBUILD_API)].rsplit("# The AWS and", 1)[-1]
+        assert 'if [ -z "$DEPLOY_DISPATCH_APP_CLIENT_ID" ]; then' in block, block
+        assert 'elif [ -n "$DEPLOY_DISPATCH_TOKEN" ]' in block, block
 
 
 class TestUnchangedGuards:
