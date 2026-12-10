@@ -598,6 +598,40 @@ def test_a_stored_layers_move_messages_name_it_by_its_title():
     )
 
 
+def test_a_restyled_move_names_the_layer_by_the_title_it_is_saved_with(monkeypatch):
+    layer = SimpleNamespace(
+        id=uuid.uuid4(),
+        manifest_key="qgis-22d0aa",
+        display_name="Old title",
+        dataset_id=uuid.uuid4(),
+        sort_order=2,
+        visible=True,
+    )
+    target = manifest_moves.Target(
+        uuid.uuid4(),
+        SimpleNamespace(),
+        MapLayerInput(dataset_id=uuid.uuid4(), display_name="New title"),
+    )
+    monkeypatch.setattr(manifest_moves, "kept_layer", lambda stored: stored)
+    monkeypatch.setattr(
+        manifest_moves, "styling_misfits", lambda *a, **k: ["it has no such column"]
+    )
+
+    moves = manifest_moves.move_kept_layers(
+        [(layer, SimpleNamespace())],
+        {"qgis-22d0aa": target},
+        None,
+        kept=True,
+        widening=(),
+    )
+
+    [warning] = moves.warnings
+    assert warning["code"] == manifest_moves.MOVED_LAYER_RESTYLED
+    assert warning["message"].startswith("Layer 'New title' moved")
+    assert "Old title" not in warning["message"]
+    assert warning["layer"] == "qgis-22d0aa"
+
+
 # ---------------------------------------------------------------------------
 # Visibility
 # ---------------------------------------------------------------------------

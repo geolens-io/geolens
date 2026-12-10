@@ -579,13 +579,14 @@ def move_kept_layers(
             moves.errors.append(_stranded(layer))
             continue
         # Hidden in GeoLens stays hidden; the flag holds no dataset values.
-        moves.layers[layer.id] = target.layer.model_copy(
+        restyled = target.layer.model_copy(
             update={
                 "id": layer.id,
                 "sort_order": layer.sort_order,
                 "visible": layer.visible,
             }
         )
+        moves.layers[layer.id] = restyled
         removed = (
             " Its dashboard widgets are removed."
             if drop_repointed(dashboard, [layer.id]) is not dashboard
@@ -595,7 +596,7 @@ def move_kept_layers(
             message(
                 MOVED_LAYER_RESTYLED,
                 "warning",
-                f"{layer_label(layer.manifest_key, layer.display_name)} moved to the dataset the "
+                f"{layer_label(layer.manifest_key, restyled.display_name)} moved to the dataset the "
                 "manifest names and took the manifest's styling, because its "
                 f"styling doesn't fit that dataset: {'; '.join(misfits)}.{removed}",
                 fix="Check the layer's styling in GeoLens.",
