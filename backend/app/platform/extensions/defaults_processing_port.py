@@ -126,13 +126,20 @@ class DefaultProcessingPort:
         return await refresh_caller(session, user)
 
     async def recheck_after_locks(  # type: ignore[no-untyped-def]
-        self, session, user, *, dataset_reads=(), references_caller=False
+        self,
+        session,
+        user,
+        *,
+        dataset_reads=(),
+        references_caller=False,
+        unreadable_is_missing=False,
     ):
         from app.modules.catalog import write_recheck
 
         write_recheck.write_scope(session).act_as(user)
         if dataset_reads:
-            write_recheck.expect_dataset_read(session, user, dataset_reads)
+            refusal = write_recheck.dataset_gone if unreadable_is_missing else None
+            write_recheck.expect_dataset_read(session, user, dataset_reads, refusal)
         if references_caller:
             write_recheck.expect_caller_row(session, user)
         return await write_recheck.recheck_after_locks(session)

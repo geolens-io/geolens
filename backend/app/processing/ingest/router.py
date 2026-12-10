@@ -129,7 +129,7 @@ from app.processing.ingest.pointcloud import (
     staged_pointcloud_metadata,
 )
 from app.processing.ingest.tasks import regenerate_vrt_staged
-from app.processing.ingest.vrt_admission import stage_vrt_regeneration
+from app.processing.ingest.vrt_admission import stage_vrt_change
 from app.processing.ingest.tileset import (
     TILESET_UNPACKED_BYTES_FIELD,
     preview_staged_tileset,
@@ -1544,15 +1544,14 @@ async def add_vrt_source(
     # transaction that swaps the artifact. The full set is staged, so applying
     # it is an idempotent replace. Order is position: the new source appends,
     # and applying renumbers 0..n-1.
-    staged_source_ids = [str(sid) for sid in existing_source_ids] + [
-        str(request.source_dataset_id)
-    ]
-
-    await lock_dataset_rows_for_write(db, vrt_dataset, raster_asset_cls=RasterAsset)
-    # The source's extent lands on the VRT, so reading it is judged again too.
-    await _port.recheck_after_locks(db, user, dataset_reads=[request.source_dataset_id])
-    job, generation = await stage_vrt_regeneration(
-        db, vrt_asset, dataset_id, staged_source_ids, user
+    job, generation = await stage_vrt_change(
+        db,
+        vrt_asset,
+        vrt_dataset,
+        [str(sid) for sid in existing_source_ids],
+        user,
+        lock_dataset_rows_for_write,
+        request.source_dataset_id,
     )
 
     # A queue outage fails the job below and releases the VRT with it before
@@ -1683,10 +1682,8 @@ async def remove_vrt_source(
         str(sid) for sid in existing_source_ids if sid != source_dataset_id
     ]
 
-    await lock_dataset_rows_for_write(db, vrt_dataset, raster_asset_cls=RasterAsset)
-    await _port.recheck_after_locks(db, user)
-    job, generation = await stage_vrt_regeneration(
-        db, vrt_asset, dataset_id, staged_source_ids, user
+    job, generation = await stage_vrt_change(
+        db, vrt_asset, vrt_dataset, staged_source_ids, user, lock_dataset_rows_for_write
     )
 
     # Dispatch with the orphan guard: a Procrastinate outage would otherwise

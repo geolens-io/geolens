@@ -101,8 +101,15 @@ class WriteScope:
     judged: tuple[int, int] | None = None
     standing: Standing | None = None
     caller_row_held: bool = False
+    # ``datasets`` are held against deletion; ``dataset_shares`` are the
+    # datasets whose catalog rows a share took for writing.
     held: dict[str, set[uuid.UUID]] = field(
-        default_factory=lambda: {"maps": set(), "datasets": set(), "groups": set()}
+        default_factory=lambda: {
+            "maps": set(),
+            "datasets": set(),
+            "groups": set(),
+            "dataset_shares": set(),
+        }
     )
     # Maps this transaction inserted, which a rollback takes back.
     created_maps: set[uuid.UUID] = field(default_factory=set)
@@ -175,13 +182,13 @@ class WriteScope:
 
 
 def _admission(user: Identity) -> CallerAdmission | None:
-    from app.modules.auth.models import User
-
-    if not isinstance(user, User):
+    # Only a stored account is a mapped instance that carries a token version.
+    state = inspect(user, raiseerr=False)
+    if state is None or not hasattr(type(user), "token_version"):
         return None
     # Read off the instance as loaded: an attribute a rollback expired would
     # load lazily, which an async session refuses.
-    loaded = inspect(user).dict
+    loaded = state.dict
     return CallerAdmission(
         loaded.get("token_version"), loaded.get("sessions_revoked_at")
     )

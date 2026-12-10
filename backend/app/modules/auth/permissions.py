@@ -133,13 +133,14 @@ def _role_names(user_id: Any) -> Select[tuple[str]]:
     )
 
 
-def account_key_share(user_id: Any) -> Select:
+def account_key_share(user_id: Any, *, wait: bool = True) -> Select:
     """``user_id``'s account row under the lock a row that references the
-    account takes: a change to the account waits for the holder."""
+    account takes: a change to the account waits for the holder. Without
+    ``wait`` the statement fails at once when the row is not free."""
     return (
         select(User.id)
         .where(User.id == user_id)
-        .with_for_update(read=True, key_share=True)
+        .with_for_update(read=True, key_share=True, nowait=not wait)
     )
 
 

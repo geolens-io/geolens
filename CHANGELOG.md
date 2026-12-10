@@ -46,13 +46,23 @@ and releases use semantic versioning.
 - A map, layer or sharing change is judged again, as a new request would be,
   once it has waited on the rows it changes; a caller whose account or key
   ended meanwhile gets 401, and one who lost a permission or access gets the
-  refusal a new request would. Before, an account that ended during the wait
-  got 403, and a permission withdrawn during it did not stop the change. This
-  covers map and layer saves, map and dataset sharing with groups, share links,
+  refusal a new request would. An account that ended before the change
+  applied now gets 401 instead of 403, and a permission withdrawn by then
+  stops the change with 403 `Missing permission`, where it used to go ahead.
+  A change that stores a row naming its caller (a new or copied map, an
+  import, a share link, an embed token, a share with groups, a generated map,
+  a VRT change) answers 409 `This account is being changed. Retry shortly.`
+  when the caller's account stays held by another change for two seconds.
+  This covers map and layer saves, map and dataset sharing with groups, share links,
   embed tokens, ownership transfer, style and ArcGIS web map import, generated
   maps, VRT source changes and manifest map applies. Sharing a dataset and
   deactivating its sharer at the same moment no longer makes one of the two
-  fail and need a retry. `EXTENSION_API_VERSION` moves from 30 to 31:
+  fail and need a retry. A publish job that finds its submitter's account
+  held by another change when it shares the dataset, and still held a moment
+  later, leaves the dataset's groups as they were, with warning A058;
+  publishing again shares it. A manifest map whose publisher's account stays
+  held for two seconds is not written, and its message names the account.
+  `EXTENSION_API_VERSION` moves from 30 to 31:
   `ProcessingPort` gains the required `recheck_after_locks`.
 
 ### Deprecated

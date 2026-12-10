@@ -300,9 +300,11 @@ class ProcessingPort(Protocol):
     # ``dataset_reads`` are datasets the write relies on ``user`` reading, and
     # ``references_caller`` says it inserts a row that references their
     # account. Raises the refusal a new request would get: 401 when the
-    # account, session or API key ended, 403 or 404 otherwise. Returns the
-    # caller's standing as committed, typed Any since core/ may not import
-    # platform/.
+    # account, session or API key ended, 403 or 404 otherwise. A dataset read
+    # that was withdrawn answers 403 naming it, as a map layer on it does, or
+    # 404 ``Dataset not found`` with ``unreadable_is_missing``, for a route
+    # whose own check answers that. Returns the caller's standing as
+    # committed, typed Any since core/ may not import platform/.
     async def recheck_after_locks(
         self,
         session: AsyncSession,
@@ -310,6 +312,7 @@ class ProcessingPort(Protocol):
         *,
         dataset_reads: Sequence[uuid.UUID] = (),
         references_caller: bool = False,
+        unreadable_is_missing: bool = False,
     ) -> Any: ...
 
     # A VRT serves its members' pixels to its own audience, which the tile path

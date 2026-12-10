@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
 from app.modules.auth.schemas import GroupRef
+from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.record_audience import VISIBILITY_ORDER
 from app.platform.request_credential import is_publish_key
 from app.modules.catalog.authorization import (
@@ -85,13 +86,19 @@ async def lock_dataset_share(
 
     The account comes first, the order an account change takes its rows in:
     it holds the account, then the datasets its groups reach. Raises
-    ``UnknownGroupsError`` as ``set_dataset_groups`` does.
+    ``UnknownGroupsError`` as ``set_dataset_groups`` does. Rows this
+    transaction took for the same share already are not taken again, so a
+    caller that shares several datasets can take them all, be judged once,
+    and then write each.
     """
+    wanted = set(group_ids)
+    scope = write_scope(session)
+    if scope.holds("dataset_shares", [dataset.id]) and scope.holds("groups", wanted):
+        return
     await hold_caller_row(session, actor)
-    await lock_share_groups(
-        session, set(group_ids), _granted(dataset.id), dataset.tenant_id
-    )
+    await lock_share_groups(session, wanted, _granted(dataset.id), dataset.tenant_id)
     await lock_dataset_rows_for_write(session, dataset)
+    scope.hold("dataset_shares", [dataset.id])
 
 
 async def set_dataset_groups(
@@ -104,13 +111,12 @@ async def set_dataset_groups(
     warnings_out: list[str] | None = None,
     keep_current: bool = False,
     audience_before: str | None = CURRENT_LEVEL,
-    locked: bool = False,
 ) -> bool:
     """Share ``dataset`` with exactly ``group_ids``, or with them besides its
     current groups when ``keep_current``; return whether anything changed.
 
-    The share takes its rows with ``lock_dataset_share`` unless the caller
-    did (``locked``), and is judged again once it holds them
+    The share takes its rows with ``lock_dataset_share`` and is judged again
+    once it holds them
     (``recheck_after_locks``): the caller's right to change the dataset, and
     membership of each added group unless they are an admin by then.
 
@@ -129,8 +135,7 @@ async def set_dataset_groups(
     wanted = set(group_ids)
     granted = _granted(dataset.id)
     expect_dataset_write(session, actor, dataset)
-    if not locked:
-        await lock_dataset_share(session, dataset, wanted, actor)
+    await lock_dataset_share(session, dataset, wanted, actor)
     record = dataset.record
     # Loaded before the lock: judge the row as committed, not as first read.
     await session.refresh(record, ["visibility", "record_status", "created_by"])
@@ -342,8 +347,10 @@ async def apply_manifest_dataset_groups(
     share was refused, as a sentence a reader can act on: the dataset then
     keeps its groups. Planning and share run in a savepoint, so neither a
     refusal nor a held-back share (``plan.unchanged``) fails the publish
-    here; the caller decides what the groups that are left allow. Does not
-    commit.
+    here; the caller decides what the groups that are left allow. The
+    publish holds the dataset by now, so the share does not wait for the
+    sharer's account: one that is being changed refuses the share, and
+    publishing again shares the dataset. Does not commit.
     """
     plan = None
     try:
@@ -382,11 +389,12 @@ async def apply_manifest_dataset_groups(
 
 def _refusal_sentence(exc: Exception) -> str:
     """What refused a share, in the guard's own words where it has any a
-    reader should see: a ``ValueError``'s text or an HTTP refusal's detail."""
+    reader should see: a ``ValueError``'s text, an HTTP refusal's detail or
+    the row a busy lock names."""
     from fastapi import HTTPException
 
     if isinstance(exc, HTTPException) and isinstance(exc.detail, str):
         return exc.detail
-    if isinstance(exc, ValueError) and str(exc):
+    if isinstance(exc, (ValueError, CatalogLockConflict)) and str(exc):
         return str(exc)
     return "The group change could not be saved"

@@ -11,6 +11,7 @@ once the last lock is held, as a new request would be judged.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -362,21 +363,28 @@ def _cannot_access(dataset_ids: set[uuid.UUID]) -> Exception:
     )
 
 
+def dataset_gone(dataset_ids: set[uuid.UUID]) -> Exception:
+    """What a withdrawn read answers on a route whose own check answers 404."""
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+    )
+
+
 def expect_dataset_read(
     db: AsyncSession,
     user: Identity,
     dataset_ids: Iterable[uuid.UUID],
-    refusal: Callable[[set[uuid.UUID]], Exception] = _cannot_access,
+    refusal: Callable[[set[uuid.UUID]], Exception] | None = None,
 ) -> None:
-    """Record that a write by ``user`` puts ``dataset_ids``, which they were
-    admitted to read, on a map. ``refusal`` builds what the write raises for
-    the ones they can no longer read; a dataset recorded already keeps its
-    first."""
+    """Record that a write by ``user`` relies on ``dataset_ids``, which they
+    were admitted to read. ``refusal`` builds what the write raises for the
+    ones they can no longer read, by default the 403 a map layer on them
+    gets; a dataset recorded already keeps its first."""
     scope = write_scope(db)
     scope.act_as(user)
     for dataset_id in dataset_ids:
         if dataset_id not in scope.dataset_reads:
-            scope.dataset_reads[dataset_id] = refusal
+            scope.dataset_reads[dataset_id] = refusal or _cannot_access
             scope.revision += 1
 
 
@@ -425,12 +433,23 @@ def expect_caller_row(db: AsyncSession, user: Identity) -> None:
         scope.revision += 1
 
 
-_ACCOUNT_BUSY = "This account is being changed. Retry shortly."
+ACCOUNT_BUSY = "This account is being changed. Retry shortly."
+
+# How many times a write that already holds other rows asks for its caller's
+# account. A sign-in or a session refresh holds the row for an instant, which
+# a second look outlasts; an account change that waits for this write's rows
+# still holds it at the last.
+_ACCOUNT_TRIES = 3
 
 
-async def hold_caller_row(
-    db: AsyncSession, user: Identity, *, lock_timeout: str = REQUEST_LOCK_TIMEOUT
-) -> None:
+async def _between_account_tries() -> None:
+    """Pause before asking again for an account row that was not free. The
+    write waits on no lock meanwhile, so nothing it blocks can wait on it in
+    a circle."""
+    await asyncio.sleep(0.1)
+
+
+async def hold_caller_row(db: AsyncSession, user: Identity) -> None:
     """Take ``user``'s account row ``FOR KEY SHARE``, the lock a row that
     references the account takes anyway, so a change to the account waits for
     this write or this write for it. A lost wait answers 409, and an account,
@@ -438,21 +457,37 @@ async def hold_caller_row(
 
     A dataset share calls it before any other lock: an account change holds
     the account, then the datasets shared with its groups, and the share
-    would otherwise hold a dataset while it waits for the account.
+    would otherwise hold a dataset while it waits for the account. A write
+    that reaches the account inside a savepoint holds rows already, as a
+    publish does once it holds its dataset, and an account change holds the
+    account while it waits for the datasets its groups reach. Any wait there,
+    however short, could leave the two waiting on each other until PostgreSQL
+    ends one of them, so the row is taken only when it is free: the write asks
+    ``_ACCOUNT_TRIES`` times, and an account still held at the last raises
+    ``CatalogLockConflict`` and rolls back nothing around the savepoint. A
+    write that holds rows outside a savepoint waits as a request does.
     """
     scope = write_scope(db)
     scope.act_as(user)
     if scope.caller_row_held:
         return
-    row = account_key_share(user.id)
     with db.no_autoflush:
         if db.in_nested_transaction():
-            # A lost wait must not roll back the work around the savepoint.
-            if not await lock_row_in_savepoint(db, row, lock_timeout=lock_timeout):
-                raise CatalogLockConflict(_ACCOUNT_BUSY)
+            row = account_key_share(user.id, wait=False)
+            for tries_left in reversed(range(_ACCOUNT_TRIES)):
+                if await lock_row_in_savepoint(
+                    db, row, lock_timeout=REQUEST_LOCK_TIMEOUT
+                ):
+                    break
+                if not tries_left:
+                    raise CatalogLockConflict(ACCOUNT_BUSY)
+                await _between_account_tries()
         else:
             await bounded_row_lock(
-                db, row, message=_ACCOUNT_BUSY, lock_timeout=lock_timeout
+                db,
+                account_key_share(user.id),
+                message=ACCOUNT_BUSY,
+                lock_timeout=REQUEST_LOCK_TIMEOUT,
             )
         scope.caller_row_held = True
         # The account can't change while the row is held, so one that ended

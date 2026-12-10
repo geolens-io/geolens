@@ -1235,7 +1235,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/maps/service_crud.py": 921,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
-        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 392,
+        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 400,
         # Page search, its counts and the window refill share one candidate and semantic-window selection.
         "backend/app/modules/catalog/search/service_datasets.py": 397,
         # Shared-map audience decisions stay behind the permission extension seam,
@@ -1284,7 +1284,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/platform/extensions/defaults_ai_anthropic.py": 372,
         "backend/app/platform/extensions/defaults_catalog_port.py": 579,
         # ProcessingPort signatures remain explicit across the catalog boundary.
-        "backend/app/platform/extensions/defaults_processing_port.py": 795,
+        "backend/app/platform/extensions/defaults_processing_port.py": 802,
         "backend/app/platform/extensions/defaults_extensions.py": 443,
         "backend/app/modules/catalog/search/service_filters.py": 415,
     }
@@ -1373,7 +1373,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # groups are planned, its moved layers are judged or wait for their
     # source's job, and a dry run judges a layer, or a move, on a dataset the
     # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1263,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1266,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
     "backend/app/processing/ingest/manifest_schemas.py": 1085,
@@ -1419,7 +1419,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
     # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1718,
+    "backend/app/processing/ingest/router.py": 1715,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,

@@ -102,7 +102,13 @@ class FakeProcessingPort:
         return {"viewer"}
 
     async def recheck_after_locks(
-        self, session, user, *, dataset_reads=(), references_caller=False
+        self,
+        session,
+        user,
+        *,
+        dataset_reads=(),
+        references_caller=False,
+        unreadable_is_missing=False,
     ):
         return None
 

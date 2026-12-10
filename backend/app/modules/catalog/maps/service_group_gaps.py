@@ -212,7 +212,6 @@ async def share_layer_datasets(
                 actor=actor,
                 is_admin=is_admin,
                 keep_current=True,
-                locked=True,
             )
         except GroupNotJoinedError as exc:
             raise DatasetGroupNotJoinedError from exc
