@@ -7,14 +7,18 @@ geometry; anything else, and any value outside the parameter's syntax, is a 400.
 import hashlib
 import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import sqlalchemy
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import NullPool
 
 import app.core.db as db_module
+from app.core.config import settings
 from app.core.db.sqlstate import sqlstate
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.standards.ogc import router as ogc_router
@@ -356,9 +360,21 @@ async def test_a_cold_table_with_a_sortby_column_keeps_its_filter(
             await other.execute(text(statement))
             await other.commit()
 
-    async def rehydrate(table_name, record_status, tenant_id):
-        await run(f"ALTER TABLE data.{parked} RENAME TO {table_name}")
-        return None
+    class _Restored:
+        async def prepare_table_for_read(self, *, table_name, tenant_id):
+            await run(f"ALTER TABLE data.{parked} RENAME TO {table_name}")
+            return SimpleNamespace(status="hydrated", job_id=None)
+
+    seam = ogc_router._check_cold_rehydrate
+
+    async def rehydrate(table_name, record_status, tenant_id, **request):
+        with (
+            patch.object(ogc_router, "is_multi_tenant", return_value=True),
+            patch.object(
+                ogc_router, "get_data_serving_extension", return_value=_Restored()
+            ),
+        ):
+            return await seam(table_name, "cold", tenant_id, **request)
 
     await run(f"ALTER TABLE data.{table} RENAME TO {parked}")
     try:
@@ -370,6 +386,48 @@ async def test_a_cold_table_with_a_sortby_column_keeps_its_filter(
     assert resp.status_code == 200, resp.text
     assert _names(resp) == ["Zed"]
     assert resp.json()["numberMatched"] == 1
+
+
+@pytest.mark.parametrize(
+    "params", [{"sortby": "-height"}, {}], ids=["sorted", "unsorted"]
+)
+async def test_a_table_replaced_after_the_read_began_is_retried(
+    client: AsyncClient, dataset: Dataset, params: dict
+):
+    """A read whose table was replaced after its snapshot answers 503: the
+    snapshot sees none of the new table's rows."""
+    table = dataset.table_name
+    writer = sqlalchemy.create_engine(
+        settings.test_database_url_sync, poolclass=NullPool
+    )
+    fired = []
+
+    def replace_table(_conn, _cursor, statement, *_args):
+        if fired or table not in statement:
+            return
+        fired.append(statement)
+        with writer.begin() as w:
+            w.execute(
+                text(f"CREATE TABLE data.{table}_n (LIKE data.{table} INCLUDING ALL)")
+            )
+            w.execute(text(f"INSERT INTO data.{table}_n SELECT * FROM data.{table}"))
+            w.execute(text(f"GRANT SELECT ON data.{table}_n TO geolens_reader"))
+            w.execute(text(f"ALTER TABLE data.{table} RENAME TO {table}_o"))
+            w.execute(text(f"ALTER TABLE data.{table}_n RENAME TO {table}"))
+
+    engine = db_module.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", replace_table)
+    try:
+        resp = await _items(client, dataset, **params)
+    finally:
+        event.remove(engine, "before_cursor_execute", replace_table)
+        with writer.begin() as w:
+            w.execute(text(f"DROP TABLE IF EXISTS data.{table}_o CASCADE"))
+        writer.dispose()
+
+    assert len(fired) == 1
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"] == "Dataset table is temporarily unavailable"
 
 
 async def _cataloged(

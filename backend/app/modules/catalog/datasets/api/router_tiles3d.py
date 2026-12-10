@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.dependencies import get_db
 from app.core.identity import Identity
 from app.core.tiles3d import tileset_prefix
@@ -178,9 +179,8 @@ async def get_tileset_file(
     except ValueError:
         raise _not_found() from None
     # The body streams for as long as the client takes, and the session would
-    # keep its pooled connection until the last byte. Nothing was written, so
-    # the rollback discards nothing.
-    await db.rollback()
+    # keep its pooled connection until the last byte.
+    await release_for_wait(db)
     etag = _etag(attempt)
     storage = get_storage()
     head = request.method == "HEAD"

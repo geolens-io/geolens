@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from tests.ai_tool_doubles import read_on_the_given_session
+
 
 class FakeProcessingPort:
     """Minimal stub implementing the ProcessingPort surface with canned returns.
@@ -73,7 +75,9 @@ class FakeProcessingPort:
     # Read-side
     # -------------------------------------------------------------------------
 
-    async def search_datasets(self, session, user, user_roles, filters):
+    async def search_datasets(
+        self, session, user, user_roles, filters, *, embedding=...
+    ):
         return ([self._dataset], 1)
 
     def apply_visibility_filter(
@@ -92,6 +96,9 @@ class FakeProcessingPort:
         return user_roles or set()
 
     async def get_user_roles(self, session, user):
+        return {"viewer"}
+
+    async def refresh_caller(self, session, user):
         return {"viewer"}
 
     async def vrt_members_beyond_audience(self, session, member_ids, vrt):
@@ -502,7 +509,7 @@ async def test_a_port_missing_reconcile_distributions_does_not_satisfy_the_contr
 
 
 @pytest.mark.asyncio
-async def test_processing_port_seam_search_tool() -> None:
+async def test_processing_port_seam_search_tool(monkeypatch) -> None:
     """Verify _execute_search_tool runs through FakeProcessingPort without a database.
 
     Demonstrates the seam: the AI service function receives `port` via
@@ -514,6 +521,7 @@ async def test_processing_port_seam_search_tool() -> None:
     """
     from app.processing.ai.service import _execute_search_tool
 
+    read_on_the_given_session(monkeypatch, {"viewer"})
     port = FakeProcessingPort()
     fake_session = AsyncMock()
     fake_user = MagicMock(id=uuid.uuid4(), username="test_user")

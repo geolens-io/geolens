@@ -11,19 +11,23 @@ from fastapi import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.identity import Identity
+from app.modules.auth.permissions import refresh_caller
 from app.platform.cache import (
+    fenced_cache_key,
+    prune_older_generations,
     get_cache,
     tenant_cache_context_available,
-    tenant_cache_key,
 )
 
 FEED_CACHE_TTL = 30  # seconds, matches the search cache
 
 # Distinct limit/offset values mint distinct keys, so oversized bodies skip the
 # cache and a process stores at most _FEED_CACHE_MAX_KEYS live keys: at most
-# _FEED_CACHE_MAX_KEYS * _FEED_CACHE_MAX_BYTES (128 MiB) per process. Entries
-# are never deleted early because the store may be shared with other workers.
+# _FEED_CACHE_MAX_KEYS * _FEED_CACHE_MAX_BYTES (128 MiB) per process. A live
+# entry is never deleted early, because the store may be shared with other
+# workers; one of an older generation is deleted when its slot is released.
 _FEED_CACHE_MAX_BYTES = 4 * 1024 * 1024
 _FEED_CACHE_MAX_KEYS = 32
 _stored_keys: dict[str, float] = {}  # key -> expiry (monotonic)
@@ -72,18 +76,25 @@ async def serve_feed(
             json.dumps({"feed": name, **key}, sort_keys=True, default=str).encode(),
             usedforsecurity=False,
         ).hexdigest()
-        cache_key = tenant_cache_key(f"catalog:feed:{name}:{digest}")
-        if (hit := await _cached_response(cache_key, media_type)) is not None:
+        cache_key = await fenced_cache_key(
+            db, "catalog", f"catalog:feed:{name}:{digest}"
+        )
+        if cache_key is not None and (
+            hit := await _cached_response(cache_key, media_type)
+        ):
             return hit
 
     # Only the cache miss waits below; the read transaction opened for the
-    # public URLs must not pin a pooled connection meanwhile. Detached first,
-    # since a rollback expires the caller's already-loaded user.
-    db.expunge_all()
-    await db.rollback()
+    # public URLs must not pin a pooled connection meanwhile.
+    await release_for_wait(db)
+
+    async def load_in_new_snapshot() -> T:
+        await refresh_caller(db, user)
+        return await load()
+
     if cache_key is None:
         async with _render_slots:
-            return await _render(None, load, build, media_type)
+            return await _render(None, load_in_new_snapshot, build, media_type)
 
     # One render per key: identical requests queue on the key's lock and find
     # the first one's stored body.
@@ -94,7 +105,7 @@ async def serve_feed(
             if (hit := await _cached_response(cache_key, media_type)) is not None:
                 return hit
             async with _render_slots:
-                return await _render(cache_key, load, build, media_type)
+                return await _render(cache_key, load_in_new_snapshot, build, media_type)
     finally:
         entry[1] -= 1
         if entry[1] == 0:
@@ -125,6 +136,8 @@ async def _render(
     text, payload, headers = await run_in_threadpool(render)
     if cache_key is not None and len(payload) <= _FEED_CACHE_MAX_BYTES:
         _prune_stored_keys()
+        if passed := prune_older_generations(_stored_keys, cache_key):
+            await get_cache().delete_many(*passed)
         if len(_stored_keys) < _FEED_CACHE_MAX_KEYS:
             _stored_keys[cache_key] = time.monotonic() + FEED_CACHE_TTL
             await get_cache().set(

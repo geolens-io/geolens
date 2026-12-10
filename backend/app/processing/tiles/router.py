@@ -29,6 +29,7 @@ from sqlalchemy import Text, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.db.read_snapshot import read_committed_session
 from app.core.url_redaction import redact_exception_text
 from app.core.geo import extent_lon_span, extent_to_span_bbox, raster_crs_facts
 from app.core.identity import Identity, IdentitySnapshot
@@ -1205,7 +1206,12 @@ async def _resolve_raster_access(
 # Excluded from the API contract, but the handler is load-bearing:
 # `raster_tile_proxy` calls it in-process and reads the `X-GeoLens-*` headers
 # off the Response it returns.
-@router.get("/raster-auth-check/", response_model=None, include_in_schema=False)
+@router.get(
+    "/raster-auth-check/",
+    response_model=None,
+    include_in_schema=False,
+    dependencies=[Depends(read_committed_session)],
+)
 @limiter.exempt
 async def raster_auth_check(
     request: Request,
@@ -1321,6 +1327,7 @@ async def raster_auth_check(
         429: RATE_LIMIT_RESPONSE,
     },
     summary="Get a raster tile",
+    dependencies=[Depends(read_committed_session)],
 )
 @limiter.exempt
 async def raster_tile_proxy(
@@ -2906,6 +2913,7 @@ async def _acquire_and_serve_tile(
         429: RATE_LIMIT_RESPONSE,
     },
     summary="Get a clustered vector tile",
+    dependencies=[Depends(read_committed_session)],
 )
 @limiter.exempt
 async def cluster_tile_endpoint(
@@ -3176,6 +3184,7 @@ async def _serve_cluster_tile(
         429: RATE_LIMIT_RESPONSE,
     },
     summary="Get a vector tile",
+    dependencies=[Depends(read_committed_session)],
 )
 @limiter.exempt
 async def tile_endpoint(

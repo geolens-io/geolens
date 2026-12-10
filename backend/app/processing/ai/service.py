@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from app.processing.ai.chat_constants import (
     TOOL_RESULT_PROTOCOL,
@@ -22,6 +23,7 @@ from app.processing.ai.chat_constants import (
 )
 from app.processing.ai.constants import tool_label
 from app.platform.extensions import get_ai_provider
+from app.platform.request_credential import api_key_credential, record_api_key
 from app.processing.ai.llm_loop import (
     ToolLoopExhaustedError,
     ToolLoopResult,
@@ -40,6 +42,7 @@ from app.processing.ai.tools import (
 from typing import TYPE_CHECKING
 
 from app.core.db import release_connection
+from app.core.db.read_snapshot import side_session, snapshot_session
 from app.core.geo import extent_to_bbox, merge_bboxes, wrap_longitude
 from app.core.identity import Identity
 from app.processing.ai.token_usage import (
@@ -245,6 +248,24 @@ ANTHROPIC_TOOLS = [
 ]
 
 
+@asynccontextmanager
+async def _tool_snapshot(
+    session: AsyncSession, user: Identity, port: "ProcessingPort"
+) -> AsyncIterator[tuple[AsyncSession, set[str]]]:
+    """A tool's reads: one read-only snapshot of their own, and the caller's
+    roles re-read as its first statement, since a chat can run for a while.
+
+    A caller whose account, session or key ended meanwhile gets 401, which
+    ends the tool loop.
+    """
+    await release_connection(session)
+    credential = api_key_credential(session)
+    async with snapshot_session(holding=session) as snapshot:
+        if credential is not None:
+            record_api_key(snapshot, credential)
+        yield snapshot, await port.refresh_caller(snapshot, user)
+
+
 async def _execute_search_tool(
     session: AsyncSession,
     user: Identity,
@@ -263,18 +284,20 @@ async def _execute_search_tool(
     limit = min(tool_input.get("limit", 10), 25)
     bbox = tool_input.get("bbox")
 
-    datasets, _total = await port.search_datasets(
-        session,
-        user,
-        user_roles,
-        SearchFilters(
-            q=q,
-            geometry_type=geometry_type,
-            keywords=keywords,
-            bbox=bbox,
-            limit=limit,
-        ),
+    from app.modules.catalog.search.service import resolve_query_embedding
+
+    filters = SearchFilters(
+        q=q, geometry_type=geometry_type, keywords=keywords, bbox=bbox, limit=limit
     )
+    # The provider wait comes first, on a session of its own, so the search
+    # holds no connection while it runs.
+    await release_connection(session)
+    async with side_session(holding=session) as side:
+        embedding = await resolve_query_embedding(side, filters)
+    async with _tool_snapshot(session, user, port) as (snapshot, roles):
+        datasets, _total = await port.search_datasets(
+            snapshot, user, roles, filters, embedding=embedding
+        )
 
     results = []
     for ds in datasets:
@@ -335,17 +358,18 @@ async def _execute_get_dataset_details(
 
     Record_orm = port.get_record_orm_class()
     DatasetGrant_orm = port.get_grant_orm_class()
-    stmt = (
-        select(DatasetORM)
-        .options(joinedload(DatasetORM.record))
-        .join(Record_orm, DatasetORM.record_id == Record_orm.id)
-        .where(DatasetORM.id == dataset_id)
-    )
-    stmt = port.apply_visibility_filter(
-        stmt, user, user_roles, Record_orm, DatasetGrant_orm
-    )
-    result = await session.execute(stmt)
-    ds = result.unique().scalar_one_or_none()
+    async with _tool_snapshot(session, user, port) as (snapshot, roles):
+        stmt = (
+            select(DatasetORM)
+            .options(joinedload(DatasetORM.record))
+            .join(Record_orm, DatasetORM.record_id == Record_orm.id)
+            .where(DatasetORM.id == dataset_id)
+        )
+        stmt = port.apply_visibility_filter(
+            stmt, user, roles, Record_orm, DatasetGrant_orm
+        )
+        result = await snapshot.execute(stmt)
+        ds = result.unique().scalar_one_or_none()
     if ds is None:
         return {"error": "Dataset not found"}
 
@@ -559,6 +583,8 @@ async def _validate_and_persist_map(
         spec.basemap_style = basemap_ids[0]
 
     dataset_ids = [uuid.UUID(layer.dataset_id) for layer in spec.layers]
+    # The map is judged with the caller as they stand after the whole loop.
+    user_roles = await port.refresh_caller(session, user)
     Record_orm = port.get_record_orm_class()
     DatasetGrant_orm = port.get_grant_orm_class()
     stmt = (

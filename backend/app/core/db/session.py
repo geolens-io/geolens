@@ -8,6 +8,7 @@ from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
+from app.core.db.read_snapshot import is_snapshot_session
 
 _engine_kwargs: dict = {
     "connect_args": settings.database_connect_args,
@@ -83,8 +84,11 @@ async def release_connection(session: AsyncSession) -> None:
     (the factory does not expire on commit); the next statement checks a
     connection out again. Holds on when the session has unflushed changes or
     an open savepoint, since ending the transaction there would persist or
-    break work the caller has not finished.
+    break work the caller has not finished, and on a read request's snapshot
+    session, whose snapshot would end with the transaction.
     """
+    if is_snapshot_session(session):
+        return
     if session.new or session.dirty or session.deleted:
         return
     if session.in_nested_transaction():

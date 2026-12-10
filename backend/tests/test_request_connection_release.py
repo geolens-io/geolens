@@ -28,6 +28,7 @@ class _RequestSession:
         self.dirty: set = set()
         self.deleted: set = set()
         self.nested = False
+        self.info: dict = {}
 
     def in_nested_transaction(self) -> bool:
         return self.nested

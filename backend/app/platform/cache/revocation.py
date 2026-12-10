@@ -35,6 +35,8 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import is_snapshot_session, run_when_released
+
 logger = structlog.stdlib.get_logger(__name__)
 
 _TABLE = "catalog.security_revocation_generation"
@@ -110,21 +112,24 @@ async def current_revocation_generation(db: AsyncSession) -> int:
         generation = await db.scalar(
             text(f"SELECT generation FROM {_TABLE} WHERE id IS TRUE")
         )
+        if generation is None and is_snapshot_session(db):
+            # A read request's snapshot can't see a heal, and must not wait
+            # for a second connection: heal after it closes, skip the cache now.
+            logger.error("revocation_generation_row_missing", operation="read")
+            await run_when_released(db, _reseed_missing_generation_row)
+            return UNKNOWN_GENERATION
         if generation is None:
-            # The heal must NOT run on `db`: every production caller's
-            # session is a get_db() read session that never commits, so a
-            # heal there vanishes when the session closes and re-heals
-            # forever. Only a heal on its own connection outlives the request.
+            # The heal must NOT run on `db`, which may never commit; only a
+            # heal on its own connection outlives the request.
             logger.error("revocation_generation_row_missing", operation="read")
             healed_generation = await _reseed_missing_generation_row()
             logger.warning(
                 "revocation_generation_row_healed",
                 generation=healed_generation,
             )
-            # Re-read through the CALLER's session rather than trust the
-            # heal's return value: under READ COMMITTED (the default here) a
-            # fresh statement in `db` always sees the just-committed row, so
-            # this stays to one source of truth -- what `db` itself sees.
+            # Re-read through the CALLER's READ COMMITTED session rather than
+            # trust the heal's return value: a fresh statement there sees the
+            # just-committed row, so this stays to one source of truth.
             generation = await db.scalar(
                 text(f"SELECT generation FROM {_TABLE} WHERE id IS TRUE")
             )

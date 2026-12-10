@@ -51,3 +51,18 @@ class SecurityRevocationGeneration(Base):
     generation: Mapped[int] = mapped_column(
         BigInteger, nullable=False, server_default=text("1")
     )
+
+
+class CacheGeneration(Base):
+    """One row per cache family: the generation its read-through cache keys
+    carry, read and advanced by ``app/platform/cache/generation.py``.
+
+    The model exists so ``alembic check`` can see the table its migration
+    creates; the reads and writes are raw SQL in that module.
+    """
+
+    __tablename__ = "cache_generations"
+    __table_args__ = {"schema": "catalog"}
+
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    generation: Mapped[int] = mapped_column(BigInteger, nullable=False)

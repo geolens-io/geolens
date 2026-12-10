@@ -83,7 +83,6 @@ from app.modules.catalog.search.records_protocol import (
     validate_legacy_external_id_access,
 )
 from app.modules.catalog.search.service import (
-    UNRESOLVED,
     SearchFilters,
     consume_paired_query_claim,
     count_collections,
@@ -91,7 +90,8 @@ from app.modules.catalog.search.service import (
     dataset_to_ogc_record,
     get_facet_counts,
     record_paired_query_claim,
-    resolve_query_embedding,
+    resolve_query_embedding_released,
+    validate_search_filters,
     search_collections,
     search_dataset_page,
 )
@@ -209,12 +209,9 @@ async def _handle_search(
     else:
         user_roles = set()
 
-    cache_key: str | None = None
-    if search_cache.is_anon_cacheable(user):
-        # The semantic flag is read only when caching applies; authed callers
-        # skip both reads.
-        semantic_enabled_for_key = await SEMANTIC_SEARCH_ENABLED.get(db)
-        cache_key = search_cache.build_cache_key(
+    async def anonymous_cache_key() -> str | None:
+        return await search_cache.build_cache_key(
+            db,
             # Records lists no collections, so it can't share entries.
             endpoint="records" if page_collections else "search",
             filters=filters,
@@ -223,18 +220,33 @@ async def _handle_search(
             # raster_tiles asset hrefs depend on the app origin, so it
             # must be in the key (multi-origin deploys sharing one API host).
             public_app_url=public_app_url,
-            semantic_enabled=semantic_enabled_for_key,
+            semantic_enabled=await SEMANTIC_SEARCH_ENABLED.get(db),
             preferred_languages=tuple(preferred_languages),
         )
-        cached = await search_cache.get_cached(cache_key)
+
+    cache_key: str | None = None
+    if search_cache.is_anon_cacheable(user):
+        # The semantic flag is read only when caching applies; authed callers
+        # skip both reads.
+        cache_key = await anonymous_cache_key()
+        cached = (
+            await search_cache.get_cached(cache_key) if cache_key is not None else None
+        )
         if cached is not None:
             return OGCFeatureCollectionResponse(**cached)
 
-    # A typed search counts the untyped candidates too; resolving the query
-    # embedding once keeps a slow provider from being waited on twice.
-    embedding = (
-        await resolve_query_embedding(db, filters) if params.record_type else UNRESOLVED
+    # An invalid filter answers 400 before any provider call.
+    validate_search_filters(user, user_roles, filters)
+    # Resolved once, before any search statement: a typed search counts the
+    # untyped candidates too, and the provider wait holds no connection.
+    embedding, refreshed_roles = await resolve_query_embedding_released(
+        db, user, filters
     )
+    if refreshed_roles is not None:
+        user_roles = refreshed_roles
+        if cache_key is not None:
+            # The fill's key reads the semantic flag in the response's snapshot.
+            cache_key = await anonymous_cache_key()
     try:
         dataset_page = await search_dataset_page(
             db,
@@ -550,23 +562,46 @@ async def search_facets_endpoint(
 
     facet_cache_key: str | None = None
     if search_cache.is_anon_cacheable(user):
-        facet_cache_key = search_cache.build_cache_key(
+        facet_cache_key = await search_cache.build_cache_key(
+            db,
             endpoint="facets",
             filters=facet_filters,
             user_roles=user_roles,
             public_api_url=None,
             semantic_enabled=await SEMANTIC_SEARCH_ENABLED.get(db),
         )
-        cached = await search_cache.get_cached(facet_cache_key)
+        cached = (
+            await search_cache.get_cached(facet_cache_key)
+            if facet_cache_key is not None
+            else None
+        )
         if cached is not None:
             # FastAPI coerces dict -> FacetCountResponse via response_model.
             return cached
 
+    # An invalid filter answers 400 before any provider call.
+    validate_search_filters(user, user_roles, facet_filters)
+    embedding, refreshed_roles = await resolve_query_embedding_released(
+        db, user, facet_filters
+    )
+    if refreshed_roles is not None:
+        user_roles = refreshed_roles
+        if facet_cache_key is not None:
+            # The fill's key reads the semantic flag in the response's snapshot.
+            facet_cache_key = await search_cache.build_cache_key(
+                db,
+                endpoint="facets",
+                filters=facet_filters,
+                user_roles=user_roles,
+                public_api_url=None,
+                semantic_enabled=await SEMANTIC_SEARCH_ENABLED.get(db),
+            )
     result = await get_facet_counts(
         db,
         user,
         user_roles,
         facet_filters,
+        embedding=embedding,
     )
     if facet_cache_key is not None:
         await search_cache.set_cached(facet_cache_key, result)
@@ -640,8 +675,9 @@ async def _build_collection_metadata(
     else:
         user_roles = set()
 
-    cache_key = search_cache.collection_metadata_cache_key(
-        f"{user.id}:{','.join(sorted(user_roles))}" if user is not None else "anon"
+    cache_key = await search_cache.collection_metadata_cache_key(
+        db,
+        f"{user.id}:{','.join(sorted(user_roles))}" if user is not None else "anon",
     )
     cached = search_cache.get_collection_metadata_cached(cache_key)
     if cached is not None:

@@ -201,7 +201,12 @@ logger = logging.getLogger(__name__)
 # ProcessingPort gained the required ``manifest_publication_refusal``, which
 # judges a manifest job's publication by the same guard on the group grants
 # its share leaves.
-EXTENSION_API_VERSION: int = 29
+# 29 -> 30: a GET or HEAD request's session is a read-only snapshot. An
+# extension that writes on it during one, such as an ``IdentityExtension``
+# provisioning a user, must open a session of its own. ProcessingPort gained
+# the required ``refresh_caller`` and ``search_datasets`` the optional keyword
+# ``embedding``; a port without them fails the AI search and details tools.
+EXTENSION_API_VERSION: int = 30
 
 
 def check_extension_api_version(name: str, declared_version: int | None) -> None:

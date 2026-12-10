@@ -42,6 +42,7 @@ from app.core.identity import Identity
 from app.core.permissions import EXPORT
 from app.modules.auth.permissions import get_effective_permissions
 from app.modules.auth.permissions import get_user_roles as _get_user_roles
+from app.modules.auth.permissions import request_roles
 from app.modules.catalog.write_recheck import (
     PUBLIC_VISIBILITY_DENIED,
     admit_public_visibility,
@@ -57,7 +58,6 @@ from app.platform.request_credential import (
     api_key_credential,
     is_publish_key,
     refuse_publish_key,
-    withholds_admin_reads,
 )
 from app.platform.extensions import (
     DefaultPermissionExtension,
@@ -118,10 +118,7 @@ async def get_user_roles(db: AsyncSession, user: Identity) -> set[str]:
     without the owner's admin role, so the key reads the catalog as its owner
     would without admin rights.
     """
-    roles = await _get_user_roles(db, user)
-    if withholds_admin_reads(db):
-        roles.discard("admin")
-    return roles
+    return request_roles(db, await _get_user_roles(db, user))
 
 
 async def check_dataset_access_or_anonymous(

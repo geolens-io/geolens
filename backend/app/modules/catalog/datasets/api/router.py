@@ -3,6 +3,8 @@
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
+from typing import Any
 from datetime import timedelta
 
 import structlog
@@ -22,6 +24,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import NoInspectionAvailable
 
 from app.core.identity import Identity
+from app.core.db.read_snapshot import release_for_wait
 from app.core.db.sqlstate import is_lock_conflict
 from app.platform.binary_response import binary_response
 from app.platform.catalog_locks import (
@@ -37,6 +40,7 @@ from app.modules.audit.service import (
     query_audit_logs,
     recently_audited,
 )
+from app.modules.auth.permissions import refresh_caller
 from app.modules.auth.dependencies import (
     get_current_active_user,
     get_optional_user,
@@ -240,7 +244,6 @@ async def get_single_dataset(
                 ip_address=request.client.host if request.client else None,
             ),
         )
-        await db.commit()
 
     colls = await get_dataset_collections(db, dataset_id)
     collections_data = [{"id": str(c.id), "name": c.name} for c in colls]
@@ -264,6 +267,40 @@ async def get_single_dataset(
 
 
 _QUICKLOOK_READ_ATTEMPTS = 3
+
+
+async def _read_quicklook(
+    db: AsyncSession,
+    user: Identity | None,
+    dataset: Any,
+    uri: str,
+    fetch: Callable[[str], Awaitable[bytes]],
+    *,
+    redrawn: bool,
+) -> tuple[bytes, Any]:
+    """The quicklook image, and the dataset it was read for.
+
+    A redraw may replace and remove the image after the pointer was read. The
+    redraw committed after the request's snapshot, so the pointer is read
+    again in the next one, with the caller and the dataset vetted there first.
+    """
+    for attempt in range(_QUICKLOOK_READ_ATTEMPTS):
+        try:
+            return await fetch(uri), dataset
+        except FileNotFoundError:
+            if not redrawn or attempt == _QUICKLOOK_READ_ATTEMPTS - 1:
+                raise
+            dataset_id = dataset.id
+            await release_for_wait(db)
+            await refresh_caller(db, user)
+            dataset = await get_dataset(db, dataset_id)
+            if dataset is None:
+                raise
+            await check_dataset_access_or_anonymous(db, dataset, dataset_id, user)
+            if dataset.quicklook_256_uri in (None, uri):
+                raise
+            uri = dataset.quicklook_256_uri
+    raise FileNotFoundError(uri)
 
 
 @router.get(
@@ -336,21 +373,15 @@ async def get_quicklook(
         from app.platform.storage.titiler_url import resolve_storage_key
 
         tenant_id = current_tenant_var.get()
-        for attempt in range(_QUICKLOOK_READ_ATTEMPTS):
-            try:
-                data = await storage.get(resolve_storage_key(uri, tenant_id=tenant_id))
-                break
-            except FileNotFoundError:
-                # A redraw may have replaced and removed this image after the read above.
-                if (
-                    record_type != "vector_dataset"
-                    or attempt == _QUICKLOOK_READ_ATTEMPTS - 1
-                ):
-                    raise
-                await db.refresh(dataset, ["quicklook_256_uri"])
-                if dataset.quicklook_256_uri in (None, uri):
-                    raise
-                uri = dataset.quicklook_256_uri
+
+        async def fetch(key: str) -> bytes:
+            return await storage.get(resolve_storage_key(key, tenant_id=tenant_id))
+
+        data, dataset = await _read_quicklook(
+            db, user, dataset, uri, fetch, redrawn=record_type == "vector_dataset"
+        )
+    except HTTPException:
+        raise
     except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

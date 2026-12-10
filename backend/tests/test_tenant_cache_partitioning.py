@@ -22,6 +22,16 @@ TENANT_A = "00000000-0000-0000-0000-0000000000a1"
 TENANT_B = "00000000-0000-0000-0000-0000000000b2"
 
 
+def _fix_cache_generation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fence keys with a constant generation; these sessions are fakes."""
+    from app.platform.cache import generation
+
+    async def fixed_generation(_session, _family):
+        return 7
+
+    monkeypatch.setattr(generation, "cache_generation", fixed_generation)
+
+
 @pytest.fixture
 def multi_tenant(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "geolens_tenancy_mode", "multi_tenant")
@@ -116,6 +126,7 @@ async def test_admin_collection_list_cache_is_partitioned_by_tenant(
     multi_tenant,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    _fix_cache_generation(monkeypatch)
     collections_router = importlib.import_module(
         "app.modules.catalog.collections.router"
     )
@@ -154,8 +165,8 @@ async def test_admin_collection_list_cache_is_partitioned_by_tenant(
 
     assert results == [3, 4]
     assert set(cache.values) == {
-        f"catalog:collections:admin:0:50:tenant:{TENANT_A}",
-        f"catalog:collections:admin:0:50:tenant:{TENANT_B}",
+        f"catalog:collections:admin:0:50:g7:tenant:{TENANT_A}",
+        f"catalog:collections:admin:0:50:g7:tenant:{TENANT_B}",
     }
 
 
@@ -167,6 +178,10 @@ async def test_catalog_invalidation_only_evicts_active_tenant(
     import app.platform.cache as cache_namespace
     from app.platform.cache.tiles import invalidate_catalog_cache
 
+    async def no_database(_family):
+        return None
+
+    monkeypatch.setattr(cache_namespace, "advance_cache_generation", no_database)
     cache = InMemoryCacheProvider()
     keys = {}
     for tenant_id in (TENANT_A, TENANT_B):
@@ -234,16 +249,19 @@ async def test_unscoped_collection_metadata_never_populates_shared_cache(multi_t
     assert search_router._COLLECTION_META_CACHE == {}
 
 
-def test_anonymous_search_cache_key_includes_tenant(multi_tenant):
+@pytest.mark.anyio
+async def test_anonymous_search_cache_key_includes_tenant(multi_tenant, monkeypatch):
     from app.modules.catalog.search import cache as search_cache
     from app.modules.catalog.search.service import SearchFilters
 
+    _fix_cache_generation(monkeypatch)
     keys = []
     for tenant_id in (TENANT_A, TENANT_B):
         token = _set_tenant(tenant_id)
         try:
             keys.append(
-                search_cache.build_cache_key(
+                await search_cache.build_cache_key(
+                    None,
                     endpoint="search",
                     filters=SearchFilters(q="roads"),
                     user_roles=set(),
@@ -261,7 +279,9 @@ def test_anonymous_search_cache_key_includes_tenant(multi_tenant):
 @pytest.mark.anyio
 async def test_catalog_collection_metadata_cache_is_tenant_scoped(
     multi_tenant,
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    _fix_cache_generation(monkeypatch)
     search_router = importlib.import_module("app.modules.catalog.search.router")
     search_router._COLLECTION_META_CACHE.clear()
 

@@ -433,3 +433,23 @@ class TestSTACAnonymousCache:
         assert list(stac_router._stac_stored_keys) == ["stac:k1", "stac:k2"]
         assert await get_cache().get("stac:k1") is not None
         assert await get_cache().get("stac:k3") is None
+
+    async def test_cache_deletes_an_older_generation_with_its_slots(
+        self, client: AsyncClient, monkeypatch
+    ):
+        from app.platform.cache import get_cache
+        from app.standards.stac import router as stac_router
+        from app.standards.stac.schemas import StacCatalog
+
+        monkeypatch.setattr(stac_router, "_STAC_ANON_CACHE_MAX_KEYS", 2)
+        monkeypatch.setattr(stac_router, "_stac_stored_keys", {})
+        catalog = StacCatalog(
+            id="c", title="c", description="c", conformsTo=[], links=[]
+        )
+        for key in ("catalog:stac:a:g5", "catalog:stac:b:g5", "catalog:stac:a:g6"):
+            await stac_router._anon_cache_put(key, catalog)
+
+        assert list(stac_router._stac_stored_keys) == ["catalog:stac:a:g6"]
+        assert await get_cache().get("catalog:stac:a:g5") is None
+        assert await get_cache().get("catalog:stac:b:g5") is None
+        assert await get_cache().get("catalog:stac:a:g6") is not None

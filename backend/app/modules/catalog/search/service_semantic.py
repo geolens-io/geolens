@@ -17,10 +17,13 @@ from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import Select
 
 from app.core.db import release_connection
+from app.core.db.read_snapshot import release_for_wait, side_session
 from app.core.db.pg_ranges import INT8_MAX
 from app.core.db.sqlstate import is_query_canceled
+from app.core.identity import Identity
 from app.core.persistent_config import SEMANTIC_SEARCH_ENABLED
 from app.modules.auth.models import User
+from app.modules.auth.permissions import refresh_caller
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.search.service_filters import SearchFilters
 from app.platform.cache import tenant_cache_context_available, tenant_cache_key
@@ -337,6 +340,60 @@ class QueryEmbedding:
 UNRESOLVED: Any = object()
 
 
+async def _query_config(session: AsyncSession, query_text: str):
+    """The embedding configuration a query runs under, or None for any
+    disqualifier short of the provider call."""
+    if len(query_text) < _MIN_SEMANTIC_QUERY_LEN:
+        return None
+    if not await SEMANTIC_SEARCH_ENABLED.get(session):
+        return None
+    if not await get_catalog_port().has_embeddings(session):
+        return None
+    try:
+        # The query vector and the row filter come from ONE reading
+        # of the configuration, resolved under the fallback guard.
+        config = await get_catalog_port().resolve_embedding_config(session)
+    except Exception as exc:  # broad: a config read failure falls back to FTS
+        if is_query_canceled(exc):
+            raise
+        logger.warning(
+            "Failed to generate query embedding, falling back to FTS", exc_info=True
+        )
+        return None
+    if config is None:
+        logger.warning(
+            "Embedding configuration unresolved for semantic search, "
+            "falling back to FTS"
+        )
+    return config
+
+
+async def _query_vector(
+    session: AsyncSession, query_text: str, config
+) -> list[float] | None:
+    try:
+        return await generate_embedding(query_text, session, config=config)
+    except EmbeddingUnavailableError:
+        logger.warning("Embedding unavailable for semantic search, falling back to FTS")
+        return None
+    except Exception as exc:  # broad: third-party embedding SDK can throw provider-specific errors; fall back to FTS
+        if is_query_canceled(exc):
+            raise
+        logger.warning(
+            "Failed to generate query embedding, falling back to FTS", exc_info=True
+        )
+        return None
+
+
+def _cached_query_vector(query_text: str, config) -> list[float] | None:
+    """The vector :func:`generate_embedding` would answer from its cache."""
+    normalized = query_text.strip().lower()
+    if not normalized:
+        return None
+    model_name, _dimensions, _base_url, fingerprint = config
+    return _embedding_cache_get((tenant_cache_key(normalized), model_name, fingerprint))
+
+
 async def resolve_query_embedding(
     session: AsyncSession, filters: SearchFilters
 ) -> QueryEmbedding | None:
@@ -348,35 +405,41 @@ async def resolve_query_embedding(
     provider is waited on once.
     """
     query_text = (filters.q or "").strip()
-    if len(query_text) < _MIN_SEMANTIC_QUERY_LEN:
+    config = await _query_config(session, query_text)
+    if config is None:
         return None
-    if not await SEMANTIC_SEARCH_ENABLED.get(session):
-        return None
-    if not await get_catalog_port().has_embeddings(session):
-        return None
+    vector = await _query_vector(session, query_text, config)
+    return None if vector is None else QueryEmbedding(config=config, vector=vector)
 
-    try:
-        # The query vector and the row filter come from ONE reading
-        # of the configuration, resolved under the fallback guard.
-        config = await get_catalog_port().resolve_embedding_config(session)
-        if config is None:
-            logger.warning(
-                "Embedding configuration unresolved for semantic search, "
-                "falling back to FTS"
-            )
-            return None
-        query_vector = await generate_embedding(query_text, session, config=config)
-    except EmbeddingUnavailableError:
-        logger.warning("Embedding unavailable for semantic search, falling back to FTS")
-        return None
-    except Exception as exc:  # broad: third-party embedding SDK can throw provider-specific errors; fall back to FTS
-        if is_query_canceled(exc):
-            raise
-        logger.warning(
-            "Failed to generate query embedding, falling back to FTS", exc_info=True
-        )
-        return None
-    return QueryEmbedding(config=config, vector=query_vector)
+
+async def resolve_query_embedding_released(
+    session: AsyncSession, user: Identity | None, filters: SearchFilters
+) -> tuple[QueryEmbedding | None, set[str] | None]:
+    """Resolve the query embedding without holding ``session``'s connection
+    while the provider works, then re-read the caller in its next snapshot.
+
+    Returns the embedding and the caller's roles as re-read, or None for the
+    roles when no provider call was needed and ``session`` was kept.
+    Everything the caller reads after a re-read belongs to the new snapshot.
+    """
+    query_text = (filters.q or "").strip()
+    config = await _query_config(session, query_text)
+    if config is None:
+        return None, None
+    cached = _cached_query_vector(query_text, config)
+    if cached is not None:
+        return QueryEmbedding(config=config, vector=cached), None
+    await release_for_wait(session)
+    # The provider call runs on a session of its own, which lets go of its
+    # connection before the call.
+    async with side_session() as side:
+        vector = await _query_vector(side, query_text, config)
+    roles = await refresh_caller(session, user)
+    # The search runs in the new snapshot, so the embedding is kept only when
+    # that snapshot still asks for the same one.
+    if vector is None or await _query_config(session, query_text) != config:
+        return None, roles
+    return QueryEmbedding(config=config, vector=vector), roles
 
 
 async def resolve_semantic_arm(

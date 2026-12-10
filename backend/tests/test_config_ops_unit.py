@@ -577,8 +577,16 @@ async def test_community_import_still_refuses_a_provider_that_sets_a_saml_field(
 
 
 @pytest.mark.anyio
-async def test_import_result_and_audit_report_exact_account_link_deletions():
+async def test_import_result_and_audit_report_exact_account_link_deletions(
+    monkeypatch,
+):
     """The exact cascade count reaches both the response and aggregate audit."""
+    from app.platform.cache import generation
+
+    async def no_generation(_session, _family):
+        return None
+
+    monkeypatch.setattr(generation, "cache_generation", no_generation)
     from app.platform.config_ops.service import ConfigImportPlan, import_config
     from app.processing.embeddings.service import CommittedEmbeddingPair
 

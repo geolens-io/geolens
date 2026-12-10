@@ -207,7 +207,7 @@ async def test_a_semantic_search_stays_bound_after_the_embedding_releases_its_co
     helpers._has_embeddings_cache.clear()
 
     released: list[bool] = []
-    release = service_semantic.release_connection
+    release = service_semantic.release_for_wait
 
     async def recording_release(db):
         await release(db)
@@ -225,7 +225,7 @@ async def test_a_semantic_search_stays_bound_after_the_embedding_releases_its_co
         await db.execute(_SLEEP)
         return arm
 
-    monkeypatch.setattr(service_semantic, "release_connection", recording_release)
+    monkeypatch.setattr(service_semantic, "release_for_wait", recording_release)
     monkeypatch.setattr(service_semantic, "_embed_with_deadline", provider)
     monkeypatch.setattr(service_candidates, "resolve_semantic_arm", arm_then_sleep)
 

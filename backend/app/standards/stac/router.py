@@ -25,6 +25,7 @@ from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.db.read_snapshot import snapshot_read
 from app.modules.catalog.collections.models import Collection, CollectionDataset
 from app.core.temporal import temporal_interval
 from app.core.config import settings
@@ -57,9 +58,10 @@ from app.modules.catalog.features.service import parse_bbox
 from app.core.dependencies import get_db
 from app.core.public_urls import get_public_api_url, get_public_app_url
 from app.platform.cache import (
+    fenced_cache_key,
+    prune_older_generations,
     get_cache,
     tenant_cache_context_available,
-    tenant_cache_key,
 )
 from app.platform.extensions import get_catalog_port
 from app.standards.ogc.errors import ERROR_RESPONSES_PUBLIC, NOT_FOUND_RESPONSE
@@ -537,12 +539,14 @@ _stac_stored_keys: dict[str, float] = {}  # key -> expiry (monotonic)
 _M = TypeVar("_M", bound=BaseModel)
 
 
-def _anon_cache_key(name: str, user: Identity | None, stac_api_url: str) -> str | None:
+async def _anon_cache_key(
+    db: AsyncSession, name: str, user: Identity | None, stac_api_url: str
+) -> str | None:
     """Cache key for anonymous callers only; they share one visibility, so the
     API URL is the only varying part."""
     if user is not None or not tenant_cache_context_available():
         return None
-    return tenant_cache_key(f"catalog:stac:{name}:{stac_api_url}")
+    return await fenced_cache_key(db, "catalog", f"catalog:stac:{name}:{stac_api_url}")
 
 
 async def _anon_cache_get(key: str | None, model: type[_M]) -> _M | None:
@@ -555,6 +559,8 @@ async def _anon_cache_put(key: str | None, result: BaseModel) -> None:
         now = time.monotonic()
         for stale in [k for k, t in _stac_stored_keys.items() if t <= now]:
             del _stac_stored_keys[stale]
+        if passed := prune_older_generations(_stac_stored_keys, key):
+            await get_cache().delete_many(*passed)
         if len(_stac_stored_keys) < _STAC_ANON_CACHE_MAX_KEYS:
             _stac_stored_keys[key] = now + _STAC_ANON_CACHE_TTL
             await get_cache().set(
@@ -580,7 +586,7 @@ async def landing_page(
 ) -> StacCatalog:
     """STAC Catalog landing page."""
     stac_api_url, _ = await _resolve_urls(db, request)
-    cache_key = _anon_cache_key("landing", user, stac_api_url)
+    cache_key = await _anon_cache_key(db, "landing", user, stac_api_url)
     if (hit := await _anon_cache_get(cache_key, StacCatalog)) is not None:
         return hit
     result = await _build_landing_page(db, user, stac_api_url)
@@ -696,7 +702,7 @@ async def get_collections(
 ) -> StacCollectionListResponse:
     """List all STAC Collections."""
     stac_api_url, _ = await _resolve_urls(db, request)
-    cache_key = _anon_cache_key("collections", user, stac_api_url)
+    cache_key = await _anon_cache_key(db, "collections", user, stac_api_url)
     if (
         hit := await _anon_cache_get(cache_key, StacCollectionListResponse)
     ) is not None:
@@ -1855,6 +1861,7 @@ class StacSearchBody(BaseModel):
     response_class=GeoJSONResponse,
     responses=ERROR_RESPONSES_PUBLIC,
     summary="Search STAC items with POST",
+    dependencies=[Depends(snapshot_read)],
 )
 async def search_post(
     body: StacSearchBody,

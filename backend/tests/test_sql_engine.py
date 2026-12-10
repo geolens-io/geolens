@@ -18,6 +18,14 @@ from app.processing.ai.sql_generator import (
 )
 from app.platform.extensions.defaults import DefaultProcessingPort
 from app.platform.sandbox.schemas import SandboxError, SandboxResult
+from tests.ai_tool_doubles import judge_with_the_given_roles
+
+
+@pytest.fixture(autouse=True)
+def _tools_judge_with_the_given_roles(monkeypatch):
+    """These tools run on fake sessions, which can't re-read the caller."""
+    judge_with_the_given_roles(monkeypatch, {"admin"})
+
 
 _default_port = DefaultProcessingPort()
 

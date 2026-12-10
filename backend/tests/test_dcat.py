@@ -1423,6 +1423,31 @@ async def test_feed_cache_stores_a_bounded_number_of_live_keys(
 
 
 @pytest.mark.anyio
+async def test_feed_cache_deletes_an_older_generation_with_its_slots(
+    client: AsyncClient, test_db_session, monkeypatch
+):
+    from app.modules.catalog.datasets.api import feed_response
+    from app.platform.cache import advance_cache_generation, get_cache
+
+    monkeypatch.setattr(feed_response, "_FEED_CACHE_MAX_KEYS", 2)
+    monkeypatch.setattr(feed_response, "_stored_keys", {})
+    for offset in range(2):
+        await client.get("/datasets/dcat/", params={"limit": 1, "offset": offset})
+    older = list(feed_response._stored_keys)
+    assert len(older) == 2
+
+    # A write whose own invalidation doesn't reach these entries, as one by
+    # another worker with a store of its own doesn't.
+    assert await advance_cache_generation("catalog")
+    await client.get("/datasets/dcat/", params={"limit": 1, "offset": 0})
+
+    newer = list(feed_response._stored_keys)
+    assert len(newer) == 1 and newer[0] not in older
+    assert [await get_cache().get(key) for key in older] == [None, None]
+    assert await get_cache().get(newer[0]) is not None
+
+
+@pytest.mark.anyio
 async def test_cold_feed_renders_are_capped_and_identical_ones_coalesce(
     client: AsyncClient, test_db_session, monkeypatch
 ):

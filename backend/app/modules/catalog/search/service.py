@@ -11,6 +11,7 @@ from app.modules.catalog.search.service_collections import (
     count_collections,
     search_collections,
 )
+from app.modules.catalog.search.service_candidates import validate_search_filters
 from app.modules.catalog.search.service_datasets import (
     count_datasets,
     search_dataset_page,
@@ -45,11 +46,14 @@ from app.modules.catalog.search.service_semantic import (
     consume_paired_query_claim,
     record_paired_query_claim,
     resolve_query_embedding,
+    resolve_query_embedding_released,
 )
 
 __all__ = [
     "UNRESOLVED",
     "resolve_query_embedding",
+    "resolve_query_embedding_released",
+    "validate_search_filters",
     "FacetCounts",
     "SearchFilters",
     "get_facet_counts",
