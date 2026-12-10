@@ -8,8 +8,7 @@
  * Verifies:
  * 1. Collapsed by default — pill + count show, filter detail is hidden.
  * 2. Expanding reveals the chip label + layer name.
- * 3. Layout: outer wrapper pointer-events-none + ml-12 (clears the zoom
- *    control); inner scroll container pointer-events-auto + max-h-[40vh] +
+ * 3. Layout: outer wrapper pointer-events-none; inner scroll container pointer-events-auto + max-h-[40vh] +
  *    overflow-y-auto.
  * 4. Zero chips renders null.
  * 5. Per-chip X and Clear all call onClearFilter correctly.
@@ -103,7 +102,7 @@ describe('ActiveFilterChips — collapsible summary pill', () => {
     expect(screen.getByText(/roads/i)).toBeInTheDocument();
   });
 
-  it('layout: outer pointer-events-none + ml-12 (clears zoom control); inner has the scroll cap (WR-01)', () => {
+  it('layout: outer pointer-events-none; inner has the scroll cap (WR-01)', () => {
     const layer = makeLayer({ filter: HIGHWAY_FILTER });
     const { container } = render(
       <ActiveFilterChips layers={[layer]} onClearFilter={vi.fn()} />,
@@ -111,8 +110,7 @@ describe('ActiveFilterChips — collapsible summary pill', () => {
 
     const outerWrapper = container.firstChild as HTMLElement;
     expect(outerWrapper).toHaveClass('pointer-events-none');
-    // ml-12 offsets the pill clear of the top-left NavigationControl.
-    expect(outerWrapper).toHaveClass('ml-12');
+    expect(outerWrapper).not.toHaveClass('ml-12');
     // mt-8 keeps the pill under the coordinate readout's band.
     expect(outerWrapper).toHaveClass('mt-8');
     expect(outerWrapper).not.toHaveClass('max-h-[40vh]');
