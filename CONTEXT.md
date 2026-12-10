@@ -4,6 +4,9 @@ GeoLens catalogs geospatial datasets and lets people compose maps from them.
 
 ## Language
 
+**Edition**: Which build of GeoLens an organization runs: the Apache-2.0 Community edition in this repository, or a build that adds separately licensed paid modules. [EDITIONS.md](EDITIONS.md) draws the line between them.
+_Avoid_: Tier, plan; Cloud, which names no edition.
+
 **Uploaded source**: The file supplied for a dataset import or replacement, including copies made while preparing it. Its retention depends on outstanding import, retry and archival needs.
 _Avoid_: Dataset asset, when referring to input awaiting disposal.
 
