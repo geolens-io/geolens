@@ -1347,6 +1347,9 @@ async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
     await _set_semantic_search(session, True)
 
     token = f"zlastpage{uuid.uuid4().hex[:8]}"
+    # Committed vectors outlive a test, so each case takes its own band, clear of
+    # the bands other search suites own (test_search_facets.py has 130).
+    band = 250
     datasets = []
     for i, base in enumerate((0.99, 0.97, 0.95, 0.93)):
         ds = await _create_search_dataset(
@@ -1355,7 +1358,7 @@ async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
         session.add(
             RecordEmbedding(
                 record_id=ds.record_id,
-                embedding=_make_vector_band(base, dim=dim, lo=130),
+                embedding=_make_vector_band(base, dim=dim, lo=band),
                 model_name="text-embedding-3-small",
                 content_hash=f"last_page_{i}",
             )
@@ -1392,7 +1395,7 @@ async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
             patch(
                 "app.modules.catalog.search.service_semantic.generate_embedding",
                 new_callable=AsyncMock,
-                return_value=_make_vector_band(1.0, dim=dim, lo=130),
+                return_value=_make_vector_band(1.0, dim=dim, lo=band),
             ),
             patch(
                 "app.modules.catalog.search.service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS",
