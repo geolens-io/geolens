@@ -44,6 +44,10 @@ and releases use semantic versioning.
   gains the required `refresh_caller`, and `search_datasets` gains the optional
   keyword `embedding`. See UPGRADING.md.
 
+### Deprecated
+
+- The flat `token` field on service probe, service preview, ingest commit, STAC connect and search, re-upload preview and commit, and dataset refresh requests still works as a bearer credential. From 2027-03-12 those requests refuse it; send `"auth": {"method": "bearer", "token": "..."}` instead.
+
 ### Fixed
 
 - `scripts/audit_retention.sh` now deletes only the audit rows whose archive it verified. Before, it deleted by date, so a row whose transaction began before the cutoff and committed after the check was deleted without being archived. Such a row is now kept, the run names it and exits non-zero, and the next run archives and deletes it.
