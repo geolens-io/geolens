@@ -175,6 +175,9 @@ SYSTEM_WRITES: dict[str, list[str]] = {
     "modules/catalog/maps/clear_unstamped_images.py": [
         "an operator's sweep of unstamped map images"
     ],
+    "modules/catalog/maps/repair_stored_layers.py": [
+        "an operator's repair of stored map layers"
+    ],
     "modules/catalog/maps/service_group_gaps.py": [
         "a trial grant its savepoint rolls back"
     ],
@@ -199,10 +202,9 @@ def _system_write_sites() -> dict[str, list[str]]:
         if "system_write(" not in text:
             continue
         for node in ast.walk(ast.parse(text)):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "system_write"
+            if not isinstance(node, ast.Call) or "system_write" not in (
+                getattr(node.func, "id", None),
+                getattr(node.func, "attr", None),
             ):
                 continue
             reason = node.args[1] if len(node.args) > 1 else None
@@ -211,6 +213,21 @@ def _system_write_sites() -> dict[str, list[str]]:
             )
             sites.setdefault(str(path.relative_to(_APP)), []).append(reason.value)
     return sites
+
+
+def test_system_write_keeps_its_name_where_it_is_imported() -> None:
+    """``_system_write_sites`` finds a call by this name, so an import under
+    another one would leave its calls out of ``SYSTEM_WRITES``."""
+    renamed = [
+        f"{path.relative_to(_APP)}:{node.lineno}"
+        for path in sorted(_APP.rglob("*.py"))
+        if "system_write" in (text := path.read_text())
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.ImportFrom)
+        for name in node.names
+        if name.name == "system_write" and name.asname not in (None, "system_write")
+    ]
+    assert not renamed, renamed
 
 
 @pytest.mark.architecture
