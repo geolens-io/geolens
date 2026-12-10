@@ -73,8 +73,9 @@ commit:
    syncing the vendored docs contract, OpenAPI snapshot, and installer, and
    starts the marketplace image rebuild in `geolens-io/geolens-deploy` (see
    `.github/workflows/release.yml`'s "Notify downstream targets of the
-   release" step). A target whose token is missing is a logged no-op, and the
-   release still publishes.
+   release" step). A target whose token isn't configured is skipped with a
+   notice. One whose token can't be made, or whose dispatch is refused, logs a
+   warning and marks that step failed. Either way the release still publishes.
 4. SDK, CLI and MCP server publishes (including the MCP Registry entry) pause
    for one-click approval before they ship; image and release builds do not.
 5. `verify-published.yml` runs after the publishes complete and checks the
