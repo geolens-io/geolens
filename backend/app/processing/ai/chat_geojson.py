@@ -150,10 +150,10 @@ def ensure_geometry_selected(sql: str, layers) -> str:
     geom_col = exp.Column(this=exp.to_identifier("geom_4326"), table=ref_ident.copy())
     stmt.select(geom_col, copy=False)
     rendered = stmt.sql(dialect="postgres")
-    # sqlglot's postgres dialect does not faithfully round-trip every
-    # pgvector/PostGIS distance operator: `<=>` (cosine) is re-serialized as IS
-    # NOT DISTINCT FROM, silently turning nearest-neighbor ranking into boolean
-    # equality. If the re-render dropped any operator the original had, sacrifice
+    # sqlglot's postgres dialect has not always round-tripped the
+    # pgvector/PostGIS distance operators: before 30.36 `<=>` (cosine) was
+    # re-serialized as IS NOT DISTINCT FROM, silently turning nearest-neighbor
+    # ranking into boolean equality. If the re-render dropped any operator the original had, sacrifice
     # the overlay and return the untouched SQL. (`<#>` already fails parse_one
     # above and never reaches here.)
     for op in ("<=>", "<->", "<#>"):

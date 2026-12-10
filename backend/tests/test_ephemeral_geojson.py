@@ -304,15 +304,17 @@ class TestEnsureGeometrySelected:
         assert ensure_geometry_selected(sql, [_layer()]) == sql
 
     def test_preserves_pgvector_cosine_operator(self):
-        # Sqlglot rewrites `<=>` (cosine) to
-        # IS NOT DISTINCT FROM on re-render — appending must not corrupt a
-        # nearest-neighbor query. The append is skipped, original preserved.
+        # Older sqlglot re-renders `<=>` (cosine) as IS NOT DISTINCT FROM, so
+        # the append is skipped there; newer sqlglot keeps the operator and
+        # the geometry is appended. Either way the query still ranks by cosine.
         sql = (
             "SELECT name, embedding <=> '[1,2,3]'::vector AS dist "
             "FROM data.parks ORDER BY dist LIMIT 10"
         )
         result = ensure_geometry_selected(sql, [_layer()])
-        assert result == sql
+        assert result == sql or (
+            "parks.geom_4326" in result and "embedding <=> CAST(" in result
+        )
         assert "<=>" in result
         assert "IS NOT DISTINCT FROM" not in result.upper()
 
