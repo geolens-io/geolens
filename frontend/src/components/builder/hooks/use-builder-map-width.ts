@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// Measured: below about 340px the coordinate readout runs into the zoom buttons
-// (the toolbar stays clear down to this width).
+// Measured: below about 340px the map toolbar runs into the zoom buttons.
 const BUILDER_MIN_MAP_WIDTH = 340;
 
 const BUILDER_SIDEBAR_WIDTH = 340;

@@ -573,10 +573,8 @@ html [data-sonner-toaster][data-sonner-theme] {
 }
 
 /* BuilderMap NavigationControl offset. The NavigationControl is `top-left`
- * and the `MapCoordReadout` pill sits at `top-2 right-14`; at an 800px
- * viewport the map column is ~316px wide and the ~237px pill reaches the
- * zoom control, overlapping ~20×16 px. A 32px top margin (default 10px) clears
- * the pill's ~26px bottom edge at every supported width (6px gap at 800px).
+ * and the toolbar band above it is ~44px tall; the 32px top margin (default
+ * 10px) keeps the zoom buttons below the band's left end.
  *
  * Scoped via `data-builder-canvas="true"` on `BuilderMap`'s outer wrapper so
  * `ViewerMap` (NavigationControl `top-right`) is unaffected.
@@ -592,8 +590,24 @@ html [data-sonner-toaster][data-sonner-theme] {
  * `top-12` (48px) clears the toolbar, matching the PluginHost top-band
  * convention. Scoped via `data-builder-canvas`; ViewerMap keeps `top-2`.
  */
+[data-builder-canvas="true"] {
+  container: builder-canvas / inline-size;
+}
 [data-builder-canvas="true"] [data-coord-readout="true"] {
   top: 3rem;
+}
+/* From 800px up there is no rail over the map's right edge, so the pill can sit
+ * closer to it than the viewer's right-14. */
+@media (min-width: 800px) {
+  [data-builder-canvas="true"] [data-coord-readout="true"] {
+    right: 2.5rem;
+  }
+}
+/* A ~260px pill no longer fits beside the zoom buttons in a column this narrow. */
+@container builder-canvas (max-width: 359px) {
+  [data-builder-canvas="true"] [data-coord-readout="true"] {
+    display: none;
+  }
 }
 
 /* Globe projection: the space behind the sphere. Nothing inside a MapLibre

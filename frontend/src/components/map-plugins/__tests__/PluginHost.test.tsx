@@ -100,6 +100,15 @@ describe('PluginHost', () => {
     expect(screen.getByTestId('plugin-a')).toHaveTextContent('A: 0 layers');
   });
 
+  it('starts the top-left anchor to the right of the zoom column', () => {
+    usePluginStore.getState().open(PLUGIN_A_ID);
+    render(<TestPluginHost ctx={testCtx} />);
+    const anchor = document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;
+    // The builder's zoom control sits at left 10px and is ~29px wide.
+    const left = /left-\[(\d+)px\]/.exec(anchor.className);
+    expect(Number(left?.[1])).toBeGreaterThanOrEqual(10 + 29);
+  });
+
   it('passes context to plugins', () => {
     usePluginStore.getState().open(PLUGIN_B_ID);
     render(<TestPluginHost ctx={testCtx} />);

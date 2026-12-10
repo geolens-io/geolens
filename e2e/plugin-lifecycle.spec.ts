@@ -126,4 +126,49 @@ test.describe.serial('Plugin lifecycle (audit MED-1 / MED-2)', () => {
       await deleteMap(request, mapId);
     }
   });
+
+  // 800px with the settings flyout open leaves a ~312px map column; without it, ~692px.
+  for (const { flyout, readoutShown } of [
+    { flyout: true, readoutShown: false },
+    { flyout: false, readoutShown: true },
+  ]) {
+    test(`the Measure panel clears the zoom buttons and the readout at 800px${flyout ? ' with the flyout open' : ''}`, async ({ page, request }) => {
+      const mapId = await createMap(request, `plugin-lifecycle-zoom-clear-${flyout}`);
+      try {
+        const put = await request.put(`${BASE_URL}/api/maps/${mapId}`, {
+          headers: authHeaders(),
+          data: { center_lng: -122.4194, center_lat: 37.7749, zoom: 14 },
+        });
+        expect(put.ok(), `PUT map view failed: ${put.status()}`).toBe(true);
+        await page.setViewportSize({ width: 800, height: 900 });
+        await page.goto(`/maps/${mapId}`);
+        await waitForBuilder(page);
+        if (flyout) {
+          await page.getByTestId('settings-cog-btn').click();
+          await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
+        }
+        await page.getByRole('button', { name: 'Measure', exact: true }).click();
+
+        const panel = page.locator('[data-plugin-anchor="top-left"]');
+        const zoom = page.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-group').first();
+        const readout = page.locator('[data-coord-readout="true"]');
+        await expect(panel).toBeVisible();
+        await expect(zoom).toBeVisible();
+        const [p, z] = await Promise.all([panel.boundingBox(), zoom.boundingBox()]);
+        expect(p!.x).toBeGreaterThanOrEqual(z!.x + z!.width);
+        if (!readoutShown) {
+          await expect(readout).toBeHidden();
+          return;
+        }
+        await expect(readout).toBeVisible();
+        const r = (await readout.boundingBox())!;
+        const gap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+          Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height));
+        expect(gap(r, z!), 'readout vs zoom buttons').toBeGreaterThanOrEqual(4);
+        expect(gap(r, p!), 'readout vs Measure panel').toBeGreaterThanOrEqual(4);
+      } finally {
+        await deleteMap(request, mapId);
+      }
+    });
+  }
 });
