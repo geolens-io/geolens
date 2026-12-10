@@ -4510,6 +4510,12 @@ export interface paths {
         /**
          * Update a map
          * @description Update a map's metadata and/or replace its layers.
+         *
+         *     A ``layers`` list replaces the map's layers: every stored layer the caller
+         *     can read when the update runs and doesn't name is deleted, so one that
+         *     became readable after the caller's last read goes too. Layers hidden from
+         *     the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
+         *     deletes only the layers it names.
          */
         put: operations["update_map_endpoint_maps__map_id__put"];
         post?: never;
@@ -14258,7 +14264,7 @@ export interface components {
             visibility?: components["schemas"]["MapVisibility"] | null;
             /**
              * Layers
-             * @description Full replacement layer list (max 200 layers)
+             * @description Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
              */
             layers?: components["schemas"]["MapLayerInput"][] | null;
             /**

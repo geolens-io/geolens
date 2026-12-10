@@ -956,7 +956,15 @@ class MapUpdate(BaseModel):
     layers: list[MapLayerInput] | None = Field(
         default=None,
         max_length=_MAX_LAYERS_PER_MAP,
-        description=f"Full replacement layer list (max {_MAX_LAYERS_PER_MAP} layers)",
+        description=(
+            f"Full replacement layer list (max {_MAX_LAYERS_PER_MAP} layers, "
+            "counting the hidden layers the save keeps). Every stored layer the "
+            "caller can read when the update runs and doesn't name is deleted, "
+            "including one that became readable after the caller last read the "
+            "map; layers hidden from the caller are kept. PATCH "
+            "/maps/{map_id}/layers changes only the layers it names and deletes "
+            "only the ids in `removed`."
+        ),
     )
     plugins: list[str] | None = Field(
         default=None,

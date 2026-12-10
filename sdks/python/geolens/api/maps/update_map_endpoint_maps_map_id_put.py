@@ -116,6 +116,12 @@ def sync_detailed(
 
      Update a map's metadata and/or replace its layers.
 
+    A ``layers`` list replaces the map's layers: every stored layer the caller
+    can read when the update runs and doesn't name is deleted, so one that
+    became readable after the caller's last read goes too. Layers hidden from
+    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
+    deletes only the layers it names.
+
     Args:
         map_id (UUID):
         body (MapUpdate):
@@ -150,6 +156,12 @@ def sync(
 
      Update a map's metadata and/or replace its layers.
 
+    A ``layers`` list replaces the map's layers: every stored layer the caller
+    can read when the update runs and doesn't name is deleted, so one that
+    became readable after the caller's last read goes too. Layers hidden from
+    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
+    deletes only the layers it names.
+
     Args:
         map_id (UUID):
         body (MapUpdate):
@@ -178,6 +190,12 @@ async def asyncio_detailed(
     """Update a map
 
      Update a map's metadata and/or replace its layers.
+
+    A ``layers`` list replaces the map's layers: every stored layer the caller
+    can read when the update runs and doesn't name is deleted, so one that
+    became readable after the caller's last read goes too. Layers hidden from
+    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
+    deletes only the layers it names.
 
     Args:
         map_id (UUID):
@@ -210,6 +228,12 @@ async def asyncio(
     """Update a map
 
      Update a map's metadata and/or replace its layers.
+
+    A ``layers`` list replaces the map's layers: every stored layer the caller
+    can read when the update runs and doesn't name is deleted, so one that
+    became readable after the caller's last read goes too. Layers hidden from
+    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
+    deletes only the layers it names.
 
     Args:
         map_id (UUID):

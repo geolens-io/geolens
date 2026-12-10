@@ -10071,7 +10071,7 @@ export type MapUpdate = {
     /**
      * Layers
      *
-     * Full replacement layer list (max 200 layers)
+     * Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
      */
     layers?: Array<MapLayerInput> | null;
     /**

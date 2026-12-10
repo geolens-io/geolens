@@ -51,7 +51,10 @@ class MapUpdate:
         visibility (MapVisibility | None | Unset): private, internal, public or restricted. A map shared with groups is
             restricted when it would otherwise be private, so private keeps it restricted; restricted needs at least one
             group.
-        layers (list[MapLayerInput] | None | Unset): Full replacement layer list (max 200 layers)
+        layers (list[MapLayerInput] | None | Unset): Full replacement layer list (max 200 layers, counting the hidden
+            layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted,
+            including one that became readable after the caller last read the map; layers hidden from the caller are kept.
+            PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
         plugins (list[str] | None | Unset): Enabled plugin IDs, e.g. ['measurement']
         legend_title (None | str | Unset): Custom map-level legend title. Null or empty leaves the legend without a
             heading override. At most 120 characters.

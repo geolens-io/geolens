@@ -1151,6 +1151,37 @@ def test_a_layer_hidden_from_the_saver_keeps_its_recorded_map_layer(
     }
 
 
+def test_a_rerun_keeps_a_map_layer_no_run_made(runner, plan_file, geolens, portal):
+    token = _changed_in_the_portal(runner, plan_file, geolens, portal)
+    # A layer added in GeoLens by someone else, hidden from the run's account
+    # when it last saved and readable to it now, so the map's updated_at
+    # hasn't moved since that save.
+    theirs = {
+        **_saved({"layers": [{"id": LAYER_ID.format(7)}]})["layers"][0],
+        "dataset_id": dataset_id("Owners"),
+        "sort_order": 4,
+        "opacity": 0.8,
+        "paint": {"fill-color": "#aa0000"},
+        "layer_type": "vector_geolens",
+    }
+    read = geolens.routes["GET /maps/" + MAP_ID]
+    geolens.routes["GET /maps/" + MAP_ID] = lambda seen: {
+        **read(seen),
+        "layers": [theirs],
+        "layer_count": 1,
+    }
+    result, _ = _migrate(runner, plan_file, "--token", token)
+
+    assert result.exit_code == 0, result.output
+    sent = _puts(geolens)[-1]
+    [kept] = [layer for layer in sent["layers"] if layer.get("id") == theirs["id"]]
+    assert kept["dataset_id"] == theirs["dataset_id"]
+    assert kept["paint"] == theirs["paint"]
+    assert kept["opacity"] == theirs["opacity"]
+    assert sent["layers"][-1]["id"] == theirs["id"]
+    assert theirs["id"] not in _state(plan_file)["items"][B1]["layer_ids"].values()
+
+
 @pytest.mark.parametrize("stale", [False, True], ids=["dropped", "stale-id-kept"])
 def test_a_layer_removed_and_added_back_in_the_portal_keeps_one_map_layer(
     runner, plan_file, geolens, portal, stale
@@ -1226,6 +1257,75 @@ def test_a_layer_removed_and_added_back_in_the_portal_keeps_one_map_layer(
         LAYER_ID.format(1),
     ]
     assert {row["id"] for row in stored} == {view_row, LAYER_ID.format(1)}
+
+
+def test_a_rerun_that_adds_layers_beside_a_map_layer_no_run_made_records_them(
+    runner, plan_file, geolens, portal
+):
+    token = _changed_in_the_portal(runner, plan_file, geolens, portal)
+    full = _translated(dataset_id("Parcels"))
+    stored: list[dict[str, Any]] = [
+        {
+            "id": LAYER_ID.format(1),
+            "dataset_id": dataset_id("Parcels"),
+            "sort_order": 0,
+            "opacity": 1,
+        }
+    ]
+    made = iter(LAYER_ID.format(n) for n in range(5, 9))
+    state = {"updated_at": "2026-10-01T00:00:00Z"}
+    read = geolens.routes["GET /maps/" + MAP_ID]
+
+    def get(seen):
+        layers = _saved({"layers": stored})["layers"]
+        return {**read(seen), "layers": layers, "layer_count": len(layers), **state}
+
+    def put(seen):
+        existing = {row["id"] for row in stored}
+        stored[:] = [
+            {
+                **layer,
+                "id": layer["id"] if layer.get("id") in existing else next(made),
+            }
+            for layer in seen.json()["layers"]
+        ]
+        state["updated_at"] = f"2026-10-0{len(puts) + 3}T00:00:00Z"
+        puts.append(seen.json())
+        return get(seen)
+
+    puts: list[dict[str, Any]] = []
+    geolens.routes["GET /maps/" + MAP_ID] = get
+    geolens.routes["PUT /maps/" + MAP_ID] = put
+
+    def rerun(translated):
+        listed = portal.routes[f"content/items/{B1}"]
+        portal.routes[f"content/items/{B1}"] = {
+            **listed,
+            "modified": listed["modified"] + 60_000,
+        }
+        geolens.routes[IMPORT] = (201, translated)
+        result, _ = _migrate(runner, plan_file, "--token", token)
+        assert result.exit_code == 0, result.output
+
+    rerun({**full, "layers": full["layers"][1:2], "layer_sources": ["parcels_0"]})
+    # Someone else's layer turns readable to the run without a map edit.
+    theirs = LAYER_ID.format("a")
+    stored.append(
+        {
+            "id": theirs,
+            "dataset_id": dataset_id("Owners"),
+            "sort_order": 1,
+            "opacity": 1,
+        }
+    )
+
+    rerun(full)
+    rerun(full)
+
+    recorded = _state(plan_file)["items"][B1]["layer_ids"]
+    assert set(recorded) == {"view_0", "parcels_0", "new_0"}
+    assert theirs not in recorded.values()
+    assert sorted(row["id"] for row in stored) == sorted([*recorded.values(), theirs])
 
 
 def test_a_translation_without_losses_removes_the_earlier_report(

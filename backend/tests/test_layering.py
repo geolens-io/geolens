@@ -1410,7 +1410,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/api/main.py": 1298,
     # Map request validation and published response contracts share this module,
     # including the visibility a client that hasn't opted in reads.
-    "backend/app/modules/catalog/maps/schemas.py": 1661,
+    "backend/app/modules/catalog/maps/schemas.py": 1669,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
@@ -1520,7 +1520,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the map_author key's limits on the routes it may write, the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling, and
     # the map version layer writes check and return.
-    "backend/app/modules/catalog/maps/router.py": 1417,
+    "backend/app/modules/catalog/maps/router.py": 1424,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
