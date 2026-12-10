@@ -126,4 +126,34 @@ test.describe.serial('Plugin lifecycle (audit MED-1 / MED-2)', () => {
       await deleteMap(request, mapId);
     }
   });
+
+  for (const width of [1440, 800]) {
+    test(`the Measure panel clears the zoom buttons and the coordinate readout at ${width}px`, async ({ page, request }) => {
+      const mapId = await createMap(request, `plugin-lifecycle-zoom-clear-${width}`);
+      try {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/maps/${mapId}`);
+        await waitForBuilder(page);
+        // The open settings flyout narrows the map column, the case the readout offsets exist for.
+        await page.getByTestId('settings-cog-btn').click();
+        await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
+        await page.getByRole('button', { name: 'Measure', exact: true }).click();
+
+        const panel = page.locator('[data-plugin-anchor="top-left"]');
+        const zoom = page.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-group').first();
+        const readout = page.locator('[data-coord-readout="true"]');
+        await expect(panel).toBeVisible();
+        await expect(zoom).toBeVisible();
+        const [p, z, r] = await Promise.all([panel.boundingBox(), zoom.boundingBox(), readout.boundingBox()]);
+        expect(p!.x).toBeGreaterThanOrEqual(z!.x + z!.width);
+        expect(r, 'coordinate readout is rendered').not.toBeNull();
+        const overlaps = (a: typeof z, b: typeof z) =>
+          a!.x < b!.x + b!.width && b!.x < a!.x + a!.width && a!.y < b!.y + b!.height && b!.y < a!.y + a!.height;
+        expect(overlaps(r, z), 'coordinate readout vs zoom buttons').toBe(false);
+        expect(overlaps(r, p), 'coordinate readout vs Measure panel').toBe(false);
+      } finally {
+        await deleteMap(request, mapId);
+      }
+    });
+  }
 });

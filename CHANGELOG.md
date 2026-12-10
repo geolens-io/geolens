@@ -50,7 +50,7 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- In the map builder, the Measure panel and other top-left plugin panels no longer cover the zoom buttons. They now start to the right of them, and the filter chips follow the same offset.
+- In the map builder, the Measure panel and other top-left plugin panels no longer cover the zoom buttons. They now start to the right of them and below the coordinate readout, which no longer reaches the zoom buttons in a narrow map column.
 - `scripts/audit_retention.sh` now deletes only the audit rows whose archive it verified. Before, it deleted by date, so a row whose transaction began before the cutoff and committed after the check was deleted without being archived. Such a row is now kept, the run names it and exits non-zero, and the next run archives and deletes it.
 - A refresh, replacement, restore, held-run accept or manifest apply refused because another run holds the dataset no longer says a refresh is running. The message, and the refresh panel's "already in progress" hint, now say a refresh, replacement or restore is running.
 - A rerun of `geolens arcgis migrate` that translates a changed web map again no longer deletes map layers it didn't make. Its save replaces the map's layers, so a layer someone else added in GeoLens, hidden from the run's account at its last save and readable to it now, was deleted. The rerun now sends those layers back unchanged, below the web map's own. The `PUT /maps/{map_id}` description now states the full-replace rule: a `layers` list deletes every stored layer the caller can read and doesn't name; `PATCH /maps/{map_id}/layers` with `removed` deletes only the layers it names. The server's behavior is unchanged.

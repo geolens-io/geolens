@@ -15,9 +15,9 @@ import {
 import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 
 // Anchor offsets account for map overlay controls:
-// top-left: below MapToolbar (h-8 + top-3 = ~44px ≈ top-12) and right of the
-//   builder's zoom column (index.css: left 10px, ~29px wide), which only the
-//   builder renders on the left
+// top-left: below the builder's coordinate readout (top-12 + ~20px tall) and
+//   right of its zoom column (index.css: left 10px, ~29px wide); the viewer
+//   keeps zoom top-right and does not mount this host
 // top-right: below MapToolbar row
 // bottom-left: above ScaleControl (~24px) + EphemeralBadge (~32px).
 //   The badge renders only below 1100px (above that the preview is a stack
@@ -26,7 +26,7 @@ import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 // bottom-right: above NavigationControl
 // The bottom anchors' `bottom` comes from `bottomLayout`.
 const ANCHOR_POSITIONS: Record<PluginAnchor, string> = {
-  'top-left': 'absolute top-12 left-[60px] z-10 flex max-w-[calc(100%-72px)] flex-col gap-2',
+  'top-left': 'absolute top-[4.5rem] left-[60px] z-10 flex max-w-[calc(100%-72px)] flex-col gap-2',
   'top-right': 'absolute top-12 right-3 z-10 flex flex-col gap-2',
   'bottom-left': 'absolute left-4 z-10 flex flex-col gap-2',
   'bottom-right': 'absolute right-4 z-10 flex flex-col gap-2',

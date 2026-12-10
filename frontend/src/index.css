@@ -573,10 +573,8 @@ html [data-sonner-toaster][data-sonner-theme] {
 }
 
 /* BuilderMap NavigationControl offset. The NavigationControl is `top-left`
- * and the `MapCoordReadout` pill sits at `top-2 right-14`; at an 800px
- * viewport the map column is ~316px wide and the ~237px pill reaches the
- * zoom control, overlapping ~20×16 px. A 32px top margin (default 10px) clears
- * the pill's ~26px bottom edge at every supported width (6px gap at 800px).
+ * and the toolbar band above it is ~44px tall; the 32px top margin (default
+ * 10px) keeps the zoom buttons below the band's left end.
  *
  * Scoped via `data-builder-canvas="true"` on `BuilderMap`'s outer wrapper so
  * `ViewerMap` (NavigationControl `top-right`) is unaffected.
@@ -594,6 +592,9 @@ html [data-sonner-toaster][data-sonner-theme] {
  */
 [data-builder-canvas="true"] [data-coord-readout="true"] {
   top: 3rem;
+  /* The builder has no right-hand controls, and the default right-14 pulls the
+   * ~233px pill over the left zoom buttons once the map column is ~316px. */
+  right: 2.5rem;
 }
 
 /* Globe projection: the space behind the sphere. Nothing inside a MapLibre
