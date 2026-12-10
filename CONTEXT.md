@@ -75,7 +75,7 @@ _Avoid_: Migration on its own (that is a database schema migration), AGOL import
 
 **Portal**: The ArcGIS Online organization or self-hosted ArcGIS portal an ArcGIS migration reads from.
 
-**Loss report**: The list of items and properties an import did not carry over (an ArcGIS migration, or a map published from a desktop GIS), each with its kind and reason.
+**Loss report**: What an import records about items and properties it did not carry over (an ArcGIS migration, or a map published from a desktop GIS). Each entry names its kind and may give a reason; a long report can be cut short, so it is not always the full list.
 
 **Migration plan**: The operator-editable list of a portal's items that says what an ArcGIS migration does with each one and who owns the result.
 
