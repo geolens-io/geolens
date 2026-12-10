@@ -1,5 +1,7 @@
 """Tests for SQL schema context builder and SQL generation prompt."""
 
+import re
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,6 +23,21 @@ from app.platform.extensions.defaults import DefaultProcessingPort
 from app.platform.sandbox.schemas import SandboxError, SandboxResult
 
 _default_port = DefaultProcessingPort()
+
+
+def _proximity_forms() -> list[tuple[str, str]]:
+    """(lead paragraph, one-line template) pairs from the prompt's Proximity section."""
+    section = SQL_SYSTEM_PROMPT.split("## Proximity\n", 1)[1].split("\n## ", 1)[0]
+    paragraphs = [p for p in section.split("\n\n") if p.strip()]
+    return [
+        (lead, " ".join(line.strip() for line in block.splitlines()))
+        for lead, block in zip(paragraphs, paragraphs[1:])
+        if block.startswith("  ")
+    ]
+
+
+def _proximity_form(lead_start: str) -> str:
+    return next(t for lead, t in _proximity_forms() if lead.startswith(lead_start))
 
 
 def _make_layer(
@@ -172,30 +189,24 @@ class TestSqlPrompt:
         assert "ST_DWithin on geography" in SQL_SYSTEM_PROMPT
         assert "CANNOT use the spatial index" in SQL_SYSTEM_PROMPT
 
-    def test_proximity_examples_pair_the_geography_test_with_a_planar_one(self):
+    def test_example_prefilters_take_their_radius_from_the_outer_side(self):
         examples = SQL_SYSTEM_PROMPT.split("## Example Queries", 1)[1].split(
             "## Constraints", 1
         )[0]
         lines = examples.splitlines()
-        exact = [
-            i
-            for i, ln in enumerate(lines)
-            if "ST_DWithin(" in ln and "::geography" in ln
-        ]
-        assert exact
-        for i in exact:
-            before = lines[i - 1]
-            assert "ST_DWithin(" in before and "::geography" not in before, before
-            assert "cos(radians(" in before, before
+        planar = [i for i, ln in enumerate(lines) if "cos(radians(" in ln]
+        assert planar
+        for i in planar:
+            sides = re.search(
+                r"ST_DWithin\((\w+)\.geom_4326, (\w+)\.geom_4326", lines[i]
+            )
+            assert sides, lines[i]
+            assert set(re.findall(r"ST_Y(?:Min|Max)\((\w+)\.", lines[i])) == {sides[1]}
+            assert "ST_DWithin(" in lines[i + 1] and "::geography" in lines[i + 1]
 
     def test_the_planar_prefilter_form_passes_the_sandbox_validator(self):
-        validate_sql(
-            "SELECT count(*) FROM data.a a JOIN data.b b "
-            "ON ST_DWithin(a.geom_4326, b.geom_4326, 50 / (100000.0 * "
-            "cos(radians(LEAST(90.0, GREATEST(abs(ST_YMin(b.geom_4326)), "
-            "abs(ST_YMax(b.geom_4326))) + 50 / 100000.0))))) "
-            "AND ST_DWithin(a.geom_4326::geography, b.geom_4326::geography, 50)"
-        )
+        clause = _proximity_form("When BOTH sides are points").replace("<METERS>", "50")
+        validate_sql(f"SELECT count(*) FROM data.a a JOIN data.b b ON {clause}")
 
     @pytest.mark.anyio
     @pytest.mark.parametrize("lat", [0, 60, 89.5])
@@ -205,12 +216,9 @@ class TestSqlPrompt:
     ):
         from sqlalchemy import text
 
-        template = next(
-            line
-            for line in SQL_SYSTEM_PROMPT.splitlines()
-            if line.strip().startswith("ST_DWithin(a.geom_4326, b.geom_4326")
+        clause = _proximity_form("When BOTH sides are points").replace(
+            "<METERS>", "10000"
         )
-        clause = template.strip().replace("<METERS>", "10000")
         row = (
             await test_db_session.execute(
                 text(
@@ -228,33 +236,90 @@ class TestSqlPrompt:
         assert tuple(row) == (True, True)
 
     @pytest.mark.anyio
-    async def test_planar_prefilter_keeps_a_pair_beside_a_tall_polygon(
-        self, test_db_session
+    @pytest.mark.parametrize("polygon_side", ["a", "b"])
+    async def test_a_form_not_limited_to_points_keeps_a_point_beside_a_long_edge(
+        self, test_db_session, polygon_side
     ):
-        """A polygon's centroid latitude is far from its northern part, where
-        a neighbour 9.99 km east is further apart in degrees of longitude."""
+        """On geography the polygon's top edge is a great-circle arc that bows
+        north to about 60.0038, so (0, 60.003) is inside it, while on the plane
+        the point is 0.003 degrees from the straight edge."""
         from sqlalchemy import text
 
-        template = next(
-            line
-            for line in SQL_SYSTEM_PROMPT.splitlines()
-            if line.strip().startswith("ST_DWithin(a.geom_4326, b.geom_4326")
-        )
-        clause = template.strip().replace("<METERS>", "10000")
-        row = (
-            await test_db_session.execute(
-                text(
-                    "WITH b AS (SELECT ST_MakeEnvelope(10, 50, 10.1, 70, 4326) "
-                    "AS geom_4326), "
-                    "a AS (SELECT ST_Project(ST_SetSRID(ST_MakePoint(10.1, 69.5), "
-                    "4326)::geography, 9990, radians(90))::geometry AS geom_4326) "
-                    f"SELECT {clause}, "
-                    "ST_DWithin(a.geom_4326::geography, b.geom_4326::geography, 10000) "
-                    "FROM a, b"
+        forms = [
+            template
+            for lead, template in _proximity_forms()
+            if not lead.startswith("When BOTH sides are points")
+        ]
+        assert forms
+        point = "ST_SetSRID(ST_MakePoint(0, 60.003), 4326)"
+        polygon = "ST_GeomFromText('POLYGON((-1 59,1 59,1 60,-1 60,-1 59))', 4326)"
+        a, b = (polygon, point) if polygon_side == "a" else (point, polygon)
+        for template in forms:
+            clause = template.replace("<METERS>", "100")
+            kept = (
+                await test_db_session.execute(
+                    text(
+                        f"WITH a AS (SELECT {a} AS geom_4326), "
+                        f"b AS (SELECT {b} AS geom_4326) "
+                        f"SELECT {clause} FROM a, b"
+                    )
                 )
-            )
-        ).one()
-        assert tuple(row) == (True, True)
+            ).scalar_one()
+            assert kept is True, template
+
+    @pytest.mark.anyio
+    async def test_the_left_join_example_probes_the_inner_index_and_keeps_unmatched_rows(
+        self, test_db_session
+    ):
+        from sqlalchemy import text
+
+        examples = SQL_SYSTEM_PROMPT.split("## Example Queries", 1)[1]
+        start = examples.index("WITH big_cities AS (")
+        sql = examples[start : examples.index("LIMIT 20;", start) + len("LIMIT 20")]
+        sql = sql.replace("data.", "pg_temp.")
+        try:
+            for statement in (
+                "CREATE TEMP TABLE cities (name text, population int, "
+                "geom_4326 geometry(Point, 4326)) ON COMMIT DROP",
+                "INSERT INTO cities SELECT 'c' || i, 1000000, "
+                "ST_SetSRID(ST_MakePoint((i % 100) * 0.5, 10 + (i / 100) * 0.5), 4326) "
+                "FROM generate_series(0, 9999) AS i",
+                "CREATE INDEX ON cities USING gist (geom_4326)",
+                "CREATE TEMP TABLE airports (name text, "
+                "geom_4326 geometry(Point, 4326)) ON COMMIT DROP",
+                "INSERT INTO airports VALUES "
+                "('near', ST_Project(ST_SetSRID(ST_MakePoint(10, 20), 4326)::geography, "
+                "5000, radians(90))::geometry), "
+                "('far', ST_SetSRID(ST_MakePoint(10, -60), 4326))",
+                "ANALYZE cities",
+                "ANALYZE airports",
+            ):
+                await test_db_session.execute(text(statement))
+            plan = (
+                await test_db_session.execute(text(f"EXPLAIN (FORMAT JSON) {sql}"))
+            ).scalar_one()
+            rows = (await test_db_session.execute(text(sql))).all()
+        finally:
+            await test_db_session.rollback()
+
+        def nodes(node):
+            yield node
+            for child in node.get("Plans", []):
+                yield from nodes(child)
+
+        scans = {
+            n["Node Type"]
+            for n in nodes(plan[0]["Plan"])
+            if n.get("Relation Name") == "cities"
+        }
+        assert scans & {"Index Scan", "Bitmap Index Scan", "Bitmap Heap Scan"}, scans
+        assert dict(rows) == {"near": 1, "far": 0}
+
+    def test_the_prompt_limits_the_planar_test_to_points(self):
+        assert (
+            "When EITHER side is a line or a polygon, use the geography test alone"
+            in SQL_SYSTEM_PROMPT
+        )
 
     def test_the_prompt_tells_the_model_to_skip_the_planar_test_near_longitude_180(
         self,
