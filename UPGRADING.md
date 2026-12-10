@@ -430,6 +430,70 @@ the same module.
 `ProcessingPort` gains the required `refresh_caller`, and `search_datasets`
 gains the optional keyword `embedding`.
 
+From 1.37, user names and emails are unique regardless of letter case.
+Migration 0113 adds four unique indexes on `catalog.users` and changes no
+account. 1.36 already refuses every write they refuse, so instances still on
+1.36 keep serving while it runs. Before 1.36, two sign-ups at the same moment
+could store names or emails that differ only in case, such as `Alice` and
+`alice`; neither account can sign in. When the migration finds such accounts it
+stops, lists them and changes nothing, and `scripts/upgrade.sh` starts 1.36
+again. Fix them as below, then run the upgrade again. You can check before you
+upgrade with the query in the next section.
+
+## Accounts whose names differ only in case
+
+The 1.37 upgrade stops when two accounts have user names or emails that differ
+only in letter case. It prints each set with the accounts' ids, spellings and
+creation times, oldest first. GeoLens never picks which account keeps a name,
+because it can't tell which one the person uses.
+
+To find them before you upgrade, or after an upgrade stopped:
+
+```bash
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT 'username' AS field, tenant_id, lower(username) AS name,
+       array_agg(id ORDER BY created_at) AS ids,
+       array_agg(username ORDER BY created_at) AS spellings,
+       array_agg(created_at ORDER BY created_at) AS created
+FROM catalog.users
+GROUP BY tenant_id, lower(username) HAVING count(*) > 1
+UNION ALL
+SELECT 'email', tenant_id, lower(email),
+       array_agg(id ORDER BY created_at),
+       array_agg(email ORDER BY created_at),
+       array_agg(created_at ORDER BY created_at)
+FROM catalog.users
+WHERE email IS NOT NULL
+GROUP BY tenant_id, lower(email) HAVING count(*) > 1;
+SQL
+```
+
+No rows means the upgrade won't stop for this. For each set, decide which
+account keeps the name, usually the one its person signs in with, and change
+the others:
+
+- **Email.** With 1.36 running, open the account on the admin Users page and
+  give it a different email, or clear it. Or use SQL:
+  `UPDATE catalog.users SET email = 'alice.old@example.com' WHERE id = '<id>';`
+- **User name.** Admins can't change a user name in the app, so use SQL, with
+  a name no other account uses in any case:
+  `UPDATE catalog.users SET username = 'alice-2' WHERE id = '<id>';`
+  Tell that person their new user name. Their sessions and API keys keep
+  working.
+- **An account nobody uses.** Keep it, with what it owns. With 1.36 running,
+  deactivate it on the admin Users page, which also ends its sessions and API
+  keys, then give it a name that marks it with the SQL above, such as
+  `alice-unused-1`. Deleting it instead leaves its datasets and jobs with no
+  owner. An account still waiting for approval can't be deactivated: leave it
+  pending and give it a name that marks it with the SQL above.
+
+Run the query again until it returns no rows, then run the upgrade again.
+
+While the upgrade checks for these sets and builds the new indexes it locks
+the accounts table, so sign-ups and changes to accounts wait until it
+finishes. If it can't take the lock within five seconds it stops without
+changing anything; run it again when the deployment is quieter.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose
