@@ -883,6 +883,27 @@ describe('MapBuilderPage docked attribute table (round 4)', () => {
     expect(document.activeElement).toBe(tool);
   });
 
+  it('below 800px the toolbar Table tool closes the layer editor sheet before opening the table without focusing its row', () => {
+    mockIsEditorHidden = true;
+    mockExpandedLayerId = 'l-trails';
+    mockHandleToggleExpand.mockClear();
+    // Frames run after the click, as in a browser, so a focus move scheduled by
+    // the editor's close lands after the table sheet has taken focus.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    expect(document.getElementById('stack-row-l-trails')).not.toBeNull();
+    const tool = screen.getByTestId('toolbar-attribute-table');
+    tool.focus();
+    fireEvent.click(tool);
+    frames.splice(0).forEach((cb) => cb(performance.now()));
+
+    expect(mockHandleToggleExpand).toHaveBeenCalledWith('');
+    expect(sheetContent()).not.toBeNull();
+    // Closing the editor must not pull focus to the layer's row.
+    expect(document.activeElement).not.toBe(document.getElementById('stack-row-l-trails'));
+  });
+
   it('toolbar Table tool falls back to the first layer that can open a table', () => {
     mockLocalLayers = [
       makeLayer({ id: 'l-dem', display_name: 'Elevation', is_dem: true }),

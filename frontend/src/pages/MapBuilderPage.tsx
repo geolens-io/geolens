@@ -2146,7 +2146,12 @@ export function MapBuilderPage() {
                   attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
                   handleCloseAttributeTable();
                 }
-                else if (toolbarTableLayer) handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
+                else if (toolbarTableLayer) {
+                  // The narrow-screen editor sheet would cover the features the table fits to.
+                  // Not handleCloseEditor: it moves focus to the layer's row, and the Table tool keeps it.
+                  if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
+                  handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
+                }
               }}
               tableActive={attributeTableLayer !== null}
               tableUnavailableReason={toolbarTableLayer
