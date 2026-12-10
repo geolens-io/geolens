@@ -12,9 +12,10 @@ async def lock_account_names(
     """Hold ``username`` and ``email``, compared case-insensitively, until the
     transaction ends.
 
-    The unique indexes cover the stored spelling only, so two writers that each
-    check ``lower()`` before inserting could otherwise both pass. Take this
-    before that check.
+    The case-insensitive unique indexes also refuse the second of two such
+    writes, but as an IntegrityError the callers don't handle. Taken before the
+    ``lower()`` duplicate check, this makes the second writer wait for the
+    first and then fail that check with the usual conflict answer.
     """
     claims = [
         (space, value)

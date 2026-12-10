@@ -90,6 +90,34 @@ class User(Base):
             unique=True,
             postgresql_where=text("tenant_id IS NOT NULL"),
         ),
+        # Sign-in and SSO look accounts up by lower(username) and lower(email)
+        # and expect one row, so names and emails are also unique in any case.
+        Index(
+            "uq_users_username_lower_global",
+            text("lower(username)"),
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL"),
+        ),
+        Index(
+            "uq_users_username_lower_tenant",
+            "tenant_id",
+            text("lower(username)"),
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_users_email_lower_global",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL"),
+        ),
+        Index(
+            "uq_users_email_lower_tenant",
+            "tenant_id",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL"),
+        ),
         {"schema": "catalog"},
     )
 
