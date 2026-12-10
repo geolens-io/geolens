@@ -9,7 +9,7 @@
       "meaning": "GeoLens can't hold the layer: maps can't show its type, or its raster URL carries credentials that GeoLens would store and show.",
       "still_publishes": "The rest of the map; the layer is left out.",
       "related_code": null,
-      "used_by": ["geolibre"]
+      "used_by": ["geolibre", "qgis-geolens-plugin"]
     },
     {
       "name": "external_layer",
@@ -49,7 +49,7 @@
       "meaning": "Symbol settings GeoLens has no counterpart for, such as fill patterns, marker symbols, 3D, blend modes or sizes in map units, are dropped or approximated.",
       "still_publishes": "The layer, drawn with the closest styling GeoLens has.",
       "related_code": null,
-      "used_by": ["geolibre", "geolens-arcgis-import"]
+      "used_by": ["geolibre", "geolens-arcgis-import", "qgis-geolens-plugin"]
     },
     {
       "name": "label_style",
@@ -57,7 +57,7 @@
       "meaning": "Label settings GeoLens can't represent, such as text expressions, rotation, letter case, number formats or data-defined properties, are dropped.",
       "still_publishes": "Labels from one field, with their size, colours, halo, placement and zoom range. Labels built only from an expression publish no labels.",
       "related_code": null,
-      "used_by": ["geolibre", "geolens-arcgis-import"]
+      "used_by": ["geolibre", "geolens-arcgis-import", "qgis-geolens-plugin"]
     },
     {
       "name": "rule_style",
@@ -65,7 +65,7 @@
       "meaning": "Rules that can't become a categorical style on one field, such as equality rules with their own zoom range, stroke, opacity or radius, are published as one colour expression, without per-rule zoom ranges or symbol overrides.",
       "still_publishes": "Each rule's colour, with a fallback colour for features no rule matches.",
       "related_code": null,
-      "used_by": ["geolibre"]
+      "used_by": ["geolibre", "qgis-geolens-plugin"]
     },
     {
       "name": "computed_fields",
@@ -73,7 +73,7 @@
       "meaning": "Joined or computed fields are uploaded as their current values and no longer follow their source.",
       "still_publishes": "Every feature, with those fields as they were at publish time.",
       "related_code": null,
-      "used_by": ["geolibre"]
+      "used_by": ["geolibre", "qgis-geolens-plugin"]
     },
     {
       "name": "nested_group",
@@ -89,7 +89,7 @@
       "meaning": "Raster display settings GeoLens doesn't keep, such as a band combination or a value range, are dropped.",
       "still_publishes": "The raster, with GeoLens's default display.",
       "related_code": null,
-      "used_by": ["geolibre"]
+      "used_by": ["geolibre", "qgis-geolens-plugin"]
     },
     {
       "name": "basemap",
@@ -97,7 +97,7 @@
       "meaning": "The project's basemap is hidden or has no exact match among the server's basemaps.",
       "still_publishes": "The map, on the server's default basemap.",
       "related_code": null,
-      "used_by": ["geolibre", "geolens-arcgis-import"]
+      "used_by": ["geolibre", "geolens-arcgis-import", "qgis-geolens-plugin"]
     },
     {
       "name": "excluded_field",
@@ -105,7 +105,7 @@
       "meaning": "Fields the user excluded aren't uploaded, and styling, labels or filters that read them are left out; a layer that points at an existing GeoLens dataset uploads nothing, so the fields stay in that dataset.",
       "still_publishes": "The layer, without those fields and without the styling that reads them.",
       "related_code": null,
-      "used_by": ["geolibre"]
+      "used_by": ["geolibre", "qgis-geolens-plugin"]
     },
     {
       "name": "server_dataset",
