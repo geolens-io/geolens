@@ -47,7 +47,9 @@ from tests.write_recheck_races import (  # noqa: F401 - fixtures
 
 pytestmark = [
     pytest.mark.anyio,
-    pytest.mark.usefixtures("_init_tile_pool_for_tests", "clean_tables"),
+    pytest.mark.usefixtures(
+        "fenced_test_sessions", "_init_tile_pool_for_tests", "clean_tables"
+    ),
 ]
 
 _STYLE = {"version": 8, "sources": {}, "layers": []}

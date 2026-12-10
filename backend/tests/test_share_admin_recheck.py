@@ -29,7 +29,10 @@ from tests.write_recheck_races import (  # noqa: F401 - fixtures
     people,
 )
 
-pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("fenced_test_sessions", "clean_tables"),
+]
 
 
 def _demote(user_id: uuid.UUID):

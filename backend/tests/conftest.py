@@ -2004,6 +2004,7 @@ def _test_db_lifecycle():
 _TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 _SQLALCHEMY_DIR = os.path.dirname(sqlalchemy.__file__)
 _session_init = AsyncSession.__init__
+_fence_test_sessions = False
 
 
 def _leave_test_sessions_unfenced(self, *args, **kwargs):
@@ -2012,9 +2013,13 @@ def _leave_test_sessions_unfenced(self, *args, **kwargs):
 
     Test code writes fixture rows for no caller, so its own sessions are left
     unfenced; a write a guard recorded a caller for is still judged on them.
-    A session the app opens, for a request or a worker task, stays fenced.
+    A session the app opens, for a request or a worker task, stays fenced,
+    and so does every session of a test that asks for
+    ``fenced_test_sessions``.
     """
     _session_init(self, *args, **kwargs)
+    if _fence_test_sessions:
+        return
     frame = sys._getframe(1)
     while frame is not None and frame.f_code.co_filename.startswith(_SQLALCHEMY_DIR):
         frame = frame.f_back
@@ -2025,6 +2030,18 @@ def _leave_test_sessions_unfenced(self, *args, **kwargs):
 
 
 AsyncSession.__init__ = _leave_test_sessions_unfenced
+
+
+@pytest.fixture
+def fenced_test_sessions():
+    """Fence the sessions the test opens too, as the app's own are, so app
+    code the test calls on them meets the fence. Fixture rows on a fenced
+    table are then written inside ``system_write``. Name it before the
+    fixtures that open sessions."""
+    global _fence_test_sessions
+    _fence_test_sessions = True
+    yield
+    _fence_test_sessions = False
 
 
 # FastAPI caches each dependency callable it resolves (a process-wide LRU of

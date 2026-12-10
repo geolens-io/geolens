@@ -18,6 +18,7 @@ from app.modules.catalog.datasets.domain.models import (
     Record,
 )
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.platform.write_fence import system_write
 from tests.factories import create_dataset, create_user
 
 
@@ -63,8 +64,10 @@ async def people(client: AsyncClient, admin_auth_header: dict):
 
 async def _commit(statement) -> None:
     async with db_module.async_session() as session:
-        await session.execute(statement)
-        await session.commit()
+        # Another request's change, which that request was judged for.
+        with system_write(session, "a test's stand-in for another request"):
+            await session.execute(statement)
+            await session.commit()
 
 
 def _transfer_dataset(dataset_id: uuid.UUID, owner_id: uuid.UUID):
