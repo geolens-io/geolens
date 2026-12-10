@@ -106,29 +106,10 @@ verifying the script, building from source and running in production.
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-    subgraph IN ["Bring data in"]
-      F["Files<br/>GeoPackage · Shapefile · GeoParquet<br/>GeoTIFF · COPC · 3D Tiles"]
-      DB["Databases<br/>PostGIS tables · SQL Server"]
-      SVC["Services<br/>ArcGIS · WFS · OGC API Features"]
-      ST["Remote STAC assets"]
-    end
-    subgraph GL ["GeoLens"]
-      CAT["Catalog<br/>search · metadata · provenance"]
-      MB["Map builder<br/>styles · 3D · analysis · stories · dashboards · sharing"]
-      STD["Open APIs<br/>OGC API · STAC · DCAT · tiles"]
-    end
-    subgraph OUT ["Use it anywhere"]
-      WEB["Browsers and embeds"]
-      GIS["QGIS · ArcGIS · CesiumJS"]
-      CODE["curl · Python · TypeScript · DuckDB"]
-      AG["AI agents via MCP"]
-    end
-    F & DB & SVC & ST --> CAT
-    CAT --> MB --> WEB
-    CAT --> STD --> GIS & CODE & AG
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/geolens-how-it-fits-dark.svg">
+  <img src=".github/assets/geolens-how-it-fits.svg" alt="Diagram of how data flows through GeoLens. Files (GeoPackage, Shapefile, GeoParquet, GeoTIFF, COPC, 3D Tiles) are uploaded, PostGIS tables are served in place and SQL Server tables imported, ArcGIS, WFS and OGC API Features services are imported and refreshed, and remote STAC assets are referenced, all into the GeoLens catalog. The catalog feeds the map builder, which shares maps to browsers and embeds, and the open APIs (the REST API, OGC API, STAC, DCAT, tiles). QGIS, ArcGIS and CesiumJS, code in curl, Python, TypeScript or DuckDB, and AI agents through MCP read and query the data from those APIs, and agents can also build maps." width="100%">
+</picture>
 
 ## One catalog for scattered data
 
