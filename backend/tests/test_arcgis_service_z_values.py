@@ -178,17 +178,20 @@ _CAPTURES = Path(__file__).parent / "fixtures" / "arcgis_z"
 @needs_ogr
 class TestRealGdalStagesZ:
     @pytest.mark.anyio
-    async def test_staged_table_keeps_z_only_when_asked(self, tmp_path) -> None:
+    async def test_staged_table_keeps_z_only_when_asked(
+        self, tmp_path, test_db_session, monkeypatch
+    ) -> None:
         from app.core.config import settings
-        from app.core.db import async_session
         from app.processing.ingest.ogr import run_ogr2ogr_service
+
+        # ogr2ogr opens its own connection from settings; aim it at the test
+        # database the session reads.
+        monkeypatch.setattr(settings, "postgres_db", settings.postgres_db_test)
 
         layers = {"synthetic": _LAYER}
         for capture in ("polyline_z", "point_zm"):
             layers[capture] = json.loads((_CAPTURES / f"{capture}.json").read_text())
         staged: dict[tuple[str, bool], list] = {}
-        # One test, not a parametrisation: the pooled connection cannot move
-        # between the event loops of two tests.
         for name, layer in layers.items():
             layer_file = tmp_path / f"{name}.json"
             layer_file.write_text(json.dumps(layer))
@@ -204,21 +207,20 @@ class TestRealGdalStagesZ:
                         schema="data",
                         keep_z=keep_z,
                     )
-                    async with async_session() as session:
-                        result = await session.execute(
-                            text(
-                                "SELECT ST_NDims(_geolens_geom), "
-                                "ST_SRID(_geolens_geom), ST_ZMax(_geolens_geom) "
-                                f'FROM "data"."{table}" ORDER BY gid LIMIT 1'
-                            )
+                    result = await test_db_session.execute(
+                        text(
+                            "SELECT ST_NDims(_geolens_geom), "
+                            "ST_SRID(_geolens_geom), ST_ZMax(_geolens_geom) "
+                            f'FROM "data"."{table}" ORDER BY gid LIMIT 1'
                         )
-                        staged[(name, keep_z)] = list(result.one())
+                    )
+                    staged[(name, keep_z)] = list(result.one())
                 finally:
-                    async with async_session() as session:
-                        await session.execute(
-                            text(f'DROP TABLE IF EXISTS "data"."{table}"')
-                        )
-                        await session.commit()
+                    await test_db_session.rollback()
+                    await test_db_session.execute(
+                        text(f'DROP TABLE IF EXISTS "data"."{table}"')
+                    )
+                    await test_db_session.commit()
         assert staged[("synthetic", True)] == [3, 4326, 12.5]
         assert staged[("synthetic", False)][0] == 2
         for capture in ("polyline_z", "point_zm"):

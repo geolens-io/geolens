@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from tests.conftest import (
+    _is_generated_test_database_name,
     _quote_database_identifier,
     _worker_test_database_name,
 )
@@ -69,6 +70,28 @@ def test_worker_test_database_name_truncates_to_63_chars(monkeypatch):
     # The worker_id + 8-hex suffix MUST still be present after truncation.
     assert "_gw15_" in name, f"worker_id missing after truncate: {name!r}"
     assert re.search(r"_[0-9a-f]{8}$", name), f"uuid suffix missing: {name!r}"
+
+
+def test_orphan_sweep_recognises_truncated_long_base_names(monkeypatch):
+    """A name cut to 63 chars must still match the sweep that cleans it up."""
+    long_base = "a" * 65
+    for worker in ("master", "gw0", "gw15"):
+        monkeypatch.setenv("PYTEST_XDIST_WORKER", worker)
+        name = _worker_test_database_name(long_base)
+        assert _is_generated_test_database_name(name, long_base), name
+
+    # Same truncated stem, but a suffix the generator never writes.
+    stem = name.rsplit("_gw15_", 1)[0]
+    assert not _is_generated_test_database_name(f"{stem}_gw15_nothex00", long_base)
+    assert not _is_generated_test_database_name(f"{stem}_other_0123abcd", long_base)
+    # A stem the generator would have cut shorter for this worker id.
+    assert not _is_generated_test_database_name(
+        f"{'a' * 60}_master_0123abcd", long_base
+    )
+    # A different base entirely.
+    assert not _is_generated_test_database_name(
+        "geolens_test_master_0123abcd", long_base
+    )
 
 
 def test_quote_database_identifier_escapes_doublequotes():

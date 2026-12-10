@@ -268,7 +268,7 @@ class TestNoPollutionAfterHarnessDisable:
         """
         from app.core.config import settings
 
-        db_url = settings.database_url
+        db_url = settings.test_database_url
         uid_1 = str(uuid.uuid4())
         uid_2 = str(uuid.uuid4())
         suffix = uuid.uuid4().hex[:8]
@@ -341,7 +341,7 @@ class TestNoPollutionAfterHarnessDisable:
         """
         from app.core.config import settings
 
-        engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        engine = create_async_engine(settings.test_database_url, poolclass=NullPool)
         try:
             async with engine.connect() as conn:
                 rows = await conn.execute(
