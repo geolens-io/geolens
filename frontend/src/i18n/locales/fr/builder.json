@@ -268,7 +268,8 @@
       "solid": "Plein",
       "dashed": "Tirets",
       "dotted": "Pointillés",
-      "dashDot": "Tiret-point"
+      "dashDot": "Tiret-point",
+      "custom": "Personnalisé"
     },
     "advancedJson": "JSON avancé",
     "paintJson": "Paint",

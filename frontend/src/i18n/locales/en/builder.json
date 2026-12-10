@@ -268,7 +268,8 @@
       "solid": "Solid",
       "dashed": "Dashed",
       "dotted": "Dotted",
-      "dashDot": "Dash-dot"
+      "dashDot": "Dash-dot",
+      "custom": "Custom"
     },
     "advancedJson": "Advanced JSON",
     "paintJson": "Paint",

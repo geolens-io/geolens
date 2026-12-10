@@ -268,7 +268,8 @@
       "solid": "实线",
       "dashed": "虚线",
       "dotted": "点线",
-      "dashDot": "点划线"
+      "dashDot": "点划线",
+      "custom": "自定义"
     },
     "advancedJson": "高级 JSON",
     "paintJson": "绘制属性",

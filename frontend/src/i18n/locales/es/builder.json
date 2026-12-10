@@ -268,7 +268,8 @@
       "solid": "Sólido",
       "dashed": "Discontinuo",
       "dotted": "Punteado",
-      "dashDot": "Guión-punto"
+      "dashDot": "Guión-punto",
+      "custom": "Personalizado"
     },
     "advancedJson": "JSON avanzado",
     "paintJson": "Paint",

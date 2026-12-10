@@ -232,6 +232,34 @@ describe('DistributionsList', () => {
       expect(screen.queryByText(/\(auto\)/)).not.toBeInTheDocument();
     });
 
+    it('keeps the open link on an external api row such as an ArcGIS REST service', () => {
+      mockUseDistributions.mockReturnValue({
+        data: {
+          distributions: [{
+            id: 'ext-api-1', record_id: 'record-1', distribution_type: 'ogcService', format: 'json',
+            url: 'https://services.example.com/arcgis/rest/services/x/FeatureServer', title: 'ArcGIS Service',
+            description: null, protocol: 'HTTPS', media_type: 'application/json', is_primary: false, auto_generated: false,
+          }],
+          total: 1,
+        },
+        isLoading: false,
+      } as unknown as ReturnType<typeof useDistributions>);
+      render(<DistributionsList recordId="record-1" />);
+
+      expect(screen.getByRole('link', { name: 'Download ArcGIS Service' })).toHaveAttribute(
+        'href',
+        'https://services.example.com/arcgis/rest/services/x/FeatureServer',
+      );
+    });
+
+    it('gives an OGC API endpoint row a copy button but no download button', () => {
+      render(<DistributionsList recordId="record-1" />);
+
+      const row = screen.getByText('OGC API Features').closest('li') as HTMLElement;
+      expect(within(row).getByRole('button', { name: 'Copy OGC API Features URL' })).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: /^Download/ })).not.toBeInTheDocument();
+    });
+
     it('saves an export row as <dataset title>.<ext>, a shapefile as a zip', async () => {
       const user = userEvent.setup();
       mockAuthenticatedDownload.mockResolvedValue(undefined);
@@ -329,11 +357,10 @@ describe('DistributionsList', () => {
       const user = userEvent.setup();
       render(<DistributionsList recordId="record-1" />);
 
-      // Relative-url rows (download-1, ogc-1) are buttons, not links — a
-      // bare <a href> would carry no auth token.
+      // A relative-url download row is a button, not a link — a bare
+      // <a href> would carry no auth token. The OGC endpoint row has none.
       const buttons = screen.getAllByRole('button', { name: /^Download\b/ });
-      expect(buttons).toHaveLength(2);
-      expect(new Set(buttons.map((b) => b.getAttribute('aria-label'))).size).toBe(2);
+      expect(buttons).toHaveLength(1);
 
       await user.click(buttons[0]);
 

@@ -138,6 +138,10 @@ function CopyableUrl({
   // COG download route). Neither resolves with a single fetch, so ONLY an
   // actually-fetchable url gets a download action; the rest stay copy-only.
   const isFetchable = isFetchableDistributionUrl(distribution.url);
+  // One of this instance's own API rows (an OGC endpoint) answers with one page
+  // of items, so a save button would not deliver the dataset.
+  const isOwnApiEndpoint =
+    isSameOriginApiResource && getDistributionGroup(distribution.distribution_type) === 'api';
 
   // A plain <a href download> navigation carries no Authorization header, so a
   // private or unpublished dataset's export endpoint rejects it as anonymous.
@@ -175,10 +179,11 @@ function CopyableUrl({
           private/unpublished datasets); an external URL from a manual
           distribution is a plain link instead — it is not ours to attach a
           bearer token to. A tile-template or bare-storage-key row (see
-          isFetchable above) gets no download action at all — copy remains
-          the only way to get the value, since there is nothing a single
-          fetch or plain navigation could resolve. */}
+          isFetchable above) gets no download action at all, and neither does
+          one of this instance's own API rows: copy remains the only way to
+          get the value, since a single fetch would not return the dataset. */}
       {isFetchable &&
+        !isOwnApiEndpoint &&
         (isSameOriginApiResource ? (
           <Button
             variant="ghost"
