@@ -591,7 +591,7 @@ html [data-sonner-toaster][data-sonner-theme] {
  * convention. Scoped via `data-builder-canvas`; ViewerMap keeps `top-2`.
  */
 [data-builder-canvas="true"] {
-  container-type: inline-size;
+  container: builder-canvas / inline-size;
 }
 [data-builder-canvas="true"] [data-coord-readout="true"] {
   top: 3rem;
@@ -604,8 +604,8 @@ html [data-sonner-toaster][data-sonner-theme] {
   }
 }
 /* A ~260px pill no longer fits beside the zoom buttons in a column this narrow. */
-@container (max-width: 359px) {
-  [data-coord-readout="true"] {
+@container builder-canvas (max-width: 359px) {
+  [data-builder-canvas="true"] [data-coord-readout="true"] {
     display: none;
   }
 }
