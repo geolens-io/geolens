@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.db.tenant_session import tenant_job_context
 from app.modules.audit.schemas import (
     AuditLogListResponse,
@@ -407,6 +408,9 @@ async def export_audit_logs(
         "filters": filters,
         "row_limit": max_rows,
     }
+    # The stream must not hold this connection, and the event is written on a
+    # session of its own once it is released.
+    await release_for_wait(db)
     await audit_emit(
         db,
         AuditEvent(
@@ -418,8 +422,6 @@ async def export_audit_logs(
             ip_address=ip_address,
         ),
     )
-    # Persist authorization + intent before the response body is released.
-    await db.commit()
 
     export_stream = _AuditExportStream(
         actor_id=actor_id,

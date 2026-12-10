@@ -10,6 +10,13 @@ from app.platform.extensions.defaults import DefaultProcessingPort
 from app.processing.ai.chat_actions import _collect_chat_action, _execute_chat_tool
 from app.processing.ai.schemas import ChatAction, ChatMapLayer
 from app.processing.ai.tools import select_chat_tools
+from tests.ai_tool_doubles import judge_with_the_given_roles
+
+
+@pytest.fixture(autouse=True)
+def _tools_judge_with_the_given_roles(monkeypatch):
+    """These tools run on fake sessions, which can't re-read the caller."""
+    judge_with_the_given_roles(monkeypatch, {"admin"})
 
 
 def _layer(**overrides) -> ChatMapLayer:

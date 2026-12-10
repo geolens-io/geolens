@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.db.read_snapshot import admit_next_snapshot
 from app.core.db.sqlstate import TABLE_ABSENT, sqlstate
 from app.core.identity import Identity
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
@@ -743,6 +744,8 @@ async def get_dataset_rows(
         if sqlstate(exc) not in TABLE_ABSENT:
             raise
         await db.rollback()  # transaction aborted; read-only, so safe
+        # The new transaction reads only the system catalog.
+        admit_next_snapshot(db)
         # A missing schema reports 42P01 too, so the code alone
         # can't tell an absent table from a never-provisioned
         # tenant schema. Only the second is drift and must not read as empty.

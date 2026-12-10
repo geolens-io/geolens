@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.dependencies import get_db
 from app.core.geo import unknown_srid_refusal
 from app.core.identity import Identity, IdentitySnapshot
@@ -109,10 +110,10 @@ async def list_database_tables(
     server could not be reached or signed in to, or a table could not be read;
     the detail names only the connection.
     """
-    # Read off `user` before the release expires it. Released before the
-    # subprocess, which can wait 30 s on an unreachable server.
+    # Released before the subprocess, which can wait 30 s on an unreachable
+    # server.
     user_id = user.id
-    await db.rollback()
+    await release_for_wait(db)
     try:
         database = get_database_connection(connection).database
         listing = await list_spatial_tables(connection)

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.modules.audit.service import AuditEvent, audit_emit
+from app.core.db.read_snapshot import release_for_wait
 from app.core.db.pg_ranges import INT8_MAX
 from app.core.identity import Identity
 from app.modules.auth.dependencies import (
@@ -386,10 +387,8 @@ async def _load_feed_inputs(
         await _dcat_raster_asset_presence(db, datasets),
         await _visible_vrt_extents(db, datasets, user),
     )
-    # Detached first, since a rollback expires attached instances; the render
-    # can then run without holding a pooled connection.
-    db.expunge_all()
-    await db.rollback()
+    # The render then runs without holding a pooled connection.
+    await release_for_wait(db)
     return inputs
 
 
@@ -1258,6 +1257,10 @@ async def download_cog(
     # so a caller can't pull an entire COG in ranges and appear zero
     # times in the log. `details.range` separates a tile read from a
     # full download when reading it back.
+    #
+    # Released first: the body can stream for as long as the client takes,
+    # and the audit row is then written before any byte goes out.
+    await release_for_wait(db)
     if request.method != "HEAD":
         await audit_emit(
             db,
@@ -1274,7 +1277,6 @@ async def download_cog(
                 ip_address=request.client.host if request.client else None,
             ),
         )
-        await db.commit()
 
     # 7. Storage-backend branching. `storage` was resolved above, because the
     # precondition block may already have had to stat the object.

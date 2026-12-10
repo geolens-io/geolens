@@ -11,13 +11,13 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.identity import Identity
+from app.modules.auth.permissions import refresh_caller
 from app.core.record_types import capabilities
 from app.modules.auth.dependencies import (
     get_current_active_user,
@@ -622,19 +622,17 @@ async def get_feature_related_records(
         )
     await check_dataset_access_or_anonymous(db, target_dataset, target_dataset.id, user)
 
-    async def may_repair(candidate_id: uuid.UUID) -> bool:
+    async def may_repair(session: AsyncSession, candidate_id: uuid.UUID) -> bool:
         # A read-only API key must not reach a catalog write through its owner.
         if user is None or api_key_credential(db) is not None:
             return False
-        # The refresh path rolled the session back, which expired the caller.
-        user_state = sa_inspect(user, raiseerr=False)
-        if user_state is not None and user_state.session is db.sync_session:
-            await db.refresh(user)
-        candidate = await get_dataset(db, candidate_id)
+        # A caller whose session ended since it signed in gets 401, not a repair.
+        await refresh_caller(session, user)
+        candidate = await get_dataset(session, candidate_id)
         if candidate is None:
             return False
         try:
-            await check_dataset_write_access(db, candidate, candidate_id, user)
+            await check_dataset_write_access(session, candidate, candidate_id, user)
         except HTTPException:
             return False
         return True

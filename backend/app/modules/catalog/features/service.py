@@ -440,21 +440,44 @@ async def feature_table_exists(db: AsyncSession, table_name: str) -> bool:
     return bool(result.scalar_one())
 
 
+async def feature_table_in_snapshot(db: AsyncSession, table_name: str) -> bool:
+    """Whether ``db``'s snapshot sees the relation the name resolves to now.
+
+    False for a table created after the snapshot, as a replacement's is: a
+    read finds it by name and sees none of its rows. Call after the
+    transaction's first read of the table, whose lock keeps the name on that
+    relation until the transaction ends.
+    """
+    from app.core.db.tenant_schema import tenant_data_schema
+    from app.core.db.tenant_session import current_tenant_var
+
+    # `schema` is the name the tenant statement hook reads; see
+    # lock_if_feature_ids_unique.
+    result = await db.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text))))"
+        ),
+        {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
+    )
+    return bool(result.scalar_one())
+
+
 async def lock_if_feature_ids_unique(db: AsyncSession, table_name: str) -> bool | None:
     """Lock the data table for the transaction; whether it has one row per ``gid``.
 
     ACCESS SHARE, held to the transaction's end, blocks the DDL that could
-    change the answer (dropping the index, a rename, a rewrite). As the
-    transaction's first statement it also precedes a REPEATABLE READ
-    snapshot, so a read in that snapshot reads the table judged.
+    change the answer (dropping the index, a rename, a rewrite) once taken.
 
     Registration's rule for a table's ``gid`` (``GID_UNUSABLE_SQL``), on a
     plain or partitioned table; any other kind, such as a view or a
-    materialized view, is False. None when the table doesn't exist.
+    materialized view, is False. None when the table doesn't exist, or when
+    the name now resolves to a table created after the read's snapshot, whose
+    catalog row and rows that snapshot can't see.
     """
     quoted = get_catalog_port().quote_table(table_name)
     try:
-        # A savepoint takes no snapshot, so the lock still comes first.
+        # A refused lock rolls back to the savepoint, leaving the read usable.
         async with db.begin_nested():
             # codeql[py/sql-injection] table identifier from quote_table, which validates it
             await db.execute(text(f"LOCK TABLE {quoted} IN ACCESS SHARE MODE"))
@@ -474,8 +497,8 @@ async def lock_if_feature_ids_unique(db: AsyncSession, table_name: str) -> bool 
     result = await db.execute(
         text(
             # codeql[py/sql-injection] GID_UNUSABLE_SQL is a constant; names are bound
-            f"SELECT c.relkind IN ('r', 'p') AND a.attnum IS NOT NULL "
-            f"AND NOT {GID_UNUSABLE_SQL} "
+            f"SELECT COALESCE(c.relkind IN ('r', 'p') AND a.attnum IS NOT NULL "
+            f"AND NOT {GID_UNUSABLE_SQL}, false) "
             "FROM pg_class c LEFT JOIN pg_attribute a "
             "ON a.attrelid = c.oid AND a.attname = 'gid' AND NOT a.attisdropped "
             "WHERE c.oid = to_regclass("
@@ -483,7 +506,8 @@ async def lock_if_feature_ids_unique(db: AsyncSession, table_name: str) -> bool 
         ),
         {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
     )
-    return bool(result.scalar_one_or_none())
+    unique = result.scalar_one_or_none()
+    return None if unique is None else bool(unique)
 
 
 async def get_feature_queryable_columns(

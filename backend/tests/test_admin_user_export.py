@@ -247,7 +247,10 @@ async def test_export_stream_failure_records_actual_emitted_rows_without_content
             return False
 
     class RequestSession:
-        async def commit(self):
+        def expunge_all(self):
+            return None
+
+        async def rollback(self):
             return None
 
     async def record_request(_db, event):

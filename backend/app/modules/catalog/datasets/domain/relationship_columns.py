@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import release_for_wait, side_session
 from app.core.db.sqlstate import is_lock_conflict, sqlstate
 from app.modules.audit.service import audit_emit_required
 from app.modules.catalog.authorization import lock_dataset_rows_for_write
@@ -103,7 +104,7 @@ async def refresh_dropped_join_column(
     dataset_id: uuid.UUID,
     table_name: str,
     join_column: str,
-    may_repair: Callable[[uuid.UUID], Awaitable[bool]] | None,
+    may_repair: Callable[[AsyncSession, uuid.UUID], Awaitable[bool]] | None,
 ) -> HTTPException | None:
     """Return the permanent error when the live table lacks the join column.
 
@@ -113,11 +114,27 @@ async def refresh_dropped_join_column(
     read alone never writes the catalog. Returns ``None`` when the failure is
     not a dropped join column. A repair whose column carries the dataset's
     retention turns retention off with its audit row, in the same commit.
+
+    The failed statement ended ``session``'s transaction, which is a read
+    request's snapshot, so the live check and the repair run as one unit on a
+    session of their own; ``may_repair`` is asked on that session.
     """
     if join_column in _INTERNAL_COLUMNS:
         return None
-    # The failed statement aborted the transaction; ids are captured by the caller.
-    await session.rollback()
+    await release_for_wait(session)
+    async with side_session() as own:
+        return await _check_and_repair(
+            own, dataset_id, table_name, join_column, may_repair
+        )
+
+
+async def _check_and_repair(
+    session: AsyncSession,
+    dataset_id: uuid.UUID,
+    table_name: str,
+    join_column: str,
+    may_repair: Callable[[AsyncSession, uuid.UUID], Awaitable[bool]] | None,
+) -> HTTPException | None:
     # A shared table lock first, as the replacement swap orders its locks: a
     # direct DROP or ALTER waits, so the existence check and the scan see one
     # table.
@@ -142,7 +159,7 @@ async def refresh_dropped_join_column(
     if any(c["name"] == join_column for c in live):
         return None
     error = column_missing_error(join_column)
-    if may_repair is None or not await may_repair(dataset_id):
+    if may_repair is None or not await may_repair(session, dataset_id):
         return error
     dataset = await session.get(Dataset, dataset_id)
     if dataset is None:

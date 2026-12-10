@@ -6,7 +6,12 @@ logger = structlog.get_logger()
 
 
 async def invalidate_catalog_cache() -> bool:
-    """Delete all catalog cache keys after data mutations; returns whether the delete reached the store."""
+    """Advance the catalog cache generation and delete all catalog cache keys
+    after data mutations have committed; returns whether both the advance
+    committed and the delete reached the store."""
+    from app.platform.cache import advance_cache_generation
+
+    advanced = await advance_cache_generation("catalog")
     try:
         from app.platform.cache import get_cache, tenant_cache_key
 
@@ -19,4 +24,4 @@ async def invalidate_catalog_cache() -> bool:
         logger.warning("catalog_cache_invalidation_skipped")
         return False
     logger.info("catalog_cache_invalidated")
-    return True
+    return advanced

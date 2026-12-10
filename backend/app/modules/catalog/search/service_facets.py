@@ -16,6 +16,7 @@ from app.modules.catalog.datasets.domain.models import (
 )
 from app.modules.catalog.search.service_candidates import select_candidates
 from app.modules.catalog.search.service_filters import FacetCounts, SearchFilters
+from app.modules.catalog.search.service_semantic import UNRESOLVED, QueryEmbedding
 
 
 async def get_facet_counts(
@@ -23,6 +24,8 @@ async def get_facet_counts(
     user: Identity | None,
     user_roles: set[str],
     filters: SearchFilters,
+    *,
+    embedding: QueryEmbedding | None = UNRESOLVED,
 ) -> FacetCounts:
     """Return multi-group facet counts over the query's candidate set.
 
@@ -42,6 +45,7 @@ async def get_facet_counts(
         search_only=False,
         # Facets need no ranks; depth 1 is the probe that decides the mode.
         depth=1,
+        embedding=embedding,
     )
     # MATERIALIZED: the five groups read one evaluation of the candidate
     # selection rather than each re-running its filters.

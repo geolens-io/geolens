@@ -23,6 +23,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
+from tests.ai_tool_doubles import read_on_the_given_session
 from pydantic import ValidationError
 
 import app.processing.ai.chat_service as chat_service
@@ -963,6 +965,7 @@ class TestDatasetContentSanitization:
         assert "system:" not in prompt.lower()
 
     async def test_search_tool_results_are_scrubbed(self, monkeypatch):
+        read_on_the_given_session(monkeypatch)
         dataset = SimpleNamespace(
             id=_uuid.uuid4(),
             record=SimpleNamespace(
@@ -994,6 +997,7 @@ class TestDatasetContentSanitization:
     async def test_dataset_details_tool_results_are_scrubbed(self, monkeypatch):
         """Same trust boundary, one function down: get_dataset_details reads any
         dataset the caller can see, including other users' public ones."""
+        read_on_the_given_session(monkeypatch)
         dataset = SimpleNamespace(
             id=_uuid.uuid4(),
             record=SimpleNamespace(title=_INJECTION),

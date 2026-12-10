@@ -10,6 +10,11 @@ from typing import TYPE_CHECKING
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import (
+    is_snapshot_session,
+    run_when_released,
+    side_session,
+)
 from app.core.logging_config import redact_nested
 from app.platform.extensions import get_audit_sinks
 from app.platform.extensions.defaults_extensions import DefaultAuditSink
@@ -110,6 +115,18 @@ async def audit_emit(
         )
         return
 
+    if is_snapshot_session(session):
+        # A read request's session can't write, so its events are written and
+        # committed on a short session of their own: right away once the
+        # request has released its connection, otherwise after it closes.
+        async def emit_on_side_session() -> None:
+            async with side_session() as side:
+                for sink in sinks:
+                    await _emit_isolated(side, sink, event)
+                await side.commit()
+
+        await run_when_released(session, emit_on_side_session)
+        return
     # Flush the CALLER's work HERE, outside every guarded block below.
     # ``begin_nested()`` flushes the whole session as it takes its snapshot;
     # inside the try/except, a broken caller mutation would roll back with

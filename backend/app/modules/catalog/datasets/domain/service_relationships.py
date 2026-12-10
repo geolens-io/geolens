@@ -572,7 +572,7 @@ async def get_related_records(
     source_record_id: uuid.UUID | None = None,
     limit: int = 50,
     after: int = 0,
-    may_repair: Callable[[uuid.UUID], Awaitable[bool]] | None = None,
+    may_repair: Callable[[AsyncSession, uuid.UUID], Awaitable[bool]] | None = None,
 ) -> dict:
     """Get related records for a feature via FK relationship.
 
@@ -583,8 +583,9 @@ async def get_related_records(
     URL: a relationship id cannot be replayed through an unrelated source
     dataset to read its target. Callers (the API layer) must pass the
     authorized source record id; access to the target dataset is authorized
-    separately at the call site. ``may_repair`` says whether the caller may
-    modify a dataset; only then is a dropped join column stored in the catalog.
+    separately at the call site. ``may_repair`` says, on the session it is
+    given, whether the caller may modify a dataset; only then is a dropped
+    join column stored in the catalog.
     """
     from app.modules.catalog.datasets.domain.models import DatasetRelationship
 

@@ -6,6 +6,7 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from time import monotonic
 from collections.abc import AsyncIterator, Mapping
 from typing import Annotated, NoReturn
@@ -14,10 +15,11 @@ import jwt
 import structlog
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import exc as sa_exc, select, text, update
+from sqlalchemy import exc as sa_exc, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.core.db.read_snapshot import run_when_released, side_session
 from app.core.config import settings
 from app.core.dependencies import get_db
 from app.core.identity import Identity
@@ -516,38 +518,44 @@ def log_permission_denial(
     log.warning("permission_denied", **fields)
 
 
-# The request already holds a pooled connection when it records a key's use,
-# so with every connection held by such requests, waiting the full pool timeout
-# for another would stall them all. Long enough to open a connection on a busy
-# host.
+# A request that writes still holds its pooled connection when it records a
+# key's use, so with every connection held by such requests, waiting the full
+# pool timeout for another would stall them all. Long enough to open a
+# connection on a busy host.
 _KEY_USE_CHECKOUT_SECONDS = 1.0
 
 
-async def _record_api_key_use(api_key_obj: ApiKey, now: datetime) -> None:
+async def _record_api_key_use(
+    api_key_obj: ApiKey, api_key_id: uuid.UUID, now: datetime
+) -> None:
     """Commit ``now`` as the key's last use on a side session, or skip it when
-    the session gets no database server within ``_KEY_USE_CHECKOUT_SECONDS``."""
-    from app.core.db import async_session
+    the session gets no database server within ``_KEY_USE_CHECKOUT_SECONDS``.
 
-    async with async_session() as side_session:
+    A read request runs this after its session closed, when ``api_key_obj``
+    can no longer load its id; hence ``api_key_id``. By then a request that
+    began later may have recorded its own use, which this one leaves in place.
+    """
+    async with side_session() as side:
         try:
             # A statement, not just a connection: behind a transaction pooler
             # the server is only assigned when the first statement runs.
             await asyncio.wait_for(
-                side_session.execute(text("SELECT 1")),
+                side.execute(text("SELECT 1")),
                 timeout=_KEY_USE_CHECKOUT_SECONDS,
             )
         except (TimeoutError, sa_exc.TimeoutError):
             log.info("api_key_use_not_recorded", reason="no_free_connection")
             return
-        await side_session.execute(
+        await side.execute(
             update(ApiKey)
             .where(
-                ApiKey.id == api_key_obj.id,
+                ApiKey.id == api_key_id,
                 ApiKey.user_id.in_(select(User.id)),
+                or_(ApiKey.last_used_at.is_(None), ApiKey.last_used_at < now),
             )
             .values(last_used_at=now)
         )
-        await side_session.commit()
+        await side.commit()
     # Recorded as already committed: a pending change here would be written
     # again by any later commit on the request's session, maybe over a newer
     # bump.
@@ -621,7 +629,11 @@ async def _resolve_api_key(request: Request, db: AsyncSession) -> User | None:
     if api_key_obj.last_used_at is None or (now - api_key_obj.last_used_at) > timedelta(
         seconds=60
     ):
-        await _record_api_key_use(api_key_obj, now)
+        # A read request's snapshot holds its connection, so the record waits
+        # until the request closes rather than for a second connection.
+        await run_when_released(
+            db, partial(_record_api_key_use, api_key_obj, api_key_obj.id, now)
+        )
     # Least-privilege scope enforced HERE, the one chokepoint every API-key
     # lane passes through (header, deprecated query, every optional-user
     # router). Must RAISE, not return None, or a scope violation falls through

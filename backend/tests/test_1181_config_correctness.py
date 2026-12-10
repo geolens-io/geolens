@@ -469,7 +469,7 @@ class TestBug011EditionGatedImport:
         from app.core.persistent_config import BRANDING_SHOW_BADGE
 
         # Record the current stored value of the restricted key.
-        from app.core.dependencies import get_db
+        import app.core.db as db_module
 
         exported = await client.get("/config-ops/export/", headers=admin_auth_header)
         original_ai_enabled = exported.json()["settings"]["ai_enabled"]
@@ -501,9 +501,8 @@ class TestBug011EditionGatedImport:
 
         # Confirm the restricted key's stored value is UNCHANGED (no DB row
         # was written for it, so it resolves to its env_default of True).
-        async for db in get_db():
+        async with db_module.async_session() as db:
             stored = await BRANDING_SHOW_BADGE.get(db)
-            break
         assert stored == BRANDING_SHOW_BADGE.env_default, (
             "BUG-011: import must NOT change the restricted key's stored value"
         )

@@ -412,6 +412,24 @@ required `manifest_publication_refusal`, `apply_manifest_maps` takes
 `pending_datasets` in a new shape, and `plan_manifest_groups` and
 `RecordAudienceQuery` gain optional members; see the changelog.
 
+From 1.37, a GET or HEAD request runs in one read-only database transaction
+that reads a single snapshot (`REPEATABLE READ, READ ONLY`). Migration 0112
+adds the `catalog.cache_generations` table; it only adds, so instances still on
+1.36 keep serving while it runs. Overlay authors: `EXTENSION_API_VERSION` is
+30. Code that writes on the request session during a GET, such as an identity
+extension that provisions a user or a status route that marks a stale job,
+now fails with PostgreSQL's "cannot execute ... in a read-only transaction",
+and a commit on that session raises `SnapshotSessionError`. Move the write to a
+session of its own. For a write the response doesn't need,
+`run_when_released(db, work)` from `app.core.db.read_snapshot` runs `work`
+once the request has closed its session, and `work` opens `side_session()`
+for the write; `audit_emit` already does this for audit rows. A GET that
+has to read its own write back keeps the earlier `READ COMMITTED` session by
+declaring `dependencies=[Depends(read_committed_session)]` on the route, from
+the same module.
+`ProcessingPort` gains the required `refresh_caller`, and `search_datasets`
+gains the optional keyword `embedding`.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose

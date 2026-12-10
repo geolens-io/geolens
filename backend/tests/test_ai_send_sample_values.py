@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
+from tests.ai_tool_doubles import read_on_the_given_session
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 
@@ -186,8 +188,11 @@ async def test_an_unreadable_sample_values_setting_withholds_samples(
 
 
 @pytest.mark.anyio
-async def test_search_tool_includes_samples_when_enabled(client: AsyncClient):
+async def test_search_tool_includes_samples_when_enabled(
+    client: AsyncClient, monkeypatch
+):
     """_execute_search_tool includes sample_values when send_sample_values=True."""
+    read_on_the_given_session(monkeypatch, {"admin"})
     from app.processing.ai.service import _execute_search_tool
     from app.core.dependencies import get_db
     from app.api.main import app
@@ -212,8 +217,11 @@ async def test_search_tool_includes_samples_when_enabled(client: AsyncClient):
 
 
 @pytest.mark.anyio
-async def test_search_tool_omits_samples_when_disabled(client: AsyncClient):
+async def test_search_tool_omits_samples_when_disabled(
+    client: AsyncClient, monkeypatch
+):
     """_execute_search_tool omits sample_values when send_sample_values=False."""
+    read_on_the_given_session(monkeypatch, {"admin"})
     from app.processing.ai.service import _execute_search_tool
     from app.core.dependencies import get_db
     from app.api.main import app

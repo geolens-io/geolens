@@ -154,10 +154,11 @@ async def test_read_paths_dispatch_warming_through_registered_extension(
     module = importlib.import_module(module_name)
     monkeypatch.setattr(module, "is_multi_tenant", lambda: True)
 
+    session_args = (
+        {"db": None, "user": None, "dataset_id": None} if "ogc" in module_name else {}
+    )
     response = await module._check_cold_rehydrate(
-        "roads",
-        "cold",
-        "tenant-1",
+        "roads", "cold", "tenant-1", **session_args
     )
 
     assert response is not None

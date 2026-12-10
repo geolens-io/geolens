@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 import structlog
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
@@ -305,6 +306,67 @@ async def _handle_query_data(
     return out
 
 
+# Tools that read a dataset or its rows. They judge access with the caller as
+# they stand at the call, not as they stood when the chat started.
+_ACCESS_TOOLS = frozenset(
+    {"add_layer", "query_data", "run_analysis", "set_data_driven_style"}
+)
+
+
+async def _current_access(
+    session: AsyncSession,
+    user: Identity,
+    layers: list[ChatMapLayer],
+    port: "ProcessingPort",
+    *,
+    tool_name: str,
+    tool_input: dict,
+) -> tuple[set[str], list[ChatMapLayer]]:
+    """The caller's roles as re-read now, and the layers the tool may read.
+
+    add_layer and run_analysis check their own dataset with the roles, so
+    their layers pass through; query_data may read every layer and the
+    data-driven style its one layer, so those are vetted again and dropped
+    when the caller may no longer read them. A caller whose account, session
+    or key ended gets 401.
+    """
+    roles = await port.refresh_caller(session, user)
+    if tool_name == "query_data":
+        vetted = layers
+    elif tool_name == "set_data_driven_style":
+        vetted = [lyr for lyr in layers if lyr.id == tool_input.get("layer_id")]
+    else:
+        return roles, layers
+    unreadable = set()
+    for layer in vetted:
+        if not await _may_read_layer(session, user, roles, layer, port):
+            unreadable.add(layer.id)
+    return roles, [lyr for lyr in layers if lyr.id not in unreadable]
+
+
+async def _may_read_layer(
+    session: AsyncSession,
+    user: Identity,
+    roles: set[str],
+    layer: ChatMapLayer,
+    port: "ProcessingPort",
+) -> bool:
+    try:
+        dataset_id = UUID(str(layer.dataset_id))
+    except ValueError:
+        return False
+    dataset = await port.get_dataset(session, dataset_id)
+    if dataset is None:
+        return False
+    try:
+        await port.check_dataset_access(
+            session, dataset, dataset_id, user, user_roles=roles
+        )
+    except HTTPException:
+        return False
+    return True
+
+
 async def _execute_chat_tool(
     tool_name: str,
     tool_input: dict,
@@ -335,6 +397,11 @@ async def _execute_chat_tool(
             port=port,
         )
         return {"results": results}
+
+    if tool_name in _ACCESS_TOOLS:
+        user_roles, layers = await _current_access(
+            session, user, layers, port, tool_name=tool_name, tool_input=tool_input
+        )
 
     if tool_name == "query_data":
         # Looked up via the facade module so patches on

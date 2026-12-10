@@ -582,15 +582,15 @@ _BENIGN_WRITING_GET_ROUTES: dict[str, str] = {
         "owner-gated read, no write"
     ),
     "/datasets/{dataset_id}/api-keys": "owner-gated read, no write",
-    # Reads that commit an AUDIT row for having been read. The commit records
-    # the read; it does not change the resource, and refusing them would refuse
-    # the reads this feature exists to serve.
-    "/admin/audit-logs/export/{format}": "commits an audit row for the export",
-    "/admin/users/export.csv": "commits an audit row for the export",
-    "/config-ops/export": "commits an audit row for the export",
-    "/config-ops/export/": "commits an audit row for the export",
-    "/datasets/{dataset_id}": "commits an audit row for the read",
-    "/datasets/{dataset_id}/download/cog": "commits an audit row for the read",
+    # Reads that write an AUDIT row for having been read. The row records the
+    # read; it does not change the resource, and refusing them would refuse the
+    # reads this feature exists to serve.
+    "/admin/audit-logs/export/{format}": "writes an audit row for the export",
+    "/admin/users/export.csv": "writes an audit row for the export",
+    "/config-ops/export": "writes an audit row for the export",
+    "/config-ops/export/": "writes an audit row for the export",
+    "/datasets/{dataset_id}": "writes an audit row for the read",
+    "/datasets/{dataset_id}/download/cog": "writes an audit row for the read",
     "/datasets/{dataset_id}/export": "commits an audit row for the read",
     # Repairs the stored schema for a dropped join column, only for a caller
     # who passes the write check and supplies no API key.
@@ -637,6 +637,8 @@ def _get_routes_with_write_markers() -> dict[str, set[str]]:
             markers.add("write_guard")
         if "db.commit(" in source or "session.commit(" in source:
             markers.add("commit")
+        if "audit_emit(" in source:
+            markers.add("audit")
         if markers:
             found.setdefault(ctx.path, set()).update(markers)
     return found

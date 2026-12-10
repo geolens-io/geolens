@@ -54,6 +54,7 @@ from app.platform.ratelimit import limiter
 from app.modules.auth.models import User
 from app.modules.auth.schemas import RoleName, UserResponse
 from app.processing.export.service import safe_content_disposition
+from app.core.db.read_snapshot import release_for_wait
 from app.core.ai_credentials import anthropic_configured
 from app.core.config import settings as app_settings
 from app.core.permissions import MANAGE_TENANTS
@@ -327,6 +328,10 @@ async def export_users_csv(
         "mode": "stream",
         "filters": {},
     }
+    # The response body executes after this handler returns, so the request
+    # session lets go of its connection first; the request's audit row and the
+    # stream's outcome bookkeeping then use fresh sessions.
+    await release_for_wait(db)
     await audit_emit(
         db,
         AuditEvent(
@@ -338,10 +343,6 @@ async def export_users_csv(
             ip_address=ip_address,
         ),
     )
-    # The response body executes after this handler returns. Persist the request
-    # before releasing the stream, then use fresh sessions for stream outcome
-    # bookkeeping so the request-scoped session is never reused concurrently.
-    await db.commit()
 
     async def record_outcome(outcome: str, selected_rows: int) -> None:
         details: dict[str, object] = {

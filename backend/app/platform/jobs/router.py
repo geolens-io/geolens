@@ -19,6 +19,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.db.read_snapshot import read_committed_session
 from app.core.db.sqlstate import is_lock_conflict
 from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
@@ -498,7 +499,10 @@ async def get_job_statuses(
 
 
 @router.get(
-    "/{job_id}", response_model=JobStatusResponse, summary="Get an ingest job's status"
+    "/{job_id}",
+    response_model=JobStatusResponse,
+    summary="Get an ingest job's status",
+    dependencies=[Depends(read_committed_session)],
 )
 async def get_job_status(
     job_id: uuid.UUID,

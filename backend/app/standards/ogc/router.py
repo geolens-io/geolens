@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import temporal_interval
 from app.core.config import settings
 from app.core.record_types import capabilities
+from app.core.db.read_snapshot import release_for_wait
 from app.core.db.tenant_session import current_tenant_var
 from app.core.db.sqlstate import is_caller_type_fault
 from app.core.dependencies import get_db
@@ -26,6 +27,7 @@ from app.core.statement_timeout import (
     bound_every_read,
     current_deadline_ms,
 )
+from app.modules.auth.permissions import refresh_caller
 from app.modules.auth.dependencies import (
     get_optional_user,
     request_carries_credentials,
@@ -43,6 +45,7 @@ from app.modules.catalog.features.service import (
     get_feature_by_id,
     get_feature_queryable_columns,
     live_column_names,
+    feature_table_in_snapshot,
     lock_if_feature_ids_unique,
     get_features,
     STREAM_BATCH_BYTES,
@@ -172,15 +175,19 @@ async def _check_cold_rehydrate(
     table_name: str,
     record_status: str,
     tenant_id: str,
-) -> "JSONResponse | None":
+    *,
+    db: AsyncSession,
+    user: Identity | None,
+    dataset_id: uuid.UUID,
+) -> "JSONResponse | Dataset | None":
     """Prepare a cold OGC table through the provider-neutral serving seam.
 
-    Mirrors the tile-router seam: returns None when record_status !=
-    'cold', when not is_multi_tenant(), or when the Community extension
-    returns None. A broad Exception logs and returns None — cold-check
-    failure must never fail an OGC response. When cold and
-    the overlay is present: 'hydrated' returns None; 'warming' returns a
-    202 JSONResponse.
+    Returns None when record_status != 'cold', when not is_multi_tenant(),
+    or when the Community extension returns None. A broad Exception logs and
+    returns None — cold-check failure must never fail an OGC response. When
+    cold and the overlay is present: 'warming' returns a 202 JSONResponse,
+    and 'hydrated' moves ``db`` to a snapshot that sees the rehydrated table
+    and returns the dataset vetted again in it, which the caller reads on.
 
     Args:
         table_name: the dataset table_name.
@@ -220,8 +227,11 @@ async def _check_cold_rehydrate(
             status_code=202,
         )
 
-    # status='hydrated': sync rehydrate completed inline.
-    return None
+    # status='hydrated': the rehydrate committed after the request's snapshot
+    # was taken, so the reads that follow need the next one.
+    await release_for_wait(db)
+    await refresh_caller(db, user)
+    return await _get_visible_dataset(db, user, dataset_id)
 
 
 # The landing page and conformance resolve no caller, so every request is bound.
@@ -589,9 +599,14 @@ async def get_collection_queryables(
             dataset.table_name,
             dataset.record.record_status or "",
             str(_q_cold_tid) if _q_cold_tid is not None else "",
+            db=db,
+            user=user,
+            dataset_id=dataset_id,
         )
-        if _q_cold_result is not None:
+        if isinstance(_q_cold_result, JSONResponse):
             return _q_cold_result
+        if _q_cold_result is not None:
+            dataset = _q_cold_result
 
     # `get_column_info` returns [] for a MISSING table as
     # well as for an attribute-less one. A missing table (partial ingest /
@@ -963,9 +978,20 @@ async def get_collection_items(
             dataset.table_name,
             dataset.record.record_status or "",
             str(_ogc_cold_tid) if _ogc_cold_tid is not None else "",
+            db=db,
+            user=user,
+            dataset_id=dataset_id,
         )
-        if _ogc_cold_result is not None:
+        if isinstance(_ogc_cold_result, JSONResponse):
             return _ogc_cold_result
+        if _ogc_cold_result is not None:
+            dataset = _ogc_cold_result
+            has_geometry = dataset.geometry_type is not None
+            allowed_columns = None
+            if dataset.column_info:
+                allowed_columns = {
+                    col["name"] for col in dataset.column_info if "name" in col
+                }
 
     # `sortby` is judged on the live table, after the cold seam has restored it.
     # Until 2027-03-05 a table with a stored and live `sortby` column keeps the
@@ -1075,12 +1101,9 @@ async def get_collection_items(
                 status_code=status.HTTP_304_NOT_MODIFIED, headers=validators
             )
 
-    # One snapshot for the page's ids, count and batches, so a concurrent write
-    # can't shorten the page or break its filters. Begin reapplies the deadline,
-    # tenant and role; the rollback expires `dataset`, so copies are read below.
+    # The page's ids, count and batches come from the snapshot the dataset was
+    # last vetted in.
     table_name, feature_count = dataset.table_name, dataset.feature_count
-    await db.rollback()
-    await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     try:
         # Sorted pages read their features back by id, so the table must keep
         # one row per id until the page is read; the check locks it first.
@@ -1106,6 +1129,13 @@ async def get_collection_items(
             ids_only=True,
             sort=sort,
         )
+        # A sorted page checked its table before reading it. An unsorted one
+        # holds the table from this first read on, so it checks here.
+        if not sort and not await feature_table_in_snapshot(db, table_name):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Dataset table is temporarily unavailable",
+            )
         gids = [row["gid"] for row in page.rows]
         if validators and star:
             return Response(
@@ -1325,9 +1355,15 @@ async def get_collection_item_feature(
             dataset.table_name,
             dataset.record.record_status or "",
             str(_item_cold_tid) if _item_cold_tid is not None else "",
+            db=db,
+            user=user,
+            dataset_id=dataset_id,
         )
-        if _item_cold_result is not None:
+        if isinstance(_item_cold_result, JSONResponse):
             return _item_cold_result
+        if _item_cold_result is not None:
+            dataset = _item_cold_result
+            has_geometry = dataset.geometry_type is not None
 
     # As with get_collection_items, a genuinely-missing VECTOR table
     # (cold-evicted / partial ingest) raises ProgrammingError/OperationalError;

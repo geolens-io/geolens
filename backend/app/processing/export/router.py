@@ -11,9 +11,11 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
 import structlog
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
+from app.core.db.read_snapshot import read_committed_session
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.failure_reason import redact_failure_reason
 from app.core.identity import Identity
@@ -416,8 +418,8 @@ async def _publish_conversion(
     A store failure isn't a download failure: `store` returns None, or the
     incumbent when this request lost the publish race.
     """
-    # The GeoParquet branch streams rows through this session, which the hash
-    # and upload would otherwise hold (a no-op on the ogr2ogr branch).
+    # The post-build check read through this session, whose connection the
+    # hash and upload would otherwise hold.
     await db.rollback()
     try:
         digest, size = await artifact_cache.digest_and_size(file_path)
@@ -458,11 +460,67 @@ def _built_not_modified(
     return None
 
 
+async def _vet_after_build(
+    db: AsyncSession,
+    user: Identity | None,
+    dataset_id: uuid.UUID,
+    source: selection.ExportSource,
+    *,
+    built_from_version: int,
+) -> None:
+    """Refuse a built file the caller may no longer read or export, and one
+    built from rows a later edit replaced.
+
+    The rows were read after the first check, so the check runs again once
+    they are in the file: a change that hid the dataset before they were read
+    has committed by now.
+    """
+    from app.modules.catalog.authorization import (
+        can_export_dataset,
+        check_dataset_access_or_anonymous,
+    )
+
+    # The GeoParquet branch streams rows through this session and leaves its
+    # transaction open. The re-check compares a key's expiry with now(), which
+    # PostgreSQL fixes at transaction start, so it runs in a transaction begun
+    # after the build.
+    await db.rollback()
+    # A caller whose account, session or key ended during the build gets 401.
+    await get_processing_port().refresh_caller(db, user)
+    dataset = await get_processing_port().get_dataset(db, dataset_id)
+    if dataset is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+        )
+    user_roles = await check_dataset_access_or_anonymous(db, dataset, dataset_id, user)
+    if not await can_export_dataset(db, dataset, dataset_id, user, user_roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Anonymous export requires public dataset"
+                if user is None
+                else "Missing permission: export"
+            ),
+        )
+    if (dataset.tile_cache_version, dataset.table_name, dataset.record.title) != (
+        built_from_version,
+        source.table_name,
+        source.title,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Export temporarily unavailable",
+        )
+
+
 # HEAD alongside GET, which FastAPI's APIRoute doesn't add automatically;
 # GDAL/QGIS probe with it. include_in_schema=False: a derived route publishes
 # nothing new.
 @router.head(
-    "/{dataset_id}/export", include_in_schema=False, summary="Export a dataset"
+    "/{dataset_id}/export",
+    include_in_schema=False,
+    summary="Export a dataset",
+    dependencies=[Depends(read_committed_session)],
 )
 @router.get(
     "/{dataset_id}/export",
@@ -480,6 +538,7 @@ def _built_not_modified(
         429: RATE_LIMIT_RESPONSE,
     },
     summary="Export a dataset",
+    dependencies=[Depends(read_committed_session)],
 )
 async def export_dataset_endpoint(
     dataset_id: uuid.UUID,
@@ -625,10 +684,16 @@ async def export_dataset_endpoint(
     # ORM instances, so every value needed later is copied out first; dropping
     # the name turns a stray read into a NameError rather than MissingGreenlet.
     source = selection.ExportSource.of(dataset)
+    built_from_version = dataset.tile_cache_version
     bytes_follow_key = selection.bytes_follow_key(
         dataset, where=where, parquet_plan=parquet_plan
     )
     del dataset
+    # Detached first, so the build's re-check judges the caller as loaded
+    # before it, not as reloaded after.
+    state = sa_inspect(user, raiseerr=False) if user is not None else None
+    if state is not None and state.session is db.sync_session:
+        db.expunge(user)
     await db.rollback()
 
     unbuilt = await _answer_unbuilt(
@@ -661,6 +726,9 @@ async def export_dataset_endpoint(
     # cleanup, and a disconnect's CancelledError is a BaseException.
     temp_dir = os.path.dirname(file_path)
     try:
+        await _vet_after_build(
+            db, user, dataset_id, source, built_from_version=built_from_version
+        )
         stored, etag = await _publish_conversion(
             db,
             dataset_id=dataset_id,

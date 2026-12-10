@@ -18,6 +18,7 @@ from cachetools import TTLCache
 from fastapi import HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.db.tenant_session import current_tenant_var
 from app.core.identity import Identity
 from app.core.pointcloud import POINTCLOUD_FILENAME, pointcloud_attempt_of
@@ -103,6 +104,9 @@ async def authorize_pointcloud_read(
     # it, and released if the row isn't written, so a later read retries it.
     _audited[audit_key] = True
     try:
+        # The body streams once this returns, so the connection goes back now,
+        # and the row is written on a session of its own before any byte.
+        await release_for_wait(db)
         await audit_emit(
             db,
             AuditEvent(
@@ -114,7 +118,6 @@ async def authorize_pointcloud_read(
                 ip_address=ip_address,
             ),
         )
-        await db.commit()
     except BaseException:  # broad: cleanup only; the raise below keeps the failure
         _audited.pop(audit_key, None)
         raise

@@ -76,10 +76,18 @@ class DefaultProcessingPort:
         result = await session.execute(stmt)
         return result.unique().scalar_one_or_none()
 
-    async def search_datasets(self, session, user, user_roles, filters):  # type: ignore[no-untyped-def]
-        from app.modules.catalog.search.service import search_datasets
+    async def search_datasets(  # type: ignore[no-untyped-def]
+        self, session, user, user_roles, filters, *, embedding=...
+    ):
+        from app.modules.catalog.search.service import UNRESOLVED, search_datasets
 
-        return await search_datasets(session, user, user_roles, filters)
+        return await search_datasets(
+            session,
+            user,
+            user_roles,
+            filters,
+            embedding=UNRESOLVED if embedding is ... else embedding,
+        )
 
     def apply_visibility_filter(
         self, stmt, user, user_roles, record_cls, grant_cls=None
@@ -110,6 +118,11 @@ class DefaultProcessingPort:
         from app.modules.catalog.authorization import get_user_roles
 
         return await get_user_roles(session, user)
+
+    async def refresh_caller(self, session, user):  # type: ignore[no-untyped-def]
+        from app.modules.auth.permissions import refresh_caller
+
+        return await refresh_caller(session, user)
 
     async def vrt_members_beyond_audience(self, session, member_ids, vrt):  # type: ignore[no-untyped-def]
         from app.modules.catalog.authorization import vrt_members_beyond_audience

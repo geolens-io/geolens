@@ -174,8 +174,9 @@ async def _set_semantic_search(session, enabled: bool):
         existing.value = {"v": enabled}
     await session.commit()
 
-    from app.platform.cache import get_cache
+    from app.platform.cache import advance_cache_generation, get_cache
 
+    await advance_cache_generation("settings")
     try:
         cache = get_cache()
         await cache.delete("config:semantic_search_enabled")
@@ -1184,13 +1185,22 @@ async def test_records_text_search_lists_no_collection_on_a_short_full_window(
     assert not any(x["rel"] == "next" for x in body["links"])
 
 
+async def _make_private(session, dataset) -> None:
+    await session.execute(
+        update(Record)
+        .where(Record.id == dataset.record_id)
+        .values(visibility="private")
+    )
+    await session.commit()
+
+
 @pytest.mark.anyio
 async def test_semantic_page_leaves_out_a_record_made_private_after_selection(
     client: AsyncClient,
     test_db_session,
 ):
-    """A ranked id that stops passing visibility before the page loads stays
-    off an anonymous page, as it stays out of numberMatched."""
+    """A ranked id that does not pass visibility when the page loads stays off
+    an anonymous page."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     dim = await _get_embedding_dim(session)
@@ -1213,18 +1223,16 @@ async def test_semantic_page_leaves_out_a_record_made_private_after_selection(
         datasets.append(ds)
     await session.commit()
     hidden, shown = datasets
+    await _make_private(session, hidden)
 
     resolve = service_semantic.resolve_semantic_arm
 
+    # A read request sees one snapshot, so the arm ranks the private id itself.
     async def _arm_then_hide(request_session, *args, **kwargs):
         arm = await resolve(request_session, *args, **kwargs)
-        assert arm is not None and str(hidden.record_id) in arm.ordered_ids
-        await request_session.execute(
-            update(Record)
-            .where(Record.id == hidden.record_id)
-            .values(visibility="private")
-        )
-        return arm
+        assert arm is not None and str(hidden.record_id) not in arm.ordered_ids
+        ids = (str(hidden.record_id), *arm.ordered_ids)
+        return dataclasses.replace(arm, ordered_ids=ids)
 
     with (
         patch(
@@ -1249,7 +1257,7 @@ async def test_records_refills_a_full_window_that_loses_a_row(
     client: AsyncClient,
     test_db_session,
 ):
-    """A full approximate window that loses a row to vetting mid-request is cut
+    """A full approximate window that loses a row to vetting at page load is cut
     again, so Records shows every remaining match once."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
@@ -1274,22 +1282,22 @@ async def test_records_refills_a_full_window_that_loses_a_row(
     session.add(Collection(name=f"{token} collection", created_by=admin_id))
     await session.commit()
     hidden = datasets[1]
+    await _make_private(session, hidden)
 
     resolve = service_semantic.resolve_semantic_arm
     cuts = 0
 
+    # The first cut ranks the private id in its place, as a cut taken before
+    # the change would have.
     async def _arm_then_hide_once(request_session, *args, **kwargs):
         nonlocal cuts
         arm = await resolve(request_session, *args, **kwargs)
         cuts += 1
         if cuts == 1:
             assert arm is not None and arm.window_full
-            assert str(hidden.record_id) in arm.ordered_ids
-            await request_session.execute(
-                update(Record)
-                .where(Record.id == hidden.record_id)
-                .values(visibility="private")
-            )
+            assert str(hidden.record_id) not in arm.ordered_ids
+            ids = (arm.ordered_ids[0], str(hidden.record_id), *arm.ordered_ids[1:])
+            return dataclasses.replace(arm, ordered_ids=ids[: arm.window])
         return arm
 
     async def _page(offset: int) -> dict:
@@ -1364,18 +1372,17 @@ async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
         return await build(*args, **kwargs)
 
     resolve = service_semantic.resolve_semantic_arm
-    hide = False
+    stale_first: str | None = None
 
-    async def _arm_then_maybe_hide(request_session, *args, **kwargs):
+    # A read request sees one snapshot, so a cut taken before a change is
+    # stood in for: the private id is ranked back in its place.
+    async def _arm_maybe_stale(request_session, *args, **kwargs):
         arm = await resolve(request_session, *args, **kwargs)
-        nonlocal hide
-        if hide:
-            hide = False
-            await request_session.execute(
-                update(Record)
-                .where(Record.id == datasets[0].record_id)
-                .values(visibility="private")
-            )
+        nonlocal stale_first
+        if stale_first is not None:
+            ids = (stale_first, *arm.ordered_ids)[: arm.window]
+            stale_first = None
+            return dataclasses.replace(arm, ordered_ids=ids)
         return arm
 
     async def _page(offset: int) -> dict:
@@ -1401,7 +1408,7 @@ async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
             ),
             patch(
                 "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
-                _arm_then_maybe_hide,
+                _arm_maybe_stale,
             ),
         ):
             r = await client.get(
@@ -1416,7 +1423,8 @@ async def test_last_approximate_page_builds_once_unless_a_row_was_lost(
     assert passes == 1
 
     # A row lost to vetting inside the counted matches is cut again.
-    hide = True
+    await _make_private(session, datasets[0])
+    stale_first = str(datasets[0].record_id)
     lost = await _page(0)
     assert len(lost["features"]) == 2
     assert passes == 2
@@ -1468,6 +1476,8 @@ async def test_partial_last_approximate_page_refills_a_row_lost_after_the_count(
 ):
     """A last page shorter than the counted rows it covers lost a row between
     the count and the fetch, and is cut again."""
+    from app.modules.catalog.search.service_filters import SearchFilters
+
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     dim = await _get_embedding_dim(session)
@@ -1494,6 +1504,9 @@ async def test_partial_last_approximate_page_refills_a_row_lost_after_the_count(
             )
         return await merge(request_session, *args, **kwargs)
 
+    # Two statements see different rows only outside a read request's
+    # snapshot, so the search runs on this READ COMMITTED session.
+    last_id = datasets[3].id
     with (
         _approximate_window_of_3(dim, 190),
         patch(
@@ -1501,15 +1514,15 @@ async def test_partial_last_approximate_page_refills_a_row_lost_after_the_count(
             _hide_then_merge,
         ),
     ):
-        r = await client.get(
-            "/search/datasets/", params={"q": token, "limit": 2, "offset": 2}
+        found, total = await service_datasets.search_datasets(
+            session, None, set(), SearchFilters(q=token, limit=2, skip=2)
         )
-    assert r.status_code == 200
-    body = r.json()
+    found_ids = [d.id for d in found]
+    await session.rollback()
 
     # The window held 3 of the 4 matches, so this page covers one counted row.
-    assert [f["id"] for f in body["features"]] == [str(datasets[3].id)]
-    assert body["numberMatched"] == 3
+    assert found_ids == [last_id]
+    assert total == 3
     assert merges == 2
 
 
@@ -1533,29 +1546,29 @@ async def test_approximate_page_refills_a_window_row_lost_before_a_padded_count(
     )
     await session.commit()
     hidden = datasets[2]
+    await _make_private(session, hidden)
 
     resolve = service_semantic.resolve_semantic_arm
     cuts = 0
 
-    async def _arm_then_hide_once(request_session, *args, **kwargs):
+    # The first cut ranks the private id last, as a cut taken before the
+    # change would have.
+    async def _stale_first_cut(request_session, *args, **kwargs):
         nonlocal cuts
         arm = await resolve(request_session, *args, **kwargs)
         cuts += 1
         if cuts == 1:
             assert arm is not None and arm.window_full
-            assert arm.ordered_ids[-1] == str(hidden.record_id)
-            await request_session.execute(
-                update(Record)
-                .where(Record.id == hidden.record_id)
-                .values(visibility="private")
-            )
+            assert str(hidden.record_id) not in arm.ordered_ids
+            ids = (*arm.ordered_ids[:-1], str(hidden.record_id))
+            return dataclasses.replace(arm, ordered_ids=ids)
         return arm
 
     with (
         _approximate_window_of_3(dim, 210),
         patch(
             "app.modules.catalog.search.service_candidates.resolve_semantic_arm",
-            _arm_then_hide_once,
+            _stale_first_cut,
         ),
     ):
         r = await client.get(

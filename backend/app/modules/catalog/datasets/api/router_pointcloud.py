@@ -9,6 +9,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.dependencies import get_db
 from app.core.identity import Identity
 from app.core.pointcloud import POINTCLOUD_MEDIA_TYPE
@@ -159,7 +160,7 @@ async def get_pointcloud_file(
     )
     # The body streams for as long as the client takes, and the session would
     # keep its pooled connection until the last byte.
-    await db.rollback()
+    await release_for_wait(db)
     etag = _etag(grant.attempt_id)
     not_modified = evaluate_preconditions(
         request, etag, changed_detail="The point cloud has changed since that version"

@@ -23,7 +23,7 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.platform.cache import get_cache
+from app.platform.cache import advance_cache_generation, fenced_cache_key, get_cache
 from app.platform.cache.provider import CacheProvider
 from app.platform.audit import AuditEvent, audit_emit
 from app.core.ai_credentials import anthropic_configured
@@ -114,9 +114,15 @@ class PersistentConfig(Generic[T]):
         label: str = "",
         env_default_factory: Any | None = None,
         cache: bool = True,
+        fenced: bool,
     ) -> None:
+        """``fenced`` keys its cache entry by the settings generation, for a
+        setting that decides access: a value read before a change is never
+        served after it, at the cost of one generation read per transaction.
+        Other settings may be stale for up to the cache TTL."""
         self.key = key
         self._cache = cache
+        self.fenced = fenced
         self._type = type_
         self._adapter: TypeAdapter[T] = TypeAdapter(type_)
         self._env_default_static = env_default
@@ -153,8 +159,12 @@ class PersistentConfig(Generic[T]):
             return self.env_default
 
         cache = _get_cache_safe()
-        cache_key = f"{_CACHE_PREFIX}{self.key}"
-        if cache is not None:
+        cache_key: str | None = f"{_CACHE_PREFIX}{self.key}"
+        if cache is not None and self.fenced:
+            cache_key = await fenced_cache_key(
+                db, "settings", cache_key, tenant_scoped=False
+            )
+        if cache is not None and cache_key is not None:
             cached = await cache.get(cache_key)
             if cached is not None:
                 self._update_sync_cache(cached)
@@ -175,7 +185,7 @@ class PersistentConfig(Generic[T]):
 
         # On validation fallback, skip the cache write so the next read
         # re-hits the DB and re-logs until the corrupt row is fixed.
-        if cache is not None and validated_ok:
+        if cache is not None and cache_key is not None and validated_ok:
             await cache.set(cache_key, effective, ttl=_CACHE_TTL)
         self._update_sync_cache(effective)
         return effective
@@ -399,27 +409,27 @@ async def apply_side_effects_batch(
     items: Sequence[tuple[PersistentConfig[Any], Any]],
 ) -> None:
     """Apply the post-commit side effects of a whole settings batch at once.
+    Call only after the batch's commit.
 
-    A per-key eviction loop would let a concurrent reader see the new
-    value for already-evicted keys and the old value for the rest, so the
-    embedding model/dimensions pair would never resolve as committed.
-    One ``delete_many`` collapses that span to a single atomic step, evicted
-    only after commit (evicting before it would let a reader repopulate the
-    cache with the pre-commit value for a full TTL).
-
-    Scope: this makes the WRITER atomic, not a reader — two separate
-    ``get`` calls can still straddle this step and see one key's new value
-    against another's cached-old one. ``get_uncached`` is the per-key
-    opt-out; the embedding endpoint has no uncached variant yet, so it can
-    still lag by a full ``_CACHE_TTL`` regardless of this eviction. Closing
-    that needs the read protocol widened, not another eviction fix.
+    One advance of the settings generation moves every fenced key together: a
+    reader whose transaction reads the new generation misses every entry
+    cached under the old one, and a fill computed before the commit lands
+    under the old one. Unfenced keys are evicted in one ``delete_many``, so a
+    reader can still refill one with the pre-commit value for up to the TTL.
+    When the advance fails, the fenced entries are evicted too and fall back
+    to that same window.
     """
     if not items:
         return
 
+    advanced = await advance_cache_generation("settings")
     cache = _get_cache_safe()
     if cache is not None:
         await cache.delete_many(*(f"{_CACHE_PREFIX}{cfg.key}" for cfg, _ in items))
+        if not advanced and any(cfg.fenced for cfg, _ in items):
+            # The generation didn't move, so readers still ask for the entries
+            # filled before the commit.
+            await cache.delete_pattern(f"{_CACHE_PREFIX}*:g*")
 
     for cfg, value in items:
         cfg._apply_local_side_effects(value)
@@ -444,6 +454,7 @@ REGISTRATION_ENABLED = PersistentConfig[bool](
     env_default_factory=lambda: settings.registration_enabled,
     tab="auth",
     label="Registration Enabled",
+    fenced=False,
 )
 
 # When self-serve registration is ON, email verification is the
@@ -459,6 +470,7 @@ EMAIL_VERIFICATION_REQUIRED = PersistentConfig[bool](
     env_default_factory=lambda: settings.email_verification_required,
     tab="auth",
     label="Require Email Verification",
+    fenced=False,
 )
 
 # Granted when a password sign-up activates by verifying its email. Admin
@@ -469,6 +481,7 @@ REGISTRATION_DEFAULT_ROLE = PersistentConfig[str](
     env_default="viewer",
     tab="auth",
     label="Default Role for Self-Registration",
+    fenced=False,
 )
 
 
@@ -478,6 +491,7 @@ PUBLIC_BASE_URL = PersistentConfig[str](
     env_default_factory=lambda: settings.public_base_url or "",
     tab="general",
     label="Public Base URL",
+    fenced=False,
 )
 
 # PUBLIC_BASE_URL is the legacy alias for PUBLIC_API_URL, kept
@@ -504,6 +518,7 @@ PUBLIC_APP_URL = PersistentConfig[str](
     ),
     tab="general",
     label="Public App URL",
+    fenced=False,
 )
 
 PUBLIC_API_URL = PersistentConfig[str](
@@ -516,6 +531,7 @@ PUBLIC_API_URL = PersistentConfig[str](
     ),
     tab="general",
     label="Public API URL",
+    fenced=False,
 )
 
 # Per-instance privacy-policy link for the login/register pages.
@@ -527,6 +543,7 @@ PRIVACY_URL = PersistentConfig[str](
     env_default_factory=lambda: settings.privacy_url or "",
     tab="general",
     label="Privacy Policy URL",
+    fenced=False,
 )
 
 LOG_LEVEL = _LogLevelConfig(
@@ -534,6 +551,7 @@ LOG_LEVEL = _LogLevelConfig(
     env_default_factory=lambda: settings.log_level,
     tab="general",
     label="Log Level",
+    fenced=False,
 )
 
 
@@ -569,6 +587,7 @@ LOG_JSON = PersistentConfig[bool](
     env_default_factory=lambda: settings.log_json,
     tab="general",
     label="JSON Logging",
+    fenced=False,
 )
 
 REQUIRE_METADATA_FOR_PUBLISH = PersistentConfig[bool](
@@ -577,6 +596,7 @@ REQUIRE_METADATA_FOR_PUBLISH = PersistentConfig[bool](
     env_default=False,
     tab="general",
     label="Require Metadata for Publishing",
+    fenced=False,
 )
 
 ENABLE_DATASET_EDITING = PersistentConfig[bool](
@@ -585,6 +605,7 @@ ENABLE_DATASET_EDITING = PersistentConfig[bool](
     env_default=False,
     tab="general",
     label="Enable Dataset Editing",
+    fenced=True,
 )
 
 # When ON, only admins may set `visibility: public` on datasets/
@@ -597,6 +618,7 @@ RESTRICT_PUBLIC_VISIBILITY = PersistentConfig[bool](
     env_default=False,
     tab="general",
     label="Restrict Public Visibility to Admins",
+    fenced=True,
 )
 
 # Landing-first flag, default OFF. When ON, the frontend root
@@ -608,6 +630,7 @@ LANDING_FIRST = PersistentConfig[bool](
     env_default_factory=lambda: settings.landing_first,
     tab="auth",
     label="Login-as-Landing Page",
+    fenced=False,
 )
 
 # Site-wide announcement banner. Disabled by default; empty text also means
@@ -620,6 +643,7 @@ BANNER_ENABLED = PersistentConfig[bool](
     env_default_factory=lambda: settings.banner_enabled,
     tab="general",
     label="Site Banner Enabled",
+    fenced=False,
 )
 
 BANNER_TEXT = PersistentConfig[str](
@@ -628,6 +652,7 @@ BANNER_TEXT = PersistentConfig[str](
     env_default_factory=lambda: settings.banner_text,
     tab="general",
     label="Site Banner Text",
+    fenced=False,
 )
 
 BANNER_COLOR = PersistentConfig[str](
@@ -636,6 +661,7 @@ BANNER_COLOR = PersistentConfig[str](
     env_default_factory=lambda: settings.banner_color,
     tab="general",
     label="Site Banner Color",
+    fenced=False,
 )
 
 ACCESS_TOKEN_EXPIRE_MINUTES = PersistentConfig[int](
@@ -644,6 +670,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = PersistentConfig[int](
     env_default_factory=lambda: settings.access_token_expire_minutes,
     tab="auth",
     label="Access Token Expiry (min)",
+    fenced=False,
 )
 
 REFRESH_TOKEN_EXPIRE_DAYS = PersistentConfig[int](
@@ -652,6 +679,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = PersistentConfig[int](
     env_default_factory=lambda: settings.refresh_token_expire_days,
     tab="auth",
     label="Refresh Token Expiry (days)",
+    fenced=False,
 )
 
 # None keeps audit rows forever; the admin validator enforces the minimum.
@@ -661,6 +689,7 @@ AUDIT_RETENTION_DAYS = PersistentConfig[int | None](
     env_default=None,
     tab="general",
     label="Audit Log Retention (days)",
+    fenced=False,
 )
 
 LOGIN_RATE_LIMIT = PersistentConfig[int](
@@ -669,6 +698,7 @@ LOGIN_RATE_LIMIT = PersistentConfig[int](
     env_default_factory=lambda: settings.login_rate_limit,
     tab="auth",
     label="Login Rate Limit (per min)",
+    fenced=False,
 )
 
 # Allowlist of permitted email domains for signup/login/SSO/
@@ -680,6 +710,7 @@ ALLOWED_EMAIL_DOMAINS = PersistentConfig[list[str]](
     env_default_factory=lambda: settings.allowed_email_domains_list,
     tab="auth",
     label="Allowed Email Domains",
+    fenced=False,
 )
 
 # When False, POST /auth/login returns 403 for users without
@@ -692,6 +723,7 @@ PASSWORD_LOGIN_ENABLED = PersistentConfig[bool](
     env_default_factory=lambda: settings.password_login_enabled,
     tab="auth",
     label="Password Login Enabled",
+    fenced=False,
 )
 
 AI_ENABLED = PersistentConfig[bool](
@@ -700,6 +732,7 @@ AI_ENABLED = PersistentConfig[bool](
     env_default=True,
     tab="ai",
     label="AI Features Enabled",
+    fenced=True,
 )
 
 # Uncached like the model settings, so a provider/model pair is read from the
@@ -713,6 +746,7 @@ LLM_PROVIDER = PersistentConfig[str](
     tab="ai",
     label="LLM Provider",
     cache=False,
+    fenced=False,
 )
 
 
@@ -785,9 +819,15 @@ class _ProviderModelConfig(PersistentConfig[str]):
     that key for them.
     """
 
-    def __init__(self, key: str, *, light: bool, label: str) -> None:
+    def __init__(self, key: str, *, light: bool, label: str, fenced: bool) -> None:
         super().__init__(
-            key, type_=str, env_default="", tab="ai", label=label, cache=False
+            key,
+            type_=str,
+            env_default="",
+            tab="ai",
+            label=label,
+            cache=False,
+            fenced=fenced,
         )
         self.light = light
 
@@ -909,7 +949,9 @@ class _ProviderModelConfig(PersistentConfig[str]):
         )
 
 
-LLM_MODEL = _ProviderModelConfig("llm_model", light=False, label="LLM Model")
+LLM_MODEL = _ProviderModelConfig(
+    "llm_model", light=False, label="LLM Model", fenced=False
+)
 
 
 async def llm_model_unset(db: AsyncSession, provider: str) -> bool:
@@ -925,6 +967,7 @@ OPENAI_BASE_URL = PersistentConfig[str](
     env_default_factory=lambda: settings.openai_base_url or "",
     tab="ai",
     label="OpenAI-Compatible Base URL",
+    fenced=False,
 )
 
 EMBEDDING_MODEL = PersistentConfig[str](
@@ -933,6 +976,7 @@ EMBEDDING_MODEL = PersistentConfig[str](
     env_default_factory=lambda: settings.embedding_model,
     tab="ai",
     label="Embedding Model",
+    fenced=False,
 )
 
 EMBEDDING_DIMS = PersistentConfig[int](
@@ -941,6 +985,7 @@ EMBEDDING_DIMS = PersistentConfig[int](
     env_default_factory=lambda: settings.embedding_dims,
     tab="ai",
     label="Embedding Dimensions",
+    fenced=False,
 )
 
 EMBEDDING_BASE_URL = PersistentConfig[str](
@@ -949,6 +994,7 @@ EMBEDDING_BASE_URL = PersistentConfig[str](
     env_default_factory=lambda: settings.embedding_base_url or "",
     tab="ai",
     label="Embedding Base URL",
+    fenced=False,
 )
 
 SEMANTIC_SEARCH_ENABLED = PersistentConfig[bool](
@@ -957,6 +1003,7 @@ SEMANTIC_SEARCH_ENABLED = PersistentConfig[bool](
     env_default=False,
     tab="ai",
     label="Semantic Search",
+    fenced=True,
 )
 
 AI_SEND_SAMPLE_VALUES = PersistentConfig[bool](
@@ -965,10 +1012,14 @@ AI_SEND_SAMPLE_VALUES = PersistentConfig[bool](
     env_default=True,
     tab="ai",
     label="Send Sample Values to LLM",
+    fenced=False,
 )
 
 LLM_MODEL_LIGHT = _ProviderModelConfig(
-    "llm_model_light", light=True, label="Light LLM Model (SQL/Metadata)"
+    "llm_model_light",
+    light=True,
+    label="Light LLM Model (SQL/Metadata)",
+    fenced=False,
 )
 
 
@@ -987,6 +1038,7 @@ MAX_AI_TOKENS_PER_USER_PER_DAY = PersistentConfig[int](
     env_default=0,
     tab="ai",
     label="Max AI Tokens per User per Day (0=unlimited)",
+    fenced=False,
 )
 
 GLOBAL_RATE_LIMIT = PersistentConfig[int](
@@ -995,6 +1047,7 @@ GLOBAL_RATE_LIMIT = PersistentConfig[int](
     env_default=_DEFAULT_GLOBAL_RATE_LIMIT,
     tab="network",
     label="Global Rate Limit (per second)",
+    fenced=False,
 )
 
 SEMANTIC_SEARCH_RATE_LIMIT = PersistentConfig[int](
@@ -1003,6 +1056,7 @@ SEMANTIC_SEARCH_RATE_LIMIT = PersistentConfig[int](
     env_default=_DEFAULT_SEMANTIC_SEARCH_RATE_LIMIT,
     tab="network",
     label="Semantic Search Rate Limit (per minute)",
+    fenced=False,
 )
 
 BASEMAP_PROXY_RATE_LIMIT = PersistentConfig[int](
@@ -1011,6 +1065,7 @@ BASEMAP_PROXY_RATE_LIMIT = PersistentConfig[int](
     env_default=_DEFAULT_BASEMAP_PROXY_RATE_LIMIT,
     tab="network",
     label="Basemap Proxy Rate Limit (per minute)",
+    fenced=False,
 )
 
 CORS_ALLOWED_ORIGINS = PersistentConfig[str](
@@ -1019,6 +1074,7 @@ CORS_ALLOWED_ORIGINS = PersistentConfig[str](
     env_default_factory=lambda: settings.cors_allowed_origins,
     tab="network",
     label="CORS Allowed Origins",
+    fenced=False,
 )
 
 OGC_ITEMS_MAX_PAGE_SIZE = PersistentConfig[int](
@@ -1027,6 +1083,7 @@ OGC_ITEMS_MAX_PAGE_SIZE = PersistentConfig[int](
     env_default=_DEFAULT_OGC_ITEMS_MAX_PAGE_SIZE,
     tab="network",
     label="OGC Features Max Page Size (items limit ceiling)",
+    fenced=False,
 )
 
 UPLOAD_MAX_SIZE_MB = PersistentConfig[int](
@@ -1035,6 +1092,7 @@ UPLOAD_MAX_SIZE_MB = PersistentConfig[int](
     env_default_factory=lambda: settings.upload_max_size_mb,
     tab="storage",
     label="Upload Max Size (MB)",
+    fenced=False,
 )
 
 UPLOAD_ALLOWED_EXTENSIONS = PersistentConfig[str](
@@ -1043,6 +1101,7 @@ UPLOAD_ALLOWED_EXTENSIONS = PersistentConfig[str](
     env_default_factory=lambda: settings.upload_allowed_extensions,
     tab="storage",
     label="Allowed Upload Extensions",
+    fenced=False,
 )
 
 MAX_STORAGE_BYTES_PER_USER = PersistentConfig[int](
@@ -1051,6 +1110,7 @@ MAX_STORAGE_BYTES_PER_USER = PersistentConfig[int](
     env_default=0,
     tab="storage",
     label="Max Storage per User (bytes, 0=unlimited)",
+    fenced=False,
 )
 
 MAX_DATASETS_PER_USER = PersistentConfig[int](
@@ -1059,6 +1119,7 @@ MAX_DATASETS_PER_USER = PersistentConfig[int](
     env_default=0,
     tab="storage",
     label="Max Datasets per User (0=unlimited)",
+    fenced=False,
 )
 
 # Checked at each story image upload; images already stored stay.
@@ -1068,6 +1129,7 @@ MAX_STORY_IMAGE_MB_PER_USER = PersistentConfig[int](
     env_default=0,
     tab="storage",
     label="Max Story Image Storage per User (MB, 0=unlimited)",
+    fenced=False,
 )
 
 # Lowering it frees no storage until each dataset's next replacement or restore.
@@ -1077,6 +1139,7 @@ PREVIOUS_VERSIONS_KEPT = PersistentConfig[int](
     env_default=3,
     tab="storage",
     label="Previous Versions Kept per Dataset",
+    fenced=False,
 )
 
 
@@ -1111,6 +1174,7 @@ TILE_CACHE_TTL = PersistentConfig[int](
     env_default_factory=lambda: settings.tile_cache_ttl,
     tab="storage",
     label="Tile Cache TTL (s)",
+    fenced=False,
 )
 
 # Defined inline to avoid a circular import of the router constants.
@@ -1157,6 +1221,7 @@ BASEMAPS = PersistentConfig[list[dict[str, Any]]](
     env_default=_DEFAULT_BASEMAPS,
     tab="map",
     label="Basemaps",
+    fenced=False,
 )
 
 MAP_DEFAULTS = PersistentConfig[dict[str, float]](
@@ -1165,6 +1230,7 @@ MAP_DEFAULTS = PersistentConfig[dict[str, float]](
     env_default=_DEFAULT_MAP_DEFAULTS,
     tab="map",
     label="Map Defaults",
+    fenced=False,
 )
 
 
@@ -1174,6 +1240,7 @@ ENABLED_PLUGINS = PersistentConfig[list[str] | None](
     env_default=None,
     tab="map",
     label="Enabled Plugins",
+    fenced=False,
 )
 
 # Empty by default, which keeps story embed and video blocks off.
@@ -1183,6 +1250,7 @@ STORY_FRAME_HOSTS = PersistentConfig[list[dict[str, Any]]](
     env_default_factory=list,
     tab="network",
     label="Story Embed and Video Hosts",
+    fenced=False,
 )
 
 
@@ -1198,6 +1266,7 @@ ROLE_PERMISSIONS = PersistentConfig[dict[str, dict[str, bool]]](
     env_default_factory=_default_role_permissions,
     tab="permissions",
     label="Role Permissions",
+    fenced=True,
 )
 
 BRANDING_SHOW_BADGE = PersistentConfig[bool](
@@ -1206,6 +1275,7 @@ BRANDING_SHOW_BADGE = PersistentConfig[bool](
     env_default=True,
     tab="branding",
     label="Show Powered by GeoLens Footer Label",
+    fenced=False,
 )
 
 

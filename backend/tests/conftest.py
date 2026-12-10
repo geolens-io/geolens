@@ -13,6 +13,7 @@ import asyncpg.exceptions
 import pytest
 import sqlalchemy
 import structlog
+from fastapi import Request
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError, OperationalError, InvalidRequestError
@@ -25,6 +26,7 @@ from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.embed_tokens.service import create_embed_token
 from app.platform.cache import init_cache
 from app.core.config import Settings, settings
+from app.core.db.read_snapshot import request_session, run_deferred
 
 from tests.factories import create_user, get_user_id
 
@@ -1920,9 +1922,18 @@ def _test_db_lifecycle():
 _client_session_factory: async_sessionmaker | None = None
 
 
-async def _override_get_db():
-    async with _acquire_test_session_with_retry(_client_session_factory) as session:
-        yield session
+async def _override_get_db(request: Request = None):
+    factory = _client_session_factory
+    opened = None
+    try:
+        async with _acquire_test_session_with_retry(
+            lambda: request_session(factory, request)
+        ) as session:
+            opened = session
+            yield session
+    finally:
+        if opened is not None:
+            await run_deferred(opened)
 
 
 @pytest.fixture

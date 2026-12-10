@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import release_for_wait
 from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
 from app.modules.auth.dependencies import require_mode_permission
@@ -78,6 +79,9 @@ async def export_configuration(
     from app.modules.audit.service import AuditEvent, audit_emit
 
     data = await export_config(db)
+    # Released first, so the audit row is written on a session of its own
+    # before the payload ships.
+    await release_for_wait(db)
     await audit_emit(
         db,
         AuditEvent(
@@ -91,11 +95,9 @@ async def export_configuration(
             ip_address=get_client_ip(request),
         ),
     )
-    # Commit here so the audit record is durable before the payload ships.
     # Deliberately not fail-closed: audit_emit() suppresses a rejected audit
     # row, so it does not block the export (NIST AU-5(4)); AU-5's alert
     # requirement is met by audit_emit()'s error log.
-    await db.commit()
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     filename = f"geolens-config-{timestamp}.json"

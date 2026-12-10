@@ -14,6 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import (
+    is_snapshot_session,
+    release_for_wait,
+    side_session,
+)
 from app.core.identity import Identity
 from app.modules.catalog.authorization import (
     check_dataset_write_access,
@@ -112,6 +117,13 @@ async def _vrt_would_pass_a_source(
 ) -> bool:
     """Whether sharing the VRT with ``group_ids`` would fail its source check,
     asked of that check in a rolled-back savepoint."""
+    if is_snapshot_session(session):
+        # A read request's snapshot can't take the trial grant; a session of
+        # its own takes it and rolls it back, once the request's connection is
+        # released. The request reads nothing more on its snapshot after this.
+        await release_for_wait(session)
+        async with side_session() as own:
+            return await _vrt_would_pass_a_source(own, dataset_id, group_ids)
     from app.modules.catalog.datasets.domain.service import get_dataset
 
     dataset = await get_dataset(session, dataset_id)

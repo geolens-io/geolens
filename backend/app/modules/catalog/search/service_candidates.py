@@ -83,6 +83,22 @@ def _apply_search_only_filters(
     return stmt
 
 
+def validate_search_filters(
+    user: Identity | None, user_roles: set[str], filters: SearchFilters
+) -> None:
+    """Raise the 400 an invalid CQL2 filter or datetime gets, without running
+    anything: the statement is built and thrown away."""
+    vetting_filters(
+        select(Record.id)
+        .select_from(Dataset)
+        .join(Record, Dataset.record_id == Record.id),
+        user,
+        user_roles,
+        filters,
+        search_only=True,
+    )
+
+
 def vetting_filters(
     stmt: Select,
     user: Identity | None,

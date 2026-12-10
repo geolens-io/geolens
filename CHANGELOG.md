@@ -24,6 +24,25 @@ and releases use semantic versioning.
   stored in another CRS came out in that CRS. A request that names a
   `target_crs` still gets that CRS, so a caller who wants the old projected
   output passes the dataset's CRS as `target_crs`.
+- A GET or HEAD request now reads the database as it stood at one moment, so
+  the caller's roles and every row in the response come from the same committed
+  state. Its session is read-only. A request that waits on an embedding
+  provider or an export build reads the caller's roles again afterwards, and
+  answers 401 when the account, session or API key ended during the wait. The
+  tile routes read as before. Search, facets, Records, STAC, DCAT and
+  collection cache entries, and the cached settings that decide access, are
+  keyed by a generation that advances right after each committed catalog or
+  settings write. Once it has advanced, an entry built before the write is no
+  longer served, with or without `REDIS_URL`. A write made by an instance
+  still on 1.36 during a rolling upgrade doesn't advance it, so entries built
+  before that write can be served until they expire, within a minute. An OGC
+  items page, sorted or not, answers the retryable 503 when its table was
+  replaced after the request began. Migration 0112 adds the
+  `catalog.cache_generations` table and changes nothing else.
+  `EXTENSION_API_VERSION` moves from 29 to 30: an extension that writes on the
+  request session during a GET must open a session of its own, `ProcessingPort`
+  gains the required `refresh_caller`, and `search_datasets` gains the optional
+  keyword `embedding`. See UPGRADING.md.
 
 ### Fixed
 

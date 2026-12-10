@@ -315,8 +315,9 @@ async def _set_semantic_search(session, enabled: bool) -> None:
         existing.value = {"v": enabled}
     await session.commit()
 
-    from app.platform.cache import get_cache
+    from app.platform.cache import advance_cache_generation, get_cache
 
+    await advance_cache_generation("settings")
     try:
         await get_cache().delete("config:semantic_search_enabled")
     except RuntimeError:
@@ -471,6 +472,54 @@ async def test_facets_count_the_lexical_candidate_set(
     counts = facets.json()["record_type"]
     assert counts == {"vector_dataset": 1}
     assert sum(counts.values()) == body["numberMatched"] == 1
+
+
+@pytest.mark.anyio
+async def test_facets_answer_an_invalid_datetime_without_embedding_the_query(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    semantic_facet_datasets: dict,
+):
+    with _patched_embedding(semantic_facet_datasets["query_vector"]) as embed:
+        facets = await client.get(
+            "/search/facets/",
+            params={"q": _SEMANTIC_ONLY_QUERY, "datetime": "not-a-date"},
+            headers=admin_auth_header,
+        )
+    assert facets.status_code == 400, facets.text
+    embed.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_facets_are_lexical_when_semantic_search_goes_off_during_the_embedding(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    semantic_facet_datasets: dict,
+    test_db_session,
+):
+    """The facets are counted in the snapshot taken after the provider call,
+    so they follow the semantic setting as that snapshot reads it."""
+
+    async def _embed_while_an_admin_switches_it_off(*_args, **_kwargs):
+        await _set_semantic_search(test_db_session, False)
+        return semantic_facet_datasets["query_vector"]
+
+    try:
+        with patch(
+            "app.modules.catalog.search.service_semantic.generate_embedding",
+            _embed_while_an_admin_switches_it_off,
+        ):
+            facets = await client.get(
+                "/search/facets/",
+                params={"q": _SEMANTIC_ONLY_QUERY},
+                headers=admin_auth_header,
+            )
+    finally:
+        await _set_semantic_search(test_db_session, True)
+
+    assert facets.status_code == 200, facets.text
+    # The query matches nothing lexically.
+    assert facets.json()["record_type"] == {}
 
 
 @pytest.mark.anyio

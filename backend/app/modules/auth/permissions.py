@@ -9,12 +9,18 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, func, select
+from fastapi import HTTPException, status
+from sqlalchemy import ColumnElement, Select, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import admit_next_snapshot
 from app.core.identity import Identity
-from app.modules.auth.models import Role, User, UserRole
+from app.modules.auth.models import ApiKey, Role, User, UserRole
 from app.platform.extensions import get_permission_extension
+from app.platform.request_credential import (
+    api_key_credential,
+    withholds_admin_reads,
+)
 from app.core.permissions import (
     ALL_CAPABILITIES,
     CREATE_LAYERS,
@@ -143,6 +149,78 @@ def user_standing_columns(user_id: Any) -> tuple[ColumnElement, ...]:
         column(User.username, "username"),
         column(User.email, "email"),
         column(User.created_at, "created_at"),
+    )
+
+
+def request_roles(db: AsyncSession, roles: set[str]) -> set[str]:
+    """``roles`` as they judge the request ``db`` serves: one that a publish
+    or map_author key authenticates is judged without the owner's admin role,
+    so the key reads the catalog as its owner would without admin rights."""
+    if withholds_admin_reads(db):
+        roles.discard("admin")
+    return roles
+
+
+async def refresh_caller(db: AsyncSession, user: Identity | None) -> set[str]:
+    """Re-read the caller's roles and standing on ``db`` and return the roles.
+
+    For a request session whose transaction ended mid-request: this runs as
+    the first statement of the next snapshot, so nothing read earlier judges
+    data read after it. A caller whose account, session or API key stopped
+    being valid in between gets 401.
+    """
+    admit_next_snapshot(db)
+    if user is None:
+        return set()
+    key = api_key_credential(db)
+    key_live = (
+        exists()
+        .where(
+            ApiKey.id == key.id,
+            ApiKey.is_active.is_(True),
+            ApiKey.key_epoch == User.key_epoch,
+            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
+        )
+        .label("key_live")
+        if key is not None
+        else None
+    )
+    statement = select(
+        func.array(_role_names(user.id).scalar_subquery()).label("roles"),
+        User.is_active,
+        User.status,
+        User.token_version,
+        User.sessions_revoked_at,
+        *([key_live] if key_live is not None else []),
+    ).where(User.id == user.id)
+    row = (await db.execute(statement)).one_or_none()
+    if row is None:
+        if isinstance(user, User):
+            raise _caller_revoked()
+        return request_roles(db, await get_user_roles(db, user))
+    revoked = (
+        not row.is_active
+        or row.status != "active"
+        or (key_live is not None and not row.key_live)
+    )
+    if key is None and isinstance(user, User):
+        # A session token ends with a token_version bump or a revocation
+        # horizon; an API key outlives both and is judged by key_live.
+        revoked = (
+            revoked
+            or row.token_version != user.token_version
+            or row.sessions_revoked_at != user.sessions_revoked_at
+        )
+    if revoked:
+        raise _caller_revoked()
+    return request_roles(db, set(row.roles))
+
+
+def _caller_revoked() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
     )
 
 

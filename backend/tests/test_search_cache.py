@@ -393,13 +393,13 @@ async def test_build_cache_key_includes_public_app_url():
         user_roles=set(),
         public_api_url="https://api.example.com",
     )
-    key_app_a = search_cache.build_cache_key(
+    key_app_a = search_cache.search_cache_key(
         **base, public_app_url="https://a.example.com"
     )
-    key_app_b = search_cache.build_cache_key(
+    key_app_b = search_cache.search_cache_key(
         **base, public_app_url="https://b.example.com"
     )
-    key_app_a2 = search_cache.build_cache_key(
+    key_app_a2 = search_cache.search_cache_key(
         **base, public_app_url="https://a.example.com"
     )
 
@@ -418,9 +418,9 @@ async def test_build_cache_key_isolates_preferred_languages():
         public_api_url="https://api.example.com",
     )
 
-    key_fr = search_cache.build_cache_key(**base, preferred_languages=("fr",))
-    key_de = search_cache.build_cache_key(**base, preferred_languages=("de",))
-    key_fr_again = search_cache.build_cache_key(**base, preferred_languages=("fr",))
+    key_fr = search_cache.search_cache_key(**base, preferred_languages=("fr",))
+    key_de = search_cache.search_cache_key(**base, preferred_languages=("de",))
+    key_fr_again = search_cache.search_cache_key(**base, preferred_languages=("fr",))
 
     assert key_fr != key_de
     assert key_fr == key_fr_again
@@ -456,7 +456,7 @@ async def test_build_cache_key_never_matches_a_pre_versioned_key():
     ).hexdigest()
     legacy_key = tenant_cache_key(f"catalog:search:search:{legacy_digest}")
 
-    key = search_cache.build_cache_key(
+    key = search_cache.search_cache_key(
         endpoint="search", filters=filters, user_roles=set()
     )
 

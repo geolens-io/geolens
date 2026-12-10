@@ -190,11 +190,16 @@ class TestExtensionApiVersionConstant:
         and ``ProcessingPort`` gains the required
         ``manifest_publication_refusal``.
 
+        v30 makes a GET or HEAD request's session a read-only snapshot, so an
+        extension that writes on it during one fails. ProcessingPort gains the
+        required ``refresh_caller`` and the optional ``embedding`` keyword on
+        ``search_datasets``.
+
         Update this pin, and the note above it, whenever the constant moves.
         """
         from app.platform.extensions.version import EXTENSION_API_VERSION
 
-        assert EXTENSION_API_VERSION == 29
+        assert EXTENSION_API_VERSION == 30
 
 
 class TestCheckExtensionApiVersion:

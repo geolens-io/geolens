@@ -21,6 +21,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.read_snapshot import read_committed_session
 from app.modules.auth.cookies import (
     AUTH_MODE_HEADER,
     clear_sso_exchange_cookie,
@@ -361,6 +362,7 @@ async def build_oauth_client(provider_slug: str, db: AsyncSession) -> tuple:
     "/{provider_slug}/login",
     response_class=RedirectResponse,
     summary="Start OAuth sign-in",
+    dependencies=[Depends(read_committed_session)],
 )
 async def oauth_login(
     provider_slug: str,
@@ -430,7 +432,10 @@ async def oauth_login(
 
 
 @router.get(
-    "/{provider_slug}/callback", response_class=Response, summary="Finish OAuth sign-in"
+    "/{provider_slug}/callback",
+    response_class=Response,
+    summary="Finish OAuth sign-in",
+    dependencies=[Depends(read_committed_session)],
 )
 async def oauth_callback(
     provider_slug: str,

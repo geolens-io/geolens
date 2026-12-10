@@ -242,12 +242,16 @@ class ProcessingPort(Protocol):
         self, session: AsyncSession, record_id: uuid.UUID
     ) -> RecordProtocol | None: ...
 
+    # ``embedding`` (EXTENSION_API_VERSION 29 -> 30) is the query's resolved
+    # embedding, or None for a lexical search; left out, the search resolves it.
     async def search_datasets(
         self,
         session: AsyncSession,
         user: Identity | None,
         user_roles: set[str],
         filters: Any,  # SearchFilters — typed Any; concrete type in app.modules.*
+        *,
+        embedding: Any = ...,
     ) -> tuple[list[DatasetProtocol], int]: ...
 
     def apply_visibility_filter(
@@ -281,6 +285,13 @@ class ProcessingPort(Protocol):
 
     async def get_user_roles(
         self, session: AsyncSession, user: Identity
+    ) -> set[str]: ...
+
+    # REQUIRED (EXTENSION_API_VERSION 29 -> 30): re-read the caller's roles
+    # and standing on ``session`` and return the roles; 401 when the caller's
+    # account, session or API key stopped being valid.
+    async def refresh_caller(
+        self, session: AsyncSession, user: Identity | None
     ) -> set[str]: ...
 
     # A VRT serves its members' pixels to its own audience, which the tile path

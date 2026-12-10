@@ -566,7 +566,10 @@ async def test_export_completion_counts_rows_visible_when_stream_starts(monkeypa
             return False
 
     class RequestSession:
-        async def commit(self):
+        def expunge_all(self):
+            return None
+
+        async def rollback(self):
             return None
 
     async def stream_rows(_session, **_filters):
