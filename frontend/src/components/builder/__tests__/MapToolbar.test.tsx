@@ -57,4 +57,34 @@ describe('MapToolbar plugin controls', () => {
 
     expect(onStyleJsonClick).toHaveBeenCalled();
   });
+
+  it('renders no Table tool unless a handler is given', () => {
+    render(<MapToolbar />);
+
+    expect(screen.queryByTestId('toolbar-attribute-table')).toBeNull();
+  });
+
+  it('Table tool calls its handler and reflects the open state', () => {
+    const onTableClick = vi.fn();
+    const { rerender } = render(<MapToolbar onTableClick={onTableClick} />);
+
+    const tool = screen.getByRole('button', { name: 'Table' });
+    expect(tool).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(tool);
+    expect(onTableClick).toHaveBeenCalledTimes(1);
+
+    rerender(<MapToolbar onTableClick={onTableClick} tableActive />);
+    expect(screen.getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('Table tool stays focusable but inert, with its reason, when unavailable', () => {
+    const onTableClick = vi.fn();
+    render(<MapToolbar onTableClick={onTableClick} tableUnavailableReason="No table here" />);
+
+    const tool = screen.getByRole('button', { name: 'Table' });
+    expect(tool).toHaveAttribute('aria-disabled', 'true');
+    expect(tool).toHaveAccessibleDescription('No table here');
+    fireEvent.click(tool);
+    expect(onTableClick).not.toHaveBeenCalled();
+  });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Hand, Ruler, Layers, FileJson, Keyboard } from 'lucide-react';
+import { Hand, Ruler, Layers, FileJson, Keyboard, Table2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { useEnabledPlugins } from '@/hooks/use-settings';
@@ -25,9 +25,21 @@ import {
 interface MapToolbarProps {
   onStyleJsonClick?: () => void;
   onShortcutsClick?: () => void;
+  /** Opens the attribute table; the button is omitted when this is absent. */
+  onTableClick?: () => void;
+  /** Whether a table is open for the layer the button would target. */
+  tableActive?: boolean;
+  /** Why the table can't open; a non-empty value disables the button. */
+  tableUnavailableReason?: string | null;
 }
 
-export function MapToolbar({ onStyleJsonClick, onShortcutsClick }: MapToolbarProps) {
+export function MapToolbar({
+  onStyleJsonClick,
+  onShortcutsClick,
+  onTableClick,
+  tableActive = false,
+  tableUnavailableReason = null,
+}: MapToolbarProps) {
   const { t } = useTranslation('builder');
   const activePlugins = usePluginStore((s) => s.activePlugins);
   const toggle = usePluginStore((s) => s.toggle);
@@ -157,6 +169,42 @@ export function MapToolbar({ onStyleJsonClick, onShortcutsClick }: MapToolbarPro
                 <TooltipContent side="bottom" className="text-xs">
                   {t('plugins.legend.label', { defaultValue: 'Legend' })}
                   <span className="ms-1.5 font-mono text-2xs text-muted-foreground">L</span>
+                </TooltipContent>
+              </Tooltip>
+            </>
+          )}
+
+          {onTableClick && (
+            <>
+              <div className="w-px h-4 bg-border mx-0.5" />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="toolbar-attribute-table"
+                    // aria-disabled keeps the button focusable so the reason is reachable.
+                    onClick={tableUnavailableReason ? undefined : onTableClick}
+                    aria-disabled={tableUnavailableReason ? true : undefined}
+                    aria-pressed={tableActive}
+                    aria-describedby={tableUnavailableReason ? 'toolbar-table-reason' : undefined}
+                    className={cn(
+                      'flex items-center justify-center h-7 w-7 rounded-md transition-[color,background-color,box-shadow,border-color,opacity] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      tableUnavailableReason
+                        ? 'cursor-not-allowed text-muted-foreground/40'
+                        : tableActive
+                          ? 'cursor-pointer bg-foreground text-background'
+                          : 'cursor-pointer text-muted-foreground hover:bg-accent hover:text-foreground',
+                    )}
+                    aria-label={t('toolbar.table', { defaultValue: 'Table' })}
+                  >
+                    <Table2 className="h-3.5 w-3.5" />
+                    {tableUnavailableReason && (
+                      <span id="toolbar-table-reason" className="sr-only">{tableUnavailableReason}</span>
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="text-xs">
+                  {tableUnavailableReason ?? t('toolbar.table', { defaultValue: 'Table' })}
                 </TooltipContent>
               </Tooltip>
             </>

@@ -1496,6 +1496,7 @@
     "close": "Fermer l'éditeur de couche",
     "tabsLabel": "Onglets de l'éditeur de couche",
     "openAttributeTable": "Ouvrir la table attributaire",
+    "attributeTableShort": "Table",
     "section": {
       "renderAs": "Afficher comme",
       "appearance": "Apparence",
@@ -1589,6 +1590,8 @@
     "mapMessage": "Erreur de carte — rechargez la page pour restaurer l'accès aux tuiles."
   },
   "toolbar": {
+    "table": "Table",
+    "tableUnavailable": "Aucune couche de cette carte n'a de table attributaire",
     "pan": "Déplacer",
     "styleJson": "JSON de style"
   },

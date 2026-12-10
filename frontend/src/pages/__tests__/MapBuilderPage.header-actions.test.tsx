@@ -840,6 +840,8 @@ describe('MapBuilderPage docked attribute table (round 4)', () => {
     mockExpandedLayerId = 'l-trails';
     render(<MapBuilderPage />, { route: '/maps/map-1' });
     const opener = screen.getByTestId('layer-editor-open-attribute-table');
+    // The button names itself visibly, not only through its icon and title.
+    expect(opener).toHaveTextContent('layerEditor.attributeTableShort');
     fireEvent.click(opener);
 
     // Toggle: activating the entry point again closes the table.
@@ -850,6 +852,44 @@ describe('MapBuilderPage docked attribute table (round 4)', () => {
     fireEvent.click(screen.getByTestId('layer-editor-open-attribute-table'));
     fireEvent.click(screen.getByRole('button', { name: 'attributeTableDrawer.close' }));
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('toolbar Table tool opens the selected layer, and a second press closes it and keeps focus on the tool', () => {
+    mockExpandedLayerId = 'l-parcels';
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    const tool = screen.getByTestId('toolbar-attribute-table');
+    fireEvent.click(tool);
+    expectDockedStructure('Parcels');
+
+    fireEvent.click(screen.getByTestId('toolbar-attribute-table'));
+    expect(screen.queryByRole('region', { name: 'Parcels' })).toBeNull();
+
+    fireEvent.click(screen.getByTestId('toolbar-attribute-table'));
+    fireEvent.click(screen.getByRole('button', { name: 'attributeTableDrawer.close' }));
+    expect(document.activeElement).toBe(tool);
+  });
+
+  it('toolbar Table tool falls back to the first layer that can open a table', () => {
+    mockLocalLayers = [
+      makeLayer({ id: 'l-dem', display_name: 'Elevation', is_dem: true }),
+      makeLayer({ id: 'l-trails', display_name: 'Trails' }),
+    ];
+    mockExpandedLayerId = 'l-dem';
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    fireEvent.click(screen.getByTestId('toolbar-attribute-table'));
+
+    expectDockedStructure('Trails');
+  });
+
+  it('toolbar Table tool is disabled with a reason when no layer can open a table', () => {
+    mockLocalLayers = [makeLayer({ id: 'l-dem', display_name: 'Elevation', is_dem: true })];
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    const tool = screen.getByTestId('toolbar-attribute-table');
+    expect(tool).toHaveAttribute('aria-disabled', 'true');
+    expect(tool).toHaveAccessibleDescription('toolbar.tableUnavailable');
+
+    fireEvent.click(tool);
+    expect(screen.queryByRole('region', { name: 'Elevation' })).toBeNull();
   });
 
   it('deleting the open layer returns focus to the first stack row', () => {

@@ -1496,6 +1496,7 @@
     "close": "Cerrar editor de capa",
     "tabsLabel": "Pestañas del editor de capa",
     "openAttributeTable": "Abrir tabla de atributos",
+    "attributeTableShort": "Tabla",
     "section": {
       "renderAs": "Renderizar como",
       "appearance": "Apariencia",
@@ -1589,6 +1590,8 @@
     "mapMessage": "Error de mapa — recarga la página para restaurar el acceso a los tiles."
   },
   "toolbar": {
+    "table": "Tabla",
+    "tableUnavailable": "Ninguna capa de este mapa tiene tabla de atributos",
     "pan": "Desplazar",
     "styleJson": "JSON de estilo"
   },
