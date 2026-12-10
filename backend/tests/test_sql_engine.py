@@ -209,7 +209,10 @@ class TestSqlPrompt:
         validate_sql(f"SELECT count(*) FROM data.a a JOIN data.b b ON {clause}")
 
     @pytest.mark.anyio
-    @pytest.mark.parametrize("lat", [0, 60, 89.5])
+    # At 89.9 the pair reaches further north than `a`, where a degree of
+    # longitude is shorter; the radius covers it only through the
+    # latitude-plus-radius term.
+    @pytest.mark.parametrize("lat", [0, 60, 89.5, 89.9])
     @pytest.mark.parametrize("azimuth", [0, 45, 90])
     async def test_planar_prefilter_keeps_a_pair_the_geography_test_keeps(
         self, test_db_session, lat, azimuth

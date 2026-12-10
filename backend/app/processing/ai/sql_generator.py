@@ -260,7 +260,7 @@ When BOTH sides are points (the schema says geometry(Point, 4326) or geometry(Mu
   ST_DWithin(a.geom_4326, b.geom_4326, <METERS> / (100000.0 * cos(radians(LEAST(90.0, GREATEST(abs(ST_YMin(a.geom_4326)), abs(ST_YMax(a.geom_4326))) + <METERS> / 100000.0)))))
   AND ST_DWithin(a.geom_4326::geography, b.geom_4326::geography, <METERS>)
 
-For a fixed point, <LAT> is its latitude as a number: <METERS> / (100000.0 * cos(radians(LEAST(90.0, abs(<LAT>) + <METERS> / 100000.0)))). The planar test only narrows the candidates and the geography test trims the extras to the exact answer, so never shrink the planar radius.
+For a fixed point against a column of points (never lines or polygons), <LAT> is its latitude as a number: <METERS> / (100000.0 * cos(radians(LEAST(90.0, abs(<LAT>) + <METERS> / 100000.0)))). The planar test only narrows the candidates and the geography test trims the extras to the exact answer, so never shrink the planar radius.
 
 When EITHER side is a line or a polygon, use the geography test alone, with no planar test. PostGIS reads a geography edge as a great-circle arc, which bows toward the pole away from the straight edge the planar test measures, so a long edge (a border along a parallel, a coarse coastline) can put a true match kilometers outside any planar radius. The planar test also cannot see across longitude 180: when the places in the question are near it (Fiji, the Aleutians, Chukotka, the Pacific islands) use the geography test alone there too.
 
