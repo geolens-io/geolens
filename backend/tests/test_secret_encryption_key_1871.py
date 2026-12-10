@@ -5,10 +5,12 @@ Before #1871, `OAuthProvider.client_secret_encrypted` and
 `JWT_SECRET_KEY`, so rotating the JWT secret (the documented response to a
 token leak) made every stored SSO secret undecryptable.
 
-Every key in this module is generated inside the test. Nothing here reads the
-real `.env`, and no key material is printed.
+Every key in this module is either generated inside the test or built from
+the fixed, made-up `_KEY_BYTES`. Nothing here reads the real `.env`, and no
+key material is printed.
 """
 
+import base64
 import pathlib
 import subprocess
 import uuid
@@ -24,9 +26,9 @@ from app.core.config import (
     Settings,
 )
 from app.modules.auth.oauth.encryption import (
-    _get_fernet,
     decrypt_secret,
     encrypt_secret,
+    rotate_secret,
 )
 
 # Mirrors tests/test_config.py's BASE_ENV: every required field as a kwarg, so
@@ -49,6 +51,14 @@ def _make_settings(**overrides) -> Settings:
 
 def _new_key() -> str:
     return Fernet.generate_key().decode()
+
+
+# Fixed bytes whose standard base64 holds both "+" and "/". Every
+# non-canonical shape of them below was accepted by cryptography 50, which
+# decoded keys with the non-validating urlsafe_b64decode, and is refused by
+# cryptography 51.
+_KEY_BYTES = bytes(range(0xE0, 0x100))
+_CANONICAL = base64.urlsafe_b64encode(_KEY_BYTES).decode()
 
 
 @pytest.fixture
@@ -152,18 +162,77 @@ class TestKeyChain:
         with pytest.raises(InvalidToken):
             MultiFernet([Fernet(retiring)]).decrypt(new_ciphertext.encode())
 
-    def test_chain_order_is_dedicated_then_previous_then_legacy(
+    def test_dedicated_key_writes_while_previous_and_legacy_keys_still_read(
         self, monkeypatch, secret_settings
     ):
+        legacy_ciphertext = encrypt_secret("written-under-the-legacy-key")
+        dedicated, previous = _new_key(), _new_key()
         monkeypatch.setattr(
-            secret_settings, "secret_encryption_key", SecretStr(_new_key())
+            secret_settings, "secret_encryption_key", SecretStr(dedicated)
         )
         monkeypatch.setattr(
-            secret_settings, "secret_encryption_key_previous", SecretStr(_new_key())
+            secret_settings, "secret_encryption_key_previous", SecretStr(previous)
         )
+        previous_ciphertext = Fernet(previous).encrypt(b"written-under-previous")
 
-        chain = _get_fernet()
-        assert len(chain._fernets) == 3
+        assert (
+            Fernet(dedicated).decrypt(encrypt_secret("new-value").encode())
+            == b"new-value"
+        )
+        for ciphertext, plaintext in (
+            (previous_ciphertext.decode(), "written-under-previous"),
+            (legacy_ciphertext, "written-under-the-legacy-key"),
+        ):
+            assert decrypt_secret(ciphertext) == plaintext
+            assert (
+                Fernet(dedicated).decrypt(rotate_secret(ciphertext).encode())
+                == plaintext.encode()
+            )
+
+
+class TestKeyShapesAcceptedBefore:
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            _CANONICAL,
+            base64.b64encode(_KEY_BYTES).decode(),
+            _CANONICAL + "\n",
+            _CANONICAL[:10] + " " + _CANONICAL[10:],
+            _CANONICAL + "=",
+            # "8" ends the canonical form; "9" also sets a bit the decode drops.
+            _CANONICAL[:42] + "9=",
+            _CANONICAL[:20] + "=" + _CANONICAL[20:],
+            _CANONICAL + "\u00a0",
+            _CANONICAL[:10] + "\u200b" + _CANONICAL[10:],
+            "\ufeff" + _CANONICAL,
+            "\u201c" + _CANONICAL + "\u201d",
+        ],
+        ids=[
+            "canonical",
+            "standard_alphabet",
+            "trailing_newline",
+            "space_inside",
+            "extra_padding",
+            "nonzero_trailing_bits",
+            "padding_inside",
+            "trailing_nbsp",
+            "zero_width_space_inside",
+            "leading_bom",
+            "smart_quotes",
+        ],
+    )
+    def test_boots_and_keeps_the_same_key_bytes(
+        self, monkeypatch, secret_settings, shape
+    ):
+        booted = _make_settings(secret_encryption_key=shape)
+        monkeypatch.setattr(
+            secret_settings, "secret_encryption_key", booted.secret_encryption_key
+        )
+        same_bytes = Fernet(_CANONICAL)
+
+        stored = same_bytes.encrypt(b"stored-before-the-upgrade").decode()
+        assert decrypt_secret(stored) == "stored-before-the-upgrade"
+        assert same_bytes.decrypt(encrypt_secret("new-value").encode()) == b"new-value"
 
 
 class TestBootGuard:
@@ -206,8 +275,16 @@ class TestBootGuard:
             "0" * 64,
             "not a key at all",
             "A" * 43,
+            _CANONICAL[:-1],
+            _CANONICAL[:-1] + "\u00a0",
         ],
-        ids=["hex_decodes_to_48_bytes", "not_base64", "unpadded_43_chars"],
+        ids=[
+            "hex_decodes_to_48_bytes",
+            "not_base64",
+            "unpadded_43_chars",
+            "unpadded_real_key",
+            "unpadded_with_nbsp",
+        ],
     )
     def test_refuses_a_malformed_key(self, malformed):
         with pytest.raises(ValidationError, match="not a valid Fernet key"):

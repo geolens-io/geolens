@@ -16,6 +16,8 @@ from cryptography.fernet import Fernet, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from app.core.fernet_keys import canonical_fernet_key
+
 
 def _jwt_derived_fernet() -> Fernet:
     from app.core.config import settings
@@ -37,7 +39,7 @@ def _get_fernet() -> MultiFernet:
     from app.core.config import settings
 
     keys = [
-        Fernet(configured.get_secret_value())
+        Fernet(canonical_fernet_key(configured.get_secret_value()))
         for configured in (
             settings.secret_encryption_key,
             settings.secret_encryption_key_previous,

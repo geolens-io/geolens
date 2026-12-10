@@ -17,6 +17,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.auth_settings import AuthSettings
 from app.core.config_ai import ClaudeSettings, OpenAISettings
 from app.core.config_database_sources import DatabaseSourcesSettings
+from app.core.fernet_keys import canonical_fernet_key
 
 
 def reveal(secret: SecretStr | None) -> str | None:
@@ -1206,8 +1207,6 @@ class Settings(
         # Fail here, not at the first SSO login. A bad value in
         # either key is only noticed when someone tries to sign in, and by then
         # the failure looks like a broken identity provider.
-        from cryptography.fernet import Fernet
-
         for name, configured in (
             ("SECRET_ENCRYPTION_KEY", self.secret_encryption_key),
             ("SECRET_ENCRYPTION_KEY_PREVIOUS", self.secret_encryption_key_previous),
@@ -1228,7 +1227,7 @@ class Settings(
                     "stored SSO secret undecryptable." + FERNET_KEY_HINT
                 )
             try:
-                Fernet(raw.encode())
+                canonical_fernet_key(raw)
             except (ValueError, TypeError) as exc:
                 raise ValueError(
                     f"{name} is not a valid Fernet key. It must be url-safe "
