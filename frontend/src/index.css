@@ -590,11 +590,24 @@ html [data-sonner-toaster][data-sonner-theme] {
  * `top-12` (48px) clears the toolbar, matching the PluginHost top-band
  * convention. Scoped via `data-builder-canvas`; ViewerMap keeps `top-2`.
  */
+[data-builder-canvas="true"] {
+  container-type: inline-size;
+}
 [data-builder-canvas="true"] [data-coord-readout="true"] {
   top: 3rem;
-  /* The builder has no right-hand controls, and the default right-14 pulls the
-   * ~233px pill over the left zoom buttons once the map column is ~316px. */
-  right: 2.5rem;
+}
+/* From 800px up there is no rail over the map's right edge, so the pill can sit
+ * closer to it than the viewer's right-14. */
+@media (min-width: 800px) {
+  [data-builder-canvas="true"] [data-coord-readout="true"] {
+    right: 2.5rem;
+  }
+}
+/* A ~260px pill no longer fits beside the zoom buttons in a column this narrow. */
+@container (max-width: 359px) {
+  [data-coord-readout="true"] {
+    display: none;
+  }
 }
 
 /* Globe projection: the space behind the sphere. Nothing inside a MapLibre
