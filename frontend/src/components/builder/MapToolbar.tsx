@@ -27,7 +27,7 @@ interface MapToolbarProps {
   onShortcutsClick?: () => void;
   /** Opens the attribute table; the button is omitted when this is absent. */
   onTableClick?: () => void;
-  /** Whether a table is open for the layer the button would target. */
+  /** Pressed while any layer's attribute table is open, however it was opened. */
   tableActive?: boolean;
   /** Why the table can't open; a non-empty value disables the button. */
   tableUnavailableReason?: string | null;

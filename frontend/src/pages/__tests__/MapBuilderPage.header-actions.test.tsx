@@ -869,6 +869,20 @@ describe('MapBuilderPage docked attribute table (round 4)', () => {
     expect(document.activeElement).toBe(tool);
   });
 
+  it('toolbar Table tool reflects a table opened elsewhere and closing it returns focus to the tool', () => {
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    const tool = screen.getByTestId('toolbar-attribute-table');
+    expect(tool).toHaveAttribute('aria-pressed', 'false');
+
+    openTableViaKebab('l-trails');
+    expect(screen.getByTestId('toolbar-attribute-table')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByTestId('toolbar-attribute-table'));
+    expect(screen.queryByRole('region', { name: 'Trails' })).toBeNull();
+    expect(screen.getByTestId('toolbar-attribute-table')).toHaveAttribute('aria-pressed', 'false');
+    expect(document.activeElement).toBe(tool);
+  });
+
   it('toolbar Table tool falls back to the first layer that can open a table', () => {
     mockLocalLayers = [
       makeLayer({ id: 'l-dem', display_name: 'Elevation', is_dem: true }),

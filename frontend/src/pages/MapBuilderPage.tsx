@@ -2142,7 +2142,10 @@ export function MapBuilderPage() {
               onStyleJsonClick={() => setShowStyleJson(true)}
               onShortcutsClick={() => setShowShortcuts(true)}
               onTableClick={() => {
-                if (attributeTableLayer) handleCloseAttributeTable();
+                if (attributeTableLayer) {
+                  attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
+                  handleCloseAttributeTable();
+                }
                 else if (toolbarTableLayer) handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
               }}
               tableActive={attributeTableLayer !== null}

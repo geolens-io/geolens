@@ -1506,7 +1506,7 @@
     "deleteLayerConfirmCancel": "保留图层",
     "tabsLabel": "图层编辑器标签页",
     "openAttributeTable": "打开属性表",
-    "attributeTableShort": "表格",
+    "attributeTableShort": "属性表",
     "section": {
       "renderAs": "渲染方式",
       "appearance": "外观",
