@@ -482,6 +482,11 @@ class Settings(
     aws_web_identity_token_file: str | None = None
     aws_container_credentials_full_uri: str | None = None
     aws_container_credentials_relative_uri: str | None = None
+    # Operator declaration that this host is an EC2 instance whose instance
+    # profile may reach S3_BUCKET. Counted as ambient credentials without an
+    # IMDS probe: the intent is stated, not detected, and the default keeps
+    # today's behaviour. See .env.example for the bucket policy the role needs.
+    aws_use_instance_profile: bool = False
 
     azure_storage_container: str | None = None
     azure_storage_connection_string: SecretStr | None = (
@@ -1040,16 +1045,18 @@ class Settings(
     def has_ambient_aws_credentials(self) -> bool:
         """True when the runtime supplies AWS credentials the SDKs resolve alone.
 
-        Covers EKS IRSA / Pod Identity (web-identity token) and the ECS/EKS
-        container credential providers. EC2 instance profiles are deliberately
-        NOT probed: detecting one needs an IMDS round trip during settings
-        construction, and a node role broad enough to reach the bucket is not a
-        posture to boot silently into — set the keys, or use IRSA.
+        Covers EKS IRSA / Pod Identity (web-identity token), the ECS/EKS
+        container credential providers, and the operator's explicit
+        AWS_USE_INSTANCE_PROFILE opt-in. That setting is a declaration, not a
+        probe: an EC2 instance profile is never detected here, because that
+        needs an IMDS round trip while settings are built and would silently
+        adopt a node role. Default off; static keys or IRSA stay preferred.
         """
         return bool(
             (self.aws_role_arn and self.aws_web_identity_token_file)
             or self.aws_container_credentials_full_uri
             or self.aws_container_credentials_relative_uri
+            or self.aws_use_instance_profile
         )
 
     @model_validator(mode="after")
@@ -1059,11 +1066,12 @@ class Settings(
             if not self.s3_bucket:
                 missing.append("S3_BUCKET")
             # A static key pair is one of two supported credential sources; the
-            # other is ambient (IRSA/Pod Identity/container credentials),
-            # which S3StorageProvider and derive_gdal_s3_env already support
-            # by omitting explicit key args and leaving boto3/GDAL to resolve
-            # the role themselves. A HALF-configured pair stays an error under
-            # either source -- it is always a mistake.
+            # other is ambient (IRSA/Pod Identity/container credentials, or the
+            # explicit AWS_USE_INSTANCE_PROFILE opt-in), which S3StorageProvider
+            # and derive_gdal_s3_env already support by omitting explicit key
+            # args and leaving boto3/GDAL to resolve the role themselves. A
+            # HALF-configured pair stays an error under either source -- it is
+            # always a mistake.
             if not self.s3_access_key_id and not self.s3_secret_access_key:
                 if not self.has_ambient_aws_credentials:
                     missing.append("S3_ACCESS_KEY_ID")
@@ -1078,7 +1086,7 @@ class Settings(
                     + ", ".join(missing)
                     + " (or ambient AWS credentials: on EKS, annotate the "
                     "ServiceAccount with eks.amazonaws.com/role-arn and leave "
-                    "both keys unset)"
+                    "both keys unset; on EC2, set AWS_USE_INSTANCE_PROFILE=true)"
                 )
         elif self.storage_provider == "azure":
             if not self.azure_storage_container:

@@ -30,6 +30,7 @@ _AMBIENT_AWS_OFF = {
     "aws_web_identity_token_file": None,
     "aws_container_credentials_full_uri": None,
     "aws_container_credentials_relative_uri": None,
+    "aws_use_instance_profile": False,
 }
 
 
@@ -588,6 +589,25 @@ class TestConditionalValidation:
             aws_container_credentials_full_uri="http://169.254.170.23/v1/creds",
         )
         assert s.has_ambient_aws_credentials is True
+
+    def test_s3_instance_profile_opt_in_allows_missing_keys(self):
+        """An operator's explicit declaration stands in for an IMDS probe:
+        with it set, startup validation passes with no static keys."""
+        s = _make_settings(
+            storage_provider="s3",
+            s3_bucket="my-bucket",
+            aws_use_instance_profile=True,
+        )
+        assert s.has_ambient_aws_credentials is True
+        assert s.s3_access_key_id is None
+        assert s.s3_secret_access_key is None
+
+    def test_s3_instance_profile_opt_in_defaults_off(self):
+        """Off is the default: no keys still fail startup validation."""
+        assert _make_settings().has_ambient_aws_credentials is False
+        with pytest.raises(Exception) as exc_info:
+            _make_settings(storage_provider="s3", s3_bucket="my-bucket")
+        assert "S3_ACCESS_KEY_ID" in str(exc_info.value)
 
     def test_s3_role_arn_without_token_file_is_not_ambient(self):
         """Both halves of the web-identity pair are required — a lone
