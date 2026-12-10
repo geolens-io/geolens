@@ -314,6 +314,8 @@ _ALLOWED_POSTGIS_FUNCTIONS: frozenset[str] = frozenset(
         "st_within",
         "st_x",
         "st_y",
+        "st_ymax",
+        "st_ymin",
     }
 )
 

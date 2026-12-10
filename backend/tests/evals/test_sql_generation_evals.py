@@ -356,6 +356,37 @@ async def test_spatial_containment(client, test_db_session, eval_dataset):
     )
 
 
+async def test_point_proximity_join_adds_an_indexable_prefilter(
+    client, test_db_session, eval_dataset
+):
+    """A within-distance question between points must not rely on the
+    geography ST_DWithin alone, which can't use the GiST index and times out
+    on real tables."""
+    # Due east of Harbor Station: Near Station about 900 m away, Edge Station
+    # about 1050 m, inside the padded planar radius (about 1110 m) but outside
+    # the 1000 m the question asks for, so only the geography test leaves it out.
+    stations_table = eval_dataset["layers"][1].dataset_table_name
+    await test_db_session.execute(
+        text(
+            f"INSERT INTO data.{stations_table} (name, geom_4326) VALUES "
+            "('Near Station', ST_SetSRID(ST_MakePoint(-73.99334, 40.651), 4326)), "
+            "('Edge Station', ST_SetSRID(ST_MakePoint(-73.99157, 40.651), 4326))"
+        )
+    )
+    await test_db_session.commit()
+    sql, result = await _ask(
+        test_db_session,
+        eval_dataset,
+        "Which other stations are within 1000 meters of Harbor Station?",
+    )
+    assert re.search(
+        r"\bst_dwithin\s*\(\s*\w+\.geom_4326\s*,|&&", sql, re.IGNORECASE
+    ), f"no index-usable prefilter for a point proximity question:\n{sql}"
+    station_names = {name for name, _ in _STATIONS} | {"Near Station", "Edge Station"}
+    found = {c for c in _cells(result) if isinstance(c, str) and c in station_names}
+    assert found - {"Harbor Station"} == {"Near Station"}, f"got {found}\nSQL: {sql}"
+
+
 async def test_locations_reach_geojson_deterministically(
     client, test_db_session, eval_dataset
 ):
