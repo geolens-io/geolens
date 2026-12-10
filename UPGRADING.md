@@ -484,9 +484,15 @@ the others:
   deactivate it on the admin Users page, which also ends its sessions and API
   keys, then give it a name that marks it with the SQL above, such as
   `alice-unused-1`. Deleting it instead leaves its datasets and jobs with no
-  owner.
+  owner. An account still waiting for approval can't be deactivated: leave it
+  pending and give it a name that marks it with the SQL above.
 
 Run the query again until it returns no rows, then run the upgrade again.
+
+While the upgrade checks for these sets and builds the new indexes it locks
+the accounts table, so sign-ups and changes to accounts wait until it
+finishes. If it can't take the lock within five seconds it stops without
+changing anything; run it again when the deployment is quieter.
 
 ## Change the published default database password
 

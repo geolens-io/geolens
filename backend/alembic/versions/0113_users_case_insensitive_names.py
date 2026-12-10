@@ -15,9 +15,11 @@ the pending migrations in one transaction, so a refusal leaves the schema as
 the previous release left it.
 
 ``catalog.users`` holds one row per account, so the indexes are built inside
-the transaction. A five-second ``lock_timeout`` makes a busy deployment fail
-cleanly instead of queueing account writes behind the lock. 1.36 already
-refuses every write these indexes refuse.
+the transaction. A five-second ``lock_timeout`` bounds only the wait for the
+SHARE lock, so a busy deployment fails cleanly instead of queueing account
+writes behind a waiting lock. Once the lock is held, account writes wait until
+the migration commits, through the duplicate check and the four index builds.
+1.36 already refuses every write these indexes refuse.
 
 Revision ID: 0113_users_case_insensitive_names
 Revises: 0112_cache_generations
