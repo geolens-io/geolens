@@ -64,11 +64,11 @@ def test_prune_drops_only_idle_old_per_session_databases(maintenance):
     )
     try:
         with holder.connect():
-            assert _prune_orphaned_test_databases(conn, prefix=prefix) == []
+            assert _prune_orphaned_test_databases(conn, base_name=prefix) == []
             assert _existing(conn, names) == set(names)
 
             dropped = _prune_orphaned_test_databases(
-                conn, prefix=prefix, min_age_seconds=0
+                conn, base_name=prefix, min_age_seconds=0
             )
 
             assert dropped == [idle]

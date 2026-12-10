@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -813,11 +814,23 @@ def _worker_test_database_name(base_name: str) -> str:
     """
     suffix = uuid.uuid4().hex[:8]
     worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
-    # Reserve space for `_{worker_id}_{suffix}` in the 63-char identifier budget.
-    overhead = len(worker_id) + len(suffix) + 2  # two underscores
-    max_base_len = 63 - overhead
+    return f"{_worker_test_database_stem(base_name, worker_id)}_{worker_id}_{suffix}"
+
+
+def _worker_test_database_stem(base_name: str, worker_id: str) -> str:
+    """The base-name part of a generated name, cut to leave room for the suffix."""
+    # Reserve space for `_{worker_id}_{8 hex}` in the 63-char identifier budget.
+    max_base_len = 63 - (len(worker_id) + 8 + 2)
     safe_base = (base_name or "geolens_test")[:max_base_len].rstrip("_")
-    return f"{safe_base or 'geolens'}_{worker_id}_{suffix}"
+    return safe_base or "geolens"
+
+
+def _is_generated_test_database_name(name: str, base_name: str) -> bool:
+    """True when `_worker_test_database_name(base_name)` could have produced ``name``."""
+    match = re.fullmatch(r"(.+)_(master|gw[0-9]+)_[0-9a-f]{8}", name)
+    return bool(match) and match.group(1) == _worker_test_database_stem(
+        base_name, match.group(2)
+    )
 
 
 def _drop_test_database_if_exists(db_name: str) -> None:
@@ -848,13 +861,13 @@ _ORPHAN_TEST_DB_MIN_AGE_SECONDS = 24 * 60 * 60
 def _prune_orphaned_test_databases(
     conn,
     *,
-    prefix: str,
+    base_name: str,
     min_age_seconds: float = _ORPHAN_TEST_DB_MIN_AGE_SECONDS,
 ) -> list[str]:
     """Drop the per-session test databases that killed runs left behind.
 
-    A database qualifies when its name starts with ``prefix`` and ends in the
-    ``_{worker_id}_{8 hex}`` suffix of `_worker_test_database_name`, nobody is
+    A database qualifies when its name is one `_worker_test_database_name`
+    could generate from ``base_name``, nobody is
     connected to it, and its ``PG_VERSION`` file is older than
     ``min_age_seconds``. Age is the real guard: under NullPool a live run can
     hold no connection between tests, and a stuck run can last hours.
@@ -867,8 +880,7 @@ def _prune_orphaned_test_databases(
         conn.execute(
             text(
                 "SELECT d.datname FROM pg_database AS d "
-                "WHERE starts_with(d.datname, :prefix) "
-                "AND d.datname ~ '_(master|gw[0-9]+)_[0-9a-f]{8}$' "
+                "WHERE d.datname ~ '_(master|gw[0-9]+)_[0-9a-f]{8}$' "
                 "AND d.datname <> current_database() "
                 "AND NOT d.datistemplate "
                 "AND NOT EXISTS ("
@@ -877,13 +889,15 @@ def _prune_orphaned_test_databases(
                 "AND (pg_stat_file('base/' || d.oid || '/PG_VERSION', true)).modification"
                 "  < now() - :min_age * interval '1 second'"
             ),
-            {"prefix": prefix, "min_age": float(min_age_seconds)},
+            {"min_age": float(min_age_seconds)},
         )
         .scalars()
         .all()
     )
     dropped = []
     for name in candidates:
+        if not _is_generated_test_database_name(name, base_name):
+            continue
         try:
             conn.execute(
                 text(f"DROP DATABASE IF EXISTS {_quote_database_identifier(name)}")
@@ -900,7 +914,7 @@ def _prune_orphaned_test_databases_best_effort(base_name: str) -> None:
     )
     try:
         with engine.connect() as conn:
-            _prune_orphaned_test_databases(conn, prefix=base_name or "geolens_test")
+            _prune_orphaned_test_databases(conn, base_name=base_name)
     except Exception:  # broad: housekeeping only; a role without pg_stat_file or an unreachable server must not stop the run
         pass
     finally:
