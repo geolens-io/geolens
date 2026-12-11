@@ -1496,6 +1496,7 @@
     "close": "Layer-Editor schließen",
     "tabsLabel": "Layer-Editor-Tabs",
     "openAttributeTable": "Attributtabelle öffnen",
+    "attributeTableShort": "Tabelle",
     "section": {
       "renderAs": "Darstellung",
       "appearance": "Darstellung",
@@ -1589,6 +1590,8 @@
     "mapMessage": "Kartenfehler – Seite neu laden, um Kachelzugriff wiederherzustellen."
   },
   "toolbar": {
+    "table": "Tabelle",
+    "tableUnavailable": "Keine Ebene dieser Karte hat eine Attributtabelle",
     "pan": "Schwenken",
     "styleJson": "Style-JSON"
   },

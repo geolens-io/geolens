@@ -52,7 +52,7 @@ import {
   BLANK_BASEMAP_ID,
 } from '@/lib/basemap-utils';
 import type { MapLayerResponse, MapSublayerOverride } from '@/types/api';
-import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { canOpenAttributeTable, isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { clearPersistedFolderGroup, getParentGroupId, resolveDropGroupMembership } from '@/components/builder/folder-groups';
 import { SidebarRail } from '@/components/builder/SidebarRail';
 import { LayerEditorPanel, type LayerEditorHandlers } from '@/components/builder/LayerEditorPanel';
@@ -973,8 +973,8 @@ export function MapBuilderPage() {
   );
   // What opened the table, so closing it returns focus there: the layer's
   // kebab trigger on the stack path, the editor's open-attribute-table button
-  // on the editor path.
-  const attributeTableOpenerRef = useRef<{ path: 'stack' | 'editor'; layerId: string } | null>(null);
+  // on the editor path, the Table tool on the toolbar path.
+  const attributeTableOpenerRef = useRef<{ path: 'stack' | 'editor' | 'toolbar'; layerId: string } | null>(null);
   // One focus return per close, whether the ✕, a second activation of the
   // opener, or the layer's removal closed the table.
   const attributeTableWasOpenRef = useRef(false);
@@ -992,7 +992,9 @@ export function MapBuilderPage() {
     attributeTableOpenerRef.current = null;
     requestAnimationFrame(() => {
       const openerEl = opener
-        ? opener.path === 'stack'
+        ? opener.path === 'toolbar'
+          ? document.querySelector<HTMLElement>('[data-testid="toolbar-attribute-table"]')
+          : opener.path === 'stack'
           // Below 1100px the rail replaces the stack rows.
           ? document
             .getElementById(`stack-row-${opener.layerId}`)
@@ -1010,7 +1012,7 @@ export function MapBuilderPage() {
   // A second activation of the same entry point closes the table; a different
   // layer's activation replaces it.
   const handleOpenAttributeTable = useCallback(
-    (layerId: string, path: 'stack' | 'editor' = 'stack') => {
+    (layerId: string, path: 'stack' | 'editor' | 'toolbar' = 'stack') => {
       if (attributeTableLayerId === layerId) {
         handleCloseAttributeTable();
         return;
@@ -1020,6 +1022,14 @@ export function MapBuilderPage() {
     },
     [attributeTableLayerId, handleCloseAttributeTable],
   );
+
+  // The toolbar's Table tool targets the selected layer, else the first layer
+  // that can open a table; the drawer's own picker switches from there.
+  const toolbarTableLayer = useMemo(() => {
+    const selected = layers.localLayers.find((l) => l.id === layers.expandedLayerId);
+    if (selected && canOpenAttributeTable(selected)) return selected;
+    return layers.localLayers.find(canOpenAttributeTable) ?? null;
+  }, [layers.localLayers, layers.expandedLayerId]);
 
   // Clearing on any navigation away from the panel keeps a later ordinary
   // opening from remounting the form with stale handoff params.
@@ -2131,6 +2141,22 @@ export function MapBuilderPage() {
             <MapToolbar
               onStyleJsonClick={() => setShowStyleJson(true)}
               onShortcutsClick={() => setShowShortcuts(true)}
+              onTableClick={() => {
+                if (attributeTableLayer) {
+                  attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
+                  handleCloseAttributeTable();
+                }
+                else if (toolbarTableLayer) {
+                  // The narrow-screen editor sheet would cover the features the table fits to.
+                  // Not handleCloseEditor: it moves focus to the layer's row, and the Table tool keeps it.
+                  if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
+                  handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
+                }
+              }}
+              tableActive={attributeTableLayer !== null}
+              tableUnavailableReason={toolbarTableLayer
+                ? null
+                : t('toolbar.tableUnavailable', { defaultValue: 'No layer on this map has an attribute table' })}
             />
             {isEditorHidden && (
               // In phone landscape the buttons would run down over the attribution

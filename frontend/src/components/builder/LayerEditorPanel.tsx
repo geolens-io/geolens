@@ -402,9 +402,10 @@ export const LayerEditorPanel = memo(function LayerEditorPanel({
               onClick={() => onOpenAttributeTable(layer.id)}
               aria-label={t('layerEditor.openAttributeTable', { defaultValue: 'Open attribute table' })}
               title={t('layerEditor.openAttributeTable', { defaultValue: 'Open attribute table' })}
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--surface-2)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-[var(--surface-2)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Table2 className="h-4 w-4" aria-hidden="true" />
+              {t('layerEditor.attributeTableShort', { defaultValue: 'Table' })}
             </button>
           )}
           <button
