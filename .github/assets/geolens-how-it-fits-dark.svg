@@ -5,6 +5,7 @@
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6e7681"/></marker>
     <marker id="ahp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#40a9ff"/></marker>
   </defs>
+  <rect id="bg" x="-14" y="-14" width="928" height="508" rx="8" fill="#0d1117"/>
   <path d="M450.0 200 V174" stroke="#40a9ff" stroke-width="2" fill="none" marker-end="url(#ahp)"/>
   <path d="M450.0 286 V312" stroke="#40a9ff" stroke-width="2" fill="none" marker-end="url(#ahp)"/>
   <path d="M214 95.0 H322 Q330 95.0 330 103.0 V375.0 Q330 383.0 322 383.0 H214" stroke="#6e7681" stroke-width="1.5" fill="none"/>

@@ -106,10 +106,12 @@ verifying the script, building from source and running in production.
 
 ## How it fits together
 
+<a href=".github/assets/geolens-how-it-fits.svg">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/geolens-how-it-fits-dark.svg">
   <img src=".github/assets/geolens-how-it-fits.svg" alt="Diagram of how data flows through GeoLens. Files (GeoPackage, Shapefile, GeoParquet, GeoTIFF, COPC, 3D Tiles) are uploaded, PostGIS tables are served in place and SQL Server tables imported, ArcGIS, WFS and OGC API Features services are imported and refreshed, and remote STAC assets are referenced, all into the GeoLens catalog. The catalog feeds the map builder, which shares maps to browsers and embeds, and the open APIs (the REST API, OGC API, STAC, DCAT, tiles). QGIS, ArcGIS and CesiumJS, code in curl, Python, TypeScript or DuckDB, and AI agents through MCP read and query the data from those APIs, and agents can also build maps." width="100%">
 </picture>
+</a>
 
 ## One catalog for scattered data
 
