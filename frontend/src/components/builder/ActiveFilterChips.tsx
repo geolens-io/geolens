@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Filter, X } from 'lucide-react';
 import type { FilterSpecification } from 'maplibre-gl';
@@ -79,6 +79,7 @@ function formatValue(val: unknown): string {
 export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsProps) {
   const { t } = useTranslation('builder');
   const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   const chips = useMemo<FilterChip[]>(() => {
     const result: FilterChip[] = [];
@@ -105,13 +106,23 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     // pointer-events-none for map-drag passthrough; the inner column restores
     // pointer-events-auto for scroll.
     <div className="pointer-events-none">
-      <div className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto">
+      <div
+        className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto"
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !open) return;
+          // Handled here, so the map's own Escape (ending a measurement) leaves it alone.
+          e.preventDefault();
+          setOpen(false);
+          toggleRef.current?.focus();
+        }}
+      >
         <button
+          ref={toggleRef}
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          aria-label={t('filters.toggle', { defaultValue: 'Show or hide active filters' })}
-          className="inline-flex items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs shadow-sm backdrop-blur-sm transition-colors hover:bg-accent"
+          aria-label={t('filters.summary', { count: chips.length })}
+          className="inline-flex items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs shadow-sm backdrop-blur-sm transition-colors hover:bg-accent pointer-coarse:min-h-11"
         >
           <Filter className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium text-foreground">
@@ -136,8 +147,8 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
               <button
                 type="button"
                 onClick={() => onClearFilter(chip.layerId)}
-                className="flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-destructive/20 hover:text-destructive"
-                aria-label={t('filters.clear', { defaultValue: 'Clear filter' })}
+                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-destructive/20 hover:text-destructive pointer-coarse:size-11"
+                aria-label={t('filters.clearLayer', { layer: chip.layerName })}
               >
                 <X className="h-2.5 w-2.5" />
               </button>

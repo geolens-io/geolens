@@ -408,7 +408,8 @@
     "title": "Filtros",
     "layerTitle": "Filtro de capa",
     "clearAll": "Borrar todo",
-    "toggle": "Mostrar u ocultar filtros activos",
+    "summary_one": "Filtros, {{count}} activo",
+    "summary_other": "Filtros, {{count}} activos",
     "thisLayer": "esta capa",
     "scopeHelp": "Se aplica solo a {{layer}}. Las capas duplicadas del mismo dataset conservan filtros separados y la salida pública sigue el filtro de capa guardado.",
     "noColumns": "Esta capa no tiene columnas filtrables.",
@@ -433,7 +434,7 @@
       "exists": "existe"
     },
     "removeCondition": "Eliminar condición",
-    "clear": "Borrar filtro",
+    "clearLayer": "Borrar el filtro de {{layer}}",
     "combinator": "Condición de coincidencia"
   },
   "labels": {
