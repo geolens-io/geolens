@@ -250,6 +250,37 @@ async def test_a_publisher_who_signed_out_meanwhile_publishes_no_map(
     )
 
 
+async def test_a_publish_key_run_outlives_its_owner_signing_out(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session: AsyncSession,
+    at_recheck,  # noqa: F811
+) -> None:
+    """A run sent with a key is judged on the key, whatever becomes of the
+    sessions its owner holds elsewhere."""
+    editor, _ = await _person(client, test_db_session, admin_auth_header)
+    dataset_id = await _manifest_dataset(test_db_session, editor.id)
+    await _as_publish_key(test_db_session, editor)
+    signed_in = await test_db_session.get(User, editor.id)
+    key = f"recheck-{uuid.uuid4().hex[:8]}"
+
+    judged = at_recheck(
+        update(User)
+        .where(User.id == editor.id)
+        .values(token_version=User.token_version + 1)
+    )
+    [result] = (
+        await _apply(
+            test_db_session,
+            signed_in,
+            _manifest_map(key, _manifest_layer(dataset_id=str(dataset_id))),
+        )
+    ).maps
+
+    assert judged()
+    assert result.action == "create", result
+
+
 async def test_an_owner_who_left_the_group_meanwhile_cannot_share_their_map_with_it(
     client: AsyncClient,
     admin_auth_header: dict,

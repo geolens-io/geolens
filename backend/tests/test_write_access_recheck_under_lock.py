@@ -407,32 +407,42 @@ async def test_dataset_lock_judges_the_session_or_key_the_writer_came_with(
         assert await _refused(write) == refused
 
 
-async def test_owner_patch_is_refused_when_they_sign_out_mid_request(
+@pytest.mark.parametrize("credential", ["session", "key"])
+async def test_owner_patch_is_refused_when_its_session_or_key_ends_mid_request(
     client: AsyncClient,
     test_db_session: AsyncSession,
     people: dict,
     monkeypatch: pytest.MonkeyPatch,
+    credential: str,
 ) -> None:
-    owner_headers, owner_id = people["owner"]
+    headers, owner_id = people["owner"]
     dataset = await create_dataset(test_db_session, created_by=owner_id)
     dataset_id, record_id = dataset.id, dataset.record_id
+    ended = (
+        update(User)
+        .where(User.id == owner_id)
+        .values(token_version=User.token_version + 1)
+    )
+    if credential == "key":
+        made = await client.post(
+            "/auth/api-keys/", json={"name": "writer", "scope": "full"}, headers=headers
+        )
+        assert made.status_code == 201, made.text
+        headers = {"X-Api-Key": made.json()["key"]}
+        ended = update(ApiKey).where(ApiKey.user_id == owner_id).values(is_active=False)
     original = datasets_router.check_public_visibility_allowed
 
     # Runs after the handler's write guard and before it locks the rows.
-    async def sign_out_then_continue(db, user, visibility, **kwargs):
-        await test_db_session.execute(
-            update(User)
-            .where(User.id == owner_id)
-            .values(token_version=User.token_version + 1)
-        )
+    async def end_then_continue(db, user, visibility, **kwargs):
+        await test_db_session.execute(ended)
         await test_db_session.commit()
         return await original(db, user, visibility, **kwargs)
 
     monkeypatch.setattr(
-        datasets_router, "check_public_visibility_allowed", sign_out_then_continue
+        datasets_router, "check_public_visibility_allowed", end_then_continue
     )
     resp = await client.patch(
-        f"/datasets/{dataset_id}", json={"title": "renamed"}, headers=owner_headers
+        f"/datasets/{dataset_id}", json={"title": "renamed"}, headers=headers
     )
 
     assert resp.status_code == 401, resp.text
