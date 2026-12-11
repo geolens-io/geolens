@@ -541,6 +541,25 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     expect(topLeft().style.maxHeight).toBe('100px');
   });
 
+  it('keeps the filter chips in place as a panel opens and closes', () => {
+    usePluginStore.getState().close(PLUGIN_A_ID);
+    const ctx = { ...testCtx, mapInstance: fakeMap(800, 24, 97) };
+    const column = toolColumn(136, 223);
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return (
+        <PluginHost byAnchor={byAnchor} ctx={ctx} toolColumn={column} topLeftSlot={<button type="button">Filters</button>} />
+      );
+    }
+    render(<Host />);
+    const slot = () => document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!;
+    expect(slot().style.left).toBe('49px');
+    act(() => usePluginStore.getState().open(PLUGIN_A_ID));
+    expect(slot().style.left).toBe('49px');
+    act(() => usePluginStore.getState().close(PLUGIN_A_ID));
+    expect(slot().style.left).toBe('49px');
+  });
+
   it('rests below the slot without a tool column', () => {
     renderIn(800, null);
     expect(topLeft().style.top).toBe('40px');

@@ -132,9 +132,8 @@ interface PluginHostProps {
 }
 
 interface FlyoutPlacement {
-  /** Offsets from the map's top and left edges. */
+  /** Offset from the map's top edge. */
   top: number;
-  left: number;
   /** The opener's id, when the first panel was opened from a map tool. */
   openerId: string | null;
   /** Distance from the anchor's top to the opener's middle. */
@@ -142,9 +141,9 @@ interface FlyoutPlacement {
 }
 
 /**
- * Where the top-left anchor goes: right of the tool column, level with the
- * tool that opened its first panel where there is room, never above `minTop`,
- * and raised so the anchor ends `bottomReserve` px above the map's bottom.
+ * Top of the top-left anchor: level with the tool that opened its first panel
+ * where there is room, never above `minTop`, and raised so the anchor ends
+ * `bottomReserve` px above the map's bottom.
  */
 function useFlyoutPlacement(
   anchor: HTMLElement | null,
@@ -155,19 +154,19 @@ function useFlyoutPlacement(
   map: MaplibreMap | null,
 ): FlyoutPlacement {
   const [placement, setPlacement] = useState<FlyoutPlacement>({
-    top: minTop, left: DEFAULT_LEFT_PX, openerId: null, caretTop: null,
+    top: minTop, openerId: null, caretTop: null,
   });
   useLayoutEffect(() => {
     const container = map?.getContainer();
     const update = (next: FlyoutPlacement) =>
       setPlacement((prev) =>
-        prev.top === next.top && prev.left === next.left && prev.openerId === next.openerId &&
+        prev.top === next.top && prev.openerId === next.openerId &&
         prev.caretTop === next.caretTop
           ? prev
           : next,
       );
     if (!anchor || !container || typeof ResizeObserver === 'undefined') {
-      update({ top: minTop, left: DEFAULT_LEFT_PX, openerId: null, caretTop: null });
+      update({ top: minTop, openerId: null, caretTop: null });
       return undefined;
     }
     const measure = () => {
@@ -177,10 +176,8 @@ function useFlyoutPlacement(
             (el) => el.dataset.toolPlugin === pluginId,
           )
         : undefined;
-      const columnRight = toolColumn ? toolColumn.getBoundingClientRect().right - origin.left : 0;
-      const left = columnRight > 0 ? columnRight + CALLOUT_GAP_PX : DEFAULT_LEFT_PX;
       if (!opener?.id) {
-        update({ top: minTop, left, openerId: null, caretTop: null });
+        update({ top: minTop, openerId: null, caretTop: null });
         return;
       }
       const rect = opener.getBoundingClientRect();
@@ -190,7 +187,6 @@ function useFlyoutPlacement(
       const caret = level + rect.height / 2 - top;
       update({
         top,
-        left,
         openerId: opener.id,
         caretTop: caret >= CARET_INSET_PX && caret <= anchor.offsetHeight - CARET_INSET_PX ? caret : null,
       });
@@ -257,7 +253,9 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
     ? Math.max(topLeftBottom, slotBottom)
     : Math.max(corner?.controlsBottom ?? 0, topLeftBottom, slotBottom, column?.bottom ?? 0);
   // Also clear of the phone layout's panel buttons on the right (`end-2`, 44px + padding).
-  const besideColumn = { left: flyout.left, maxWidth: `calc(100% - ${flyout.left + RIGHT_CLEARANCE_PX}px)` };
+  // Measured from the column whether or not a panel is open, so the chips stay put.
+  const left = column ? column.right + CALLOUT_GAP_PX : DEFAULT_LEFT_PX;
+  const besideColumn = { left, maxWidth: `calc(100% - ${left + RIGHT_CLEARANCE_PX}px)` };
   return (
     <>
       {topLeftSlot != null && (
