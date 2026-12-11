@@ -118,9 +118,10 @@ export function MapToolbar({
   }, [activePlugins, close, legendActive, legendPlugin, measureActive, measurementPlugin, onTableClick,
     tableActive, tableUnavailableReason, toggle, t]);
 
-  // The roving tab stop; clamped when a tool goes away.
-  const [focusIndex, setFocusIndex] = useState(0);
-  const tabStop = Math.min(focusIndex, tools.length - 1);
+  // The roving tab stop, kept by tool so tools arriving later don't move it;
+  // back on the first tool if its tool goes away.
+  const [focusId, setFocusId] = useState('pan');
+  const tabStop = Math.max(0, tools.findIndex((tool) => tool.id === focusId));
 
   function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const last = tools.length - 1;
@@ -132,7 +133,7 @@ export function MapToolbar({
               : null;
     if (next === null) return;
     e.preventDefault();
-    setFocusIndex(next);
+    setFocusId(tools[next].id);
     e.currentTarget.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
   }
 
@@ -183,7 +184,7 @@ export function MapToolbar({
                 data-testid={tool.testId}
                 data-tool-plugin={tool.pluginId}
                 tabIndex={index === tabStop ? 0 : -1}
-                onFocus={() => setFocusIndex(index)}
+                onFocus={() => setFocusId(tool.id)}
                 // aria-disabled keeps the tool focusable so its reason is reachable.
                 onClick={tool.unavailableReason ? undefined : tool.onClick}
                 aria-disabled={tool.unavailableReason ? true : undefined}

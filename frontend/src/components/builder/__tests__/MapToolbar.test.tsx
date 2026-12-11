@@ -87,6 +87,22 @@ describe('MapToolbar plugin controls', () => {
     expect(legend).toHaveFocus();
   });
 
+  it('keeps the tab stop on the focused tool when plugin tools arrive', async () => {
+    const user = userEvent.setup();
+    mockEnabledPlugins.value = [];
+    const { rerender } = render(<MapToolbar onTableClick={vi.fn()} />);
+    screen.getByRole('button', { name: 'Table' }).focus();
+
+    mockEnabledPlugins.value = null;
+    rerender(<MapToolbar onTableClick={vi.fn()} />);
+    const table = screen.getByRole('button', { name: 'Table' });
+    expect(table).toHaveFocus();
+    expect(table.tabIndex).toBe(0);
+
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: 'Pan' })).toHaveFocus();
+  });
+
   it('marks the Measure and Legend tools as the openers of their panels', () => {
     render(<MapToolbar />);
 
