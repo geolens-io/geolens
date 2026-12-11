@@ -191,16 +191,20 @@ async def test_a_manifest_add_moves_updated_at(
     assert (await _times(collection.id))[1] > _PINNED
 
 
-@pytest.mark.parametrize(("revoked", "code"), [(True, "A033"), (False, None)])
+@pytest.mark.parametrize(
+    ("revoked", "member_before", "code"),
+    [(True, False, "A033"), (True, True, "A033"), (False, False, None)],
+)
 async def test_a_publish_jobs_add_is_judged_on_the_key_that_queued_it(
     client: AsyncClient,
     admin_auth_header: dict,
     test_db_session,
     revoked: bool,
+    member_before: bool,
     code: str | None,
 ) -> None:
     """The job adds as its submitter and the publish key the run was queued
-    with; a key revoked since leaves the collection as it was."""
+    with; a key revoked since leaves the collection's members as they were."""
     _, owner_id = await create_user(client, admin_auth_header, "editor")
     owner = await test_db_session.get(User, uuid.UUID(owner_id))
     collection = Collection(
@@ -209,12 +213,16 @@ async def test_a_publish_jobs_add_is_judged_on_the_key_that_queued_it(
     test_db_session.add(collection)
     await test_db_session.commit()
     member = await create_dataset(test_db_session, created_by=owner.id)
+    if member_before:
+        await add_datasets_to_collection(
+            test_db_session, collection.id, [member.id], owner.id
+        )
     key = await stored_api_key(test_db_session, owner)
     if revoked:
         await test_db_session.execute(
             sa.update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
         )
-        await test_db_session.commit()
+    await test_db_session.commit()
     submitter = await load_submitter(test_db_session, owner.id)
 
     with acting_with(test_db_session, key):
@@ -224,7 +232,8 @@ async def test_a_publish_jobs_add_is_judged_on_the_key_that_queued_it(
     await test_db_session.commit()
 
     assert answer == code
-    assert await _members(collection.id) == (set() if revoked else {member.id})
+    kept = member_before or not revoked
+    assert await _members(collection.id) == ({member.id} if kept else set())
 
 
 async def test_deleting_a_member_moves_each_of_its_collections(

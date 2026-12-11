@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, event, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
@@ -366,6 +366,7 @@ async def test_bulk_delete_reports_a_refusal_under_the_lock_per_item(
     [
         (False, "signed_out", 401),
         (True, "key_revoked", 401),
+        (True, "key_expired", 401),
         # A key outlives its owner's sessions.
         (True, "signed_out", None),
         (False, None, None),
@@ -398,6 +399,13 @@ async def test_dataset_lock_judges_the_session_or_key_the_writer_came_with(
         await test_db_session.execute(
             update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
         )
+    elif change == "key_expired":
+        # After the writer's transaction began, which the guard's reads did.
+        await test_db_session.execute(
+            update(ApiKey)
+            .where(ApiKey.id == key.id)
+            .values(expires_at=func.clock_timestamp())
+        )
     await test_db_session.commit()
 
     write = lock_catalog_rows_for_write(request_session, dataset)
@@ -407,7 +415,7 @@ async def test_dataset_lock_judges_the_session_or_key_the_writer_came_with(
         assert await _refused(write) == refused
 
 
-@pytest.mark.parametrize("credential", ["session", "key"])
+@pytest.mark.parametrize("credential", ["session", "key", "key_expiry"])
 async def test_owner_patch_is_refused_when_its_session_or_key_ends_mid_request(
     client: AsyncClient,
     test_db_session: AsyncSession,
@@ -423,13 +431,21 @@ async def test_owner_patch_is_refused_when_its_session_or_key_ends_mid_request(
         .where(User.id == owner_id)
         .values(token_version=User.token_version + 1)
     )
-    if credential == "key":
+    if credential != "session":
         made = await client.post(
             "/auth/api-keys/", json={"name": "writer", "scope": "full"}, headers=headers
         )
         assert made.status_code == 201, made.text
         headers = {"X-Api-Key": made.json()["key"]}
-        ended = update(ApiKey).where(ApiKey.user_id == owner_id).values(is_active=False)
+        ended = (
+            update(ApiKey)
+            .where(ApiKey.user_id == owner_id)
+            .values(
+                {"is_active": False}
+                if credential == "key"
+                else {"expires_at": func.clock_timestamp()}
+            )
+        )
     original = datasets_router.check_public_visibility_allowed
 
     # Runs after the handler's write guard and before it locks the rows.

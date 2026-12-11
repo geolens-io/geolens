@@ -62,15 +62,19 @@ and releases use semantic versioning.
   later, leaves the dataset's groups as they were, with warning A058;
   publishing again shares it. A publish job whose publish key was revoked
   after the run was queued still publishes the dataset; it leaves the groups
-  as they were with A058 and now also leaves the dataset out of the
-  manifest's collection, with warning A033. A manifest map whose publisher's
+  as they were with A058 and now also leaves the manifest's collection as
+  it was, with warning A033: a dataset not yet in the collection is not
+  added, and one already in it stays. A manifest map whose publisher's
   account stays held for two seconds is not written, and its message names
   the account.
   A dataset, record, collection or story write whose caller's account,
   session or API key ended while it waited for its rows gets the same 401;
-  an ended account got 403, and an ended session or key went ahead. A map
-  copy answers 409 `Another change to this map is in progress. Retry
-  shortly.` when another write holds its source map for two seconds.
+  an ended account got 403, and an ended session or key went ahead. An API
+  key that expires while a write waits is refused the same way. A map copy
+  answers 409 `Another change to this map is in progress. Retry shortly.`
+  when its source map is held for two seconds by a delete of that map or by
+  a write or clearing of its thumbnail or share image. Saves of the source
+  map and its layers do not hold a copy up.
   `EXTENSION_API_VERSION` moves from 30 to 31:
   `ProcessingPort` gains the required `recheck_after_locks`.
 

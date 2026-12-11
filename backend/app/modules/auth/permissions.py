@@ -209,7 +209,12 @@ def _credential_live(
                 ApiKey.scope == key.scope,
                 ApiKey.is_active.is_(True),
                 ApiKey.key_epoch == User.key_epoch,
-                or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
+                # Not now(): that is when the transaction began, and a key
+                # can run out while the transaction waits for a row.
+                or_(
+                    ApiKey.expires_at.is_(None),
+                    ApiKey.expires_at > func.statement_timestamp(),
+                ),
             )
         )
     elif session_token is not None:
