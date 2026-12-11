@@ -49,6 +49,20 @@ describe('LegendClassesList', () => {
     expect(label).toHaveAttribute('title', long);
   });
 
+  it('prints no colour heading for a classification with no column to name', () => {
+    render(
+      <LegendClassesList
+        geometryType="Point"
+        classes={[
+          { mode: 'graduated', target: 'radius', title: 'Magnitude', items: [{ color: '#ef4444', size: 4 }], breaks: [6] },
+          { mode: 'categorical', target: 'color', title: '', items: [{ color: '#fde725', label: 'a: x' }], breaks: [] },
+        ]}
+      />,
+    );
+    expect(screen.queryByText(/Color:/)).not.toBeInTheDocument();
+    expect(screen.getByText('a: x')).toBeInTheDocument();
+  });
+
   it('labels graduated classes by break range and titles only a following colour classification', () => {
     const { container } = render(
       <LegendClassesList
