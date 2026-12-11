@@ -563,8 +563,9 @@ describe('PluginHost top-left panels beside the map tool column', () => {
 
   it.each([
     [1200, '10px'],
-    [441, '10px'],
-    [440, '40px'],
+    [461, '10px'],
+    [460, '40px'],
+    [441, '40px'],
     [360, '40px'],
     [359, '10px'],
   ])('puts the filter chips level with Zoom in unless the readout covers them (%ipx map)', (width, top) => {

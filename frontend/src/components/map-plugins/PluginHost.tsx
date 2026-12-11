@@ -42,9 +42,9 @@ const SLOT_TOP_PX = 10;
 // Below the coordinate readout's row (index.css: top 10px, right 2.5rem).
 const READOUT_ROW_BOTTOM_PX = 40;
 // Map widths where the readout shows (it hides at 359px and under) yet its
-// ~260px pill reaches the chips' x range beside the column, so the chips drop
-// below its row.
-const READOUT_OVER_SLOT = { min: 360, max: 440 };
+// pill (up to ~265px) reaches the chips' x range beside the column, so the
+// chips drop below its row.
+const READOUT_OVER_SLOT = { min: 360, max: 460 };
 // The readout shows only from Tailwind's `sm` breakpoint (MapCoordReadout).
 const READOUT_MIN_VIEWPORT_PX = 640;
 
