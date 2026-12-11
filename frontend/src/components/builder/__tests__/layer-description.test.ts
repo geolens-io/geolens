@@ -217,6 +217,46 @@ describe('clusterTileFilter', () => {
   });
 });
 
+describe('server cluster with a filter that cannot be sent', () => {
+  const draw = (filter: FilterSpecification | null) => {
+    const layer = toSyncInput(savedLayer({ ...SAVED_LAYERS.serverCluster, filter } as Partial<MapLayerResponse>));
+    return describeLayers([layer], RENDER_CONTEXTS.builder).layers[0].drawsAs;
+  };
+
+  it('draws points, not bubbles, when the filter has no CQL2 form', () => {
+    expect(draw(['any'] as FilterSpecification)).toBe('circle');
+  });
+
+  it('keeps server bubbles for a filter the tile URL carries', () => {
+    expect(draw(NUMERIC_FILTER)).toBe('cluster');
+    expect(draw(null)).toBe('cluster');
+  });
+});
+
+describe('server cluster tile URL against the request line', () => {
+  const columns = Array.from({ length: 40 }, (_, i) => `a_rather_long_attribute_column_name_${i}_xxxxxxxxxxxxxxxxxxxx`);
+  const urlFor = (valueLength: number) => {
+    const layer = toSyncInput(savedLayer({
+      ...SAVED_LAYERS.serverCluster,
+      // Multi-byte characters keep the JSON under the route's cap while the encoded URL grows.
+      filter: ['in', ['get', 'kind'], ['literal', ['水'.repeat(valueLength)]]],
+      paint: { 'circle-color': ['coalesce', ...columns.map((c) => ['get', c])], 'circle-radius': 6 },
+    } as Partial<MapLayerResponse>));
+    const { sources, layers } = describeLayers([layer], RENDER_CONTEXTS.builder);
+    const source = sources.values().next().value as { tiles: string[] };
+    return { drawsAs: layers[0].drawsAs, url: source.tiles[0] };
+  };
+
+  it('never draws bubbles from a URL that lost the filter', () => {
+    const results = Array.from({ length: 30 }, (_, i) => urlFor(1400 + i * 15));
+    for (const { drawsAs, url } of results) {
+      if (drawsAs === 'cluster') expect(url).toContain('filter=');
+    }
+    expect(results.some((r) => r.drawsAs === 'cluster')).toBe(true);
+    expect(results.some((r) => r.drawsAs === 'circle')).toBe(true);
+  });
+});
+
 describe('raster source minzoom', () => {
   const rasterContext = (layer: MapLayerResponse, minzoom: number): RenderContext => ({
     ...RENDER_CONTEXTS.builder,

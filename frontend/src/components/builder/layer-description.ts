@@ -259,9 +259,19 @@ function zoomRange(layout: Record<string, unknown>): ZoomRange | null {
   };
 }
 
+// Server cluster bubbles count every point the tile holds, so a layer filter that
+// cannot travel in the tile URL would leave them counting points the layer hides.
+// Such a layer draws plain points instead. The URL is measured with no tile
+// columns, the shortest it can get.
+function clusterTilesCarryFilter(layer: ClusterTileLayer, tileBaseUrl: string): boolean {
+  const routed = clusterTileFilter(layer, tileBaseUrl, []);
+  return !('omitted' in routed) || routed.omitted === 'none';
+}
+
 function canDrawCluster(layer: SyncLayerInput, ctx: RenderContext) {
   const { kind } = getClusterSourceStrategy(layer);
-  return kind === 'server-tile' || (kind === 'bounded-geojson' && ctx.boundedGeoJson.has(layer.id));
+  if (kind === 'server-tile') return clusterTilesCarryFilter(layer, tileBaseUrlFor(ctx.tileBaseUrl, ctx.origin));
+  return kind === 'bounded-geojson' && ctx.boundedGeoJson.has(layer.id);
 }
 
 function drawsAs(layer: SyncLayerInput, ctx: RenderContext): LayerAdapter['type'] {
@@ -471,7 +481,7 @@ function vectorSource(
   let colsOnly = leanAllowed;
   if (!fits(cols, leanAllowed)) {
     colsOnly = false;
-    if (fitsTileRequestLine(tileUrl(probe, required, false))) {
+    if (fits(required, false)) {
       tileCols = required;
     } else {
       tileCols = [];

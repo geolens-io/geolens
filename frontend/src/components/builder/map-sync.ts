@@ -833,7 +833,14 @@ function ensureVectorSource(
   const geoJsonClusterSourceOptionsChanged = canUseBoundedCluster
     && currentSource?.type === 'geojson'
     && currentClusterSignature !== desiredClusterSignature;
-  if (currentSource && (currentSource.type !== source.type || geoJsonClusterSourceOptionsChanged)) {
+  // A vector source's maxzoom differs between clustered and plain tiles, and MapLibre can't change it in place.
+  const configuredMaxzoom = currentSource ? sourceSpec(currentSource).maxzoom : undefined;
+  const vectorMaxzoomChanged = source.type === 'vector'
+    && currentSource?.type === 'vector'
+    // The live value reads 22 until the source's first load, so compare what it was configured with.
+    && configuredMaxzoom !== undefined
+    && configuredMaxzoom !== source.maxzoom;
+  if (currentSource && (currentSource.type !== source.type || geoJsonClusterSourceOptionsChanged || vectorMaxzoomChanged)) {
     removeKnownVectorLayers(map, layerId, layer.id, prefix);
     // MapLibre refuses to remove a source another layer still draws from, such
     // as a feature highlight.
