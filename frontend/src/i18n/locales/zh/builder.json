@@ -1201,7 +1201,8 @@
     "table": "表格",
     "tableUnavailable": "此地图上没有图层带有属性表",
     "pan": "平移",
-    "styleJson": "样式 JSON"
+    "styleJson": "样式 JSON",
+    "label": "地图工具"
   },
   "export": {
     "legendHeader": "图例",
@@ -1259,6 +1260,7 @@
       "pan": "平移工具",
       "measure": "测量工具",
       "legend": "切换图例",
+      "mapTools": "在地图工具之间切换（工具栏聚焦时）",
       "showSheet": "显示此对话框",
       "reorderToggle": "切换重排模式（聚焦拖拽手柄）",
       "reorderMove": "上移/下移图层（重排模式）",

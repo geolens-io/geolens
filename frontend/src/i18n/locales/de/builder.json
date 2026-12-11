@@ -1253,6 +1253,7 @@
       "pan": "Verschieben-Werkzeug",
       "measure": "Mess-Werkzeug",
       "legend": "Legende ein-/ausblenden",
+      "mapTools": "Zwischen Kartenwerkzeugen wechseln (Werkzeugspalte fokussiert)",
       "showSheet": "Diesen Dialog anzeigen",
       "reorderToggle": "Sortiermodus umschalten (fokussierter Ziehgriff)",
       "reorderMove": "Ebene nach oben / unten verschieben (Sortiermodus)",
@@ -1593,7 +1594,8 @@
     "table": "Tabelle",
     "tableUnavailable": "Keine Ebene dieser Karte hat eine Attributtabelle",
     "pan": "Schwenken",
-    "styleJson": "Style-JSON"
+    "styleJson": "Style-JSON",
+    "label": "Kartenwerkzeuge"
   },
   "cluster": {
     "popupTitle_one": "Cluster: {{countLabel}} Objekt",

@@ -180,6 +180,7 @@ export function MapBuilderPage() {
   const [localProjection, setLocalProjection] = useState<'mercator' | 'globe'>('mercator');
   const [showStyleJson, setShowStyleJson] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [toolColumnEl, setToolColumnEl] = useState<HTMLDivElement | null>(null);
   // Session-local and deliberately not persisted to MapBasemapConfig (a new
   // backend field would hit the extra=forbid silent-422 class). Hiding renders
   // BLANK_BASEMAP_ID in the live map while the stack row's preset name still
@@ -1875,6 +1876,8 @@ export function MapBuilderPage() {
           onViewAsViewer: id
             ? () => window.open(`/maps/${id}?preview=viewer`, '_blank', 'noopener,noreferrer')
             : undefined,
+          onShowStyleJson: id ? () => setShowStyleJson(true) : undefined,
+          onShowShortcuts: () => setShowShortcuts(true),
         }}
       />
 
@@ -2137,10 +2140,8 @@ export function MapBuilderPage() {
               />
             )}
 
-            {/* Centered toolbar */}
             <MapToolbar
-              onStyleJsonClick={() => setShowStyleJson(true)}
-              onShortcutsClick={() => setShowShortcuts(true)}
+              ref={setToolColumnEl}
               onTableClick={() => {
                 if (attributeTableLayer) {
                   attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
@@ -2202,6 +2203,7 @@ export function MapBuilderPage() {
             <PluginHost
               byAnchor={byAnchor}
               ctx={pluginCtx}
+              toolColumn={toolColumnEl}
               topLeftSlot={
                 <ActiveFilterChips
                   layers={layers.localLayers}

@@ -98,12 +98,12 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
   if (chips.length === 0) return null;
 
   return (
-    // The chips share PluginHost's top-left anchor with the zoom controls and
-    // the coordinate readout; the anchor's offsets keep both clear. max-h-[40vh]
-    // + overflow-y-auto caps the expanded column so it cannot run down into the
-    // bottom-left LegendPlugin. The outer wrapper stays pointer-events-none for
-    // map-drag passthrough; the inner column restores pointer-events-auto for
-    // scroll.
+    // The chips sit in PluginHost's top-left slot, right of the map's control
+    // column and below the coordinate readout; the slot's offsets keep both
+    // clear. max-h-[40vh] + overflow-y-auto caps the expanded column so it
+    // cannot run down into the bottom-left LegendPlugin. The outer wrapper stays
+    // pointer-events-none for map-drag passthrough; the inner column restores
+    // pointer-events-auto for scroll.
     <div className="pointer-events-none">
       <div className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto">
         <button

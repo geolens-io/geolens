@@ -1253,6 +1253,7 @@
       "pan": "Herramienta de desplazamiento",
       "measure": "Herramienta de medición",
       "legend": "Mostrar/ocultar leyenda",
+      "mapTools": "Moverse entre las herramientas del mapa (columna de herramientas enfocada)",
       "showSheet": "Mostrar este diálogo",
       "reorderToggle": "Alternar modo de reordenación (asa de arrastre enfocada)",
       "reorderMove": "Mover capa arriba / abajo (modo de reordenación)",
@@ -1593,7 +1594,8 @@
     "table": "Tabla",
     "tableUnavailable": "Ninguna capa de este mapa tiene tabla de atributos",
     "pan": "Desplazar",
-    "styleJson": "JSON de estilo"
+    "styleJson": "JSON de estilo",
+    "label": "Herramientas del mapa"
   },
   "cluster": {
     "popupTitle_one": "Grupo: {{countLabel}} entidad",

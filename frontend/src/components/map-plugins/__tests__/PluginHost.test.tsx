@@ -221,11 +221,12 @@ describe('PluginHost in a map of limited height', () => {
     cornerHeight: number,
     topLeftSlot?: React.ReactNode,
     controlsBottom = 0,
+    column: HTMLElement | null = null,
   ) => {
     const ctx = { ...testCtx, mapInstance: fakeMap(mapHeight, cornerHeight, controlsBottom) };
     function Host() {
       const { byAnchor } = usePartitionedPlugins();
-      return <PluginHost byAnchor={byAnchor} ctx={ctx} topLeftSlot={topLeftSlot} />;
+      return <PluginHost byAnchor={byAnchor} ctx={ctx} topLeftSlot={topLeftSlot} toolColumn={column} />;
     }
     return render(<Host />);
   };
@@ -311,7 +312,7 @@ describe('PluginHost in a map of limited height', () => {
 
   it('gives the room back when the filter chips go away', () => {
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { top: 0, bottom: this.dataset.pluginAnchor === 'top-left' ? 160 : 0 } as DOMRect;
+      return { top: 0, bottom: this.dataset.pluginSlot === 'top-left' ? 160 : 0 } as DOMRect;
     });
     try {
       const map = fakeMap(450, 24, 129);
@@ -336,7 +337,7 @@ describe('PluginHost in a map of limited height', () => {
 
   it('keeps the panel under the filter chips', () => {
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { top: 0, bottom: this.dataset.pluginAnchor === 'top-left' ? 160 : 0 } as DOMRect;
+      return { top: 0, bottom: this.dataset.pluginSlot === 'top-left' ? 160 : 0 } as DOMRect;
     });
     try {
       renderIn(450, 24, <button type="button">Filters</button>, 129);
@@ -406,11 +407,98 @@ describe('PluginHost in a map of limited height', () => {
     expect(anchor().style.bottom).toBe('56px');
   });
 
-  it('leaves the filter chips in the top-left anchor unclipped', () => {
+  it('leaves the filter chips in the top-left slot unclipped', () => {
     renderIn(160, 24, <button type="button">Filters</button>);
-    const top = document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;
+    const top = document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!;
     expect(top).toContainElement(screen.getByRole('button', { name: 'Filters' }));
     expect(top.style.maxHeight).toBe('');
     expect(top.className).not.toMatch(/overflow|max-h/);
+  });
+
+  it('keeps the panel under the map tool column', () => {
+    renderIn(450, 24, undefined, 97, toolColumn(136, 223));
+    // 450 - 56 (floor) - (223 + 8)
+    expect(anchor().style.maxHeight).toBe('163px');
+  });
+});
+
+/**
+ * A tool column whose tool for the top-left test plugin starts `openerTop` px
+ * and whose bottom ends `bottom` px below the map's top edge.
+ */
+function toolColumn(openerTop: number, bottom: number) {
+  const column = document.createElement('div');
+  const opener = document.createElement('button');
+  opener.dataset.toolPlugin = PLUGIN_A_ID;
+  opener.getBoundingClientRect = () => ({ top: openerTop }) as DOMRect;
+  column.getBoundingClientRect = () => ({ top: 0, bottom }) as DOMRect;
+  column.append(opener);
+  return column;
+}
+
+describe('PluginHost top-left panels beside the map tool column', () => {
+  const topLeft = () => document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;
+  let panelHeight = 0;
+  const renderIn = (mapHeight: number, column: HTMLElement | null, topLeftSlot?: React.ReactNode) => {
+    const ctx = { ...testCtx, mapInstance: fakeMap(mapHeight, 24, 97) };
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={ctx} topLeftSlot={topLeftSlot} toolColumn={column} />;
+    }
+    return render(<Host />);
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', RecordingResizeObserver);
+    usePluginStore.setState(initialState, true);
+    mockEnabledPlugins = undefined;
+    usePluginStore.getState().open(PLUGIN_A_ID);
+    panelHeight = 0;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.pluginAnchor === 'top-left' ? panelHeight : 0;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    observers.clear();
+  });
+
+  it('opens level with the tool that opened it', () => {
+    renderIn(800, toolColumn(136, 223));
+    expect(topLeft().style.top).toBe('136px');
+    expect(topLeft()).toHaveClass('left-[60px]');
+  });
+
+  it('rises so a tall panel ends inside the map', () => {
+    panelHeight = 200;
+    renderIn(300, toolColumn(136, 223));
+    // 300 - 200 - 8
+    expect(topLeft().style.top).toBe('92px');
+    expect(topLeft().style.maxHeight).toBe('200px');
+  });
+
+  it('never rises above the slot and scrolls inside the map when it cannot fit', () => {
+    panelHeight = 400;
+    renderIn(300, toolColumn(136, 223));
+    expect(topLeft().style.top).toBe('40px');
+    expect(topLeft().style.maxHeight).toBe('252px');
+  });
+
+  it('opens below the filter chips when they reach past its tool', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: 0, bottom: this.dataset.pluginSlot === 'top-left' ? 160 : 0 } as DOMRect;
+    });
+    try {
+      renderIn(800, toolColumn(136, 223), <button type="button">Filters</button>);
+      expect(topLeft().style.top).toBe('168px');
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('rests below the slot without a tool column', () => {
+    renderIn(800, null);
+    expect(topLeft().style.top).toBe('40px');
   });
 });

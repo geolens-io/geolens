@@ -1,11 +1,13 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { AlertTriangle, Loader2, Save, Share2, MoreHorizontal, Info, Copy, Download, Pencil, ChevronRight, Eye } from 'lucide-react';
+import { AlertTriangle, Loader2, Save, Share2, MoreHorizontal, Info, Copy, Download, Pencil, ChevronRight, Eye, FileJson, Keyboard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -31,6 +33,10 @@ export interface OverflowActions {
    * hides the menu item, like the `onShare` optional prop above.
    */
   onViewAsViewer?: () => void;
+  /** Opens the map's style JSON; undefined (no saved map yet) hides the item. */
+  onShowStyleJson?: () => void;
+  /** Opens the keyboard shortcuts sheet; undefined hides the item. */
+  onShowShortcuts?: () => void;
 }
 
 interface MapTitleBarProps {
@@ -240,6 +246,20 @@ export function MapTitleBar({
                 <DropdownMenuItem onClick={overflow.onViewAsViewer}>
                   <Eye className="h-3.5 w-3.5 me-2" />
                   {t('tooltips.viewAsViewer', { defaultValue: 'View as viewer' })}
+                </DropdownMenuItem>
+              )}
+              {(overflow.onShowStyleJson || overflow.onShowShortcuts) && <DropdownMenuSeparator />}
+              {overflow.onShowStyleJson && (
+                <DropdownMenuItem onClick={overflow.onShowStyleJson}>
+                  <FileJson className="h-3.5 w-3.5 me-2" />
+                  {t('toolbar.styleJson', { defaultValue: 'Style JSON' })}
+                </DropdownMenuItem>
+              )}
+              {overflow.onShowShortcuts && (
+                <DropdownMenuItem onClick={overflow.onShowShortcuts}>
+                  <Keyboard className="h-3.5 w-3.5 me-2" />
+                  {t('a11y.shortcuts.title', { defaultValue: 'Keyboard shortcuts' })}
+                  <DropdownMenuShortcut>?</DropdownMenuShortcut>
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>

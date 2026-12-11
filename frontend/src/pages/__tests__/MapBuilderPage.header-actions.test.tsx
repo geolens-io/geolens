@@ -80,6 +80,11 @@ vi.mock('@/components/builder/BuilderMap', async () => {
   };
 });
 
+vi.mock('@/components/builder/StyleJsonDialog', () => ({
+  StyleJsonDialog: ({ open }: { open: boolean }) =>
+    open ? <div role="dialog" aria-label="style-json-dialog" /> : null,
+}));
+
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDatasetRows: vi.fn(),
 }));
@@ -397,6 +402,28 @@ describe('MapBuilderPage header actions', () => {
     await user.click(shareButton);
 
     expect(dialogsState.setShowShare).toHaveBeenCalledWith(true);
+  });
+
+  it('opens the style JSON and the keyboard shortcuts from More actions, not from the map', async () => {
+    const user = userEvent.setup();
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    const tools = screen.getByRole('toolbar', { name: 'toolbar.label' });
+    expect(within(tools).queryByRole('button', { name: 'toolbar.styleJson' })).toBeNull();
+    expect(within(tools).queryByRole('button', { name: 'a11y.shortcuts.title' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'tooltips.moreActions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'toolbar.styleJson' }));
+    expect(await screen.findByRole('dialog', { name: 'style-json-dialog' })).toBeInTheDocument();
+  });
+
+  it('opens the keyboard shortcuts from More actions', async () => {
+    const user = userEvent.setup();
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    await user.click(screen.getByRole('button', { name: 'tooltips.moreActions' }));
+    await user.click(await screen.findByRole('menuitem', { name: /a11y\.shortcuts\.title/ }));
+    expect(await screen.findByRole('dialog', { name: 'a11y.shortcuts.title' })).toBeInTheDocument();
   });
 
   it('renders SidebarRail in column 1 and 44px rail buttons when isEditorHidden=true', () => {

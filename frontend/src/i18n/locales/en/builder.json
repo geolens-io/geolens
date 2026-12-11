@@ -1201,7 +1201,8 @@
     "table": "Table",
     "tableUnavailable": "No layer on this map has an attribute table",
     "pan": "Pan",
-    "styleJson": "Style JSON"
+    "styleJson": "Style JSON",
+    "label": "Map tools"
   },
   "export": {
     "legendHeader": "Legend",
@@ -1259,6 +1260,7 @@
       "pan": "Pan tool",
       "measure": "Measure tool",
       "legend": "Toggle legend",
+      "mapTools": "Move between map tools (tool column focused)",
       "showSheet": "Show this dialog",
       "reorderToggle": "Toggle reorder mode (focused drag handle)",
       "reorderMove": "Move layer up / down (reorder mode)",

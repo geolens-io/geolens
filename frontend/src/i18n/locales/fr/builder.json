@@ -1253,6 +1253,7 @@
       "pan": "Outil panoramique",
       "measure": "Outil de mesure",
       "legend": "Afficher/masquer la légende",
+      "mapTools": "Passer d'un outil de carte à l'autre (colonne d'outils active)",
       "showSheet": "Afficher cette boîte de dialogue",
       "reorderToggle": "Basculer le mode de réorganisation (poignée de déplacement active)",
       "reorderMove": "Déplacer la couche vers le haut / bas (mode réorganisation)",
@@ -1593,7 +1594,8 @@
     "table": "Table",
     "tableUnavailable": "Aucune couche de cette carte n'a de table attributaire",
     "pan": "Déplacer",
-    "styleJson": "JSON de style"
+    "styleJson": "JSON de style",
+    "label": "Outils de carte"
   },
   "cluster": {
     "popupTitle_one": "Groupe : {{countLabel}} entité",

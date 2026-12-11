@@ -127,44 +127,74 @@ test.describe.serial('Plugin lifecycle (audit MED-1 / MED-2)', () => {
     }
   });
 
-  // 800px with the settings flyout open leaves a ~312px map column; without it, ~692px.
-  for (const { flyout, readoutShown } of [
-    { flyout: true, readoutShown: false },
-    { flyout: false, readoutShown: true },
+  // 800px with the settings flyout open leaves a ~312px map column, too narrow for the readout.
+  for (const { width, flyout, readoutShown } of [
+    { width: 1440, flyout: true, readoutShown: true },
+    { width: 800, flyout: true, readoutShown: false },
+    { width: 800, flyout: false, readoutShown: true },
   ]) {
-    test(`the Measure panel clears the zoom buttons and the readout at 800px${flyout ? ' with the flyout open' : ''}`, async ({ page, request }) => {
-      const mapId = await createMap(request, `plugin-lifecycle-zoom-clear-${flyout}`);
+    test(`the map tools stack under the zoom buttons and Measure opens beside them at ${width}px${flyout ? ' with the flyout open' : ''}`, async ({ page, request }) => {
+      const mapId = await createMap(request, `plugin-lifecycle-tool-column-${width}-${flyout}`);
       try {
+        // At z14 the readout's scale reads 1:N,NNN, its widest common form.
         const put = await request.put(`${BASE_URL}/api/maps/${mapId}`, {
           headers: authHeaders(),
           data: { center_lng: -122.4194, center_lat: 37.7749, zoom: 14 },
         });
         expect(put.ok(), `PUT map view failed: ${put.status()}`).toBe(true);
-        await page.setViewportSize({ width: 800, height: 900 });
+        await page.setViewportSize({ width, height: 900 });
         await page.goto(`/maps/${mapId}`);
         await waitForBuilder(page);
         if (flyout) {
           await page.getByTestId('settings-cog-btn').click();
           await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
         }
-        await page.getByRole('button', { name: 'Measure', exact: true }).click();
 
+        const column = page.getByRole('toolbar', { name: 'Map tools' });
+        const measure = column.getByRole('button', { name: 'Measure', exact: true });
+        await measure.click();
+        await expect(measure).toHaveAttribute('aria-pressed', 'true');
+
+        // A callout named by its tool, with no title bar or close button of its own.
+        const callout = page.getByRole('group', { name: 'Measure' });
+        await expect(callout).toBeVisible();
+        await expect(callout.getByRole('button', { name: /close/i })).toHaveCount(0);
+        await expect(callout.getByRole('button', { name: 'Distance' })).toBeVisible();
+
+        const map = page.getByRole('region', { name: 'Map builder' });
         const panel = page.locator('[data-plugin-anchor="top-left"]');
         const zoom = page.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-group').first();
         const readout = page.locator('[data-coord-readout="true"]');
         await expect(panel).toBeVisible();
         await expect(zoom).toBeVisible();
-        const [p, z] = await Promise.all([panel.boundingBox(), zoom.boundingBox()]);
-        expect(p!.x).toBeGreaterThanOrEqual(z!.x + z!.width);
+        const [m, p, z, c, b] = await Promise.all(
+          [map, panel, zoom, column, measure].map((l) => l.boundingBox()),
+        );
+
+        // One column: the tools sit under the zoom buttons, left-aligned and as wide, with a small gap.
+        expect(Math.abs(c!.x - z!.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(c!.width - z!.width)).toBeLessThanOrEqual(1);
+        expect(c!.y - (z!.y + z!.height)).toBeGreaterThan(0);
+        expect(c!.y - (z!.y + z!.height)).toBeLessThanOrEqual(16);
+        expect(c!.height, 'Pan, Measure, Legend and Table').toBeGreaterThanOrEqual(4 * z!.height / 3 - 2);
+
+        // The Measure callout opens right of the column, level with its tool, inside the map.
+        expect(p!.x).toBeGreaterThanOrEqual(c!.x + c!.width);
+        expect(Math.abs(p!.y - b!.y)).toBeLessThanOrEqual(1);
+        expect(p!.x + p!.width).toBeLessThanOrEqual(m!.x + m!.width);
+        expect(p!.y + p!.height).toBeLessThanOrEqual(m!.y + m!.height);
+
+        const gap = (a: { x: number; y: number; width: number; height: number }, o: typeof a) =>
+          Math.max(o.x - (a.x + a.width), a.x - (o.x + o.width), o.y - (a.y + a.height), a.y - (o.y + o.height));
+        expect(gap(p!, z!), 'Measure panel vs zoom buttons').toBeGreaterThanOrEqual(4);
         if (!readoutShown) {
           await expect(readout).toBeHidden();
           return;
         }
         await expect(readout).toBeVisible();
         const r = (await readout.boundingBox())!;
-        const gap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
-          Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height));
         expect(gap(r, z!), 'readout vs zoom buttons').toBeGreaterThanOrEqual(4);
+        expect(gap(r, c!), 'readout vs tool column').toBeGreaterThanOrEqual(4);
         expect(gap(r, p!), 'readout vs Measure panel').toBeGreaterThanOrEqual(4);
       } finally {
         await deleteMap(request, mapId);
