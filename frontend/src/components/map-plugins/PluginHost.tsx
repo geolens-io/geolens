@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { useEnabledPlugins } from '@/hooks/use-settings';
@@ -148,6 +149,12 @@ interface PluginHostProps {
    * under the column.
    */
   toolColumn?: HTMLElement | null;
+  /**
+   * Where to render the slot instead of in place: an empty element right after
+   * the tool column, so the slot follows the tools in tab order. Positions are
+   * unchanged, since the slot is still placed against the map's top-left.
+   */
+  slotHost?: HTMLElement | null;
 }
 
 interface FlyoutPlacement {
@@ -252,7 +259,7 @@ function useColumnEdges(
 }
 
 /** Renders floating plugins anchored to map corners */
-export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: PluginHostProps) {
+export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null, slotHost = null }: PluginHostProps) {
   const corner = useMapCorner(ctx.mapInstance);
   const [topLeftEl, setTopLeftEl] = useState<HTMLElement | null>(null);
   const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
@@ -283,18 +290,25 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
   // Measured from the column whether or not a panel is open, so the chips stay put.
   const left = column ? column.right + CALLOUT_GAP_PX : DEFAULT_LEFT_PX;
   const besideColumn = { left, maxWidth: `calc(100% - ${left + RIGHT_CLEARANCE_PX}px)` };
+  // A slot host sits in MapLibre's top-left corner, which is only as wide as
+  // its controls, so the slot sizes to its content and caps its width in px.
+  const slot = topLeftSlot != null && (
+    <div
+      ref={setSlotEl}
+      data-plugin-slot="top-left"
+      className={slotHost ? 'absolute z-10 w-max font-sans' : 'absolute z-10'}
+      style={{
+        ...besideColumn,
+        ...(slotHost && corner?.mapWidth ? { maxWidth: corner.mapWidth - left - RIGHT_CLEARANCE_PX } : {}),
+        top,
+      }}
+    >
+      {topLeftSlot}
+    </div>
+  );
   return (
     <>
-      {topLeftSlot != null && (
-        <div
-          ref={setSlotEl}
-          data-plugin-slot="top-left"
-          className="absolute z-10"
-          style={{ ...besideColumn, top }}
-        >
-          {topLeftSlot}
-        </div>
-      )}
+      {slotHost && slot ? createPortal(slot, slotHost) : slot}
       {ANCHORS.map((anchor) => {
         const plugins = byAnchor[anchor] ?? [];
         if (plugins.length === 0) return null;

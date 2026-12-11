@@ -574,6 +574,26 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     expect(document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!.style.top).toBe(top);
   });
 
+  it('renders the filter chips in their host, sized to their content', () => {
+    const host = document.createElement('div');
+    const ctx = { ...testCtx, mapInstance: fakeMap(800, 24, 97, 1200) };
+    render(
+      <PluginHost
+        byAnchor={{}}
+        ctx={ctx}
+        toolColumn={toolColumn(136, 223)}
+        slotHost={host}
+        topLeftSlot={<button type="button">Filters</button>}
+      />,
+    );
+
+    const slot = host.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!;
+    expect(slot).toHaveTextContent('Filters');
+    expect(slot).toHaveClass('w-max');
+    // 1200 - (39 + 10) - 72
+    expect(slot.style.maxWidth).toBe('1079px');
+  });
+
   it('keeps the filter chips level with Zoom in on a phone, where the readout is hidden', () => {
     const innerWidth = window.innerWidth;
     window.innerWidth = 470;

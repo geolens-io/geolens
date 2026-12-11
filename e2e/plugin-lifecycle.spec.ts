@@ -317,8 +317,8 @@ test.describe('Filters chip beside the map tools', () => {
     if (seed) await deleteDataset(seed.id, seed.title);
   });
 
-  /** A map with two filtered layers, opened in the builder. */
-  async function openFilteredMap(page: Page, request: APIRequestContext, name: string): Promise<string> {
+  /** A map with two filtered layers. */
+  async function createFilteredMap(request: APIRequestContext, name: string): Promise<string> {
     const mapId = await createMap(request, name);
     for (const [displayName, value] of [['Roads', 42], ['Rails', 7]] as const) {
       const res = await request.post(`${BASE_URL}/api/maps/${mapId}/layers/`, {
@@ -327,6 +327,12 @@ test.describe('Filters chip beside the map tools', () => {
       });
       expect(res.ok(), `POST layer failed: ${res.status()} ${await res.text()}`).toBe(true);
     }
+    return mapId;
+  }
+
+  /** A map with two filtered layers, opened in the builder. */
+  async function openFilteredMap(page: Page, request: APIRequestContext, name: string): Promise<string> {
+    const mapId = await createFilteredMap(request, name);
     await page.goto(`/maps/${mapId}`);
     await waitForBuilder(page);
     return mapId;
@@ -346,12 +352,10 @@ test.describe('Filters chip beside the map tools', () => {
 
         const [c, z] = await Promise.all([chip.boundingBox(), zoomIn.boundingBox()]);
         expect(Math.abs(c!.y - z!.y), 'chip top vs Zoom in top').toBeLessThanOrEqual(1);
-        const follows = await page.evaluate(() => {
-          const tools = document.querySelector('[data-map-tool-column="true"]')!;
-          const pill = document.querySelector('[data-plugin-slot="top-left"] button')!;
-          return !!(tools.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING);
-        });
-        expect(follows, 'chip after the tool column in tab order').toBe(true);
+        // Nothing sits between the tools and the chip in tab order.
+        await column.getByRole('button', { name: 'Pan', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        await expect(chip).toBeFocused();
 
         await chip.click();
         const clearRails = page.getByRole('button', { name: 'Clear filter on Rails' });
@@ -378,6 +382,36 @@ test.describe('Filters chip beside the map tools', () => {
         await expect(chip).toHaveAttribute('aria-expanded', 'true');
       } finally {
         await deleteMap(request, mapId);
+      }
+    });
+  });
+
+  test.describe('in-page map navigation', () => {
+    test.use({ viewport: { width: 1440, height: 900 } });
+    test('keeps the chip right after the tools in tab order on the next map', async ({ page, request }) => {
+      const first = await openFilteredMap(page, request, 'filters-chip-nav-first');
+      const second = await createFilteredMap(request, 'filters-chip-nav-second');
+      try {
+        await expect(page.getByRole('button', { name: 'Filters, 2 active' })).toBeVisible();
+        // A client-side route change, as the builder's own map links make.
+        await page.evaluate((id) => {
+          window.history.pushState({}, '', `/maps/${id}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }, second);
+        await expect(page.getByRole('textbox', { name: 'Map name' })).toHaveValue('filters-chip-nav-second');
+        await waitForBuilder(page);
+
+        const chip = page.getByRole('button', { name: 'Filters, 2 active' });
+        await expect(chip).toBeVisible();
+        await page.getByRole('toolbar', { name: 'Map tools' }).getByRole('button', { name: 'Pan', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        await expect(chip).toBeFocused();
+        // In the map's control corner, straight after the tools.
+        await expect(page.locator('.maplibregl-ctrl-top-left > [data-map-tool-column="true"] + div > [data-plugin-slot="top-left"]'))
+          .toHaveCount(1);
+      } finally {
+        await deleteMap(request, first);
+        await deleteMap(request, second);
       }
     });
   });

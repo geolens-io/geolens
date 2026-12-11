@@ -182,6 +182,7 @@ export function MapBuilderPage() {
   const [showStyleJson, setShowStyleJson] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [toolColumnEl, setToolColumnEl] = useState<HTMLDivElement | null>(null);
+  const [slotHostEl, setSlotHostEl] = useState<HTMLDivElement | null>(null);
   // Session-local and deliberately not persisted to MapBasemapConfig (a new
   // backend field would hit the extra=forbid silent-422 class). Hiding renders
   // BLANK_BASEMAP_ID in the live map while the stack row's preset name still
@@ -2166,9 +2167,14 @@ export function MapBuilderPage() {
             )}
 
             {/* Inside MapLibre's top-left corner the tools follow the zoom and
-                compass in tab order, before the bottom-right attribution; with
-                no map (loading, or the map crashed) they stay in this overlay. */}
-            {toolCorner ? createPortal(mapToolbar, toolCorner) : mapToolbar}
+                compass in tab order, before the bottom-right attribution, and
+                the filter chips (PluginHost's slot, portaled into the host)
+                follow the tools. One portal keeps that order however the two
+                mount. With no map (loading, or the map crashed) the tools stay
+                in this overlay. */}
+            {toolCorner
+              ? createPortal(<>{mapToolbar}<div ref={setSlotHostEl} /></>, toolCorner)
+              : mapToolbar}
             {isEditorHidden && (
               // In phone landscape the buttons would run down over the attribution
               // toggle, so the column stops above the credits corner and scrolls.
@@ -2214,6 +2220,7 @@ export function MapBuilderPage() {
               byAnchor={byAnchor}
               ctx={pluginCtx}
               toolColumn={toolColumnEl}
+              slotHost={toolCorner ? slotHostEl : null}
               topLeftSlot={
                 <ActiveFilterChips
                   layers={layers.localLayers}
