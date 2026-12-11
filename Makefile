@@ -5,7 +5,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-.PHONY: dev dev-init down reset-db migrate migration alembic-check overlay-migration-check test test-sequential test-cov env-test ai-evals e2e smoke-auth logs logs-db logs-api status doctor preflight openapi openapi-check sdks _sdks_generate sdks-check sdks-test manifest-contract-check publish-sdks-py publish-sdks-ts cli-build cli-test cli-check publish-cli mcp-build mcp-test mcp-live-test publish-mcp audit-sink-discipline billing-extraction-discipline catalog-domain-discipline bump version-check public-surface-check deployed-surface-check
+.PHONY: dev dev-init down reset-db migrate migration alembic-check overlay-migration-check test test-sequential test-cov env-test ai-evals e2e smoke-auth logs logs-db logs-api status doctor preflight openapi openapi-check sdks _sdks_generate sdks-check sdks-test manifest-contract-check publish-sdks-py publish-sdks-ts cli-build cli-test cli-check publish-cli mcp-build mcp-test mcp-live-test publish-mcp audit-sink-discipline billing-extraction-discipline catalog-domain-discipline bump version-check env-doc-check public-surface-check deployed-surface-check
 
 # Pre-flight: verify boot-required env vars are non-empty in .env before any
 # `docker compose` build (which takes 5-10 minutes on a cold cache only to crash
@@ -313,6 +313,7 @@ _sdks_generate:
 sdks-check:
 	$(MAKE) sdks
 	git diff --exit-code -- sdks/ $(foreach f,$(SDK_PRESERVED_FILES),':!$(f)')
+	test -z "$$(git ls-files --others --exclude-standard -- sdks/)" || { echo 'ERROR: untracked files under sdks/ after regenerating; commit or ignore them:' >&2; git ls-files --others --exclude-standard -- sdks/ >&2; exit 1; }
 	cd sdks/typescript && npm run build && npm test
 
 # `make sdks-test` runs the SDK round-trip integration test.

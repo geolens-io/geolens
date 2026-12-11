@@ -138,12 +138,38 @@ Wired into the `Makefile` / `package.json`, not run by operators directly:
 | `deployed_surface_gate.json` | Configure deployed page URLs plus required and forbidden assertion IDs |
 | `previous-release-compat.sh` | Boot a published release's api and worker (default: the newest release and the newest of the minor line before it), upgrade the schema to this tree's heads under them, then read a dataset, ingest one and list datasets. CI's Previous-Release Compatibility job; run it locally before tagging (needs docker, uv and free ports, and pulls the release images) |
 
+| `bump_version.py` | Rewrite every version site in one pass (`make bump VERSION=X.Y.Z`) |
+| `check_version_coherence.py` | Assert every version site and the CHANGELOG headers agree (`make version-check`) |
+| `check_docs_contract.py` | Validate `docs-contract.json` against the repo and scan public READMEs for its forbidden wording (CI) |
+| `check_env_doc_drift.py` | Keep Settings, Compose, the installer and `.env.example` aligned (`make env-doc-check`) |
+| `check_suppressed_alerts.py` | Dismiss open CodeQL alerts that are suppressed in source and fail if a dismissal fails (CodeQL workflow) |
+| `check-readme-assets.mjs` | Pin the size of every committed README image in `.github/assets/` (`npm run check:readme-assets`) |
+| `ci_backend_shards.py` | Print the backend test files for one CI shard from `ci_backend_timings.json`; `--timings` refreshes that file from JUnit reports |
+| `fix_sdk_anonymous_client.py` | Widen the generated Python SDK's client type for operations that allow anonymous access (`make sdks`) |
+| `fix_sdk_optional_body.py` | Fix the generated Python SDK's handling of an omitted optional request body (`make sdks`) |
+| `js-audit-gate.mjs` | `npm audit` gate that fails on high or critical advisories outside a dated allowlist (dep-audit workflow) |
+| `benchmark-shard-capacity.py` | Benchmark how many tables one Postgres schema can hold before relcache, autovacuum and `pg_dump` times degrade, and write a findings report; run by hand (see its docstring) |
+
 Allowlist entries in `public_surface_gate.json` must name an exact path, pattern ID, match, and rationale. Wildcard allowlist paths and stale entries fail the gate.
 
 Run `make deployed-surface-check` after a marketing or docs deploy that affects
 install, OGC, backup, or self-hosted provider copy. The command fetches
 `https://getgeolens.com/` and selected `https://docs.getgeolens.com/` pages,
 then reports any missing required copy or stale deployed copy.
+
+## Other helpers
+
+| Script | Purpose |
+|--------|---------|
+| `env-value.sh` | Print one key from a `.env` file without sourcing it, for `RUNBOOK.md` snippets |
+| `minio-setup.sh` | Create the `geolens` bucket on the cloud-dev MinIO (run by the Compose `minio-setup` service) |
+| `backfill-map-thumbnails.mjs` | Open each map that has no thumbnail in a real browser so the builder captures one |
+| `seed_showcase_cambridge.py` | The City of Cambridge section of the showcase seed, imported by `seed-showcase.py` |
+| `cambridge_trees_webmap.json` | Web map used by the Cambridge section of the showcase seed |
+| `showcase-121-state.py` | Save and restore the editable showcase state without replacing the database |
+| `prepare-showcase-canopy.sh` | Download and package the NYC tree canopy change data for the showcase |
+| `prepare-showcase-tiles3d.py` | Package four central Amsterdam 3DBAG tiles as the showcase's 3D Tiles archive |
+| `login-globe-land-mask.py` | Generate the land mask for the sign-in globe's dot lattice (`frontend/src/lib/login-globe.ts`) |
 
 ### `install.sh`
 
