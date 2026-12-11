@@ -137,7 +137,6 @@ Wired into the `Makefile` / `package.json`, not run by operators directly:
 | `check_deployed_surface.py` | Check live marketing/docs pages after deploy (`make deployed-surface-check` / `npm run check:deployed-surface`) |
 | `deployed_surface_gate.json` | Configure deployed page URLs plus required and forbidden assertion IDs |
 | `previous-release-compat.sh` | Boot a published release's api and worker (default: the newest release and the newest of the minor line before it), upgrade the schema to this tree's heads under them, then read a dataset, ingest one and list datasets. CI's Previous-Release Compatibility job; run it locally before tagging (needs docker, uv and free ports, and pulls the release images) |
-
 | `bump_version.py` | Rewrite every version site in one pass (`make bump VERSION=X.Y.Z`) |
 | `check_version_coherence.py` | Assert every version site and the CHANGELOG headers agree (`make version-check`) |
 | `check_docs_contract.py` | Validate `docs-contract.json` against the repo and scan public READMEs for its forbidden wording (CI) |
@@ -148,7 +147,6 @@ Wired into the `Makefile` / `package.json`, not run by operators directly:
 | `fix_sdk_anonymous_client.py` | Widen the generated Python SDK's client type for operations that allow anonymous access (`make sdks`) |
 | `fix_sdk_optional_body.py` | Fix the generated Python SDK's handling of an omitted optional request body (`make sdks`) |
 | `js-audit-gate.mjs` | `npm audit` gate that fails on high or critical advisories outside a dated allowlist (dep-audit workflow) |
-| `benchmark-shard-capacity.py` | Benchmark how many tables one Postgres schema can hold before relcache, autovacuum and `pg_dump` times degrade, and write a findings report; run by hand (see its docstring) |
 
 Allowlist entries in `public_surface_gate.json` must name an exact path, pattern ID, match, and rationale. Wildcard allowlist paths and stale entries fail the gate.
 
@@ -161,6 +159,7 @@ then reports any missing required copy or stale deployed copy.
 
 | Script | Purpose |
 |--------|---------|
+| `benchmark-shard-capacity.py` | Benchmark how many tables one Postgres schema can hold before relcache, autovacuum and `pg_dump` times degrade, and write a findings report; run by hand (see its docstring) |
 | `env-value.sh` | Print one key from a `.env` file without sourcing it, for `RUNBOOK.md` snippets |
 | `minio-setup.sh` | Create the `geolens` bucket on the cloud-dev MinIO (run by the Compose `minio-setup` service) |
 | `backfill-map-thumbnails.mjs` | Open each map that has no thumbnail in a real browser so the builder captures one |
