@@ -1234,7 +1234,7 @@ describe('MapBuilderPage round 5: the map error boundary wraps BuilderMap alone'
     expect(screen.queryByTestId('builder-map')).toBeNull();
     // The overlays that used to sit inside the boundary stay mounted.
     expect(screen.getByRole('button', { name: 'toolbar.pan' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'filters.toggle' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'filters.summary' })).toBeInTheDocument();
     expect(screen.getByTestId('plugin-host')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Trails' })).toBeInTheDocument();
   });
@@ -1346,7 +1346,7 @@ describe('MapBuilderPage round 5: the map error boundary wraps BuilderMap alone'
     expect(wrap).toContainElement(mapEl);
     expect(wrap).toContainElement(screen.getByTestId('plugin-host'));
     expect(wrap).toContainElement(screen.getByRole('button', { name: 'toolbar.pan' }));
-    expect(wrap).toContainElement(screen.getByRole('button', { name: 'filters.toggle' }));
+    expect(wrap).toContainElement(screen.getByRole('button', { name: 'filters.summary' }));
 
     const column = mapEl.closest<HTMLElement>('.relative.min-h-0.min-w-0');
     expect(column).not.toBeNull();
