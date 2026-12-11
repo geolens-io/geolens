@@ -1,4 +1,4 @@
-"""A dataset quicklook is publicly cacheable only when the dataset is public and published.
+"""A dataset quicklook is publicly cacheable only when the dataset is public, published and open to an anonymous caller.
 
 A public vector quicklook is redrawn under the same URL when its data is
 replaced, so caches revalidate it by ETag; a raster's keeps an hour in a browser
@@ -13,10 +13,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 import app.modules.catalog.datasets.api.router as datasets_router
+import app.platform.extensions as extensions
 from app.core.config import settings
 from app.modules.auth.models import Role
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.platform.extensions import DefaultPermissionExtension
 from tests.factories import create_dataset, create_raster_dataset, get_user_id
 
 pytestmark = pytest.mark.anyio
@@ -204,3 +206,59 @@ async def test_an_embed_token_opens_no_private_quicklook(
     )
 
     assert resp.status_code == 404
+
+
+class _SignedInOnly(DefaultPermissionExtension):
+    async def can_access_dataset(self, db, dataset, dataset_id, user, *, user_roles):
+        if user is None:
+            return False
+        return await super().can_access_dataset(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
+
+
+class _AdmitsAnonymous(DefaultPermissionExtension):
+    """The community policy, as an extension that must be asked."""
+
+    async def can_access_dataset(self, db, dataset, dataset_id, user, *, user_roles):
+        return await super().can_access_dataset(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
+
+
+@pytest.mark.parametrize(
+    "permission,expected",
+    [(_SignedInOnly, PRIVATE), (_AdmitsAnonymous, PUBLIC)],
+    ids=["refuses-anonymous", "admits-anonymous"],
+)
+async def test_a_public_quicklook_is_shared_only_if_the_extension_admits_anyone(
+    client: AsyncClient,
+    viewer_auth_header: dict,
+    test_db_session,
+    monkeypatch,
+    permission,
+    expected: str,
+):
+    dataset = await _dataset_with_quicklook(test_db_session, visibility="public")
+    monkeypatch.setitem(extensions._extensions, "permission", permission())
+
+    resp = await client.get(
+        f"/datasets/{dataset.id}/quicklook", headers=viewer_auth_header
+    )
+
+    assert _cache_control(resp) == expected
+
+
+async def test_a_query_api_key_keeps_a_public_quicklook_private(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    dataset = await _dataset_with_quicklook(test_db_session, visibility="public")
+    key = await _api_key(client, admin_auth_header)
+
+    by_header = await client.get(
+        f"/datasets/{dataset.id}/quicklook", headers={"X-Api-Key": key}
+    )
+    by_query = await client.get(f"/datasets/{dataset.id}/quicklook?api_key={key}")
+
+    assert _cache_control(by_header) == PUBLIC
+    assert _cache_control(by_query) == PRIVATE
