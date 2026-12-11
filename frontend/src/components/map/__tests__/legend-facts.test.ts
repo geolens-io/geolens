@@ -1497,6 +1497,16 @@ describe('rule-based colours with range conditions', () => {
     expect(legendFacts(layer)?.classes?.[0].items[0].label).toBe('≥ 0.3');
   });
 
+  it('keeps every digit of a large integer bound or equality value', () => {
+    const layer = height(['case', ['>=', ['get', 'x'], 1700000123456], '#f00000', ['==', ['get', 'id'], 1700000123457], '#00f000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items.map((item) => item.label)).toEqual(['x: ≥ 1700000123456', 'id: 1700000123457', undefined]);
+  });
+
+  it('rounds float noise out of the numbers in a list', () => {
+    const layer = height(['case', ['in', ['get', 'x'], ['literal', [0.30000000000000004, 2]]], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items[0].label).toBe('0.3, 2');
+  });
+
   it('reads the text "null" against a plain column as a value, not a null guard', () => {
     const layer = height(['case', ['all', ['!=', ['get', 's'], 'null'], ['==', ['get', 's'], 'x']], '#f00000', '#cccccc']);
     expect(legendFacts(layer)?.classes).toBeNull();

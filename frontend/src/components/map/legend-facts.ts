@@ -499,7 +499,8 @@ function ruleTerms(condition: unknown): RuleTerm[] | null {
 
 /** A rule's literal as text; float noise from a computed bound is rounded away. */
 function shown(value: unknown): string {
-  return typeof value === 'number' ? String(Number(value.toPrecision(12))) : String(value);
+  if (typeof value !== 'number') return String(value);
+  return Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(15)));
 }
 
 /** What one column's tests in a rule say, as a class label; null when they don't pin down a readable one. */
@@ -511,7 +512,7 @@ function columnLabel(terms: RuleTerm[]): string | null {
   if (lower.length > 1 || upper.length > 1 || exact > 1 || (exact === 1 && lower.length + upper.length > 0)) return null;
   if (equal.length) return shown(equal[0].value);
   if (unequal.length) return `≠ ${shown(unequal[0].value)}`;
-  if (listed.length) return (listed[0].value as unknown[]).join(', ');
+  if (listed.length) return (listed[0].value as unknown[]).map(shown).join(', ');
   if (lower.length && upper.length) return `${shown(lower[0].value)} – ${shown(upper[0].value)}`;
   if (lower.length) return `${lower[0].op === '>=' ? '≥' : '>'} ${shown(lower[0].value)}`;
   return upper.length ? `${upper[0].op === '<=' ? '≤' : '<'} ${shown(upper[0].value)}` : null;
