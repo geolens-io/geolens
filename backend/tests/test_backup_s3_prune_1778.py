@@ -19,8 +19,11 @@ every `aws s3 rm` call.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -218,6 +221,49 @@ exit 127
 """
 
 
+def _bash_command() -> list[str]:
+    """The bash to run every shell harness with.
+
+    On Windows a bare "bash" can resolve to the System32 WSL relay, whose
+    launch fails on some hosts, so prefer an installed Git Bash.
+    """
+    if sys.platform == "win32":
+        for base in (
+            os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramFiles(x86)"),
+        ):
+            if not base:
+                continue
+            for relative in ("Git/bin/bash.exe", "Git/usr/bin/bash.exe"):
+                candidate = Path(base) / relative
+                if candidate.exists():
+                    return [str(candidate)]
+    return [shutil.which("bash") or "bash"]
+
+
+def _run_harness(
+    tmp_path: Path, harness: str, env: dict[str, str]
+) -> subprocess.CompletedProcess:
+    """Run a shell harness with bash, reading the script from a file.
+
+    Passing the script through `-c` fails on Windows: this host's Git Bash
+    truncates a command-line argument at 8192 characters, so the extracted
+    functions arrive cut mid-line. A script file has no such limit and
+    behaves the same under the Linux CI runner.
+    """
+    script = tmp_path / "harness.sh"
+    script.write_text(harness, encoding="utf-8", newline="\n")
+    # The stripped env below leaves Git Bash with no writable /tmp (it
+    # resolves to the read-only Git install directory), so mktemp fails.
+    env = {"TMPDIR": tmp_path.as_posix(), **env}
+    return subprocess.run(
+        [*_bash_command(), str(script)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
 def _run(
     tmp_path: Path,
     keep: str = "2",
@@ -247,7 +293,7 @@ def _run(
     deleted_file.write_text("")
 
     aws_stub = bin_dir / "aws"
-    aws_stub.write_text(_AWS_STUB)
+    aws_stub.write_text(_AWS_STUB, encoding="utf-8", newline="\n")
     aws_stub.chmod(0o755)
 
     creds = (
@@ -264,11 +310,10 @@ def _run(
         f"{_extract_prune_s3_prefix()}\n"
         f'prune_s3_prefix "daily" "{keep}" day "{good}"\n'
     )
-    result = subprocess.run(
-        ["bash", "-c", harness],
-        capture_output=True,
-        text=True,
-        env={
+    result = _run_harness(
+        tmp_path,
+        harness,
+        {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "AWS_STUB_LS_FILE": str(ls_file),
             "AWS_STUB_DELETED_FILE": str(deleted_file),
@@ -308,7 +353,7 @@ def _run_prune_s3_prefix_with_real_log(
     deleted_file.write_text("")
 
     aws_stub = bin_dir / "aws"
-    aws_stub.write_text(_AWS_STUB)
+    aws_stub.write_text(_AWS_STUB, encoding="utf-8", newline="\n")
     aws_stub.chmod(0o755)
 
     harness = (
@@ -318,11 +363,10 @@ def _run_prune_s3_prefix_with_real_log(
         'S3_SECRET_ACCESS_KEY="test-secret"\n'
         'prune_s3_prefix "daily" "2" day\n'
     )
-    return subprocess.run(
-        ["bash", "-c", harness],
-        capture_output=True,
-        text=True,
-        env={
+    return _run_harness(
+        tmp_path,
+        harness,
+        {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "BACKUP_DIR": str(tmp_path / "backups"),
             "AWS_STUB_LS_FILE": str(ls_file),
@@ -362,7 +406,7 @@ def _run_credential_case(
     env_file = tmp_path / "aws_env.txt"
 
     aws_stub = bin_dir / "aws"
-    aws_stub.write_text(_AWS_STUB)
+    aws_stub.write_text(_AWS_STUB, encoding="utf-8", newline="\n")
     aws_stub.chmod(0o755)
 
     if function == "upload_to_s3":
@@ -397,9 +441,7 @@ def _run_credential_case(
         env["AWS_SECRET_ACCESS_KEY"] = "ambient-secret"
         env["AWS_SESSION_TOKEN"] = "ambient-token"
 
-    result = subprocess.run(
-        ["bash", "-c", harness], capture_output=True, text=True, env=env
-    )
+    result = _run_harness(tmp_path, harness, env)
     calls = len(calls_file.read_text().splitlines()) if calls_file.exists() else 0
     seen: dict[str, str] = {}
     if env_file.exists():
@@ -970,15 +1012,14 @@ def _run_full_cycle(
         ("psql", _PSQL_EMPTY_CATALOG_STUB),
     ):
         stub = bin_dir / name
-        stub.write_text(content)
+        stub.write_text(content, encoding="utf-8", newline="\n")
         stub.chmod(0o755)
 
     harness = f"{_extract_run_backup_definitions()}\nrun_backup\n"
-    result = subprocess.run(
-        ["bash", "-c", harness],
-        capture_output=True,
-        text=True,
-        env={
+    result = _run_harness(
+        tmp_path,
+        harness,
+        {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "BACKUP_DIR": str(backup_dir),
             "STAGING_DIR": str(staging_dir),
@@ -1068,7 +1109,7 @@ def _run_weekly_copy_failure_cycle(
         ("psql", _PSQL_EMPTY_CATALOG_STUB),
     ):
         stub = bin_dir / name
-        stub.write_text(content)
+        stub.write_text(content, encoding="utf-8", newline="\n")
         stub.chmod(0o755)
 
     backup_dir = tmp_path / "backups"
@@ -1082,11 +1123,10 @@ def _run_weekly_copy_failure_cycle(
 
     extra_setup = "" if weekly_dir_writable else 'chmod 555 "$WEEKLY_DIR"\n'
     harness = f"{_extract_run_backup_definitions()}\n{extra_setup}run_backup\n"
-    result = subprocess.run(
-        ["bash", "-c", harness],
-        capture_output=True,
-        text=True,
-        env={
+    result = _run_harness(
+        tmp_path,
+        harness,
+        {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "BACKUP_DIR": str(backup_dir),
             "STAGING_DIR": str(staging_dir),
@@ -1168,7 +1208,7 @@ def _run_weekly_staging_globals_upload_cycle(
         ("aws", _AWS_STUB),
     ):
         stub = bin_dir / name
-        stub.write_text(content)
+        stub.write_text(content, encoding="utf-8", newline="\n")
         stub.chmod(0o755)
 
     backup_dir = tmp_path / "backups"
@@ -1186,11 +1226,10 @@ def _run_weekly_staging_globals_upload_cycle(
 
     extra_setup = "" if weekly_dir_writable else 'chmod 555 "$WEEKLY_DIR"\n'
     harness = f"{_extract_run_backup_definitions()}\n{extra_setup}run_backup\n"
-    result = subprocess.run(
-        ["bash", "-c", harness],
-        capture_output=True,
-        text=True,
-        env={
+    result = _run_harness(
+        tmp_path,
+        harness,
+        {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "BACKUP_DIR": str(backup_dir),
             "STAGING_DIR": str(staging_dir),
