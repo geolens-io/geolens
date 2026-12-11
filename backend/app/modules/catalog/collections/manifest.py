@@ -145,9 +145,11 @@ async def add_dataset_to_manifest_collection(
 ) -> str | None:
     """Add a dataset to a collection the caller may modify.
 
-    Returns ``None`` on success, ``"A033"`` when the collection is gone or the
-    caller lacks ``manage_collections`` or ownership, and ``"collection_busy"``
-    when the collection row stays locked past ``WORKER_LOCK_TIMEOUT``. The
+    Returns ``None`` on success, ``"A033"`` when the collection is gone, the
+    caller lacks ``manage_collections`` or ownership, or the caller's account
+    or the API key ``session`` records has ended, and ``"collection_busy"``
+    when the collection row stays locked past ``WORKER_LOCK_TIMEOUT``. A
+    refusal leaves the collection's members as they were. The
     transaction's ``lock_timeout`` is left as it was. Call it after any slow
     work in the transaction, since the row is held until the caller commits.
     """

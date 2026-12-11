@@ -22,6 +22,7 @@ from app.modules.catalog.maps.repair_stored_layers import (
     StoredLayerRepair,
     repair_stored_layers,
 )
+from app.platform.write_fence import write_scope
 from tests.conftest import _acquire_test_session_with_retry
 from tests.factories import create_dataset
 from tests.test_manifest_maps_dry_run import _admin
@@ -97,6 +98,8 @@ async def test_command_repairs_a_saved_layer_and_reads_the_row_back(
         filter=["==", ["get", "Some Field"], "x"],
     )
     updated_before = (await _map_row(test_db_session, map_id)).updated_at
+    # The command opens its own session, which the app fences.
+    write_scope(test_db_session).fenced = True
 
     report = await repair_stored_layers(test_db_session)
 

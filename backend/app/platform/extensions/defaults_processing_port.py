@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.processing_port import ManifestGroupsPlan
+from app.platform.write_fence import system_write
 
 
 def _groups_plan(
@@ -123,6 +124,25 @@ class DefaultProcessingPort:
         from app.modules.auth.permissions import refresh_caller
 
         return await refresh_caller(session, user)
+
+    async def recheck_after_locks(  # type: ignore[no-untyped-def]
+        self,
+        session,
+        user,
+        *,
+        dataset_reads=(),
+        references_caller=False,
+        unreadable_is_missing=False,
+    ):
+        from app.modules.catalog import write_recheck
+
+        write_recheck.write_scope(session).act_as(user)
+        if dataset_reads:
+            refusal = write_recheck.dataset_gone if unreadable_is_missing else None
+            write_recheck.expect_dataset_read(session, user, dataset_reads, refusal)
+        if references_caller:
+            write_recheck.expect_caller_row(session, user)
+        return await write_recheck.recheck_after_locks(session)
 
     async def vrt_members_beyond_audience(self, session, member_ids, vrt):  # type: ignore[no-untyped-def]
         from app.modules.catalog.authorization import vrt_members_beyond_audience
@@ -450,9 +470,12 @@ class DefaultProcessingPort:
         from app.modules.catalog.datasets.domain.schemas import DatasetMetaUpdate
         from app.modules.catalog.datasets.domain.service import update_user_metadata
 
-        await update_user_metadata(
-            session, dataset_id, DatasetMetaUpdate(**fields), actor_id=actor_id
-        )
+        # The worker judged the submitter when it took the job's rows.
+        with system_write(session, "ingest metadata a worker applies"):
+            await update_user_metadata(
+                session, dataset_id, DatasetMetaUpdate(**fields), actor_id=actor_id
+            )
+            await session.flush()
 
     def create_ingestion_result(self, **kwargs):  # type: ignore[no-untyped-def]
         from app.modules.catalog.datasets.domain.schemas import IngestionResult

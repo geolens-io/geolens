@@ -723,6 +723,7 @@ async def test_lowering_visibility_revokes_links_by_the_locked_read(
 
     from app.modules.catalog.maps import service_groups, service_links
     from app.modules.catalog.maps.models import Map
+    from app.platform.write_fence import system_write
 
     headers, _ = owner
     map_id = (await create_map_via_api(client, headers))["id"]
@@ -730,12 +731,15 @@ async def test_lowering_visibility_revokes_links_by_the_locked_read(
     revoked: list[uuid.UUID] = []
 
     async def published_while_waiting(session, locked_map_id):
-        await session.execute(
-            update(Map)
-            .where(Map.id == locked_map_id)
-            .values(visibility="public")
-            .execution_options(synchronize_session=False)
-        )
+        # The request holds the map row by now, so the other request's
+        # publish is written on its session, as a write for no caller.
+        with system_write(session, "another request's publish"):
+            await session.execute(
+                update(Map)
+                .where(Map.id == locked_map_id)
+                .values(visibility="public")
+                .execution_options(synchronize_session=False)
+            )
         await lock(session, locked_map_id)
 
     async def record_revoke(session, revoked_map_id):

@@ -20,7 +20,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.auth.models import User, UserRole
+from app.modules.auth.models import ApiKey, User, UserRole
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -311,3 +311,22 @@ async def create_collection_via_api(
     )
     assert resp.status_code == 201, f"Create collection failed: {resp.text}"
     return resp.json()
+
+
+async def stored_api_key(session: AsyncSession, owner, scope: str = "publish"):
+    """Commit a live ``scope`` key of ``owner`` and return the credential a
+    request made with it records on its session."""
+    from app.platform.request_credential import ApiKeyCredential
+
+    key = ApiKey(
+        user_id=owner.id,
+        key_hash=uuid.uuid4().hex,
+        name=f"{scope} key",
+        key_epoch=await session.scalar(
+            select(User.key_epoch).where(User.id == owner.id)
+        ),
+        scope=scope,
+    )
+    session.add(key)
+    await session.commit()
+    return ApiKeyCredential(id=key.id, scope=scope, dataset_id=None)

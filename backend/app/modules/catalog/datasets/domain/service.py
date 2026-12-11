@@ -75,6 +75,7 @@ from app.modules.catalog.datasets.domain.service_sharing import (
     dataset_share_refusal,
     manifest_dataset_group_names,
     plan_manifest_dataset_groups,
+    lock_dataset_share,
     set_dataset_groups,
 )
 from app.modules.catalog.datasets.domain.service_relationships import (
@@ -137,6 +138,7 @@ __all__ = [
     "refuse_stranding_shared_maps",
     "reset_attribute",
     "sample_example_values",
+    "lock_dataset_share",
     "set_dataset_groups",
     "manifest_dataset_group_names",
     "apply_manifest_dataset_groups",

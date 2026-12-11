@@ -8,7 +8,7 @@ item's tenant. An owner may keep or drop a group they have since left.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -28,6 +28,11 @@ from sqlalchemy.orm import aliased
 from app.core.identity import Identity
 from app.modules.auth.models import Group, GroupMember
 from app.modules.auth.schemas import GroupRef
+from app.modules.catalog.write_recheck import (
+    expect_groups_joined,
+    system_write,
+    write_scope,
+)
 from app.platform.record_audience import widens_audience
 from app.platform.request_credential import refuse_publish_key
 
@@ -56,13 +61,16 @@ async def lock_share_groups(
     belongs to another tenant than ``tenant_id``. Call before locking the
     item's own rows, the order a group deletion takes them.
     """
-    found = await session.execute(
-        select(Group.id, Group.tenant_id)
-        .where(or_(Group.id.in_(wanted), Group.id.in_(granted)))
-        .order_by(Group.id)
-        .with_for_update(read=True, key_share=True)
-    )
-    usable = {row.id for row in found.all() if row.tenant_id == tenant_id}
+    found = (
+        await session.execute(
+            select(Group.id, Group.tenant_id)
+            .where(or_(Group.id.in_(wanted), Group.id.in_(granted)))
+            .order_by(Group.id)
+            .with_for_update(read=True, key_share=True)
+        )
+    ).all()
+    write_scope(session).hold("groups", (row.id for row in found))
+    usable = {row.id for row in found if row.tenant_id == tenant_id}
     if wanted - usable:
         raise UnknownGroupsError(wanted - usable)
 
@@ -72,12 +80,13 @@ async def lock_groups(
 ) -> None:
     """Lock ``wanted`` and the groups ``granted`` selects against deletion,
     whether or not they exist, as ``lock_share_groups`` does."""
-    await session.execute(
+    found = await session.scalars(
         select(Group.id)
         .where(or_(Group.id.in_(wanted), Group.id.in_(granted)))
         .order_by(Group.id)
         .with_for_update(read=True, key_share=True)
     )
+    write_scope(session).hold("groups", found)
 
 
 # The ``audience_before`` that says to judge a group change by the item's
@@ -227,13 +236,24 @@ def refuse_publish_key_widening_share(
 
 
 async def refuse_unjoined_groups(
-    session: AsyncSession, added: set[uuid.UUID], actor: Identity, *, is_admin: bool
+    session: AsyncSession,
+    added: set[uuid.UUID],
+    actor: Identity,
+    *,
+    is_admin: bool,
+    refusal: Callable[[], Exception] = GroupNotJoinedError,
 ) -> None:
-    """Raise ``GroupNotJoinedError`` when a non-admin adds a group they aren't in."""
-    if not added or is_admin:
+    """Raise ``refusal`` when a non-admin adds a group they aren't in. The
+    rule is recorded for ``recheck_after_locks``, which judges it on the
+    caller's roles and memberships once the share holds its rows; a group
+    recorded already keeps the refusal it was recorded with."""
+    if not added:
+        return
+    expect_groups_joined(session, actor, added, refusal)
+    if is_admin:
         return
     if added - await joined_groups(session, actor, added):
-        raise GroupNotJoinedError
+        raise refusal()
 
 
 async def joined_groups(
@@ -325,10 +345,13 @@ async def unshare_sole_group_items(
     sole = shared.where(
         ~exists().where(getattr(other, item_key) == item_id, other.group_id != group_id)
     )
-    await session.execute(
-        update(item)
-        .where(item.id.in_(sole))
-        .where(item.visibility == "restricted")
-        .values(visibility="private")
-        .execution_options(synchronize_session=False)
-    )
+    # The group's deletion narrows these for whoever deletes it; no owner of
+    # the items is there to judge.
+    with system_write(session, "a deleted group's last grant leaves with it"):
+        await session.execute(
+            update(item)
+            .where(item.id.in_(sole))
+            .where(item.visibility == "restricted")
+            .values(visibility="private")
+            .execution_options(synchronize_session=False)
+        )

@@ -73,6 +73,7 @@ from app.modules.catalog.maps.service_shared import (
     _extract_dem_vertical_units,
     readable_dataset_ids,
 )
+from app.modules.catalog.write_recheck import recheck_after_locks
 from app.modules.catalog.maps.dashboard import render_dashboard
 from app.modules.catalog.maps.style_json import project_terrain_config
 from app.modules.embed_tokens.service import (
@@ -314,6 +315,7 @@ async def create_share_token(
     """
     resolved_expiration = _resolve_share_expiration(expires_at, expires_in_days)
     await lock_map_layers(session, map_id)
+    await recheck_after_locks(session)
     # Read under the lock: a change to private may have committed since the
     # caller's own check.
     visibility = await session.scalar(select(Map.visibility).where(Map.id == map_id))
@@ -375,6 +377,7 @@ async def update_share_token(
     """Update expiration on the active share token for a map. Returns None if no active token."""
     resolved_expiration = _resolve_share_expiration(expires_at, expires_in_days)
     await lock_map_layers(session, map_id)
+    await recheck_after_locks(session)
     result = await session.execute(
         select(MapShareToken)
         .join(Map, MapShareToken.map_id == Map.id)
@@ -1175,6 +1178,7 @@ async def revoke_share_token_by_map(
     tokens afterwards does so only once the writer is re-checked.
     """
     await lock_map_layers(session, map_id)
+    await recheck_after_locks(session)
     result = await session.execute(
         select(MapShareToken)
         .join(Map, MapShareToken.map_id == Map.id)

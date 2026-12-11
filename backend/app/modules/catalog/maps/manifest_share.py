@@ -12,6 +12,7 @@ from app.core.identity import Identity
 from app.core.processing_port import share_links_withheld
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.catalog.maps.service import create_share_token, get_active_share_token
+from app.modules.catalog.write_recheck import expect_caller_row
 from app.platform.request_credential import api_key_audit_details
 
 
@@ -50,6 +51,8 @@ async def mint_share_link(
     """
     if share_links_withheld(session):
         return ShareMint(None, withheld=not await _has_live_link(session, map_id))
+    # A new link's row references its creator's account.
+    expect_caller_row(session, user)
     token_obj = await create_share_token(session, map_id, user.id)
     raw_token = getattr(token_obj, "_raw_token", None)
     if raw_token is None:

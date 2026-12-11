@@ -1990,7 +1990,7 @@ async def test_a_publish_key_cant_replace_the_thumbnail_a_move_cleared(
         headers=admin_auth_header,
     )
     assert response.status_code == 204, response.text
-    _as_publish_key(test_db_session)
+    await _as_publish_key(test_db_session, admin)
 
     [result] = (
         await _apply(
@@ -3392,7 +3392,7 @@ async def test_a_publish_key_adds_a_thumbnail_but_never_replaces_one(
 ):
     admin = await _admin(test_db_session)
     dataset_id = await _dataset(test_db_session, admin.id)
-    _as_publish_key(test_db_session)
+    await _as_publish_key(test_db_session, admin)
 
     [first] = (
         await _apply(test_db_session, admin, _publish(dataset_id, thumbnail=_PNG))

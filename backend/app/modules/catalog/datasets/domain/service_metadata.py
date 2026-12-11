@@ -33,7 +33,10 @@ from app.modules.catalog.datasets.domain.value_label_budget import (
     ValueLabelsOverBudget,
     refuse_value_labels_over_budget,
 )
-from app.modules.catalog.write_recheck import refuse_publish_key_widening
+from app.modules.catalog.write_recheck import (
+    recheck_after_locks,
+    refuse_publish_key_widening,
+)
 from app.platform.catalog_locks import bump_publication_version_on
 from app.platform.extensions import get_catalog_port, get_workflow_extension
 from app.platform.extensions.protocols import WorkflowTransitionContext
@@ -485,6 +488,10 @@ async def update_user_metadata(
     await refuse_publish_key_widening(
         session, record.id, visibility=meta.visibility, record_status=meta.record_status
     )
+    if meta.visibility is not None:
+        # Who may read the dataset changes, so the caller is judged again
+        # now that the rows are held.
+        await recheck_after_locks(session)
 
     if "language" in meta.model_fields_set:
         effective_language = meta.language or "en"

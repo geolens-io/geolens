@@ -46,6 +46,40 @@ and releases use semantic versioning.
   request session during a GET must open a session of its own, `ProcessingPort`
   gains the required `refresh_caller`, and `search_datasets` gains the optional
   keyword `embedding`. See UPGRADING.md.
+- A map, layer or sharing change is judged again, as a new request would be,
+  once it has waited on the rows it changes; a caller whose account or key
+  ended meanwhile gets 401, and one who lost a permission or access gets the
+  refusal a new request would. An account that ended before the change
+  applied now gets 401 instead of 403, and a permission withdrawn by then
+  stops the change with 403 `Missing permission`, where it used to go ahead.
+  A change that stores a row naming its caller (a new or copied map, an
+  import, a share link, an embed token, a share with groups, a generated map,
+  a VRT change) answers 409 `This account is being changed. Retry shortly.`
+  when the caller's account stays held by another change for two seconds.
+  This covers map and layer saves, map and dataset sharing with groups, share links,
+  embed tokens, ownership transfer, style and ArcGIS web map import, generated
+  maps, VRT source changes and manifest map applies. Sharing a dataset and
+  deactivating its sharer at the same moment no longer makes one of the two
+  fail and need a retry. A publish job that finds its submitter's account
+  held by another change when it shares the dataset, and still held a moment
+  later, leaves the dataset's groups as they were, with warning A058;
+  publishing again shares it. A publish job whose publish key was revoked
+  after the run was queued still publishes the dataset; it leaves the groups
+  as they were with A058 and now also leaves the manifest's collection as
+  it was, with warning A033: a dataset not yet in the collection is not
+  added, and one already in it stays. A manifest map whose publisher's
+  account stays held for two seconds is not written, and its message names
+  the account.
+  A dataset, record, collection or story write whose caller's account,
+  session or API key ended while it waited for its rows gets the same 401;
+  an ended account got 403, and an ended session or key went ahead. An API
+  key that expires while a write waits is refused the same way. A map copy
+  answers 409 `Another change to this map is in progress. Retry shortly.`
+  when its source map is held for two seconds by a delete or ownership
+  transfer of that map, or by a write or clearing of its thumbnail or share
+  image. Saves of the source map and its layers do not hold a copy up.
+  `EXTENSION_API_VERSION` moves from 30 to 31:
+  `ProcessingPort` gains the required `recheck_after_locks`.
 
 ### Deprecated
 

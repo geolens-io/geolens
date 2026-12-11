@@ -19,6 +19,7 @@ from app.modules.catalog.maps.models import Map
 from app.modules.catalog.maps.service_crud import new_map_asset_key
 from app.modules.catalog.maps.sharing import image_fingerprint
 from app.platform.storage.provider import get_storage
+from app.platform.write_fence import write_scope
 from app.platform.storage.titiler_url import resolve_current_storage_key
 from tests.factories import get_user_id
 
@@ -79,6 +80,8 @@ async def test_unstamped_images_are_cleared_and_stamped_ones_kept(test_db_sessio
     stamped, stamped_keys = await _map_with_images(
         test_db_session, thumbnail=True, og_image=True
     )
+    # The command opens its own session, which the app fences.
+    write_scope(test_db_session).fenced = True
 
     report = await clear_unstamped_images(test_db_session, batch_size=1)
 

@@ -40,6 +40,7 @@ from app.modules.catalog.maps.service import (
     lock_map_for_asset_write,
 )
 from app.modules.catalog.maps.sharing import captured_fingerprint
+from app.modules.catalog.write_recheck import system_write
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.storage.provider import init_storage
 
@@ -85,9 +86,10 @@ async def _clear_map(
 ) -> None:
     """Clear the map's unstamped images as they stand under the lock, and commit."""
     try:
-        locked = await lock_map_for_asset_write(session, map_id)
-        keys = await clear_map_images(session, map_id, locked, _unstamped(locked))
-        await session.commit()
+        with system_write(session, "an operator's sweep of unstamped map images"):
+            locked = await lock_map_for_asset_write(session, map_id)
+            keys = await clear_map_images(session, map_id, locked, _unstamped(locked))
+            await session.commit()
     except CatalogLockConflict:
         await session.rollback()
         report.skipped.append(map_id)

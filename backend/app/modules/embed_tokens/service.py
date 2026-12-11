@@ -30,9 +30,15 @@ from app.platform.cache.revocation import (
     UNKNOWN_GENERATION,
     bump_revocation_generation,
     current_revocation_generation,
+    hold_revocation_generation,
     is_usable_generation,
 )
 from app.modules.catalog.authorization import datasets_account_can_read
+from app.modules.catalog.write_recheck import (
+    Standing,
+    recheck_after_locks,
+    system_write,
+)
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.schemas import (
     ADVANCED_SHARING_ERROR,
@@ -84,6 +90,14 @@ def _embed_token_cache_key(token_hash: str) -> str:
 # Cache denials owed by the session's open transaction, each with the
 # savepoint it was asked for under (None outside any savepoint).
 _PENDING_DENIALS = "embed_token_denials_pending"
+
+
+async def _judge_holding_generation(db: AsyncSession) -> Standing:
+    """Judge the caller again (``recheck_after_locks``) for a change to embed
+    tokens whose rows it holds, once it also holds the revocation generation
+    the change advances: the last row it waits on."""
+    await hold_revocation_generation(db)
+    return await recheck_after_locks(db)
 
 
 async def _deny_revoked_embed_tokens(db: AsyncSession, *token_hashes: str) -> None:
@@ -435,10 +449,15 @@ class EmbedScopeNotVisibleError(Exception):
 
 
 async def _assert_scope_visible_to_minter(
-    db: AsyncSession, dataset_ids: tuple[uuid.UUID, ...], user_id: uuid.UUID
+    db: AsyncSession,
+    dataset_ids: tuple[uuid.UUID, ...],
+    user_id: uuid.UUID,
+    standing: Standing,
 ) -> None:
-    """Refuse a mint whose scope reaches past what the minter can see."""
-    readable = await datasets_account_can_read(db, dataset_ids, user_id)
+    """Refuse a mint whose scope reaches past what the minter can see, on
+    the roles the mint was judged with."""
+    roles = standing.roles if standing.identity is not None else None
+    readable = await datasets_account_can_read(db, dataset_ids, user_id, roles=roles)
     if any(dataset_id not in readable for dataset_id in dataset_ids):
         raise EmbedScopeNotVisibleError()
 
@@ -469,19 +488,28 @@ async def create_embed_token(
     if not scoped_ids:
         raise ValueError("Map has no layers to scope")
 
-    await _assert_scope_visible_to_minter(db, scoped_ids, user_id)
     dataset_ids = [str(dataset_id) for dataset_id in scoped_ids]
 
-    existing = await db.execute(
-        select(EmbedToken)
-        .where(
-            EmbedToken.map_id == map_id,
-            EmbedToken.is_active.is_(True),
+    replaced = (
+        await db.scalars(
+            select(EmbedToken)
+            .where(
+                EmbedToken.map_id == map_id,
+                EmbedToken.is_active.is_(True),
+            )
+            .with_for_update()
         )
-        .with_for_update()
-    )
+    ).all()
+    # The minter's account is waited for here, ahead of the generation, so
+    # no other revocation queues behind that wait.
+    standing = await recheck_after_locks(db)
+    if replaced:
+        standing = await _judge_holding_generation(db)
+    # The scope's datasets are not held, so the minter's sight of them is
+    # read after the last wait too.
+    await _assert_scope_visible_to_minter(db, scoped_ids, user_id, standing)
     revoked_hashes: list[str] = []
-    for old_token in existing.scalars().all():
+    for old_token in replaced:
         old_token.is_active = False
         revoked_hashes.append(old_token.token_hash)
 
@@ -534,16 +562,21 @@ async def revoke_embed_token(
     token_id: uuid.UUID,
     map_id: uuid.UUID,
 ) -> EmbedToken | None:
-    """Revoke an embed token by setting is_active=False."""
+    """Revoke an embed token by setting is_active=False. The caller is judged
+    again (``recheck_after_locks``) once the revoke holds the token's row and
+    the revocation generation."""
     result = await db.execute(
-        select(EmbedToken).where(
+        select(EmbedToken)
+        .where(
             EmbedToken.id == token_id,
             EmbedToken.map_id == map_id,
         )
+        .with_for_update()
     )
     token = result.scalar_one_or_none()
     if token is None:
         return None
+    await _judge_holding_generation(db)
 
     token.is_active = False
     await db.flush()
@@ -621,23 +654,25 @@ async def get_active_embed_token(
     db: AsyncSession,
     token_id: uuid.UUID,
     map_id: uuid.UUID,
+    *,
+    lock: bool = False,
 ) -> EmbedToken | None:
     """Load the active token a write targets, or None if there is none.
 
     Shared by the router's initial 404 check and update_embed_token's
     write-time check, so "which token does this PATCH mean" cannot drift
     between them. Reloads an instance the session already holds, so the
-    write-time check sees what another writer committed in between.
+    write-time check sees what another writer committed in between. With
+    ``lock`` the token's row is taken, which a use counter update can hold.
     """
-    result = await db.execute(
-        select(EmbedToken)
-        .where(
-            EmbedToken.id == token_id,
-            EmbedToken.map_id == map_id,
-            EmbedToken.is_active.is_(True),
-        )
-        .execution_options(populate_existing=True)
+    query = select(EmbedToken).where(
+        EmbedToken.id == token_id,
+        EmbedToken.map_id == map_id,
+        EmbedToken.is_active.is_(True),
     )
+    if lock:
+        query = query.with_for_update()
+    result = await db.execute(query.execution_options(populate_existing=True))
     return result.scalar_one_or_none()
 
 
@@ -650,14 +685,17 @@ async def update_embed_token(
     """Update allowed_origins on an embed token.
 
     Advances the revocation generation with the update, so after commit no
-    worker trusts a validation entry cached under the old policy.
+    worker trusts a validation entry cached under the old policy. The caller
+    is judged again (``recheck_after_locks``) once the update holds the
+    token's row and that generation.
     """
     if not is_enterprise() and bool(allowed_origins):
         raise ValueError(ADVANCED_SHARING_ERROR)
 
-    token = await get_active_embed_token(db, token_id, map_id)
+    token = await get_active_embed_token(db, token_id, map_id, lock=True)
     if token is None:
         return None
+    await _judge_holding_generation(db)
 
     token.allowed_origins = allowed_origins or None
     await db.flush()
@@ -1080,15 +1118,16 @@ async def _bump_embed_token_usage(token_id: uuid.UUID) -> None:
     from app.core.db import async_session
 
     async with async_session() as side_session:
-        await side_session.execute(
-            sa_update(EmbedToken)
-            .where(EmbedToken.id == token_id)
-            .values(
-                use_count=EmbedToken.use_count + 1,
-                last_used_at=datetime.now(timezone.utc),
+        with system_write(side_session, "an embed token's use counter"):
+            await side_session.execute(
+                sa_update(EmbedToken)
+                .where(EmbedToken.id == token_id)
+                .values(
+                    use_count=EmbedToken.use_count + 1,
+                    last_used_at=datetime.now(timezone.utc),
+                )
             )
-        )
-        await side_session.commit()
+            await side_session.commit()
 
 
 async def list_admin_embed_tokens(
@@ -1174,7 +1213,8 @@ async def bulk_revoke_embed_tokens(
 
     When tenant_id is supplied, only that tenant's tokens are revoked, so a
     tenant-A admin cannot revoke tenant-B tokens by UUID. Inert in
-    single_tenant.
+    single_tenant. The caller is judged again (``recheck_after_locks``) once
+    the revoke holds the tokens' rows and the revocation generation.
     """
     filters = [
         EmbedToken.id.in_(token_ids),
@@ -1182,8 +1222,12 @@ async def bulk_revoke_embed_tokens(
     ]
     if tenant_id is not None:
         filters.append(EmbedToken.tenant_id == tenant_id)
-    result = await db.execute(select(EmbedToken).where(*filters))
+    result = await db.execute(
+        select(EmbedToken).where(*filters).order_by(EmbedToken.id).with_for_update()
+    )
     tokens = list(result.scalars().all())
+    if tokens:
+        await _judge_holding_generation(db)
 
     for token in tokens:
         token.is_active = False

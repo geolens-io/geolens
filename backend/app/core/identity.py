@@ -73,9 +73,16 @@ class IdentitySnapshot:
     is_active: bool
     roles: tuple[IdentityRole, ...]
     created_at: datetime
+    # What a signed-in account's session was admitted with, for a snapshot
+    # whose writes are judged on that session again. Unset, the session is
+    # not judged.
+    token_version: int | None = None
+    sessions_revoked_at: datetime | None = None
 
     @classmethod
-    def of(cls, user: IdentityProtocol) -> IdentitySnapshot:
+    def of(cls, user: IdentityProtocol, *, session: bool = False) -> IdentitySnapshot:
+        """``user`` in plain values, with what its session was admitted with
+        when ``session`` is set and ``user`` carries it."""
         return cls(
             id=user.id,
             username=user.username,
@@ -83,6 +90,10 @@ class IdentitySnapshot:
             is_active=user.is_active,
             roles=tuple(IdentityRole(role.name) for role in user.roles),
             created_at=user.created_at,
+            token_version=getattr(user, "token_version", None) if session else None,
+            sessions_revoked_at=(
+                getattr(user, "sessions_revoked_at", None) if session else None
+            ),
         )
 
 

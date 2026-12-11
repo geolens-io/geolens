@@ -205,7 +205,8 @@ async def test_an_api_key_revoked_during_a_wait_gets_401(
     async with request_session(db_module.async_session, _request("GET")) as session:
         user = await session.get(User, uuid.UUID(user_id))
         record_api_key(
-            session, ApiKeyCredential(id=key_id, scope="read_only", dataset_id=None)
+            session,
+            ApiKeyCredential(id=key_id, scope=created.json()["scope"], dataset_id=None),
         )
         await release_for_wait(session)
         assert await refresh_caller(session, user) == {"viewer"}

@@ -50,6 +50,7 @@ from app.modules.catalog.maps.manifest_columns import repair_layer_columns
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.schemas import MapLayerInput
 from app.platform.catalog_locks import CatalogLockConflict, bounded_row_lock
+from app.platform.write_fence import system_write
 
 # Raster styling reads no feature columns, so only these layer types can
 # carry a reference the repair would rewrite.
@@ -237,28 +238,32 @@ async def _repair_map(
     # Only this map's entries are appended below, so the audit reads the
     # slice instead of rescanning every map processed so far.
     repaired_start = len(report.layers)
-    for layer, column_info in rows:
-        _repair_layer(layer, column_info, report, dry_run=dry_run)
-    repaired = [
-        entry for entry in report.layers[repaired_start:] if entry.status == "repaired"
-    ]
-    if repaired and not dry_run:
-        await audit_emit(
-            session,
-            AuditEvent(
-                user_id=None,
-                action="map.repair_stored_layers",
-                resource_type="map",
-                resource_id=map_id,
-                details={
-                    "layers_repaired": len(repaired),
-                    "repairs": {
-                        str(entry.layer_id): dict(entry.repaired) for entry in repaired
+    with system_write(session, "an operator's repair of stored map layers"):
+        for layer, column_info in rows:
+            _repair_layer(layer, column_info, report, dry_run=dry_run)
+        repaired = [
+            entry
+            for entry in report.layers[repaired_start:]
+            if entry.status == "repaired"
+        ]
+        if repaired and not dry_run:
+            await audit_emit(
+                session,
+                AuditEvent(
+                    user_id=None,
+                    action="map.repair_stored_layers",
+                    resource_type="map",
+                    resource_id=map_id,
+                    details={
+                        "layers_repaired": len(repaired),
+                        "repairs": {
+                            str(entry.layer_id): dict(entry.repaired)
+                            for entry in repaired
+                        },
                     },
-                },
-            ),
-        )
-    await session.commit()
+                ),
+            )
+        await session.commit()
 
 
 async def repair_stored_layers(

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
 from app.modules.auth.schemas import GroupRef
+from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.record_audience import VISIBILITY_ORDER
 from app.platform.request_credential import is_publish_key
 from app.modules.catalog.authorization import (
@@ -47,6 +48,12 @@ from app.modules.catalog.datasets.domain.models import (
     DatasetGrant,
     DatasetGroupGrant,
 )
+from app.modules.catalog.write_recheck import (
+    expect_dataset_write,
+    hold_caller_row,
+    recheck_after_locks,
+    write_scope,
+)
 from app.modules.catalog.datasets.domain.helpers import DatasetInSharedMapsError
 from app.modules.catalog.datasets.domain.service_metadata import (
     _apply_visibility_change,
@@ -68,6 +75,32 @@ async def dataset_groups(
     )
 
 
+async def lock_dataset_share(
+    session: AsyncSession,
+    dataset: Dataset,
+    group_ids: Iterable[uuid.UUID],
+    actor: Identity,
+) -> None:
+    """Take the rows a share of ``dataset`` with ``group_ids`` waits on: the
+    sharer's account, the groups, then the dataset's catalog rows.
+
+    The account comes first, the order an account change takes its rows in:
+    it holds the account, then the datasets its groups reach. Raises
+    ``UnknownGroupsError`` as ``set_dataset_groups`` does. Rows this
+    transaction took for the same share already are not taken again, so a
+    caller that shares several datasets can take them all, be judged once,
+    and then write each.
+    """
+    wanted = set(group_ids)
+    scope = write_scope(session)
+    if scope.holds("dataset_shares", [dataset.id]) and scope.holds("groups", wanted):
+        return
+    await hold_caller_row(session, actor)
+    await lock_share_groups(session, wanted, _granted(dataset.id), dataset.tenant_id)
+    await lock_dataset_rows_for_write(session, dataset)
+    scope.hold("dataset_shares", [dataset.id])
+
+
 async def set_dataset_groups(
     session: AsyncSession,
     dataset: Dataset,
@@ -82,6 +115,11 @@ async def set_dataset_groups(
     """Share ``dataset`` with exactly ``group_ids``, or with them besides its
     current groups when ``keep_current``; return whether anything changed.
 
+    The share takes its rows with ``lock_dataset_share`` and is judged again
+    once it holds them
+    (``recheck_after_locks``): the caller's right to change the dataset, and
+    membership of each added group unless they are an admin by then.
+
     Call after ``check_dataset_write_access``. Raises ``UnknownGroupsError``
     for a group that doesn't exist or belongs to another tenant,
     ``GroupNotJoinedError`` when a non-admin adds a group they aren't in,
@@ -95,11 +133,9 @@ async def set_dataset_groups(
     commit.
     """
     wanted = set(group_ids)
-    granted = select(DatasetGroupGrant.group_id).where(
-        DatasetGroupGrant.dataset_id == dataset.id
-    )
-    await lock_share_groups(session, wanted, granted, dataset.tenant_id)
-    await lock_dataset_rows_for_write(session, dataset)
+    granted = _granted(dataset.id)
+    expect_dataset_write(session, actor, dataset)
+    await lock_dataset_share(session, dataset, wanted, actor)
     record = dataset.record
     # Loaded before the lock: judge the row as committed, not as first read.
     await session.refresh(record, ["visibility", "record_status", "created_by"])
@@ -119,6 +155,8 @@ async def set_dataset_groups(
     )
     if not (added or removed) and visibility == record.visibility:
         return False
+    # ``is_admin`` and the group memberships were read before these waits.
+    await recheck_after_locks(session)
 
     async def regrant() -> None:
         await write_group_grants(
@@ -309,8 +347,10 @@ async def apply_manifest_dataset_groups(
     share was refused, as a sentence a reader can act on: the dataset then
     keeps its groups. Planning and share run in a savepoint, so neither a
     refusal nor a held-back share (``plan.unchanged``) fails the publish
-    here; the caller decides what the groups that are left allow. Does not
-    commit.
+    here; the caller decides what the groups that are left allow. The
+    publish holds the dataset by now, so the share does not wait for the
+    sharer's account: one that is being changed refuses the share, and
+    publishing again shares the dataset. Does not commit.
     """
     plan = None
     try:
@@ -334,6 +374,9 @@ async def apply_manifest_dataset_groups(
                     is_admin="admin" in await get_user_roles(session, actor),
                     audience_before=audience_before,
                 )
+        # The publish goes on to take rows the share never touches, so the
+        # share stands as judged here, on the rows it holds.
+        write_scope(session).settle()
     except Exception as exc:  # broad: a refused or raced share leaves the groups as they were and must not fail the publish here
         log.warning(
             "manifest_dataset_groups_refused",
@@ -346,11 +389,12 @@ async def apply_manifest_dataset_groups(
 
 def _refusal_sentence(exc: Exception) -> str:
     """What refused a share, in the guard's own words where it has any a
-    reader should see: a ``ValueError``'s text or an HTTP refusal's detail."""
+    reader should see: a ``ValueError``'s text, an HTTP refusal's detail or
+    the row a busy lock names."""
     from fastapi import HTTPException
 
     if isinstance(exc, HTTPException) and isinstance(exc.detail, str):
         return exc.detail
-    if isinstance(exc, ValueError) and str(exc):
+    if isinstance(exc, (ValueError, CatalogLockConflict)) and str(exc):
         return str(exc)
     return "The group change could not be saved"

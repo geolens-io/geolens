@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import time
 import uuid
@@ -538,6 +539,69 @@ class TestManifestAdmissionUnderTheCatalogRows:
             False,
         )
         assert staged and not Path(staged[0]).exists()
+
+    @pytest.mark.parametrize(
+        ("with_key", "change", "refused"),
+        [
+            (False, "signed_out", True),
+            (True, "key_revoked", True),
+            # A key outlives its owner's sessions.
+            (True, "signed_out", False),
+        ],
+    )
+    async def test_a_session_or_key_that_ended_while_staging_is_refused_as_revoked(
+        self,
+        test_db_session,
+        clean_tables,
+        client,
+        admin_auth_header,
+        with_key,
+        change,
+        refused,
+    ):
+        from app.modules.auth.models import ApiKey
+        from app.platform.request_credential import acting_with
+        from app.processing.ingest.publication import WriteAccessRevoked
+        from tests.factories import create_user, stored_api_key
+        from tests.write_recheck_races import _commit
+
+        _stage_fixture()
+        # Local sources are admin-only, so the caller starts as an admin.
+        _, caller_id = await create_user(client, admin_auth_header, "admin")
+        caller = await test_db_session.get(User, uuid.UUID(caller_id))
+        await _applied_dataset(test_db_session, caller, "row-ended")
+        key = await stored_api_key(test_db_session, caller, "full")
+        ended = (
+            update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
+            if change == "key_revoked"
+            else update(User)
+            .where(User.id == caller.id)
+            .values(token_version=User.token_version + 1)
+        )
+
+        async def end() -> None:
+            await _commit(ended)
+
+        staged, stage_then = _stage_then(end)
+        with (
+            _reupload_task() as task,
+            patch.object(manifest_service, "_stage_source_if_needed", stage_then),
+            acting_with(test_db_session, key) if with_key else contextlib.nullcontext(),
+        ):
+            response = await apply_manifest(
+                test_db_session, _update("row-ended"), caller, _http_request()
+            )
+
+        [result] = response.results
+        if refused:
+            assert (result.action, result.message) == (
+                "error",
+                str(WriteAccessRevoked()),
+            )
+            task.defer_async.assert_not_awaited()
+        else:
+            assert result.action == "update", result
+            task.defer_async.assert_awaited_once()
 
 
 async def _wait_until_it_blocks_a_writer(session) -> None:

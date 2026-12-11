@@ -77,6 +77,7 @@ from app.modules.catalog.maps.service import (
     get_map_with_layers,
     list_map_history,
     list_maps,
+    lock_layer_move_ends,
     lock_map_for_asset_write,
     map_asset_publication,
     map_groups,
@@ -96,7 +97,12 @@ from app.modules.catalog.maps.service_update import (
     apply_map_update,
 )
 from app.modules.embed_tokens.service import revoke_embed_tokens_for_dropped_datasets
-from app.modules.catalog.write_recheck import refuse_stale_write, stale_write_error
+from app.modules.catalog.write_recheck import (
+    expect_caller_row,
+    expect_dataset_read,
+    refuse_stale_write,
+    stale_write_error,
+)
 from app.platform.request_credential import api_key_audit_details, refuse_publish_key
 from app.platform.binary_response import binary_response
 from app.platform.storage.titiler_url import (
@@ -229,6 +235,16 @@ async def list_maps_endpoint(
     return MapListResponse(maps=summaries, total=total)
 
 
+def _cannot_access_imported(dataset_ids: set[uuid.UUID]) -> Exception:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "message": "Cannot access one or more imported layer datasets",
+            "datasets": sorted(str(dataset_id) for dataset_id in dataset_ids),
+        },
+    )
+
+
 @router.post(
     "/import",
     response_model=MapStyleImportResponse,
@@ -262,24 +278,25 @@ async def import_map_style_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    if imported.layers:
+    requested_ids = [layer.dataset_id for layer in imported.layers]
+    if requested_ids:
         user_roles = await get_user_roles(db, user)
-        requested_ids = [layer.dataset_id for layer in imported.layers]
         accessible = await bulk_check_dataset_access(
             db,
             requested_ids,
             user,
             user_roles,
         )
-        inaccessible = [str(did) for did in requested_ids if did not in accessible]
+        inaccessible = {did for did in requested_ids if did not in accessible}
+        # Every dataset is taken at once, in id order, before the map exists,
+        # so the import is judged once it has nothing left to wait on.
+        inaccessible |= set(requested_ids) - await lock_layer_move_ends(
+            db, requested_ids
+        )
         if inaccessible:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Cannot access one or more imported layer datasets",
-                    "datasets": inaccessible,
-                },
-            )
+            raise _cannot_access_imported(inaccessible)
+        expect_dataset_read(db, user, requested_ids, _cannot_access_imported)
+    expect_caller_row(db, user)
 
     map_obj = await create_map(
         db,
@@ -297,17 +314,19 @@ async def import_map_style_endpoint(
         map_obj.pitch = imported.pitch
     if imported.basemap_style:
         map_obj.basemap_style = imported.basemap_style
-    if imported.terrain_config is not None:
-        map_obj.terrain_config = await _readable_terrain(
-            db, user, imported.terrain_config, refuse=False
-        )
     if imported.basemap_config is not None:
         map_obj.basemap_config = imported.basemap_config
 
     imported_layer_ids: list[uuid.UUID] = []
     for layer in imported.layers:
-        layer_obj = await add_layer(db, map_obj.id, layer)
+        layer_obj = await add_layer(db, map_obj.id, layer, user=user)
         imported_layer_ids.append(layer_obj.id)
+    if imported.terrain_config is not None:
+        # Read once the import has been judged for the last time: a DEM the
+        # caller can't read is left off the map, not refused.
+        map_obj.terrain_config = await _readable_terrain(
+            db, user, imported.terrain_config, refuse=False
+        )
 
     await audit_emit(
         db,
@@ -1215,7 +1234,9 @@ async def add_layer_endpoint(
             detail="Cannot access this dataset",
         )
 
-    layer = await add_layer(db, map_id, body, expected_updated_at=expected_updated_at)
+    layer = await add_layer(
+        db, map_id, body, user=user, expected_updated_at=expected_updated_at
+    )
     await _reject_non_public_datasets(db, map_obj, user)
     meta = await get_dataset_meta(db, body.dataset_id)
     target_name = _layer_history_name(layer, meta.title if meta else None)

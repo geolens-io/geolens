@@ -48,6 +48,7 @@ from app.modules.catalog.maps.service import (
     lock_layer_datasets,
     lock_map_layers,
 )
+from app.modules.catalog.write_recheck import expect_caller_row, recheck_after_locks
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 
 router = APIRouter(
@@ -133,6 +134,8 @@ async def create_embed_token_endpoint(
     # Waits out a change to the layers' datasets, so the scope leaves out a
     # dataset deleted meanwhile.
     await lock_layer_datasets(db, map_id)
+    # The token row references its minter's account.
+    expect_caller_row(db, user)
     # Read under the lock that sharing with groups and visibility changes also
     # take, so a map going restricted can't gain a token after that revoked its
     # others.
@@ -267,6 +270,7 @@ async def update_embed_token_endpoint(
 
     # Before the cache eviction, which no rollback undoes.
     await lock_map_layers(db, map_id)
+    await recheck_after_locks(db)
     try:
         token = await update_embed_token(db, token_id, map_id, body.allowed_origins)
     except ValueError as e:
@@ -315,6 +319,7 @@ async def revoke_embed_token_endpoint(
     await check_map_ownership(map_obj, user, db)
 
     await lock_map_layers(db, map_id)
+    await recheck_after_locks(db)
     token = await revoke_embed_token(db, token_id, map_id)
     if token is None:
         raise HTTPException(

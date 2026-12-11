@@ -415,8 +415,9 @@ required `manifest_publication_refusal`, `apply_manifest_maps` takes
 From 1.37, a GET or HEAD request runs in one read-only database transaction
 that reads a single snapshot (`REPEATABLE READ, READ ONLY`). Migration 0112
 adds the `catalog.cache_generations` table; it only adds, so instances still on
-1.36 keep serving while it runs. Overlay authors: `EXTENSION_API_VERSION` is
-30. Code that writes on the request session during a GET, such as an identity
+1.36 keep serving while it runs. Overlay authors: this change moves
+`EXTENSION_API_VERSION` to 30, and the write recheck below moves it to 31.
+Code that writes on the request session during a GET, such as an identity
 extension that provisions a user or a status route that marks a stale job,
 now fails with PostgreSQL's "cannot execute ... in a read-only transaction",
 and a commit on that session raises `SnapshotSessionError`. Move the write to a
@@ -429,6 +430,35 @@ declaring `dependencies=[Depends(read_committed_session)]` on the route, from
 the same module.
 `ProcessingPort` gains the required `refresh_caller`, and `search_datasets`
 gains the optional keyword `embedding`.
+
+Also from 1.37, a map, layer or sharing write is judged again once it has
+waited on the rows it changes. A caller whose account, session or API key
+ended before the change applied gets 401 where 1.36 answered 403, and one
+whose permission was withdrawn by then gets 403 `Missing permission` where
+the write used to go ahead. A dataset, record, collection or story write,
+such as a feature or column edit, a reupload, a VRT change, a metadata or
+keyword change or a collection's membership, gets the same 401 when its
+caller's account, session or API key ended while it waited for its rows;
+1.36 answered 403 for an ended account and let the write go ahead for an
+ended session or key. A map copy answers 409
+`Another change to this map is in progress. Retry shortly.` when its source
+map is held for two seconds by a delete or ownership transfer of that map,
+or by a write or clearing of its thumbnail or share image; saves of the
+source map and its layers do not hold a copy up. Overlay authors:
+`EXTENSION_API_VERSION` is 31, and `ProcessingPort` gains the required
+`recheck_after_locks`, which takes `session`, `user` and the keyword-only
+`dataset_reads=()`, `references_caller=False` and
+`unreadable_is_missing=False`. Core passes each keyword by name and only
+where it applies: AI map generation passes `dataset_reads` and
+`references_caller`, a VRT source change passes `references_caller`, and
+adding a VRT source also passes `dataset_reads` and `unreadable_is_missing`.
+A port that leaves a keyword out answers 500 on the routes that pass it.
+Code that writes a map, its layers, share or embed tokens, a group grant or
+a record's visibility on any session (request, worker, task or script) for
+no caller wraps the write in `system_write` from `app.platform.write_fence`.
+A write that inserts a row referencing its caller answers 409
+`This account is being changed. Retry shortly.` when the caller's account
+stays held by another change past the request's lock wait.
 
 From 1.37, user names and emails are unique regardless of letter case.
 Migration 0113 adds four unique indexes on `catalog.users` and changes no
