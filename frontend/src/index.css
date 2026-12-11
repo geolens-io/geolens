@@ -574,8 +574,10 @@ html [data-sonner-toaster][data-sonner-theme] {
 
 /* Builder map tool column (MapToolbar): a second control group under
  * MapLibre's top-left zoom and compass group (10px margins, three buttons),
- * drawn like `.maplibregl-ctrl-group`. Its icons draw with currentColor, so the
- * dark theme's invert filter for MapLibre's icon images is not copied.
+ * drawn like `.maplibregl-ctrl-group`. It sits in that corner's container, which
+ * has no height of its own, so the height cap uses the builder canvas's
+ * container units. Its icons draw with currentColor, so the dark theme's
+ * invert filter for MapLibre's icon images is not copied.
  */
 .map-tool-column {
   --map-ctrl-size: 29px;
@@ -583,7 +585,8 @@ html [data-sonner-toaster][data-sonner-theme] {
   left: 10px;
   /* On a short map (phone landscape) the column stops above the scale bar and
    * scrolls; a visible scrollbar would not fit in its width. */
-  max-height: calc(100% - (10px + 3 * var(--map-ctrl-size) + 10px) - 2.5rem);
+  max-height: calc(100cqh - (10px + 3 * var(--map-ctrl-size) + 10px) - 2.5rem);
+  pointer-events: auto;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
@@ -613,7 +616,7 @@ html [data-sonner-toaster][data-sonner-theme] {
  * `data-builder-canvas`; ViewerMap keeps its own offsets.
  */
 [data-builder-canvas="true"] {
-  container: builder-canvas / inline-size;
+  container: builder-canvas / size;
 }
 [data-builder-canvas="true"] [data-coord-readout="true"] {
   top: 10px;

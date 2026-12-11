@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, type
 import { useParams, Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { FileText, History, Sparkles, Info, FlaskConical, Loader2, LayoutDashboard, Bookmark } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { ApiError } from '@/api/client';
 import {
@@ -361,6 +362,8 @@ export function MapBuilderPage() {
     remapLayerIds: layers.remapLayerIds,
     saveFence: layers.saveFence,
   });
+
+  const toolCorner = mapInstance?.getContainer?.()?.querySelector<HTMLElement>('.maplibregl-ctrl-top-left') ?? null;
 
   const handleMapRef = useCallback((map: MaplibreMap | null) => {
     mapInstanceRef.current = map;
@@ -1822,6 +1825,28 @@ export function MapBuilderPage() {
   // contract the e2e suite pins.
   const builderBodyColumns = builderGridColumns(isRail, isEditorOpen && !isEditorHidden);
 
+  const mapToolbar = (
+    <MapToolbar
+      ref={setToolColumnEl}
+      onTableClick={() => {
+        if (attributeTableLayer) {
+          attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
+          handleCloseAttributeTable();
+        }
+        else if (toolbarTableLayer) {
+          // The narrow-screen editor sheet would cover the features the table fits to.
+          // Not handleCloseEditor: it moves focus to the layer's row, and the Table tool keeps it.
+          if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
+          handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
+        }
+      }}
+      tableActive={attributeTableLayer !== null}
+      tableUnavailableReason={toolbarTableLayer
+        ? null
+        : t('toolbar.tableUnavailable', { defaultValue: 'No layer on this map has an attribute table' })}
+    />
+  );
+
   return (
     // Fills the flex space <main> leaves (navbar, demo banner and footer
     // included), like PublicMapViewerPage.
@@ -2140,25 +2165,10 @@ export function MapBuilderPage() {
               />
             )}
 
-            <MapToolbar
-              ref={setToolColumnEl}
-              onTableClick={() => {
-                if (attributeTableLayer) {
-                  attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
-                  handleCloseAttributeTable();
-                }
-                else if (toolbarTableLayer) {
-                  // The narrow-screen editor sheet would cover the features the table fits to.
-                  // Not handleCloseEditor: it moves focus to the layer's row, and the Table tool keeps it.
-                  if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
-                  handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
-                }
-              }}
-              tableActive={attributeTableLayer !== null}
-              tableUnavailableReason={toolbarTableLayer
-                ? null
-                : t('toolbar.tableUnavailable', { defaultValue: 'No layer on this map has an attribute table' })}
-            />
+            {/* Inside MapLibre's top-left corner the tools follow the zoom and
+                compass in tab order, before the bottom-right attribution; with
+                no map (loading, or the map crashed) they stay in this overlay. */}
+            {toolCorner ? createPortal(mapToolbar, toolCorner) : mapToolbar}
             {isEditorHidden && (
               // In phone landscape the buttons would run down over the attribution
               // toggle, so the column stops above the credits corner and scrolls.

@@ -248,6 +248,23 @@ async function checkShortMap(page: Page, request: APIRequestContext, name: strin
   }
 }
 
+test.describe('Map tool column', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  test('Tab moves from the compass to the map tools', async ({ page, request }) => {
+    const mapId = await createMap(request, 'tool-column-tab-order');
+    try {
+      await page.goto(`/maps/${mapId}`);
+      await waitForBuilder(page);
+      await page.locator('.maplibregl-ctrl-compass').focus();
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('toolbar', { name: 'Map tools' }).getByRole('button', { name: 'Pan', exact: true }))
+        .toBeFocused();
+    } finally {
+      await deleteMap(request, mapId);
+    }
+  });
+});
+
 test.describe('Map tool column on a short map', () => {
   test.describe('phone landscape', () => {
     test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
