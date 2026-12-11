@@ -727,6 +727,16 @@ html [data-sonner-toaster][data-sonner-theme] {
   .dark .map-tool-column > button + button {
     border-top-color: ButtonText;
   }
+  /* A pressed map tool's foreground background is forced to Canvas, which would
+     make it look like the others; it keeps the system's selected colours. */
+  .map-tool-column > button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .map-tool-column > button[aria-pressed="true"]:focus-visible {
+    outline-color: HighlightText;
+  }
   /* MapLibre's attribution icon rules target a pseudo-element it no longer
      draws, so the button keeps a black icon; pick the filter by palette, not theme. */
   @media (prefers-color-scheme: light) {
