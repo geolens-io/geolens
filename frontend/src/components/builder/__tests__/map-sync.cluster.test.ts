@@ -520,7 +520,7 @@ describe('syncLayersToMap cluster rendering', () => {
     const many = Array.from({ length: 150 }, (_, i) => `a-value-that-is-long-${i}-xxxxxxxxxxxx`);
     const layer = makeLayer({
       feature_count: 20_000,
-      filter: ['in', ['get', 'kind'], ...many] as unknown as SyncLayerInput['filter'],
+      filter: ['in', ['get', 'kind'], ['literal', many]] as unknown as SyncLayerInput['filter'],
     });
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });

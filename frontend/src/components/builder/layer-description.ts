@@ -9,7 +9,7 @@ import type {
 import type { TileToken, UnsignedRasterTileTemplate } from '@/api/tiles';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
-import { sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
+import { maplibreFilterToCql2, sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
 import { extractPlaceholders } from '@/lib/popup-template';
 import { CLUSTER_OUTPUT_PROPERTIES, columnsReadBy } from './spec-columns';
 import { buildClusterTileUrl, buildSignedTileUrl, getMvtSourceLayerName } from '@/lib/tile-utils';
@@ -259,9 +259,14 @@ function zoomRange(layout: Record<string, unknown>): ZoomRange | null {
   };
 }
 
+// A filter with no CQL2 form cannot reach the cluster tile route, so its bubbles
+// would count points the layer hides; those layers draw as plain points instead.
 function canDrawCluster(layer: SyncLayerInput, ctx: RenderContext) {
   const { kind } = getClusterSourceStrategy(layer);
-  return kind === 'server-tile' || (kind === 'bounded-geojson' && ctx.boundedGeoJson.has(layer.id));
+  if (kind === 'server-tile') {
+    return maplibreFilterToCql2(layer.filter, layer.dataset_column_info) !== 'unsupported';
+  }
+  return kind === 'bounded-geojson' && ctx.boundedGeoJson.has(layer.id);
 }
 
 function drawsAs(layer: SyncLayerInput, ctx: RenderContext): LayerAdapter['type'] {

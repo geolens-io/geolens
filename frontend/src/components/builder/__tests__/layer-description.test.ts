@@ -217,6 +217,22 @@ describe('clusterTileFilter', () => {
   });
 });
 
+describe('server cluster with a filter that cannot be sent', () => {
+  const draw = (filter: FilterSpecification | null) => {
+    const layer = toSyncInput(savedLayer({ ...SAVED_LAYERS.serverCluster, filter } as Partial<MapLayerResponse>));
+    return describeLayers([layer], RENDER_CONTEXTS.builder).layers[0].drawsAs;
+  };
+
+  it('draws points, not bubbles, when the filter has no CQL2 form', () => {
+    expect(draw(['any'] as FilterSpecification)).toBe('circle');
+  });
+
+  it('keeps server bubbles for a filter the tile URL carries', () => {
+    expect(draw(NUMERIC_FILTER)).toBe('cluster');
+    expect(draw(null)).toBe('cluster');
+  });
+});
+
 describe('raster source minzoom', () => {
   const rasterContext = (layer: MapLayerResponse, minzoom: number): RenderContext => ({
     ...RENDER_CONTEXTS.builder,
