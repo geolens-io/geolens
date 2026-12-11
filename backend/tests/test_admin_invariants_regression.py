@@ -20,6 +20,7 @@ from sqlalchemy import select
 from app.modules.admin.service import AdminService
 from app.modules.auth.models import User, UserRole
 from app.modules.audit.models import AuditLog
+from tests.factories import create_user
 
 
 # ---------------------------------------------------------------------------
@@ -180,15 +181,18 @@ async def test_last_admin_deactivate_is_rejected(client, test_db_session):
 
 
 @pytest.mark.anyio
-async def test_deactivate_self_is_rejected(client, test_db_session):
+async def test_deactivate_self_is_rejected(
+    client, admin_auth_header: dict, test_db_session
+):
     """Deactivating your own account raises the specific self-guard string."""
-    result = await test_db_session.execute(select(User).limit(1))
-    user = result.scalar_one_or_none()
-    assert user is not None, "No user in test DB"
+    # An account of its own: any other row may be one a parallel test left
+    # pending, which is refused for that first.
+    _, created = await create_user(client, admin_auth_header, "editor")
+    user_id = uuid.UUID(created)
 
     service = AdminService(test_db_session)
     with pytest.raises(ValueError, match="Cannot deactivate your own account"):
-        await service.deactivate_user(user.id, current_user_id=user.id)
+        await service.deactivate_user(user_id, current_user_id=user_id)
 
 
 # ---------------------------------------------------------------------------
