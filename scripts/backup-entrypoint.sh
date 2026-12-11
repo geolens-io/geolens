@@ -22,6 +22,8 @@ set -euo pipefail
 #   S3_SECRET_ACCESS_KEY   S3 secret key
 #   S3_REGION              S3 region (default: us-east-1)
 #   S3_ADDRESSING_STYLE    S3 addressing style: auto, path, virtual (default: auto)
+#   AWS_USE_INSTANCE_PROFILE  With the static S3 keys unset, let the AWS CLI
+#                          resolve the EC2 instance role itself (default: false)
 #
 # The uploader (awscli) follows whatever scheme S3_ENDPOINT carries — use an
 # http:// endpoint for plain-HTTP MinIO. There is no separate allow-http knob
@@ -530,19 +532,31 @@ upload_to_s3() {
     local filepath="$1"
     local s3_key="$2"
 
-    # BACKUP_S3_ENABLED=true is a promise of an offsite copy; missing bucket
-    # or credentials mean that promise cannot be kept, so fail the cycle
-    # (keeping .last-success stale and the healthcheck honest) instead of
-    # skipping quietly and reporting success.
-    if [ -z "${S3_BUCKET:-}" ] || [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
+    # BACKUP_S3_ENABLED=true is a promise of an offsite copy; a missing bucket
+    # means that promise cannot be kept, so fail the cycle (keeping
+    # .last-success stale and the healthcheck honest) instead of skipping
+    # quietly and reporting success. A missing static key pair is only fatal
+    # without AWS_USE_INSTANCE_PROFILE=true: the AWS CLI then resolves the
+    # instance role on its own.
+    if [ -z "${S3_BUCKET:-}" ]; then
+        log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET is not set — offsite upload impossible"
+        return 1
+    fi
+    if { [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; } \
+        && [ "${AWS_USE_INSTANCE_PROFILE:-false}" != "true" ]; then
         log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not all set — offsite upload impossible"
         return 1
     fi
 
     # Pass credentials via environment — not on argv (prevents secret leakage
-    # in the process list and shell history).
-    export AWS_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}"
-    export AWS_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}"
+    # in the process list and shell history). With no static pair, unset the
+    # AWS variables so the CLI's default provider chain reads the instance role.
+    if [ -n "${S3_ACCESS_KEY_ID:-}" ] && [ -n "${S3_SECRET_ACCESS_KEY:-}" ]; then
+        export AWS_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}"
+        export AWS_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}"
+    else
+        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    fi
     export AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}"
 
     # Force SigV4 and configure addressing style (use 'path' for MinIO/R2 when needed).
@@ -728,13 +742,24 @@ prune_s3_prefix() {
     local period="$3"
     local good="${4:-}"
 
-    if [ -z "${S3_BUCKET:-}" ] || [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
+    if [ -z "${S3_BUCKET:-}" ]; then
+        log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET is not set — cannot prune offsite retention"
+        return 1
+    fi
+    # As in upload_to_s3: an instance role satisfies the credential source when
+    # AWS_USE_INSTANCE_PROFILE=true, so the static pair may stay unset.
+    if { [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; } \
+        && [ "${AWS_USE_INSTANCE_PROFILE:-false}" != "true" ]; then
         log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not all set — cannot prune offsite retention"
         return 1
     fi
 
-    export AWS_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}"
-    export AWS_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}"
+    if [ -n "${S3_ACCESS_KEY_ID:-}" ] && [ -n "${S3_SECRET_ACCESS_KEY:-}" ]; then
+        export AWS_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}"
+        export AWS_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}"
+    else
+        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    fi
     export AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}"
     aws configure set default.s3.signature_version s3v4
     aws configure set default.s3.addressing_style "${S3_ADDRESSING_STYLE:-auto}"

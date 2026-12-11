@@ -482,10 +482,6 @@ class Settings(
     aws_web_identity_token_file: str | None = None
     aws_container_credentials_full_uri: str | None = None
     aws_container_credentials_relative_uri: str | None = None
-    # Operator declaration that this host is an EC2 instance whose instance
-    # profile may reach S3_BUCKET. Counted as ambient credentials without an
-    # IMDS probe: the intent is stated, not detected, and the default keeps
-    # today's behaviour. See .env.example for the bucket policy the role needs.
     aws_use_instance_profile: bool = False
 
     azure_storage_container: str | None = None
