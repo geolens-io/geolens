@@ -369,11 +369,18 @@ async def _accessible_dataset_ids(
 
 
 async def datasets_account_can_read(
-    db: AsyncSession, dataset_ids: Iterable[uuid.UUID], user_id: uuid.UUID | None
+    db: AsyncSession,
+    dataset_ids: Iterable[uuid.UUID],
+    user_id: uuid.UUID | None,
+    *,
+    roles: Iterable[str] | None = None,
 ) -> set[uuid.UUID]:
     """The subset of ``dataset_ids`` the account ``user_id`` may read now.
 
     Empty for an account that is missing or that sign-in would refuse.
+    ``roles`` are the account's role names as the caller read them
+    committed; without them the account's loaded roles decide, which are
+    those it had when this session first loaded it.
     """
     wanted = set(dataset_ids)
     if user_id is None or not wanted:
@@ -385,7 +392,7 @@ async def datasets_account_can_read(
     if account is None or not account.is_active or account.status != "active":
         return set()
     # User.roles loads with the account, so the role set costs no extra query.
-    user_roles = {role.name for role in account.roles}
+    user_roles = set(roles) if roles is not None else {r.name for r in account.roles}
     return await _accessible_dataset_ids(db, wanted, account, user_roles)
 
 

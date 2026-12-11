@@ -435,8 +435,13 @@ Also from 1.37, a map, layer or sharing write is judged again once it has
 waited on the rows it changes. A caller whose account, session or API key
 ended before the change applied gets 401 where 1.36 answered 403, and one
 whose permission was withdrawn by then gets 403 `Missing permission` where
-the write used to go ahead. Overlay authors: `EXTENSION_API_VERSION` is 31,
-and `ProcessingPort` gains the required `recheck_after_locks`, which takes
+the write used to go ahead. A dataset write, such as a feature or column
+edit, a reupload, a VRT change or a metadata change, gets the same 401 when
+its caller's account ended while it waited for the dataset's rows; 1.36
+answered 403. A map copy answers 409 `Another change to this map is in
+progress. Retry shortly.` when another write holds its source map for two
+seconds. Overlay authors: `EXTENSION_API_VERSION` is 31, and
+`ProcessingPort` gains the required `recheck_after_locks`, which takes
 `session`, `user` and the keyword-only `dataset_reads=()`,
 `references_caller=False` and `unreadable_is_missing=False`. Core passes
 each keyword by name and only where it applies: AI map generation passes

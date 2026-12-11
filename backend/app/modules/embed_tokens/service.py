@@ -34,7 +34,11 @@ from app.platform.cache.revocation import (
     is_usable_generation,
 )
 from app.modules.catalog.authorization import datasets_account_can_read
-from app.modules.catalog.write_recheck import recheck_after_locks, system_write
+from app.modules.catalog.write_recheck import (
+    Standing,
+    recheck_after_locks,
+    system_write,
+)
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.schemas import (
     ADVANCED_SHARING_ERROR,
@@ -88,12 +92,12 @@ def _embed_token_cache_key(token_hash: str) -> str:
 _PENDING_DENIALS = "embed_token_denials_pending"
 
 
-async def _judge_holding_generation(db: AsyncSession) -> None:
+async def _judge_holding_generation(db: AsyncSession) -> Standing:
     """Judge the caller again (``recheck_after_locks``) for a change to embed
     tokens whose rows it holds, once it also holds the revocation generation
     the change advances: the last row it waits on."""
     await hold_revocation_generation(db)
-    await recheck_after_locks(db)
+    return await recheck_after_locks(db)
 
 
 async def _deny_revoked_embed_tokens(db: AsyncSession, *token_hashes: str) -> None:
@@ -445,10 +449,15 @@ class EmbedScopeNotVisibleError(Exception):
 
 
 async def _assert_scope_visible_to_minter(
-    db: AsyncSession, dataset_ids: tuple[uuid.UUID, ...], user_id: uuid.UUID
+    db: AsyncSession,
+    dataset_ids: tuple[uuid.UUID, ...],
+    user_id: uuid.UUID,
+    standing: Standing,
 ) -> None:
-    """Refuse a mint whose scope reaches past what the minter can see."""
-    readable = await datasets_account_can_read(db, dataset_ids, user_id)
+    """Refuse a mint whose scope reaches past what the minter can see, on
+    the roles the mint was judged with."""
+    roles = standing.roles if standing.identity is not None else None
+    readable = await datasets_account_can_read(db, dataset_ids, user_id, roles=roles)
     if any(dataset_id not in readable for dataset_id in dataset_ids):
         raise EmbedScopeNotVisibleError()
 
@@ -491,13 +500,14 @@ async def create_embed_token(
             .with_for_update()
         )
     ).all()
-    # The last rows the mint waits on. The scope's datasets are not held, so
-    # the minter's sight of them is read after the wait too.
+    # The minter's account is waited for here, ahead of the generation, so
+    # no other revocation queues behind that wait.
+    standing = await recheck_after_locks(db)
     if replaced:
-        await _judge_holding_generation(db)
-    else:
-        await recheck_after_locks(db)
-    await _assert_scope_visible_to_minter(db, scoped_ids, user_id)
+        standing = await _judge_holding_generation(db)
+    # The scope's datasets are not held, so the minter's sight of them is
+    # read after the last wait too.
+    await _assert_scope_visible_to_minter(db, scoped_ids, user_id, standing)
     revoked_hashes: list[str] = []
     for old_token in replaced:
         old_token.is_active = False

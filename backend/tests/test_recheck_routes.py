@@ -22,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
 import app.processing.ingest.router as ingest_router
+from app.modules.auth.models import User
+from app.modules.catalog import write_recheck
 from app.modules.catalog.datasets.domain.models import DatasetGroupGrant
 from app.modules.catalog.maps.models import (
     Map,
@@ -367,6 +369,39 @@ async def test_an_embed_token_write_is_judged_after_it_waits_on_a_row_it_changes
 
     assert response.status_code == 401, response.text
     assert await _catalog() == before
+
+
+async def test_a_replacing_mint_waits_for_its_account_before_the_generation(
+    client: AsyncClient,
+    people: dict,  # noqa: F811
+    stage: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every embed token revocation advances one generation row, so a mint
+    holds it only once it has nothing else to wait for."""
+    admin_headers, admin_id = people["admin"]
+    method, url, body = _EMBED_WRITES["create_embed_token_endpoint"](stage)
+    # The test holds the account for as long as it looks at the generation.
+    monkeypatch.setattr(write_recheck, "REQUEST_LOCK_TIMEOUT", "60s")
+
+    async with db_module.async_session() as holder:
+        await holder.execute(
+            select(User.id).where(User.id == admin_id).with_for_update()
+        )
+        mint = asyncio.create_task(
+            client.request(method, url, json=body, headers=admin_headers)
+        )
+        try:
+            await _until_blocked(holder, mint)
+            async with db_module.async_session() as revoker:
+                await revoker.execute(
+                    sa.text(f"SELECT 1 FROM {revocation._TABLE} FOR UPDATE NOWAIT")
+                )
+        finally:
+            await holder.commit()
+        response = await mint
+
+    assert response.status_code == 201, response.text
 
 
 async def test_the_same_writes_go_through_for_an_admin_who_keeps_the_role(

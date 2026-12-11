@@ -781,6 +781,40 @@ async def test_an_embed_token_leaves_out_no_dataset_withdrawn_from_its_minter_me
     )
 
 
+async def test_an_embed_token_is_scoped_by_the_roles_its_minter_holds_after_the_wait(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+    at_recheck,  # noqa: F811
+    public_unrestricted: None,
+) -> None:
+    """An admin's map can show a dataset only an admin reads. Once the minter
+    is an editor, that dataset is past what they can see."""
+    admin_headers, admin_id = people["admin"]
+    dataset = await create_dataset(
+        test_db_session, created_by=people["target"], visibility="private"
+    )
+    map_id = await _map(client, admin_headers)
+    added = await client.post(
+        f"/maps/{map_id}/layers",
+        json={"dataset_id": str(dataset.id)},
+        headers=admin_headers,
+    )
+    assert added.status_code == 201, added.text
+
+    judged = at_recheck(_move_to_role(admin_id, "editor"))
+    resp = await client.post(
+        f"/maps/{map_id}/embed-tokens/", json={"name": "embed"}, headers=admin_headers
+    )
+
+    assert judged()
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["datasets"] == []
+    assert not await test_db_session.scalar(
+        select(EmbedToken.id).where(EmbedToken.map_id == map_id)
+    )
+
+
 async def test_public_visibility_restricted_meanwhile_keeps_a_map_from_going_public(
     client: AsyncClient,
     test_db_session: AsyncSession,
