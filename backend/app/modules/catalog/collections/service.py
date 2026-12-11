@@ -169,7 +169,7 @@ async def lock_collection_for_write(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found"
             )
         owner = row.created_by is not None and row.created_by == user.id
-        if not row.active or (not owner and "admin" not in row.roles):
+        if not owner and "admin" not in row.roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail=COLLECTION_WRITE_DENIED
             )

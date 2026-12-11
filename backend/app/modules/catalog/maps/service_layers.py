@@ -10,7 +10,6 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
-from app.modules.auth.permissions import caller_revoked
 from app.modules.catalog.authorization import apply_visibility_filter, get_user_roles
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
 from app.modules.catalog.maps.author_key import (
@@ -253,8 +252,6 @@ async def recheck_map_ownership(session: AsyncSession, map_id: uuid.UUID) -> Non
     owner and roles as committed now. Call holding the map row lock."""
 
     async def enforce(user: Identity, row: Any) -> None:
-        if row is not None and not row.active:
-            raise caller_revoked()
         refuse_map_edit(session, user.id, row.roles if row is not None else (), row)
 
     await recheck_admitted_writer(

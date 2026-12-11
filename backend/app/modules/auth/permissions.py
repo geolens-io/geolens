@@ -198,7 +198,8 @@ async def caller_roles_now(
 
     ``session_token`` is the ``(token_version, sessions_revoked_at)`` a stored
     account was admitted with, for a caller whose instance may have expired
-    since; without it they are read off ``user``.
+    since or that is a snapshot of one; without it they are read off a
+    stored ``user``, and any other caller's session is not judged here.
     """
     key = api_key_credential(db)
     key_live = (
@@ -224,8 +225,9 @@ async def caller_roles_now(
         *([key_live] if key_live is not None else []),
     ).where(User.id == user.id)
     row = (await db.execute(statement)).one_or_none()
+    stored = isinstance(user, User) or session_token is not None
     if row is None:
-        if isinstance(user, User):
+        if stored:
             raise caller_revoked()
         return await get_user_roles(db, user)
     revoked = (
@@ -233,7 +235,7 @@ async def caller_roles_now(
         or row.status != "active"
         or (key_live is not None and not row.key_live)
     )
-    if key is None and isinstance(user, User):
+    if key is None and stored:
         # A session token ends with a token_version bump or a revocation
         # horizon; an API key outlives both and is judged by key_live.
         token_version, sessions_revoked_at = session_token or (

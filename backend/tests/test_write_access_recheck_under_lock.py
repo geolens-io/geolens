@@ -31,6 +31,13 @@ from app.modules.catalog.datasets.domain.service import get_dataset
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 from app.modules.catalog.maps import service_update as map_update
 from app.modules.catalog.maps.models import Map
+from app.modules.catalog.records import router as records_router
+from app.modules.catalog.stories.service import (
+    check_story_ownership,
+    get_story,
+    lock_story,
+)
+from app.modules.catalog.write_recheck import recheck_record_write_access
 from app.platform.extensions import DefaultPermissionExtension
 from app.modules.catalog.maps.service import (
     check_map_ownership,
@@ -420,6 +427,52 @@ async def test_map_lock_refuses_a_deactivated_owner(
     await test_db_session.commit()
 
     assert await _refused(lock_map_layers(request_session, map_id)) == 401
+
+
+async def _deactivate(session: AsyncSession, user_id: uuid.UUID) -> None:
+    await session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(status="deactivated", is_active=False)
+    )
+    await session.commit()
+
+
+async def test_record_recheck_refuses_a_deactivated_owner(
+    test_db_session: AsyncSession, request_session: AsyncSession, people: dict
+) -> None:
+    _, owner_id = people["owner"]
+    created = await create_dataset(test_db_session, created_by=owner_id)
+    await records_router._check_record_ownership(
+        request_session, created.record_id, await request_session.get(User, owner_id)
+    )
+
+    await _deactivate(test_db_session, owner_id)
+
+    refused = recheck_record_write_access(request_session, created.record_id)
+    assert await _refused(refused) == 401
+
+
+async def test_story_lock_refuses_a_deactivated_owner(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    request_session: AsyncSession,
+    people: dict,
+) -> None:
+    owner_headers, owner_id = people["owner"]
+    created = await client.post(
+        "/stories/", json={"title": "A story"}, headers=owner_headers
+    )
+    assert created.status_code == 201, created.text
+    story_id = uuid.UUID(created.json()["id"])
+    owner = await request_session.get(User, owner_id)
+    await check_story_ownership(
+        request_session, await get_story(request_session, story_id), owner
+    )
+
+    await _deactivate(test_db_session, owner_id)
+
+    assert await _refused(lock_story(request_session, story_id, owner)) == 401
 
 
 async def test_a_map_deleted_before_the_lock_is_not_found(

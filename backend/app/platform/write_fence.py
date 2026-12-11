@@ -186,9 +186,15 @@ class WriteScope:
 
 
 def _admission(user: Identity) -> CallerAdmission | None:
-    # Only a stored account is a mapped instance that carries a token version.
     state = inspect(user, raiseerr=False)
-    if state is None or not hasattr(type(user), "token_version"):
+    if state is None:
+        # A snapshot of a signed-in account carries its own.
+        version = getattr(user, "token_version", None)
+        if version is None:
+            return None
+        return CallerAdmission(version, getattr(user, "sessions_revoked_at", None))
+    # Only a stored account is a mapped instance that carries a token version.
+    if not hasattr(type(user), "token_version"):
         return None
     # Read off the instance as loaded: an attribute a rollback expired would
     # load lazily, which an async session refuses.

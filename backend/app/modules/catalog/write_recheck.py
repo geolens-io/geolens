@@ -98,8 +98,9 @@ async def recheck_admitted_writer(
 
     One query reads ``columns`` of the row ``where`` names, the writer's role
     names as ``roles``, whether the account is active as ``active`` and the
-    rest of its identity, all as committed now. ``enforce(user, row)`` gets
-    that identity and raises to refuse; ``row`` is None when the row is gone.
+    rest of its identity, all as committed now. A writer whose account ended
+    gets 401. ``enforce(user, row)`` then gets that identity and raises to
+    refuse; ``row`` is None when the row is gone.
     Then each capability ``require_permission`` admitted the writer under must
     still be granted to those roles, and a writer admitted to make something
     public under ``restrict_public_visibility`` must still be an admin, or
@@ -121,6 +122,8 @@ async def recheck_admitted_writer(
     # A flush here would write ahead of the caller's lock order.
     with db.no_autoflush:
         row = (await db.execute(statement)).one_or_none()
+    if row is not None and not row.active:
+        raise caller_revoked()
     judged = row
     if row is not None and is_publish_key(db):
         # A publish key acts only on its owner's own objects, as the guard
@@ -227,8 +230,6 @@ async def recheck_dataset_write_access(db: AsyncSession, dataset: Any) -> None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
             )
-        if not row.active:
-            raise caller_revoked()
         record = _Committed(
             dataset.record,
             created_by=row.created_by,
@@ -266,7 +267,7 @@ async def recheck_record_write_access(db: AsyncSession, record_id: uuid.UUID) ->
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Record not found"
             )
-        if not row.active or (row.created_by != user.id and "admin" not in row.roles):
+        if row.created_by != user.id and "admin" not in row.roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail=RECORD_WRITE_DENIED
             )

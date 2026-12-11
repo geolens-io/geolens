@@ -216,6 +216,40 @@ async def test_a_publish_key_whose_epoch_moved_meanwhile_publishes_no_map(
     )
 
 
+async def test_a_publisher_who_signed_out_meanwhile_publishes_no_map(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session: AsyncSession,
+    at_recheck,  # noqa: F811
+) -> None:
+    """Signing out moves the account's token version, which ends the session
+    a manifest run was sent with. The run keeps its caller in plain values."""
+    editor, _ = await _person(client, test_db_session, admin_auth_header)
+    dataset_id = await _manifest_dataset(test_db_session, editor.id)
+    signed_in = await test_db_session.get(User, editor.id)
+    key = f"recheck-{uuid.uuid4().hex[:8]}"
+
+    judged = at_recheck(
+        update(User)
+        .where(User.id == editor.id)
+        .values(token_version=User.token_version + 1)
+    )
+    [result] = (
+        await _apply(
+            test_db_session,
+            signed_in,
+            _manifest_map(key, _manifest_layer(dataset_id=str(dataset_id))),
+        )
+    ).maps
+
+    assert judged()
+    assert (result.action, result.map_id) == ("error", None), result
+    assert _REVOKED in result.messages[0].message
+    assert not await test_db_session.scalar(
+        select(Map.id).where(Map.manifest_key == key)
+    )
+
+
 async def test_an_owner_who_left_the_group_meanwhile_cannot_share_their_map_with_it(
     client: AsyncClient,
     admin_auth_header: dict,

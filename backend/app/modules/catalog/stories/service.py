@@ -256,7 +256,7 @@ async def lock_story(
         nonlocal rechecked
         if row is None:
             raise _not_found()
-        if not row.active or (row.created_by != writer.id and "admin" not in row.roles):
+        if row.created_by != writer.id and "admin" not in row.roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail=STORY_WRITE_DENIED
             )

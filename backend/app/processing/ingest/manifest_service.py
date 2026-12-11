@@ -1515,7 +1515,7 @@ async def apply_manifest(
     # AsyncSession.rollback() expires ORM instances; a snapshot outside that
     # lifecycle keeps a rejected entry from triggering a synchronous lazy load
     # (MissingGreenlet) in the next entry's auth check.
-    caller = IdentitySnapshot.of(user)
+    caller = IdentitySnapshot.of(user, session=True)
     results: list[ManifestApplyEntryResult] = []
     quota = _ManifestQuotaReservation()
     for dataset in request.datasets:

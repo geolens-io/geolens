@@ -1255,7 +1255,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A layer write takes the map row, checks the version its caller read,
         # then takes the datasets it adds layers on or moves them from, before
         # any layer row, refusing a move when a layer went during that wait.
-        "backend/app/modules/catalog/maps/service_layers.py": 494,
+        "backend/app/modules/catalog/maps/service_layers.py": 491,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved

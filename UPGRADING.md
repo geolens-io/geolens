@@ -435,25 +435,27 @@ Also from 1.37, a map, layer or sharing write is judged again once it has
 waited on the rows it changes. A caller whose account, session or API key
 ended before the change applied gets 401 where 1.36 answered 403, and one
 whose permission was withdrawn by then gets 403 `Missing permission` where
-the write used to go ahead. A dataset write, such as a feature or column
-edit, a reupload, a VRT change or a metadata change, gets the same 401 when
-its caller's account ended while it waited for the dataset's rows; 1.36
-answered 403. A map copy answers 409 `Another change to this map is in
-progress. Retry shortly.` when another write holds its source map for two
-seconds. Overlay authors: `EXTENSION_API_VERSION` is 31, and
-`ProcessingPort` gains the required `recheck_after_locks`, which takes
-`session`, `user` and the keyword-only `dataset_reads=()`,
-`references_caller=False` and `unreadable_is_missing=False`. Core passes
-each keyword by name and only where it applies: AI map generation passes
-`dataset_reads` and `references_caller`, a VRT source change passes
-`references_caller`, and adding a VRT source also passes `dataset_reads` and
-`unreadable_is_missing`. A port that leaves a keyword out answers 500 on the
-routes that pass it. Code that writes a map, its layers, share or embed
-tokens, a group grant or a record's visibility on any session (request,
-worker, task or script) for no caller wraps the write in `system_write` from
-`app.platform.write_fence`. A write that inserts a row referencing its
-caller answers 409 `This account is being changed. Retry shortly.` when the
-caller's account stays held by another change past the request's lock wait.
+the write used to go ahead. A dataset, record, collection or story write,
+such as a feature or column edit, a reupload, a VRT change, a metadata or
+keyword change or a collection's membership, gets the same 401 when its
+caller's account ended while it waited for its rows; 1.36 answered 403. A
+map copy answers 409
+`Another change to this map is in progress. Retry shortly.` when another
+write holds its source map for two seconds. Overlay authors:
+`EXTENSION_API_VERSION` is 31, and `ProcessingPort` gains the required
+`recheck_after_locks`, which takes `session`, `user` and the keyword-only
+`dataset_reads=()`, `references_caller=False` and
+`unreadable_is_missing=False`. Core passes each keyword by name and only
+where it applies: AI map generation passes `dataset_reads` and
+`references_caller`, a VRT source change passes `references_caller`, and
+adding a VRT source also passes `dataset_reads` and `unreadable_is_missing`.
+A port that leaves a keyword out answers 500 on the routes that pass it.
+Code that writes a map, its layers, share or embed tokens, a group grant or
+a record's visibility on any session (request, worker, task or script) for
+no caller wraps the write in `system_write` from `app.platform.write_fence`.
+A write that inserts a row referencing its caller answers 409
+`This account is being changed. Retry shortly.` when the caller's account
+stays held by another change past the request's lock wait.
 
 From 1.37, user names and emails are unique regardless of letter case.
 Migration 0113 adds four unique indexes on `catalog.users` and changes no
