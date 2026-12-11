@@ -25,11 +25,17 @@ BASE_ENV = {
 # requirement and flip the expectations in TestConditionalValidation. Kept out
 # of BASE_ENV because that dict is also replayed through monkeypatch.setenv,
 # which takes str values only.
-_AMBIENT_AWS_OFF = {
+_AMBIENT_AWS_MARKERS_OFF = {
     "aws_role_arn": None,
     "aws_web_identity_token_file": None,
     "aws_container_credentials_full_uri": None,
     "aws_container_credentials_relative_uri": None,
+}
+
+_AMBIENT_AWS_OFF = {
+    **_AMBIENT_AWS_MARKERS_OFF,
+    # Pinned so the s3 validation tests below do not depend on the default;
+    # test_s3_instance_profile_opt_in_defaults_off checks the default itself.
     "aws_use_instance_profile": False,
 }
 
@@ -44,6 +50,18 @@ def _make_settings(**overrides):
     """
     env = {**BASE_ENV, **_AMBIENT_AWS_OFF, **overrides}
     return Settings(**env)
+
+
+def _make_settings_from_environment(**overrides):
+    """Build Settings from the process environment with the other AWS markers off.
+
+    Those markers stay pinned so a host running inside EKS or ECS cannot satisfy
+    the credential requirement. ``_env_file=None`` stops the host's .env from
+    answering, and AWS_USE_INSTANCE_PROFILE is not passed at all, so the field
+    resolves to its declared default. Callers must delete that variable from the
+    environment themselves.
+    """
+    return Settings(_env_file=None, **BASE_ENV, **_AMBIENT_AWS_MARKERS_OFF, **overrides)
 
 
 class TestDatabaseUrlOverride:
@@ -602,11 +620,22 @@ class TestConditionalValidation:
         assert s.s3_access_key_id is None
         assert s.s3_secret_access_key is None
 
-    def test_s3_instance_profile_opt_in_defaults_off(self):
-        """Off is the default: no keys still fail startup validation."""
-        assert _make_settings().has_ambient_aws_credentials is False
+    def test_s3_instance_profile_opt_in_defaults_off(self, monkeypatch):
+        """Off is the default: with no keys and no other ambient marker,
+        startup validation still fails.
+
+        AWS_USE_INSTANCE_PROFILE is absent from the constructor and removed
+        from the environment, so the declared default is what the assertion
+        exercises; flipping that default must turn this test red.
+        """
+        monkeypatch.delenv("AWS_USE_INSTANCE_PROFILE", raising=False)
+        s = _make_settings_from_environment()
+        assert s.aws_use_instance_profile is False
+        assert s.has_ambient_aws_credentials is False
         with pytest.raises(Exception) as exc_info:
-            _make_settings(storage_provider="s3", s3_bucket="my-bucket")
+            _make_settings_from_environment(
+                storage_provider="s3", s3_bucket="my-bucket"
+            )
         assert "S3_ACCESS_KEY_ID" in str(exc_info.value)
 
     def test_s3_role_arn_without_token_file_is_not_ambient(self):
@@ -637,7 +666,9 @@ class TestConditionalValidation:
     def test_s3_missing_keys_error_points_at_the_ambient_option(self):
         with pytest.raises(Exception) as exc_info:
             _make_settings(storage_provider="s3", s3_bucket="my-bucket")
-        assert "eks.amazonaws.com/role-arn" in str(exc_info.value)
+        err = str(exc_info.value)
+        assert "eks.amazonaws.com/role-arn" in err
+        assert "AWS_USE_INSTANCE_PROFILE=true" in err
 
     def test_ssl_verify_full_without_cert_raises(self):
         with pytest.raises(Exception) as exc_info:

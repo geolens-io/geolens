@@ -473,7 +473,7 @@ class Settings(
     s3_addressing_style: Literal["auto", "path", "virtual"] = "auto"
     s3_presigned_downloads: bool = False
 
-    # Ambient AWS credential markers, injected by the runtime not an operator:
+    # Ambient AWS credential markers, injected by the runtime or declared by an operator:
     # EKS IRSA/Pod Identity set AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE;
     # ECS/EKS container providers set one of the AWS_CONTAINER_CREDENTIALS_*
     # pair. Fields (not os.environ); read only by
