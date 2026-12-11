@@ -45,11 +45,17 @@ const READOUT_ROW_BOTTOM_PX = 40;
 // ~260px pill reaches the chips' x range beside the column, so the chips drop
 // below its row.
 const READOUT_OVER_SLOT = { min: 360, max: 440 };
+// The readout shows only from Tailwind's `sm` breakpoint (MapCoordReadout).
+const READOUT_MIN_VIEWPORT_PX = 640;
 
 /** The slot's top: level with the zoom buttons unless the readout would cover it. */
 function slotTop(corner: MapCorner | null): number {
   const width = corner?.mapWidth ?? 0;
-  return width >= READOUT_OVER_SLOT.min && width <= READOUT_OVER_SLOT.max ? READOUT_ROW_BOTTOM_PX : SLOT_TOP_PX;
+  const readoutOver =
+    window.innerWidth >= READOUT_MIN_VIEWPORT_PX &&
+    width >= READOUT_OVER_SLOT.min &&
+    width <= READOUT_OVER_SLOT.max;
+  return readoutOver ? READOUT_ROW_BOTTOM_PX : SLOT_TOP_PX;
 }
 // Left offset with no tool column measured: right of the 44px coarse-pointer zoom buttons.
 const DEFAULT_LEFT_PX = 60;

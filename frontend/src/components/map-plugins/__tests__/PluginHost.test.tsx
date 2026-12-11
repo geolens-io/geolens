@@ -573,6 +573,18 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     expect(document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!.style.top).toBe(top);
   });
 
+  it('keeps the filter chips level with Zoom in on a phone, where the readout is hidden', () => {
+    const innerWidth = window.innerWidth;
+    window.innerWidth = 470;
+    try {
+      const ctx = { ...testCtx, mapInstance: fakeMap(800, 24, 97, 400) };
+      render(<PluginHost byAnchor={{}} ctx={ctx} toolColumn={toolColumn(136, 223)} topLeftSlot={<button type="button">Filters</button>} />);
+      expect(document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!.style.top).toBe('10px');
+    } finally {
+      window.innerWidth = innerWidth;
+    }
+  });
+
   it('rests below the slot without a tool column', () => {
     renderIn(800, null);
     expect(topLeft().style.top).toBe('40px');
