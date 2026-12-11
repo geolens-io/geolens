@@ -27,6 +27,14 @@ The logo is the reticle emblem from `geolens-io/branding`, as light and dark SVG
 (`geolens-emblem{,-dark}.svg`). `BRANDING-VERSION` records the release they came
 from; update them by syncing a newer release rather than editing them here.
 
+The "How it fits together" diagram is a pair of hand-written SVGs,
+`geolens-how-it-fits{,-dark}.svg`, wired through `<picture>` like the shots. Its
+colors come from the light and dark tokens in `frontend/src/index.css` (primary,
+foreground, muted foreground), converted to hex, and its text uses the system font
+stack because GitHub loads no web fonts inside an `<img>`. Change both files
+together, and update the `alt` text in `README.md` when the content changes, since
+it is the only text version of the drawing.
+
 ## Seeding the data
 
 `scripts/seed-showcase.py` builds the showcase maps, datasets, story and
