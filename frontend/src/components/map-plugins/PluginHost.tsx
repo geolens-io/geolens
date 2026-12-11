@@ -269,9 +269,9 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null, slot
   const [topLeftEl, setTopLeftEl] = useState<HTMLElement | null>(null);
   const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
   const topLeftBottom = useOverlayBottom(topLeftEl, ctx.mapInstance);
-  const slotBottom = useOverlayBottom(slotEl, ctx.mapInstance);
-  const column = useColumnEdges(toolColumn, ctx.mapInstance);
   const top = slotTop(corner);
+  const slotBottom = useOverlayBottom(slotEl, ctx.mapInstance, top);
+  const column = useColumnEdges(toolColumn, ctx.mapInstance);
   // An empty slot (no chips) ends where it starts.
   const flyoutMinTop = Math.max(READOUT_ROW_BOTTOM_PX, slotBottom > top ? slotBottom + TOP_GAP_PX : 0);
   // A short map leaves no room for the bottom-left anchor under the tool

@@ -197,7 +197,7 @@ const resized = (el: Element) => act(() => observers.forEach((o) => o.fire(el)))
  */
 function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0, mapWidth = 0) {
   const container = document.createElement('div');
-  Object.defineProperty(container, 'offsetWidth', { get: () => mapWidth });
+  Object.defineProperty(container, 'offsetWidth', { get: () => mapWidth, configurable: true });
   const corner = document.createElement('div');
   corner.className = 'maplibregl-ctrl-bottom-right';
   Object.defineProperty(corner, 'offsetHeight', { get: () => cornerHeight });
@@ -512,6 +512,32 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     });
 
     expect(topLeft().style.top).toBe('96px');
+  });
+
+  it('stays below the filter chips when a resize drops them under the readout', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.pluginSlot === 'top-left'
+        ? ({ top: 0, bottom: parseFloat(this.style.top) + 26 } as DOMRect)
+        : ({ top: 0, bottom: 0 } as DOMRect);
+    });
+    const map = fakeMap(800, 24, 97, 1200);
+    const ctx = { ...testCtx, mapInstance: map };
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return (
+        <PluginHost byAnchor={byAnchor} ctx={ctx} toolColumn={toolColumn(50, 223)} topLeftSlot={<button type="button">Filters</button>} />
+      );
+    }
+    render(<Host />);
+    expect(topLeft().style.top).toBe('50px');
+
+    const container = map.getContainer();
+    Object.defineProperty(container, 'offsetWidth', { get: () => 460, configurable: true });
+    resized(container);
+
+    // The chips moved to 40px and end at 66px; the callout keeps 8px below them.
+    expect(document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!.style.top).toBe('40px');
+    expect(topLeft().style.top).toBe('74px');
   });
 
   it('keeps the titled panel when no tool opened it', () => {

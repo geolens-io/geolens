@@ -89,9 +89,10 @@ export function useMapCorner(map: MaplibreMap | null): MapCorner | null {
 
 /**
  * Distance from the map's top edge to the bottom of `el`, an overlay laid over
- * the map, kept current as `el` or the map resizes; 0 with no element.
+ * the map, kept current as `el` or the map resizes, and as `top`, the offset
+ * `el` is placed at, changes; 0 with no element.
  */
-export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null): number {
+export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null, top?: number): number {
   const [bottom, setBottom] = useState(0);
   useEffect(() => {
     const container = map?.getContainer();
@@ -106,6 +107,6 @@ export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null
     observer.observe(el);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [el, map]);
+  }, [el, map, top]);
   return bottom;
 }
