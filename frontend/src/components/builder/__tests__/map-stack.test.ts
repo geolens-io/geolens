@@ -317,6 +317,20 @@ describe('buildMapStack', () => {
     });
   });
 
+  it('labels a server-cluster row as points when its filter cannot go to the cluster tiles', () => {
+    const server = makeLayer({
+      id: 'server-cluster',
+      dataset_geometry_type: 'POINT',
+      dataset_feature_count: 25_000,
+      filter: ['any'],
+      style_config: { render_mode: 'cluster' } as StyleConfig,
+    });
+
+    const entries = flattenMapStack(buildMapStack(makeMap({ layers: [server] })));
+
+    expect(entries.find((entry) => entry.id === 'data:server-cluster')?.badges).toContainEqual({ label: 'Point fallback', tone: 'warning' });
+  });
+
   it('sorts copied layer inputs without mutating the persisted layer array', () => {
     const first = makeLayer({ id: 'first', sort_order: 2 });
     const second = makeLayer({ id: 'second', sort_order: 1 });

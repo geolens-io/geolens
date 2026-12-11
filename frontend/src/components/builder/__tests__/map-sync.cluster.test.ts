@@ -434,6 +434,28 @@ describe('syncLayersToMap cluster rendering', () => {
     });
   });
 
+  it.each([
+    ['unsendable to sendable', '5', 5, 22],
+    ['sendable to unsendable', 5, '5', 14],
+  ] as const)('recreates the tile source when a filter edit goes %s', (_label, before, after, maxzoom) => {
+    const map = makeMockMap();
+    const columns = [{ name: 'pop', type: 'integer' }];
+    const sync = (value: string | number) => {
+      const layer = makeLayer({
+        feature_count: 20_000,
+        filter: ['==', ['get', 'pop'], value] as SyncLayerInput['filter'],
+        dataset_column_info: columns,
+      });
+      syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
+    };
+
+    sync(before);
+    sync(after);
+
+    expect(map.removeSource).toHaveBeenCalledWith('source-cluster-1');
+    expect(vi.mocked(map.addSource).mock.calls.at(-1)?.[1]).toMatchObject({ type: 'vector', maxzoom });
+  });
+
   it('draws plain points under the layer filter when the server filter cannot be sent', () => {
     const map = makeMockMap();
     const layer = makeLayer({

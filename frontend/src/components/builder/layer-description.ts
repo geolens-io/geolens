@@ -479,7 +479,7 @@ function vectorSource(
   let colsOnly = leanAllowed;
   if (!fits(cols, leanAllowed)) {
     colsOnly = false;
-    if (fitsTileRequestLine(tileUrl(probe, required, false))) {
+    if (fits(required, false)) {
       tileCols = required;
     } else {
       tileCols = [];
