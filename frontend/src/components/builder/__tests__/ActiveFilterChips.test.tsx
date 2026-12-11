@@ -20,7 +20,8 @@
  * preserve-drawing-buffer.test.ts (no node:fs / @types/node dependency).
  */
 
-import { render, screen, fireEvent } from '@/test/test-utils';
+import { act, render, screen, fireEvent } from '@/test/test-utils';
+import { usePluginStore } from '@/stores/map-plugin-store';
 import activeFilterChipsSrc from '../ActiveFilterChips.tsx?raw';
 import { ActiveFilterChips } from '../ActiveFilterChips';
 import type { MapLayerResponse } from '@/types/api';
@@ -267,5 +268,38 @@ describe('ActiveFilterChips — filter summary (FILT-01 / FILT-02)', () => {
       <ActiveFilterChips layers={[makeLayer({ filter })]} onClearFilter={vi.fn()} />,
     );
     expect(container.firstChild).toBeNull();
+  });
+});
+
+// ===========================================================================
+// One top-left popover at a time
+// ===========================================================================
+
+describe('ActiveFilterChips — shares the top-left corner with the Measure callout', () => {
+  const layers = () => [
+    makeLayer({ id: 'a', dataset_name: 'Roads', filter: HIGHWAY_FILTER }),
+    makeLayer({ id: 'b', dataset_name: 'Rails', filter: ['==', ['get', 'kind'], 'rail'] as FilterSpecification }),
+  ];
+  beforeEach(() => {
+    usePluginStore.getState().replace([]);
+  });
+
+  it('collapses the list when Measure opens', () => {
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+    expandFilters();
+
+    act(() => usePluginStore.getState().open('measurement'));
+
+    expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('closes Measure when the list expands, and leaves the legend open', () => {
+    usePluginStore.getState().replace(['measurement', 'legend']);
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+
+    expandFilters();
+
+    expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveAttribute('aria-expanded', 'true');
+    expect([...usePluginStore.getState().activePlugins]).toEqual(['legend']);
   });
 });

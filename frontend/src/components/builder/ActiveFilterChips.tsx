@@ -8,6 +8,8 @@ import {
   parseCanonicalFilter,
   type CanonicalFilterCondition,
 } from '@/lib/maplibre-filter-utils';
+import { usePluginStore } from '@/stores/map-plugin-store';
+import { getPlugins } from '@/components/map-plugins';
 
 interface ActiveFilterChipsProps {
   layers: MapLayerResponse[];
@@ -60,6 +62,14 @@ function summarizeCondition(c: CanonicalFilterCondition): string | null {
   }
 }
 
+// The list shares the map's top-left corner with plugin callouts such as
+// Measure; one of them is open at a time, so a callout stays beside its tool.
+function isTopLeftPlugin(id: string): boolean {
+  return getPlugins().some(
+    (p) => p.id === id && p.placement.mode === 'floating' && p.placement.anchor === 'top-left',
+  );
+}
+
 function previewList(values: unknown[] | undefined): string {
   if (!Array.isArray(values)) return '…';
   const preview = values.slice(0, 2).map((v) => String(v)).join(', ');
@@ -80,6 +90,20 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
   const { t } = useTranslation('builder');
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const topLeftOpen = usePluginStore((s) => [...s.activePlugins].some(isTopLeftPlugin));
+  const [hadTopLeftOpen, setHadTopLeftOpen] = useState(topLeftOpen);
+  if (hadTopLeftOpen !== topLeftOpen) {
+    setHadTopLeftOpen(topLeftOpen);
+    if (topLeftOpen) setOpen(false);
+  }
+
+  function toggleList() {
+    if (!open) {
+      const { activePlugins, close } = usePluginStore.getState();
+      [...activePlugins].filter(isTopLeftPlugin).forEach(close);
+    }
+    setOpen(!open);
+  }
 
   const chips = useMemo<FilterChip[]>(() => {
     const result: FilterChip[] = [];
@@ -119,7 +143,7 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
         <button
           ref={toggleRef}
           type="button"
-          onClick={() => setOpen((v) => !v)}
+          onClick={toggleList}
           aria-expanded={open}
           aria-label={t('filters.summary', { count: chips.length })}
           className="inline-flex items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs shadow-sm backdrop-blur-sm transition-colors hover:bg-accent pointer-coarse:min-h-11"
