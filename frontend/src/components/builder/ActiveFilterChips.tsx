@@ -97,6 +97,14 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     if (topLeftOpen) setOpen(false);
   }
 
+  // Claimed here, so the map's own Escape (ending a measurement) leaves it alone.
+  function collapseOnEscape(e: React.KeyboardEvent) {
+    if (e.key !== 'Escape' || !open) return;
+    e.preventDefault();
+    setOpen(false);
+    toggleRef.current?.focus();
+  }
+
   function toggleList() {
     if (!open) {
       const { activePlugins, close } = usePluginStore.getState();
@@ -130,20 +138,12 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     // pointer-events-none for map-drag passthrough; the inner column restores
     // pointer-events-auto for scroll.
     <div className="pointer-events-none">
-      <div
-        className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto"
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape' || !open) return;
-          // Handled here, so the map's own Escape (ending a measurement) leaves it alone.
-          e.preventDefault();
-          setOpen(false);
-          toggleRef.current?.focus();
-        }}
-      >
+      <div className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto">
         <button
           ref={toggleRef}
           type="button"
           onClick={toggleList}
+          onKeyDown={collapseOnEscape}
           aria-expanded={open}
           aria-label={t('filters.summary', { count: chips.length })}
           className="inline-flex items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs shadow-sm backdrop-blur-sm transition-colors hover:bg-accent pointer-coarse:min-h-11"
@@ -171,6 +171,7 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
               <button
                 type="button"
                 onClick={() => onClearFilter(chip.layerId)}
+                onKeyDown={collapseOnEscape}
                 className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-destructive/20 hover:text-destructive pointer-coarse:size-11"
                 aria-label={t('filters.clearLayer', { layer: chip.layerName })}
               >
@@ -183,6 +184,7 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
           <button
             type="button"
             onClick={() => chips.forEach((chip) => onClearFilter(chip.layerId))}
+            onKeyDown={collapseOnEscape}
             className="rounded-md border bg-background/90 px-2.5 py-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:text-destructive"
           >
             {t('filters.clearAll', { defaultValue: 'Clear all' })}
