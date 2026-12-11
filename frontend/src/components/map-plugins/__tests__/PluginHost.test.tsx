@@ -195,8 +195,9 @@ const resized = (el: Element) => act(() => observers.forEach((o) => o.fire(el)))
  * A map `mapHeight` px tall whose credits corner is `cornerHeight` px tall at its
  * bottom edge and whose zoom and compass column ends `controlsBottom` px from its top.
  */
-function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0) {
+function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0, mapWidth = 0) {
   const container = document.createElement('div');
+  Object.defineProperty(container, 'offsetWidth', { get: () => mapWidth });
   const corner = document.createElement('div');
   corner.className = 'maplibregl-ctrl-bottom-right';
   Object.defineProperty(corner, 'offsetHeight', { get: () => cornerHeight });
@@ -558,6 +559,18 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     expect(slot().style.left).toBe('49px');
     act(() => usePluginStore.getState().close(PLUGIN_A_ID));
     expect(slot().style.left).toBe('49px');
+  });
+
+  it.each([
+    [1200, '10px'],
+    [441, '10px'],
+    [440, '40px'],
+    [360, '40px'],
+    [359, '10px'],
+  ])('puts the filter chips level with Zoom in unless the readout covers them (%ipx map)', (width, top) => {
+    const ctx = { ...testCtx, mapInstance: fakeMap(800, 24, 97, width) };
+    render(<PluginHost byAnchor={{}} ctx={ctx} toolColumn={toolColumn(136, 223)} topLeftSlot={<button type="button">Filters</button>} />);
+    expect(document.querySelector<HTMLElement>('[data-plugin-slot="top-left"]')!.style.top).toBe(top);
   });
 
   it('rests below the slot without a tool column', () => {

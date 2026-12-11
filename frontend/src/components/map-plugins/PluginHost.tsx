@@ -20,9 +20,10 @@ import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 //   MapToolbar's tools; index.css: left 10px, 29px wide, 44px on coarse
 //   pointers), measured by `useFlyoutPlacement`, and left of the phone
 //   layout's panel buttons (MapBuilderPage, `end-2`, 44px + padding). A panel
-//   opened from a tool is a callout level with that tool; the slot (filter
-//   chips) sits at SLOT_TOP_PX, below the coordinate readout's row. The viewer
-//   keeps zoom top-right and does not mount this host.
+//   opened from a tool is a callout level with that tool, below the
+//   coordinate readout's row; the slot (filter chips) is level with the zoom
+//   buttons (`slotTop`). The viewer keeps zoom top-right and does not mount
+//   this host.
 // top-right: below the coordinate readout's row
 // bottom-left: above ScaleControl (~24px) + EphemeralBadge (~32px).
 //   The badge renders only below 1100px (above that the preview is a stack
@@ -36,7 +37,20 @@ const ANCHOR_POSITIONS: Record<PluginAnchor, string> = {
   'bottom-left': 'absolute left-4 z-10 flex flex-col gap-2',
   'bottom-right': 'absolute right-4 z-10 flex flex-col gap-2',
 };
-const SLOT_TOP_PX = 40;
+// MapLibre's control margin, so the slot's top is level with Zoom in.
+const SLOT_TOP_PX = 10;
+// Below the coordinate readout's row (index.css: top 10px, right 2.5rem).
+const READOUT_ROW_BOTTOM_PX = 40;
+// Map widths where the readout shows (it hides at 359px and under) yet its
+// ~260px pill reaches the chips' x range beside the column, so the chips drop
+// below its row.
+const READOUT_OVER_SLOT = { min: 360, max: 440 };
+
+/** The slot's top: level with the zoom buttons unless the readout would cover it. */
+function slotTop(corner: MapCorner | null): number {
+  const width = corner?.mapWidth ?? 0;
+  return width >= READOUT_OVER_SLOT.min && width <= READOUT_OVER_SLOT.max ? READOUT_ROW_BOTTOM_PX : SLOT_TOP_PX;
+}
 // Left offset with no tool column measured: right of the 44px coarse-pointer zoom buttons.
 const DEFAULT_LEFT_PX = 60;
 // Room between the tool column and a callout, which its caret spans.
@@ -239,8 +253,9 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
   const topLeftBottom = useOverlayBottom(topLeftEl, ctx.mapInstance);
   const slotBottom = useOverlayBottom(slotEl, ctx.mapInstance);
   const column = useColumnEdges(toolColumn, ctx.mapInstance);
+  const top = slotTop(corner);
   // An empty slot (no chips) ends where it starts.
-  const flyoutMinTop = slotBottom > SLOT_TOP_PX ? slotBottom + TOP_GAP_PX : SLOT_TOP_PX;
+  const flyoutMinTop = Math.max(READOUT_ROW_BOTTOM_PX, slotBottom > top ? slotBottom + TOP_GAP_PX : 0);
   // A short map leaves no room for the bottom-left anchor under the tool
   // column, so it moves beside the column, under the slot and the top-left
   // anchor, and a top-left panel leaves room for its folded toggle.
@@ -269,7 +284,7 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
           ref={setSlotEl}
           data-plugin-slot="top-left"
           className="absolute z-10"
-          style={{ ...besideColumn, top: SLOT_TOP_PX }}
+          style={{ ...besideColumn, top }}
         >
           {topLeftSlot}
         </div>

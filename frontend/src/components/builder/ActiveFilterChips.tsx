@@ -124,8 +124,8 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
 
   return (
     // The chips sit in PluginHost's top-left slot, right of the map's control
-    // column and below the coordinate readout; the slot's offsets keep both
-    // clear. max-h-[40vh] + overflow-y-auto caps the expanded column so it
+    // column and level with Zoom in; the slot's offsets keep the column and the
+    // coordinate readout clear. max-h-[40vh] + overflow-y-auto caps the expanded column so it
     // cannot run down into the bottom-left LegendPlugin. The outer wrapper stays
     // pointer-events-none for map-drag passthrough; the inner column restores
     // pointer-events-auto for scroll.
