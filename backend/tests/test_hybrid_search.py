@@ -540,29 +540,41 @@ async def test_short_query_skips_embedding_call(
 
 
 @pytest.mark.anyio
-async def test_rrf_paging_lists_every_result_once():
-    """Full text ranks A, B and vector ranks C, B: one-row pages cover A, B, C once."""
+async def test_rrf_pages_of_one_equal_one_large_page():
+    """The fused order must not depend on the requested page.
+
+    The vector arm is longer than the largest page end and the full-text rows
+    interleave with it, so a candidate depth that follows the page end fuses a
+    different set on each page and the concatenated pages drift from one page.
+    """
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
+    from sqlalchemy import literal_column, select
+
+    from app.modules.catalog.datasets.domain.models import Dataset
     from app.modules.catalog.search import service_semantic
+    from app.modules.catalog.search.service_filters import SearchFilters
     from app.modules.catalog.search.service_semantic import (
         SemanticArm,
         _run_rrf_merge,
     )
-    from app.modules.catalog.search.service_filters import SearchFilters
 
-    ids = {name: uuid.UUID(int=i + 1) for i, name in enumerate("ABC")}
-    datasets = [SimpleNamespace(record_id=rid) for rid in ids.values()]
+    fts = [str(uuid.UUID(int=i)) for i in range(1, 41)]
+    # Vector order is the reverse of full-text order for the shared ids, plus
+    # ids only the vector arm knows.
+    vector = tuple(str(uuid.UUID(int=i)) for i in (*range(30, 0, -1), *range(500, 510)))
+    everyone = {
+        rid: SimpleNamespace(record_id=uuid.UUID(rid)) for rid in {*fts, *vector}
+    }
     arm = SemanticArm(
         query_vector=[],
         model_name="m",
         config_fingerprint="f",
-        ordered_ids=(str(ids["C"]), str(ids["B"])),
-        window=10,
+        ordered_ids=vector,
+        window=200,
         exact=True,
     )
-
     fetch = object()
     page_stmt = MagicMock()
     page_stmt.where.return_value = fetch
@@ -571,36 +583,39 @@ async def test_rrf_paging_lists_every_result_once():
         async def execute(self, stmt):
             result = MagicMock()
             if stmt is fetch:
-                result.unique.return_value.scalars.return_value.all.return_value = (
-                    datasets
+                result.unique.return_value.scalars.return_value.all.return_value = list(
+                    everyone.values()
                 )
             else:
-                result.all.return_value = [(ids["A"],), (ids["B"],)]
+                # The statement's own limit decides how deep full text reads.
+                result.all.return_value = [(uuid.UUID(r),) for r in fts[: stmt._limit]]
             return result
 
     async def _noop(*_a, **_k):
         return None
 
-    seen = []
-    session = _Session()
+    async def _page(skip: int, limit: int) -> list[uuid.UUID]:
+        page, _ = await _run_rrf_merge(
+            _Session(),
+            SearchFilters(q="x", skip=skip, limit=limit),
+            select(Dataset.record_id),
+            page_stmt,
+            literal_column("1").label("rank"),
+            len(everyone),
+            arm,
+        )
+        return [d.record_id for d in page]
+
     original = service_semantic._attach_updated_actor_identities
     service_semantic._attach_updated_actor_identities = _noop
     try:
-        for skip in range(3):
-            page, _ = await _run_rrf_merge(
-                session,
-                SearchFilters(q="x", skip=skip, limit=1),
-                MagicMock(),
-                page_stmt,
-                MagicMock(),
-                3,
-                arm,
-            )
-            seen += [d.record_id for d in page]
+        one_page = await _page(0, 20)
+        pages_of_one = [(await _page(skip, 1))[0] for skip in range(20)]
     finally:
         service_semantic._attach_updated_actor_identities = original
 
-    assert sorted(seen) == sorted(ids.values())
+    assert len(set(one_page)) == 20
+    assert pages_of_one == one_page
 
 
 @pytest.mark.anyio
@@ -1712,3 +1727,12 @@ async def test_semantic_search_at_int8_max_offset_answers(
         )
     assert resp.status_code == 200, resp.text
     assert resp.json()["features"] == []
+
+
+@pytest.mark.parametrize("route", ["search_datasets_endpoint", "collection_items"])
+def test_paging_docstring_states_semantic_limits(route):
+    from app.modules.catalog.search import router
+
+    doc = " ".join(getattr(router, route).__doc__.split())
+    assert f"more than {service_semantic._EXACT_SEMANTIC_COUNT_MAX_ROWS} usable" in doc
+    assert f"{service_semantic._APPROXIMATE_CANDIDATE_WINDOW} nearest" in doc

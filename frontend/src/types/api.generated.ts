@@ -1536,6 +1536,15 @@ export interface paths {
         /**
          * List catalog records
          * @description OGC API Records items endpoint -- mirrors /search/datasets.
+         *
+         *     Paging is best effort when a query ranks by meaning (hybrid or semantic
+         *     search). Pages are not a snapshot: a record removed, made private or newly
+         *     embedded between two page requests can repeat or drop a result.
+         *     ``numberMatched`` is exact until the catalog holds more than 5000 usable
+         *     embeddings (those for the current model and configuration); past that it
+         *     counts only the 200 nearest vector matches plus the text matches, so treat
+         *     it as an estimate. A last page with no ``next`` link does not mean every
+         *     semantic match was returned.
          */
         get: operations["collection_items_collections_datasets_items_get"];
         put?: never;
@@ -5158,6 +5167,16 @@ export interface paths {
         /**
          * Search datasets
          * @description Search datasets with text, spatial, and faceted filters.
+         *
+         *     Paging is best effort when a query ranks by meaning (hybrid or semantic
+         *     search). Pages are not a snapshot: a record removed, made private or newly
+         *     embedded between two page requests can repeat or drop a result.
+         *     ``numberMatched`` is exact until the catalog holds more than 5000 usable
+         *     embeddings (those for the current model and configuration); past that it
+         *     counts only the 200 nearest vector matches plus the text matches, so treat
+         *     it as an estimate. A last page with no ``next`` link does not mean every
+         *     semantic match was returned. Matching collections add at most five to
+         *     ``numberMatched``.
          */
         get: operations["search_datasets_endpoint_search_datasets__get"];
         put?: never;
