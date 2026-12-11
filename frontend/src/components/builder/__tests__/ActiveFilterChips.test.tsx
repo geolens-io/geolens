@@ -293,6 +293,43 @@ describe('ActiveFilterChips — shares the top-left corner with the Measure call
     expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('returns focus to the pill when Measure opens from a focused row', () => {
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+    expandFilters();
+    screen.getByRole('button', { name: 'Clear filter on Roads' }).focus();
+
+    act(() => usePluginStore.getState().open('measurement'));
+
+    expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveFocus();
+  });
+
+  it('leaves focus alone when Measure opens while focus is elsewhere', () => {
+    const other = document.body.appendChild(document.createElement('button'));
+    try {
+      render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+      expandFilters();
+      other.focus();
+
+      act(() => usePluginStore.getState().open('measurement'));
+
+      expect(other).toHaveFocus();
+    } finally {
+      other.remove();
+    }
+  });
+
+  it('leaves focus alone when Measure opens after focus left a row for the page', () => {
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+    expandFilters();
+    const row = screen.getByRole('button', { name: 'Clear filter on Roads' });
+    row.focus();
+    act(() => row.blur());
+
+    act(() => usePluginStore.getState().open('measurement'));
+
+    expect(document.body).toHaveFocus();
+  });
+
   it('closes Measure when the list expands, and leaves the legend open', () => {
     usePluginStore.getState().replace(['measurement', 'legend']);
     render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Filter, X } from 'lucide-react';
 import type { FilterSpecification } from 'maplibre-gl';
@@ -90,6 +90,7 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
   const { t } = useTranslation('builder');
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const focusInside = useRef(false);
   const topLeftOpen = usePluginStore((s) => [...s.activePlugins].some(isTopLeftPlugin));
   const [hadTopLeftOpen, setHadTopLeftOpen] = useState(topLeftOpen);
   if (hadTopLeftOpen !== topLeftOpen) {
@@ -128,6 +129,14 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     return result;
   }, [layers, t]);
 
+  // A list collapsed under the keyboard (Measure's M key) takes its focused
+  // row with it; focus goes back to the chip instead of the page.
+  useEffect(() => {
+    if (!open && focusInside.current && document.activeElement === document.body) {
+      toggleRef.current?.focus();
+    }
+  }, [open]);
+
   if (chips.length === 0) return null;
 
   return (
@@ -138,7 +147,13 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     // pointer-events-none for map-drag passthrough; the inner column restores
     // pointer-events-auto for scroll.
     <div className="pointer-events-none">
-      <div className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto">
+      <div
+        className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto"
+        onFocus={() => { focusInside.current = true; }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
+        }}
+      >
         <button
           ref={toggleRef}
           type="button"

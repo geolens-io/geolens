@@ -369,6 +369,16 @@ test.describe('Filters chip beside the map tools', () => {
         await expect(chip).toBeFocused();
         await expect(clearRails).toHaveCount(0);
 
+        // Measure's M key collapses the list under a focused row; focus goes back to the chip.
+        await chip.click();
+        await page.getByRole('button', { name: 'Clear filter on Roads' }).focus();
+        await page.keyboard.press('m');
+        await expect(callout).toBeVisible();
+        await expect(chip).toHaveAttribute('aria-expanded', 'false');
+        await expect(chip).toBeFocused();
+        await measure.click();
+        await expect(callout).toHaveCount(0);
+
         await chip.click();
         await measure.click();
         await expect(chip).toHaveAttribute('aria-expanded', 'false');
