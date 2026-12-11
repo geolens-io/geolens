@@ -85,7 +85,7 @@ from app.modules.catalog.datasets.domain.schemas import (
 )
 from app.platform.refresh.service import list_runs_for_dataset
 from app.platform.cache.provider import get_tile_cache, notify_table_invalidated
-from app.platform.cache.scope import is_publicly_cacheable, public_cache_control
+from app.platform.cache.scope import public_cache_control, shared_cache_may_store
 from app.platform.http.ranges import if_none_match_matches
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.modules.catalog.collections.service import (
@@ -393,9 +393,7 @@ async def get_quicklook(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Quicklook temporarily unavailable",
         )
-    # A shared cache keys on the URL alone, so only an image anyone may fetch is public.
-    record = dataset.record
-    if not is_publicly_cacheable(record.visibility, record.record_status):
+    if not await shared_cache_may_store(request, db, dataset):
         headers = {"Cache-Control": "private, no-store"}
     elif record_type in ("vector_dataset", "vrt_dataset"):
         # A vector replacement redraws the image under the same URL, and a VRT

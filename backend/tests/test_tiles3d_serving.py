@@ -1,4 +1,4 @@
-"""The tileset route serves only a published tileset's own files, sandboxed, privately cached and revalidated on reuse."""
+"""The tileset route serves only a published tileset's own files, sandboxed, cached by visibility and revalidated on reuse."""
 
 import uuid
 
@@ -12,6 +12,7 @@ from structlog.testing import capture_logs
 from app.core.tiles3d import TILESET_ASSET_KEY, tileset_prefix
 from app.modules.auth.models import Role, UserRole
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
+from app.platform.extensions import DefaultPermissionExtension
 from app.platform.storage.local import LocalStorageProvider
 from app.platform.storage.s3 import S3StorageProvider
 from app.processing.raster.models import DatasetAsset
@@ -23,6 +24,8 @@ from tests.test_pooled_connection_release_1848 import (  # noqa: F401
 
 _ROUTE_MODULE = "app.modules.catalog.datasets.api.router_tiles3d"
 _ROOT = b'{"asset": {"version": "1.1"}, "geometricError": 10}'
+_PRIVATE = "private, no-cache"
+_PUBLIC = "public, no-cache"
 
 
 class _SpyStorage:
@@ -93,6 +96,7 @@ async def make_tileset(test_db_session):
         *,
         owner_id=None,
         visibility="public",
+        record_status="published",
         href=None,
         carrier=True,
         record_type="tiles3d_dataset",
@@ -103,7 +107,7 @@ async def make_tileset(test_db_session):
             title=f"Campus tileset {uuid.uuid4().hex[:8]}",
             record_type=record_type,
             visibility=visibility,
-            record_status="published",
+            record_status=record_status,
             created_by=owner_id,
         )
         test_db_session.add(record)
@@ -155,7 +159,7 @@ def _assert_sandboxed(resp) -> None:
     if resp.status_code >= 400:
         assert resp.headers["cache-control"] == "private, no-store"
     else:
-        assert resp.headers["cache-control"].startswith("private")
+        assert resp.headers["cache-control"] in (_PRIVATE, _PUBLIC)
 
 
 _ESCAPES = [
@@ -443,10 +447,10 @@ async def test_only_tileset_formats_keep_their_type(
     _assert_sandboxed(resp)
 
 
-async def test_every_answer_is_privately_cached(
+async def test_every_answer_is_cached_by_visibility(
     client: AsyncClient, make_tileset, storage, owner
 ) -> None:
-    """Tileset files may be kept privately but are revalidated on reuse; both kinds of 404 and a malformed id's 422 are never stored."""
+    """A public tileset's files may be kept by a shared cache but are revalidated on reuse; both kinds of 404 and a malformed id's 422 are never stored."""
     dataset_id = await make_tileset()
     private_id = await make_tileset(owner_id=owner[1], visibility="private")
     prefix = tileset_prefix(dataset_id)
@@ -459,8 +463,8 @@ async def test_every_answer_is_privately_cached(
     forbidden = await client.get(_url(private_id, "tileset.json"))
     malformed = await client.get("/datasets/not-a-uuid/tiles3d/tileset.json")
 
-    assert entry.headers["cache-control"] == "private, no-cache"
-    assert content.headers["cache-control"] == "private, no-cache"
+    assert entry.headers["cache-control"] == _PUBLIC
+    assert content.headers["cache-control"] == _PUBLIC
     assert malformed.status_code == 422
     for resp in (missing, forbidden, malformed):
         assert resp.headers["cache-control"] == "private, no-store"
@@ -491,6 +495,132 @@ async def _set_visibility(session, dataset_id: uuid.UUID, visibility: str) -> No
     await session.commit()
 
 
+class _AdmitsAnonymous(DefaultPermissionExtension):
+    """The community policy, as an extension that must be asked."""
+
+    async def can_access_dataset(self, db, dataset, dataset_id, user, *, user_roles):
+        return await super().can_access_dataset(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
+
+
+class _SignedInOnly(DefaultPermissionExtension):
+    async def can_access_dataset(self, db, dataset, dataset_id, user, *, user_roles):
+        if user is None:
+            return False
+        return await super().can_access_dataset(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
+
+
+@pytest.mark.parametrize(
+    ("caller", "visibility", "record_status", "permission", "expected"),
+    [
+        pytest.param("anonymous", "public", "published", None, _PUBLIC, id="anon"),
+        pytest.param("reader", "public", "published", None, _PUBLIC, id="reader"),
+        pytest.param("header-key", "public", "published", None, _PUBLIC, id="key"),
+        pytest.param("query-key", "public", "published", None, _PRIVATE, id="qkey"),
+        pytest.param("owner", "private", "published", None, _PRIVATE, id="private"),
+        pytest.param("admin", "private", "published", None, _PRIVATE, id="admin"),
+        pytest.param("owner", "restricted", "published", None, _PRIVATE, id="group"),
+        pytest.param("admin", "restricted", "published", None, _PRIVATE, id="g-adm"),
+        pytest.param("owner", "public", "draft", None, _PRIVATE, id="draft"),
+        pytest.param(
+            "anonymous", "public", "published", _AdmitsAnonymous, _PUBLIC, id="ext"
+        ),
+        pytest.param(
+            "header-key",
+            "public",
+            "published",
+            _AdmitsAnonymous,
+            _PRIVATE,
+            id="ext-key",
+        ),
+        pytest.param(
+            "reader", "public", "published", _AdmitsAnonymous, _PUBLIC, id="ext-reader"
+        ),
+        pytest.param(
+            "reader", "public", "published", _SignedInOnly, _PRIVATE, id="ext-no-anon"
+        ),
+    ],
+)
+async def test_a_shared_cache_keeps_only_what_an_anonymous_caller_may_read(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    viewer_auth_header: dict,
+    make_tileset,
+    storage,
+    owner,
+    monkeypatch,
+    caller: str,
+    visibility: str,
+    record_status: str,
+    permission,
+    expected: str,
+) -> None:
+    """The tileset.json, a tile, a revalidation and a HEAD are public only when anyone could read them."""
+    owner_headers, owner_id = owner
+    dataset_id = await make_tileset(
+        owner_id=owner_id, visibility=visibility, record_status=record_status
+    )
+    await _publish(storage, dataset_id, "a1", "tileset.json", _ROOT)
+    await _publish(storage, dataset_id, "a1", "tiles/0.glb", b"glb")
+    headers: dict = {}
+    params: dict = {}
+    if caller == "reader":
+        headers = viewer_auth_header
+    elif caller == "owner":
+        headers = owner_headers
+    elif caller == "admin":
+        headers = admin_auth_header
+    elif caller.endswith("-key"):
+        created = await client.post(
+            "/admin/api-keys/",
+            json={"user_id": str(owner_id), "name": "tileset reader"},
+            headers=admin_auth_header,
+        )
+        assert created.status_code == 201, created.text
+        key = created.json()["key"]
+        if caller == "header-key":
+            headers = {"X-Api-Key": key}
+        else:
+            params = {"api_key": key}
+    if permission is not None:
+        import app.platform.extensions as extensions
+
+        monkeypatch.setitem(extensions._extensions, "permission", permission())
+
+    entry = await client.get(
+        _url(dataset_id, "tileset.json"), headers=headers, params=params
+    )
+    tile = await client.get(
+        _url(dataset_id, "tiles/0.glb"), headers=headers, params=params
+    )
+    held = await client.get(
+        _url(dataset_id, "tiles/0.glb"),
+        headers={**headers, "If-None-Match": '"a1"'},
+        params=params,
+    )
+    head = await client.head(
+        _url(dataset_id, "tileset.json"), headers=headers, params=params
+    )
+
+    assert [
+        entry.status_code,
+        tile.status_code,
+        held.status_code,
+        head.status_code,
+    ] == [
+        200,
+        200,
+        304,
+        200,
+    ]
+    for resp in (entry, tile, held, head):
+        assert resp.headers["cache-control"] == expected
+        assert resp.headers["etag"] == '"a1"'
+
+
 @pytest.mark.parametrize(("path", "body"), _FILES)
 async def test_a_revalidation_of_the_current_version_is_304(
     client: AsyncClient, make_tileset, storage, path, body
@@ -509,7 +639,7 @@ async def test_a_revalidation_of_the_current_version_is_304(
     assert stored.headers["etag"] == '"a1"'
     assert revalidated.status_code == 304
     assert revalidated.headers["etag"] == '"a1"'
-    assert revalidated.headers["cache-control"] == "private, no-cache"
+    assert revalidated.headers["cache-control"] == _PUBLIC
     assert storage.read == []
     _assert_sandboxed(revalidated)
 
@@ -701,7 +831,7 @@ async def test_a_wildcard_revalidation_of_a_stored_file_is_304(
     )
 
     assert resp.status_code == 304
-    assert resp.headers["cache-control"] == "private, no-cache"
+    assert resp.headers["cache-control"] == _PUBLIC
     assert storage.read == []
 
 

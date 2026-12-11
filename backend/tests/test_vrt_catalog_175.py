@@ -303,7 +303,15 @@ class TestDatasetToResponseVrt:
 def _quicklook_request():
     from starlette.requests import Request
 
-    return Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "headers": [],
+        }
+    )
 
 
 class TestQuicklookVrt:
