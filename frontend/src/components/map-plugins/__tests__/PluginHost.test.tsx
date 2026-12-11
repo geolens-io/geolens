@@ -500,6 +500,20 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     }
   });
 
+  it('follows its tool when the tool column scrolls', () => {
+    panelHeight = 120;
+    const column = toolColumn(136, 223);
+    renderIn(800, column);
+    expect(topLeft().style.top).toBe('136px');
+
+    column.querySelector<HTMLElement>('#map-tool-a')!.getBoundingClientRect = () => ({ top: 96, height: 29 }) as DOMRect;
+    act(() => {
+      column.dispatchEvent(new Event('scroll'));
+    });
+
+    expect(topLeft().style.top).toBe('96px');
+  });
+
   it('keeps the titled panel when no tool opened it', () => {
     renderIn(800, null);
     expect(screen.getByText('plugins.a')).toBeInTheDocument();

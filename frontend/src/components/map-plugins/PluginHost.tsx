@@ -226,7 +226,12 @@ function useFlyoutPlacement(
     observer.observe(anchor);
     observer.observe(container);
     if (toolColumn) observer.observe(toolColumn);
-    return () => observer.disconnect();
+    // A short map's column scrolls, which moves the opener without resizing anything.
+    toolColumn?.addEventListener('scroll', measure);
+    return () => {
+      observer.disconnect();
+      toolColumn?.removeEventListener('scroll', measure);
+    };
   }, [anchor, pluginId, toolColumn, minTop, bottomReserve, map]);
   return placement;
 }
