@@ -225,7 +225,10 @@ def _bash_command() -> list[str]:
     """The bash to run every shell harness with.
 
     On Windows a bare "bash" can resolve to the System32 WSL relay, whose
-    launch fails on some hosts, so prefer an installed Git Bash.
+    launch fails on some hosts, so prefer an installed Git Bash. Probe
+    Git/usr/bin/bash.exe first: Git/bin/bash.exe is a wrapper that prepends
+    /mingw64/bin and /usr/bin to PATH, which would shadow the stub
+    directory the harnesses put first.
     """
     if sys.platform == "win32":
         for base in (
@@ -234,7 +237,7 @@ def _bash_command() -> list[str]:
         ):
             if not base:
                 continue
-            for relative in ("Git/bin/bash.exe", "Git/usr/bin/bash.exe"):
+            for relative in ("Git/usr/bin/bash.exe", "Git/bin/bash.exe"):
                 candidate = Path(base) / relative
                 if candidate.exists():
                     return [str(candidate)]
@@ -997,7 +1000,9 @@ def _run_full_cycle(
     staging_dir = tmp_path / "no-such-staging-mount"  # never created: skips cleanly
     if local_marker:
         backup_dir.mkdir()
-        (backup_dir / ".last-good-dump").write_text(f"{local_marker}\n")
+        (backup_dir / ".last-good-dump").write_text(
+            f"{local_marker}\n", encoding="utf-8", newline="\n"
+        )
 
     ls_file = tmp_path / "ls_output.txt"
     ls_file.write_text(_ls_json(_LS_LISTING))
