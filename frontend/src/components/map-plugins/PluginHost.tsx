@@ -5,7 +5,6 @@ import { useEnabledPlugins } from '@/hooks/use-settings';
 import { getPlugins } from './registry';
 import { resolveAvailablePluginIds } from './plugin-availability';
 import { PluginPanel } from './PluginPanel';
-import { PluginCallout } from './PluginCallout';
 import { PluginErrorBoundary } from './PluginErrorBoundary';
 import {
   ATTRIBUTION_GAP_PX,
@@ -140,6 +139,14 @@ interface FlyoutPlacement {
   caretTop: number | null;
 }
 
+/** The map tool that opens `pluginId`, if the column has one. */
+function findOpener(toolColumn: HTMLElement | null, pluginId: string | undefined): HTMLElement | undefined {
+  if (!toolColumn || !pluginId) return undefined;
+  return Array.from(toolColumn.querySelectorAll<HTMLElement>('[data-tool-plugin]')).find(
+    (el) => el.dataset.toolPlugin === pluginId,
+  );
+}
+
 /**
  * Top of the top-left anchor: level with the tool that opened its first panel
  * where there is room, never above `minTop`, and raised so the anchor ends
@@ -171,11 +178,7 @@ function useFlyoutPlacement(
     }
     const measure = () => {
       const origin = container.getBoundingClientRect();
-      const opener = pluginId
-        ? Array.from(toolColumn?.querySelectorAll<HTMLElement>('[data-tool-plugin]') ?? []).find(
-            (el) => el.dataset.toolPlugin === pluginId,
-          )
-        : undefined;
+      const opener = findOpener(toolColumn, pluginId);
       if (!opener?.id) {
         update({ top: minTop, openerId: null, caretTop: null });
         return;
@@ -246,9 +249,12 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
     !!column && !!corner && (byAnchor['bottom-left']?.length ?? 0) > 0 &&
     corner.mapHeight - legendBottom - (column.bottom + TOP_GAP_PX) < MIN_PANEL_PX;
   const flyoutReserve = legendBeside ? legendBottom + FOLDED_TOGGLE_PX + TOP_GAP_PX : EDGE_GAP_PX;
+  const firstTopLeft = byAnchor['top-left']?.[0]?.id;
   const flyout = useFlyoutPlacement(
-    topLeftEl, byAnchor['top-left']?.[0]?.id, toolColumn, flyoutMinTop, flyoutReserve, ctx.mapInstance,
+    topLeftEl, firstTopLeft, toolColumn, flyoutMinTop, flyoutReserve, ctx.mapInstance,
   );
+  // Read during render so a panel opened from a tool is a callout from its first frame.
+  const openerId = findOpener(toolColumn, firstTopLeft)?.id || null;
   const leftBottom = legendBeside
     ? Math.max(topLeftBottom, slotBottom)
     : Math.max(corner?.controlsBottom ?? 0, topLeftBottom, slotBottom, column?.bottom ?? 0);
@@ -295,22 +301,22 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
             className={className}
             style={style}
           >
-            {plugins.map((w, i) => {
-              const body = (
+            {plugins.map((w, i) => (
+              <PluginPanel
+                key={w.id}
+                def={w}
+                compact={layout?.compact}
+                callout={
+                  anchor === 'top-left' && i === 0 && openerId
+                    ? { openerId, caretTop: flyout.openerId === openerId ? flyout.caretTop : null }
+                    : null
+                }
+              >
                 <PluginErrorBoundary pluginId={w.id}>
                   <w.component ctx={ctx} />
                 </PluginErrorBoundary>
-              );
-              return anchor === 'top-left' && i === 0 && flyout.openerId ? (
-                <PluginCallout key={w.id} openerId={flyout.openerId} caretTop={flyout.caretTop}>
-                  {body}
-                </PluginCallout>
-              ) : (
-                <PluginPanel key={w.id} def={w} compact={layout?.compact}>
-                  {body}
-                </PluginPanel>
-              );
-            })}
+              </PluginPanel>
+            ))}
           </div>
         );
       })}

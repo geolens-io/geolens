@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Map as MaplibreMap } from 'maplibre-gl';
@@ -53,7 +53,7 @@ function fakeMap() {
   return { map: map as unknown as MaplibreMap, click, points };
 }
 
-function Builder({ map }: { map: MaplibreMap }) {
+function Builder({ map, plugin = measurement }: { map: MaplibreMap; plugin?: PluginDefinition }) {
   const open = usePluginStore((s) => s.activePlugins.has('measurement'));
   const [column, setColumn] = useState<HTMLDivElement | null>(null);
   return (
@@ -70,7 +70,7 @@ function Builder({ map }: { map: MaplibreMap }) {
         </button>
       </div>
       <PluginHost
-        byAnchor={open ? { 'top-left': [measurement] } : {}}
+        byAnchor={open ? { 'top-left': [plugin] } : {}}
         ctx={{ mapInstance: map, layers: [], mapId: 'm' }}
         toolColumn={column}
       />
@@ -146,6 +146,25 @@ describe('Measure callout', () => {
     } finally {
       canvas.remove();
     }
+  });
+
+  it('mounts the plugin once, as a callout from its first render', async () => {
+    const user = userEvent.setup();
+    const mounts = vi.fn();
+    const firstLook = vi.fn();
+    function Counting() {
+      useEffect(() => {
+        mounts();
+        firstLook(document.querySelector('[role="group"][aria-labelledby="map-tool-measure"]') !== null);
+      }, []);
+      return <p>counting</p>;
+    }
+    render(<Builder map={fakeMap().map} plugin={{ ...measurement, component: Counting }} />);
+    await user.click(screen.getByRole('button', { name: 'Measure' }));
+
+    expect(screen.getByRole('group', { name: 'Measure' })).toHaveTextContent('counting');
+    expect(mounts).toHaveBeenCalledTimes(1);
+    expect(firstLook).toHaveBeenCalledWith(true);
   });
 
   it('leaves focus where it is when closed from outside it', async () => {
