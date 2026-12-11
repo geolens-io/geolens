@@ -10,7 +10,7 @@ import copy
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Select, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.read_snapshot import admit_next_snapshot
@@ -186,6 +186,55 @@ async def refresh_caller(db: AsyncSession, user: Identity | None) -> set[str]:
     return request_roles(db, await caller_roles_now(db, user))
 
 
+def _credential_live(
+    db: AsyncSession, session_token: tuple[Any, Any] | None
+) -> ColumnElement[bool]:
+    """Whether a ``User`` row still stands as ``db``'s request was admitted:
+    the account active, and the API key ``db`` records live or, with no key,
+    the session unchanged from ``session_token``, the ``(token_version,
+    sessions_revoked_at)`` it was admitted with. None leaves the session
+    unjudged."""
+    live: list[ColumnElement[bool]] = [
+        User.is_active.is_(True),
+        User.status == "active",
+    ]
+    key = api_key_credential(db)
+    if key is not None:
+        # A session token ends with a token_version bump or a revocation
+        # horizon; an API key outlives both.
+        live.append(
+            exists().where(
+                ApiKey.id == key.id,
+                ApiKey.user_id == User.id,
+                ApiKey.scope == key.scope,
+                ApiKey.is_active.is_(True),
+                ApiKey.key_epoch == User.key_epoch,
+                or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
+            )
+        )
+    elif session_token is not None:
+        token_version, sessions_revoked_at = session_token
+        live += [
+            User.token_version.is_not_distinct_from(token_version),
+            User.sessions_revoked_at.is_not_distinct_from(sessions_revoked_at),
+        ]
+    return and_(*live)
+
+
+def caller_live(
+    db: AsyncSession, user_id: Any, session_token: tuple[Any, Any] | None
+) -> ColumnElement:
+    """Whether ``user_id``'s account and the session or API key of ``db``'s
+    request still stand (``live``, NULL for no account), as a column for
+    another statement to select. ``session_token`` as in ``caller_roles_now``."""
+    return (
+        select(_credential_live(db, session_token))
+        .where(User.id == user_id)
+        .scalar_subquery()
+        .label("live")
+    )
+
+
 async def caller_roles_now(
     db: AsyncSession,
     user: Identity,
@@ -201,53 +250,19 @@ async def caller_roles_now(
     since or that is a snapshot of one; without it they are read off a
     stored ``user``, and any other caller's session is not judged here.
     """
-    key = api_key_credential(db)
-    key_live = (
-        exists()
-        .where(
-            ApiKey.id == key.id,
-            ApiKey.user_id == User.id,
-            ApiKey.scope == key.scope,
-            ApiKey.is_active.is_(True),
-            ApiKey.key_epoch == User.key_epoch,
-            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
-        )
-        .label("key_live")
-        if key is not None
-        else None
-    )
+    stored = isinstance(user, User)
+    if session_token is None and stored and api_key_credential(db) is None:
+        session_token = (user.token_version, user.sessions_revoked_at)
     statement = select(
         func.array(_role_names(user.id).scalar_subquery()).label("roles"),
-        User.is_active,
-        User.status,
-        User.token_version,
-        User.sessions_revoked_at,
-        *([key_live] if key_live is not None else []),
+        _credential_live(db, session_token).label("live"),
     ).where(User.id == user.id)
     row = (await db.execute(statement)).one_or_none()
-    stored = isinstance(user, User) or session_token is not None
     if row is None:
-        if stored:
+        if stored or session_token is not None:
             raise caller_revoked()
         return await get_user_roles(db, user)
-    revoked = (
-        not row.is_active
-        or row.status != "active"
-        or (key_live is not None and not row.key_live)
-    )
-    if key is None and stored:
-        # A session token ends with a token_version bump or a revocation
-        # horizon; an API key outlives both and is judged by key_live.
-        token_version, sessions_revoked_at = session_token or (
-            user.token_version,
-            user.sessions_revoked_at,
-        )
-        revoked = (
-            revoked
-            or row.token_version != token_version
-            or row.sessions_revoked_at != sessions_revoked_at
-        )
-    if revoked:
+    if not row.live:
         raise caller_revoked()
     return set(row.roles)
 

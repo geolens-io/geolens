@@ -755,7 +755,7 @@ async def test_a_publish_key_adds_no_group_to_an_existing_private_dataset(
     )
     entry = await _uploaded(client, admin_auth_header, key, groups=[str(mine.id)])
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(test_db_session, user, entry)
     job = await _run_update(test_db_session, result, task)
 
@@ -864,7 +864,7 @@ async def test_a_publish_key_cannot_wake_a_private_datasets_retained_grants(
         headers=publish,
     )
     entry = await _uploaded(client, admin_auth_header, key, groups=[str(mine.id)])
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(test_db_session, user, entry)
     job = await _run_update(test_db_session, result, task)
 
@@ -1334,7 +1334,7 @@ async def test_the_worker_holds_back_a_publish_keys_share(
     dataset_id = await _manifest_dataset(
         test_db_session, user, key, "private", "published"
     )
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session, user, await _uploaded(client, admin_auth_header, key)
         )
@@ -1360,7 +1360,7 @@ async def test_a_publish_keys_kept_level_is_a_job_warning(
     key = "groups-kept-warning"
     await _manifest_dataset(test_db_session, user, key, "private", "published")
     entry = await _uploaded(client, admin_auth_header, key, visibility="internal")
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(test_db_session, user, entry)
 
     job = await _run_update(test_db_session, result, task)
@@ -1422,7 +1422,7 @@ async def test_a_publish_keys_added_group_is_held_back_and_the_data_publishes(
         client, admin_auth_header, key, groups=[str(kept.id), str(added.id)]
     )
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(test_db_session, user, entry)
     job = await _run_update(test_db_session, result, task)
 
@@ -1470,7 +1470,7 @@ async def test_the_worker_fails_a_publish_keys_swap_it_holds_back(
     dataset_id, kept = await _restricted_to(test_db_session, user, key)
     wanted = await _group(test_db_session, user.id)
     version = await _data_version(test_db_session, dataset_id)
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session, user, await _uploaded(client, admin_auth_header, key)
         )
@@ -1506,7 +1506,7 @@ async def test_a_group_granted_after_a_publish_keys_held_back_addition_stops_it(
     entry = await _uploaded(
         client, admin_auth_header, key, groups=[str(kept.id), str(added.id)]
     )
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(test_db_session, user, entry)
     assert (result.action, _codes(result)) == ("update", ["A056"])
     job = await test_db_session.get(IngestJob, result.job_id)
@@ -3637,8 +3637,12 @@ async def test_a_dry_run_over_a_queued_replacement_answers_as_its_job_ends(
         groups=[str(groups[letter].id) for letter in named],
     )
 
+    stored = await stored_api_key(test_db_session, user)
+
     def scope():
-        return _publish_key(test_db_session) if by_key else contextlib.nullcontext()
+        if not by_key:
+            return contextlib.nullcontext()
+        return _publish_key(test_db_session, stored)
 
     with scope():
         queued, task = await _queue_update(test_db_session, user, entry)

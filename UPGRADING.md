@@ -438,8 +438,9 @@ whose permission was withdrawn by then gets 403 `Missing permission` where
 the write used to go ahead. A dataset, record, collection or story write,
 such as a feature or column edit, a reupload, a VRT change, a metadata or
 keyword change or a collection's membership, gets the same 401 when its
-caller's account ended while it waited for its rows; 1.36 answered 403. A
-map copy answers 409
+caller's account, session or API key ended while it waited for its rows;
+1.36 answered 403 for an ended account and let the write go ahead for an
+ended session or key. A map copy answers 409
 `Another change to this map is in progress. Retry shortly.` when another
 write holds its source map for two seconds. Overlay authors:
 `EXTENSION_API_VERSION` is 31, and `ProcessingPort` gains the required

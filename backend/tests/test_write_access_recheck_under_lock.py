@@ -20,7 +20,7 @@ from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
-from app.modules.auth.models import Role, User, UserRole
+from app.modules.auth.models import ApiKey, Role, User, UserRole
 from app.modules.catalog.authorization import (
     DATASET_WRITE_DENIED,
     check_dataset_write_access,
@@ -39,13 +39,19 @@ from app.modules.catalog.stories.service import (
 )
 from app.modules.catalog.write_recheck import recheck_record_write_access
 from app.platform.extensions import DefaultPermissionExtension
+from app.platform.request_credential import record_api_key
 from app.modules.catalog.maps.service import (
     check_map_ownership,
     get_map,
     lock_map_for_asset_write,
     lock_map_layers,
 )
-from tests.factories import create_dataset, create_map_via_api, create_user
+from tests.factories import (
+    create_dataset,
+    create_map_via_api,
+    create_user,
+    stored_api_key,
+)
 from tests.write_recheck_races import delete_users
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
@@ -353,6 +359,87 @@ async def test_bulk_delete_reports_a_refusal_under_the_lock_per_item(
     assert await test_db_session.scalar(
         select(Dataset.id).where(Dataset.id == dataset_id)
     )
+
+
+@pytest.mark.parametrize(
+    ("with_key", "change", "refused"),
+    [
+        (False, "signed_out", 401),
+        (True, "key_revoked", 401),
+        # A key outlives its owner's sessions.
+        (True, "signed_out", None),
+        (False, None, None),
+    ],
+)
+async def test_dataset_lock_judges_the_session_or_key_the_writer_came_with(
+    test_db_session: AsyncSession,
+    request_session: AsyncSession,
+    people: dict,
+    with_key: bool,
+    change: str | None,
+    refused: int | None,
+) -> None:
+    _, owner_id = people["owner"]
+    created = await create_dataset(test_db_session, created_by=owner_id)
+    key = None
+    if with_key:
+        owner = await test_db_session.get(User, owner_id)
+        key = await stored_api_key(test_db_session, owner, "full")
+        record_api_key(request_session, key)
+    dataset = await _admitted_dataset_writer(request_session, created.id, owner_id)
+
+    if change == "signed_out":
+        await test_db_session.execute(
+            update(User)
+            .where(User.id == owner_id)
+            .values(token_version=User.token_version + 1)
+        )
+    elif change == "key_revoked":
+        await test_db_session.execute(
+            update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
+        )
+    await test_db_session.commit()
+
+    write = lock_catalog_rows_for_write(request_session, dataset)
+    if refused is None:
+        await write
+    else:
+        assert await _refused(write) == refused
+
+
+async def test_owner_patch_is_refused_when_they_sign_out_mid_request(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_headers, owner_id = people["owner"]
+    dataset = await create_dataset(test_db_session, created_by=owner_id)
+    dataset_id, record_id = dataset.id, dataset.record_id
+    original = datasets_router.check_public_visibility_allowed
+
+    # Runs after the handler's write guard and before it locks the rows.
+    async def sign_out_then_continue(db, user, visibility, **kwargs):
+        await test_db_session.execute(
+            update(User)
+            .where(User.id == owner_id)
+            .values(token_version=User.token_version + 1)
+        )
+        await test_db_session.commit()
+        return await original(db, user, visibility, **kwargs)
+
+    monkeypatch.setattr(
+        datasets_router, "check_public_visibility_allowed", sign_out_then_continue
+    )
+    resp = await client.patch(
+        f"/datasets/{dataset_id}", json={"title": "renamed"}, headers=owner_headers
+    )
+
+    assert resp.status_code == 401, resp.text
+    title = await test_db_session.scalar(
+        select(Record.title).where(Record.id == record_id)
+    )
+    assert title != "renamed"
 
 
 async def test_a_later_transaction_checks_again(

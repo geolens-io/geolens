@@ -53,7 +53,7 @@ from app.processing.ingest.manifest_sources import (
 )
 from app.processing.ingest.tasks import reupload_file
 from app.processing.ingest.tasks_common import IngestContext, _finalize_ingest
-from tests.factories import create_dataset, create_user
+from tests.factories import create_dataset, create_user, stored_api_key
 
 pytestmark = pytest.mark.anyio
 
@@ -1185,7 +1185,7 @@ async def test_public_fallback_shares_a_publish_keys_public_draft_internally(
     key = "audience-key-omitted-fallback"
     dataset_id = await _manifest_dataset(test_db_session, user, key, "public", "draft")
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session,
             user,
@@ -1233,7 +1233,7 @@ async def test_a_publish_key_narrows_a_public_draft_as_it_publishes_it(
     key = "audience-key-private"
     dataset_id = await _manifest_dataset(test_db_session, user, key, "public", "draft")
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session,
             user,
@@ -1258,7 +1258,7 @@ async def test_a_publish_keys_widening_keeps_the_level_with_a056(
     key = "audience-key-widen"
     dataset_id = await _manifest_dataset(test_db_session, user, key, "private", "draft")
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session,
             user,
@@ -1308,7 +1308,7 @@ async def test_the_publish_refuses_a_publish_key_once_the_dataset_went_public(
     user = await _admin(test_db_session)
     key = "audience-key-raced"
     dataset_id = await _manifest_dataset(test_db_session, user, key, "private", "draft")
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session, user, await _uploaded(client, admin_auth_header, key)
         )
@@ -1354,7 +1354,7 @@ async def test_public_fallback_never_widens_a_publish_keys_private_dataset(
     key = "audience-key-fallback"
     dataset_id = await _manifest_dataset(test_db_session, user, key, "private", "draft")
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session,
             user,
@@ -1554,7 +1554,7 @@ async def test_the_publish_falls_back_when_a_key_would_open_a_dataset_made_publi
     dataset_id = await _manifest_dataset(
         test_db_session, user, key, "internal", "draft"
     )
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session,
             user,
@@ -1624,7 +1624,7 @@ async def test_the_publish_keeps_a_dataset_made_private_after_a_keys_fallback(
     user = await _admin(test_db_session)
     key = "audience-key-fallback-then-private"
     dataset_id = await _manifest_dataset(test_db_session, user, key, "public", "draft")
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session,
             user,
@@ -1847,7 +1847,9 @@ async def test_a_dataset_transferred_before_an_admins_update_publishes(
     )
     entry = await _uploaded(client, headers, key)
     if publish_key:
-        with _publish_key(test_db_session):
+        with _publish_key(
+            test_db_session, await stored_api_key(test_db_session, admin)
+        ):
             result, task = await _queue_update(test_db_session, admin, entry)
     else:
         result, task = await _queue_update(test_db_session, admin, entry)

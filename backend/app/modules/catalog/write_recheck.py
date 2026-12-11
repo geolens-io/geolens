@@ -28,6 +28,7 @@ from app.core.identity import Identity, IdentityRole, IdentitySnapshot
 from app.modules.auth.permissions import (
     account_key_share,
     admitted_capabilities,
+    caller_live,
     caller_revoked,
     caller_roles_now,
     get_effective_permissions,
@@ -35,9 +36,11 @@ from app.modules.auth.permissions import (
     user_standing_columns,
 )
 from app.platform.write_fence import (
+    CallerAdmission,
     Standing as Standing,
     UncheckedWrite as UncheckedWrite,
     WriteScope,
+    caller_admission,
     system_write as system_write,
     write_scope as write_scope,
 )
@@ -62,6 +65,7 @@ class _AdmittedWriter:
     # Read at admission: a rollback since then expires an ORM caller, and an
     # attribute read would then load lazily, which an async session refuses.
     user_id: uuid.UUID
+    admission: CallerAdmission | None
     # The transaction that last re-checked this writer under the row lock. A
     # weak reference: a transaction refers to its session, which would then
     # never leave the registry below.
@@ -84,7 +88,7 @@ def admit_writer(db: AsyncSession, key: tuple[str, uuid.UUID], user: Identity) -
     """
     admitted = _ADMITTED.setdefault(db.sync_session, {})
     if key not in admitted or admitted[key].user_id != user.id:
-        admitted[key] = _AdmittedWriter(user, user.id)
+        admitted[key] = _AdmittedWriter(user, user.id, caller_admission(user))
 
 
 async def recheck_admitted_writer(
@@ -98,9 +102,9 @@ async def recheck_admitted_writer(
 
     One query reads ``columns`` of the row ``where`` names, the writer's role
     names as ``roles``, whether the account is active as ``active`` and the
-    rest of its identity, all as committed now. A writer whose account ended
-    gets 401. ``enforce(user, row)`` then gets that identity and raises to
-    refuse; ``row`` is None when the row is gone.
+    rest of its identity, all as committed now. A writer whose account,
+    session or API key ended gets 401. ``enforce(user, row)`` then gets that
+    identity and raises to refuse; ``row`` is None when the row is gone.
     Then each capability ``require_permission`` admitted the writer under must
     still be granted to those roles, and a writer admitted to make something
     public under ``restrict_public_visibility`` must still be an admin, or
@@ -118,11 +122,15 @@ async def recheck_admitted_writer(
     )
     if admitted.rechecked_by(transaction):
         return
-    statement = select(*columns, *user_standing_columns(admitted.user_id)).where(where)
+    statement = select(
+        *columns,
+        *user_standing_columns(admitted.user_id),
+        caller_live(db, admitted.user_id, admitted.admission),
+    ).where(where)
     # A flush here would write ahead of the caller's lock order.
     with db.no_autoflush:
         row = (await db.execute(statement)).one_or_none()
-    if row is not None and not row.active:
+    if row is not None and not row.live:
         raise caller_revoked()
     judged = row
     if row is not None and is_publish_key(db):
@@ -216,7 +224,7 @@ class _Committed:
 async def recheck_dataset_write_access(db: AsyncSession, dataset: Any) -> None:
     """Re-run ``check_dataset_write_access`` for the writer it admitted, under
     the dataset's catalog row lock, with the same 404 or 403, or the 401 of
-    an account that ended since.
+    an account, session or API key that ended since.
 
     The guard reads the record's owner, visibility and status and the
     writer's roles as committed now. Columns this request has changed but not
@@ -572,16 +580,7 @@ async def _roles_now(db: AsyncSession, scope: WriteScope) -> set[str]:
     """The caller's roles as committed, or 401 once their account, session or
     API key ended."""
     assert scope.caller is not None
-    admission = scope.admission
-    return await caller_roles_now(
-        db,
-        scope.caller,
-        session_token=(
-            (admission.token_version, admission.sessions_revoked_at)
-            if admission is not None
-            else None
-        ),
-    )
+    return await caller_roles_now(db, scope.caller, session_token=scope.admission)
 
 
 async def _public_restricted(db: AsyncSession) -> bool:

@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import TextClause, event, inspect
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,8 +58,7 @@ class UncheckedWrite(RuntimeError):
     """A map or sharing write ran without being judged after its last lock."""
 
 
-@dataclass(frozen=True)
-class CallerAdmission:
+class CallerAdmission(NamedTuple):
     """The session-token facts a stored account was admitted with."""
 
     token_version: int | None
@@ -129,7 +128,7 @@ class WriteScope:
         self._forget_requirements()
         self.caller = user
         self.caller_id = user.id
-        self.admission = _admission(user)
+        self.admission = caller_admission(user)
         self.revision += 1
 
     def is_current(self) -> bool:
@@ -185,7 +184,9 @@ class WriteScope:
         self._savepoints.clear()
 
 
-def _admission(user: Identity) -> CallerAdmission | None:
+def caller_admission(user: Identity) -> CallerAdmission | None:
+    """What ``user``'s session was admitted with, or None for a caller that
+    carries none."""
     state = inspect(user, raiseerr=False)
     if state is None:
         # A snapshot of a signed-in account carries its own.

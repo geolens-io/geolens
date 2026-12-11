@@ -62,8 +62,9 @@ and releases use semantic versioning.
   later, leaves the dataset's groups as they were, with warning A058;
   publishing again shares it. A manifest map whose publisher's account stays
   held for two seconds is not written, and its message names the account.
-  A dataset, record, collection or story write whose caller's account ended
-  while it waited for its rows gets the same 401, where it got 403. A map
+  A dataset, record, collection or story write whose caller's account,
+  session or API key ended while it waited for its rows gets the same 401;
+  an ended account got 403, and an ended session or key went ahead. A map
   copy answers 409 `Another change to this map is in progress. Retry
   shortly.` when another write holds its source map for two seconds.
   `EXTENSION_API_VERSION` moves from 30 to 31:

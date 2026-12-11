@@ -23,6 +23,7 @@ from app.processing.ingest.manifest_schemas import (
 )
 from tests.test_manifest_accept_publish_key import _accept
 from tests.test_manifest_blocked_reapply import _KEY
+from tests.factories import stored_api_key
 from tests.test_manifest_dataset_fields import (
     _admin,
     _apply,
@@ -239,7 +240,7 @@ async def test_a_publish_key_update_without_intent_keeps_a_public_draft(
     entry = await _uploaded(client, admin_auth_header, key, title="Resurveyed")
     del entry["publication"]
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(test_db_session, user, entry)
     assert result.action == "update", result
     job = await _run_update(test_db_session, result, task)
