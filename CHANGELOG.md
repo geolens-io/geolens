@@ -60,8 +60,12 @@ and releases use semantic versioning.
   fail and need a retry. A publish job that finds its submitter's account
   held by another change when it shares the dataset, and still held a moment
   later, leaves the dataset's groups as they were, with warning A058;
-  publishing again shares it. A manifest map whose publisher's account stays
-  held for two seconds is not written, and its message names the account.
+  publishing again shares it. A publish job whose publish key was revoked
+  after the run was queued still publishes the dataset; it leaves the groups
+  as they were with A058 and now also leaves the dataset out of the
+  manifest's collection, with warning A033. A manifest map whose publisher's
+  account stays held for two seconds is not written, and its message names
+  the account.
   A dataset, record, collection or story write whose caller's account,
   session or API key ended while it waited for its rows gets the same 401;
   an ended account got 403, and an ended session or key went ahead. A map

@@ -17,13 +17,20 @@ import sqlalchemy as sa
 from httpx import AsyncClient
 
 import app.core.db as db_module
-from app.modules.auth.models import User
+from app.modules.auth.models import ApiKey, User
 from app.modules.catalog.collections.models import Collection, CollectionDataset
 from app.modules.catalog.collections import service as collections_service
 from app.modules.catalog.collections.service import add_datasets_to_collection
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.platform.extensions.defaults import DefaultProcessingPort
-from tests.factories import create_collection_via_api, create_dataset, create_user
+from app.platform.request_credential import acting_with
+from app.processing.ingest.manifest_dataset_fields import load_submitter
+from tests.factories import (
+    create_collection_via_api,
+    create_dataset,
+    create_user,
+    stored_api_key,
+)
 from tests.lock_wait import await_lock_wait_query
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("_init_tile_pool_for_tests")]
@@ -182,6 +189,42 @@ async def test_a_manifest_add_moves_updated_at(
     assert code is None
     assert await _members(collection.id) == {member.id}
     assert (await _times(collection.id))[1] > _PINNED
+
+
+@pytest.mark.parametrize(("revoked", "code"), [(True, "A033"), (False, None)])
+async def test_a_publish_jobs_add_is_judged_on_the_key_that_queued_it(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    revoked: bool,
+    code: str | None,
+) -> None:
+    """The job adds as its submitter and the publish key the run was queued
+    with; a key revoked since leaves the collection as it was."""
+    _, owner_id = await create_user(client, admin_auth_header, "editor")
+    owner = await test_db_session.get(User, uuid.UUID(owner_id))
+    collection = Collection(
+        name=f"Manifest {uuid.uuid4().hex[:6]}", created_by=owner.id
+    )
+    test_db_session.add(collection)
+    await test_db_session.commit()
+    member = await create_dataset(test_db_session, created_by=owner.id)
+    key = await stored_api_key(test_db_session, owner)
+    if revoked:
+        await test_db_session.execute(
+            sa.update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
+        )
+        await test_db_session.commit()
+    submitter = await load_submitter(test_db_session, owner.id)
+
+    with acting_with(test_db_session, key):
+        answer = await DefaultProcessingPort().add_dataset_to_manifest_collection(
+            test_db_session, collection.id, member.id, submitter
+        )
+    await test_db_session.commit()
+
+    assert answer == code
+    assert await _members(collection.id) == (set() if revoked else {member.id})
 
 
 async def test_deleting_a_member_moves_each_of_its_collections(
