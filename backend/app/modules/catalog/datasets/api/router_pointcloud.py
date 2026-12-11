@@ -43,7 +43,8 @@ router = APIRouter(prefix="/datasets", tags=["Datasets"], route_class=SandboxedR
 # authorized again; the attempt's ETag turns that into a 304.
 _PRIVATE_CACHE_CONTROL = "private, no-cache"
 # The URL names one attempt, whose bytes never change, so only a visibility
-# change can stale a copy, and the shared-cache lifetime bounds that.
+# change can stale a copy: a shared cache keeps one for at most
+# SHARED_CACHE_MAX_AGE, a browser for at most the hour of max-age.
 _PUBLIC_CACHE_CONTROL = public_cache_control(3600)
 
 _PATH = "/{dataset_id}/copc/{attempt_id}/{name}.copc.laz"

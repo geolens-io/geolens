@@ -245,8 +245,18 @@ async def test_a_public_quicklook_is_shared_only_if_the_extension_admits_anyone(
     resp = await client.get(
         f"/datasets/{dataset.id}/quicklook", headers=viewer_auth_header
     )
+    held = await client.get(
+        f"/datasets/{dataset.id}/quicklook",
+        headers={**viewer_auth_header, "If-None-Match": PNG_ETAG},
+    )
 
     assert _cache_control(resp) == expected
+    if expected == PUBLIC:
+        assert held.status_code == 304
+        assert held.headers["cache-control"] == PUBLIC
+    else:
+        assert _cache_control(held) == PRIVATE
+        assert "etag" not in held.headers
 
 
 async def test_a_query_api_key_keeps_a_public_quicklook_private(
@@ -259,6 +269,11 @@ async def test_a_query_api_key_keeps_a_public_quicklook_private(
         f"/datasets/{dataset.id}/quicklook", headers={"X-Api-Key": key}
     )
     by_query = await client.get(f"/datasets/{dataset.id}/quicklook?api_key={key}")
+    held_by_query = await client.get(
+        f"/datasets/{dataset.id}/quicklook?api_key={key}",
+        headers={"If-None-Match": PNG_ETAG},
+    )
 
     assert _cache_control(by_header) == PUBLIC
     assert _cache_control(by_query) == PRIVATE
+    assert _cache_control(held_by_query) == PRIVATE

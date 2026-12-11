@@ -2,8 +2,9 @@
 
 Each read resolves the caller, checks the dataset and reads the live pointer,
 so a revoked credential, a dataset made private or a replaced file stops
-serving at once, though a shared cache may keep a public file's ranges for
-up to ``SHARED_CACHE_MAX_AGE`` seconds and reads it answers write no audit row.
+serving at once. A public file's ranges are the exception: a shared cache may
+keep serving them for up to ``SHARED_CACHE_MAX_AGE`` seconds, a browser the
+ranges it already fetched for up to an hour, and neither writes an audit row.
 A viewer reads one file in many ranges, so only the audit row is
 deduplicated: one per tenant, dataset, attempt, credential, caller and client
 address in each ``AUDIT_WINDOW_SECONDS``, per worker process. The dedupe

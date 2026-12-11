@@ -652,6 +652,9 @@ class _SignedInOnly(DefaultPermissionExtension):
             id="ext-key",
         ),
         pytest.param(
+            "reader", "public", "published", _AdmitsAnonymous, _PUBLIC, id="ext-reader"
+        ),
+        pytest.param(
             "reader", "public", "published", _SignedInOnly, _PRIVATE, id="ext-no-anon"
         ),
     ],
