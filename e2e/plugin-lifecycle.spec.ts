@@ -16,6 +16,7 @@
 
 import { test, expect, type Page, type APIRequestContext } from './helpers/session';
 import { authHeaders, createMap as createMapNamed, deleteMap } from './helpers/maps';
+import { deleteDataset, seedDataset, type SeededDataset } from './helpers/catalog';
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 
@@ -303,6 +304,139 @@ test.describe('Map tool column on a short map', () => {
     test.use({ viewport: { width: 1100, height: 340 } });
     test('every tool is reachable and Measure opens at 1100x340', async ({ page, request }) => {
       await checkShortMap(page, request, 'tool-column-short-desktop', false);
+    });
+  });
+});
+
+test.describe('Filters chip beside the map tools', () => {
+  let seed: SeededDataset;
+  test.beforeAll(async () => {
+    seed = await seedDataset('Filters chip seed');
+  });
+  test.afterAll(async () => {
+    if (seed) await deleteDataset(seed.id, seed.title);
+  });
+
+  /** A map with two filtered layers, opened in the builder. */
+  async function openFilteredMap(page: Page, request: APIRequestContext, name: string): Promise<string> {
+    const mapId = await createMap(request, name);
+    for (const [displayName, value] of [['Roads', 42], ['Rails', 7]] as const) {
+      const res = await request.post(`${BASE_URL}/api/maps/${mapId}/layers/`, {
+        headers: authHeaders(),
+        data: { dataset_id: seed.id, display_name: displayName, filter: ['==', ['get', 'value'], value] },
+      });
+      expect(res.ok(), `POST layer failed: ${res.status()} ${await res.text()}`).toBe(true);
+    }
+    await page.goto(`/maps/${mapId}`);
+    await waitForBuilder(page);
+    return mapId;
+  }
+
+  test.describe('desktop', () => {
+    test.use({ viewport: { width: 1440, height: 900 } });
+    test('sits level with Zoom in, follows the tools in tab order and shares the corner with Measure', async ({ page, request }) => {
+      const mapId = await openFilteredMap(page, request, 'filters-chip-desktop');
+      try {
+        const chip = page.getByRole('button', { name: 'Filters, 2 active' });
+        const column = page.getByRole('toolbar', { name: 'Map tools' });
+        const measure = column.getByRole('button', { name: 'Measure', exact: true });
+        const callout = page.getByRole('group', { name: 'Measure' });
+        const zoomIn = page.locator('.maplibregl-ctrl-zoom-in');
+        await expect(chip).toBeVisible();
+
+        const [c, z] = await Promise.all([chip.boundingBox(), zoomIn.boundingBox()]);
+        expect(Math.abs(c!.y - z!.y), 'chip top vs Zoom in top').toBeLessThanOrEqual(1);
+        const follows = await page.evaluate(() => {
+          const tools = document.querySelector('[data-map-tool-column="true"]')!;
+          const pill = document.querySelector('[data-plugin-slot="top-left"] button')!;
+          return !!(tools.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        expect(follows, 'chip after the tool column in tab order').toBe(true);
+
+        await chip.click();
+        const clearRails = page.getByRole('button', { name: 'Clear filter on Rails' });
+        await expect(page.getByRole('button', { name: 'Clear filter on Roads' })).toBeVisible();
+        const r = await clearRails.boundingBox();
+        expect(r!.width).toBeGreaterThanOrEqual(24);
+        expect(r!.height).toBeGreaterThanOrEqual(24);
+        await clearRails.focus();
+        await page.keyboard.press('Escape');
+        await expect(chip).toHaveAttribute('aria-expanded', 'false');
+        await expect(chip).toBeFocused();
+        await expect(clearRails).toHaveCount(0);
+
+        await chip.click();
+        await measure.click();
+        await expect(chip).toHaveAttribute('aria-expanded', 'false');
+        await expect(callout).toBeVisible();
+        const [m, k] = await Promise.all([measure.boundingBox(), callout.boundingBox()]);
+        expect(k!.y, 'callout starts above the middle of Measure').toBeLessThanOrEqual(m!.y + m!.height / 2);
+
+        await chip.click();
+        await expect(callout).toHaveCount(0);
+        await expect(measure).toHaveAttribute('aria-pressed', 'false');
+        await expect(chip).toHaveAttribute('aria-expanded', 'true');
+      } finally {
+        await deleteMap(request, mapId);
+      }
+    });
+  });
+
+  test.describe('narrow map with the readout', () => {
+    // 900px with the settings flyout open leaves a ~412px map, where the readout still shows.
+    test.use({ viewport: { width: 900, height: 900 } });
+    test('drops below the readout where the readout would reach it', async ({ page, request }) => {
+      const mapId = await openFilteredMap(page, request, 'filters-chip-narrow');
+      try {
+        await page.getByTestId('settings-cog-btn').click();
+        await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
+        const chip = page.getByRole('button', { name: 'Filters, 2 active' });
+        const readout = page.locator('[data-coord-readout="true"]');
+        await expect(readout).toBeVisible();
+        const map = await page.getByRole('region', { name: 'Map builder' }).boundingBox();
+        expect(map!.width).toBeGreaterThanOrEqual(360);
+        expect(map!.width).toBeLessThanOrEqual(440);
+        const [c, r] = await Promise.all([chip.boundingBox(), readout.boundingBox()]);
+        expect(c!.y, 'chip below the readout').toBeGreaterThanOrEqual(r!.y + r!.height);
+      } finally {
+        await deleteMap(request, mapId);
+      }
+    });
+  });
+
+  test.describe('phone', () => {
+    test.use({ viewport: { width: 470, height: 800 } });
+    test('stays level with Zoom in where the readout is hidden', async ({ page, request }) => {
+      const mapId = await openFilteredMap(page, request, 'filters-chip-phone');
+      try {
+        const chip = page.getByRole('button', { name: 'Filters, 2 active' });
+        await expect(chip).toBeVisible();
+        await expect(page.locator('[data-coord-readout="true"]')).toBeHidden();
+        const [c, z] = await Promise.all([chip.boundingBox(), page.locator('.maplibregl-ctrl-zoom-in').boundingBox()]);
+        expect(Math.abs(c!.y - z!.y), 'chip top vs Zoom in top').toBeLessThanOrEqual(1);
+      } finally {
+        await deleteMap(request, mapId);
+      }
+    });
+  });
+
+  test.describe('coarse pointer', () => {
+    test.use({ viewport: { width: 844, height: 900 }, hasTouch: true, isMobile: true });
+    test('gives the chip and its clear buttons 44px targets', async ({ page, request }) => {
+      const mapId = await openFilteredMap(page, request, 'filters-chip-touch');
+      try {
+        const chip = page.getByRole('button', { name: 'Filters, 2 active' });
+        await expect(chip).toBeVisible();
+        expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await chip.tap();
+        const clear = page.getByRole('button', { name: 'Clear filter on Roads' });
+        await expect(clear).toBeVisible();
+        const b = await clear.boundingBox();
+        expect(b!.width).toBeGreaterThanOrEqual(44);
+        expect(b!.height).toBeGreaterThanOrEqual(44);
+      } finally {
+        await deleteMap(request, mapId);
+      }
     });
   });
 });
