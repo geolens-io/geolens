@@ -87,10 +87,11 @@ describe('MapToolbar plugin controls', () => {
     expect(legend).toHaveFocus();
   });
 
-  it('marks the Measure tool as the opener of the measurement panel', () => {
+  it('marks the Measure and Legend tools as the openers of their panels', () => {
     render(<MapToolbar />);
 
     expect(screen.getByRole('button', { name: 'Measure' })).toHaveAttribute('data-tool-plugin', 'measurement');
+    expect(screen.getByRole('button', { name: 'Legend' })).toHaveAttribute('data-tool-plugin', 'legend');
   });
 
   it('renders no Table tool unless a handler is given', () => {

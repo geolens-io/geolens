@@ -17,8 +17,8 @@ import {
  * column under MapLibre's zoom and compass buttons, drawn to match them
  * (`.map-tool-column` in index.css). A single tab stop; Up/Down, Home and End
  * move between the tools. A tool that opens a plugin panel carries
- * `data-tool-plugin`, which PluginHost uses to open the panel beside it as a
- * callout named by the tool.
+ * `data-tool-plugin`: PluginHost opens a top-left panel beside it as a callout
+ * named by the tool, and closing a panel returns focus to it.
  *
  * There is deliberately no global terrain toggle: terrain is layer-owned and
  * activates through a DEM layer's editor scene (render mode + exaggeration live
@@ -100,6 +100,7 @@ export function MapToolbar({
         shortcut: 'L',
         active: legendActive,
         onClick: () => { toggle('legend'); },
+        pluginId: 'legend',
       });
     }
     if (onTableClick) {

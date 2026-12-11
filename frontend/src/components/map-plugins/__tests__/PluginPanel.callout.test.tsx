@@ -5,6 +5,7 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 import { Ruler } from 'lucide-react';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { PluginHost } from '../PluginHost';
+import { PluginPanel } from '../PluginPanel';
 import { MeasurementPlugin } from '../builtin/MeasurementPlugin';
 import type { PluginDefinition } from '../types';
 
@@ -191,5 +192,37 @@ describe('Measure callout', () => {
     } finally {
       other.remove();
     }
+  });
+});
+
+describe('Panel close button', () => {
+  beforeEach(() => {
+    usePluginStore.getState().replace(['legend']);
+  });
+
+  it('returns focus to the tool that opened the panel', async () => {
+    const user = userEvent.setup();
+    const legend: PluginDefinition = {
+      id: 'legend',
+      labelKey: 'plugins.legend.label',
+      icon: Ruler,
+      placement: { mode: 'floating', anchor: 'bottom-left' },
+      component: () => <p>legend</p>,
+    };
+    function Harness() {
+      const open = usePluginStore((s) => s.activePlugins.has('legend'));
+      return (
+        <>
+          <button type="button" data-tool-plugin="legend" aria-pressed={open}>Legend</button>
+          {open && <PluginPanel def={legend}><p>legend</p></PluginPanel>}
+        </>
+      );
+    }
+    render(<Harness />);
+
+    await user.click(screen.getByRole('button', { name: 'plugins.closePlugin' }));
+
+    expect(screen.queryByText('legend')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Legend' })).toHaveFocus();
   });
 });
