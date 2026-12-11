@@ -12,6 +12,7 @@ from alembic.operations import Operations
 from sqlalchemy import text
 
 from app.core.config import settings
+from tests.alembic_helpers import clear_scoped_api_keys
 from tests.factories import create_dataset, get_user_id
 
 pytestmark = pytest.mark.anyio
@@ -77,6 +78,7 @@ def _run(fn, *, keys: list[dict]) -> object:
     try:
         with engine.connect() as conn:
             try:
+                clear_scoped_api_keys(conn)
                 for key in keys:
                     conn.execute(_INSERT_KEY, key)
                 with Operations.context(MigrationContext.configure(conn)):
