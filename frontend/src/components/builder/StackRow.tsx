@@ -198,9 +198,10 @@ export const StackRow = memo(function StackRow({
 
   // Name the styled column: the icon's category bands alone can't say what the colours mean.
   const categories = legendFacts(layer)?.classes?.find((entry) => entry.mode === 'categorical');
-  const categoricalSummary = categories
+  const summaryColumn = layer.style_config?.column || categories?.title;
+  const categoricalSummary = categories && summaryColumn
     ? t('stackRow.categoricalSummary', {
-        column: layer.style_config?.column || categories.title,
+        column: summaryColumn,
         count: categories.items.filter((item) => !item.other).length,
         defaultValue: '{{column}} · {{count}} categories',
       })

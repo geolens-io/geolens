@@ -476,12 +476,13 @@ function ruleTerms(condition: unknown): RuleTerm[] | null {
     return terms;
   }
   if (condition.length !== 3) return null;
-  const isNullTest = (value: unknown) => value === null || value === 'null';
-  const typeofColumn = (value: unknown) => Array.isArray(value) && value[0] === 'typeof' && plainColumn(value[1]) !== null;
-  if (op === '!=' && (
-    (isNullTest(right) && (plainColumn(left) !== null || typeofColumn(left)))
-    || (isNullTest(left) && (plainColumn(right) !== null || typeofColumn(right)))
-  )) return [];
+  // The column an `!= null` test reads: `null` against a column, or "null" against its `typeof`.
+  const guardedColumn = (side: unknown, other: unknown): string | null => {
+    if (side === null) return plainColumn(other);
+    return side === 'null' && Array.isArray(other) && other[0] === 'typeof' ? plainColumn(other[1]) : null;
+  };
+  const guarded = op === '!=' ? guardedColumn(right, left) ?? guardedColumn(left, right) : null;
+  if (guarded !== null) return [{ column: guarded, op: 'notnull', value: '' }];
   if (op === 'in' && Array.isArray(right) && right[0] === 'literal' && Array.isArray(right[1])) {
     const column = plainColumn(left);
     return column !== null && right[1].length > 0 && right[1].every((v: unknown) => typeof v === 'string' || typeof v === 'number')
@@ -496,18 +497,24 @@ function ruleTerms(condition: unknown): RuleTerm[] | null {
   return [{ column, op: forward !== null ? op : FLIPPED[op], value }];
 }
 
+/** A rule's literal as text; float noise from a computed bound is rounded away. */
+function shown(value: unknown): string {
+  return typeof value === 'number' ? String(Number(value.toPrecision(12))) : String(value);
+}
+
 /** What one column's tests in a rule say, as a class label; null when they don't pin down a readable one. */
 function columnLabel(terms: RuleTerm[]): string | null {
   const only = (ops: string[]) => terms.filter((term) => ops.includes(term.op));
   const [lower, upper, equal, unequal, listed] = [['>=', '>'], ['<', '<='], ['=='], ['!='], ['in']].map(only);
   const exact = equal.length + unequal.length + listed.length;
+  if (terms.every((term) => term.op === 'notnull')) return '≠ null';
   if (lower.length > 1 || upper.length > 1 || exact > 1 || (exact === 1 && lower.length + upper.length > 0)) return null;
-  if (equal.length) return String(equal[0].value);
-  if (unequal.length) return `≠ ${String(unequal[0].value)}`;
+  if (equal.length) return shown(equal[0].value);
+  if (unequal.length) return `≠ ${shown(unequal[0].value)}`;
   if (listed.length) return (listed[0].value as unknown[]).join(', ');
-  if (lower.length && upper.length) return `${lower[0].value} – ${upper[0].value}`;
-  if (lower.length) return `${lower[0].op === '>=' ? '≥' : '>'} ${lower[0].value}`;
-  return upper.length ? `${upper[0].op === '<=' ? '≤' : '<'} ${upper[0].value}` : null;
+  if (lower.length && upper.length) return `${shown(lower[0].value)} – ${shown(upper[0].value)}`;
+  if (lower.length) return `${lower[0].op === '>=' ? '≥' : '>'} ${shown(lower[0].value)}`;
+  return upper.length ? `${upper[0].op === '<=' ? '≤' : '<'} ${shown(upper[0].value)}` : null;
 }
 
 /**
@@ -521,10 +528,18 @@ function ruleClasses(value: unknown, layer: LegendLayer, config: StyleConfig): L
   const fallback = value[value.length - 1];
   if (typeof fallback !== 'string') return null;
   const arms: { terms: RuleTerm[]; color: string; condition: unknown }[] = [];
+  const seen = new Set<string>();
   for (let i = 1; i < value.length - 1; i += 2) {
-    const terms = ruleTerms(value[i]);
+    const all = ruleTerms(value[i]);
     const color = value[i + 1];
-    if (terms === null || terms.length === 0 || typeof color !== 'string') return null;
+    if (all === null || all.length === 0 || typeof color !== 'string') return null;
+    // A null guard says something only on a column the rule tests no other way.
+    const tested = new Set(all.filter((term) => term.op !== 'notnull').map((term) => term.column));
+    const terms = all.filter((term) => term.op !== 'notnull' || !tested.has(term.column));
+    // The first arm for a condition wins, so a later one draws nothing.
+    const key = JSON.stringify(value[i]);
+    if (seen.has(key)) continue;
+    seen.add(key);
     arms.push({ terms, color, condition: value[i] });
   }
   const columns = [...new Set(arms.flatMap((arm) => arm.terms.map((term) => term.column)))];
@@ -546,7 +561,7 @@ function ruleClasses(value: unknown, layer: LegendLayer, config: StyleConfig): L
   return {
     mode: 'categorical',
     target: 'color',
-    title: columns.length === 1 ? colorTitle(config, columns[0]) : config.colorLabel ?? '',
+    title: columns.length === 1 ? colorTitle(config, columns[0]) : '',
     items,
     breaks: [],
   };

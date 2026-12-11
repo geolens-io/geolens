@@ -1470,6 +1470,47 @@ describe('rule-based colours with range conditions', () => {
     ]);
   });
 
+  it('keeps a null guard on a column the rule tests no other way', () => {
+    const layer = height(['case', ['all', ['!=', ['get', 'a'], null], ['!=', ['get', 'b'], null], ['>=', ['get', 'b'], 5]], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([{ color: '#f00000', label: 'a: ≠ null & b: ≥ 5' }, other('#cccccc')]);
+  });
+
+  it('gives rules on several columns no column title, whatever colour label is stored', () => {
+    const layer = height(['case', ['==', ['get', 'a'], 'x'], '#f00000', ['>', ['get', 'b'], 5], '#00f000', '#cccccc'], {
+      style_config: { colorLabel: 'Old label' },
+    });
+    expect(legendFacts(layer)?.classes?.[0].title).toBe('');
+  });
+
+  it('ignores a stored colour label that names another column', () => {
+    const layer = height(['case', ['>', ['get', 'b'], 5], '#00f000', '#cccccc'], { style_config: { column: 'a', colorLabel: 'Old label' } });
+    expect(legendFacts(layer)?.classes?.[0].title).toBe('b');
+  });
+
+  it('lists a duplicated condition once, as the first arm is the one that draws', () => {
+    const layer = height(['case', ['>', ['get', 'x'], 5], '#f00000', ['>', ['get', 'x'], 5], '#00f000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([{ color: '#f00000', label: '> 5' }, other('#cccccc')]);
+  });
+
+  it('rounds float noise out of a bound', () => {
+    const layer = height(['case', ['>=', ['get', 'x'], 0.30000000000000004], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items[0].label).toBe('≥ 0.3');
+  });
+
+  it('reads the text "null" against a plain column as a value, not a null guard', () => {
+    const layer = height(['case', ['all', ['!=', ['get', 's'], 'null'], ['==', ['get', 's'], 'x']], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes).toBeNull();
+  });
+
+  it('words a list, an inequality and an inclusive upper bound', () => {
+    const layer = height(['case',
+      ['in', ['get', 'k'], ['literal', ['a', 'b']]], '#111111',
+      ['!=', ['get', 'k'], 'c'], '#222222',
+      ['<=', ['get', 'k'], 9], '#333333',
+      '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items.map((item) => item.label)).toEqual(['a, b', '≠ c', '≤ 9', undefined]);
+  });
+
   it('lists nothing for a condition it cannot word or a colour that is not plain', () => {
     expect(legendFacts(height(['case', ['any', ['>', ['get', 'a'], 1], ['<', ['get', 'a'], 0]], '#111111', '#222222']))?.classes).toBeNull();
     expect(legendFacts(height(['case', ['>', ['get', 'a'], 1], ['step', ['get', 'a'], '#111111', 5, '#333333'], '#222222']))?.classes).toBeNull();
