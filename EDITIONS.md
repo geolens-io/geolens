@@ -20,7 +20,7 @@ A valid commercial license grants perpetual use of the installed version. The ma
 
 GeoLens core also contains dormant, generic multi-tenant infrastructure: nullable tenant columns, mode-gated RLS and tenant schemas, request and worker context, and typed extension ports. This code is Apache-2.0 and remains inactive in the default single-tenant mode. No hosted service that serves many organizations from one deployment is planned; tenant provisioning, billing and private provider implementations would be separate commercial work. Managed hosting runs an ordinary single-organization GeoLens in the customer's own cloud account. GeoLens refuses to start in multi-tenant mode without an isolation overlay.
 
-CI prevents public application code from importing private packages. Optional behavior uses typed extension protocols, and the Community defaults preserve the free product.
+A CI test fails when code under `backend/app/` imports one of the private GeoLens packages (`geolens_enterprise`, `geolens_cloud`), at any scope. Optional behavior uses typed extension protocols, and the Community defaults preserve the free product.
 
 The GeoLens name, logo, and brand assets are not covered by the software license. See [TRADEMARKS.md](TRADEMARKS.md). Third-party sample-data attribution is in [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
 
