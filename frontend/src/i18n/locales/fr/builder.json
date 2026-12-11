@@ -408,7 +408,8 @@
     "title": "Filtres",
     "layerTitle": "Filtre de couche",
     "clearAll": "Tout effacer",
-    "toggle": "Afficher ou masquer les filtres actifs",
+    "summary_one": "Filtres, {{count}} actif",
+    "summary_other": "Filtres, {{count}} actifs",
     "thisLayer": "cette couche",
     "scopeHelp": "S'applique uniquement à {{layer}}. Les couches dupliquées du même jeu de données conservent des filtres séparés et la sortie publique suit le filtre de couche enregistré.",
     "noColumns": "Cette couche n'a pas de colonnes filtrables.",
@@ -433,7 +434,7 @@
       "exists": "existe"
     },
     "removeCondition": "Supprimer la condition",
-    "clear": "Effacer le filtre",
+    "clearLayer": "Effacer le filtre de {{layer}}",
     "combinator": "Condition de correspondance"
   },
   "labels": {
@@ -1253,6 +1254,7 @@
       "pan": "Outil panoramique",
       "measure": "Outil de mesure",
       "legend": "Afficher/masquer la légende",
+      "mapTools": "Passer d'un outil de carte à l'autre (colonne d'outils active)",
       "showSheet": "Afficher cette boîte de dialogue",
       "reorderToggle": "Basculer le mode de réorganisation (poignée de déplacement active)",
       "reorderMove": "Déplacer la couche vers le haut / bas (mode réorganisation)",
@@ -1593,7 +1595,8 @@
     "table": "Table",
     "tableUnavailable": "Aucune couche de cette carte n'a de table attributaire",
     "pan": "Déplacer",
-    "styleJson": "JSON de style"
+    "styleJson": "JSON de style",
+    "label": "Outils de carte"
   },
   "cluster": {
     "popupTitle_one": "Groupe : {{countLabel}} entité",

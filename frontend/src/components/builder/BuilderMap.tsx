@@ -1388,10 +1388,10 @@ export const BuilderMap = memo(function BuilderMap({
       aria-label={t('map.ariaLabel', { defaultValue: 'Map builder' })}
       data-tiles-loaded={tilesIdle ? 'true' : 'false'}
       // Marker consumed by the `[data-builder-canvas="true"]
-      // .maplibregl-ctrl-top-left` rule in `index.css`. Pushes the top-left
-      // NavigationControl below the toolbar band, and the readout rules and
-      // container query there. Scoped via data-attribute so ViewerMap
-      // (NavigationControl `top-right`) is unaffected.
+      // [data-coord-readout]` rules and the container query in `index.css`,
+      // which keep the readout off the top-left zoom buttons in a narrow map
+      // column. Scoped via data-attribute so ViewerMap (NavigationControl
+      // `top-right`) is unaffected.
       data-builder-canvas="true"
     >
       {tilesLoading && (

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Filter, X } from 'lucide-react';
 import type { FilterSpecification } from 'maplibre-gl';
@@ -8,6 +8,8 @@ import {
   parseCanonicalFilter,
   type CanonicalFilterCondition,
 } from '@/lib/maplibre-filter-utils';
+import { usePluginStore } from '@/stores/map-plugin-store';
+import { getPlugins } from '@/components/map-plugins';
 
 interface ActiveFilterChipsProps {
   layers: MapLayerResponse[];
@@ -60,6 +62,14 @@ function summarizeCondition(c: CanonicalFilterCondition): string | null {
   }
 }
 
+// The list shares the map's top-left corner with plugin callouts such as
+// Measure; one of them is open at a time, so a callout stays beside its tool.
+function isTopLeftPlugin(id: string): boolean {
+  return getPlugins().some(
+    (p) => p.id === id && p.placement.mode === 'floating' && p.placement.anchor === 'top-left',
+  );
+}
+
 function previewList(values: unknown[] | undefined): string {
   if (!Array.isArray(values)) return '…';
   const preview = values.slice(0, 2).map((v) => String(v)).join(', ');
@@ -79,6 +89,30 @@ function formatValue(val: unknown): string {
 export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsProps) {
   const { t } = useTranslation('builder');
   const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const focusInside = useRef(false);
+  const topLeftOpen = usePluginStore((s) => [...s.activePlugins].some(isTopLeftPlugin));
+  const [hadTopLeftOpen, setHadTopLeftOpen] = useState(topLeftOpen);
+  if (hadTopLeftOpen !== topLeftOpen) {
+    setHadTopLeftOpen(topLeftOpen);
+    if (topLeftOpen) setOpen(false);
+  }
+
+  // Claimed here, so the map's own Escape (ending a measurement) leaves it alone.
+  function collapseOnEscape(e: React.KeyboardEvent) {
+    if (e.key !== 'Escape' || !open) return;
+    e.preventDefault();
+    setOpen(false);
+    toggleRef.current?.focus();
+  }
+
+  function toggleList() {
+    if (!open) {
+      const { activePlugins, close } = usePluginStore.getState();
+      [...activePlugins].filter(isTopLeftPlugin).forEach(close);
+    }
+    setOpen(!open);
+  }
 
   const chips = useMemo<FilterChip[]>(() => {
     const result: FilterChip[] = [];
@@ -95,23 +129,39 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
     return result;
   }, [layers, t]);
 
+  // A list collapsed under the keyboard (Measure's M key) takes its focused
+  // row with it; focus goes back to the chip instead of the page.
+  useEffect(() => {
+    if (!open && focusInside.current && document.activeElement === document.body) {
+      toggleRef.current?.focus();
+    }
+  }, [open]);
+
   if (chips.length === 0) return null;
 
   return (
-    // The chips share PluginHost's top-left anchor with the zoom controls and
-    // the coordinate readout; the anchor's offsets keep both clear. max-h-[40vh]
-    // + overflow-y-auto caps the expanded column so it cannot run down into the
-    // bottom-left LegendPlugin. The outer wrapper stays pointer-events-none for
-    // map-drag passthrough; the inner column restores pointer-events-auto for
-    // scroll.
+    // The chips sit in PluginHost's top-left slot, right of the map's control
+    // column and level with Zoom in; the slot's offsets keep the column and the
+    // coordinate readout clear. max-h-[40vh] + overflow-y-auto caps the expanded column so it
+    // cannot run down into the bottom-left LegendPlugin. The outer wrapper stays
+    // pointer-events-none for map-drag passthrough; the inner column restores
+    // pointer-events-auto for scroll.
     <div className="pointer-events-none">
-      <div className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto">
+      <div
+        className="pointer-events-auto flex max-h-[40vh] flex-col items-start gap-1.5 overflow-y-auto"
+        onFocus={() => { focusInside.current = true; }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
+        }}
+      >
         <button
+          ref={toggleRef}
           type="button"
-          onClick={() => setOpen((v) => !v)}
+          onClick={toggleList}
+          onKeyDown={collapseOnEscape}
           aria-expanded={open}
-          aria-label={t('filters.toggle', { defaultValue: 'Show or hide active filters' })}
-          className="inline-flex items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs shadow-sm backdrop-blur-sm transition-colors hover:bg-accent"
+          aria-label={t('filters.summary', { count: chips.length })}
+          className="inline-flex items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs shadow-sm backdrop-blur-sm transition-colors hover:bg-accent pointer-coarse:min-h-11"
         >
           <Filter className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium text-foreground">
@@ -136,8 +186,9 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
               <button
                 type="button"
                 onClick={() => onClearFilter(chip.layerId)}
-                className="flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-destructive/20 hover:text-destructive"
-                aria-label={t('filters.clear', { defaultValue: 'Clear filter' })}
+                onKeyDown={collapseOnEscape}
+                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-destructive/20 hover:text-destructive pointer-coarse:size-11"
+                aria-label={t('filters.clearLayer', { layer: chip.layerName })}
               >
                 <X className="h-2.5 w-2.5" />
               </button>
@@ -148,6 +199,7 @@ export function ActiveFilterChips({ layers, onClearFilter }: ActiveFilterChipsPr
           <button
             type="button"
             onClick={() => chips.forEach((chip) => onClearFilter(chip.layerId))}
+            onKeyDown={collapseOnEscape}
             className="rounded-md border bg-background/90 px-2.5 py-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:text-destructive"
           >
             {t('filters.clearAll', { defaultValue: 'Clear all' })}

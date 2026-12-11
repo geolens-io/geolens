@@ -408,8 +408,9 @@
     "title": "Filters",
     "layerTitle": "Layer filter",
     "clearAll": "Clear all",
-    "toggle": "Show or hide active filters",
-    "clear": "Clear filter",
+    "summary_one": "Filters, {{count}} active",
+    "summary_other": "Filters, {{count}} active",
+    "clearLayer": "Clear filter on {{layer}}",
     "combinator": "Match condition",
     "thisLayer": "this layer",
     "scopeHelp": "Applies only to {{layer}}. Duplicate layers from the same dataset keep separate filters and public output follows the saved layer filter.",
@@ -1201,7 +1202,8 @@
     "table": "Table",
     "tableUnavailable": "No layer on this map has an attribute table",
     "pan": "Pan",
-    "styleJson": "Style JSON"
+    "styleJson": "Style JSON",
+    "label": "Map tools"
   },
   "export": {
     "legendHeader": "Legend",
@@ -1259,6 +1261,7 @@
       "pan": "Pan tool",
       "measure": "Measure tool",
       "legend": "Toggle legend",
+      "mapTools": "Move between map tools (tool column focused)",
       "showSheet": "Show this dialog",
       "reorderToggle": "Toggle reorder mode (focused drag handle)",
       "reorderMove": "Move layer up / down (reorder mode)",

@@ -40,6 +40,11 @@ describe('KeyboardShortcutsSheet', () => {
     expect(screen.getByTestId('shortcut-legend')).toBeInTheDocument();
   });
 
+  it('says how to move between the map tools', () => {
+    render(<KeyboardShortcutsSheet open={true} onOpenChange={vi.fn()} />);
+    expect(screen.getByTestId('shortcut-map-tools').querySelector('kbd')!.textContent).toBe('↑ / ↓');
+  });
+
   // Space on a focused row toggles multi-selection (StackRow's
   // `e.key === ' '` handler) and double-click renames. Both were undocumented; the
   // keyboard one was the only route a keyboard-only user had, and the sheet listed

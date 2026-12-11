@@ -14,24 +14,18 @@
  * 5. Per-chip X and Clear all call onClearFilter correctly.
  * 6. The filter summarizer is unchanged.
  * 7. Source-text negative-control keeps the max-h-[40vh] + overflow-y-auto cap.
+ * 8. Names with the count and the layer, Escape back to the pill, touch-sized targets.
  *
  * Uses Vite ?raw import for the source-text test — same pattern as
  * preserve-drawing-buffer.test.ts (no node:fs / @types/node dependency).
  */
 
-import { render, screen, fireEvent } from '@/test/test-utils';
+import { act, render, screen, fireEvent } from '@/test/test-utils';
+import { usePluginStore } from '@/stores/map-plugin-store';
 import activeFilterChipsSrc from '../ActiveFilterChips.tsx?raw';
 import { ActiveFilterChips } from '../ActiveFilterChips';
 import type { MapLayerResponse } from '@/types/api';
 import type { FilterSpecification } from 'maplibre-gl';
-
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: { defaultValue?: string } & Record<string, unknown>) =>
-      options?.defaultValue ?? key,
-    i18n: { language: 'en' },
-  }),
-}));
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -72,7 +66,7 @@ const HIGHWAY_FILTER: FilterSpecification = ['==', ['get', 'class'], 'highway'];
 /** Click the summary pill to reveal the chip list. */
 function expandFilters() {
   fireEvent.click(
-    screen.getByRole('button', { name: /show or hide active filters/i }),
+    screen.getByRole('button', { name: /^filters, \d+ active$/i }),
   );
 }
 
@@ -86,7 +80,7 @@ describe('ActiveFilterChips — collapsible summary pill', () => {
     render(<ActiveFilterChips layers={[layer]} onClearFilter={vi.fn()} />);
 
     expect(
-      screen.getByRole('button', { name: /show or hide active filters/i }),
+      screen.getByRole('button', { name: /^filters, \d+ active$/i }),
     ).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('1')).toBeInTheDocument();
     // Filter detail is not rendered until expanded.
@@ -132,7 +126,7 @@ describe('ActiveFilterChips — collapsible summary pill', () => {
     render(<ActiveFilterChips layers={[layer]} onClearFilter={onClearFilter} />);
 
     expandFilters();
-    fireEvent.click(screen.getByRole('button', { name: /clear filter/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter on Roads' }));
     expect(onClearFilter).toHaveBeenCalledTimes(1);
     expect(onClearFilter).toHaveBeenCalledWith('layer-abc');
   });
@@ -154,6 +148,57 @@ describe('ActiveFilterChips — collapsible summary pill', () => {
     expect(onClearFilter).toHaveBeenCalledTimes(2);
     expect(onClearFilter).toHaveBeenCalledWith('a');
     expect(onClearFilter).toHaveBeenCalledWith('b');
+  });
+
+  it('names the pill by its visible word and the count', () => {
+    const layers = [
+      makeLayer({ id: 'a', filter: HIGHWAY_FILTER }),
+      makeLayer({ id: 'b', filter: ['==', ['get', 'kind'], 'rail'] as FilterSpecification }),
+    ];
+    render(<ActiveFilterChips layers={layers} onClearFilter={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Filters, 2 active' })).toBeInTheDocument();
+  });
+
+  it('names each clear button by its layer', () => {
+    const layers = [
+      makeLayer({ id: 'a', dataset_name: 'Roads', filter: HIGHWAY_FILTER }),
+      makeLayer({ id: 'b', dataset_name: 'Rails', filter: ['==', ['get', 'kind'], 'rail'] as FilterSpecification }),
+    ];
+    render(<ActiveFilterChips layers={layers} onClearFilter={vi.fn()} />);
+    expandFilters();
+
+    expect(screen.getByRole('button', { name: 'Clear filter on Roads' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear filter on Rails' })).toBeInTheDocument();
+  });
+
+  it('Escape collapses the list and returns focus to the pill', () => {
+    const layers = [
+      makeLayer({ id: 'a', dataset_name: 'Roads', filter: HIGHWAY_FILTER }),
+      makeLayer({ id: 'b', dataset_name: 'Rails', filter: ['==', ['get', 'kind'], 'rail'] as FilterSpecification }),
+    ];
+    render(<ActiveFilterChips layers={layers} onClearFilter={vi.fn()} />);
+    expandFilters();
+    const row = screen.getByRole('button', { name: 'Clear filter on Rails' });
+    row.focus();
+
+    const escape = fireEvent.keyDown(row, { key: 'Escape' });
+
+    const pill = screen.getByRole('button', { name: /^filters, \d+ active$/i });
+    expect(pill).toHaveAttribute('aria-expanded', 'false');
+    expect(pill).toHaveFocus();
+    expect(screen.queryByText('class == "highway"')).not.toBeInTheDocument();
+    // Claimed, so the map's Escape (ending a measurement) leaves it alone.
+    expect(escape).toBe(false);
+  });
+
+  it('gives the pill and the clear buttons touch-sized targets on coarse pointers', () => {
+    render(<ActiveFilterChips layers={[makeLayer({ filter: HIGHWAY_FILTER })]} onClearFilter={vi.fn()} />);
+    const pill = screen.getByRole('button', { name: /^filters, \d+ active$/i });
+    expandFilters();
+
+    expect(pill).toHaveClass('pointer-coarse:min-h-11');
+    expect(screen.getByRole('button', { name: 'Clear filter on Roads' })).toHaveClass('size-6', 'pointer-coarse:size-11');
   });
 
   it('Clear all is not shown for a single filter', () => {
@@ -223,5 +268,75 @@ describe('ActiveFilterChips — filter summary (FILT-01 / FILT-02)', () => {
       <ActiveFilterChips layers={[makeLayer({ filter })]} onClearFilter={vi.fn()} />,
     );
     expect(container.firstChild).toBeNull();
+  });
+});
+
+// ===========================================================================
+// One top-left popover at a time
+// ===========================================================================
+
+describe('ActiveFilterChips — shares the top-left corner with the Measure callout', () => {
+  const layers = () => [
+    makeLayer({ id: 'a', dataset_name: 'Roads', filter: HIGHWAY_FILTER }),
+    makeLayer({ id: 'b', dataset_name: 'Rails', filter: ['==', ['get', 'kind'], 'rail'] as FilterSpecification }),
+  ];
+  beforeEach(() => {
+    usePluginStore.getState().replace([]);
+  });
+
+  it('collapses the list when Measure opens', () => {
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+    expandFilters();
+
+    act(() => usePluginStore.getState().open('measurement'));
+
+    expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('returns focus to the pill when Measure opens from a focused row', () => {
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+    expandFilters();
+    screen.getByRole('button', { name: 'Clear filter on Roads' }).focus();
+
+    act(() => usePluginStore.getState().open('measurement'));
+
+    expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveFocus();
+  });
+
+  it('leaves focus alone when Measure opens while focus is elsewhere', () => {
+    const other = document.body.appendChild(document.createElement('button'));
+    try {
+      render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+      expandFilters();
+      other.focus();
+
+      act(() => usePluginStore.getState().open('measurement'));
+
+      expect(other).toHaveFocus();
+    } finally {
+      other.remove();
+    }
+  });
+
+  it('leaves focus alone when Measure opens after focus left a row for the page', () => {
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+    expandFilters();
+    const row = screen.getByRole('button', { name: 'Clear filter on Roads' });
+    row.focus();
+    act(() => row.blur());
+
+    act(() => usePluginStore.getState().open('measurement'));
+
+    expect(document.body).toHaveFocus();
+  });
+
+  it('closes Measure when the list expands, and leaves the legend open', () => {
+    usePluginStore.getState().replace(['measurement', 'legend']);
+    render(<ActiveFilterChips layers={layers()} onClearFilter={vi.fn()} />);
+
+    expandFilters();
+
+    expect(screen.getByRole('button', { name: /^filters, \d+ active$/i })).toHaveAttribute('aria-expanded', 'true');
+    expect([...usePluginStore.getState().activePlugins]).toEqual(['legend']);
   });
 });

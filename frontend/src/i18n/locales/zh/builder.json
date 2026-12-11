@@ -408,8 +408,9 @@
     "title": "筛选器",
     "layerTitle": "图层筛选器",
     "clearAll": "全部清除",
-    "toggle": "显示或隐藏活动筛选器",
-    "clear": "清除筛选器",
+    "summary_one": "筛选器，{{count}} 个已启用",
+    "summary_other": "筛选器，{{count}} 个已启用",
+    "clearLayer": "清除 {{layer}} 的筛选器",
     "combinator": "匹配条件",
     "thisLayer": "此图层",
     "scopeHelp": "仅应用于 {{layer}}。来自同一数据集的重复图层保留各自独立的筛选器，公开输出遵循已保存的图层筛选器。",
@@ -1201,7 +1202,8 @@
     "table": "表格",
     "tableUnavailable": "此地图上没有图层带有属性表",
     "pan": "平移",
-    "styleJson": "样式 JSON"
+    "styleJson": "样式 JSON",
+    "label": "地图工具"
   },
   "export": {
     "legendHeader": "图例",
@@ -1259,6 +1261,7 @@
       "pan": "平移工具",
       "measure": "测量工具",
       "legend": "切换图例",
+      "mapTools": "在地图工具之间切换（工具栏聚焦时）",
       "showSheet": "显示此对话框",
       "reorderToggle": "切换重排模式（聚焦拖拽手柄）",
       "reorderMove": "上移/下移图层（重排模式）",

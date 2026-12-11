@@ -572,36 +572,55 @@ html [data-sonner-toaster][data-sonner-theme] {
   line-height: 14px;
 }
 
-/* BuilderMap NavigationControl offset. The NavigationControl is `top-left`
- * and the toolbar band above it is ~44px tall; the 32px top margin (default
- * 10px) keeps the zoom buttons below the band's left end.
- *
- * Scoped via `data-builder-canvas="true"` on `BuilderMap`'s outer wrapper so
- * `ViewerMap` (NavigationControl `top-right`) is unaffected.
+/* Builder map tool column (MapToolbar): a second control group under
+ * MapLibre's top-left zoom and compass group (10px margins, three buttons),
+ * drawn like `.maplibregl-ctrl-group`. It sits in that corner's container, which
+ * has no height of its own, so the height cap uses the builder canvas's
+ * container units. Its icons draw with currentColor, so the dark theme's
+ * invert filter for MapLibre's icon images is not copied.
  */
-[data-builder-canvas="true"] .maplibregl-ctrl-top-left {
-  margin-top: 32px;
+.map-tool-column {
+  --map-ctrl-size: 29px;
+  top: calc(10px + 3 * var(--map-ctrl-size) + 10px);
+  left: 10px;
+  /* On a short map (phone landscape) the column stops above the scale bar and
+   * scrolls; a visible scrollbar would not fit in its width. */
+  max-height: calc(100cqh - (10px + 3 * var(--map-ctrl-size) + 10px) - 2.5rem);
+  pointer-events: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: 4px;
+  background: var(--background);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 10%);
+}
+.map-tool-column > button {
+  flex-shrink: 0;
+  width: var(--map-ctrl-size);
+  height: var(--map-ctrl-size);
+}
+.map-tool-column > button + button {
+  border-top: 1px solid #ddd;
+}
+.dark .map-tool-column {
+  background: oklch(0.269 0.008 250);
+}
+.dark .map-tool-column > button + button {
+  border-top-color: oklch(1 0 0 / 10%);
 }
 
-/* BuilderMap coordinate pill vs. MapToolbar. The centered MapToolbar sits at
- * `top-3` (12px) + ~32px tall ≈ 44px bottom edge. When the editor flyout
- * narrows the map column, the right-anchored pill (`top-2 right-14`, z-10)
- * stretches into the toolbar band and paints over it (z-[5]). Dropping it to
- * `top-12` (48px) clears the toolbar, matching the PluginHost top-band
- * convention. Scoped via `data-builder-canvas`; ViewerMap keeps `top-2`.
+/* BuilderMap coordinate pill, level with the zoom buttons. Nothing else sits
+ * that high on the map's right edge at any width (the phone layout's panel
+ * buttons start at top-16), so the pill sits closer to it than the viewer's
+ * right-14, leaving room for the zoom buttons in a narrow column. Scoped via
+ * `data-builder-canvas`; ViewerMap keeps its own offsets.
  */
 [data-builder-canvas="true"] {
-  container: builder-canvas / inline-size;
+  container: builder-canvas / size;
 }
 [data-builder-canvas="true"] [data-coord-readout="true"] {
-  top: 3rem;
-}
-/* From 800px up there is no rail over the map's right edge, so the pill can sit
- * closer to it than the viewer's right-14. */
-@media (min-width: 800px) {
-  [data-builder-canvas="true"] [data-coord-readout="true"] {
-    right: 2.5rem;
-  }
+  top: 10px;
+  right: 2.5rem;
 }
 /* A ~260px pill no longer fits beside the zoom buttons in a column this narrow. */
 @container builder-canvas (max-width: 359px) {
@@ -704,6 +723,19 @@ html [data-sonner-toaster][data-sonner-theme] {
   /* The dark theme's translucent divider would otherwise take a system border colour. */
   .dark .maplibregl-ctrl-group button + button {
     border-top-color: ButtonText;
+  }
+  .dark .map-tool-column > button + button {
+    border-top-color: ButtonText;
+  }
+  /* A pressed map tool's foreground background is forced to Canvas, which would
+     make it look like the others; it keeps the system's selected colours. */
+  .map-tool-column > button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .map-tool-column > button[aria-pressed="true"]:focus-visible {
+    outline-color: HighlightText;
   }
   /* MapLibre's attribution icon rules target a pseudo-element it no longer
      draws, so the button keeps a black icon; pick the filter by palette, not theme. */
@@ -808,6 +840,9 @@ html.dragging-active {
   .maplibregl-popup-close-button {
     min-width: 44px;
     min-height: 44px;
+  }
+  .map-tool-column {
+    --map-ctrl-size: 44px;
   }
   [data-slot="input"],
   [data-slot="select-trigger"],
