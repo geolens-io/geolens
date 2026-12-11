@@ -263,6 +263,32 @@ test.describe('Map tool column', () => {
       await deleteMap(request, mapId);
     }
   });
+
+  test('Measure opened from the keyboard hands focus to Distance; a click leaves it on Measure', async ({ page, request }) => {
+    const mapId = await createMap(request, 'tool-column-measure-focus');
+    try {
+      await page.goto(`/maps/${mapId}`);
+      await waitForBuilder(page);
+      const column = page.getByRole('toolbar', { name: 'Map tools' });
+      const measure = column.getByRole('button', { name: 'Measure', exact: true });
+      const callout = page.getByRole('group', { name: 'Measure' });
+
+      await measure.click();
+      await expect(callout).toBeVisible();
+      await expect(measure).toBeFocused();
+      await measure.click();
+      await expect(callout).toHaveCount(0);
+
+      await page.locator('.maplibregl-ctrl-compass').focus();
+      // The toolbar's tab stop stays on the last tool used.
+      await page.keyboard.press('Tab');
+      await expect(measure).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(callout.getByRole('button', { name: 'Distance' })).toBeFocused();
+    } finally {
+      await deleteMap(request, mapId);
+    }
+  });
 });
 
 test.describe('Map tool column on a short map', () => {

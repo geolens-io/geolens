@@ -100,6 +100,17 @@ describe('Measure callout', () => {
     expect(stub.points()).toBe(3);
   });
 
+  it('hands focus to its first control when its tool is opened from the keyboard', async () => {
+    const user = userEvent.setup();
+    render(<Builder map={fakeMap().map} />);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Measure' })).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByRole('button', { name: 'plugins.measurement.distance' })).toHaveFocus();
+  });
+
   it('Escape clears a measurement in progress first and keeps the callout open', async () => {
     const user = userEvent.setup();
     const stub = fakeMap();

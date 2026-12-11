@@ -75,7 +75,18 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
   }
   const label: string = t(def.labelKey);
   const folded = compact && !open && !callout;
-  const focusTracking = useReturnFocusOnClose(callout?.openerId ?? null);
+  const openerId = callout?.openerId ?? null;
+  const focusTracking = useReturnFocusOnClose(openerId);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // A tool opened from the keyboard hands focus to its first control, so the
+  // next key works in the callout instead of skipping past it.
+  useEffect(() => {
+    const opener = openerId ? document.getElementById(openerId) : null;
+    if (!opener || document.activeElement !== opener || !opener.matches(':focus-visible')) return;
+    bodyRef.current
+      ?.querySelector<HTMLElement>('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')
+      ?.focus();
+  }, [openerId]);
 
   // The compact toggle is the same element folded and open, so focus stays on it.
   return (
@@ -137,7 +148,7 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
         </div>
       )}
       {/* Hidden, not unmounted, so a plugin keeps its state and listeners while folded. */}
-      <div hidden={folded} className="min-h-0 overflow-auto max-h-80 p-2.5">
+      <div ref={bodyRef} hidden={folded} className="min-h-0 overflow-auto max-h-80 p-2.5">
         {children}
       </div>
     </div>
