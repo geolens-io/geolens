@@ -2,16 +2,18 @@
 
 Each read resolves the caller, checks the dataset and reads the live pointer,
 so a revoked credential, a dataset made private or a replaced file stops
-serving at once. A viewer reads one file in many ranges, so only the audit row
-is deduplicated: one per tenant, dataset, attempt, credential, caller and
-client address in each ``AUDIT_WINDOW_SECONDS``, per worker process. The
-dedupe grants nothing.
+serving at once, though a shared cache may keep a public file's ranges for
+up to ``SHARED_CACHE_MAX_AGE`` seconds and reads it answers write no audit row.
+A viewer reads one file in many ranges, so only the audit row is
+deduplicated: one per tenant, dataset, attempt, credential, caller and client
+address in each ``AUDIT_WINDOW_SECONDS``, per worker process. The dedupe
+grants nothing.
 """
 
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import structlog
 from cachetools import TTLCache
@@ -29,6 +31,7 @@ from app.modules.catalog.datasets.domain.service import (
     get_dataset,
     get_pointcloud_pointer,
 )
+from app.platform.cache.scope import shared_cache_may_store
 from app.platform.storage.titiler_url import resolve_current_storage_key
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -42,11 +45,12 @@ _audited: TTLCache = TTLCache(maxsize=10_000, ttl=AUDIT_WINDOW_SECONDS)
 
 @dataclass(frozen=True, slots=True)
 class PointCloudGrant:
-    """What a granted read may serve: the live attempt's object and its size."""
+    """What a granted read may serve, and whether a shared cache may keep it."""
 
     attempt_id: uuid.UUID
     storage_key: str
     size_bytes: int
+    shared: bool = False
 
 
 def _not_found() -> HTTPException:
@@ -84,6 +88,7 @@ async def authorize_pointcloud_read(
     grant = await _live_grant(db, dataset_id)
     if grant.attempt_id != attempt_id or name != _STEM:
         raise _not_found()
+    grant = replace(grant, shared=await shared_cache_may_store(request, db, dataset))
 
     credential = read_credential(request)
     ip_address = request.client.host if request.client else None

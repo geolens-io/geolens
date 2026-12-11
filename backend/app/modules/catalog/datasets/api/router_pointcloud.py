@@ -18,6 +18,7 @@ from app.modules.catalog.datasets.api.pointcloud_access import (
     authorize_pointcloud_read,
 )
 from app.modules.catalog.datasets.api.sandboxed_route import SandboxedRoute
+from app.platform.cache.scope import public_cache_control
 from app.platform.http.ranges import parse_byte_range, range_bound_to_this_version
 from app.platform.http.stored_bytes import (
     StoredObjectMissing,
@@ -40,7 +41,10 @@ router = APIRouter(prefix="/datasets", tags=["Datasets"], route_class=SandboxedR
 
 # A client may store the bytes but must ask before each reuse, so every read is
 # authorized again; the attempt's ETag turns that into a 304.
-_CACHE_CONTROL = "private, no-cache"
+_PRIVATE_CACHE_CONTROL = "private, no-cache"
+# The URL names one attempt, whose bytes never change, so only a visibility
+# change can stale a copy, and the shared-cache lifetime bounds that.
+_PUBLIC_CACHE_CONTROL = public_cache_control(3600)
 
 _PATH = "/{dataset_id}/copc/{attempt_id}/{name}.copc.laz"
 
@@ -162,11 +166,12 @@ async def get_pointcloud_file(
     # keep its pooled connection until the last byte.
     await release_for_wait(db)
     etag = _etag(grant.attempt_id)
+    cache_control = _PUBLIC_CACHE_CONTROL if grant.shared else _PRIVATE_CACHE_CONTROL
     not_modified = evaluate_preconditions(
         request, etag, changed_detail="The point cloud has changed since that version"
     )
     if not_modified is not None:
-        not_modified.headers["Cache-Control"] = _CACHE_CONTROL
+        not_modified.headers["Cache-Control"] = cache_control
         return not_modified
     try:
         return await serve_stored_bytes(
@@ -176,7 +181,7 @@ async def get_pointcloud_file(
             total_bytes=grant.size_bytes,
             media_type=POINTCLOUD_MEDIA_TYPE,
             etag=etag,
-            headers={"Cache-Control": _CACHE_CONTROL},
+            headers={"Cache-Control": cache_control},
             strict=True,
         )
     except StoredObjectMissing:

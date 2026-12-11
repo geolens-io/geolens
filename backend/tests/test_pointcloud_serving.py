@@ -24,6 +24,7 @@ from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth.models import Role, User, UserRole
 from app.modules.catalog.datasets.api import pointcloud_access
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
+from app.platform.extensions import DefaultPermissionExtension
 from app.platform.storage.local import LocalStorageProvider
 from app.platform.storage.s3 import S3StorageProvider
 from app.processing.raster.models import DatasetAsset
@@ -35,6 +36,8 @@ from tests.test_pooled_connection_release_1848 import (  # noqa: F401
 
 _ROUTE_MODULE = "app.modules.catalog.datasets.api.router_pointcloud"
 _COPC = b"LASF" + bytes(range(256)) * 16
+_PRIVATE = "private, no-cache"
+_PUBLIC = "public, max-age=3600, s-maxage=60"
 
 
 @pytest.fixture(autouse=True)
@@ -107,6 +110,7 @@ async def make_pointcloud(test_db_session):
         *,
         owner_id=None,
         visibility="public",
+        record_status="published",
         href=None,
         pointer=True,
         size_bytes=len(_COPC),
@@ -118,7 +122,7 @@ async def make_pointcloud(test_db_session):
             title=f"LiDAR tile {uuid.uuid4().hex[:8]}",
             record_type=record_type,
             visibility=visibility,
-            record_status="published",
+            record_status=record_status,
             created_by=owner_id,
         )
         test_db_session.add(record)
@@ -174,7 +178,10 @@ def _assert_sandboxed(resp) -> None:
     assert {"Authorization", "X-Api-Key"} <= {
         name.strip() for name in resp.headers["vary"].split(",")
     }
-    assert resp.headers["cache-control"].startswith("private")
+    if resp.status_code >= 400:
+        assert resp.headers["cache-control"].startswith("private")
+    else:
+        assert resp.headers["cache-control"] in (_PRIVATE, _PUBLIC)
 
 
 async def test_a_range_is_served_from_one_ranged_read(
@@ -277,7 +284,7 @@ async def test_the_validators_are_the_attempt(
     )
 
     assert held.status_code == 304
-    assert held.headers["cache-control"] == "private, no-cache"
+    assert held.headers["cache-control"] == _PUBLIC
     assert changed.status_code == 412
     assert stale_range.status_code == 200
     assert stale_range.content == _COPC
@@ -578,10 +585,10 @@ async def test_missing_and_forbidden_answer_alike(
     assert forbidden.json() == unknown.json()
 
 
-async def test_every_answer_is_sandboxed_and_privately_cached(
+async def test_every_answer_is_sandboxed_and_cached_by_visibility(
     client: AsyncClient, make_pointcloud, storage, owner
 ) -> None:
-    """The file may be kept privately but is revalidated on every reuse; a 404 and a malformed id's 422 are never stored."""
+    """A public file may be kept by a shared cache for a bounded time; a 404 and a malformed id's 422 are never stored."""
     dataset_id, attempt = await _published(make_pointcloud, storage)
     private_id, private_attempt = await _published(
         make_pointcloud, storage, owner_id=owner[1], visibility="private"
@@ -595,12 +602,148 @@ async def test_every_answer_is_sandboxed_and_privately_cached(
     )
 
     for resp in (whole, part):
-        assert resp.headers["cache-control"] == "private, no-cache"
+        assert resp.headers["cache-control"] == _PUBLIC
     assert malformed.status_code == 422
     for resp in (forbidden, malformed):
         assert resp.headers["cache-control"] == "private, no-store"
     for resp in (whole, part, forbidden, malformed):
         _assert_sandboxed(resp)
+
+
+class _AdmitsAnonymous(DefaultPermissionExtension):
+    """The community policy, as an extension that must be asked."""
+
+    async def can_access_dataset(self, db, dataset, dataset_id, user, *, user_roles):
+        return await super().can_access_dataset(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
+
+
+class _SignedInOnly(DefaultPermissionExtension):
+    async def can_access_dataset(self, db, dataset, dataset_id, user, *, user_roles):
+        if user is None:
+            return False
+        return await super().can_access_dataset(
+            db, dataset, dataset_id, user, user_roles=user_roles
+        )
+
+
+@pytest.mark.parametrize(
+    ("caller", "visibility", "record_status", "permission", "expected"),
+    [
+        pytest.param("anonymous", "public", "published", None, _PUBLIC, id="anon"),
+        pytest.param("reader", "public", "published", None, _PUBLIC, id="reader"),
+        pytest.param("header-key", "public", "published", None, _PUBLIC, id="key"),
+        pytest.param("query-key", "public", "published", None, _PRIVATE, id="qkey"),
+        pytest.param("owner", "private", "published", None, _PRIVATE, id="private"),
+        pytest.param("admin", "private", "published", None, _PRIVATE, id="admin"),
+        pytest.param("owner", "restricted", "published", None, _PRIVATE, id="group"),
+        pytest.param("admin", "restricted", "published", None, _PRIVATE, id="g-adm"),
+        pytest.param("owner", "public", "draft", None, _PRIVATE, id="draft"),
+        pytest.param(
+            "anonymous", "public", "published", _AdmitsAnonymous, _PUBLIC, id="ext"
+        ),
+        pytest.param(
+            "header-key",
+            "public",
+            "published",
+            _AdmitsAnonymous,
+            _PRIVATE,
+            id="ext-key",
+        ),
+        pytest.param(
+            "reader", "public", "published", _SignedInOnly, _PRIVATE, id="ext-no-anon"
+        ),
+    ],
+)
+async def test_a_shared_cache_keeps_only_what_an_anonymous_caller_may_read(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    viewer_auth_header: dict,
+    make_pointcloud,
+    storage,
+    owner,
+    monkeypatch,
+    caller: str,
+    visibility: str,
+    record_status: str,
+    permission,
+    expected: str,
+) -> None:
+    """Whole, ranged, conditional and HEAD reads are public only when anyone could make them."""
+    owner_headers, owner_id = owner
+    dataset_id, attempt = await _published(
+        make_pointcloud,
+        storage,
+        owner_id=owner_id,
+        visibility=visibility,
+        record_status=record_status,
+    )
+    headers: dict = {}
+    params: dict = {}
+    if caller == "reader":
+        headers = viewer_auth_header
+    elif caller == "owner":
+        headers = owner_headers
+    elif caller == "admin":
+        headers = admin_auth_header
+    elif caller == "header-key":
+        headers = {
+            "X-Api-Key": (await _api_key(client, admin_auth_header, owner_id))[0]
+        }
+    elif caller == "query-key":
+        params = {"api_key": (await _api_key(client, admin_auth_header, owner_id))[0]}
+    if permission is not None:
+        import app.platform.extensions as extensions
+
+        monkeypatch.setitem(extensions._extensions, "permission", permission())
+    url = _url(dataset_id, attempt)
+
+    whole = await client.get(url, headers=headers, params=params)
+    part = await client.get(
+        url, headers={**headers, "Range": "bytes=0-9"}, params=params
+    )
+    held = await client.get(
+        url, headers={**headers, "If-None-Match": f'"{attempt}"'}, params=params
+    )
+    head = await client.head(url, headers=headers, params=params)
+
+    assert [
+        whole.status_code,
+        part.status_code,
+        held.status_code,
+        head.status_code,
+    ] == [
+        200,
+        206,
+        304,
+        200,
+    ]
+    for resp in (whole, part, held, head):
+        assert resp.headers["cache-control"] == expected
+        assert resp.headers["etag"] == f'"{attempt}"'
+
+
+async def test_a_refused_read_of_a_public_file_is_never_shared(
+    client: AsyncClient, make_pointcloud, storage
+) -> None:
+    """A 416, a stale attempt's 404 and a missing object's 404 on a public point cloud carry no public policy."""
+    dataset_id, attempt = await _published(make_pointcloud, storage)
+    unstored_id, unstored_attempt = await make_pointcloud()
+
+    unsatisfiable = await client.get(
+        _url(dataset_id, attempt), headers={"Range": f"bytes={len(_COPC)}-"}
+    )
+    stale = await client.get(_url(dataset_id, uuid.uuid4()))
+    unstored = await client.get(_url(unstored_id, unstored_attempt))
+
+    assert [unsatisfiable.status_code, stale.status_code, unstored.status_code] == [
+        416,
+        404,
+        404,
+    ]
+    for resp in (unsatisfiable, stale, unstored):
+        assert "public" not in resp.headers.get("cache-control", "")
 
 
 async def test_storage_errors_never_name_a_key_or_path(
