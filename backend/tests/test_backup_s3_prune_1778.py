@@ -31,6 +31,19 @@ REPO_ROOT = repo_root(__file__)
 SCRIPT = REPO_ROOT / "scripts" / "backup-entrypoint.sh"
 
 _AWS_STUB = """#!/bin/sh
+# Test support: credential-source tests need to know whether `aws` ran at
+# all (a fail-closed branch must not reach it) and which AWS_* variables it
+# saw (an instance-role call must not inherit stale static credentials).
+if [ -n "${AWS_STUB_CALLS_FILE:-}" ]; then
+    echo called >> "${AWS_STUB_CALLS_FILE}"
+fi
+if [ -n "${AWS_STUB_ENV_FILE:-}" ]; then
+    {
+        printf 'AWS_ACCESS_KEY_ID=%s\\n' "${AWS_ACCESS_KEY_ID-<unset>}"
+        printf 'AWS_SECRET_ACCESS_KEY=%s\\n' "${AWS_SECRET_ACCESS_KEY-<unset>}"
+        printf 'AWS_SESSION_TOKEN=%s\\n' "${AWS_SESSION_TOKEN-<unset>}"
+    } > "${AWS_STUB_ENV_FILE}"
+fi
 case "$1 $2" in
     "configure set")
         exit 0
@@ -320,6 +333,170 @@ def _run_prune_s3_prefix_with_real_log(
             "AWS_STUB_RM_EXIT": "0",
         },
     )
+
+
+def _run_credential_case(
+    tmp_path: Path,
+    function: str,
+    *,
+    bucket: str | None = "test-bucket",
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    instance_profile: str | None = None,
+    preexisting_aws: bool = False,
+    listing: str = '{"Contents": []}',
+) -> tuple[subprocess.CompletedProcess, int, dict[str, str]]:
+    """Drives upload_to_s3 or prune_s3_prefix with a chosen credential source.
+
+    Both functions share the same inline if/elif chain, so every case runs
+    against both. The stub records each `aws` invocation and the AWS_*
+    variables visible at that moment: a fail-closed branch must not reach
+    `aws` at all, and an instance-role call must not inherit stale static
+    credentials from the environment.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ls_file = tmp_path / "ls_output.txt"
+    ls_file.write_text(listing)
+    calls_file = tmp_path / "aws_calls.txt"
+    env_file = tmp_path / "aws_env.txt"
+
+    aws_stub = bin_dir / "aws"
+    aws_stub.write_text(_AWS_STUB)
+    aws_stub.chmod(0o755)
+
+    if function == "upload_to_s3":
+        definitions = _extract_function("upload_to_s3")
+        call = (
+            f'upload_to_s3 "{tmp_path / "dump.bin"}" '
+            '"daily/geolens_20260801_020000.dump"'
+        )
+    elif function == "prune_s3_prefix":
+        definitions = _extract_prune_s3_prefix()
+        call = 'prune_s3_prefix "daily" "2" day'
+    else:  # pragma: no cover - guards a typo in the parametrization
+        raise AssertionError(f"unknown function under test: {function}")
+
+    harness = f'set -euo pipefail\nlog() {{ echo "$@" >&2; }}\n{definitions}\n{call}\n'
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "AWS_STUB_LS_FILE": str(ls_file),
+        "AWS_STUB_CALLS_FILE": str(calls_file),
+        "AWS_STUB_ENV_FILE": str(env_file),
+    }
+    if bucket is not None:
+        env["S3_BUCKET"] = bucket
+    if access_key is not None:
+        env["S3_ACCESS_KEY_ID"] = access_key
+    if secret_key is not None:
+        env["S3_SECRET_ACCESS_KEY"] = secret_key
+    if instance_profile is not None:
+        env["AWS_USE_INSTANCE_PROFILE"] = instance_profile
+    if preexisting_aws:
+        env["AWS_ACCESS_KEY_ID"] = "ambient-key"
+        env["AWS_SECRET_ACCESS_KEY"] = "ambient-secret"
+        env["AWS_SESSION_TOKEN"] = "ambient-token"
+
+    result = subprocess.run(
+        ["bash", "-c", harness], capture_output=True, text=True, env=env
+    )
+    calls = len(calls_file.read_text().splitlines()) if calls_file.exists() else 0
+    seen: dict[str, str] = {}
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            key, _, value = line.partition("=")
+            seen[key] = value
+    return result, calls, seen
+
+
+_AWS_FUNCTIONS = ["upload_to_s3", "prune_s3_prefix"]
+
+
+class TestS3CredentialSourceSelection:
+    """A half-configured S3 key pair is always a mistake.
+
+    Both functions previously let `S3_ACCESS_KEY_ID` set with
+    `S3_SECRET_ACCESS_KEY` (or the reverse) fall through to the
+    instance-profile branch when AWS_USE_INSTANCE_PROFILE=true, silently
+    ignoring the operator's partial static configuration and signing with the
+    instance role. The Settings validator has always rejected that pair, so
+    the backup entrypoint must fail closed under either credential source.
+    """
+
+    @pytest.mark.parametrize("function", _AWS_FUNCTIONS)
+    def test_instance_profile_without_static_keys_unsets_ambient_aws_credentials(
+        self, tmp_path: Path, function: str
+    ):
+        result, calls, seen = _run_credential_case(
+            tmp_path, function, instance_profile="true", preexisting_aws=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert calls > 0, "aws was never called on the instance-profile path"
+        assert seen["AWS_ACCESS_KEY_ID"] == "<unset>", seen
+        assert seen["AWS_SECRET_ACCESS_KEY"] == "<unset>", seen
+        assert seen["AWS_SESSION_TOKEN"] == "<unset>", seen
+
+    @pytest.mark.parametrize("function", _AWS_FUNCTIONS)
+    def test_missing_bucket_fails_before_any_aws_call_with_instance_profile(
+        self, tmp_path: Path, function: str
+    ):
+        result, calls, _seen = _run_credential_case(
+            tmp_path, function, bucket=None, instance_profile="true"
+        )
+        assert result.returncode != 0
+        assert calls == 0, "aws was called without S3_BUCKET"
+        assert "S3_BUCKET" in result.stderr
+
+    @pytest.mark.parametrize("function", _AWS_FUNCTIONS)
+    def test_without_static_keys_or_instance_profile_fails_before_any_aws_call(
+        self, tmp_path: Path, function: str
+    ):
+        result, calls, _seen = _run_credential_case(tmp_path, function)
+        assert result.returncode != 0
+        assert calls == 0, "aws was called with no credential source configured"
+        assert "S3_ACCESS_KEY_ID" in result.stderr
+        # The bucket was set in this case; the credential error names only the
+        # credentials, not S3_BUCKET (checked separately above).
+        assert "S3_BUCKET" not in result.stderr
+
+    @pytest.mark.parametrize("function", _AWS_FUNCTIONS)
+    @pytest.mark.parametrize(
+        ("access_key", "secret_key"),
+        [("test-key", None), (None, "test-secret")],
+        ids=["access-only", "secret-only"],
+    )
+    def test_half_configured_static_pair_fails_even_with_instance_profile(
+        self,
+        tmp_path: Path,
+        function: str,
+        access_key: str | None,
+        secret_key: str | None,
+    ):
+        result, calls, _seen = _run_credential_case(
+            tmp_path,
+            function,
+            access_key=access_key,
+            secret_key=secret_key,
+            instance_profile="true",
+        )
+        assert result.returncode != 0
+        assert calls == 0, "aws was called despite a half-configured static pair"
+        assert "only one of S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY" in result.stderr
+
+    @pytest.mark.parametrize("function", _AWS_FUNCTIONS)
+    def test_static_pair_is_exported(self, tmp_path: Path, function: str):
+        result, calls, seen = _run_credential_case(
+            tmp_path,
+            function,
+            access_key="test-key",
+            secret_key="test-secret",
+            instance_profile="true",
+            preexisting_aws=True,
+        )
+        assert result.returncode == 0, result.stderr
+        assert calls > 0
+        assert seen["AWS_ACCESS_KEY_ID"] == "test-key"
+        assert seen["AWS_SECRET_ACCESS_KEY"] == "test-secret"
 
 
 class TestS3ListPrefixDiagnosticReachesStderr:

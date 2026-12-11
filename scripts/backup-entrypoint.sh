@@ -535,27 +535,29 @@ upload_to_s3() {
     # BACKUP_S3_ENABLED=true is a promise of an offsite copy; a missing bucket
     # means that promise cannot be kept, so fail the cycle (keeping
     # .last-success stale and the healthcheck honest) instead of skipping
-    # quietly and reporting success. A missing static key pair is only fatal
-    # without AWS_USE_INSTANCE_PROFILE=true: the AWS CLI then resolves the
-    # instance role on its own.
+    # quietly and reporting success.
     if [ -z "${S3_BUCKET:-}" ]; then
         log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET is not set — offsite upload impossible"
         return 1
     fi
-    if { [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; } \
-        && [ "${AWS_USE_INSTANCE_PROFILE:-false}" != "true" ]; then
-        log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not all set — offsite upload impossible"
-        return 1
-    fi
 
     # Pass credentials via environment — not on argv (prevents secret leakage
-    # in the process list and shell history). With no static pair, unset the
-    # AWS variables so the CLI's default provider chain reads the instance role.
+    # in the process list and shell history). Static keys are one source; the
+    # instance role, opted into by AWS_USE_INSTANCE_PROFILE=true, is the other.
+    # A half-configured static pair is a mistake under either source and fails
+    # the cycle, matching the Settings validator. With no static pair the AWS
+    # variables are unset so the CLI's default provider chain reads the role.
     if [ -n "${S3_ACCESS_KEY_ID:-}" ] && [ -n "${S3_SECRET_ACCESS_KEY:-}" ]; then
         export AWS_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}"
         export AWS_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}"
-    else
+    elif [ -n "${S3_ACCESS_KEY_ID:-}" ] || [ -n "${S3_SECRET_ACCESS_KEY:-}" ]; then
+        log "ERROR: only one of S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY is set — offsite upload impossible"
+        return 1
+    elif [ "${AWS_USE_INSTANCE_PROFILE:-false}" = "true" ]; then
         unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    else
+        log "ERROR: BACKUP_S3_ENABLED=true but S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set — offsite upload impossible"
+        return 1
     fi
     export AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}"
 
@@ -746,19 +748,22 @@ prune_s3_prefix() {
         log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET is not set — cannot prune offsite retention"
         return 1
     fi
-    # As in upload_to_s3: an instance role satisfies the credential source when
-    # AWS_USE_INSTANCE_PROFILE=true, so the static pair may stay unset.
-    if { [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; } \
-        && [ "${AWS_USE_INSTANCE_PROFILE:-false}" != "true" ]; then
-        log "ERROR: BACKUP_S3_ENABLED=true but S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not all set — cannot prune offsite retention"
-        return 1
-    fi
-
+    # As in upload_to_s3: static keys are one credential source and the
+    # instance role, opted into by AWS_USE_INSTANCE_PROFILE=true, is the other.
+    # A half-configured static pair is always a mistake and fails even with
+    # the opt-in; with no static pair the AWS variables are unset so the CLI's
+    # default provider chain reads the role.
     if [ -n "${S3_ACCESS_KEY_ID:-}" ] && [ -n "${S3_SECRET_ACCESS_KEY:-}" ]; then
         export AWS_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}"
         export AWS_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}"
-    else
+    elif [ -n "${S3_ACCESS_KEY_ID:-}" ] || [ -n "${S3_SECRET_ACCESS_KEY:-}" ]; then
+        log "ERROR: only one of S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY is set — cannot prune offsite retention"
+        return 1
+    elif [ "${AWS_USE_INSTANCE_PROFILE:-false}" = "true" ]; then
         unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    else
+        log "ERROR: BACKUP_S3_ENABLED=true but S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set — cannot prune offsite retention"
+        return 1
     fi
     export AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}"
     aws configure set default.s3.signature_version s3v4
