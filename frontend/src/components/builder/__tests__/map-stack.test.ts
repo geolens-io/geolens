@@ -331,6 +331,21 @@ describe('buildMapStack', () => {
     expect(entries.find((entry) => entry.id === 'data:server-cluster')?.badges).toContainEqual({ label: 'Point fallback', tone: 'warning' });
   });
 
+  it('labels a server-cluster row as points when only the tile URL length rules its filter out', () => {
+    const server = makeLayer({
+      id: 'server-cluster',
+      dataset_geometry_type: 'POINT',
+      dataset_feature_count: 25_000,
+      // About 3,000 characters of JSON, within the route's cap, but over 16 KiB once percent-encoded.
+      filter: ['in', ['get', 'kind'], ['literal', ['水'.repeat(3000)]]],
+      style_config: { render_mode: 'cluster' } as StyleConfig,
+    });
+
+    const entries = flattenMapStack(buildMapStack(makeMap({ layers: [server] })));
+
+    expect(entries.find((entry) => entry.id === 'data:server-cluster')?.badges).toContainEqual({ label: 'Point fallback', tone: 'warning' });
+  });
+
   it('sorts copied layer inputs without mutating the persisted layer array', () => {
     const first = makeLayer({ id: 'first', sort_order: 2 });
     const second = makeLayer({ id: 'second', sort_order: 1 });

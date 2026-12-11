@@ -263,12 +263,14 @@ function zoomRange(layout: Record<string, unknown>): ZoomRange | null {
 // cannot travel in the tile URL would leave them counting points the layer hides.
 // Such a layer draws plain points instead. The URL is measured with no tile
 // columns, the shortest it can get.
+export function clusterTilesCarryFilter(layer: ClusterTileLayer, tileBaseUrl: string): boolean {
+  const routed = clusterTileFilter(layer, tileBaseUrl, []);
+  return !('omitted' in routed) || routed.omitted === 'none';
+}
+
 function canDrawCluster(layer: SyncLayerInput, ctx: RenderContext) {
   const { kind } = getClusterSourceStrategy(layer);
-  if (kind === 'server-tile') {
-    const routed = clusterTileFilter(layer, tileBaseUrlFor(ctx.tileBaseUrl, ctx.origin), []);
-    return !('omitted' in routed) || routed.omitted === 'none';
-  }
+  if (kind === 'server-tile') return clusterTilesCarryFilter(layer, tileBaseUrlFor(ctx.tileBaseUrl, ctx.origin));
   return kind === 'bounded-geojson' && ctx.boundedGeoJson.has(layer.id);
 }
 

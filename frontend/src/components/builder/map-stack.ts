@@ -11,7 +11,6 @@
  * imported by ViewerMap, MapBuilderPage, use-viewer-terrain, terrain-legend and
  * UnifiedStackPanel.
  */
-import type { FilterSpecification } from 'maplibre-gl';
 import type {
   LabelConfig,
   MapBasemapConfig,
@@ -23,7 +22,8 @@ import type {
 } from '@/types/api';
 import { normalizeBasemapConfig } from '@/lib/basemap-utils';
 import i18n from '@/i18n/i18n';
-import { getClusterSourceStrategy, isClusterRenderMode, serverClusterFilter, type ClusterSourceStrategyKind, type ClusterSourceStatus } from './cluster-source';
+import { clusterTilesCarryFilter, tileBaseUrlFor } from './layer-description';
+import { getClusterSourceStrategy, isClusterRenderMode, type ClusterSourceStrategyKind, type ClusterSourceStatus } from './cluster-source';
 import type { Translator } from '@/i18n/translator';
 
 type BuilderTranslator = Translator;
@@ -310,10 +310,9 @@ function typeBadge(layer: MapLayerResponse): MapStackBadge {
 function clusterSourceBadge(layer: MapLayerResponse): MapStackBadge | null {
   if (!isClusterRenderMode(layer)) return null;
   const strategy = getClusterSourceStrategy(layer);
-  if (strategy.kind === 'server-tile') {
-    // A filter the cluster tiles can't take makes the map draw plain points.
-    const routed = serverClusterFilter(layer.filter as FilterSpecification | null, layer.dataset_column_info, layer.dataset_tile_columns);
-    if ('omitted' in routed && routed.omitted !== 'none') return { label: defaultBuilderTranslator('mapStack.badges.pointFallback'), tone: 'warning' };
+  // A filter the cluster tiles can't take makes the map draw plain points.
+  if (strategy.kind === 'server-tile' && !clusterTilesCarryFilter(layer, tileBaseUrlFor(undefined, window.location.origin))) {
+    return { label: defaultBuilderTranslator('mapStack.badges.pointFallback'), tone: 'warning' };
   }
   if (strategy.kind === 'server-tile') return { label: defaultBuilderTranslator('mapStack.badges.serverCluster'), tone: 'info' };
   if (strategy.kind === 'bounded-geojson') return { label: defaultBuilderTranslator('mapStack.badges.boundedCluster'), tone: 'success' };
