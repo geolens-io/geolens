@@ -155,7 +155,8 @@ async def run_manifest_maps(
     only on the dataset the publish describes, so a layer on the dataset of
     an entry this request created, replaced, held or failed, or on a dataset
     with a job still in flight, answers A052. A completed skip changes
-    nothing, so both runs judge its dataset as it is.
+    nothing, so both runs judge its dataset as it is, and an apply judges
+    the dataset of an entry whose sharing it published itself as it is now.
 
     An apply commits each map on its own; whatever is left open, a dry run
     entirely, is rolled back.
@@ -182,6 +183,7 @@ async def run_manifest_maps(
             r
             for r in dataset_results
             if r.dataset_key in entries
+            and not r.settled
             and (
                 r.action in _CHANGING_ACTIONS
                 or (r.action == "skip" and r.dataset_key not in ready)

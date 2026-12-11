@@ -898,6 +898,8 @@ class ManifestApplyEntryResult(BaseModel):
     # response.
     _pending: bool = PrivateAttr(default=False)
     _pending_visibility: str | None = PrivateAttr(default=None)
+    # Set when the entry's change was published in the apply itself.
+    _settled: bool = PrivateAttr(default=False)
     # What a version 2 entry decided, once it has: the visibility its job
     # writes (None keeps the dataset's), the status it leaves, the groups it shares with, by name
     # and by id (None keeps the dataset's groups), and whether a role grant
@@ -917,6 +919,13 @@ class ManifestApplyEntryResult(BaseModel):
     @property
     def pending(self) -> bool:
         return self._pending
+
+    def mark_settled(self) -> None:
+        self._settled = True
+
+    @property
+    def settled(self) -> bool:
+        return self._settled
 
     @property
     def pending_visibility(self) -> str | None:

@@ -1359,9 +1359,11 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # publish key, where a version 2 entry's publication and groups are decided and
     # a held or in-flight job is reused, an accepted one by its held run's
     # submitter too, the updates a publish key may not make and those over a
-    # registered table, the maps section's results beside the datasets', and
-    # quota admission that credits a replacement with the bytes it supersedes.
-    "backend/app/processing/ingest/manifest_service.py": 1557,
+    # registered table, the maps section's results beside the datasets', quota
+    # admission that credits a replacement with the bytes it supersedes, and
+    # the dispatch of an entry that changes only sharing, whose row lock and
+    # owner refusal are this module's.
+    "backend/app/processing/ingest/manifest_service.py": 1632,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
@@ -1376,7 +1378,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/manifest_apply.py": 1266,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1085,
+    "backend/app/processing/ingest/manifest_schemas.py": 1094,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,

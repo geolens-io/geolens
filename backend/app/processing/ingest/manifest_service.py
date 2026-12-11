@@ -69,6 +69,7 @@ from app.processing.ingest.manifest_dataset_fields import (
 from app.processing.ingest.manifest_links import describe_results
 from app.processing.ingest.manifest_maps import OTHER_REFUSAL, run_manifest_maps
 from app.processing.ingest.manifest_publication import (
+    changes_only_sharing,
     decide_publication,
     intent_required_message,
     is_version_2,
@@ -92,6 +93,10 @@ from app.processing.ingest.manifest_reservation import (
     staged_source_is_referenced,
 )
 from app.processing.ingest.publication import WriteAccessRevoked
+from app.processing.ingest.manifest_sharing_update import (
+    held_run_waits,
+    update_sharing,
+)
 from app.processing.ingest.manifest_schemas import (
     ManifestApplyEntryResult,
     ManifestApplyRequest,
@@ -633,24 +638,24 @@ def _skip_result_for_in_flight(
 
 async def _classify_dataset(
     db: AsyncSession,
-    dataset: ManifestDataset,
+    entry: ManifestDataset,
     user: Identity,
     *,
     dry_run: bool = False,
     fields: ManifestEntryFields | None = None,
 ) -> tuple[str, ManifestPreparedSource | None, IngestJob | None, object | None, str]:
-    fingerprint = manifest_dataset_fingerprint(dataset)
-    if not dataset.sources:
+    fingerprint = manifest_dataset_fingerprint(entry)
+    if not entry.sources:
         raise ManifestSourceError("Manifest dataset has no sources")
     # Reject an intent the live workflow extension does not define before any
     # staging, download or queue work, and before the dry_run early return,
     # which is the branch operators use to validate a manifest.
-    intended_status(dataset)
+    intended_status(entry)
     # The manifest's own spelling of srid_override, refused here so a dry run
     # reports it too.
     crs_refusal = await unknown_srid_refusal(
         db,
-        parse_manifest_crs(dataset.metadata.crs if dataset.metadata else None),
+        parse_manifest_crs(entry.metadata.crs if entry.metadata else None),
         field="metadata.crs",
     )
     if crs_refusal:
@@ -665,9 +670,9 @@ async def _classify_dataset(
     from app.modules.catalog.authorization import check_public_visibility_allowed
 
     requested = (
-        publication_to_catalog_fields(dataset.publication)[0]
+        publication_to_catalog_fields(entry.publication)[0]
         if fields is None
-        else dataset.visibility
+        else entry.visibility
     )
     try:
         await check_public_visibility_allowed(db, user, requested)
@@ -675,7 +680,7 @@ async def _classify_dataset(
         if fields is None or exc.status_code != 403:
             raise
         fields.may_set_public = False
-    prepared = await prepare_manifest_source(db, dataset, user)
+    prepared = await prepare_manifest_source(db, entry, user)
     await _validate_prepared_source(db, prepared)
     await _authorize_prepared_source(
         db, prepared, user, names_upload=fields is not None
@@ -684,16 +689,16 @@ async def _classify_dataset(
     # From here to the reservation commit is one locked critical section on
     # this key, and nothing inside it may touch the network. The SSRF
     # validation above is deliberately outside it.
-    await lock_manifest_key(db, dataset.key)
+    await lock_manifest_key(db, entry.key)
     if not dry_run:
         # A preview writes nothing, so it does not settle another caller's
         # abandoned reservation. The cost is that a dry run can still report
         # an entry as in flight where an apply would take it.
-        await expire_stale_manifest_reservations(db, dataset.key)
+        await expire_stale_manifest_reservations(db, entry.key)
 
-    in_flight = await latest_in_flight_manifest_job(db, dataset.key)
+    in_flight = await latest_in_flight_manifest_job(db, entry.key)
     if in_flight is not None:
-        repeated = repeated_entry(dataset, fingerprint, in_flight.user_metadata or {})
+        repeated = repeated_entry(entry, fingerprint, in_flight.user_metadata or {})
         # One refusal either way, so only the submitter of the run an accept
         # queued learns whether an entry matches someone else's job.
         if in_flight.created_by != user.id:
@@ -707,13 +712,13 @@ async def _classify_dataset(
                 "Manifest dataset key already has an in-flight apply"
             )
         # An entry without an intent is answered as the run it repeats.
-        dataset.publication = repeated.publication
+        entry.publication = repeated.publication
         return classification, prepared, in_flight, None, fingerprint
 
-    completed = await _latest_completed_manifest_job(db, dataset.key)
+    completed = await _latest_completed_manifest_job(db, entry.key)
     if completed is not None:
         completed_job, existing_dataset = completed
-        if repeated_entry(dataset, fingerprint, completed_job.user_metadata or {}):
+        if repeated_entry(entry, fingerprint, completed_job.user_metadata or {}):
             return (
                 "skip_complete",
                 prepared,
@@ -721,10 +726,14 @@ async def _classify_dataset(
                 existing_dataset,
                 fingerprint,
             )
+        if fields is not None and changes_only_sharing(
+            entry, completed_job.user_metadata or {}
+        ):
+            return "share", prepared, completed_job, existing_dataset, fingerprint
         return "update", prepared, completed_job, existing_dataset, fingerprint
 
-    if dataset.publication is None:
-        raise ManifestEntryRefused([intent_required_message(dataset)])
+    if entry.publication is None:
+        raise ManifestEntryRefused([intent_required_message(entry)])
     return "create", prepared, None, None, fingerprint
 
 
@@ -778,6 +787,22 @@ async def _admit_refresh_run(
         db, user
     ):
         raise WriteAccessRevoked
+
+
+async def _lock_rows_to_share(db: AsyncSession, dataset: Any, user: Identity) -> None:
+    """Take the dataset's catalog rows for a sharing update and judge the
+    caller again under them, owner included, as ``_admit_refresh_run`` does."""
+    from app.modules.catalog.authorization import lock_dataset_rows_for_write
+
+    try:
+        await lock_dataset_rows_for_write(db, dataset)
+    except CatalogLockConflict as exc:
+        raise DatasetBusyError(str(exc)) from exc
+    except HTTPException as exc:
+        raise WriteAccessRevoked from exc
+    await db.refresh(dataset.record, attribute_names=["created_by"])
+    if dataset.record.created_by != user.id:
+        raise _key_not_owned()
 
 
 async def _fail_unqueued_job(job: IngestJob, exc: BaseException) -> None:
@@ -1331,6 +1356,56 @@ async def _answer_accepted_retry(
     return result
 
 
+async def _answer_completed(
+    db: AsyncSession,
+    request: ManifestApplyRequest,
+    user: Identity,
+    dataset: ManifestDataset,
+    fields: ManifestEntryFields | None,
+    prepared: ManifestPreparedSource,
+    fingerprint: str,
+    completed_job: IngestJob,
+    existing_dataset: Any,
+    *,
+    sharing_only: bool,
+) -> ManifestApplyEntryResult | None:
+    """Answer an entry whose data matches its key's last import: unchanged,
+    or with ``sharing_only`` its new sharing published without importing the
+    data again. None when it must be queued as an update instead, because a
+    run of the key is held for review."""
+    if existing_dataset is None:
+        raise _key_not_owned()
+    await _admit_key_dataset(db, existing_dataset, user)
+    if sharing_only and fields is not None:
+        if await held_run_waits(db, dataset.key, completed_job):
+            return None
+        return await update_sharing(
+            db,
+            request,
+            user,
+            dataset,
+            fields,
+            prepared,
+            existing_dataset,
+            job_metadata=lambda: _job_metadata(
+                db, dataset, prepared, fingerprint, user, fields, existing_dataset.id
+            ),
+            lock_rows=lambda: _lock_rows_to_share(db, existing_dataset, user),
+        )
+    await attach_unchanged_entry(
+        db, dataset, user, fields, existing_dataset.id, dry_run=request.dry_run
+    )
+    result = ManifestApplyEntryResult(
+        dataset_key=dataset.key,
+        action="skip",
+        job_id=completed_job.id,
+        dataset_id=completed_job.dataset_id,
+        message=skip_complete_message(prepared),
+    )
+    await db.commit()
+    return result
+
+
 async def _reserve_or_settle_entry(
     db: AsyncSession,
     request: ManifestApplyRequest,
@@ -1361,22 +1436,22 @@ async def _reserve_or_settle_entry(
     if classification == "skip_accepted" and job is not None:
         return await _answer_accepted_retry(db, user, dataset, fields, job)
 
-    if classification == "skip_complete" and job is not None:
-        if existing_dataset is None:
-            raise _key_not_owned()
-        await _admit_key_dataset(db, existing_dataset, user)
-        await attach_unchanged_entry(
-            db, dataset, user, fields, existing_dataset.id, dry_run=request.dry_run
+    if classification in ("skip_complete", "share") and job is not None:
+        answered = await _answer_completed(
+            db,
+            request,
+            user,
+            dataset,
+            fields,
+            prepared,
+            fingerprint,
+            job,
+            existing_dataset,
+            sharing_only=classification == "share",
         )
-        result = ManifestApplyEntryResult(
-            dataset_key=dataset.key,
-            action="skip",
-            job_id=job.id,
-            dataset_id=job.dataset_id,
-            message=skip_complete_message(prepared),
-        )
-        await db.commit()
-        return result
+        if answered is not None:
+            return answered
+        classification = "update"
 
     update_dataset_id: uuid.UUID | None = None
     held: ManifestApplyEntryResult | None = None
@@ -1385,7 +1460,7 @@ async def _reserve_or_settle_entry(
         await _admit_key_dataset(db, existing_dataset, user)
         held = await held_entry(db, dataset, fingerprint, job, existing_dataset)
         if fields is None and await held_job_matches(
-            db, held, None, {}, user=user, dataset=dataset, existing=existing_dataset
+            db, held, None, {}, user=user, entry=dataset, existing=existing_dataset
         ):
             await db.commit()
             return held
@@ -1420,7 +1495,7 @@ async def _reserve_or_settle_entry(
             db, dataset, prepared, fingerprint, user, fields, update_dataset_id
         ),
         user=user,
-        dataset=dataset,
+        entry=dataset,
         existing=existing_dataset,
     )
     if held_matches:
