@@ -8,6 +8,8 @@ unrelated migration test happens to share the xdist worker:
   ``0030_records_spatial_extent_type``
 - an expiring API key or a bumped ``key_epoch`` past
   ``0029_api_key_hardening``
+- a scoped API key past the scoped-key downgrades (0104 down to 0084), whose
+  relabelling of an inactive key would otherwise trip 0029
 
 The 0029 tests also cover the guard itself: that it fires on a database
 holding that state, and that a clean database still downgrades.
@@ -164,6 +166,50 @@ async def test_key_state_no_longer_breaks_downgrade_past_0029(test_db_session):
         down = run_alembic("downgrade", _PRE_API_KEY_HARDENING)
         assert down.returncode == 0, (
             "downgrade past 0029 failed despite API-key state normalization:\n"
+            f"stdout:\n{down.stdout}\nstderr:\n{down.stderr}"
+        )
+    finally:
+        up = run_alembic("upgrade", "head")
+        assert up.returncode == 0, (
+            f"re-upgrade to head failed:\nstdout:\n{up.stdout}\nstderr:\n{up.stderr}"
+        )
+
+
+@pytest.mark.skipif(
+    enterprise_migrations_present(),
+    reason="OSS migration round-trip runs in the no-overlay migration job",
+)
+async def test_scoped_keys_no_longer_break_downgrade_past_0029(test_db_session):
+    """Publish keys, one live and one revoked, as ``stored_api_key`` leaves them.
+
+    Without the normalization the live key stops the chain at 0087, and the
+    revoked one comes out of 0087 as an expired read_only key that 0029 then
+    refuses, after every normalization has already run.
+    """
+    admin_id = await get_user_id(test_db_session, "admin")
+    for active in (True, False):
+        await test_db_session.execute(
+            text(
+                """
+                INSERT INTO catalog.api_keys
+                    (user_id, key_hash, name, is_active, scope, key_epoch)
+                SELECT :uid, :hash, 'scoped key fixture', :active, 'publish',
+                       u.key_epoch
+                FROM catalog.users u WHERE u.id = :uid
+                """
+            ),
+            {
+                "uid": str(admin_id),
+                "hash": f"scoped-{uuid.uuid4().hex}",
+                "active": active,
+            },
+        )
+    await test_db_session.commit()
+
+    try:
+        down = run_alembic("downgrade", _PRE_API_KEY_HARDENING)
+        assert down.returncode == 0, (
+            "downgrade past 0029 failed despite scoped-key normalization:\n"
             f"stdout:\n{down.stdout}\nstderr:\n{down.stderr}"
         )
     finally:

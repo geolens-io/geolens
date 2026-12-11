@@ -13,6 +13,13 @@ This module is the one place that knows about refuse-to-coerce downgrades:
   any user's ``key_epoch`` has been bumped. Also normalized
   automatically — see ``_API_KEY_STATE_NORMALIZATION`` for why this one is
   auto-cleaned while the two below are not.
+- ``0084``, ``0086``, ``0087`` and ``0104`` (the scoped API keys): each
+  refuses while an active ``dataset_write``, ``dataset_append``, ``publish``
+  or ``map_author`` key exists, and relabels an inactive one as an expired
+  ``read_only`` key, which 0029 then refuses further down the same chain.
+  Normalized automatically by deleting those keys, since ordinary tests
+  commit them through ``tests.factories.stored_api_key`` and the expiry
+  appears mid-chain, after any normalization could clear it.
 - ``0010_oauth_github_provider_type``: refuses while GitHub OAuth providers
   exist. Not auto-cleaned — deleting provider rows is semantic test state,
   and the only test that creates them (test_oauth_github_migration) manages
@@ -164,6 +171,25 @@ $$;
 """
 
 
+# Scoped keys are fixture noise in a test database. Their downgrades refuse
+# an active one and turn an inactive one into an expiring read_only key, so
+# they must be gone before the chain starts rather than cleared at 0029.
+_SCOPED_API_KEY_SCOPES = "('dataset_write', 'dataset_append', 'publish', 'map_author')"
+_SCOPED_API_KEY_NORMALIZATION = f"""
+DO $$
+BEGIN
+    IF to_regclass('catalog.api_keys') IS NOT NULL AND EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'catalog' AND table_name = 'api_keys'
+          AND column_name = 'scope'
+    ) THEN
+        DELETE FROM catalog.api_keys WHERE scope IN {_SCOPED_API_KEY_SCOPES};
+    END IF;
+END
+$$;
+"""
+
+
 # Restore runs are fixture noise in a test database; 0077's downgrade refuses
 # them because the earlier CHECK has no 'restore'.
 _RESTORE_RUN_NORMALIZATION = """
@@ -247,6 +273,25 @@ def normalize_api_key_state() -> None:
     _execute_normalization(_API_KEY_STATE_NORMALIZATION)
 
 
+def normalize_scoped_api_keys() -> None:
+    """Delete scoped API keys so downgrades can cross 0104, 0087, 0086 and 0084."""
+    _execute_normalization(_SCOPED_API_KEY_NORMALIZATION)
+
+
+def clear_scoped_api_keys(conn: sqlalchemy.Connection) -> None:
+    """Delete scoped API keys inside ``conn``'s open transaction.
+
+    For tests that run one scoped-key migration in a transaction they roll
+    back: keys other tests committed would otherwise trip its guard or
+    constraint, and the rollback brings them back.
+    """
+    conn.execute(
+        sqlalchemy.text(
+            f"DELETE FROM catalog.api_keys WHERE scope IN {_SCOPED_API_KEY_SCOPES}"
+        )
+    )
+
+
 def normalize_restore_runs() -> None:
     """Delete restore refresh runs so downgrades can cross 0077."""
     _execute_normalization(_RESTORE_RUN_NORMALIZATION)
@@ -268,6 +313,7 @@ _NORMALIZATIONS = {
     "0029": normalize_api_key_state,
     "0030": normalize_seam_extents,
     "0077": normalize_restore_runs,
+    "0084": normalize_scoped_api_keys,
     "0088": normalize_kept_versions,
     "0103": normalize_database_origins,
 }
