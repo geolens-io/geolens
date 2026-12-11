@@ -59,8 +59,7 @@ refresh in a test that uses the saved session replaces it.
 
 The `e2e:smoke:*` scripts in the root `package.json` group specs by area
 (`core`, `builder`, `builder-hardening`, `fixtures`, `reupload`, `audit`,
-`perf`). Specs not listed in a smoke group (e.g. `download-cog-token`,
-`sec-audit`, `plugin-lifecycle`, `builder-unified-stack`) run only via the
+`perf`). Specs not listed in a smoke group (e.g. `sec-audit`, `plugin-lifecycle`, `builder-unified-stack`) run only via the
 catch-all `npm run e2e`.
 
 Run the deployed-demo smoke only against an explicitly named origin:
