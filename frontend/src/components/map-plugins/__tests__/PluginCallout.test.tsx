@@ -1,0 +1,165 @@
+import { useState } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { Map as MaplibreMap } from 'maplibre-gl';
+import { Ruler } from 'lucide-react';
+import { usePluginStore } from '@/stores/map-plugin-store';
+import { PluginHost } from '../PluginHost';
+import { MeasurementPlugin } from '../builtin/MeasurementPlugin';
+import type { PluginDefinition } from '../types';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+const measurement: PluginDefinition = {
+  id: 'measurement',
+  labelKey: 'plugins.measurement.label',
+  icon: Ruler,
+  placement: { mode: 'floating', anchor: 'top-left' },
+  component: MeasurementPlugin,
+};
+
+type Handler = (e: unknown) => void;
+
+/** A map stub the Measure plugin can draw on and PluginHost can measure. */
+function fakeMap() {
+  const handlers = new Map<string, Set<Handler>>();
+  const sources = new Map<string, { data: { features: unknown[] }; setData: (d: { features: unknown[] }) => void }>();
+  const container = document.createElement('div');
+  container.append(Object.assign(document.createElement('div'), { className: 'maplibregl-ctrl-bottom-right' }));
+  const map = {
+    getContainer: () => container,
+    getSource: (id: string) => sources.get(id),
+    addSource: (id: string, spec: { data: { features: unknown[] } }) => {
+      const source = { data: spec.data, setData(d: { features: unknown[] }) { source.data = d; } };
+      sources.set(id, source);
+    },
+    removeSource: (id: string) => sources.delete(id),
+    getLayer: () => undefined,
+    addLayer: () => {},
+    removeLayer: () => {},
+    on: (event: string, fn: Handler) => {
+      if (!handlers.has(event)) handlers.set(event, new Set());
+      handlers.get(event)!.add(fn);
+    },
+    off: (event: string, fn: Handler) => handlers.get(event)?.delete(fn),
+    doubleClickZoom: { isEnabled: () => true, enable: vi.fn(), disable: vi.fn() },
+    getCanvas: () => document.createElement('canvas'),
+  };
+  const click = (lng: number, lat: number) =>
+    act(() => handlers.get('click')?.forEach((fn) => fn({ lngLat: { lng, lat } })));
+  const points = () => [...sources.values()][0]?.data.features.length ?? 0;
+  return { map: map as unknown as MaplibreMap, click, points };
+}
+
+function Builder({ map }: { map: MaplibreMap }) {
+  const open = usePluginStore((s) => s.activePlugins.has('measurement'));
+  const [column, setColumn] = useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      <div ref={setColumn}>
+        <button
+          type="button"
+          id="map-tool-measure"
+          data-tool-plugin="measurement"
+          aria-pressed={open}
+          onClick={() => usePluginStore.getState().toggle('measurement')}
+        >
+          Measure
+        </button>
+      </div>
+      <PluginHost
+        byAnchor={open ? { 'top-left': [measurement] } : {}}
+        ctx={{ mapInstance: map, layers: [], mapId: 'm' }}
+        toolColumn={column}
+      />
+    </>
+  );
+}
+
+describe('Measure callout', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    usePluginStore.getState().replace([]);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is named by its tool and stays open while the map is clicked', async () => {
+    const user = userEvent.setup();
+    const stub = fakeMap();
+    render(<Builder map={stub.map} />);
+    await user.click(screen.getByRole('button', { name: 'Measure' }));
+
+    const callout = screen.getByRole('group', { name: 'Measure' });
+    stub.click(0, 0);
+    stub.click(0, 1);
+    expect(callout).toBeInTheDocument();
+    expect(stub.points()).toBe(3);
+  });
+
+  it('Escape clears a measurement in progress first and keeps the callout open', async () => {
+    const user = userEvent.setup();
+    const stub = fakeMap();
+    render(<Builder map={stub.map} />);
+    await user.click(screen.getByRole('button', { name: 'Measure' }));
+    stub.click(0, 0);
+    stub.click(0, 1);
+    await user.click(screen.getByRole('button', { name: 'plugins.measurement.area' }));
+    stub.click(0, 0);
+
+    await user.keyboard('{Escape}');
+
+    expect(stub.points()).toBe(0);
+    expect(screen.getByRole('group', { name: 'Measure' })).toBeInTheDocument();
+  });
+
+  it('Escape with nothing in progress closes the callout and returns focus to its tool', async () => {
+    const user = userEvent.setup();
+    const stub = fakeMap();
+    render(<Builder map={stub.map} />);
+    await user.click(screen.getByRole('button', { name: 'Measure' }));
+    await user.click(screen.getByRole('button', { name: 'plugins.measurement.distance' }));
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('group', { name: 'Measure' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Measure' })).toHaveFocus();
+  });
+
+  it('returns focus to its tool when Escape closes it with focus on the map', async () => {
+    const user = userEvent.setup();
+    const stub = fakeMap();
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    canvas.tabIndex = 0;
+    try {
+      render(<Builder map={stub.map} />);
+      await user.click(screen.getByRole('button', { name: 'Measure' }));
+      canvas.focus();
+
+      await user.keyboard('{Escape}');
+
+      expect(screen.queryByRole('group', { name: 'Measure' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Measure' })).toHaveFocus();
+    } finally {
+      canvas.remove();
+    }
+  });
+
+  it('leaves focus where it is when closed from outside it', async () => {
+    const user = userEvent.setup();
+    const stub = fakeMap();
+    const other = document.body.appendChild(document.createElement('button'));
+    try {
+      render(<Builder map={stub.map} />);
+      await user.click(screen.getByRole('button', { name: 'Measure' }));
+      other.focus();
+      act(() => usePluginStore.getState().close('measurement'));
+      expect(other).toHaveFocus();
+    } finally {
+      other.remove();
+    }
+  });
+});

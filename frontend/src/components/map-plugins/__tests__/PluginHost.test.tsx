@@ -105,8 +105,7 @@ describe('PluginHost', () => {
     render(<TestPluginHost ctx={testCtx} />);
     const anchor = document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;
     // The builder's zoom control sits at left 10px and is ~29px wide.
-    const left = /left-\[(\d+)px\]/.exec(anchor.className);
-    expect(Number(left?.[1])).toBeGreaterThanOrEqual(10 + 29);
+    expect(parseFloat(anchor.style.left)).toBeGreaterThanOrEqual(10 + 29);
   });
 
   it('passes context to plugins', () => {
@@ -209,7 +208,7 @@ function fakeMap(mapHeight: number, cornerHeight: number, controlsBottom = 0) {
   container.append(controls);
   Object.defineProperty(container, 'offsetHeight', { get: () => mapHeight });
   corner.getBoundingClientRect = () => ({ top: mapHeight - cornerHeight }) as DOMRect;
-  container.getBoundingClientRect = () => ({ top: 0, bottom: mapHeight }) as DOMRect;
+  container.getBoundingClientRect = () => ({ top: 0, left: 0, bottom: mapHeight }) as DOMRect;
   container.append(corner);
   return { getContainer: () => container } as unknown as MaplibreMap;
 }
@@ -429,9 +428,11 @@ describe('PluginHost in a map of limited height', () => {
 function toolColumn(openerTop: number, bottom: number) {
   const column = document.createElement('div');
   const opener = document.createElement('button');
+  opener.id = 'map-tool-a';
+  opener.textContent = 'Tool A';
   opener.dataset.toolPlugin = PLUGIN_A_ID;
-  opener.getBoundingClientRect = () => ({ top: openerTop }) as DOMRect;
-  column.getBoundingClientRect = () => ({ top: 0, bottom }) as DOMRect;
+  opener.getBoundingClientRect = () => ({ top: openerTop, height: 29 }) as DOMRect;
+  column.getBoundingClientRect = () => ({ top: 0, bottom, left: 10, right: 39 }) as DOMRect;
   column.append(opener);
   return column;
 }
@@ -464,10 +465,32 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     observers.clear();
   });
 
-  it('opens level with the tool that opened it', () => {
-    renderIn(800, toolColumn(136, 223));
-    expect(topLeft().style.top).toBe('136px');
-    expect(topLeft()).toHaveClass('left-[60px]');
+  it('opens as a callout beside the tool that opened it, level with it', () => {
+    panelHeight = 120;
+    const column = toolColumn(136, 223);
+    document.body.append(column);
+    try {
+      renderIn(800, column);
+      expect(topLeft().style.top).toBe('136px');
+      // The column's right edge (39px) plus the gap the caret spans.
+      expect(topLeft().style.left).toBe('49px');
+      const callout = screen.getByRole('group', { name: 'Tool A' });
+      expect(callout).toContainElement(screen.getByTestId('plugin-a'));
+      // The pressed tool is the title and the toggle: no header, no close button.
+      expect(screen.queryByText('plugins.a')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'plugins.closePlugin' })).toBeNull();
+      const caret = callout.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+      // Points at the tool's middle: 29 / 2, less half the caret.
+      expect(caret.style.top).toBe('8.5px');
+    } finally {
+      column.remove();
+    }
+  });
+
+  it('keeps the titled panel when no tool opened it', () => {
+    renderIn(800, null);
+    expect(screen.getByText('plugins.a')).toBeInTheDocument();
+    expect(screen.queryByRole('group')).toBeNull();
   });
 
   it('rises so a tall panel ends inside the map', () => {

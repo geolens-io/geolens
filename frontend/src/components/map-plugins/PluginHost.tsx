@@ -5,6 +5,7 @@ import { useEnabledPlugins } from '@/hooks/use-settings';
 import { getPlugins } from './registry';
 import { resolveAvailablePluginIds } from './plugin-availability';
 import { PluginPanel } from './PluginPanel';
+import { PluginCallout } from './PluginCallout';
 import { PluginErrorBoundary } from './PluginErrorBoundary';
 import {
   ATTRIBUTION_GAP_PX,
@@ -16,13 +17,13 @@ import {
 import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 
 // Anchor offsets account for map overlay controls:
-// top-left: right of the builder's left control column (zoom and compass, then
+// top-left: right of the builder's tool column (zoom and compass, then
 //   MapToolbar's tools; index.css: left 10px, 29px wide, 44px on coarse
-//   pointers), and narrow enough to stay left of the phone layout's panel
-//   buttons (MapBuilderPage, `end-2`, 44px + padding). Its `top` comes from
-//   `useFlyoutTop`; the slot (filter chips) sits at SLOT_TOP_PX, below the
-//   coordinate readout's row. The viewer keeps zoom top-right and does not
-//   mount this host.
+//   pointers), measured by `useFlyoutPlacement`, and left of the phone
+//   layout's panel buttons (MapBuilderPage, `end-2`, 44px + padding). A panel
+//   opened from a tool is a callout level with that tool; the slot (filter
+//   chips) sits at SLOT_TOP_PX, below the coordinate readout's row. The viewer
+//   keeps zoom top-right and does not mount this host.
 // top-right: below the coordinate readout's row
 // bottom-left: above ScaleControl (~24px) + EphemeralBadge (~32px).
 //   The badge renders only below 1100px (above that the preview is a stack
@@ -30,14 +31,20 @@ import type { PluginContext, PluginAnchor, PluginDefinition } from './types';
 //   wide one — kept at one value rather than made responsive for a few pixels.
 // bottom-right: above NavigationControl
 // The bottom anchors' `bottom` comes from `bottomLayout`.
-const LEFT_COLUMN_CLEARANCE = 'left-[60px] max-w-[calc(100%-132px)]';
 const ANCHOR_POSITIONS: Record<PluginAnchor, string> = {
-  'top-left': `absolute ${LEFT_COLUMN_CLEARANCE} z-10 flex flex-col gap-2`,
+  'top-left': 'absolute z-10 flex flex-col gap-2',
   'top-right': 'absolute top-12 right-3 z-10 flex flex-col gap-2',
   'bottom-left': 'absolute left-4 z-10 flex flex-col gap-2',
   'bottom-right': 'absolute right-4 z-10 flex flex-col gap-2',
 };
 const SLOT_TOP_PX = 40;
+// Left offset with no tool column measured: right of the 44px coarse-pointer zoom buttons.
+const DEFAULT_LEFT_PX = 60;
+// Room between the tool column and a callout, which its caret spans.
+const CALLOUT_GAP_PX = 10;
+// The caret stays clear of the callout's rounded corners.
+const CARET_INSET_PX = 10;
+const RIGHT_CLEARANCE_PX = 72;
 // Least gap kept between a top-left panel and the map's bottom edge.
 const EDGE_GAP_PX = 8;
 
@@ -120,36 +127,68 @@ interface PluginHostProps {
   toolColumn?: HTMLElement | null;
 }
 
+interface FlyoutPlacement {
+  /** Offsets from the map's top and left edges. */
+  top: number;
+  left: number;
+  /** The opener's id, when the first panel was opened from a map tool. */
+  openerId: string | null;
+  /** Distance from the anchor's top to the opener's middle. */
+  caretTop: number | null;
+}
+
 /**
- * Top of the top-left anchor, measured from the map's top edge: level with the
+ * Where the top-left anchor goes: right of the tool column, level with the
  * tool that opened its first panel where there is room, never above `minTop`,
  * and raised so the anchor ends inside the map.
  */
-function useFlyoutTop(
+function useFlyoutPlacement(
   anchor: HTMLElement | null,
   pluginId: string | undefined,
   toolColumn: HTMLElement | null,
   minTop: number,
   map: MaplibreMap | null,
-): number {
-  const [top, setTop] = useState(minTop);
+): FlyoutPlacement {
+  const [placement, setPlacement] = useState<FlyoutPlacement>({
+    top: minTop, left: DEFAULT_LEFT_PX, openerId: null, caretTop: null,
+  });
   useLayoutEffect(() => {
     const container = map?.getContainer();
+    const update = (next: FlyoutPlacement) =>
+      setPlacement((prev) =>
+        prev.top === next.top && prev.left === next.left && prev.openerId === next.openerId &&
+        prev.caretTop === next.caretTop
+          ? prev
+          : next,
+      );
     if (!anchor || !container || typeof ResizeObserver === 'undefined') {
-      setTop(minTop);
+      update({ top: minTop, left: DEFAULT_LEFT_PX, openerId: null, caretTop: null });
       return undefined;
     }
     const measure = () => {
+      const origin = container.getBoundingClientRect();
       const opener = pluginId
         ? Array.from(toolColumn?.querySelectorAll<HTMLElement>('[data-tool-plugin]') ?? []).find(
             (el) => el.dataset.toolPlugin === pluginId,
           )
         : undefined;
-      const level = opener
-        ? opener.getBoundingClientRect().top - container.getBoundingClientRect().top
-        : minTop;
+      const columnRight = toolColumn ? toolColumn.getBoundingClientRect().right - origin.left : 0;
+      const left = columnRight > 0 ? columnRight + CALLOUT_GAP_PX : DEFAULT_LEFT_PX;
+      if (!opener?.id) {
+        update({ top: minTop, left, openerId: null, caretTop: null });
+        return;
+      }
+      const rect = opener.getBoundingClientRect();
+      const level = rect.top - origin.top;
       const lowest = container.offsetHeight - anchor.offsetHeight - EDGE_GAP_PX;
-      setTop(Math.max(minTop, Math.min(level, lowest)));
+      const top = Math.max(minTop, Math.min(level, lowest));
+      const caret = level + rect.height / 2 - top;
+      update({
+        top,
+        left,
+        openerId: opener.id,
+        caretTop: caret >= CARET_INSET_PX && caret <= anchor.offsetHeight - CARET_INSET_PX ? caret : null,
+      });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -158,7 +197,7 @@ function useFlyoutTop(
     if (toolColumn) observer.observe(toolColumn);
     return () => observer.disconnect();
   }, [anchor, pluginId, toolColumn, minTop, map]);
-  return top;
+  return placement;
 }
 
 /** Renders floating plugins anchored to map corners */
@@ -171,16 +210,20 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
   const columnBottom = useOverlayBottom(toolColumn, ctx.mapInstance);
   // An empty slot (no chips) ends where it starts.
   const flyoutMinTop = slotBottom > SLOT_TOP_PX ? slotBottom + TOP_GAP_PX : SLOT_TOP_PX;
-  const flyoutTop = useFlyoutTop(topLeftEl, byAnchor['top-left']?.[0]?.id, toolColumn, flyoutMinTop, ctx.mapInstance);
+  const flyout = useFlyoutPlacement(
+    topLeftEl, byAnchor['top-left']?.[0]?.id, toolColumn, flyoutMinTop, ctx.mapInstance,
+  );
   const leftControlsBottom = Math.max(topLeftBottom, slotBottom, columnBottom);
+  // Also clear of the phone layout's panel buttons on the right (`end-2`, 44px + padding).
+  const besideColumn = { left: flyout.left, maxWidth: `calc(100% - ${flyout.left + RIGHT_CLEARANCE_PX}px)` };
   return (
     <>
       {topLeftSlot != null && (
         <div
           ref={setSlotEl}
           data-plugin-slot="top-left"
-          className={`absolute ${LEFT_COLUMN_CLEARANCE} z-10`}
-          style={{ top: SLOT_TOP_PX }}
+          className="absolute z-10"
+          style={{ ...besideColumn, top: SLOT_TOP_PX }}
         >
           {topLeftSlot}
         </div>
@@ -195,8 +238,9 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
           ? { bottom: layout.bottom, maxHeight: layout.maxHeight }
           : anchor === 'top-left'
             ? {
-                top: flyoutTop,
-                maxHeight: corner ? Math.max(0, corner.mapHeight - flyoutTop - EDGE_GAP_PX) : undefined,
+                ...besideColumn,
+                top: flyout.top,
+                maxHeight: corner ? Math.max(0, corner.mapHeight - flyout.top - EDGE_GAP_PX) : undefined,
               }
             : undefined;
         return (
@@ -207,13 +251,22 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
             className={className}
             style={style}
           >
-            {plugins.map((w) => (
-              <PluginPanel key={w.id} def={w} compact={layout?.compact}>
+            {plugins.map((w, i) => {
+              const body = (
                 <PluginErrorBoundary pluginId={w.id}>
                   <w.component ctx={ctx} />
                 </PluginErrorBoundary>
-              </PluginPanel>
-            ))}
+              );
+              return anchor === 'top-left' && i === 0 && flyout.openerId ? (
+                <PluginCallout key={w.id} openerId={flyout.openerId} caretTop={flyout.caretTop}>
+                  {body}
+                </PluginCallout>
+              ) : (
+                <PluginPanel key={w.id} def={w} compact={layout?.compact}>
+                  {body}
+                </PluginPanel>
+              );
+            })}
           </div>
         );
       })}
