@@ -72,9 +72,9 @@ and releases use semantic versioning.
   an ended account got 403, and an ended session or key went ahead. An API
   key that expires while a write waits is refused the same way. A map copy
   answers 409 `Another change to this map is in progress. Retry shortly.`
-  when its source map is held for two seconds by a delete of that map or by
-  a write or clearing of its thumbnail or share image. Saves of the source
-  map and its layers do not hold a copy up.
+  when its source map is held for two seconds by a delete or ownership
+  transfer of that map, or by a write or clearing of its thumbnail or share
+  image. Saves of the source map and its layers do not hold a copy up.
   `EXTENSION_API_VERSION` moves from 30 to 31:
   `ProcessingPort` gains the required `recheck_after_locks`.
 
