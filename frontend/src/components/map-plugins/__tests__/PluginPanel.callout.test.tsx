@@ -179,6 +179,41 @@ describe('Measure callout', () => {
     expect(firstLook).toHaveBeenCalledWith(true);
   });
 
+  it('returns focus to its tool when it closes with focus inside it', async () => {
+    const user = userEvent.setup();
+    render(<Builder map={fakeMap().map} />);
+    await user.click(screen.getByRole('button', { name: 'Measure' }));
+    await user.click(screen.getByRole('button', { name: 'plugins.measurement.distance' }));
+
+    act(() => usePluginStore.getState().close('measurement'));
+
+    expect(screen.getByRole('button', { name: 'Measure' })).toHaveFocus();
+  });
+
+  it('leaves focus on a control clicked after focus left the callout for the page', async () => {
+    const user = userEvent.setup();
+    const stub = fakeMap();
+    const blank = document.body.appendChild(document.createElement('div'));
+    const chip = document.body.appendChild(document.createElement('button'));
+    chip.textContent = 'Filters';
+    chip.addEventListener('click', () => usePluginStore.getState().close('measurement'));
+    try {
+      render(<Builder map={stub.map} />);
+      await user.click(screen.getByRole('button', { name: 'Measure' }));
+      await user.click(screen.getByRole('button', { name: 'plugins.measurement.distance' }));
+      await user.click(blank);
+      expect(document.body).toHaveFocus();
+
+      await act(async () => { await user.click(chip); });
+
+      expect(screen.queryByRole('group', { name: 'Measure' })).toBeNull();
+      expect(chip).toHaveFocus();
+    } finally {
+      blank.remove();
+      chip.remove();
+    }
+  });
+
   it('leaves focus where it is when closed from outside it', async () => {
     const user = userEvent.setup();
     const stub = fakeMap();

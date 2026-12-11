@@ -20,13 +20,15 @@ interface PluginPanelProps {
 
 /**
  * While `openerId` is set, focus returns to that element when the panel
- * closes on Escape or with focus inside it. The plugin's own Escape handler
- * closes it on the same key press.
+ * closes on Escape, with focus still inside it, or with focus on nothing (a
+ * focused node that unmounted with the panel). Focus the user has moved
+ * elsewhere stays put. The plugin's own Escape handler closes it on the same
+ * key press.
  */
-function useReturnFocusOnClose(openerId: string | null) {
-  const focusInside = useRef(false);
+function useReturnFocusOnClose(openerId: string | null, panelRef: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!openerId) return undefined;
+    const panel = panelRef.current;
     let escaped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -39,16 +41,12 @@ function useReturnFocusOnClose(openerId: string | null) {
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       clearTimeout(timer);
-      if (escaped || focusInside.current) document.getElementById(openerId)?.focus();
+      const active = document.activeElement;
+      if (escaped || !active || active === document.body || panel?.contains(active)) {
+        document.getElementById(openerId)?.focus();
+      }
     };
-  }, [openerId]);
-  return {
-    onFocus: () => { focusInside.current = true; },
-    onBlur: (e: React.FocusEvent<HTMLElement>) => {
-      // A focused node that unmounts with the panel blurs to nothing; that still counts as inside.
-      if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
-    },
-  };
+  }, [openerId, panelRef]);
 }
 
 /**
@@ -76,7 +74,8 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
   const label: string = t(def.labelKey);
   const folded = compact && !open && !callout;
   const openerId = callout?.openerId ?? null;
-  const focusTracking = useReturnFocusOnClose(openerId);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useReturnFocusOnClose(openerId, panelRef);
   const bodyRef = useRef<HTMLDivElement>(null);
   // A tool opened from the keyboard hands focus to its first control, so the
   // next key works in the callout instead of skipping past it.
@@ -94,7 +93,7 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
       id={panelId}
       role={callout ? 'group' : undefined}
       aria-labelledby={callout?.openerId}
-      {...focusTracking}
+      ref={panelRef}
       className={
         folded
           ? 'shrink-0'
