@@ -29,8 +29,9 @@ function makeMockMap(initial?: {
 
   return {
     getSource: vi.fn((id: string) => sources.get(id) ?? null),
+    // A vector source reports MapLibre's default maxzoom until it loads; serialize() keeps what it was configured with.
     addSource: vi.fn((id: string, spec: { type: string }) => {
-      sources.set(id, { ...spec, setData: vi.fn() });
+      sources.set(id, { ...spec, ...(spec.type === 'vector' ? { maxzoom: 22, serialize: () => spec } : {}), setData: vi.fn() });
     }),
     removeSource: vi.fn((id: string) => {
       sources.delete(id);
@@ -432,6 +433,16 @@ describe('syncLayersToMap cluster rendering', () => {
       expect(sourceBuilds()).toHaveLength(1);
       expect(sourceBuilds()[0][4]?.filter).toBe(JSON.stringify({ op: '>=', args: [{ property: 'score' }, 5] }));
     });
+  });
+
+  it('keeps a shared plain tile source across layers while MapLibre still reports its default maxzoom', () => {
+    const map = makeMockMap();
+    const first = makeLayer({ id: 'plain-1', style_config: null, feature_count: 20_000 });
+    const second = { ...first, id: 'plain-2' };
+
+    syncLayersToMap(map, [first, second], tokenMap(first), undefined, { current: new Set() }, { current: '' });
+
+    expect(map.removeSource).not.toHaveBeenCalled();
   });
 
   it.each([

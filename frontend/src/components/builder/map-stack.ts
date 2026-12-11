@@ -22,7 +22,6 @@ import type {
 } from '@/types/api';
 import { normalizeBasemapConfig } from '@/lib/basemap-utils';
 import i18n from '@/i18n/i18n';
-import { clusterTilesCarryFilter, tileBaseUrlFor } from './layer-description';
 import { getClusterSourceStrategy, isClusterRenderMode, type ClusterSourceStrategyKind, type ClusterSourceStatus } from './cluster-source';
 import type { Translator } from '@/i18n/translator';
 
@@ -310,10 +309,6 @@ function typeBadge(layer: MapLayerResponse): MapStackBadge {
 function clusterSourceBadge(layer: MapLayerResponse): MapStackBadge | null {
   if (!isClusterRenderMode(layer)) return null;
   const strategy = getClusterSourceStrategy(layer);
-  // A filter the cluster tiles can't take makes the map draw plain points.
-  if (strategy.kind === 'server-tile' && !clusterTilesCarryFilter(layer, tileBaseUrlFor(undefined, window.location.origin))) {
-    return { label: defaultBuilderTranslator('mapStack.badges.pointFallback'), tone: 'warning' };
-  }
   if (strategy.kind === 'server-tile') return { label: defaultBuilderTranslator('mapStack.badges.serverCluster'), tone: 'info' };
   if (strategy.kind === 'bounded-geojson') return { label: defaultBuilderTranslator('mapStack.badges.boundedCluster'), tone: 'success' };
   return { label: defaultBuilderTranslator('mapStack.badges.pointFallback'), tone: 'warning' };
