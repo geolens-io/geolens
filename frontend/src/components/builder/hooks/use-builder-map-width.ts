@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// Room for the Measure callout beside the map tool column (60px plus a ~200px
-// panel) with a margin.
+// Measured: below about 340px the map toolbar runs into the zoom buttons.
 const BUILDER_MIN_MAP_WIDTH = 340;
 
 const BUILDER_SIDEBAR_WIDTH = 340;
