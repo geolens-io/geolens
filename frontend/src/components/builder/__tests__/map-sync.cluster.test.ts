@@ -60,6 +60,17 @@ function makeMockMap(initial?: {
  */
 const sourceBuilds = () => vi.mocked(buildClusterTileUrl).mock.calls.filter(([, token]) => token === VECTOR_TOKEN);
 
+const CLUSTER_TILES = '/tiles/clusters/mock/{z}/{x}/{y}.pbf?cluster_radius=64&cluster_max_zoom=12';
+
+/** A filter the tile URL cannot carry leaves no server bubbles: the layer draws plain points. */
+function expectNoServerBubbles(map: import('maplibre-gl').Map) {
+  expect(sourceBuilds()).toHaveLength(0);
+  expect(map.addSource).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tiles: [CLUSTER_TILES] }),
+  );
+}
+
 function makeLayer(overrides: Partial<SyncLayerInput> = {}): SyncLayerInput {
   return {
     id: 'cluster-1',
@@ -258,7 +269,7 @@ describe('syncLayersToMap cluster rendering', () => {
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
-    expect(sourceBuilds()[0][4]?.filter).toBeUndefined();
+    expectNoServerBubbles(map);
   });
 
   describe.each([
@@ -284,13 +295,12 @@ describe('syncLayersToMap cluster rendering', () => {
 
       syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
+      if (!(exposed && compatible)) return expectNoServerBubbles(map);
       expect(sourceBuilds()).toHaveLength(1);
-      expect(sourceBuilds()[0][4]?.filter).toBe(
-        exposed && compatible ? JSON.stringify({ op: '=', args: [{ property: 'pop' }, value] }) : undefined,
-      );
+      expect(sourceBuilds()[0][4]?.filter).toBe(JSON.stringify({ op: '=', args: [{ property: 'pop' }, value] }));
       expect(map.addSource).toHaveBeenCalledWith('source-cluster-1', expect.objectContaining({
         type: 'vector',
-        tiles: ['/tiles/clusters/mock/{z}/{x}/{y}.pbf?cluster_radius=64&cluster_max_zoom=12'],
+        tiles: [CLUSTER_TILES],
       }));
     });
   });
@@ -331,13 +341,12 @@ describe('syncLayersToMap cluster rendering', () => {
 
       syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
+      if (!compatible) return expectNoServerBubbles(map);
       expect(sourceBuilds()).toHaveLength(1);
-      expect(sourceBuilds()[0][4]?.filter).toBe(
-        compatible ? JSON.stringify({ op: '=', args: [{ property: 'pop' }, value] }) : undefined,
-      );
+      expect(sourceBuilds()[0][4]?.filter).toBe(JSON.stringify({ op: '=', args: [{ property: 'pop' }, value] }));
       expect(map.addSource).toHaveBeenCalledWith('source-cluster-1', expect.objectContaining({
         type: 'vector',
-        tiles: ['/tiles/clusters/mock/{z}/{x}/{y}.pbf?cluster_radius=64&cluster_max_zoom=12'],
+        tiles: [CLUSTER_TILES],
       }));
     });
   });
@@ -358,13 +367,12 @@ describe('syncLayersToMap cluster rendering', () => {
 
       syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
+      if (!compatible) return expectNoServerBubbles(map);
       expect(sourceBuilds()).toHaveLength(1);
-      const filter = sourceBuilds()[0][4]?.filter;
-      if (compatible) expect(filter).toBeDefined();
-      else expect(filter).toBeUndefined();
+      expect(sourceBuilds()[0][4]?.filter).toBeDefined();
       expect(map.addSource).toHaveBeenCalledWith('source-cluster-1', expect.objectContaining({
         type: 'vector',
-        tiles: ['/tiles/clusters/mock/{z}/{x}/{y}.pbf?cluster_radius=64&cluster_max_zoom=12'],
+        tiles: [CLUSTER_TILES],
       }));
     });
   });
@@ -392,10 +400,9 @@ describe('syncLayersToMap cluster rendering', () => {
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
+    if (!compatible) return expectNoServerBubbles(map);
     expect(sourceBuilds()).toHaveLength(1);
-    const filter = sourceBuilds()[0][4]?.filter;
-    if (compatible) expect(filter).toBeDefined();
-    else expect(filter).toBeUndefined();
+    expect(sourceBuilds()[0][4]?.filter).toBeDefined();
   });
 
   describe.each([
@@ -421,14 +428,13 @@ describe('syncLayersToMap cluster rendering', () => {
 
       syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
+      if (!(exposed && compatible)) return expectNoServerBubbles(map);
       expect(sourceBuilds()).toHaveLength(1);
-      expect(sourceBuilds()[0][4]?.filter).toBe(
-        exposed && compatible ? JSON.stringify({ op: '>=', args: [{ property: 'score' }, 5] }) : undefined,
-      );
+      expect(sourceBuilds()[0][4]?.filter).toBe(JSON.stringify({ op: '>=', args: [{ property: 'score' }, 5] }));
     });
   });
 
-  it('keeps the layer filter on loose points when the server filter is omitted', () => {
+  it('draws plain points under the layer filter when the server filter cannot be sent', () => {
     const map = makeMockMap();
     const layer = makeLayer({
       feature_count: 20_000,
@@ -438,12 +444,9 @@ describe('syncLayersToMap cluster rendering', () => {
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
-    expect(sourceBuilds()).toHaveLength(1);
-    expect(sourceBuilds()[0][4]?.filter).toBeUndefined();
-    expect(map.setFilter).toHaveBeenCalledWith(
-      'layer-cluster-1',
-      ['all', ['!', ['has', 'point_count']], layer.filter],
-    );
+    expectNoServerBubbles(map);
+    expect(map.addLayer).toHaveBeenCalledWith(expect.objectContaining({ id: 'layer-cluster-1', type: 'circle' }), undefined);
+    expect(map.setFilter).toHaveBeenCalledWith('layer-cluster-1', layer.filter);
   });
 
   it.each([
@@ -478,8 +481,7 @@ describe('syncLayersToMap cluster rendering', () => {
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
-    expect(sourceBuilds()).toHaveLength(1);
-    expect(sourceBuilds()[0][4]?.filter).toBeUndefined();
+    expectNoServerBubbles(map);
   });
 
   it.each([
@@ -493,8 +495,7 @@ describe('syncLayersToMap cluster rendering', () => {
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
-    expect(sourceBuilds()).toHaveLength(1);
-    expect(sourceBuilds()[0][4]?.filter).toBeUndefined();
+    expectNoServerBubbles(map);
   });
 
   it('types temporal literals in the server-cluster filter from the layer column types', () => {
@@ -525,8 +526,7 @@ describe('syncLayersToMap cluster rendering', () => {
 
     syncLayersToMap(map, [layer], tokenMap(layer), undefined, { current: new Set() }, { current: '' });
 
-    expect(sourceBuilds()).toHaveLength(1);
-    expect(sourceBuilds()[0][4]?.filter).toBeUndefined();
+    expectNoServerBubbles(map);
   });
 
   it('drops points with a missing value for a less-than comparison, as the layer filter does', () => {

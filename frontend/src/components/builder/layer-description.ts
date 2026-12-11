@@ -9,7 +9,7 @@ import type {
 import type { TileToken, UnsignedRasterTileTemplate } from '@/api/tiles';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
-import { maplibreFilterToCql2, sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
+import { sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
 import { extractPlaceholders } from '@/lib/popup-template';
 import { CLUSTER_OUTPUT_PROPERTIES, columnsReadBy } from './spec-columns';
 import { buildClusterTileUrl, buildSignedTileUrl, getMvtSourceLayerName } from '@/lib/tile-utils';
@@ -259,12 +259,15 @@ function zoomRange(layout: Record<string, unknown>): ZoomRange | null {
   };
 }
 
-// A filter with no CQL2 form cannot reach the cluster tile route, so its bubbles
-// would count points the layer hides; those layers draw as plain points instead.
+// Server cluster bubbles count every point the tile holds, so a layer filter that
+// cannot travel in the tile URL would leave them counting points the layer hides.
+// Such a layer draws plain points instead. The URL is measured with no tile
+// columns, the shortest it can get.
 function canDrawCluster(layer: SyncLayerInput, ctx: RenderContext) {
   const { kind } = getClusterSourceStrategy(layer);
   if (kind === 'server-tile') {
-    return maplibreFilterToCql2(layer.filter, layer.dataset_column_info) !== 'unsupported';
+    const routed = clusterTileFilter(layer, tileBaseUrlFor(ctx.tileBaseUrl, ctx.origin), []);
+    return !('omitted' in routed) || routed.omitted === 'none';
   }
   return kind === 'bounded-geojson' && ctx.boundedGeoJson.has(layer.id);
 }
