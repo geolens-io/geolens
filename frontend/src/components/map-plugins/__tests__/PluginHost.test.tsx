@@ -419,6 +419,18 @@ describe('PluginHost in a map of limited height', () => {
     // 450 - 56 (floor) - (223 + 8)
     expect(anchor().style.maxHeight).toBe('163px');
   });
+
+  it('moves beside the tool column when a short map leaves no room under it', () => {
+    renderIn(300, 24, undefined, 97, toolColumn(136, 223));
+    // The column's right edge (39px) plus a gap; the room runs from the readout's row.
+    expect(anchor().style.left).toBe('49px');
+    expect(anchor().style.maxHeight).toBe('196px');
+  });
+
+  it('stays at the map edge while the tool column leaves it room', () => {
+    renderIn(450, 24, undefined, 97, toolColumn(136, 223));
+    expect(anchor().style.left).toBe('');
+  });
 });
 
 /**
@@ -518,6 +530,15 @@ describe('PluginHost top-left panels beside the map tool column', () => {
     } finally {
       rect.mockRestore();
     }
+  });
+
+  it('leaves room under itself for a bottom-left panel moved beside the column', () => {
+    usePluginStore.getState().open(PLUGIN_BOTTOM_ID);
+    panelHeight = 100;
+    renderIn(300, toolColumn(136, 223));
+    // 300 - (56 floor + 32 folded toggle + 8) - 100
+    expect(topLeft().style.top).toBe('104px');
+    expect(topLeft().style.maxHeight).toBe('100px');
   });
 
   it('rests below the slot without a tool column', () => {

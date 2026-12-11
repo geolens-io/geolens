@@ -171,7 +171,7 @@ export function MapToolbar({
         aria-label={t('toolbar.label', { defaultValue: 'Map tools' })}
         data-map-tool-column="true"
         onKeyDown={handleKeyDown}
-        className="map-tool-column absolute z-[5] flex flex-col overflow-hidden"
+        className="map-tool-column absolute z-[5] flex flex-col"
       >
         {tools.map((tool, index) => (
           <Tooltip key={tool.id}>

@@ -202,3 +202,64 @@ test.describe.serial('Plugin lifecycle (audit MED-1 / MED-2)', () => {
     });
   }
 });
+
+type Box = { x: number; y: number; width: number; height: number };
+const overlap = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** On a short map every tool is reachable, nothing covers the column, and Measure opens from it. */
+async function checkShortMap(page: Page, request: APIRequestContext, name: string, touch: boolean) {
+  const mapId = await createMap(request, name);
+  try {
+    await page.goto(`/maps/${mapId}`);
+    await waitForBuilder(page);
+    const map = (await page.getByRole('region', { name: 'Map builder' }).boundingBox())!;
+    const column = page.getByRole('toolbar', { name: 'Map tools' });
+    const legend = page.locator('[data-plugin-anchor="bottom-left"]');
+    await expect(legend).toBeVisible();
+    const columnBox = (await column.boundingBox())!;
+    expect(columnBox.y + columnBox.height, 'column ends inside the map').toBeLessThanOrEqual(map.y + map.height);
+    expect(overlap(columnBox, (await legend.boundingBox())!), 'legend vs tool column').toBe(false);
+
+    for (const name of ['Pan', 'Measure', 'Legend', 'Table']) {
+      const tool = column.getByRole('button', { name, exact: true });
+      await tool.scrollIntoViewIfNeeded();
+      const box = (await tool.boundingBox())!;
+      const hit = await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null,
+        [box.x + box.width / 2, box.y + box.height / 2],
+      );
+      expect(hit, `${name} is the topmost element at its centre`).toBe(name);
+    }
+
+    const measure = column.getByRole('button', { name: 'Measure', exact: true });
+    await measure.scrollIntoViewIfNeeded();
+    if (touch) await measure.tap();
+    else await measure.click();
+    await expect(measure).toHaveAttribute('aria-pressed', 'true');
+    const callout = page.getByRole('group', { name: 'Measure' });
+    await expect(callout).toBeVisible();
+    const [c, l, col] = await Promise.all([callout.boundingBox(), legend.boundingBox(), column.boundingBox()]);
+    expect(overlap(c!, l!), 'Measure callout vs legend').toBe(false);
+    expect(overlap(c!, col!), 'Measure callout vs tool column').toBe(false);
+    expect(c!.y + c!.height, 'callout ends inside the map').toBeLessThanOrEqual(map.y + map.height);
+  } finally {
+    await deleteMap(request, mapId);
+  }
+}
+
+test.describe('Map tool column on a short map', () => {
+  test.describe('phone landscape', () => {
+    test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+    test('every tool is reachable and Measure opens on a tap at 844x390', async ({ page, request }) => {
+      await checkShortMap(page, request, 'tool-column-short-touch', true);
+    });
+  });
+
+  test.describe('short desktop window', () => {
+    test.use({ viewport: { width: 1100, height: 340 } });
+    test('every tool is reachable and Measure opens at 1100x340', async ({ page, request }) => {
+      await checkShortMap(page, request, 'tool-column-short-desktop', false);
+    });
+  });
+});

@@ -47,6 +47,8 @@ const CARET_INSET_PX = 10;
 const RIGHT_CLEARANCE_PX = 72;
 // Least gap kept between a top-left panel and the map's bottom edge.
 const EDGE_GAP_PX = 8;
+// A folded panel's toggle (PluginPanel, h-8).
+const FOLDED_TOGGLE_PX = 32;
 
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
 
@@ -62,18 +64,20 @@ const TOP_GAP_PX = 8;
 // (22px) and one 24px entry, with a few px to spare.
 const MIN_PANEL_PX = 112;
 
+function anchorBottom(anchor: 'bottom-left' | 'bottom-right', corner: MapCorner | null): number {
+  return Math.max(BOTTOM_FLOOR_PX[anchor], (corner?.height ?? 0) + ATTRIBUTION_GAP_PX);
+}
+
+/** `leftBottom`: the lowest bottom edge, from the map's top, of the overlays above the bottom-left anchor. */
 function bottomLayout(
   anchor: 'bottom-left' | 'bottom-right',
   corner: MapCorner | null,
-  topAnchorBottom: number,
+  leftBottom: number,
 ) {
-  const bottom = Math.max(BOTTOM_FLOOR_PX[anchor], (corner?.height ?? 0) + ATTRIBUTION_GAP_PX);
+  const bottom = anchorBottom(anchor, corner);
   if (!corner) return { bottom, maxHeight: undefined, compact: false };
-  // Only the left anchor shares its x range with that column.
-  const top =
-    anchor === 'bottom-left'
-      ? Math.max(TOP_BAND_PX, corner.controlsBottom + TOP_GAP_PX, topAnchorBottom + TOP_GAP_PX)
-      : TOP_BAND_PX;
+  // Only the left anchor shares its x range with the left controls.
+  const top = anchor === 'bottom-left' ? Math.max(TOP_BAND_PX, leftBottom + TOP_GAP_PX) : TOP_BAND_PX;
   const room = corner.mapHeight - bottom - top;
   const compact = room < MIN_PANEL_PX;
   // A folded panel opened from its toggle overlays the readout's row rather than clip to nothing.
@@ -140,13 +144,14 @@ interface FlyoutPlacement {
 /**
  * Where the top-left anchor goes: right of the tool column, level with the
  * tool that opened its first panel where there is room, never above `minTop`,
- * and raised so the anchor ends inside the map.
+ * and raised so the anchor ends `bottomReserve` px above the map's bottom.
  */
 function useFlyoutPlacement(
   anchor: HTMLElement | null,
   pluginId: string | undefined,
   toolColumn: HTMLElement | null,
   minTop: number,
+  bottomReserve: number,
   map: MaplibreMap | null,
 ): FlyoutPlacement {
   const [placement, setPlacement] = useState<FlyoutPlacement>({
@@ -180,7 +185,7 @@ function useFlyoutPlacement(
       }
       const rect = opener.getBoundingClientRect();
       const level = rect.top - origin.top;
-      const lowest = container.offsetHeight - anchor.offsetHeight - EDGE_GAP_PX;
+      const lowest = container.offsetHeight - anchor.offsetHeight - bottomReserve;
       const top = Math.max(minTop, Math.min(level, lowest));
       const caret = level + rect.height / 2 - top;
       update({
@@ -196,8 +201,35 @@ function useFlyoutPlacement(
     observer.observe(container);
     if (toolColumn) observer.observe(toolColumn);
     return () => observer.disconnect();
-  }, [anchor, pluginId, toolColumn, minTop, map]);
+  }, [anchor, pluginId, toolColumn, minTop, bottomReserve, map]);
   return placement;
+}
+
+/** The tool column's right and bottom edges, measured from the map's left and top edges; null without it. */
+function useColumnEdges(
+  column: HTMLElement | null,
+  map: MaplibreMap | null,
+): { right: number; bottom: number } | null {
+  const [edges, setEdges] = useState<{ right: number; bottom: number } | null>(null);
+  useLayoutEffect(() => {
+    const container = map?.getContainer();
+    if (!column || !container || typeof ResizeObserver === 'undefined') {
+      setEdges(null);
+      return undefined;
+    }
+    const measure = () => {
+      const origin = container.getBoundingClientRect();
+      const rect = column.getBoundingClientRect();
+      const next = { right: rect.right - origin.left, bottom: Math.max(0, rect.bottom - origin.top) };
+      setEdges((prev) => (prev && prev.right === next.right && prev.bottom === next.bottom ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(column);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [column, map]);
+  return edges;
 }
 
 /** Renders floating plugins anchored to map corners */
@@ -207,13 +239,23 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
   const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
   const topLeftBottom = useOverlayBottom(topLeftEl, ctx.mapInstance);
   const slotBottom = useOverlayBottom(slotEl, ctx.mapInstance);
-  const columnBottom = useOverlayBottom(toolColumn, ctx.mapInstance);
+  const column = useColumnEdges(toolColumn, ctx.mapInstance);
   // An empty slot (no chips) ends where it starts.
   const flyoutMinTop = slotBottom > SLOT_TOP_PX ? slotBottom + TOP_GAP_PX : SLOT_TOP_PX;
+  // A short map leaves no room for the bottom-left anchor under the tool
+  // column, so it moves beside the column, under the slot and the top-left
+  // anchor, and a top-left panel leaves room for its folded toggle.
+  const legendBottom = anchorBottom('bottom-left', corner);
+  const legendBeside =
+    !!column && !!corner && (byAnchor['bottom-left']?.length ?? 0) > 0 &&
+    corner.mapHeight - legendBottom - (column.bottom + TOP_GAP_PX) < MIN_PANEL_PX;
+  const flyoutReserve = legendBeside ? legendBottom + FOLDED_TOGGLE_PX + TOP_GAP_PX : EDGE_GAP_PX;
   const flyout = useFlyoutPlacement(
-    topLeftEl, byAnchor['top-left']?.[0]?.id, toolColumn, flyoutMinTop, ctx.mapInstance,
+    topLeftEl, byAnchor['top-left']?.[0]?.id, toolColumn, flyoutMinTop, flyoutReserve, ctx.mapInstance,
   );
-  const leftControlsBottom = Math.max(topLeftBottom, slotBottom, columnBottom);
+  const leftBottom = legendBeside
+    ? Math.max(topLeftBottom, slotBottom)
+    : Math.max(corner?.controlsBottom ?? 0, topLeftBottom, slotBottom, column?.bottom ?? 0);
   // Also clear of the phone layout's panel buttons on the right (`end-2`, 44px + padding).
   const besideColumn = { left: flyout.left, maxWidth: `calc(100% - ${flyout.left + RIGHT_CLEARANCE_PX}px)` };
   return (
@@ -233,14 +275,18 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null }: Pl
         if (plugins.length === 0) return null;
         const className = ANCHOR_POSITIONS[anchor];
         const layout =
-          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner, leftControlsBottom) : null;
+          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner, leftBottom) : null;
         const style = layout
-          ? { bottom: layout.bottom, maxHeight: layout.maxHeight }
+          ? {
+              bottom: layout.bottom,
+              maxHeight: layout.maxHeight,
+              ...(anchor === 'bottom-left' && legendBeside && column ? { left: column.right + CALLOUT_GAP_PX } : {}),
+            }
           : anchor === 'top-left'
             ? {
                 ...besideColumn,
                 top: flyout.top,
-                maxHeight: corner ? Math.max(0, corner.mapHeight - flyout.top - EDGE_GAP_PX) : undefined,
+                maxHeight: corner ? Math.max(0, corner.mapHeight - flyout.top - flyoutReserve) : undefined,
               }
             : undefined;
         return (

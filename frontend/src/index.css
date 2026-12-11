@@ -581,11 +581,18 @@ html [data-sonner-toaster][data-sonner-theme] {
   --map-ctrl-size: 29px;
   top: calc(10px + 3 * var(--map-ctrl-size) + 10px);
   left: 10px;
+  /* On a short map (phone landscape) the column stops above the scale bar and
+   * scrolls; a visible scrollbar would not fit in its width. */
+  max-height: calc(100% - (10px + 3 * var(--map-ctrl-size) + 10px) - 2.5rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
   border-radius: 4px;
   background: var(--background);
   box-shadow: 0 0 0 2px rgb(0 0 0 / 10%);
 }
 .map-tool-column > button {
+  flex-shrink: 0;
   width: var(--map-ctrl-size);
   height: var(--map-ctrl-size);
 }
