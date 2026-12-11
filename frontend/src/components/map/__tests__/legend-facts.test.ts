@@ -1470,6 +1470,22 @@ describe('rule-based colours with range conditions', () => {
     ]);
   });
 
+  it('leaves out the fallback when a conjunct of the filter already requires a rule', () => {
+    const rule = ['in', ['get', 'kind'], ['literal', ['park', 'trail']]];
+    const paint = ['case', rule, '#f00000', '#cccccc'];
+    expect(legendFacts(height(paint, { filter: ['all', rule, ['has', 'name']] as never }))?.classes?.[0].items).toEqual([
+      { color: '#f00000', label: 'park, trail' },
+    ]);
+    expect(legendFacts(height(paint, { filter: ['any', ['all', ['has', 'name'], rule], rule] as never }))?.classes?.[0].items).toHaveLength(1);
+  });
+
+  it('keeps the fallback when a branch of the filter can still reach it', () => {
+    const rule = ['in', ['get', 'kind'], ['literal', ['park', 'trail']]];
+    const paint = ['case', rule, '#f00000', '#cccccc'];
+    expect(legendFacts(height(paint, { filter: ['any', rule, ['has', 'name']] as never }))?.classes?.[0].items).toHaveLength(2);
+    expect(legendFacts(height(paint, { filter: ['all', ['has', 'name'], ['has', 'id']] as never }))?.classes?.[0].items).toHaveLength(2);
+  });
+
   it('keeps a null guard on a column the rule tests no other way', () => {
     const layer = height(['case', ['all', ['!=', ['get', 'a'], null], ['!=', ['get', 'b'], null], ['>=', ['get', 'b'], 5]], '#f00000', '#cccccc']);
     expect(legendFacts(layer)?.classes?.[0].items).toEqual([{ color: '#f00000', label: 'a: ≠ null & b: ≥ 5' }, other('#cccccc')]);

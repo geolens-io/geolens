@@ -554,11 +554,16 @@ function ruleClasses(value: unknown, layer: LegendLayer, config: StyleConfig): L
     }
     items.push({ color, label: parts.join(' & ') });
   }
-  const keeps = Array.isArray(layer.filter) && layer.filter[0] === 'any'
-    ? layer.filter.slice(1).map((entry) => JSON.stringify(entry))
-    : layer.filter == null ? [] : [JSON.stringify(layer.filter)];
-  const onlyRules = keeps.length > 0 && keeps.every((entry) => arms.some((arm) => JSON.stringify(arm.condition) === entry));
-  if (!onlyRules && !isTransparentColor(fallback)) items.push({ color: fallback, other: true });
+  const conditions = new Set(arms.map((arm) => JSON.stringify(arm.condition)));
+  // Whether every feature a filter admits matches an arm: an `any` needs all its branches to, an `all` one of its conjuncts.
+  const onlyRules = (filter: unknown): boolean => {
+    if (filter == null) return false;
+    if (conditions.has(JSON.stringify(filter))) return true;
+    if (!Array.isArray(filter)) return false;
+    if (filter[0] === 'any') return filter.length > 1 && filter.slice(1).every(onlyRules);
+    return filter[0] === 'all' && filter.slice(1).some(onlyRules);
+  };
+  if (!onlyRules(layer.filter) && !isTransparentColor(fallback)) items.push({ color: fallback, other: true });
   return {
     mode: 'categorical',
     target: 'color',
