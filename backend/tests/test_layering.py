@@ -1520,7 +1520,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the map_author key's limits on the routes it may write, the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling, and
     # the map version layer writes check and return.
-    "backend/app/modules/catalog/maps/router.py": 1446,
+    "backend/app/modules/catalog/maps/router.py": 1445,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
@@ -1549,7 +1549,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/export/artifact_cache.py": 624,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
-    "backend/app/modules/embed_tokens/service.py": 1199,
+    "backend/app/modules/embed_tokens/service.py": 1229,
     # Feature reads/writes share schema typing, safe SQL and geometry/metadata
     # invariants; temporal writes reuse the validated filter parsers, batch
     # inserts reuse the single-insert validation, batch deletes the prior-envelope

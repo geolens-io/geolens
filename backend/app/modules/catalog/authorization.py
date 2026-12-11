@@ -709,7 +709,7 @@ async def lock_dataset_rows_for_write(
     db: AsyncSession, dataset: Any, *, raster_asset_cls: Any = None, also: Any = None
 ) -> None:
     """Take the dataset's catalog rows in the house order, then re-check the
-    writer :func:`check_dataset_write_access` admitted, with its 404 or 403.
+    writer :func:`check_dataset_write_access` admitted, with its 404, 403 or 401.
 
     ``also`` is a second dataset whose rows the write references. Both pairs
     are taken in dataset id order, so two writes between the same datasets

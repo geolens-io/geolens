@@ -28,6 +28,7 @@ from app.core.identity import Identity, IdentityRole, IdentitySnapshot
 from app.modules.auth.permissions import (
     account_key_share,
     admitted_capabilities,
+    caller_revoked,
     caller_roles_now,
     get_effective_permissions,
     request_roles,
@@ -211,16 +212,14 @@ class _Committed:
 
 async def recheck_dataset_write_access(db: AsyncSession, dataset: Any) -> None:
     """Re-run ``check_dataset_write_access`` for the writer it admitted, under
-    the dataset's catalog row lock, with the same 404 or 403.
+    the dataset's catalog row lock, with the same 404 or 403, or the 401 of
+    an account that ended since.
 
     The guard reads the record's owner, visibility and status and the
     writer's roles as committed now. Columns this request has changed but not
     flushed are not consulted.
     """
-    from app.modules.catalog.authorization import (
-        DATASET_WRITE_DENIED,
-        check_dataset_write_access,
-    )
+    from app.modules.catalog.authorization import check_dataset_write_access
     from app.modules.catalog.datasets.domain.models import Record
 
     async def enforce(user: Identity, row: Any) -> None:
@@ -229,9 +228,7 @@ async def recheck_dataset_write_access(db: AsyncSession, dataset: Any) -> None:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
             )
         if not row.active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail=DATASET_WRITE_DENIED
-            )
+            raise caller_revoked()
         record = _Committed(
             dataset.record,
             created_by=row.created_by,

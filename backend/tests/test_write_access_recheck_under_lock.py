@@ -212,7 +212,7 @@ async def test_deactivated_owner_is_refused_under_the_lock(
     )
     await test_db_session.commit()
 
-    assert await _refused(lock_catalog_rows_for_write(request_session, dataset)) == 403
+    assert await _refused(lock_catalog_rows_for_write(request_session, dataset)) == 401
 
 
 async def test_recheck_costs_one_query_per_transaction(

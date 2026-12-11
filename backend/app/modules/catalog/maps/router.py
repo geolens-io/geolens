@@ -296,11 +296,6 @@ async def import_map_style_endpoint(
         if inaccessible:
             raise _cannot_access_imported(inaccessible)
         expect_dataset_read(db, user, requested_ids, _cannot_access_imported)
-    terrain_config = (
-        await _readable_terrain(db, user, imported.terrain_config, refuse=False)
-        if imported.terrain_config is not None
-        else None
-    )
     expect_caller_row(db, user)
 
     map_obj = await create_map(
@@ -319,8 +314,6 @@ async def import_map_style_endpoint(
         map_obj.pitch = imported.pitch
     if imported.basemap_style:
         map_obj.basemap_style = imported.basemap_style
-    if imported.terrain_config is not None:
-        map_obj.terrain_config = terrain_config
     if imported.basemap_config is not None:
         map_obj.basemap_config = imported.basemap_config
 
@@ -328,6 +321,12 @@ async def import_map_style_endpoint(
     for layer in imported.layers:
         layer_obj = await add_layer(db, map_obj.id, layer, user=user)
         imported_layer_ids.append(layer_obj.id)
+    if imported.terrain_config is not None:
+        # Read once the import has been judged for the last time: a DEM the
+        # caller can't read is left off the map, not refused.
+        map_obj.terrain_config = await _readable_terrain(
+            db, user, imported.terrain_config, refuse=False
+        )
 
     await audit_emit(
         db,

@@ -10,9 +10,12 @@ Requirements: the docker database must be running with migrations applied.
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,11 +30,13 @@ from app.modules.catalog.maps.models import (
     MapShareToken,
 )
 from app.modules.embed_tokens.models import EmbedToken
+from app.platform.cache import revocation
 from app.processing.raster.models import RasterAsset, VrtGeneration
 from tests.factories import create_dataset
 from tests.test_dataset_group_grants import _new_group
 from tests.test_maps_import_arcgis import _body as _arcgis_body
 from tests.test_maps_import_arcgis import _webmap
+from tests.test_map_share_waits_on_dataset_change import _until_blocked
 from tests.test_maps_og_image import _valid_png_data_uri
 from tests.test_vrt_source_authz_1172 import (
     _create_raster_dataset,
@@ -300,6 +305,67 @@ async def test_a_caller_demoted_when_the_write_is_judged_again_is_refused(
 
     assert judged(), "the write was never judged after its locks"
     assert response.status_code == refusal, response.text
+    assert await _catalog() == before
+
+
+# Each embed token write, on the staged map's token, and the rows it changes
+# besides its map: the token, and the revocation generation it advances. A
+# mint held its map's tokens before it was first judged after its locks.
+_EMBED_WRITES = {
+    **{
+        name: ROUTE_CASES[name]
+        for name in (
+            "update_embed_token_endpoint",
+            "revoke_embed_token_endpoint",
+            "bulk_revoke",
+        )
+    },
+    "create_embed_token_endpoint": lambda s: (
+        "POST",
+        f"/maps/{s['map']}/embed-tokens/",
+        {"name": "replacement"},
+    ),
+}
+_EMBED_WAITS = [
+    (route, held)
+    for route in sorted(_EMBED_WRITES)
+    for held in ("token", "generation")
+    if (route, held) != ("create_embed_token_endpoint", "token")
+]
+
+
+@pytest.mark.parametrize(("route", "held"), _EMBED_WAITS)
+async def test_an_embed_token_write_is_judged_after_it_waits_on_a_row_it_changes(
+    client: AsyncClient,
+    people: dict,  # noqa: F811
+    stage: dict,
+    route: str,
+    held: str,
+) -> None:
+    admin_headers, admin_id = people["admin"]
+    method, url, body = _EMBED_WRITES[route](stage)
+    before = await _catalog()
+    row = (
+        select(EmbedToken.id)
+        .where(EmbedToken.id == uuid.UUID(stage["embed_token"]))
+        .with_for_update()
+        if held == "token"
+        else sa.text(f"SELECT 1 FROM {revocation._TABLE} FOR UPDATE")
+    )
+
+    async with db_module.async_session() as holder:
+        await holder.execute(row)
+        write = asyncio.create_task(
+            client.request(method, url, json=body, headers=admin_headers)
+        )
+        try:
+            await _until_blocked(holder, write)
+            await holder.execute(_deactivate(admin_id))
+        finally:
+            await holder.commit()
+        response = await write
+
+    assert response.status_code == 401, response.text
     assert await _catalog() == before
 
 

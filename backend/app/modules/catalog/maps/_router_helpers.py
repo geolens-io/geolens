@@ -466,6 +466,10 @@ async def _readable_terrain(
     Otherwise this answers 403, or returns None with ``refuse=False``. A DEM
     that doesn't exist is treated the same way, so the answer doesn't tell the
     caller whether a dataset it can't read exists.
+
+    The DEM's row is not held. A refusing caller's write is judged on it
+    again once it has waited on the rows it changes; a caller that passes
+    ``refuse=False`` calls this after that wait instead.
     """
     if isinstance(terrain_config, dict):
         dem_id = terrain_config.get("source_dataset_id")
@@ -481,9 +485,8 @@ async def _readable_terrain(
     if parsed is not None and parsed in await bulk_check_dataset_access(
         db, [parsed], user, await get_user_roles(db, user)
     ):
-        # The DEM's row is not held, so the write is judged on it again once
-        # it has waited on the rows it changes.
-        expect_dataset_read(db, user, [parsed], _terrain_refusal)
+        if refuse:
+            expect_dataset_read(db, user, [parsed], _terrain_refusal)
         return terrain_config
     if not refuse:
         return None

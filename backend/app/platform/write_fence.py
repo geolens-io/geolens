@@ -154,8 +154,9 @@ class WriteScope:
     def holds(self, kind: str, ids: Iterable[uuid.UUID]) -> bool:
         return set(ids) <= self.held[kind]
 
-    def _forget_requirements(self) -> None:
-        self.caller = self.caller_id = self.admission = None
+    def _forget_requirements(self, *, caller: bool = True) -> None:
+        if caller:
+            self.caller = self.caller_id = self.admission = None
         self.map_edits.clear()
         self.map_reads.clear()
         self.dataset_reads.clear()
@@ -164,15 +165,18 @@ class WriteScope:
         self.public = self.caller_row = False
 
     def _forget_maps(self, map_ids: set[uuid.UUID]) -> None:
-        """Drop what was recorded about maps a rollback took back."""
+        """Drop what was recorded about maps a rolled-back savepoint made."""
         self.map_edits -= map_ids
         self.map_reads -= map_ids
         self.created_maps -= map_ids
 
     def _transaction_ended(self, *, committed: bool) -> None:
-        if committed:
-            self._forget_requirements()
-        self._forget_maps(set(self.created_maps))
+        # A rollback keeps the caller: the account it was admitted as is
+        # expired by then, and its admission facts can't be read again. What
+        # the transaction asked of the caller goes with it either way, so
+        # the next one on this session is judged for its own writes only.
+        self._forget_requirements(caller=committed)
+        self.created_maps.clear()
         self.locks = 0
         self.judged = self.standing = None
         self.caller_row_held = False

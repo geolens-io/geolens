@@ -18,7 +18,6 @@ from app.modules.catalog.authorization import (
     apply_map_visibility_filter,
     apply_visibility_filter,
     check_map_access,
-    get_user_roles,
 )
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
 from app.modules.catalog.maps.models import Map, MapLayer
@@ -46,6 +45,7 @@ from app.modules.catalog.maps.removed_layer_ids import refuse_removed_layer_ids
 from app.modules.catalog.maps.sharing import readable_thumbnail_urls
 from app.modules.catalog.maps.service_layers import (
     MAP_WRITE_DENIED,
+    _MAP_BUSY,
     bulk_check_dataset_access,
     lock_layer_move_ends,
     lock_map_layers,
@@ -784,32 +784,15 @@ async def _generate_fork_name(
         n += 1
 
 
-async def _readable_terrain_source(
-    session: AsyncSession, terrain_config: object, user: Identity
-) -> set[uuid.UUID]:
-    """The DEM ``terrain_config`` names, when it is a dataset ``user`` reads
-    now; an id naming no dataset stays on a copy as a missing source."""
-    source = (
-        terrain_config.get("source_dataset_id")
-        if isinstance(terrain_config, dict)
-        else None
-    )
-    dem_id = _coerce_uuid(source)
-    if dem_id is None:
-        return set()
-    return await bulk_check_dataset_access(
-        session, [dem_id], user, await get_user_roles(session, user)
-    )
-
-
 async def duplicate_map(
     session: AsyncSession,
     map_id: uuid.UUID,
     user: Identity,
 ) -> tuple[Map, list[LayerRow], str | None, str | None, int]:
     """Deep-copy a map with RBAC-filtered layers. The copy is judged again
-    once it holds the datasets its layers reference (``recheck_after_locks``).
-    Does NOT commit.
+    once it holds the source map's key and the datasets its layers reference
+    (``recheck_after_locks``); a source held by another write for the request
+    budget answers 409. Does NOT commit.
 
     Returns the 4-tuple shape from ``get_map_with_layers`` plus
     ``excluded_layer_count`` appended:
@@ -824,6 +807,17 @@ async def duplicate_map(
     user_roles = await check_map_access(session, source, user)
     expect_map_read(session, user, source.id)
     expect_caller_row(session, user)
+    # The copy's `forked_from` key waits on an asset write or a delete that
+    # holds the source's row, so the key is taken here, ahead of the datasets
+    # as every map write takes them. A source deleted meanwhile is judged gone.
+    await bounded_row_lock(
+        session,
+        select(Map.id)
+        .where(Map.id == source.id)
+        .with_for_update(read=True, key_share=True),
+        message=_MAP_BUSY,
+        lock_timeout=REQUEST_LOCK_TIMEOUT,
+    )
 
     fork_name = await _generate_fork_name(session, source.name, user.id)
 
@@ -846,16 +840,15 @@ async def duplicate_map(
     # meanwhile is left out like one the caller can't read.
     accessible_ids &= await lock_layer_move_ends(session, accessible_ids)
     expect_dataset_read(session, user, accessible_ids)
+    await recheck_after_locks(session)
+    # The DEM's row is not held, so it is read once the copy has nothing left
+    # to wait on.
     terrain_config = project_terrain_config(
         source.terrain_config,
         await terrain_dataset_ids_visible_to(
             session, source.terrain_config, accessible_ids, user
         ),
     )
-    expect_dataset_read(
-        session, user, await _readable_terrain_source(session, terrain_config, user)
-    )
-    await recheck_after_locks(session)
     copied_layers = {
         layer.id: uuid.uuid4() for layer in layers if layer.dataset_id in accessible_ids
     }

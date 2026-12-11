@@ -39,8 +39,11 @@ from app.modules.catalog.datasets.domain.models import (
 )
 from app.modules.catalog.authorization import lock_dataset_rows_for_write
 from app.modules.catalog.datasets.domain.service import get_dataset
+from app.modules.catalog.maps import manifest_apply, service_crud
+from app.modules.catalog.maps._router_helpers import _readable_terrain
 from app.modules.catalog.maps.models import Map, MapGroupGrant
 from app.modules.catalog.write_recheck import ACCOUNT_BUSY
+from app.modules.embed_tokens.models import EmbedToken
 from app.platform import catalog_locks
 from app.platform.jobs.models import IngestJob
 from app.platform.record_audience import PUBLIC_VISIBILITY_DENIED
@@ -66,7 +69,9 @@ from tests.test_vrt_source_authz_1172 import (
 from tests.write_recheck_races import (  # noqa: F401 - fixtures
     _commit,
     _deactivate,
+    _transfer_map,
     _move_to_role,
+    _then,
     at_recheck,
     people,
 )
@@ -277,17 +282,130 @@ async def test_a_terrain_binding_to_a_dem_made_private_meanwhile_is_refused(
     )
     dem_id, record_id = dem.id, dem.record_id
     map_id = await _map(client, owner_headers)
-    terrain = {"enabled": True, "source_dataset_id": str(dem_id), "exaggeration": 1.0}
 
     judged = at_recheck(_make_private(record_id))
     resp = await client.put(
-        f"/maps/{map_id}", json={"terrain_config": terrain}, headers=owner_headers
+        f"/maps/{map_id}",
+        json={"terrain_config": _terrain(dem_id)},
+        headers=owner_headers,
     )
 
     assert judged()
     assert resp.status_code == 403, resp.text
     assert not await test_db_session.scalar(
         select(Map.terrain_config).where(Map.id == map_id)
+    )
+
+
+def _terrain(dem_id: uuid.UUID) -> dict:
+    return {"enabled": True, "source_dataset_id": str(dem_id), "exaggeration": 1.0}
+
+
+async def test_a_style_import_leaves_off_a_dem_made_private_meanwhile(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+    at_recheck,  # noqa: F811
+) -> None:
+    """An import drops a terrain binding its caller can't read, whenever the
+    DEM stopped being readable; only a create or an update is refused."""
+    owner_headers, _ = people["owner"]
+    dem = await create_dataset(
+        test_db_session, created_by=people["target"], visibility="public"
+    )
+    style = {
+        "version": 8,
+        "sources": {},
+        "layers": [],
+        "metadata": {"geolens": {"terrain_config": _terrain(dem.id)}},
+    }
+
+    judged = at_recheck(_make_private(dem.record_id))
+    resp = await client.post("/maps/import", json=style, headers=owner_headers)
+
+    assert judged()
+    assert resp.status_code == 201, resp.text
+    imported = resp.json()["map"]
+    assert imported["terrain_config"] is None
+    assert not await test_db_session.scalar(
+        select(Map.terrain_config).where(Map.id == uuid.UUID(imported["id"]))
+    )
+
+
+async def test_a_dem_read_without_refusal_is_not_asked_of_a_later_judgement(
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+) -> None:
+    _, owner_id = people["owner"]
+    dem = await create_dataset(
+        test_db_session, created_by=people["target"], visibility="public"
+    )
+    terrain, record_id = _terrain(dem.id), dem.record_id
+
+    async with db_module.async_session() as session:
+        owner = await session.get(User, owner_id)
+        write_recheck.expect_caller_row(session, owner)
+        assert await _readable_terrain(session, owner, terrain, refuse=False)
+        await _commit(_make_private(record_id))
+
+        await write_recheck.recheck_after_locks(session)
+
+
+async def test_a_copy_leaves_off_a_dem_made_private_meanwhile(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+    at_recheck,  # noqa: F811
+) -> None:
+    owner_headers, _ = people["owner"]
+    dem = await create_dataset(
+        test_db_session, created_by=people["target"], visibility="public"
+    )
+    source = await _map(client, owner_headers)
+    bound = await client.put(
+        f"/maps/{source}",
+        json={"terrain_config": _terrain(dem.id)},
+        headers=owner_headers,
+    )
+    assert bound.status_code == 200, bound.text
+
+    judged = at_recheck(_make_private(dem.record_id))
+    resp = await client.post(f"/maps/{source}/duplicate/", headers=owner_headers)
+
+    assert judged()
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["terrain_config"] is None
+    assert not await test_db_session.scalar(
+        select(Map.terrain_config).where(Map.forked_from == source)
+    )
+
+
+async def test_a_copy_that_waits_on_its_source_is_judged_after_the_wait(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+    patient_locks: None,
+) -> None:
+    """The copy names its source, so it waits for a write that holds the
+    source's row, and is judged on the caller as they stand after it."""
+    owner_headers, owner_id = people["owner"]
+    source = await _map(client, owner_headers)
+
+    async with db_module.async_session() as holder:
+        await holder.execute(select(Map.id).where(Map.id == source).with_for_update())
+        copy = asyncio.create_task(
+            client.post(f"/maps/{source}/duplicate/", headers=owner_headers)
+        )
+        try:
+            await _until_blocked(holder, copy)
+            await holder.execute(_deactivate(owner_id))
+        finally:
+            await holder.commit()
+        resp = await copy
+
+    assert (resp.status_code, resp.json()["detail"]) == (401, _REVOKED), resp.text
+    assert not await test_db_session.scalar(
+        select(Map.id).where(Map.forked_from == source)
     )
 
 
@@ -338,6 +456,7 @@ def patient_locks(monkeypatch: pytest.MonkeyPatch) -> None:
     test has seen the request wait and let it go."""
     monkeypatch.setattr(catalog_locks, "REQUEST_LOCK_TIMEOUT", "60s")
     monkeypatch.setattr(write_recheck, "REQUEST_LOCK_TIMEOUT", "60s")
+    monkeypatch.setattr(service_crud, "REQUEST_LOCK_TIMEOUT", "60s")
 
 
 async def test_a_share_that_waits_on_its_sharers_account_sees_the_deactivation(
@@ -628,6 +747,40 @@ async def public_unrestricted(client: AsyncClient):
         await RESTRICT_PUBLIC_VISIBILITY.reset(session)
 
 
+async def test_an_embed_token_leaves_out_no_dataset_withdrawn_from_its_minter_meanwhile(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+    at_recheck,  # noqa: F811
+    public_unrestricted: None,
+) -> None:
+    """A token's scope is the datasets its minter can see once the mint has
+    waited on its rows; one withdrawn meanwhile refuses the mint, unnamed."""
+    owner_headers, _ = people["owner"]
+    dataset = await create_dataset(
+        test_db_session, created_by=people["target"], visibility="public"
+    )
+    map_id = await _map(client, owner_headers)
+    added = await client.post(
+        f"/maps/{map_id}/layers",
+        json={"dataset_id": str(dataset.id)},
+        headers=owner_headers,
+    )
+    assert added.status_code == 201, added.text
+
+    judged = at_recheck(_make_private(dataset.record_id))
+    resp = await client.post(
+        f"/maps/{map_id}/embed-tokens/", json={"name": "embed"}, headers=owner_headers
+    )
+
+    assert judged()
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["datasets"] == []
+    assert not await test_db_session.scalar(
+        select(EmbedToken.id).where(EmbedToken.map_id == map_id)
+    )
+
+
 async def test_public_visibility_restricted_meanwhile_keeps_a_map_from_going_public(
     client: AsyncClient,
     test_db_session: AsyncSession,
@@ -858,3 +1011,38 @@ async def test_a_port_without_the_missing_read_keyword_still_removes_a_vrt_sourc
     assert await test_db_session.scalar(
         select(IngestJob.id).where(IngestJob.dataset_id == vrt)
     ), resp.text
+
+
+async def test_a_manifest_map_refused_at_the_judgement_does_not_refuse_the_next(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each map of a manifest is its own transaction, judged for what it
+    needs: the first map, handed to another owner meanwhile, is not asked of
+    the second."""
+    editor, _ = await _person(client, test_db_session, admin_auth_header)
+    dataset_id = await _manifest_dataset(test_db_session, editor.id)
+    stem = f"recheck-{uuid.uuid4().hex[:8]}"
+    maps = [
+        _manifest_map(f"{stem}-{name}", _manifest_layer(dataset_id=str(dataset_id)))
+        for name in ("a", "b")
+    ]
+    created = (await _apply(test_db_session, editor, *maps)).maps
+    assert [result.action for result in created] == ["create", "create"]
+
+    # Handed over once the publisher is found to own it, before its row is held.
+    monkeypatch.setattr(
+        manifest_apply,
+        "check_map_ownership",
+        _then(
+            manifest_apply.check_map_ownership,
+            _transfer_map(created[0].map_id, people["target"]),
+        ),
+    )
+    first, second = (await _apply(test_db_session, editor, *maps)).maps
+
+    assert (first.action, first.map_id) == ("error", None), first
+    assert (second.action, second.map_id) == ("update", created[1].map_id), second
