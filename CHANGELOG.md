@@ -13,26 +13,31 @@ and releases use semantic versioning.
 `catalog.cache_generations` table. 0113 makes user names and emails unique
 regardless of letter case. If two accounts already differ only in case, 0113
 stops the upgrade, lists them and leaves the database as 1.36 left it;
-`UPGRADING.md` has a query to run first. Instances still on 1.36.0 keep serving
-while the migrations run. `EXTENSION_API_VERSION` moves from 29 to 31. Publish
+`UPGRADING.md` has a query to run first. In a rolling upgrade, instances still
+on 1.36.0 keep serving while the migrations run; sign-ups and account changes
+wait while 0113 builds its indexes. `scripts/upgrade.sh` stops the API and the
+worker first, as before. `EXTENSION_API_VERSION` moves from 29 to 31. Publish
 manifest version 2 is still a preview and may change in any release; version 1
 is stable.
 
 REST contract changes, each described below: a GeoJSON export that names no
 `target_crs` is WGS 84; OGC API Records search no longer returns collection
 records; a map, layer, sharing, dataset, record, collection or story write
-whose caller's account, session or API key ended while it waited answers 401,
-and one that names its caller answers 409 while another change holds that
-account; a map copy answers 409 while a delete, ownership transfer or image
-write holds its source map; a GET that waits on an embedding provider or an
-export build answers 401 when its caller's account, session or key ended
+whose caller's account, session or API key ended while it waited answers 401; a
+map, layer or sharing write whose caller lost a permission meanwhile answers
+403; a write that stores a row naming its caller, such as a new map, a share
+link or a VRT change, answers 409 while another change holds that account; a
+map copy answers 409 while a delete, ownership transfer or image write holds
+its source map; a GET that waits on an embedding provider, an export build or a
+catalog feed answers 401 when its caller's account, session or key ended
 meanwhile; an OGC items page answers the retryable 503 when its table was
 replaced after the request began; the files of a public, published 3D Tiles
 tileset or COPC point cloud may be kept by shared caches; a manifest update of
 a dataset that reads a registered table is refused at apply; and in manifest
 version 2, `publication` is optional on an update (`A022`) and required on a
 create (`A021`), and an update that changes only sharing answers with a job that
-has already completed. The flat `token` request field is deprecated and is
+has already completed, unless an earlier run of that dataset is held for
+review. The flat `token` request field is deprecated and is
 refused from 2027-03-12.
 
 The upgrade steps, and the notes for overlay authors, are in `UPGRADING.md`.
@@ -45,6 +50,7 @@ The upgrade steps, and the notes for overlay authors, are in `UPGRADING.md`.
 
 ### Changed
 
+- The bundled TiTiler image moves from 2.4.1 to 2.5.1.
 - TiTiler no longer sets `MALLOC_ARENA_MAX=2` by default, and `TITILER_MALLOC_ARENA_MAX` is no longer read. Measured on TiTiler 2.4.1, the cap made a worker's memory grow faster under tile load (+148 MB against +86 to 118 MB uncapped over 2,880 distinct tiles). Operators who want a cap can set `MALLOC_ARENA_MAX` on the `titiler` service in a compose override file.
 - `make sdks-check` now also fails on an untracked file under `sdks/`, so a regenerated SDK file that was never committed no longer passes. The `download-cog-token` e2e spec, which never ran because nothing set its dataset, is removed. Backend tests cover the server-side download-token checks, but the browser flow (the page mints a download token and the COG URL carries it) no longer has an end-to-end check. `scripts/README.md` now lists the scripts it was missing.
 - A CDN or other shared cache may now keep the files of a public, published 3D Tiles tileset or COPC point cloud. Before, they answered `Cache-Control: private, no-cache` to everyone. A COPC file, whole or by range, now answers `public, max-age=3600, s-maxage=60`, and a tileset's files answer `public, no-cache`, since a replacement publish serves new files under the same URLs. Any other dataset keeps `private, no-cache`, and so does a read with `api_key` in its query, a read the permission extension would refuse an anonymous caller, and, under such an extension, a read carrying an API key. After a dataset turns private, a shared cache can keep serving a COPC file's ranges for up to 60 seconds, and a browser can keep serving the ranges it already fetched for up to an hour. A COPC read answered from either cache writes no `dataset.pointcloud_read` audit row. A dataset's quicklook follows the same rule: under a permission extension that refuses anonymous callers, or with `api_key` in its query, it now answers `private, no-store` where it used to be public.
@@ -66,8 +72,9 @@ The upgrade steps, and the notes for overlay authors, are in `UPGRADING.md`.
   state. Its session is read-only. A request that waits on an embedding
   provider or an export build reads the caller's roles again afterwards, and
   answers 401 when the account, session or API key ended during the wait. The
-  tile routes read as before. Search, facets, Records, STAC, DCAT and
-  collection cache entries, and the cached settings that decide access, are
+  tile, export, job status and OAuth sign-in routes read as before. Search,
+  facets, Records, STAC, DCAT and collection cache entries, and the cached
+  settings that decide access, are
   keyed by a generation that advances right after each committed catalog or
   settings write. Once it has advanced, an entry built before the write is no
   longer served, with or without `REDIS_URL`. A write made by an instance
@@ -130,7 +137,7 @@ The upgrade steps, and the notes for overlay authors, are in `UPGRADING.md`.
 - The Actions column on the Published Maps and Users admin pages stays pinned at the end edge while the table scrolls, so row actions are reachable on tablets and at 1440 px. Revoke on Published Maps is an icon button named after its map, and long map names are truncated.
 - A dataset page's stat tiles wrap a long value, such as "14 minutes ago" on a tablet, instead of cutting it off.
 - Generated download rows on a dataset's Access tab (for example "KML Download") are titled in the interface language. Button names and saved file names are unchanged.
-- In publish manifest version 2 (still a preview), republishing a dataset with only a new `visibility` or `groups` no longer imports its data again. The apply publishes the new sharing itself, with the same checks and publish key limits an update's job applies, and answers `update` with a job that has already completed. Before, any change to an entry's sharing imported the data again, and a publish key was refused a raster with error `A054`, so a desktop client that resends a map's sharing failed on every raster in it. Datasets published before this release are matched too. A change to anything else in the entry still imports the data.
+- In publish manifest version 2 (still a preview), republishing a dataset with only a new `visibility` or `groups` no longer imports its data again. The apply publishes the new sharing itself, with the same checks and publish key limits an update's job applies, and answers `update` with a job that has already completed. When a run of that dataset is held for review, the entry is queued and imported as before. Before, any change to an entry's sharing imported the data again, and a publish key was refused a raster with error `A054`, so a desktop client that resends a map's sharing failed on every raster in it. Datasets published before this release are matched too. A change to anything else in the entry still imports the data.
 - In the map builder, the Measure panel and other top-left plugin panels no longer cover the zoom buttons. They now start to the right of them and below the coordinate readout. The readout hides while the map column is under 360 px, where it would run into the zoom buttons.
 - The map legend now lists a class for each rule of a rule-based colour, such as the QGIS plugin's or GeoLibre's rule styles, named from its condition ("10 – 20", "≥ 50", "type: park"), followed by the fallback colour, and keeps a null test that no other test on that column covers. Before, a colour `case` with range or multi-column conditions listed no classes.
 - A server-clustered point layer whose filter can't be sent with its cluster tiles now draws plain points under that filter. Before, its bubbles counted points the filter hides. That covers a filter with no CQL2 form (such as the empty `any` the QGIS plugin sends for a layer QGIS never draws), a value that doesn't match its column's type, a property outside the dataset's tile columns, and a filter past the route's size limits. A filter on a property outside the tile columns can't match on it, so the layer shows none of its points, or all of them for a negated test.
@@ -146,7 +153,7 @@ The upgrade steps, and the notes for overlay authors, are in `UPGRADING.md`.
 - A graduated style's colour for features with no value (`nullColor`) now survives style export and import and a manifest publish.
 - The dataset page's Access tab no longer puts a download button on GeoLens's own API rows, such as the OGC API Features items link. It saved one page of items as `OGC API Features.geojson`, which is not the dataset. Those rows keep their copy button, the export rows still download the whole dataset, and an external service row you added by hand keeps its open link.
 - The map builder's line Pattern control no longer shows Solid for a line whose dash pattern matches none of the presets. It shows Custom and leaves the pattern as it is until you pick a preset.
-- The legend now describes maps published from GeoLibre the way they draw. Colour classes are titled with the field they colour, not the field that sizes the points. Categorized and graduated line layers list their classes with line swatches. Rule-based layers whose rules each test one field for one value list each rule's colour and label, plus the fallback colour when some features get it. Points sized continuously by a field get a size section with a circle and the value at each end of the scale. Rules with other conditions still list no classes.
+- The legend now describes maps published from GeoLibre the way they draw. Colour classes are titled with the field they colour, not the field that sizes the points. Categorized and graduated line layers list their classes with line swatches. Rule-based layers whose rules each test one field for one value list each rule's colour and label, plus the fallback colour when some features get it. Points sized continuously by a field get a size section with a circle and the value at each end of the scale.
 - Each Download and Copy URL button on a dataset's Access tab now names the row it belongs to ("Download GeoParquet", "Copy GeoParquet URL"), and Change History shows a readable label for refresh, upload, feature-edit and export events instead of the raw event name.
 - Map messages from a publish manifest apply or dry run, such as `A056` (a layer's dataset isn't shared with the map's audience), now name a layer by its name in the layer list, and by its manifest key only when it has none. They used to print the key, for example "Layer qgis-22d0...".
 - Dashed lines now draw dashed in the map legend, and a deleted dataset no longer reappears in the catalog on the next visit.
