@@ -509,6 +509,7 @@ jobs:
               - 'README.de.md'
               - 'README.es.md'
               - 'README.fr.md'
+              - 'README.zh.md'
               - 'EDITIONS.md'
               - 'SUPPORT.md'
               - 'scripts/**'

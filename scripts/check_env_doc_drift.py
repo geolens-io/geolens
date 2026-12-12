@@ -138,6 +138,7 @@ SCRIPT_DOC_FILES = (
     "README.de.md",
     "README.es.md",
     "README.fr.md",
+    "README.zh.md",
     "UPGRADING.md",
     "EDITIONS.md",
     "SUPPORT.md",
