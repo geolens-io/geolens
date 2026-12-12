@@ -1,15 +1,8 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
-const SHOWCASE_MAP_NAMES = [
-  'Restless Earth',
-  'The Matterhorn in 3D',
-  'Manhattan: A Century of Skyline',
-  'Hurricane Alley: Major Atlantic Storms Since 1950',
-  'Hurricane Exposure: Which Coasts the Major Storms Reach',
-  'Everything That Fell From the Sky',
-  'New York From Orbit: Sentinel-2 by Reference',
-  'City in Shade: Tree Cover Change, 2010-2017',
-] as const;
+import { OPTIONAL_SHOWCASE_MAP_NAMES, SHOWCASE_MAP_NAMES } from './showcase-smoke-shared';
+
+const DEMO_MAP_NAMES = [...SHOWCASE_MAP_NAMES, ...OPTIONAL_SHOWCASE_MAP_NAMES];
 
 const CLOUDFLARE_BEACON =
   /^https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js(?:\/|$)/;
@@ -248,7 +241,7 @@ test.describe('live demo read-only smoke', () => {
 
     const routes = [
       { path: '/', loaded: () => page.getByTestId('search-result-card').first() },
-      { path: '/maps', loaded: () => page.getByRole('link', { name: SHOWCASE_MAP_NAMES[0], exact: true }) },
+      { path: '/maps', loaded: () => page.getByRole('link', { name: DEMO_MAP_NAMES[0], exact: true }) },
       { path: '/collections', loaded: () => page.getByRole('link', { name: 'Human World' }) },
       { path: '/login', loaded: () => page.getByRole('button', { name: 'Sign in with GitHub' }) },
     ];
@@ -275,9 +268,9 @@ test.describe('live demo read-only smoke', () => {
 
     // Anonymous listing already excludes private/internal maps, so any
     // showcase name missing here is a map the public visitor cannot see.
-    const showcaseMaps = maps.filter((m) => (SHOWCASE_MAP_NAMES as readonly string[]).includes(m.name));
+    const showcaseMaps = maps.filter((m) => DEMO_MAP_NAMES.includes(m.name));
     const foundNames = showcaseMaps.map((m) => m.name);
-    for (const name of SHOWCASE_MAP_NAMES) {
+    for (const name of DEMO_MAP_NAMES) {
       expect(foundNames, `${name} is missing from the public gallery listing`).toContain(name);
     }
 
@@ -358,7 +351,7 @@ test.describe('live demo read-only smoke', () => {
     }
   });
 
-  for (const name of SHOWCASE_MAP_NAMES) {
+  for (const name of DEMO_MAP_NAMES) {
     test(`catalog opens a data-ready map: ${name}`, async ({ page }, testInfo) => {
       const diagnostics = observeBrowser(page);
 
