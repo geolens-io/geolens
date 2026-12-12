@@ -51,7 +51,10 @@ branch.
 GeoLens aims to avoid gratuitous breaking changes. When a breaking change is
 necessary, it is called out in [CHANGELOG.md](CHANGELOG.md), and — where
 feasible — announced at least one minor release ahead of the change so operators
-have time to adapt.
+have time to adapt. A deprecated REST API route or field, map or dashboard JSON
+form, stable publish manifest version, or CLI command or flag keeps working for
+the later of the next minor release and 90 days. The changelog gives its removal
+date under **Deprecated**.
 
 ## Roadmap and priorities
 

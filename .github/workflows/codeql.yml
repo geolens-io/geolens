@@ -85,7 +85,9 @@ jobs:
       #
       # Skipped on pull_request: a PR analysis reports against the PR, so there
       # is nothing on the default branch for it to dismiss, and the repo-wide
-      # alerts it would otherwise reach do not belong to the PR's code.
+      # alerts it would otherwise reach do not belong to the PR's code. The
+      # action takes no ref, so a PR run would match its SARIF against main's
+      # alerts and could reopen them.
       - name: Dismiss alerts suppressed in source
         if: matrix.language == 'python' && github.event_name != 'pull_request'
         uses: advanced-security/dismiss-alerts@a18f986bdb40edba0dd7a74382c15d4a3d50a1c8  # v2.0.3

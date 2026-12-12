@@ -138,6 +138,7 @@ SCRIPT_DOC_FILES = (
     "README.de.md",
     "README.es.md",
     "README.fr.md",
+    "README.zh.md",
     "UPGRADING.md",
     "EDITIONS.md",
     "SUPPORT.md",
@@ -153,9 +154,13 @@ SCRIPT_DOC_FILES = (
 # use (`./scripts/restore.sh`), so it must match; the lookbehind then runs
 # against the character before that prefix, which keeps a URL path such as
 # https://example.test/scripts/foo.py from being resolved repo-relative.
+#
+# ASCII mode lets the closing `\b` match when Chinese text follows the path with
+# no space between them.
 SCRIPT_REF_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])(?:\./)?scripts/((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+"
-    r"(?:\.[A-Za-z0-9_-]+)+)\b"
+    r"(?:\.[A-Za-z0-9_-]+)+)\b",
+    re.ASCII,
 )
 
 

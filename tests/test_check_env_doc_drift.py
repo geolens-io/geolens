@@ -309,6 +309,12 @@ class ComposeSettingsGateTest(unittest.TestCase):
         self.assertEqual(self.errors(COMPLETE_ENV, extra=extra), [])
 
 
+class ScriptReferenceTest(unittest.TestCase):
+    def test_reads_a_path_with_chinese_text_on_both_sides(self) -> None:
+        found = load_gate().SCRIPT_REF_RE.findall("执行scripts/install.sh后继续")
+        self.assertEqual(found, ["install.sh"])
+
+
 class RepositoryGateTest(unittest.TestCase):
     def test_repository_compose_files_pass(self) -> None:
         gate = load_gate()

@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "docs-contract.json"
-READMES = ["README.md", "README.de.md", "README.es.md", "README.fr.md"]
+READMES = ["README.md", "README.de.md", "README.es.md", "README.fr.md", "README.zh.md"]
 
 errors: list[str] = []
 

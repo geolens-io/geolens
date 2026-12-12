@@ -69,6 +69,8 @@ docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRO
   uv run pytest -o cache_dir=/app/staging/.pytest_cache tests/test_auth.py   # Run a single test file
 ```
 
+For any change under `backend/`, also run `make backend-gates` on the host. It runs the structural tests for access control, URL fetching, locking and module layering, which need uv but no database.
+
 Backend tests live under `backend/tests/` as a flat directory of `test_*.py` files (no `unit/` or `api/` subdirectories). Coverage thresholds are configured in `backend/pyproject.toml`.
 
 **Frontend:**
@@ -113,6 +115,7 @@ cd backend && uv run ruff check . && uv run ruff format --check .
 # Frontend
 docker compose exec frontend npx eslint src/
 docker compose exec frontend npm run typecheck
+docker compose exec frontend npm run knip   # unused files, exports and dependencies
 ```
 
 ## Commit Messages
@@ -196,7 +199,7 @@ For the following, open an issue or comment on the existing one and wait for a m
 
 - A change to the extension Protocols or registry contracts ([Product](../AGENTS.md#product)).
 - A migration that drops or renames a column or table, narrows a column, or could lose existing data ([Code Review Rules](../AGENTS.md#code-review-rules)).
-- A change that breaks callers of the REST API, the map or dashboard JSON that clients write, or CLI commands and flags, and any change to what the OGC API, STAC, DCAT or tile endpoints return other than a fix that brings them closer to their specification ([Product](../AGENTS.md#product)).
+- A change that breaks callers of the REST API, the map or dashboard JSON that clients write, stable publish manifest versions, or CLI commands and flags, and any change to what the OGC API, STAC, DCAT or tile endpoints return other than a fix that brings them closer to their specification ([Product](../AGENTS.md#product)).
 - A new outbound call, which needs an admin opt-in and a row in [EGRESS.md](../EGRESS.md), or a wider default CSP ([Product](../AGENTS.md#product)).
 - Access control, SSRF and GDAL handling, or credentials ([Security](../AGENTS.md#security), Rules 1 to 3). If the change fixes a vulnerability, report it privately as described below instead of opening an issue.
 - A new dependency ([Working Principles](../AGENTS.md#working-principles)).

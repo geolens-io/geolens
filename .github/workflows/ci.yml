@@ -295,6 +295,9 @@ jobs:
               # reads this spec by literal path to pin the S08 test block; the
               # 'e2e' filter alone does not trigger Backend Tests.
               - 'e2e/sec-audit.spec.ts'
+              # test_seed_showcase_pins_1607.py checks these map names against
+              # the seeder.
+              - 'e2e/showcase-smoke-shared.ts'
               # repo-root scripts that backend tests read by literal
               # path. Without them, a change to backup-entrypoint.sh would skip its
               # own regression test (test_backup_staging_tar_skew.py): the backup
@@ -506,6 +509,7 @@ jobs:
               - 'README.de.md'
               - 'README.es.md'
               - 'README.fr.md'
+              - 'README.zh.md'
               - 'EDITIONS.md'
               - 'SUPPORT.md'
               - 'scripts/**'
