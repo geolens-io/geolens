@@ -627,6 +627,16 @@ describe('DEM type icon', () => {
   });
 });
 
+describe('table type icon', () => {
+  it('shows a table glyph, not a polygon swatch', () => {
+    const { container } = render(
+      <StackRow {...defaultProps({ layer: makeLayer({ dataset_record_type: 'table', dataset_geometry_type: null }) })} />,
+    );
+    expect(container.querySelector('.lucide-table-2')).not.toBeNull();
+    expect(container.querySelector('polygon')).toBeNull();
+  });
+});
+
 describe('Add to group sub-flow', () => {
   function makeGroupProps() {
     return {

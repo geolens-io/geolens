@@ -64,6 +64,21 @@ describe('ReportProblemHost', () => {
     expect(screen.getByText('1')).toBeInTheDocument();
   });
 
+  it('takes its right offset from the page it floats over', async () => {
+    render(<ReportProblemHost />);
+    pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
+    const button = await screen.findByRole('button', { name: /report a problem/i });
+    expect(button).toHaveClass('[@media(min-height:32rem)]:right-[var(--report-button-right,1rem)]');
+  });
+
+  it('keeps its corner in a window too short for the builder rail to hold it', async () => {
+    render(<ReportProblemHost />);
+    pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
+    const button = await screen.findByRole('button', { name: /report a problem/i });
+    expect(button).toHaveClass('right-4');
+    expect(button).not.toHaveClass('right-[var(--report-button-right,1rem)]');
+  });
+
   it('opens the wizard from the floating button', async () => {
     signIn();
     render(<ReportProblemHost />);

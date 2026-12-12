@@ -63,6 +63,7 @@ const fixtureFacts: Record<keyof typeof SAVED_LAYERS, Omit<LegendFacts, 'name' |
   raster: { drawsAs: 'raster', swatch: null },
   hillshadeDem: { drawsAs: 'hillshade', swatch: null },
   terrainDem: null,
+  table: null,
   folderRow: null,
 };
 

@@ -1210,6 +1210,8 @@
     "poweredBy": "由 GeoLens 提供支持",
     "moreCredits_one": "+{{count}} 项其他署名",
     "moreCredits_other": "+{{count}} 项其他署名",
+    "moreClasses_one": "+{{count}} 个其他类别",
+    "moreClasses_other": "+{{count}} 个其他类别",
     "imageCredit": "（图片署名）",
     "imageCreditFrom": "（图片署名：{{host}}）"
   },
@@ -1510,6 +1512,7 @@
     "tabsLabel": "图层编辑器标签页",
     "openAttributeTable": "打开属性表",
     "attributeTableShort": "属性表",
+    "tableLayer": "此表格没有几何，因此地图不会绘制它。其中的行可在属性表和仪表板小组件中使用。",
     "section": {
       "renderAs": "渲染方式",
       "appearance": "外观",

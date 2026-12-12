@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LayoutGrid, Plus, Settings } from 'lucide-react';
+import { LayoutGrid, Plus, Settings, Table2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ColorizedGeometryIcon, extractStyleHints, getLayerColors, isDiscreteColorStyle } from '@/components/map/layer-icons';
 import { legendFacts } from '@/components/map/legend-facts';
@@ -29,6 +29,10 @@ function RailLayerIcon({ layer }: { layer: MapLayerResponse }) {
     layer.opacity,
     layer.style_config,
   );
+
+  if (caps.kind === 'table') {
+    return <Table2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
+  }
 
   if (caps.kind === 'raster' || caps.kind === 'vrt') {
     return (

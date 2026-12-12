@@ -1210,6 +1210,8 @@
     "poweredBy": "Powered by GeoLens",
     "moreCredits_one": "+{{count}} more credit",
     "moreCredits_other": "+{{count}} more credits",
+    "moreClasses_one": "+{{count}} more class",
+    "moreClasses_other": "+{{count}} more classes",
     "imageCredit": "(image credit)",
     "imageCreditFrom": "(image credit: {{host}})"
   },
@@ -1510,6 +1512,7 @@
     "tabsLabel": "Layer editor tabs",
     "openAttributeTable": "Open attribute table",
     "attributeTableShort": "Table",
+    "tableLayer": "This table has no geometry, so the map draws nothing for it. Its rows are available in the attribute table and in dashboard widgets.",
     "section": {
       "renderAs": "Render as",
       "appearance": "Appearance",

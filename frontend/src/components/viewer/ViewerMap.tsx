@@ -46,6 +46,7 @@ import { ViewerBookmarks } from '@/components/viewer/ViewerBookmarks';
 import { getAdapter } from '@/components/builder/layer-adapters/registry';
 import { resolveCirclePaint } from '@/components/builder/layer-adapters/circle-adapter';
 import { getBuilderStyleConfig, resolveAdapterType, scaleOpacity } from '@/components/builder/layer-adapters/shared';
+import { isTableLayer } from '@/lib/layer-capabilities';
 import { LAYER_FADE_MS, LayerFades } from '@/lib/layer-fade';
 import { motionDuration } from '@/lib/reduced-motion';
 import { clampMinZoomAfterFit, FIT_BOUNDS_OPTIONS, getVisibleLayerBounds } from '@/components/builder/builder-bounds';
@@ -1008,7 +1009,7 @@ export const ViewerMap = memo(function ViewerMap({
       reorderDataLayerIds: syncInputs,
     });
     const renderableEntries = createViewerLayerEntries(ls).filter(({ layer }) => (
-      !isDemTerrainVisualSuppressed(layer)
+      !isTableLayer(layer) && !isDemTerrainVisualSuppressed(layer)
     ));
     const hasViewerSources = managedSourcesRef.current.size > 0
       && [...managedSourcesRef.current].every((sourceId) => Boolean(map.getSource(sourceId)));
@@ -1018,8 +1019,9 @@ export const ViewerMap = memo(function ViewerMap({
       ));
     // A terrain-render-mode DEM deliberately has no ordinary style layer or
     // managed composition source; useViewerTerrain owns its terrain-dem source.
-    const hasOnlySuppressedTerrain = ls.length > 0 && renderableEntries.length === 0;
-    appliedCompositionRef.current = hasOnlySuppressedTerrain || (hasViewerSources && hasViewerLayers)
+    // A table never has either.
+    const hasOnlyUndrawnLayers = ls.length > 0 && renderableEntries.length === 0;
+    appliedCompositionRef.current = hasOnlyUndrawnLayers || (hasViewerSources && hasViewerLayers)
       ? compositionRequestRef.current
       : null;
   }, [markMapLoading, fades]);

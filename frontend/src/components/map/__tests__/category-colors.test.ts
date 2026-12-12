@@ -41,6 +41,11 @@ describe('categoryColors', () => {
     expect(['school', 'clinic'].map((value) => categoryColors(layer)!.colorOf(value))).toEqual(['#ff00ff', '#ff00ff']);
   });
 
+  it('keeps the colours of a table, which the map does not draw', () => {
+    const table = toSharedLayer({ ...SAVED_LAYERS.categorical, dataset_record_type: 'table', dataset_geometry_type: null });
+    expect(categoryColors(table)?.colorOf('R')).toBe('#66c2a5');
+  });
+
   it('is null for a layer that is not coloured by a column match', () => {
     expect(categoryColors(toSharedLayer(SAVED_LAYERS.polygon))).toBeNull();
     expect(categoryColors(toSharedLayer(SAVED_LAYERS.graduatedColor))).toBeNull();

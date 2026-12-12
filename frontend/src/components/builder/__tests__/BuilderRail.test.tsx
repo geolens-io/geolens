@@ -229,6 +229,26 @@ describe('BuilderRail', () => {
   });
 });
 
+describe('report button room', () => {
+  const right = () => document.documentElement.style.getPropertyValue('--report-button-right');
+
+  it('keeps the report button over the rail, off an open panel', () => {
+    const { unmount } = render(<RailHarness />);
+    expect(right()).toBe('4px');
+
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    expect(right()).toBe('324px');
+
+    unmount();
+    expect(right()).toBe('');
+  });
+
+  it('leaves the button in its corner when the rail is hidden', () => {
+    render(<RailHarness showRail={false} />);
+    expect(right()).toBe('');
+  });
+});
+
 describe('focus restoration on panel close', () => {
   it('returns focus to the rail button when the close button dismisses the panel', async () => {
     render(<RailHarness />);

@@ -23,6 +23,8 @@ import { useAuthStore } from '@/stores/auth-store';
 import { getDefaultPluginIds, resolveAvailablePluginIds, samePluginIds } from '@/components/map-plugins';
 import { legendFacts, rampGradient } from '@/components/map/legend-facts';
 import { syntheticTerrainEntry } from '@/components/builder/terrain-legend';
+import { drawClassRow, drawGlyphChip, exportClassRows, fitClassRows } from '@/components/builder/export-legend';
+import { inferGeometryType } from '@/lib/geo-utils';
 import { getPersistedFolderGroup, hydrateFolderGroupLayers, prepareLayersForPersistence, stampPersistedFolderGroupExpanded, type FolderGroupMeta } from '@/components/builder/folder-groups';
 import { normalizeDemStyleConfig } from '@/lib/dem-render-mode';
 import { MAP_COLORS } from '@/lib/map-colors';
@@ -37,7 +39,7 @@ import {
   OG_ATTRIBUTION,
 } from '@/lib/map-image-attribution';
 // Detects fields the builder has no editor for on a given layer type.
-import { getLayerCapabilities } from '@/lib/layer-capabilities';
+import { getLayerCapabilities, isTableLayer } from '@/lib/layer-capabilities';
 import { classifyApiError } from '@/lib/error-map';
 import {
   canonicalDashboard,
@@ -454,11 +456,14 @@ function waitForVisibleLayerSources(
   signal?: { cancelled: boolean },
 ) {
   const visibleSourceIds = layers
-    .filter((layer) => layer.visible)
+    .filter((layer) => layer.visible && !isTableLayer(layer))
     .map((layer) => getSourceIdForLayer(layer));
 
+  // The map can go idle after an unmount, so the capture checks again then.
+  const captureUnlessCancelled = () => { if (!signal?.cancelled) fn(); };
+
   if (visibleSourceIds.length === 0) {
-    whenMapIdleAndRasterLoaded(map, mapId, [], fn);
+    whenMapIdleAndRasterLoaded(map, mapId, [], captureUnlessCancelled);
     return;
   }
 
@@ -469,7 +474,7 @@ function waitForVisibleLayerSources(
     const sourcesReady = visibleSourceIds.every((sourceId) => !!map.getSource(sourceId));
     if (sourcesReady || Date.now() >= deadline) {
       if (!signal?.cancelled) {
-        whenMapIdleAndRasterLoaded(map, mapId, visibleSourceIds, () => { if (!signal?.cancelled) fn(); });
+        whenMapIdleAndRasterLoaded(map, mapId, visibleSourceIds, captureUnlessCancelled);
       }
       return;
     }
@@ -1665,8 +1670,9 @@ export function useBuilderSave(state: SaveState) {
           // enterprise licence may suppress, but a basemap or dataset credit is
           // a licensing obligation and is always drawn.
           //
-          // The band is the only elastic term in totalH, so it gets the height
-          // a browser will still encode, less what the fixed blocks spent.
+          // The band is sized before the class rows, the other elastic term in
+          // totalH, so it gets the height a browser will still encode, less
+          // what the fixed blocks spent.
           // Unbounded, a contract-maximum map (200 layers x 5,000 characters of
           // credit) asked for a canvas past engine limits and `toBlob` returned
           // null.
@@ -1681,7 +1687,15 @@ export function useBuilderSave(state: SaveState) {
             },
           );
 
-          const totalH = Math.round(reservedH + attributionBand.height);
+          // Class rows take the height the credits leave, since the credits are required.
+          const classRows = fitClassRows(
+            legendRows.map(({ facts }) => (facts.classes ? exportClassRows(facts.classes, t) : [])),
+            Math.floor(attributionBandHeightBudget(totalW, reservedH + attributionBand.height) / legendRowH),
+            t,
+          );
+          const classBlockH = classRows.reduce((sum, rows) => sum + rows.length, 0) * legendRowH;
+
+          const totalH = Math.round(reservedH + classBlockH + attributionBand.height);
           off.height = totalH;
 
           ctx.fillStyle = MAP_COLORS.exportImage.background;
@@ -1730,17 +1744,7 @@ export function useBuilderSave(state: SaveState) {
               // The builder legend pins this row first and draws its icon as the
               // raster glyph chip.
               const rowY = cursorY + (legendRowH - swatchSize) / 2;
-              const glyph = demChipGlyph('terrain');
-              const glyphPx = 11 * dpr;
-              ctx.fillStyle = MAP_COLORS.exportImage.rasterChip.background;
-              ctx.fillRect(pad, rowY, swatchSize, swatchSize);
-              ctx.font = `600 ${glyphPx}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-              ctx.fillStyle = MAP_COLORS.exportImage.rasterChip.glyph;
-              ctx.fillText(
-                glyph,
-                pad + (swatchSize - ctx.measureText(glyph).width) / 2,
-                rowY + (swatchSize - glyphPx) / 2,
-              );
+              drawGlyphChip(ctx, demChipGlyph('terrain'), { x: pad, y: rowY, size: swatchSize, dpr });
               ctx.font = rowFont;
               ctx.fillStyle = MAP_COLORS.exportImage.text;
               ctx.fillText(
@@ -1750,7 +1754,32 @@ export function useBuilderSave(state: SaveState) {
               );
               cursorY += legendRowH;
             }
-            for (const { facts } of legendRows) {
+            legendRows.forEach(({ layer, facts }, index) => {
+              ctx.font = rowFont;
+              const nameY = cursorY + (legendRowH - 13 * dpr) / 2;
+              if (facts.classes && classRows[index].length > 0) {
+                ctx.fillStyle = MAP_COLORS.exportImage.text;
+                ctx.fillText(facts.name, pad, nameY);
+                cursorY += legendRowH;
+                const geometryType = inferGeometryType(layer.paint, layer.dataset_geometry_type);
+                for (const row of classRows[index]) {
+                  drawClassRow(ctx, row, {
+                    x: pad, right: totalW - pad, y: cursorY, rowH: legendRowH, dpr, geometryType, swatch: facts.swatch,
+                  });
+                  cursorY += legendRowH;
+                }
+                return;
+              }
+              if (facts.drawsAs === 'raster' || facts.drawsAs === 'hillshade') {
+                drawGlyphChip(ctx, demChipGlyph(facts.drawsAs), {
+                  x: pad, y: cursorY + (legendRowH - swatchSize) / 2, size: swatchSize, dpr,
+                });
+                ctx.font = rowFont;
+                ctx.fillStyle = MAP_COLORS.exportImage.text;
+                ctx.fillText(facts.name, pad + swatchSize + 10 * dpr, nameY);
+                cursorY += legendRowH;
+                return;
+              }
               // Mirror the on-screen swatch: a gradient for multi-stop ramps, and the
               // stroke the map draws as the border, so a hollow circle (light fill,
               // coloured ring) doesn't export blank.
@@ -1759,13 +1788,10 @@ export function useBuilderSave(state: SaveState) {
               const rowY = cursorY + (legendRowH - swatchSize) / 2;
               const solidFill = colors.find((c) => !!c) || MAP_COLORS.icon.fallback;
               let filled = false;
-              if (colors.length > 1) {
+              if (facts.ramp && colors.length > 1) {
                 try {
                   const grad = ctx.createLinearGradient(pad, 0, pad + swatchSize, 0);
-                  const stops = facts.ramp
-                    ? rampGradient(facts.ramp)
-                    : colors.map((color, i) => ({ color, offset: i / (colors.length - 1) }));
-                  stops.forEach(({ color, offset }) => grad.addColorStop(offset, color));
+                  rampGradient(facts.ramp).forEach(({ color, offset }) => grad.addColorStop(offset, color));
                   ctx.fillStyle = grad;
                   filled = true;
                 } catch {
@@ -1783,13 +1809,12 @@ export function useBuilderSave(state: SaveState) {
               ctx.strokeRect(pad, rowY, swatchSize, swatchSize);
               ctx.globalAlpha = 1;
               ctx.fillStyle = MAP_COLORS.exportImage.text;
-              ctx.fillText(
-                facts.name,
-                pad + swatchSize + 10 * dpr,
-                cursorY + (legendRowH - 13 * dpr) / 2,
-              );
+              // Classes reach here only when the canvas had no room for any of their rows.
+              const count = facts.classes?.reduce((sum, { items }) => sum + items.length, 0);
+              const name = count ? `${facts.name} · ${t('export.moreClasses', { count })}` : facts.name;
+              ctx.fillText(name, pad + swatchSize + 10 * dpr, nameY);
               cursorY += legendRowH;
-            }
+            });
           }
 
           // Between the legend and the branding footer, on white rather than
@@ -1802,7 +1827,7 @@ export function useBuilderSave(state: SaveState) {
           // into the legend's padding and leave 12*dpr of dead white at the foot.
           drawAttributionBand(ctx, attributionBand, {
             x: pad,
-            y: titleBlockH + mapHeight + legendBlockH,
+            y: titleBlockH + mapHeight + legendBlockH + classBlockH,
             dpr,
           });
 

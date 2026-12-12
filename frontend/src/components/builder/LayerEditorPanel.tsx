@@ -93,6 +93,8 @@ function LayerEditorTypePill({ layer }: { layer: MapLayerResponse }) {
     } else {
       label = caps.kind === 'vrt' ? 'VRT' : t('search.raster', { defaultValue: 'Raster' });
     }
+  } else if (caps.kind === 'table') {
+    label = t('search.table');
   } else {
     label = geometryType
       ? getGeometryTypeLabel(t, geometryType)
@@ -103,6 +105,7 @@ function LayerEditorTypePill({ layer }: { layer: MapLayerResponse }) {
     <span className={cn(
       'inline-flex items-center rounded-sm px-1.5 py-0.5 text-2xs font-semibold uppercase tracking-[0.08em]',
       caps.kind === 'vector' && 'bg-type-vector-bg text-type-vector',
+      caps.kind === 'table' && 'bg-muted text-muted-foreground',
       (caps.kind === 'raster' || caps.kind === 'vrt') && 'bg-type-raster-bg text-type-raster',
     )}>
       {label}
@@ -168,7 +171,8 @@ export const LayerEditorPanel = memo(function LayerEditorPanel({
   const { t } = useTranslation('builder');
   const columns = layer.dataset_column_info ?? [];
   const caps = useMemo(() => getLayerCapabilities(layer), [layer]);
-  const isRaster = caps.kind !== 'vector';
+  const isTable = caps.kind === 'table';
+  const isRaster = caps.kind === 'raster' || caps.kind === 'vrt';
   const isHeatmap = layer.style_config?.render_mode === 'heatmap';
   const facts = useMemo(() => legendFacts(layer), [layer]);
   const layerColors = useMemo(() => getLayerColors(facts), [facts]);
@@ -357,7 +361,9 @@ export const LayerEditorPanel = memo(function LayerEditorPanel({
             </button>
           )}
 
-          {!isPureSettings && (
+          {!isPureSettings && (isTable ? (
+            <Table2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          ) : (
             <ColorizedGeometryIcon
               geometryType={layer.dataset_geometry_type}
               colors={layerColors}
@@ -368,7 +374,7 @@ export const LayerEditorPanel = memo(function LayerEditorPanel({
               ramp={facts?.ramp ?? null}
               discrete={isDiscreteColorStyle(facts)}
             />
-          )}
+          ))}
 
           <div className="flex flex-col min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
@@ -427,7 +433,10 @@ export const LayerEditorPanel = memo(function LayerEditorPanel({
         data-testid="layer-editor-body"
         className="flex-1 overflow-y-auto"
       >
-        {isDefaultScene && (
+        {isDefaultScene && isTable && (
+          <p className="p-4 text-sm text-muted-foreground">{t('layerEditor.tableLayer')}</p>
+        )}
+        {isDefaultScene && !isTable && (
           <>
             {/* Tab strip — Style / Filter / Labels / Popup */}
             <div

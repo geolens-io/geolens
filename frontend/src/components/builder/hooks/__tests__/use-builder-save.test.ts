@@ -2855,6 +2855,46 @@ describe('useBuilderSave', () => {
       vi.useRealTimers();
     });
 
+    it('does not hold a capture for a table, which never gets a source', async () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: true });
+      mockMap.getSource.mockReturnValue(undefined);
+
+      const state = makeSaveState({
+        localLayers: [SAVED_LAYERS.table],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHook(() => useBuilderSave(state));
+      await act(async () => { await result.current.handleSave(); });
+      act(() => { vi.advanceTimersByTime(500); });
+
+      expect(mockMap.triggerRepaint).toHaveBeenCalled();
+
+      vi.useRealTimers();
+    });
+
+    it('drops an auto-capture of a table-only map that goes idle after an unmount', () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: false });
+      const state = makeSaveState({
+        hasThumbnail: false,
+        localLayers: [SAVED_LAYERS.table],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result, unmount } = renderHook(() => useBuilderSave(state));
+      act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+      act(() => { vi.advanceTimersByTime(500); });
+      const idle = mockMap.once.mock.calls.find((c: unknown[]) => c[0] === 'idle');
+      expect(idle).toBeDefined();
+
+      unmount();
+      (idle![1] as () => void)();
+
+      expect(mockMap.triggerRepaint).not.toHaveBeenCalled();
+
+      vi.useRealTimers();
+    });
+
     it('uploads the thumbnail once the raster source finishes loading before the idle fallback', async () => {
       vi.useFakeTimers();
       const mockMap = createMockMap({ loaded: false });
@@ -4326,6 +4366,9 @@ describe('SHARE-09 export PNG composition', () => {
   let strokeStyleAtStroke: string[];
   let fillAtFillRect: { style: unknown; alpha: unknown }[];
   let createGradientSpy: ReturnType<typeof vi.fn>;
+  let arcSpy: ReturnType<typeof vi.fn>;
+  let fillAtPathFill: unknown[];
+  let lineWidthAtStroke: number[];
   let addColorStopSpy: ReturnType<typeof vi.fn>;
   let toBlobSpy: ReturnType<typeof vi.fn>;
   /** What the toBlob stub actually handed back — null for a canvas past the
@@ -4349,6 +4392,9 @@ describe('SHARE-09 export PNG composition', () => {
     fillAtFillRect = [];
     fillRectSpy = vi.fn(() => { fillAtFillRect.push({ style: ctx2d.fillStyle, alpha: ctx2d.globalAlpha }); });
     strokeStyleAtStroke = [];
+    arcSpy = vi.fn();
+    fillAtPathFill = [];
+    lineWidthAtStroke = [];
     // Mimic the browser: CanvasGradient.addColorStop throws on an unparseable color.
     addColorStopSpy = vi.fn((_offset: number, color: unknown) => {
       if (typeof color !== 'string' || color === '') throw new SyntaxError('unparseable color');
@@ -4384,6 +4430,12 @@ describe('SHARE-09 export PNG composition', () => {
       strokeRect: vi.fn(() => { strokeStyleAtStroke.push(ctx2d.strokeStyle); }),
       createLinearGradient: createGradientSpy,
       drawImage: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: arcSpy,
+      fill: vi.fn(() => { fillAtPathFill.push(ctx2d.fillStyle); }),
+      stroke: vi.fn(() => { lineWidthAtStroke.push(ctx2d.lineWidth); }),
       // Length-proportional, not a constant 120. A
       // constant makes every string "fit" on one line, so it cannot exercise
       // the band's line growth — which is precisely how the two-line cap that
@@ -4590,31 +4642,155 @@ describe('SHARE-09 export PNG composition', () => {
     expect(fillAtFillRect).toContainEqual({ style: '#3b82f6', alpha: 0.3 });
   });
 
-  it('draws a gradient swatch for a multi-stop ramp layer', () => {
-    const mockMap = makeExportMap();
-    // A data-driven fill-color leaves the swatch no constant colour, so the export draws the ramp.
-    const graduated = makeLayer({
-      id: 'layer-graduated',
-      display_name: 'Graduated',
-      paint: { 'fill-color': ['step', ['get', 'v'], '#111111', 10, '#999999'] },
-      style_config: { mode: 'graduated', column: 'v', colors: ['#111111', '#999999'], breaks: [10] },
-      visible: true,
-      show_in_legend: true,
-    });
-    const state = makeSaveState({
-      localName: '',
-      localDescription: '',
-      localLayers: [graduated],
-      mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
-    });
-    const { result } = renderHook(() => useBuilderSave(state));
+  describe('class rows', () => {
+    function exportLayers(localLayers: MapLayerResponse[], mockMap = makeExportMap()) {
+      const state = makeSaveState({
+        localName: '',
+        localDescription: '',
+        localLayers,
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHook(() => useBuilderSave(state));
+      act(() => { result.current.handleExportPNG(); });
+      act(() => { fireRenderCallback(mockMap); });
+      return fillTextSpy.mock.calls as [string, number, number][];
+    }
 
-    act(() => { result.current.handleExportPNG(); });
-    act(() => { fireRenderCallback(mockMap); });
+    const graduated = (id: string, classCount: number) => {
+      const breaks = Array.from({ length: classCount - 1 }, (_, i) => i + 1);
+      const colors = Array.from({ length: classCount }, (_, i) => `#${String(i).padStart(6, '0')}`);
+      return makeLayer({
+        id,
+        display_name: id,
+        paint: { 'fill-color': ['step', ['get', 'v'], colors[0], ...breaks.flatMap((at, i) => [at, colors[i + 1]])] },
+        style_config: { mode: 'graduated', column: 'v', colors, breaks },
+        visible: true,
+        show_in_legend: true,
+      });
+    };
 
-    expect(createGradientSpy).toHaveBeenCalled();
-    const stops = addColorStopSpy.mock.calls.map((c: unknown[]) => c[1]);
-    expect(stops).toEqual(['#111111', '#999999']);
+    it('lists each class under the layer name with its own swatch, and reserves their height', () => {
+      exportLayers([makeLayer({ display_name: 'Plain', show_in_legend: true })]);
+      const oneRowHeight = offscreenCanvas.height;
+      fillTextSpy.mockClear();
+      fillAtFillRect.length = 0;
+
+      const drawn = exportLayers([graduated('Population', 3)]);
+
+      const at = (text: string) => drawn.find((call) => call[0] === text)!;
+      expect(drawn.map((call) => call[0])).toEqual(expect.arrayContaining(['Population', '< 1', '1 \u2013 2', '\u2265 2']));
+      expect(at('< 1')[1]).toBeGreaterThan(at('Population')[1]);
+      expect(at('< 1')[2]).toBeGreaterThan(at('Population')[2]);
+      expect(at('\u2265 2')[2]).toBeGreaterThan(at('1 \u2013 2')[2]);
+      expect(fillAtFillRect.map((fill) => fill.style)).toEqual(expect.arrayContaining(['#000000', '#000001', '#000002']));
+      expect(createGradientSpy).not.toHaveBeenCalled();
+      expect(offscreenCanvas.height).toBe(oneRowHeight + 3 * 22);
+    });
+
+    it('draws size classes as circles and widths in proportion', () => {
+      const drawn = exportLayers([SAVED_LAYERS.graduatedRadius, SAVED_LAYERS.graduatedWidth]);
+
+      const radii = arcSpy.mock.calls.map((call: unknown[]) => call[2] as number);
+      expect(radii.length).toBeGreaterThan(1);
+      expect(radii).toEqual([...radii].sort((a, b) => a - b));
+      expect(Math.max(...radii)).toBeLessThanOrEqual(11);
+      expect(new Set(lineWidthAtStroke).size).toBeGreaterThan(1);
+      expect(drawn.map((call) => call[0])).toEqual(
+        expect.arrayContaining(['common:viewer.legend.sizeLabel', 'common:viewer.legend.widthLabel']),
+      );
+    });
+
+    it('counts the classes a full canvas leaves out, and still marks every classified layer', () => {
+      const drawn = exportLayers([graduated('Long', 900), graduated('Second', 5)]);
+
+      expect(offscreenCanvas.height).toBeLessThanOrEqual(EXPORT_CANVAS_MAX_DIMENSION);
+      expect(encodedBlobs).toEqual([expect.any(Blob)]);
+      const texts = drawn.map((call) => call[0]);
+      expect(texts).toContain('< 1');
+      expect(texts.filter((text) => text === 'export.moreClasses')).toHaveLength(2);
+    });
+
+    it('gives a classified layer a swatch and a count when the canvas has no room for its classes', () => {
+      const mockMap = makeExportMap();
+      const tall = createMockCanvas();
+      // Room for the legend header, one layer row and the footer, and no class row.
+      tall.height = EXPORT_CANVAS_MAX_DIMENSION - 12 - 32 - 22 - 12 - 32;
+      mockMap.getCanvas = vi.fn(() => tall);
+
+      const drawn = exportLayers([graduated('Population', 3)], mockMap);
+
+      expect(drawn.map((call) => call[0])).toContain('Population · export.moreClasses');
+      expect(fillAtFillRect.map((fill) => fill.style)).toContain('#000000');
+      expect(offscreenCanvas.height).toBe(EXPORT_CANVAS_MAX_DIMENSION);
+      expect(encodedBlobs).toEqual([expect.any(Blob)]);
+    });
+
+    it('draws the credits below the last class row', () => {
+      const drawn = exportLayers(
+        [graduated('Population', 3)],
+        createMockMap({ loaded: true, attribution: '© Test Provider' }),
+      );
+
+      const y = (text: string) => drawn.find((call) => call[0] === text)![2];
+      expect(y('© Test Provider')).toBeGreaterThan(y('\u2265 2'));
+    });
+
+    it('labels the class of every other value and draws swatches at the fill opacity', () => {
+      const drawn = exportLayers([
+        { ...SAVED_LAYERS.categorical, paint: { ...SAVED_LAYERS.categorical.paint, 'fill-opacity': 0.4 } },
+      ]);
+
+      expect(drawn.map((call) => call[0])).toContain('common:viewer.legend.other');
+      expect(fillAtFillRect).toContainEqual({ style: '#66c2a5', alpha: 0.4 });
+      expect(fillAtFillRect).toContainEqual({ style: '#cccccc', alpha: 0.4 });
+    });
+
+    it('shortens a class label to the width that is left', () => {
+      const label = 'a long category name '.repeat(20).trim();
+      const drawn = exportLayers([{
+        ...SAVED_LAYERS.categorical,
+        paint: { 'fill-color': ['match', ['get', 'zone'], label, '#66c2a5', 'C', '#fc8d62', '#cccccc'] },
+        style_config: null,
+      }]);
+
+      const [text, x] = drawn.find((call) => call[0].startsWith('a long category name'))!;
+      expect(text).toMatch(/…$/);
+      const pad = 20;
+      const end = x + text.length * 6;
+      expect(end).toBeLessThanOrEqual(offscreenCanvas.width - pad);
+      expect(end).toBeGreaterThan(offscreenCanvas.width - pad - 3 * 6);
+      expect(drawn.map((call) => call[0])).toContain('C');
+    });
+
+    it('outlines class swatches only when the layer draws a stroke', () => {
+      const color = ['match', ['get', 'zone'], 'R', '#66c2a5', '#cccccc'];
+      const points = { ...SAVED_LAYERS.ringlessPoint, paint: { ...SAVED_LAYERS.ringlessPoint.paint, 'circle-color': color } };
+      exportLayers([{ ...SAVED_LAYERS.strokeOnlyPolygon, paint: { 'fill-color': color }, style_config: { builder: { strokeDisabled: true } } }, points]);
+      expect(fillAtFillRect.map((fill) => fill.style)).toContain('#66c2a5');
+      expect(fillAtPathFill).toContain('#66c2a5');
+      expect(strokeStyleAtStroke).toEqual([]);
+      expect(lineWidthAtStroke).toEqual([]);
+
+      exportLayers([SAVED_LAYERS.categorical]);
+      expect(strokeStyleAtStroke.length).toBeGreaterThan(0);
+    });
+
+    it('draws rasters and hillshades as their glyph chip', () => {
+      const drawn = exportLayers([SAVED_LAYERS.hillshadeDem, SAVED_LAYERS.raster]);
+
+      const texts = drawn.map((call) => call[0]);
+      expect(texts).toContain(demChipGlyph('hillshade'));
+      expect(texts).toContain(demChipGlyph('image'));
+      expect(fillAtFillRect.map((fill) => fill.style)).not.toContain(MAP_COLORS.icon.fallback);
+    });
+
+    it('leaves a table out', () => {
+      const drawn = exportLayers([SAVED_LAYERS.table, SAVED_LAYERS.line]);
+
+      const texts = drawn.map((call) => call[0]);
+      expect(texts).toContain(SAVED_LAYERS.line.display_name);
+      expect(texts).not.toContain(SAVED_LAYERS.table.display_name);
+    });
   });
 
   it('draws a heatmap swatch in the stored heatmap colour the map draws', () => {
@@ -4678,14 +4854,10 @@ describe('SHARE-09 export PNG composition', () => {
     const mockMap = makeExportMap();
     // The empty-string second stop makes the mocked addColorStop throw (as the browser
     // would). The export must still complete rather than failing entirely.
-    const badRamp = makeLayer({
-      id: 'layer-bad-ramp',
-      display_name: 'Bad ramp',
-      paint: { 'fill-color': ['step', ['get', 'v'], '#111111', 10, ''] },
-      style_config: { mode: 'graduated', column: 'v', colors: ['#111111', ''], breaks: [10] },
-      visible: true,
-      show_in_legend: true,
-    });
+    const badRamp = {
+      ...SAVED_LAYERS.heatmapByExpression,
+      paint: { 'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, '#111111', 1, ''] },
+    };
     const state = makeSaveState({
       localName: '',
       localDescription: '',

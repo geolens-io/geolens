@@ -165,6 +165,37 @@ describe('ViewerMap visibility idle-retry (BUG-037)', () => {
     await waitFor(() => expect(mapRegion).toHaveAttribute('data-map-ready', 'true'));
   });
 
+  it('settles beside a table, which never gets a map layer', async () => {
+    const table: SharedLayerResponse = {
+      ...LAYER,
+      id: 'table-layer',
+      dataset_id: 'dataset-table',
+      table_name: 'budget',
+      geometry_type: null,
+      dataset_record_type: 'table',
+    };
+    mapState.fakeMap.isStyleLoaded.mockReturnValue(true);
+    // The API issues a tile token for a table too.
+    tokenState.data = new Map(['dataset-pt', 'dataset-table'].map((id) => [id, { kind: 'vector', token: 't' }]));
+    mapState.fakeMap.getLayer.mockImplementation((id: string) => (id.includes('table-layer') ? undefined : { id }));
+
+    const { getByRole } = render(
+      <ViewerMap
+        layers={[LAYER, table]}
+        basemapStyle="openfreemap-positron"
+        basemapConfig={null}
+        showBasemapLabels={true}
+        terrainConfig={null}
+        initialViewState={{ center_lng: 0, center_lat: 0, zoom: 2, bearing: 0, pitch: 0 }}
+        visibleLayers={new Set(['pt-layer', 'table-layer'])}
+      />,
+    );
+    await waitFor(() => expect(mapState.fakeMap.addSource).toHaveBeenCalled());
+    act(() => { mapState.fakeMap.emit('idle'); });
+
+    await waitFor(() => expect(getByRole('region', { name: 'Map viewer' })).toHaveAttribute('data-map-ready', 'true'));
+  });
+
   it('settles a terrain-only composition after the terrain source load cycle', async () => {
     const terrainLayer: SharedLayerResponse = {
       ...LAYER,

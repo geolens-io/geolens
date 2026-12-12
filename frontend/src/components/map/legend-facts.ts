@@ -19,7 +19,7 @@ import { isNumericColumn } from '@/lib/column-utils';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
 import { fillPatternFromPaint, fillPatternTint } from '@/lib/fill-pattern-preview';
 import { inferGeometryType } from '@/lib/geo-utils';
-import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { isFolderGroupLayer, isTableLayer } from '@/lib/layer-capabilities';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { expressionReadsColumn } from '@/lib/maplibre-expressions';
 import { parseStepOrInterpolate } from '@/lib/normalize-style-config';
@@ -1002,10 +1002,11 @@ function clusterFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendFacts
  * The colour the map's categorical paint gives each value of its column, read
  * from the paint itself; null when the layer isn't coloured by a `match` on a
  * column or a `case` of equality tests on one. A value no arm lists takes the
- * fallback colour, as the map draws it.
+ * fallback colour, as the map draws it. A table layer keeps its colours, which
+ * its charts use although the map draws nothing for it.
  */
 export function categoryColors(layer: LegendLayer): { column: string; colorOf: (value: unknown) => string | undefined } | null {
-  if (!legendFacts(layer)) return null;
+  if (isFolderGroupLayer(layer) || isDemTerrainVisualSuppressed(layer)) return null;
   const kind = drawsAs(layer);
   if (!CLASSED_KINDS.has(kind)) return null;
   const match = colorCategories(drawnColor(layer, kind));
@@ -1025,12 +1026,13 @@ export function categoryColors(layer: LegendLayer): { column: string; colorOf: (
 
 /**
  * Legend facts for one saved layer, or null when the map draws nothing for it.
- * Folder rows copy their first child's fields but render nothing, and a DEM in
- * terrain mode shapes the terrain mesh instead of drawing a layer. `drawn` is
+ * Folder rows copy their first child's fields but render nothing, a table has no
+ * geometry, and a DEM in terrain mode shapes the terrain mesh instead of drawing
+ * a layer. `drawn` is
  * what the map drew the layer as; without it the facts follow the saved style.
  */
 export function legendFacts(layer: LegendLayer, drawn?: DrawnLayer): LegendFacts | null {
-  if (isFolderGroupLayer(layer) || isDemTerrainVisualSuppressed(layer)) return null;
+  if (isFolderGroupLayer(layer) || isTableLayer(layer) || isDemTerrainVisualSuppressed(layer)) return null;
   const kind = drawn?.drawsAs ?? drawsAs(layer);
   const swatch = swatchFor(layer, kind);
   return {

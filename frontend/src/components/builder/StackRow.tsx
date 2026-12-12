@@ -35,7 +35,7 @@ import {
 import { LayerTypeIcon } from '@/components/map/layer-icons';
 import { legendFacts } from '@/components/map/legend-facts';
 import { isAnalysableLayer } from '@/components/builder/analysis-eligibility';
-import { canOpenAttributeTable, getLayerCapabilities } from '@/lib/layer-capabilities';
+import { canOpenAttributeTable, getLayerCapabilities, isTableLayer } from '@/lib/layer-capabilities';
 import { cn } from '@/lib/utils';
 import { semanticBadgeColors } from '@/lib/status-colors';
 import {
@@ -124,6 +124,7 @@ interface StackRowProps {
 }
 
 function TypeIcon({ layer }: { layer: MapLayerResponse }) {
+  if (isTableLayer(layer)) return <Table2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
   return <LayerTypeIcon layer={layer} iconId={layer.id} />;
 }
 

@@ -1203,6 +1203,8 @@
     "poweredBy": "Desarrollado por GeoLens",
     "moreCredits_one": "+{{count}} crédito más",
     "moreCredits_other": "+{{count}} créditos más",
+    "moreClasses_one": "+{{count}} clase más",
+    "moreClasses_other": "+{{count}} clases más",
     "imageCredit": "(crédito de imagen)",
     "imageCreditFrom": "(crédito de imagen: {{host}})"
   },
@@ -1499,6 +1501,7 @@
     "tabsLabel": "Pestañas del editor de capa",
     "openAttributeTable": "Abrir tabla de atributos",
     "attributeTableShort": "Tabla",
+    "tableLayer": "Esta tabla no tiene geometría, así que el mapa no dibuja nada para ella. Sus filas están disponibles en la tabla de atributos y en los widgets del panel.",
     "section": {
       "renderAs": "Renderizar como",
       "appearance": "Apariencia",

@@ -46,7 +46,10 @@ export function ReportProblemHost() {
               className={cn(
                 // bottom-10 (not bottom-4) clears the MapLibre attribution bar
                 // that hugs the bottom-right corner of every map view.
-                'fixed bottom-10 right-4 z-40 inline-flex size-10 items-center justify-center rounded-full border border-destructive/50 bg-background/90 text-destructive shadow-sm backdrop-blur transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                // The map builder sets the variable to move the button onto its tool
+                // rail. A shorter window has no room there under the rail's own
+                // buttons, so the button keeps its corner.
+                'fixed bottom-10 right-4 [@media(min-height:32rem)]:right-[var(--report-button-right,1rem)] z-40 inline-flex size-10 items-center justify-center rounded-full border border-destructive/50 bg-background/90 text-destructive shadow-sm backdrop-blur transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               )}
             >
               <LifeBuoy className="size-5" aria-hidden />
