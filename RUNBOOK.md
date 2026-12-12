@@ -541,8 +541,10 @@ membership its grant changed. If that fails, the script warns which membership
 is left, prints the SQL to fix it, and commits anyway: the leftover lets a
 privileged role act as the runtime role, never the reverse.
 
-An install that ran an earlier version of this script on Amazon RDS kept that
-grant, and later runs don't report it. List the runtime role's members:
+An install that ran an earlier version of this script on Amazon RDS with
+PostgreSQL 16 or later kept that grant, and later runs don't report it. Before
+PostgreSQL 16 the script's `REVOKE` removed it, and the query below fails for
+lack of the option columns. List the runtime role's members:
 
 ```sql
 SELECT pg_get_userbyid(member) AS member, pg_get_userbyid(grantor) AS grantor,

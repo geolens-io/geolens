@@ -325,8 +325,8 @@ like one you registered: replacing the dataset's data is refused with
 table in the database. An upload's version kept on 1.23 or later records its
 format and restores as an upload.
 
-If such a dataset is an upload, you can tell GeoLens so. First check that a
-GeoLens import created its table: you didn't create that table in the database
+From 1.37, if such a dataset is an upload, you can tell GeoLens so. First check
+that a GeoLens import created its table: you didn't create that table in the database
 and register it. GeoLens can't check this for you. Then run:
 
 ```bash
@@ -469,6 +469,17 @@ could store names or emails that differ only in case, such as `Alice` and
 stops, lists them and changes nothing, and `scripts/upgrade.sh` starts 1.36
 again. Fix them as below, then run the upgrade again. You can check before you
 upgrade with the query in the next section.
+
+If you ran `configure-runtime-db-role.sh` before 1.37 on Amazon RDS with
+PostgreSQL 16 or later, the master user may still be a member of the runtime
+role. `RUNBOOK.md` has the query that finds the membership and the `REVOKE` to
+run once.
+
+From 1.37, `TITILER_MALLOC_ARENA_MAX` is no longer read, and TiTiler runs with
+no glibc arena cap. Remove it from `.env`. To keep a cap, set
+`MALLOC_ARENA_MAX` on the `titiler` service in a Compose override file. When
+`.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
+that list after the base file, separated by a colon, or Compose ignores it.
 
 ## Accounts whose names differ only in case
 
