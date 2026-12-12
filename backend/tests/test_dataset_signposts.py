@@ -82,6 +82,7 @@ async def test_a_vector_dataset_links_its_downloads_features_and_tiles(
 
     detail = (await client.get(f"/datasets/{dataset.id}")).json()
     record = (await client.get(f"/collections/datasets/items/{dataset.id}")).json()
+    collection = (await client.get(f"/collections/{dataset.id}")).json()
 
     links = _by_rel(detail["links"])
     api = f"{APP_URL}/api"
@@ -97,6 +98,10 @@ async def test_a_vector_dataset_links_its_downloads_features_and_tiles(
         f"{api}/collections/{dataset.id}/items"
     ]
     assert links["tiles"][0]["templated"] is True
+    assert f"&_v={dataset.tile_cache_version}" in links["tiles"][0]["href"]
+    assert (
+        _by_rel(collection["links"])["tiles"][0]["href"] == (links["tiles"][0]["href"])
+    )
     assert links["related"][0]["href"] == "https://example.org/api"
     assert links["alternate"][0]["href"] == (
         f"{api}/collections/datasets/items/{dataset.id}"

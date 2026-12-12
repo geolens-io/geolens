@@ -246,11 +246,13 @@ def published_distributions(
             PublishedDistribution(
                 distribution_type=row.distribution_type,
                 format=row.format,
-                # A stored vector-tile template predates every
-                # transition since ingest, so republish it at the row's counter.
+                # A stored vector-tile template predates every edit and
+                # transition since ingest.
                 url=_absolute(
                     republished_tile_url(
-                        row.url, getattr(dataset, "publication_version", None)
+                        row.url,
+                        getattr(dataset, "publication_version", None),
+                        getattr(dataset, "tile_cache_version", None),
                     ),
                     api_base_url,
                 ),

@@ -25,6 +25,7 @@ from app.core.tile_scope import (
     republished_tile_url,
     tile_template_params,
     tile_template_query,
+    vector_tile_template,
 )
 from app.core.tiles3d import TILESET_MEDIA_TYPE, tileset_path
 from app.modules.catalog.datasets.domain.models import Dataset
@@ -142,9 +143,10 @@ def build_assets(
         if dataset.table_name is not None:
             assets["vector_tiles"] = {
                 "href": build_url(
-                    f"/tiles/data.{dataset.table_name}/{{z}}/{{x}}/{{y}}.pbf"
-                    + tile_template_query(
-                        None, getattr(dataset, "publication_version", None)
+                    vector_tile_template(
+                        dataset.table_name,
+                        getattr(dataset, "tile_cache_version", None),
+                        getattr(dataset, "publication_version", None),
                     ),
                     base_url=public_api_url,
                 ),
@@ -539,6 +541,7 @@ def dataset_to_ogc_record(
                             republished_tile_url(
                                 d.url,
                                 getattr(dataset, "publication_version", None),
+                                getattr(dataset, "tile_cache_version", None),
                             ),
                             base_url=public_api_url,
                         )

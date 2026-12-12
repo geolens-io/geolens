@@ -130,8 +130,9 @@ def get_dataset_schema(dataset_id: str) -> Any:
     each stored code means, keyed by the code as text. A `value_label_count`
     without `value_labels` means the labels were too many to list here; say so
     rather than guess what a code means. `links` gives its download (rel
-    `enclosure`), feature and tile URLs, which need the same credentials as this
-    server when the dataset isn't public. `source_health` is healthy,
+    `enclosure`), feature and tile URLs. Those on the GeoLens instance need its
+    API key when the dataset isn't public; one on another host is as its
+    publisher entered it, so never send it the key. `source_health` is healthy,
     missing, inaccessible, or unknown: inaccessible means GeoLens could not
     determine whether the source still exists, while unknown means it was never
     probed or cannot be probed. `source_health_detail` is a fixed GeoLens reason
@@ -141,10 +142,9 @@ def get_dataset_schema(dataset_id: str) -> Any:
     `source_health` as it was, so healthy with an overdue `source_freshness` may
     be a source that has since stopped answering. `source_freshness` is
     advisory; overdue means two declared update intervals elapsed without a
-    successful refresh.
-    Raw provider URLs, origin pointers, and credentials are excluded. Call this
-    before writing spatial questions so you know both the available columns and
-    whether the source may be stale.
+    successful refresh. Raw provider URLs, origin pointers and stored
+    credentials are excluded. Call this before writing spatial questions so you
+    know both the available columns and whether the source may be stale.
 
     Args:
         dataset_id: Dataset id (e.g. from search_datasets).

@@ -382,6 +382,12 @@ class TestAStoredTemplateIsRepublishedAtTheCurrentCounter:
         assert url.count("pv=") == 1
         assert url.endswith("pv=4")
 
+    def test_the_content_version_rolls_too(self):
+        url = republished_tile_url(
+            "/tiles/data.roads/{z}/{x}/{y}.pbf?_v=2&pv=1", 4, tile_cache_version=9
+        )
+        assert url == "/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4&_v=9"
+
     def test_other_params_on_the_row_survive(self):
         url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf?cols=name", 4)
         assert "cols=name" in url
@@ -427,7 +433,7 @@ class TestTheDcatFeedRepublishesAStoredTemplate:
         )
 
         assert [e.url for e in entries] == [
-            "https://api.example.org/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4"
+            "https://api.example.org/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4&_v=1"
         ]
 
 
@@ -465,13 +471,13 @@ class TestTheRecordDocumentRepublishesAStoredTemplate:
             before = await self._distribution_urls(
                 client, dataset.id, admin_auth_header
             )
-            assert any(u.endswith(".pbf?pv=0") for u in before), before
+            assert any(".pbf?pv=0&_v=" in u for u in before), before
 
             await _set_status(client, dataset.id, admin_auth_header, "internal")
             after = await self._distribution_urls(client, dataset.id, admin_auth_header)
 
-            assert any(u.endswith(".pbf?pv=1") for u in after), after
-            assert not any(u.endswith(".pbf?pv=0") for u in after), after
+            assert any(".pbf?pv=1&_v=" in u for u in after), after
+            assert not any(".pbf?pv=0&_v=" in u for u in after), after
         finally:
             await _drop_table(test_db_session, dataset.table_name)
 
