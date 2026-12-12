@@ -396,6 +396,8 @@ class _DatabaseRefresh(_LiveComparison):
             await probe_import_geometry(source.connection, source.schema, source.table)
         except DatabaseImportError as exc:
             return (INACCESSIBLE, exc.health_detail) if exc.health_detail else None
+        except Exception:  # broad: the copy's own failure is the one to report
+            return None
         return HEALTHY, None
 
     async def _fetch(self) -> None:

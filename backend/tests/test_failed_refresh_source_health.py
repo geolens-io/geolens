@@ -355,6 +355,18 @@ async def test_a_copy_that_fails_without_naming_the_source_asks_it_again(
     assert dataset.last_checked_at is not None
 
 
+async def test_a_second_read_that_breaks_never_hides_why_the_copy_failed(
+    test_db_session, monkeypatch
+) -> None:
+    dataset = await _database_refresh(
+        test_db_session,
+        monkeypatch,
+        probe=AsyncMock(side_effect=[_TABLE, OSError("no space left")]),
+        copy=AsyncMock(side_effect=IngestionError("timed out")),
+    )
+    assert dataset.source_health == "healthy"
+
+
 async def test_a_table_that_was_copied_clears_the_verdict_before_it_publishes(
     test_db_session, monkeypatch
 ) -> None:
