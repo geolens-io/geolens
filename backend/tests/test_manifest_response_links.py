@@ -14,9 +14,11 @@ import pytest
 from sqlalchemy import text, update
 from starlette.routing import Match
 
+import app.core.db as db_module
 from app.api.main import app
 from app.core.config import settings
 from app.modules.auth.models import Group
+from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.maps.models import Map, MapGroupGrant
 from app.platform.extensions import get_processing_port
 from app.platform.jobs.models import IngestJob
@@ -440,3 +442,91 @@ async def test_a_completed_skip_with_a_replacement_queued_since_has_no_tiles(
 
     assert entry.links is not None
     assert (entry.links.items is not None, entry.links.tiles) == (True, None)
+
+
+async def _publish_replacement(dataset_id, job_id=None) -> None:
+    """Another session's replacement of the dataset, with its job, finishing."""
+    async with db_module.async_session() as worker:
+        await worker.execute(
+            update(Dataset)
+            .where(Dataset.id == dataset_id)
+            .values(tile_cache_version=Dataset.tile_cache_version + 1)
+        )
+        await worker.execute(
+            update(IngestJob).where(IngestJob.id == job_id).values(status="complete")
+        )
+        await worker.commit()
+
+
+async def test_a_replacement_finishing_while_the_result_is_built_leaves_no_old_tiles(
+    test_db_session, clean_tables, monkeypatch
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    job = IngestJob(
+        source_filename="parks.geojson",
+        created_by=admin.id,
+        dataset_id=dataset_id,
+        status="running",
+        user_metadata={},
+    )
+    test_db_session.add(job)
+    await test_db_session.commit()
+    entry = _entry(dataset_id, action="skip")
+    port = type(get_processing_port())
+    group_names = port.manifest_dataset_group_names
+    published = []
+
+    # Read after the tile version, in the same lookup.
+    async def after_the_publish(self, db, requested, user):
+        await _publish_replacement(dataset_id, job.id)
+        published.append(requested)
+        return await group_names(self, db, requested, user)
+
+    monkeypatch.setattr(port, "manifest_dataset_group_names", after_the_publish)
+
+    await manifest_links.describe_results(
+        test_db_session, _request(), admin, _http_request(), [entry], None
+    )
+
+    assert published == [dataset_id]
+    assert entry.links is not None
+    assert (entry.links.items is not None, entry.links.tiles) == (True, None)
+
+
+async def test_tiles_name_the_version_published_after_the_apply_loaded_the_dataset(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    loaded = await test_db_session.get(Dataset, dataset_id)
+    version = loaded.tile_cache_version
+    await _publish_replacement(dataset_id)
+    entry = _entry(dataset_id, action="skip")
+
+    await manifest_links.describe_results(
+        test_db_session, _request(), admin, _http_request(), [entry], None
+    )
+
+    assert f"_v={version + 1}" in entry.links.tiles
+
+
+async def test_a_failed_job_lookup_costs_only_the_tile_links(
+    test_db_session, clean_tables, monkeypatch
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id, visibility="internal")
+    entry = _entry(dataset_id, action="skip")
+
+    async def broken(db, _dataset_ids):
+        await db.execute(text("SELECT * FROM catalog.no_such_table"))
+
+    monkeypatch.setattr(manifest_links, "datasets_with_jobs_in_flight", broken)
+
+    await manifest_links.describe_results(
+        test_db_session, _request(), admin, _http_request(), [entry], None
+    )
+
+    assert (entry.visibility, entry.groups) == ("internal", [])
+    assert (entry.links.page is not None, entry.links.tiles) == (True, None)
+    assert await test_db_session.scalar(text("SELECT 1")) == 1

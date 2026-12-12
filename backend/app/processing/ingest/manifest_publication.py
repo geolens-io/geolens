@@ -45,7 +45,9 @@ from app.processing.ingest.manifest_dataset_fields import (
     COLLECTION_METADATA_KEY,
     GROUPS_METADATA_KEY,
     MANIFEST_VERSION_METADATA_KEY,
+    PUBLIC_FALLBACK_KIND,
     PUBLIC_FALLBACK_METADATA_KEY,
+    REQUESTED_GROUPS_METADATA_KEY,
     REQUESTED_VISIBILITY_METADATA_KEY,
     WIDENING_KEPT_KIND,
     ManifestEntryFields,
@@ -68,10 +70,11 @@ from app.processing.ingest.manifest_schemas import (
 from app.processing.ingest.manifest_sources import (
     ManifestSourceError,
     intended_status,
+    manifest_dataset_fingerprint,
     manifest_job_metadata,
+    repeated_entry,
 )
 
-PUBLIC_FALLBACK_KIND = "manifest_public_fallback"
 INTENT_REQUIRED = "A021"
 STATUS_KEPT = "A022"
 
@@ -112,6 +115,32 @@ def _policy_value(metadata: dict, key: str) -> object:
 
 def is_version_2(metadata: dict) -> bool:
     return metadata.get(MANIFEST_VERSION_METADATA_KEY) == "2"
+
+
+def changes_only_sharing(dataset: ManifestDataset, stored: dict) -> bool:
+    """Whether a version 2 entry repeats the version 2 run with metadata
+    ``stored`` but for its visibility and groups.
+
+    The run's fingerprint covers the visibility and groups it was sent with,
+    which its metadata also records, so the entry is fingerprinted again with
+    those in place of its own. A record that no longer parses matches nothing.
+    """
+    if not is_version_2(stored):
+        return False
+    groups = stored.get(REQUESTED_GROUPS_METADATA_KEY)
+    try:
+        as_sent = dataset.model_copy(
+            update={
+                "visibility": stored.get(REQUESTED_VISIBILITY_METADATA_KEY),
+                "groups": None
+                if groups is None
+                else [uuid.UUID(str(group_id)) for group_id in groups],
+            }
+        )
+    except (TypeError, ValueError):
+        return False
+    fingerprint = manifest_dataset_fingerprint(as_sent)
+    return repeated_entry(as_sent, fingerprint, stored) is not None
 
 
 def entry_job_metadata(
@@ -438,7 +467,7 @@ async def held_job_matches(
     effective: dict,
     *,
     user: Identity,
-    dataset: ManifestDataset,
+    entry: ManifestDataset,
     existing: Any,
 ) -> bool:
     """Whether the held entry ``held`` answers for this apply: its job is of
@@ -462,16 +491,16 @@ async def held_job_matches(
         return False
     if fields is None:
         return True
-    adopted = dataset.publication is None and isinstance(
+    adopted = entry.publication is None and isinstance(
         stored.get("manifest_publication_intent"), str
     )
     if adopted:
         effective = {**effective, "record_status": stored.get("record_status")}
     if not _same_policy(stored, effective, _HELD_KEYS):
         return False
-    await settle_job_groups(db, user, dataset, fields, existing, stored)
+    await settle_job_groups(db, user, entry, fields, existing, stored)
     if adopted:
-        dataset.publication = ManifestPublication(
+        entry.publication = ManifestPublication(
             intent=stored["manifest_publication_intent"]
         )
         fields.record_status = stored.get("record_status")

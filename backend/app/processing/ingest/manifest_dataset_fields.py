@@ -79,6 +79,7 @@ GROUPS_PLANNED_FROM_METADATA_KEY = "manifest_groups_planned_from"
 # And its groups then.
 GROUPS_GRANTED_METADATA_KEY = "manifest_groups_granted"
 WIDENING_KEPT_KIND = "manifest_widening_kept"
+PUBLIC_FALLBACK_KIND = "manifest_public_fallback"
 
 # Job warning kinds, which a client reads as the codes beside them.
 COLLECTION_REFUSED_KIND = "manifest_collection_refused"
@@ -359,6 +360,47 @@ def _left_off_message(dataset: ManifestDataset, group_ids: list[uuid.UUID]):
     )
 
 
+def note_raced_warnings(
+    fields: ManifestEntryFields, dataset: ManifestDataset, job: Any
+) -> None:
+    """Add what ``job``'s publish warned of, for an entry answered after that
+    publish, to ``fields``: public that fell back to internal (A020), a
+    collection the dataset wasn't added to (A033), a level a publish key may
+    not widen (A056) and groups left off (A058). A warning the plan already
+    gave is not repeated."""
+    for warning in (job.user_metadata or {}).get("warnings", []):
+        message = _raced_message(dataset, warning["kind"], warning["details"])
+        if message is not None and message not in fields.messages:
+            fields.messages.append(message)
+
+
+def _raced_message(
+    dataset: ManifestDataset, kind: str, details: dict
+) -> ManifestMessage | None:
+    if kind == PUBLIC_FALLBACK_KIND:
+        return public_refused_message(
+            dataset, "warning", publish_key=details["reason"] == "key"
+        )
+    if kind == WIDENING_KEPT_KIND:
+        return widening_kept_message(dataset, details["visibility"])
+    if kind == COLLECTION_REFUSED_KIND:
+        busy = details.get("reason") == "busy"
+        return _collection_message(COLLECTION_BUSY_CODE if busy else COLLECTION_REFUSED)
+    if kind != GROUPS_LEFT_OFF_KIND:
+        return None
+    if details["reason"] == "left_off":
+        return _left_off_message(dataset, details["group_ids"])
+    return ManifestMessage(
+        code=GROUP_LEFT_OFF,
+        severity="warning",
+        message=(
+            f"{dataset.title!r} wasn't shared with all the groups this "
+            "publish names: the group change was refused or held back."
+        ),
+        fix="Change the dataset's groups in GeoLens.",
+    )
+
+
 async def resolve_entry_groups(
     db: AsyncSession,
     dataset: ManifestDataset,
@@ -497,7 +539,7 @@ async def settle_job_groups(
         # Only a job held to its entry's groups reads the grants it leaves.
         left_with = set()
         if held_to is not None:
-            left_with = await _granted_now(db, existing.id)
+            left_with = await granted_now(db, existing.id)
     else:
         wanted, granted = stored
         level, record_status = level_at_share(written, job_metadata, existing.record)
@@ -1173,7 +1215,7 @@ _GRANTED_GROUPS = text(
 )
 
 
-async def _granted_now(session: AsyncSession, dataset_id: uuid.UUID) -> set[uuid.UUID]:
+async def granted_now(session: AsyncSession, dataset_id: uuid.UUID) -> set[uuid.UUID]:
     """The dataset's group grants as they are now, in SQL, since processing
     may not import the catalog models."""
     return set(
@@ -1238,7 +1280,7 @@ async def hold_to_entry_groups(
     if held_to is None:
         return
     allowed, unreadable = held_to
-    if await _granted_now(session, dataset_id) - allowed:
+    if await granted_now(session, dataset_id) - allowed:
         raise GroupsOutsideEntry(unreadable or because)
 
 
@@ -1315,3 +1357,15 @@ def record_manifest_tile_cache_version(job: Any, dataset: Any) -> None:
         **metadata,
         TILE_CACHE_VERSION_METADATA_KEY: dataset.tile_cache_version,
     }
+
+
+def keep_tile_cache_baseline(job: Any, completed_job: Any) -> None:
+    """Carry ``completed_job``'s recorded tile cache version onto ``job``, for
+    a publish that left the dataset's data alone: edits made since that job
+    are still unpublished, so the next replacement must warn of them (A053)."""
+    key = TILE_CACHE_VERSION_METADATA_KEY
+    metadata = {k: v for k, v in job.user_metadata.items() if k != key}
+    recorded = completed_job.user_metadata or {}
+    if key in recorded:
+        metadata[key] = recorded[key]
+    job.user_metadata = metadata

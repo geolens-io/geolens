@@ -50,6 +50,10 @@ async def _readable_dataset(
         await port.check_dataset_access(db, dataset, dataset_id, user)
     except HTTPException:
         return None
+    # The apply may have loaded this row before a replacement published.
+    await db.refresh(
+        dataset, attribute_names=["tile_cache_version", "publication_version"]
+    )
     return dataset
 
 
@@ -110,9 +114,11 @@ def _with_groups(visibility: str, groups: list[str] | None, role_granted: bool) 
 
 
 def _writes(result: ManifestApplyEntryResult) -> bool:
-    """Whether the entry's job, queued, running or held, publishes the
-    dataset, rather than leaving it as it is."""
-    return result.pending or result.action in ("create", "update")
+    """Whether the entry's job, queued, running or held, is still to publish
+    the dataset, rather than leaving it as it is now."""
+    return result.pending or (
+        result.action in ("create", "update") and not result.settled
+    )
 
 
 def _pending_visibility(
@@ -126,9 +132,27 @@ def _pending_visibility(
     """
     if result.pending:
         return result.pending_visibility
-    if result.action in ("create", "update") and result.dataset_key in entries:
+    if _writes(result) and result.dataset_key in entries:
         return planned_publication(entries[result.dataset_key], result)[0]
     return None
+
+
+async def _being_written(
+    db: AsyncSession, results: Sequence[ManifestApplyEntryResult]
+) -> set[uuid.UUID]:
+    """The results' datasets a job is still writing: all of them when that
+    can't be read, which leaves their tile links out."""
+    ids = {
+        result.dataset_id
+        for result in results
+        if result.action != "error" and result.dataset_id is not None
+    }
+    try:
+        async with db.begin_nested():
+            return await datasets_with_jobs_in_flight(db, ids)
+    except Exception:  # broad: links are a courtesy; the apply already happened
+        log.exception("manifest_links_failed")
+        return ids
 
 
 async def describe_results(
@@ -157,6 +181,9 @@ async def describe_results(
     entries = {dataset.key: dataset for dataset in request.datasets}
     facts: dict[uuid.UUID, _DatasetFacts] = {}
     port = get_processing_port()
+    # Asked before the tile versions are read: a replacement that publishes in
+    # between then leaves the tile link out, not one that names the old tiles.
+    busy = await _being_written(db, results)
     for result in results:
         result.visibility = result.links = result.groups = None
         result.job_pending = result.pending and result.action != "blocked"
@@ -197,7 +224,7 @@ async def describe_results(
         result.groups = [] if groups and result.visibility == "private" else groups
     try:
         async with db.begin_nested():
-            await _link(db, http_request, facts, results, maps)
+            await _link(db, http_request, facts, busy, results, maps)
     except Exception:  # broad: links are a courtesy; the apply already happened
         log.exception("manifest_links_failed")
         for result in results:
@@ -213,6 +240,7 @@ async def _link(
     db: AsyncSession,
     http_request: Request | None,
     facts: dict[uuid.UUID, _DatasetFacts],
+    busy: set[uuid.UUID],
     results: Sequence[ManifestApplyEntryResult],
     maps: Sequence[ManifestMapResult] | None,
 ) -> None:
@@ -220,14 +248,13 @@ async def _link(
         db, request=http_request
     ) or await get_public_app_url(db, request=http_request)
     api_url = await get_browser_reachable_api_url(db, request=http_request)
-    # Another apply may have queued a replacement since this entry settled.
-    busy = await datasets_with_jobs_in_flight(db, facts)
     for result in results:
         if result.dataset_id in facts:
-            # A job still writing the dataset bumps the tile version when it
+            # A job still writing the dataset, which another apply may have
+            # queued since this entry settled, bumps the tile version when it
             # publishes, so a template read now would name the old tiles.
             settled = (
-                result.action == "skip"
+                (result.action == "skip" or result.settled)
                 and not result.pending
                 and result.dataset_id not in busy
             )
