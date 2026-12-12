@@ -1,14 +1,18 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
-const SHOWCASE_MAP_NAMES = [
-  'Grand Canyon: Land in 3D',
-  'NYC Zoning: Manhattan in 3D',
-  'Density Bars: Los Angeles',
-  'Global Earthquakes M5+ (Last 5 Years)',
-  'Western US Wildfires 2020-2024',
+// Built by a default run of scripts/seed-showcase.py.
+export const SHOWCASE_MAP_NAMES = [
+  'Restless Earth',
+  'The Matterhorn in 3D',
+  'Manhattan: A Century of Skyline',
+  'Hurricane Alley: Major Atlantic Storms Since 1950',
+  'Hurricane Exposure: Which Coasts the Major Storms Reach',
+  'Everything That Fell From the Sky',
+  'New York From Orbit: Sentinel-2 by Reference',
 ];
 
-const OPTIONAL_SHOWCASE_MAPS: string[] = [];
+// Built only with --showcase-121, which needs a prepared canopy file.
+export const OPTIONAL_SHOWCASE_MAP_NAMES = ['City in Shade: Tree Cover Change, 2010-2017'];
 
 const CONSOLE_NOISE_PATTERNS = [
   /ResizeObserver loop/i,
@@ -135,7 +139,7 @@ export function registerShowcaseSmokeSuite(test: PlaywrightTest, title: string) 
       });
     }
 
-    for (const name of OPTIONAL_SHOWCASE_MAPS) {
+    for (const name of OPTIONAL_SHOWCASE_MAP_NAMES) {
       test(`optional map renders: ${name}`, async ({ page }) => {
         const id = mapIdByName[name];
         test.skip(
