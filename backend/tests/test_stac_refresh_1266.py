@@ -494,17 +494,27 @@ def test_the_health_words_are_the_ones_the_api_already_describes() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "refusal",
-    [
-        stac_resolve_taxonomy._UNVERIFIABLE,
-        stac_resolve_taxonomy._ASSET_CRS_UNIDENTIFIED,
-        stac_resolve_taxonomy._ASSET_BLOCKED,
-    ],
-    ids=["unverifiable binding", "unidentified CRS", "outbound policy"],
-)
-def test_a_refusal_of_geolens_own_is_no_verdict_on_the_catalog(refusal) -> None:
-    assert tasks_stac_refresh._failure_for(refusal).health is None
+def test_only_the_publishers_failures_are_a_verdict_on_the_catalog() -> None:
+    """Every outcome is listed, so a new one has to be sorted here."""
+    verdicts = {
+        name: tasks_stac_refresh._failure_for(outcome).health
+        for name, outcome in vars(stac_resolve_taxonomy).items()
+        if isinstance(outcome, stac_resolve_taxonomy.StacResolution)
+    }
+    assert verdicts == {
+        "_WITHDRAWN": "missing",
+        "_ASSET_GONE": "missing",
+        "_SEARCH_UNUSABLE": "inaccessible",
+        "_ASSET_UNREADABLE": "inaccessible",
+        "_NOT_THIS_ITEM": "inaccessible",
+        "_NOT_AN_ITEM": "inaccessible",
+        "_UNVERIFIABLE": None,
+        "_ASSET_BLOCKED": None,
+        "_ASSET_CRS_UNIDENTIFIED": None,
+        "_ASSET_UNIDENTIFIED": None,
+        "_ASSET_UNUSABLE": None,
+        "_ASSET_UNADDRESSABLE": None,
+    }
 
 
 def test_stored_failure_text_is_composed_here_and_carries_no_origin_words() -> None:

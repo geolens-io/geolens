@@ -229,8 +229,9 @@ def _failure_for(resolution: Any) -> StacRefreshError:
     the re-search didn't produce it elsewhere. A publisher that couldn't be
     reached or read (timeout, 5xx, 401/403, a non-STAC body) is
     ``inaccessible``, which says GeoLens couldn't tell. GeoLens's own refusals
-    (its outbound policy, a CRS it can't identify, a binding it can't verify)
-    aren't about the publisher, so they pass ``health=None``.
+    (its outbound policy, a binding it can't verify, and an answer it declined,
+    such as a signed href it may not store) aren't about the publisher, so they
+    pass ``health=None``.
     """
     if resolution.health == MISSING:
         # Missing-shaped but not the same thing: the item is gone from the
@@ -254,7 +255,7 @@ def _failure_for(resolution: Any) -> StacRefreshError:
             detail=resolution.detail,
             contacted=resolution.contacted,
         )
-    if getattr(resolution, "refusal", None) == _CRS_UNIDENTIFIED:
+    if resolution.refusal == _CRS_UNIDENTIFIED:
         # A fact about this asset, not the origin, so no health is written.
         return StacRefreshError(
             _CRS_UNIDENTIFIED_MESSAGE,
@@ -265,7 +266,9 @@ def _failure_for(resolution: Any) -> StacRefreshError:
         )
     # A catalog name that doesn't resolve sends no request either, and is still
     # the publisher's failure.
-    judged = resolution.contacted or resolution.detail in (NETWORK_ERROR, TIMEOUT)
+    judged = resolution.refusal is None and (
+        resolution.contacted or resolution.detail in (NETWORK_ERROR, TIMEOUT)
+    )
     return StacRefreshError(
         _UNREACHABLE_MESSAGE,
         error_code=_ERROR_CODE_INACCESSIBLE,

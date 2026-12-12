@@ -298,13 +298,14 @@ async def probe_arcgis_origin(
     # No provider text: `source_health_detail` is served on every dataset
     # read, and the closed vocabulary is what keeps it leak-proof.
     code = error.get("code")
+    if not isinstance(code, int):
+        return OriginProbeResult(INACCESSIBLE, UNEXPECTED_STATUS)
     if code in _ARCGIS_AUTH_ERROR_CODES:
         return OriginProbeResult(INACCESSIBLE, AUTH_REQUIRED)
     # A removed service answers 404 here and a removed layer 400, the code a
     # malformed query gets, so none of them proves the data is `missing`.
-    server_side = isinstance(code, int) and code >= 500
     return OriginProbeResult(
-        INACCESSIBLE, SERVER_ERROR if server_side else UNEXPECTED_STATUS
+        INACCESSIBLE, SERVER_ERROR if code >= 500 else UNEXPECTED_STATUS
     )
 
 

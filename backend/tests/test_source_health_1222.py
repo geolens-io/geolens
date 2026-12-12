@@ -972,6 +972,7 @@ class TestArcgisAuthEnvelope:
             (404, UNEXPECTED_STATUS),
             (500, SERVER_ERROR),
             ("500", UNEXPECTED_STATUS),
+            ([], UNEXPECTED_STATUS),
             (None, UNEXPECTED_STATUS),
         ],
     )

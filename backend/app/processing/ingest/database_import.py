@@ -14,6 +14,7 @@ import os
 import structlog
 
 from app.platform.database_sources import (
+    DatabaseReadTimeoutError,
     DatabaseSourceError,
     DatabaseTableError,
     TableDimensions,
@@ -163,9 +164,14 @@ async def copy_database_table(
             stderr=asyncio.subprocess.PIPE,
             env=_tenant_writer_subprocess_env(target_schema, base_env=env),
         )
-        _, stderr = await _communicate_with_timeout(
-            proc, OGR2OGR_FILE_TIMEOUT_SECONDS, tool_name="ogr2ogr"
-        )
+        try:
+            _, stderr = await _communicate_with_timeout(
+                proc, OGR2OGR_FILE_TIMEOUT_SECONDS, tool_name="ogr2ogr"
+            )
+        except IngestionError:
+            raise DatabaseImportError.from_source(
+                DatabaseReadTimeoutError(connection_name, OGR2OGR_FILE_TIMEOUT_SECONDS)
+            ) from None
 
     if proc.returncode != 0:
         # GDAL masks only the first word of a quoted PostGIS password when it

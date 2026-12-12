@@ -689,6 +689,42 @@ async def test_copy_failures_name_only_the_connection(monkeypatch, stderr, messa
     assert str(raised.value) == message
 
 
+async def test_a_copy_that_stalls_says_the_source_timed_out(monkeypatch):
+    monkeypatch.setattr(settings, "database_sources", {"gis": _connection()})
+
+    class _Stalled(_Proc):
+        async def communicate(self):
+            await asyncio.Event().wait()
+
+        def kill(self):
+            self.returncode = -9
+
+        async def wait(self):
+            return self.returncode
+
+    monkeypatch.setattr(
+        database_import.asyncio,
+        "create_subprocess_exec",
+        AsyncMock(return_value=_Stalled()),
+    )
+    monkeypatch.setattr(
+        database_import, "probe_table_dimensions", AsyncMock(return_value=_FLAT)
+    )
+    monkeypatch.setattr(database_import, "OGR2OGR_FILE_TIMEOUT_SECONDS", 0.01)
+
+    with pytest.raises(database_import.DatabaseImportError) as raised:
+        await database_import.copy_database_table(
+            "gis",
+            schema_name="dbo",
+            table_name="parcels",
+            column="shape",
+            target_schema="data",
+            target_table="parcels_copy",
+            srid=2263,
+        )
+    assert raised.value.health_detail == "timeout"
+
+
 @pytest.mark.parametrize(("schema", "table"), [("dbo", "a.b"), ("-x", "t")])
 async def test_copy_refuses_a_stored_name_gdal_could_misread(
     monkeypatch, schema, table
