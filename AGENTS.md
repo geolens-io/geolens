@@ -60,7 +60,7 @@ Run focused tests while you work, then the checks for what you changed:
 | Settings or env vars | `make env-doc-check` |
 | README or other public wording | `make public-surface-check` and `python3 scripts/check_docs_contract.py`; carry README changes into the four translations |
 | `scripts/` | the matching `scripts/tests/test-*.sh` |
-| Versions | `make bump VERSION=X.Y.Z` (never by hand), `make version-check` |
+| Versions | `make bump VERSION=X.Y.Z` (never by hand) and `make version-check`; `scripts/previous-release-compat.sh` before tagging |
 | Documentation only | check links and commands, and `git diff --check` |
 
 `pre-commit run --files <changed paths>` runs the hooks CI runs. Report failed or unrun checks accurately.
@@ -88,7 +88,7 @@ The shared stack serves the checkout it bind-mounts, usually the primary one, wh
 ## Contracts and Comments
 
 - Never hand-edit generated SDK code or `frontend/src/types/api.generated.ts`. `SDK_PRESERVED_FILES` in the `Makefile` lists the hand-maintained SDK files. The CLI and MCP server wrap the Python SDK.
-- New UI strings use `t()` with keys in all five locales; a `defaultValue` isn't enough. Interpolate `{{count}}` in every plural form, since French uses `_one` for 0. Add `_many` where a count can reach a million: Spanish and French need it for "1000000 de filas".
+- New UI strings use `t()` with the same keys, plural forms included, in all five locales; a `defaultValue` isn't enough. Interpolate `{{count}}` in every plural form, since French uses `_one` for 0. Add `_many` where a count can reach a million: Spanish and French need it for "1000000 de filas".
 - Comments explain a reason or constraint the code can't show; docstrings state contracts. Describe the current state, and put a maintenance rule in a test or gate.
 - Keep provenance in Git, issues and PRs: no `fix(#1234)` prefixes, phase IDs, review rounds, agent names or private finding codes in source. Keep a reference only when the local explanation can't carry the context.
 - Preserve functional annotations with their reasons: `noqa`, `type: ignore`, `eslint-disable`, `@ts-expect-error`, `# broad:` and CodeQL directives. Every `except Exception` carries `# broad: <reason>` on its line.
@@ -118,10 +118,10 @@ Also run `test_service_egress_proxy.py` and `test_gdal_driver_clamp_1846.py` (ne
 
 **Rule 4 — Concurrent writes and stale reads.** A permission, a row or a cached value can change while a request waits on a lock:
 
-- Take catalog locks through `backend/app/platform/catalog_locks.py`. `lock_catalog_rows` locks the raster asset, the dataset, then the record, before the first write to any of them. A wait that times out answers 409.
-- A map, layer or sharing write calls `recheck_after_locks` (`modules/catalog/write_recheck.py`) after its last lock, which judges the caller again.
-- GET and HEAD requests read one read-only snapshot (`core/db/read_snapshot.py`). Mark a read-only POST with `snapshot_read`, and don't open a second session in a route.
-- A write to a live table calls `record_live_data_write`, and a change to who may read a dataset calls a `bump_publication_version*` helper, so cached tiles and signed URLs stop matching.
+- A request handler that writes a dataset or its record takes both rows with `lock_dataset_rows_for_write` (`backend/app/modules/catalog/authorization.py`), which locks in one fixed order and then checks the caller again. A worker uses `lock_catalog_rows` (`platform/catalog_locks.py`) with its own timeout. Lock before the first write: the raster asset if the write touches it, the dataset, then the record. A request that can't get a lock answers 409.
+- A map, layer or sharing write calls `recheck_after_locks` (`modules/catalog/write_recheck.py`) after its last lock and before the write that follows.
+- GET and HEAD requests read one snapshot and can't commit (`core/db/read_snapshot.py`). Mark a read-only POST with `snapshot_read`, and use `side_session` when a read has to write. `test_read_snapshot_structural.py` lists the exceptions.
+- Cached tiles and signed URLs go stale unless the write says so: `record_live_data_write` for a live table, `bump_tile_cache_version_on` for anything else a tile shows, and a `bump_publication_version*` helper for who may read the dataset. No structural test covers these calls.
 
 **CodeQL.** Suppress `py/sql-injection` only where the dynamic identifier is validated, with `# codeql[py/sql-injection]` alone on the line directly above the `text()` call. A PR that only moves code re-reports sites already suppressed on `main`, because an alert's identity includes its file and line; compare the moved code before treating it as a finding. `backend/tests/test_codeql_qtable_suppressions.py` covers the markers, the suppression query and the workflow.
 

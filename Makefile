@@ -385,12 +385,15 @@ publish-mcp: ## Build + publish geolens-mcp to PyPI
 	cd mcp && uv build && uv publish
 
 # The dp04 gate checks a live tenant schema, so it needs the database and runs
-# in the full suite only. The lock-order tests that need one skip without it.
+# in the full suite only. Tests here that need one skip without it.
 backend-gates: env-test ## Run the structural backend checks (no database needed)
 	set -a; . ./.env.test; set +a; cd backend && uv run pytest -q -n auto \
 		$$(ls tests/test_*structural*.py | grep -v test_dp04_) \
 		tests/test_layering.py tests/test_standards_layering.py \
-		tests/test_migration_upgrade_contract.py tests/test_feature_lock_order_1847.py
+		tests/test_migration_upgrade_contract.py tests/test_feature_lock_order_1847.py \
+		tests/test_optional_auth_failure_mode_1518.py tests/test_codeql_qtable_suppressions.py \
+		tests/test_credential_secret_registration_1857.py tests/test_sql_text_identifiers.py \
+		tests/test_audit_action_registry.py
 	python3 backend/tests/finding_markers.py
 	python3 backend/tests/wait_reasons.py
 

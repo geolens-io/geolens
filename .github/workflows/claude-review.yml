@@ -99,7 +99,7 @@ jobs:
             The working directory is the pull request's head commit ${{ github.event.pull_request.head.sha }}.
             The pull request's diff is in ${{ runner.temp }}/claude-review/pr.diff.
 
-            1. Apply AGENTS.md, which is loaded as project instructions (read it if it is not in your context). Its "Code Review Rules" say what counts as P1, and its Security section defines Rules 1 to 3.
+            1. Apply AGENTS.md, which is loaded as project instructions (read it if it is not in your context). Its "Code Review Rules" say what counts as P1, and its Security section defines Rules 1 to 4.
             2. Review only what this pull request changes. Read surrounding code for context, but report nothing about unchanged lines.
             3. Confirm each finding against the code before posting it, and drop anything you cannot confirm. Skip formatting that ruff and ESLint own, and generated files.
             4. Post each finding with mcp__github_inline_comment__create_inline_comment and confirmed: true, on the head commit's lines. Start the body with P1, P2 or P3, then say what is wrong and what would fix it in a few sentences.

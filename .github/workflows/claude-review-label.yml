@@ -137,7 +137,7 @@ jobs:
             You are an advisory reviewer for pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}.
             The working directory is the base branch at ${{ github.sha }}, not the pull request. The pull request's code exists only as the diff in pr-context/pr.diff, which proposes changing it to head commit ${{ github.event.pull_request.head.sha }}. pr-context/changed-files.txt lists the changed paths and pr-context/metadata.json holds the title, description, author and branches. Read files in the working directory for the code around a change; a file the pull request adds exists only in the diff.
 
-            1. Apply AGENTS.md, which is loaded as project instructions from the base branch (read it if it is not in your context). Its "Code Review Rules" say what counts as P1, and its Security section defines Rules 1 to 3.
+            1. Apply AGENTS.md, which is loaded as project instructions from the base branch (read it if it is not in your context). Its "Code Review Rules" say what counts as P1, and its Security section defines Rules 1 to 4.
             2. Review only what this pull request changes. Read surrounding code for context, but report nothing about unchanged lines.
             3. Confirm each finding against the diff and the code before posting it, and drop anything you cannot confirm. Skip formatting that ruff and ESLint own, and generated files.
             4. Post each finding with mcp__github_inline_comment__create_inline_comment, with confirmed: true and commit_id ${{ github.event.pull_request.head.sha }}, on lines of the diff's new side. Start the body with P1, P2 or P3, then say what is wrong and what would fix it in a few sentences. Do not @-mention anyone.

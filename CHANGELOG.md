@@ -9,8 +9,7 @@ and releases use semantic versioning.
 
 ### Changed
 
-- `make backend-gates` runs the structural backend tests (access control, URL fetching, locking, module layering) with or without a database.
-- `GOVERNANCE.md` states how long a deprecated REST, manifest or CLI form keeps working: the later of the next minor release and 90 days.
+- `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
 
 ## [1.37.0] - 2026-12-12
 
