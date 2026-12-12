@@ -257,5 +257,7 @@ describe('UserList pinned actions', () => {
     renderList();
 
     expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('sticky', 'end-0', 'bg-card');
+    // The list is empty here, so only the pinned header cell can trigger the padding.
+    expect(screen.getByRole('region', { name: 'Users' })).toHaveClass('has-[.sticky.end-0]:scroll-pe-32');
   });
 });
