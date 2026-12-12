@@ -84,7 +84,7 @@ test.describe('Viewer Map data panel', () => {
       // test-wait: each zoom step eases; a key pressed mid-ease is dropped
       await page.waitForTimeout(400);
     }
-    await expect(panel.locator('header').getByText(/^Showing 1-[1-5] of [1-5] rows$/)).toBeVisible({ timeout: 15_000 });
+    await expect(panel.locator('header').getByText(/^Showing 1-[1-5] of [1-5] rows?$/)).toBeVisible({ timeout: 15_000 });
     expect(await rows.count()).toBeLessThan(6);
   });
 

@@ -117,6 +117,23 @@ describe('LegendClassesList', () => {
 });
 
 describe('GeometrySwatch — dark mode edge', () => {
+  it('gives a ring-less point dot a faint dark-mode stroke, and leaves an authored ring alone', () => {
+    const dot = (swatch: Parameters<typeof legendSwatch>[0]) => {
+      const { container, unmount } = render(
+        <LegendClassesList
+          geometryType="Point"
+          classes={[categories([{ value: 'a', label: 'A', color: '#440154' }])]}
+          style={legendSwatch(swatch)}
+        />,
+      );
+      const circle = container.querySelector('svg circle[fill="#440154"]') as SVGElement;
+      unmount();
+      return circle;
+    };
+    expect(dot({})).toHaveClass('dark:stroke-white/25');
+    expect(dot({ stroke: { color: '#ff0000', width: 2 } })).not.toHaveClass('dark:stroke-white/25');
+  });
+
   it('gives a swatch a faint edge in dark mode so a very dark class colour stays visible', () => {
     const { container } = render(
       <LegendClassesList

@@ -11,6 +11,7 @@ import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
 // a swatch visible against the system background. In dark mode a faint edge keeps
 // a very dark class colour from vanishing into the legend.
 export const KEEP_DATA_COLOR = 'forced-color-adjust-none';
+const DARK_DOT_EDGE = 'dark:stroke-white/25 dark:[stroke-width:1]';
 export const SWATCH_EDGE = 'dark:outline-1 dark:outline-white/25 forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
 // Underlays are drawn first and only shown in forced colors: a system-coloured
 // halo behind a glyph keeps it visible whatever data colour it carries.
@@ -73,7 +74,10 @@ function swatchOpacityStyle(s?: LegendSwatch | null): React.CSSProperties | unde
 
 /** SVG stroke attributes for a swatch's ring: none when the layer draws no stroke. */
 function ringProps(s?: LegendSwatch | null) {
-  return s?.stroke ? { stroke: s.stroke.color, strokeWidth: s.stroke.width } : { strokeWidth: 0 };
+  // CSS stroke-width beats the attribute, so a ring-less dot gets a faint dark-mode edge.
+  return s?.stroke
+    ? { stroke: s.stroke.color, strokeWidth: s.stroke.width }
+    : { strokeWidth: 0, className: DARK_DOT_EDGE };
 }
 
 
