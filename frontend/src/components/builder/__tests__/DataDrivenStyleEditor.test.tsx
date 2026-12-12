@@ -221,7 +221,7 @@ describe('DataDrivenStyleEditor', () => {
     });
 
     it('points to graduated mode only for columns categorical mode leaves out', () => {
-      const hint = /numeric columns available in graduated mode/;
+      const hint = /numeric columns? available in graduated mode/;
       const { unmount } = render(
         <DataDrivenStyleEditor layer={makeLayer()} onStyleConfigChange={vi.fn()} />,
       );
@@ -239,7 +239,7 @@ describe('DataDrivenStyleEditor', () => {
           onStyleConfigChange={vi.fn()}
         />,
       );
-      expect(screen.getByText(hint).textContent).toMatch(/^1 /);
+      expect(screen.getByText(hint).textContent).toMatch(/^1 numeric column available/);
     });
   });
 

@@ -485,6 +485,7 @@
     "noLink": "No link",
     "never": "Never",
     "revoke": "Revoke",
+    "revokeFor": "Revoke the share link for {{map}}",
     "revokeSuccess": "Share token revoked",
     "revokeFailed": "Failed to revoke share token",
     "revokeDialogTitle": "Revoke Share Link",

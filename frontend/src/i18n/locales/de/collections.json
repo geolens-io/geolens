@@ -74,7 +74,7 @@
     "noMatch": "Keine Datensätze entsprechen \"{{filter}}\"",
     "featureCount_one": "{{count}} Feature",
     "featureCount_other": "{{count}} Features",
-    "removeTitle": "Aus Sammlung entfernen"
+    "removeNamed": "{{name}} aus Sammlung entfernen"
   },
   "membership": {
     "title": "Datensätze hinzufügen",

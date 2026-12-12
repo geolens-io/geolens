@@ -106,7 +106,7 @@ function hideFeatureFromTiles(map: MaplibreMap, gid: number) {
   for (const layerId of PREVIEW_LAYER_IDS) {
     if (map.getLayer(layerId)) {
       const base = _baseFilter(map, layerId);
-      const gidFilter: FilterSpecification = ['all', ['has', 'id'], ['!=', ['id'], gid]];
+      const gidFilter: FilterSpecification = ['!=', ['id'], gid];
       map.setFilter(layerId, (base ? ['all', base, gidFilter] : gidFilter) as FilterSpecification);
     }
   }

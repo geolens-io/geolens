@@ -90,6 +90,14 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Editing a feature no longer hides every other feature whose data has no `id` property from the dataset map.
+- Search cards read "Actualizado hace 10 minutos", "Mis à jour il y a 10 minutes" and "Aktualisiert vor 10 Minuten" in Spanish, French and German. They repeated "hace", "il y a" or "vor" before.
+- A dataset's change history shows an export as "Format: GPKG" and no longer lists the raw audit field names. Other events with no label list only the fields that were set.
+- Count labels read correctly for one item: "1 numeric column available in graduated mode" in the style editor and "Showing 1-1 of 1 row" in the attribute table.
+- The Metadata tab's History toggle reports whether it is expanded to screen readers, and each remove button on a collection page now names its dataset.
+- In Windows high-contrast mode the selected tab is marked, a very dark class colour in a dark-mode legend keeps a faint edge, and a long unbroken URL in the Metadata tab wraps instead of scrolling the page sideways. Opening a dataset at `#access` on a narrow screen scrolls the tab strip to the selected tab.
+- The Published Maps admin page no longer cuts off its Actions column at 1440 px: Revoke is an icon button named after its map, and long map names are truncated.
+- Generated download rows on a dataset's Access tab (for example "KML Download") are titled in the interface language. Button names and saved file names are unchanged.
 - In publish manifest version 2 (still a preview), republishing a dataset with only a new `visibility` or `groups` no longer imports its data again. The apply publishes the new sharing itself, with the same checks and publish key limits an update's job applies, and answers `update` with a job that has already completed. Before, any change to an entry's sharing imported the data again, and a publish key was refused a raster with error `A054`, so a desktop client that resends a map's sharing failed on every raster in it. Datasets published before this release are matched too. A change to anything else in the entry still imports the data.
 - In the map builder, the Measure panel and other top-left plugin panels no longer cover the zoom buttons. They now start to the right of them and below the coordinate readout. The readout hides while the map column is under 360 px, where it would run into the zoom buttons.
 - The map legend now lists a class for each rule of a rule-based colour, such as the QGIS plugin's or GeoLibre's rule styles, named from its condition ("10 – 20", "≥ 50", "type: park"), followed by the fallback colour, and keeps a null test that no other test on that column covers. Before, a colour `case` with range or multi-column conditions listed no classes.

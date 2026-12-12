@@ -1,4 +1,4 @@
-import { render, screen } from '@/test/test-utils';
+import { fireEvent, render, screen } from '@/test/test-utils';
 import { MetadataTab } from '../tabs/MetadataTab';
 import { useValidation } from '@/components/dataset/hooks/use-dataset';
 
@@ -65,6 +65,24 @@ describe('MetadataTab card header patterns', () => {
     expect(
       screen.getByRole('button', { name: 'AI assist' }).closest('[data-slot="card-action"]'),
     ).toBeInTheDocument();
+  });
+
+  it('exposes the History toggle state', () => {
+    render(
+      <MetadataTab
+        dataset={{ id: 'dataset-1', record_id: 'record-1' } as never}
+        canEdit
+        capabilities={{} as never}
+        draftValues={{} as never}
+        onDraftSave={vi.fn()}
+        onDraftDirtyChange={vi.fn()}
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: 'History' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('explains validation progress and gives a reader a maintainer action', () => {

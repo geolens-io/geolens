@@ -126,7 +126,7 @@
       "tiles3d": "3D-Tiles-Tileset"
     },
     "moretags": "+{{count, number}} weitere",
-    "updatedFallback": "Aktualisiert vor {{time}}",
+    "updatedFallback": "Aktualisiert {{time}}",
     "tableAriaLabel": "Tabelle mit {{rows}} Zeilen und {{cols}} Spalten",
     "tableAriaLabelNoCols": "Tabelle mit {{rows}} Zeilen",
     "tableAriaLabelColsOnly": "Tabelle mit {{cols}} Spalten",

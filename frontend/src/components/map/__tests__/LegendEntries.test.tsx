@@ -116,6 +116,20 @@ describe('LegendClassesList', () => {
   });
 });
 
+describe('GeometrySwatch — dark mode edge', () => {
+  it('gives a swatch a faint edge in dark mode so a very dark class colour stays visible', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="Polygon"
+        classes={[categories([{ value: 'a', label: 'A', color: '#440154' }])]}
+        style={legendSwatch({})}
+      />,
+    );
+    const swatch = container.querySelector('[aria-hidden="true"]') as HTMLElement;
+    expect(swatch).toHaveClass('dark:outline-1', 'dark:outline-white/25');
+  });
+});
+
 // MapLibre draws a fill-pattern INSTEAD of the fill, so a solid chip
 // would describe a colour that appears nowhere on the map.
 // The fill/pattern lives on a nested div, split from the

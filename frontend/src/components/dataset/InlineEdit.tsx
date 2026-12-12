@@ -151,7 +151,7 @@ export function InlineEdit({
   // The placeholder invites an edit, so a viewer who can't edit sees a neutral empty state.
   if (!canEdit) {
     return (
-      <Tag className={className}>
+      <Tag className={cn('[overflow-wrap:anywhere]', className)}>
         {displayValue || value || <span className="text-muted-foreground">{t('common:notSet')}</span>}
       </Tag>
     );
@@ -244,7 +244,7 @@ export function InlineEdit({
         }
       }}
       className={cn(
-        'cursor-pointer hover:bg-accent/50 rounded-sm px-1 -mx-1 transition-colors duration-150',
+        'cursor-pointer hover:bg-accent/50 rounded-sm px-1 -mx-1 transition-colors duration-150 [overflow-wrap:anywhere]',
         className,
       )}
     >

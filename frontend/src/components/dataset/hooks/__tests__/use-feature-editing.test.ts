@@ -5,6 +5,7 @@
 // vector tile source after a successful update.
 import { renderHook, act } from '@testing-library/react';
 import type { Map as MaplibreMap, Point } from 'maplibre-gl';
+import { featureFilter, type FilterSpecification } from '@maplibre/maplibre-gl-style-spec';
 import { toast } from 'sonner';
 import { showAllFeaturesInTiles, useFeatureEditing } from '@/components/dataset/hooks/use-feature-editing';
 import { previewSourceId, useMapLayers } from '@/components/maps/hooks/use-map-layers';
@@ -220,6 +221,28 @@ describe('useFeatureEditing — selectFeatureFromMap identity race (fix #1761 re
     expect(opts.selectFeature).not.toHaveBeenCalled();
     expect(map.setFilter).not.toHaveBeenCalled();
     expect(useDrawingStore.getState().selectedFeature).toBeNull();
+  });
+
+  it('hides only the edited feature, including features without an id property', async () => {
+    vi.mocked(getFeature).mockResolvedValueOnce({
+      type: 'Feature',
+      id: 99,
+      geometry: { type: 'Point', coordinates: [0, 0] },
+      properties: { name: 'ok' },
+    });
+    const map = makeSelectableMap();
+    const { result } = renderEditing(map, { addFeatures: vi.fn(() => [{ id: 'td-x', valid: true }]) });
+
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+    });
+
+    const filter = vi.mocked(map.setFilter).mock.calls[0][1] as FilterSpecification;
+    const { filter: matches } = featureFilter(filter, 'filter');
+    const other = { type: 1, id: 5, properties: {} };
+    const edited = { type: 1, id: 99, properties: {} };
+    expect(matches({ zoom: 0 }, other as never)).toBe(true);
+    expect(matches({ zoom: 0 }, edited as never)).toBe(false);
   });
 
   it('still selects the feature normally when the identity has not changed', async () => {

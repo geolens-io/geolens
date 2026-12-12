@@ -362,3 +362,17 @@ describe('InlineEdit focus on activation', () => {
     expect(input.selectionEnd).toBe('old text'.length);
   });
 });
+
+describe('InlineEdit long unbroken values', () => {
+  const url = 'https://example.test/' + 'a'.repeat(200);
+
+  it('lets a read-only value break anywhere', () => {
+    const { getByText } = render(<InlineEdit value={url} onSave={vi.fn()} canEdit={false} />);
+    expect(getByText(url)).toHaveClass('[overflow-wrap:anywhere]');
+  });
+
+  it('lets an editable value break anywhere', () => {
+    const { getByText } = render(<InlineEdit value={url} onSave={vi.fn()} />);
+    expect(getByText(url)).toHaveClass('[overflow-wrap:anywhere]');
+  });
+});

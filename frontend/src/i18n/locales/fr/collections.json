@@ -74,7 +74,7 @@
     "noMatch": "Aucun jeu de données ne correspond à \"{{filter}}\"",
     "featureCount_one": "{{count}} entité",
     "featureCount_other": "{{count}} entités",
-    "removeTitle": "Retirer de la collection"
+    "removeNamed": "Retirer {{name}} de la collection"
   },
   "membership": {
     "title": "Ajouter des jeux de données",

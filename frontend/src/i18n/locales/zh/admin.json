@@ -485,6 +485,7 @@
     "noLink": "无链接",
     "never": "从未",
     "revoke": "撤销",
+    "revokeFor": "撤销 {{map}} 的共享链接",
     "revokeSuccess": "共享链接已撤销",
     "revokeFailed": "撤销共享链接失败",
     "revokeDialogTitle": "撤销共享链接",

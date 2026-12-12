@@ -100,7 +100,8 @@ export function CollectionDatasetList({ collectionId, onRemove }: CollectionData
                   size="sm"
                   className="h-7 w-7 p-0 flex-shrink-0 text-muted-foreground hover:text-destructive"
                   onClick={() => onRemove(dataset.id)}
-                  title={t('datasetList.removeTitle')}
+                  title={t('datasetList.removeNamed', { name: dataset.title })}
+                  aria-label={t('datasetList.removeNamed', { name: dataset.title })}
                 >
                   <X className="h-4 w-4" />
                 </Button>

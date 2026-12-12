@@ -466,6 +466,7 @@
     "noLink": "Aucun lien",
     "never": "Jamais",
     "revoke": "Revoquer",
+    "revokeFor": "Révoquer le lien de partage de {{map}}",
     "revokeSuccess": "Jeton de partage revoque",
     "revokeFailed": "Echec de la revocation du jeton",
     "revokeDialogTitle": "Révoquer le lien de partage",

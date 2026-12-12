@@ -80,7 +80,19 @@ export function ChangeHistory({ datasetId }: ChangeHistoryProps) {
       }
       return t('changeHistory.changedFields', { fields: Object.keys(log.details).join(', ') });
     }
-    return Object.keys(log.details).join(', ');
+    if (log.action === 'dataset.export') {
+      const format = log.details.format;
+      return typeof format === 'string' && format
+        ? t('changeHistory.exportFormat', { format: format.toUpperCase() })
+        : null;
+    }
+    // Audit details can hold URLs, so only the key names are shown.
+    const keys = Object.entries(log.details)
+      .filter(([, value]) => value !== null && value !== '' && value !== undefined)
+      .map(([key]) => key.replace(/[._]+/g, ' ').trim());
+    if (keys.length === 0) return null;
+    const words = keys.join(', ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
   }
 
   const entries =

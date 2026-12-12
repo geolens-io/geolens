@@ -8,9 +8,10 @@ import { rampGradient } from './legend-facts';
 import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
 
 // Swatch colours are data, so forced colors must not repaint them; the edge keeps
-// a swatch visible against the system background.
+// a swatch visible against the system background. In dark mode a faint edge keeps
+// a very dark class colour from vanishing into the legend.
 export const KEEP_DATA_COLOR = 'forced-color-adjust-none';
-export const SWATCH_EDGE = 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
+export const SWATCH_EDGE = 'dark:outline-1 dark:outline-white/25 forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
 // Underlays are drawn first and only shown in forced colors: a system-coloured
 // halo behind a glyph keeps it visible whatever data colour it carries.
 export const UNDERLAY = 'hidden forced-colors:block';

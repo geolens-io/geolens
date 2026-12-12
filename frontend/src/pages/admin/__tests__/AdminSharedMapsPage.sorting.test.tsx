@@ -230,3 +230,11 @@ describe('AdminSharedMapsPage narrow viewport', () => {
     expect(filterButtons?.parentElement).toHaveClass('flex-wrap');
   });
 });
+
+describe('AdminSharedMapsPage row actions', () => {
+  it('names the revoke button after its map without a text label', () => {
+    renderPage();
+    const button = screen.getByRole('button', { name: 'Revoke the share link for Parcels' });
+    expect(button).not.toHaveTextContent('Revoke');
+  });
+});
