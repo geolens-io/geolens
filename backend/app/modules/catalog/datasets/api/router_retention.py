@@ -34,6 +34,7 @@ from app.modules.catalog.features.retention import (
     relation_kind_refusal,
 )
 from app.platform.cache.tiles import invalidate_catalog_cache
+from app.platform.retention_column import RetentionColumnIdentity
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 
 router = APIRouter(
@@ -68,11 +69,12 @@ async def _hold_qualifying_table(db: AsyncSession, dataset: Dataset) -> None:
 
 async def _locked_cutoff(
     db: AsyncSession, dataset: Dataset, retention: DatasetRetention
-) -> datetime | date:
+) -> tuple[datetime | date, RetentionColumnIdentity]:
     """Check the setting against the dataset as it stands under the locks.
 
     The dataset is reloaded first: a replacement may have changed it while
-    this request waited for them.
+    this request waited for them. The identity returned is the column's as
+    held, for the save to stamp the setting with.
     """
     try:
         await db.refresh(dataset)
@@ -121,27 +123,32 @@ async def set_dataset_retention(
     retention = body.retention
     rows_past_cutoff = 0 if dry_run else None
     cutoff = None
+    identity = None
     if retention is not None:
         await _hold_qualifying_table(db, dataset)
 
     if dry_run:
         if retention is not None:
-            cutoff = await _locked_cutoff(db, dataset, retention)
+            cutoff, identity = await _locked_cutoff(db, dataset, retention)
             rows_past_cutoff = await count_rows_past(
                 db, dataset.table_name, retention.column, cutoff
             )
     else:
         await lock_dataset_rows_for_write(db, dataset)
         if retention is not None:
-            cutoff = await _locked_cutoff(db, dataset, retention)
-        # Both columns, from the request: the instance predates the lock, so
-        # assigning to it would write only what differs from a stale value.
+            cutoff, identity = await _locked_cutoff(db, dataset, retention)
+        # Every column, from the request and the held table: the instance
+        # predates the lock, so assigning to it would write only what
+        # differs from a stale value. The stamp ties the setting to the
+        # column it was saved on; clearing removes it with the setting.
         stored = await db.execute(
             update(Dataset)
             .where(Dataset.id == dataset_id)
             .values(
                 retention_column=retention.column if retention else None,
                 retention_days=retention.days if retention else None,
+                retention_column_attnum=identity.attnum if identity else None,
+                retention_column_type=identity.type_name if identity else None,
             )
             .returning(Dataset.id)
             .execution_options(synchronize_session=False)

@@ -12,7 +12,20 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, text, update
 
+from app.core.db.tenant_schema import tenant_data_schema
+from app.core.db.tenant_session import current_tenant_var
 from app.core.record_types import capabilities
+from app.platform.retention_column import (
+    RETENTION_COLUMN_MISSING,
+    RETENTION_COLUMN_NOT_TEMPORAL,
+    TEMPORAL_TYPES,
+    RetentionColumnIdentity,
+    column_identity,
+    retention_cleared_event,
+    retention_column_loss,
+    retention_identity_loss,
+    stored_identity,
+)
 from app.platform.tile_columns import followed_tile_columns
 
 if TYPE_CHECKING:
@@ -152,6 +165,7 @@ async def project(
     measurement: Measurement,
     *,
     field_labels: dict | None,
+    table_replaced: bool = False,
 ) -> dict:
     """Write ``measurement`` onto ``dataset`` and its record; return the schema diff.
 
@@ -162,7 +176,19 @@ async def project(
     and unedited code labels follow it; None leaves them as they are. A record type without a
     feature table, or an unscored measurement, is refused before anything is
     written. The tile column list loses every column the table no longer has,
-    and a column that returns under a dropped name stays off it.
+    and a column that returns under a dropped name stays off it. Retention is
+    turned off, with an audit row saying why and no editor on the record, when
+    the measurement found its column gone or retyped to no date or timestamp,
+    or the dataset's live table no longer has it as one, so a column that
+    returns under that name deletes nothing until someone sets retention
+    again. A stamped setting is also turned off when the live column is not
+    the one it was stamped on, and a setting that survives is stamped with
+    the live column. ``table_replaced`` says the caller installed a new
+    table for this publication, where an attnum names a column of that new
+    table and cannot be compared with the old table's stamp: retention then
+    survives on the measurement's evidence, as before, and is restamped on
+    the new table. The caller has already installed the table this
+    publication leaves live.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -178,9 +204,24 @@ async def project(
     from app.processing.ingest.source_value_labels import refresh_source_value_labels
 
     await session.refresh(
-        dataset, ["column_info", "feature_count", "geometry_type", "tile_columns"]
+        dataset,
+        [
+            "column_info",
+            "feature_count",
+            "geometry_type",
+            "tile_columns",
+            "retention_column",
+            "retention_days",
+            "retention_column_attnum",
+            "retention_column_type",
+        ],
     )
     diff = schema_diff(dataset, measurement)
+    # Read before the assignments below: a query after them would flush the
+    # dataset row early and split its one UPDATE in two.
+    retention_lost, retention_stamp = await _lost_retention(
+        session, dataset, diff, table_replaced=table_replaced
+    )
     was_spatial = dataset.geometry_type is not None
 
     metadata = measurement.metadata
@@ -199,6 +240,19 @@ async def project(
         # Advance the metadata token on the record row the caller holds, so a
         # conditional metadata save holding the old list is refused.
         dataset.record.updated_at = func.now()
+    if retention_lost is not None:
+        # The setting and its stamp go together. The record carries the
+        # dataset's modification time, as a retention save advances it, and
+        # no user made this edit.
+        dataset.retention_column = None
+        dataset.retention_days = None
+        dataset.retention_column_attnum = None
+        dataset.retention_column_type = None
+        dataset.record.updated_at = func.now()
+        dataset.record.updated_by = None
+    elif retention_stamp is not None:
+        dataset.retention_column_attnum = retention_stamp.attnum
+        dataset.retention_column_type = retention_stamp.type_name
     extent_wkt = metadata.get("extent_wkt")
     dataset.srid = metadata.get("srid")
     dataset.geometry_type = geometry_type
@@ -235,7 +289,76 @@ async def project(
             dataset.table_name,
             geometry_type=geometry_type,
         )
+    if retention_lost is not None:
+        from app.platform.audit import audit_emit
+
+        # Last, since emitting flushes: the dataset row's changes above go out
+        # in one UPDATE. Fail-open: a clear rolled back with a failed audit row
+        # would leave retention set on a column that may come back.
+        await audit_emit(session, retention_cleared_event(dataset.id, **retention_lost))
     return diff
+
+
+async def _lost_retention(
+    session: AsyncSession, dataset: Any, diff: dict, *, table_replaced: bool
+) -> tuple[dict | None, RetentionColumnIdentity | None]:
+    """The retention setting this projection can no longer carry and why, else None.
+
+    The second answer is the stamp a surviving setting takes from the live
+    column, None when retention is lost or off.
+
+    A stamped setting on the same table is judged on the live column's
+    identity alone: a matching attnum and base type is the column it was
+    saved on, whatever the measurement made of it, and a mismatch is a
+    column dropped and recreated under the name or retyped in place. That
+    is what closes a retype the schema diff cannot see and a column already
+    missing from the stored list. Without a stamp, or on a table this
+    publication replaced, the measurement judges first: lost when ``diff``
+    lists its column as removed, or as retyped to a type that is no date or
+    timestamp, whatever the live table holds, since a table measured before
+    the write can have the column back by now. A domain over a domain is
+    measured as ``user-defined`` and counts as lost there even over a
+    timestamp: retention off is the safe direction. Otherwise judged on the
+    live column's base type, as a retention save and the retention run judge
+    it, and a survivor is stamped from the live column.
+    """
+    column = dataset.retention_column
+    if column is None:
+        return None, None
+    live = await column_identity(
+        session,
+        schema=tenant_data_schema(current_tenant_var.get()),
+        table=dataset.table_name,
+        column=column,
+    )
+    stamp = stored_identity(
+        dataset.retention_column_attnum, dataset.retention_column_type
+    )
+    if stamp is not None and not table_replaced:
+        reason = retention_identity_loss(stamp, live)
+        if reason is not None:
+            return {
+                "column": column,
+                "days": dataset.retention_days,
+                "reason": reason,
+            }, None
+        return None, live
+    if any(gone["name"] == column for gone in diff.get("columns_removed") or ()):
+        reason = RETENTION_COLUMN_MISSING
+    elif any(
+        change["name"] == column and change["new_type"] not in TEMPORAL_TYPES
+        for change in diff.get("type_changes") or ()
+    ):
+        reason = RETENTION_COLUMN_NOT_TEMPORAL
+    else:
+        reason = retention_column_loss(None if live is None else live.type_name)
+    if reason is not None:
+        return {
+            "column": column,
+            "days": dataset.retention_days,
+            "reason": reason,
+        }, None
+    return None, live
 
 
 def _record_type_for(current: str | None, geometry_type: str | None) -> str | None:

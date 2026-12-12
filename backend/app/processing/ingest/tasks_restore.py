@@ -18,9 +18,19 @@ from sqlalchemy import select
 from app.core.db.tenant_session import tenant_task
 from app.core.record_types import capabilities
 from app.platform.catalog_locks import CATALOG_LOCK_CONFLICT_CODE, CatalogLockConflict
-from app.platform.dataset_origin import KEEP, SourceBinding, classify_origin, restamp
+from app.platform.dataset_origin import (
+    KEEP,
+    SourceBinding,
+    classify_origin,
+    operator_owns_live_relation,
+    restamp,
+)
 from app.platform.jobs.models import EXPECTED_PREVIOUS_VERSION_KEY
 from app.processing.ingest import catalog_projection
+from app.processing.ingest.gid_uniqueness import (
+    recheck_feature_id_issue,
+    store_feature_id_issue,
+)
 from app.processing.ingest.publication import (
     PUBLISH,
     Failure,
@@ -30,7 +40,9 @@ from app.processing.ingest.publication import (
     settle_replacement,
 )
 from app.processing.ingest.previous_version import (
+    is_analysis_output,
     record_live_version,
+    restores_a_registration,
     version_geometry_columns,
     stamp_kept_versions,
 )
@@ -46,6 +58,11 @@ from app.processing.ingest.tasks_common import (
     install_candidate_table,
     task_app,
 )
+from app.processing.ingest.tasks_reupload import (
+    _REGISTERED_TABLE_REFUSAL,
+    RegisteredTableReplaceRefused,
+    _hold_live_table,
+)
 
 # Why a restored dataset refuses scheduled refreshes until the hold is released.
 RESTORED_HOLD = "restored"
@@ -54,20 +71,35 @@ _CHANGED = "previous_version_changed"
 _NOT_APPLICABLE = "restore_not_applicable"
 
 
-def _reinstate_source(dataset, source, geometry_fields: dict | None) -> None:
+def _reinstate_source(
+    dataset,
+    source,
+    geometry_fields: dict | None,
+    *,
+    registered: bool,
+    analysis_output: bool,
+) -> None:
     """Point the dataset's source fields back at the kept version's.
 
-    The source CRS always follows the kept data. The binding follows it only
-    for an upload or a layer drawn in the app: version fields cannot describe
-    another origin, so that binding is left as it is, less any columns an
-    upload's geometry was built from, which the restored data was not. A
-    version kept before its row was recorded has none to read, and changes
-    nothing.
+    The source CRS always follows the kept data. The binding follows it for
+    an upload, a layer drawn in the app and a registered relation, which a
+    version row records with no format, so a delete detaches it again rather
+    than dropping it. ``registered`` says whether the version's history shows
+    a registration: a row with no format that a migration wrote can't, and is
+    treated as another origin. An analysis output's registration is GeoLens's
+    own table, so it is bound as managed and a delete drops it. Version fields
+    cannot describe another origin, so that binding is left as it is, less any
+    columns an upload's geometry was built from, which the restored data was
+    not. A version kept before
+    its row was recorded has none to read, and changes nothing.
     """
     if source is None:
         return
     dataset.original_srid = source.original_srid
-    kind = classify_origin(source.source_format) if source.source_format else None
+    kind = classify_origin(source.source_format)
+    if kind == "postgis" and registered:
+        bind_registered(dataset, source, managed=analysis_output)
+        return
     if kind not in ("upload", "created"):
         _drop_geometry_selection(dataset)
         return
@@ -83,6 +115,18 @@ def _reinstate_source(dataset, source, geometry_fields: dict | None) -> None:
         else SourceBinding.created()
     )
     # The caller already dated freshness from the restored version.
+    restamp(dataset, binding, contacted_at=None, refreshed_at=KEEP)
+
+
+def bind_registered(dataset, source, *, managed: bool) -> None:
+    """Bind the dataset to its live relation as a registered table, named as ``source`` (a version row) records it.
+
+    ``managed`` says GeoLens made the table, so a delete drops it.
+    """
+    dataset.source_filename = source.source_filename
+    binding = SourceBinding.postgis(
+        dataset.table_name, schema=_current_tenant_schema(), managed=managed
+    )
     restamp(dataset, binding, contacted_at=None, refreshed_at=KEEP)
 
 
@@ -171,6 +215,11 @@ class _RestorePreviousVersion:
                 n_dims=None if kept is None else kept.n_dims,
             ),
         )
+        # The door asked this too. Asked again of the row the hold re-read,
+        # since the swap below renames the live relation off its name.
+        await _hold_live_table(session, dataset, schema=schema)
+        if await operator_owns_live_relation(session, dataset, schema=schema):
+            raise RegisteredTableReplaceRefused
         await install_candidate_table(
             session,
             dataset=dataset,
@@ -207,7 +256,16 @@ class _RestorePreviousVersion:
             col["source_name"] = source_names.get(col["name"])
         # Restore keeps the current attribute metadata, titles and code labels alike.
         schema_diff = await catalog_projection.project(
-            session, dataset, self.measurement, field_labels=None
+            session, dataset, self.measurement, field_labels=None, table_replaced=True
+        )
+        # A replacement keeps a plain view as it keeps a table, so the
+        # relation restored can be a view whose gid repeats.
+        await store_feature_id_issue(
+            session,
+            dataset,
+            await recheck_feature_id_issue(
+                session, dataset.table_name, schema=_current_tenant_schema()
+            ),
         )
         await stamp_kept_versions(session, dataset, replaced)
         dataset.current_version = replaced + 1
@@ -222,7 +280,15 @@ class _RestorePreviousVersion:
             else selection_fields(source.geometry_columns)
             or await version_geometry_columns(session, dataset.id, restored)
         )
-        _reinstate_source(dataset, source, geometry_fields)
+        registered = await restores_a_registration(session, dataset.id, restored)
+        _reinstate_source(
+            dataset,
+            source,
+            geometry_fields,
+            registered=registered,
+            analysis_output=registered
+            and await is_analysis_output(session, dataset.record_id),
+        )
 
         version = DatasetVersion(
             dataset_id=dataset.id,
@@ -272,6 +338,8 @@ class _RestorePreviousVersion:
     def classify(self, exc: BaseException) -> Failure:
         if isinstance(exc, RestoreRefused):
             return Failure(exc.code)
+        if isinstance(exc, RegisteredTableReplaceRefused):
+            return _REGISTERED_TABLE_REFUSAL
         if isinstance(exc, CatalogLockConflict):
             return Failure(CATALOG_LOCK_CONFLICT_CODE)
         return Failure("restore_failed")

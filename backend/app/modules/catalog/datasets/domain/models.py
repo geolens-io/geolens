@@ -385,10 +385,25 @@ class Dataset(Base):
             "schema_drift_status IS NULL OR schema_drift_status IN ('none', 'drifted')",
             name="chk_datasets_schema_drift_status",
         ),
-        # Migration 0085 is the source of truth.
+        CheckConstraint(
+            "feature_id_issue IS NULL OR feature_id_issue IN "
+            "('feature_ids_repeat', 'feature_ids_unverified')",
+            name="chk_datasets_feature_id_issue",
+        ),
+        # Migration 0114 is the source of truth. The identity pair is not
+        # tied to retention_column: a previous release clearing retention
+        # during a rolling upgrade leaves its stamp behind, and that write
+        # must not be refused.
         CheckConstraint(
             "(retention_column IS NULL) = (retention_days IS NULL) "
-            "AND (retention_days IS NULL OR retention_days BETWEEN 1 AND 3650)",
+            "AND (retention_days IS NULL OR retention_days BETWEEN 1 AND 3650) "
+            "AND (retention_column_attnum IS NULL) "
+            "= (retention_column_type IS NULL) "
+            "AND (retention_column_attnum IS NULL "
+            "OR retention_column_attnum > 0) "
+            "AND (retention_column_type IS NULL OR retention_column_type IN "
+            "('date', 'timestamp with time zone', "
+            "'timestamp without time zone'))",
             name="chk_datasets_retention",
         ),
         # Backs the duplicate-source guard, keyed on
@@ -543,6 +558,9 @@ class Dataset(Base):
     # staleness — because the pre-refresh schema is gone once the swap
     # commits, so drift has no live inputs to recompute from.
     schema_drift_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Set only on a view, materialized view or foreign table, whose gid no
+    # constraint proves present and unique.
+    feature_id_issue: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # Dormant tenant_id — nullable, no FK enforcement.
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -592,6 +610,13 @@ class Dataset(Base):
     # column of the live table. Both NULL keeps every row.
     retention_column: Mapped[str | None] = mapped_column(String(63), nullable=True)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Which column the setting was saved on: its pg_attribute.attnum in the
+    # live table and its resolved base type then. Both NULL on a setting
+    # saved before stamps existed, until a run or refresh stamps it; a live
+    # column that no longer matches turns retention off instead of
+    # inheriting it under the same name.
+    retention_column_attnum: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retention_column_type: Mapped[str | None] = mapped_column(String(63), nullable=True)
     # A retention batch committed deletions its run has not settled yet.
     retention_settle_pending: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
@@ -969,7 +994,7 @@ class DetachedRelation(Base):
     the operator later drops it, the name goes free unrecorded. Separate
     table rather than a flag on retired_table_names, because that table's
     API is set membership (a name in it is never handed out again) and a
-    still-standing relation is not a prohibition. Nothing reads this yet.
+    still-standing relation is not a prohibition. Analysis cleanup reads it.
     """
 
     __tablename__ = "detached_relations"

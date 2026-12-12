@@ -23,6 +23,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.features import retention
 from app.modules.catalog.features import service as features_service
+from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.processing.ingest.tasks import task_app
 from tests.factories import create_user, get_user_id
 
@@ -428,6 +429,69 @@ class TestRun:
         assert (await _catalog_state(test_db_session, dataset.id)).feature_count == 1
         assert await _settle_pending(test_db_session, dataset.id) is False
 
+    async def test_a_run_whose_settle_raised_after_a_commit_purges_the_catalog_cache(
+        self, seed, test_db_session, monkeypatch
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "old", "seen_at": NOW - timedelta(days=90)}],
+        )
+
+        async def never_settles(*_args):
+            raise RuntimeError("worker lost")
+
+        monkeypatch.setattr(retention, "_settle", never_settles)
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        assert await _names(test_db_session, dataset) == set()
+        assert purges == [True]
+
+    async def test_a_settle_only_run_purges_the_catalog_cache(
+        self, seed, test_db_session, monkeypatch
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "recent", "seen_at": NOW}],
+        )
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET retention_settle_pending = true "
+                "WHERE id = :id"
+            ),
+            {"id": dataset.id},
+        )
+        await test_db_session.commit()
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert await retention.prune_expired_rows(now=NOW) == {}
+
+        assert await _settle_pending(test_db_session, dataset.id) is False
+        assert purges == [True]
+
+    async def test_a_run_with_nothing_expired_or_pending_does_not_purge(
+        self, seed, test_db_session, monkeypatch
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "recent", "seen_at": NOW}],
+        )
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert await retention.prune_expired_rows(now=NOW) == {}
+
+        assert purges == []
+
     @pytest.mark.parametrize("cleared", [False, True], ids=["kept", "cleared"])
     async def test_a_pending_settle_on_a_dataset_turned_non_spatial_clears(
         self, client: AsyncClient, admin_auth_header, seed, test_db_session, cleared
@@ -599,7 +663,7 @@ class TestRun:
         assert await _names(test_db_session, dataset) == set()
 
     async def test_a_pruning_run_is_not_credited_to_the_last_editor(
-        self, client: AsyncClient, admin_auth_header, seed, test_db_session
+        self, client: AsyncClient, admin_auth_header, seed, test_db_session, monkeypatch
     ):
         from app.modules.catalog.sources.provenance import SYSTEM_ACTOR_LABEL
 
@@ -618,8 +682,10 @@ class TestRun:
             {"user": admin_id, "id": dataset.id},
         )
         await test_db_session.commit()
+        purges = _count_catalog_purges(monkeypatch)
 
         assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
+        assert purges == [True]
 
         detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
         assert detail.status_code == 200, detail.text
@@ -846,24 +912,6 @@ class TestRun:
         assert await _names(test_db_session, dataset) == set()
         assert (await _catalog_state(test_db_session, dataset.id)).feature_count == 0
 
-    async def test_a_dropped_retention_column_skips_the_layer(
-        self, seed, test_db_session
-    ):
-        admin_id = await get_user_id(test_db_session, "admin")
-        dataset = await seed(
-            created_by=admin_id,
-            column="seen_at",
-            days=30,
-            rows=[{"name": "old", "seen_at": NOW - timedelta(days=90)}],
-        )
-        await test_db_session.execute(
-            text(f"ALTER TABLE data.{dataset.table_name} DROP COLUMN seen_at")
-        )
-        await test_db_session.commit()
-
-        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
-        assert await _names(test_db_session, dataset) == {"old"}
-
 
 async def _commit_elsewhere(sql: str, params: dict) -> None:
     """Commit a write in a session of its own, as a concurrent request would."""
@@ -892,13 +940,18 @@ _SET_RETENTION = (
 )
 
 
-async def _point_dataset_at_a_view(session, dataset) -> str:
+async def _point_dataset_at_a_view(
+    session,
+    dataset,
+    *,
+    columns: str = "gid, geom, geom_4326, seen_at, seen_on, seen_local, name",
+) -> str:
     """Register the dataset against an updatable view over its own table."""
     view = f"{dataset.table_name}_v"
     await session.execute(
         text(
-            f"CREATE VIEW data.{view} AS SELECT gid, geom, geom_4326, seen_at, "
-            f"seen_on, seen_local, name FROM data.{dataset.table_name}"
+            f"CREATE VIEW data.{view} AS SELECT {columns} "
+            f"FROM data.{dataset.table_name}"
         )
     )
     await session.execute(
@@ -1066,6 +1119,10 @@ class TestRace:
         assert await _names(test_db_session, dataset) == {"old"}
         assert await _prune_audits(test_db_session, dataset.id) == []
         assert await _settle_pending(test_db_session, dataset.id) is False
+        assert await _stored_setting(test_db_session, dataset.id) == (None, None)
+        assert await _retention_clears(test_db_session, dataset.id) == [
+            _cleared("retention_column_not_temporal")
+        ]
 
     async def test_a_retype_waits_for_the_batch_holding_the_table(
         self, seed, test_db_session, monkeypatch
@@ -1296,6 +1353,672 @@ class TestRace:
         assert await _stored_setting(test_db_session, dataset.id) == (
             requested or (None, None)
         )
+
+
+async def _retention_clears(session, dataset_id: uuid.UUID) -> list[dict]:
+    """The details of each audit row saying retention was turned off for a lost column."""
+    session.expire_all()
+    details = await session.scalars(
+        select(AuditLog.details)
+        .where(AuditLog.action == "metadata.edit", AuditLog.resource_id == dataset_id)
+        .order_by(AuditLog.created_at)
+    )
+    return [d for d in details if d and "retention_cleared" in d]
+
+
+def _count_catalog_purges(monkeypatch) -> list[bool]:
+    """Record each catalog cache purge the retention module asks for."""
+    purges: list[bool] = []
+
+    async def purge() -> bool:
+        purges.append(True)
+        return True
+
+    monkeypatch.setattr(retention, "invalidate_catalog_cache", purge)
+    return purges
+
+
+def _cleared(reason: str) -> dict:
+    """The audit details for a 30-day ``seen_at`` setting turned off for ``reason``."""
+    return {
+        "retention": None,
+        "retention_cleared": {"column": "seen_at", "days": 30, "reason": reason},
+    }
+
+
+class TestLostColumn:
+    """A run that finds the retention column gone, or no longer temporal, turns retention off."""
+
+    _OLD = NOW - timedelta(days=90)
+    _SEEN_AT_30 = {"retention": {"column": "seen_at", "days": 30}}
+
+    async def _registered_layer(self, seed, session) -> Seeded:
+        """A registered table with one expired row, kept 30 days by ``seen_at``."""
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "old", "seen_at": self._OLD}],
+        )
+        restamp(
+            await session.get(Dataset, dataset.id),
+            SourceBinding.postgis(dataset.table_name, schema="data"),
+            contacted_at=None,
+            refreshed_at=KEEP,
+        )
+        await session.commit()
+        return dataset
+
+    async def _alter(self, dataset: Seeded, change: str) -> None:
+        await _commit_elsewhere(f"ALTER TABLE data.{dataset.table_name} {change}", {})
+
+    async def _restore_seen_at(self, dataset: Seeded) -> None:
+        """Put back a ``seen_at`` timestamp column whose one row is long expired."""
+        await self._alter(dataset, "DROP COLUMN IF EXISTS seen_at")
+        await self._alter(dataset, "ADD COLUMN seen_at timestamptz")
+        await _commit_elsewhere(
+            f"UPDATE data.{dataset.table_name} SET seen_at = :old", {"old": self._OLD}
+        )
+
+    async def _record_updated_by(self, session, dataset_id: uuid.UUID):
+        session.expire_all()
+        return await session.scalar(
+            select(Record.updated_by)
+            .join(Dataset, Dataset.record_id == Record.id)
+            .where(Dataset.id == dataset_id)
+        )
+
+    async def _record_updated_at(self, session, dataset_id: uuid.UUID) -> datetime:
+        session.expire_all()
+        return await session.scalar(
+            select(Record.updated_at)
+            .join(Dataset, Dataset.record_id == Record.id)
+            .where(Dataset.id == dataset_id)
+        )
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ("DROP COLUMN seen_at", "retention_column_missing"),
+            ("ALTER COLUMN seen_at TYPE text", "retention_column_not_temporal"),
+        ],
+        ids=["dropped", "retyped"],
+    )
+    async def test_a_run_turns_retention_off_and_a_returned_column_deletes_nothing(
+        self, seed, test_db_session, change, reason
+    ):
+        """The run clears both settings with the audit row a refresh writes, deletes no row, and stays off once the column is back."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await session.execute(
+            text(
+                "UPDATE catalog.records SET updated_by = :user WHERE id = "
+                "(SELECT record_id FROM catalog.datasets WHERE id = :id)"
+            ),
+            {"user": await get_user_id(session, "admin"), "id": dataset.id},
+        )
+        await session.commit()
+        before = await self._record_updated_at(session, dataset.id)
+        await self._alter(dataset, change)
+
+        with structlog.testing.capture_logs() as logs:
+            assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [_cleared(reason)]
+        assert await self._record_updated_at(session, dataset.id) > before
+        assert await self._record_updated_by(session, dataset.id) is None
+        assert await _names(session, dataset) == {"old"}
+        assert not [
+            e
+            for e in logs
+            if e["event"] == "dataset_retention_failed"
+            and e["dataset_id"] == str(dataset.id)
+        ]
+
+        # Release the read's hold on the table: the column returns from another session.
+        await session.rollback()
+        await self._restore_seen_at(dataset)
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+        assert await _names(session, dataset) == {"old"}
+        assert await _prune_audits(session, dataset.id) == []
+        assert await _retention_clears(session, dataset.id) == [_cleared(reason)]
+
+    async def test_a_setting_saved_after_the_run_looked_is_kept(
+        self, client: AsyncClient, admin_auth_header, seed, test_db_session
+    ):
+        """A save on the returned column, landing between the run's read and its turn-off, survives the turn-off."""
+        import app.core.db as db_module
+
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        async with db_module.async_session() as looking:
+            with pytest.raises(retention._ColumnUnusable):
+                await retention._window(looking, dataset.id, NOW)
+
+        await self._restore_seen_at(dataset)
+        saved = await client.put(
+            f"/datasets/{dataset.id}/retention/",
+            json=self._SEEN_AT_30,
+            headers=admin_auth_header,
+        )
+        assert saved.status_code == 200, saved.text
+
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+        assert await _retention_clears(session, dataset.id) == []
+        assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
+
+    async def test_a_setting_moved_before_the_rows_are_held_is_the_one_judged(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """Retention moved to a usable column after the turn-off loaded the dataset, before it holds the rows, is kept."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        real_lock = retention.lock_catalog_rows
+
+        async def lock_after_a_concurrent_save(db, **kwargs):
+            await _commit_elsewhere(
+                _SET_RETENTION, {"id": dataset.id, "column": "seen_on", "days": 7}
+            )
+            return await real_lock(db, **kwargs)
+
+        monkeypatch.setattr(
+            retention, "lock_catalog_rows", lock_after_a_concurrent_save
+        )
+
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert await _stored_setting(session, dataset.id) == ("seen_on", 7)
+        assert await _retention_clears(session, dataset.id) == []
+
+    async def test_a_setting_cleared_before_the_rows_are_held_writes_nothing(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """Retention turned off by someone else first, a run, a refresh or a save, gets no second audit row and no record stamp."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        before = await self._record_updated_at(session, dataset.id)
+        real_lock = retention.lock_catalog_rows
+
+        async def lock_after_retention_was_cleared(db, **kwargs):
+            await _commit_elsewhere(
+                _SET_RETENTION, {"id": dataset.id, "column": None, "days": None}
+            )
+            return await real_lock(db, **kwargs)
+
+        monkeypatch.setattr(
+            retention, "lock_catalog_rows", lock_after_retention_was_cleared
+        )
+
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == []
+        assert await self._record_updated_at(session, dataset.id) == before
+
+    async def test_a_table_replaced_before_the_rows_are_held_is_not_judged(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """A dataset that names another table by the time its rows are held keeps its setting: the table held is not its table."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        replacement = f"{dataset.table_name}_next"
+        await _commit_elsewhere(
+            f"CREATE TABLE data.{replacement} AS SELECT * FROM data.{dataset.table_name}",
+            {},
+        )
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        real_lock = retention.lock_catalog_rows
+
+        async def lock_after_a_swap(db, **kwargs):
+            await _commit_elsewhere(
+                "UPDATE catalog.datasets SET table_name = :table WHERE id = :id",
+                {"table": replacement, "id": dataset.id},
+            )
+            return await real_lock(db, **kwargs)
+
+        monkeypatch.setattr(retention, "lock_catalog_rows", lock_after_a_swap)
+
+        try:
+            assert await retention._turn_off_lost_retention(dataset.id) is None
+            assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+            assert await _retention_clears(session, dataset.id) == []
+        finally:
+            await session.rollback()
+            await _commit_elsewhere(f"DROP TABLE data.{replacement}", {})
+
+    @pytest.mark.parametrize(
+        ("columns", "cleared"),
+        [("gid, geom, geom_4326, name", True), ("*", False)],
+        ids=["without-the-column", "with-the-column"],
+    )
+    async def test_a_table_replaced_before_the_batch_lock(
+        self, seed, test_db_session, monkeypatch, columns, cleared
+    ):
+        """A replacement without the column turns retention off; one that still has it keeps the setting. Neither run deletes."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        retired = f"{dataset.table_name}_old"
+        real_window = retention._window
+        swapped = False
+
+        async def window_then_swap(db, dataset_id, now):
+            nonlocal swapped
+            due = await real_window(db, dataset_id, now)
+            if dataset_id == dataset.id and not swapped:
+                swapped = True
+                await self._alter(dataset, f"RENAME TO {retired}")
+                await _commit_elsewhere(
+                    f"CREATE TABLE data.{dataset.table_name} AS "
+                    f"SELECT {columns} FROM data.{retired}",
+                    {},
+                )
+            return due
+
+        monkeypatch.setattr(retention, "_window", window_then_swap)
+        try:
+            assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+            assert swapped
+            assert await _names(session, dataset) == {"old"}
+            assert await _prune_audits(session, dataset.id) == []
+            if cleared:
+                assert await _stored_setting(session, dataset.id) == (None, None)
+                assert await _retention_clears(session, dataset.id) == [
+                    _cleared("retention_column_missing")
+                ]
+            else:
+                assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+                assert await _retention_clears(session, dataset.id) == []
+        finally:
+            await session.rollback()
+            await _commit_elsewhere(f"DROP TABLE IF EXISTS data.{retired}", {})
+
+    async def test_a_dataset_deleted_before_the_rows_are_held_writes_nothing(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """A dataset deleted after the turn-off loaded it leaves no audit row behind."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        real_lock = retention.lock_catalog_rows
+
+        async def lock_after_a_delete(db, **kwargs):
+            await _commit_elsewhere(
+                "DELETE FROM catalog.records WHERE id = "
+                "(SELECT record_id FROM catalog.datasets WHERE id = :id)",
+                {"id": dataset.id},
+            )
+            return await real_lock(db, **kwargs)
+
+        monkeypatch.setattr(retention, "lock_catalog_rows", lock_after_a_delete)
+
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert await _retention_clears(session, dataset.id) == []
+
+    async def test_a_failed_column_read_leaves_retention_on(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """An error reading the column's type, in the run or under the turn-off's locks, turns nothing off; the next clean run does."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+
+        async def unreadable(session, *args, **kwargs):
+            raise OSError("connection lost")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(retention, "live_identity", unreadable)
+            with structlog.testing.capture_logs() as logs:
+                assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+            with pytest.raises(OSError):
+                await retention._turn_off_lost_retention(dataset.id)
+
+        assert [
+            e["dataset_id"] for e in logs if e["event"] == "dataset_retention_failed"
+        ].count(str(dataset.id)) == 1
+        assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+        assert await _retention_clears(session, dataset.id) == []
+
+        await retention.prune_expired_rows(now=NOW)
+
+        assert await _stored_setting(session, dataset.id) == (None, None)
+
+    async def test_a_failed_audit_row_leaves_retention_on(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """The turn-off does not commit without its audit row; the next run writes both."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+
+        async def unwritable(session, event):
+            raise OSError("audit insert failed")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(retention, "audit_emit_required", unwritable)
+            with structlog.testing.capture_logs() as logs:
+                assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        assert [
+            e["dataset_id"] for e in logs if e["event"] == "dataset_retention_failed"
+        ].count(str(dataset.id)) == 1
+        assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+        assert await _retention_clears(session, dataset.id) == []
+
+        await retention.prune_expired_rows(now=NOW)
+
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [
+            _cleared("retention_column_missing")
+        ]
+
+    async def test_rows_deleted_before_a_failed_turn_off_are_still_reported(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """A batch that committed before the column went still counts when the turn-off then fails."""
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": f"old{i}", "seen_at": self._OLD} for i in range(2)],
+        )
+        real_window = retention._window
+        windows = 0
+
+        async def drop_before_the_second_batch(session, dataset_id, now):
+            nonlocal windows
+            windows += 1
+            if windows == 2:
+                await self._alter(dataset, "DROP COLUMN seen_at")
+            return await real_window(session, dataset_id, now)
+
+        real_audit = retention.audit_emit_required
+
+        async def clear_unrecordable(session, event):
+            if event.action == "metadata.edit":
+                raise OSError("audit insert failed")
+            await real_audit(session, event)
+
+        monkeypatch.setattr(retention, "_window", drop_before_the_second_batch)
+        monkeypatch.setattr(retention, "audit_emit_required", clear_unrecordable)
+        with structlog.testing.capture_logs() as logs:
+            assert await retention.prune_expired_rows(now=NOW, batch_rows=1) == {
+                dataset.id: 1
+            }
+
+        assert [
+            e["dataset_id"] for e in logs if e["event"] == "dataset_retention_failed"
+        ].count(str(dataset.id)) == 1
+        assert [
+            a.details["deleted"] for a in await _prune_audits(session, dataset.id)
+        ] == [1]
+        assert await _settle_pending(session, dataset.id) is False
+        assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+        assert await _retention_clears(session, dataset.id) == []
+
+    async def test_only_a_turn_off_that_clears_the_setting_purges_the_catalog_cache(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """A turn-off that finds the setting standing purges nothing; one that clears it purges once."""
+        dataset = await self._registered_layer(seed, test_db_session)
+        purges = _count_catalog_purges(monkeypatch)
+
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert purges == []
+
+        await self._alter(dataset, "DROP COLUMN seen_at")
+        assert (
+            await retention._turn_off_lost_retention(dataset.id)
+            == "retention_column_missing"
+        )
+        assert purges == [True]
+
+    async def test_a_missing_table_leaves_retention_on(self, seed, test_db_session):
+        """A table that is not there is no lost column: the setting stays and prunes once the table is back."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        away = f"{dataset.table_name}_away"
+        await self._alter(dataset, f"RENAME TO {away}")
+        try:
+            assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+            assert await retention._turn_off_lost_retention(dataset.id) is None
+            assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+            assert await _retention_clears(session, dataset.id) == []
+        finally:
+            await _commit_elsewhere(
+                f"ALTER TABLE data.{away} RENAME TO {dataset.table_name}", {}
+            )
+
+        assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
+
+    async def test_a_view_without_the_column_leaves_retention_on(
+        self, seed, test_db_session
+    ):
+        """Only a plain table is judged; a dataset reading a view keeps its setting."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        view = await _point_dataset_at_a_view(
+            session, dataset, columns="gid, geom, geom_4326, name"
+        )
+        try:
+            assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+            assert await retention._turn_off_lost_retention(dataset.id) is None
+            assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+            assert await _retention_clears(session, dataset.id) == []
+        finally:
+            await _drop_view(session, view)
+
+    async def test_a_table_turned_into_a_view_before_the_hold_is_not_judged(
+        self, seed, test_db_session, monkeypatch
+    ):
+        """The relation is judged as held: a view that took the table's name after the first look keeps the setting."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        table = dataset.table_name
+        real_hold = retention.held_table_oid
+
+        async def hold_after_the_table_became_a_view(db, table_name):
+            await _commit_elsewhere(f"ALTER TABLE data.{table} RENAME TO {table}_t", {})
+            await _commit_elsewhere(
+                f"CREATE VIEW data.{table} AS SELECT gid, geom, geom_4326, name "
+                f"FROM data.{table}_t",
+                {},
+            )
+            return await real_hold(db, table_name)
+
+        monkeypatch.setattr(
+            retention, "held_table_oid", hold_after_the_table_became_a_view
+        )
+
+        try:
+            assert await retention._turn_off_lost_retention(dataset.id) is None
+            assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+            assert await _retention_clears(session, dataset.id) == []
+        finally:
+            await session.rollback()
+            await _commit_elsewhere(f"DROP VIEW data.{table}", {})
+            await _commit_elsewhere(f"ALTER TABLE data.{table}_t RENAME TO {table}", {})
+
+    async def test_a_dataset_without_features_keeps_its_setting(
+        self, seed, test_db_session
+    ):
+        """A dataset that lost its geometry is skipped as before, lost column or not."""
+        session = test_db_session
+        dataset = await self._registered_layer(seed, session)
+        await _make_non_spatial(dataset, swap=False)
+        await self._alter(dataset, "DROP COLUMN seen_at")
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+        assert await retention._turn_off_lost_retention(dataset.id) is None
+        assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+        assert await _retention_clears(session, dataset.id) == []
+
+
+class TestColumnIdentity:
+    """A setting is tied to the column it was saved on, not only its name."""
+
+    _OLD = NOW - timedelta(days=90)
+
+    async def _save(self, client, headers, dataset_id) -> None:
+        saved = await client.put(
+            f"/datasets/{dataset_id}/retention/",
+            json={"retention": {"column": "seen_at", "days": 30}},
+            headers=headers,
+        )
+        assert saved.status_code == 200, saved.text
+
+    async def _recreate_seen_at(self, session, dataset: Seeded) -> None:
+        await session.rollback()
+        await _commit_elsewhere(
+            f"ALTER TABLE data.{dataset.table_name} DROP COLUMN seen_at", {}
+        )
+        await _commit_elsewhere(
+            f"ALTER TABLE data.{dataset.table_name} ADD COLUMN seen_at timestamptz",
+            {},
+        )
+        await _commit_elsewhere(
+            f"UPDATE data.{dataset.table_name} SET seen_at = :old",
+            {"old": self._OLD},
+        )
+
+    async def _stored_identity(self, session, dataset_id: uuid.UUID) -> tuple:
+        session.expire_all()
+        row = (
+            await session.execute(
+                text(
+                    "SELECT retention_column_attnum, retention_column_type "
+                    "FROM catalog.datasets WHERE id = :id"
+                ),
+                {"id": dataset_id},
+            )
+        ).one()
+        return tuple(row)
+
+    async def test_a_recreated_column_does_not_inherit_a_saved_setting(
+        self, client: AsyncClient, admin_auth_header, seed, test_db_session
+    ):
+        """Drop and recreate under the same name and type: no rows deleted, setting off."""
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(
+            created_by=admin_id, rows=[{"name": "old", "seen_at": self._OLD}]
+        )
+        await self._save(client, admin_auth_header, dataset.id)
+        await self._recreate_seen_at(session, dataset)
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        assert await _names(session, dataset) == {"old"}
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await self._stored_identity(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [
+            _cleared("retention_column_replaced")
+        ]
+
+    async def test_a_column_retyped_to_another_temporal_type_turns_retention_off(
+        self, client: AsyncClient, admin_auth_header, seed, test_db_session
+    ):
+        """The same column retyped from timestamptz to date no longer matches its stamp."""
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(
+            created_by=admin_id, rows=[{"name": "old", "seen_at": self._OLD}]
+        )
+        await self._save(client, admin_auth_header, dataset.id)
+        await session.rollback()
+        await _commit_elsewhere(
+            f"ALTER TABLE data.{dataset.table_name} "
+            "ALTER COLUMN seen_at TYPE date USING seen_at::date",
+            {},
+        )
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        assert await _names(session, dataset) == {"old"}
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [
+            _cleared("retention_column_retyped")
+        ]
+
+    async def test_an_unstamped_setting_is_stamped_by_the_first_run_then_guarded(
+        self, seed, test_db_session
+    ):
+        """A setting saved before identity stamps existed is stamped on its first
+        run, prunes as before that run, and is guarded from then on."""
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[
+                {"name": "old", "seen_at": self._OLD},
+                {"name": "new", "seen_at": NOW},
+            ],
+        )
+        assert await self._stored_identity(session, dataset.id) == (None, None)
+
+        assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
+
+        assert await _names(session, dataset) == {"new"}
+        attnum, type_name = await self._stored_identity(session, dataset.id)
+        assert attnum is not None and attnum > 0
+        assert type_name == "timestamp with time zone"
+
+        await self._recreate_seen_at(session, dataset)
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+        assert await _names(session, dataset) == {"new"}
+        assert await _stored_setting(session, dataset.id) == (None, None)
+        assert await _retention_clears(session, dataset.id) == [
+            _cleared("retention_column_replaced")
+        ]
+
+    async def test_a_run_with_nothing_expired_still_stamps_an_unstamped_setting(
+        self, seed, test_db_session
+    ):
+        """Stamping does not wait for a deletion: an idle first run stamps too."""
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(
+            created_by=admin_id,
+            column="seen_at",
+            days=30,
+            rows=[{"name": "new", "seen_at": NOW}],
+        )
+
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+
+        attnum, type_name = await self._stored_identity(session, dataset.id)
+        assert attnum is not None and attnum > 0
+        assert type_name == "timestamp with time zone"
+        assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
+
+    async def test_a_save_stamps_the_column_and_a_clear_removes_the_stamp(
+        self, client: AsyncClient, admin_auth_header, seed, test_db_session
+    ):
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        dataset = await seed(created_by=admin_id, rows=[{"name": "a"}])
+
+        await self._save(client, admin_auth_header, dataset.id)
+        attnum, type_name = await self._stored_identity(session, dataset.id)
+        assert attnum is not None and attnum > 0
+        assert type_name == "timestamp with time zone"
+
+        cleared = await client.put(
+            f"/datasets/{dataset.id}/retention/",
+            json={"retention": None},
+            headers=admin_auth_header,
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert await self._stored_identity(session, dataset.id) == (None, None)
 
 
 _DELETE_ACTIONS = ["CASCADE", "SET NULL", "SET DEFAULT", "RESTRICT", "NO ACTION"]
@@ -1821,6 +2544,10 @@ class TestSetting:
         test_db_session.expire_all()
         stored = await test_db_session.get(Dataset, dataset.id)
         assert (stored.retention_column, stored.retention_days) == (None, None)
+        assert (
+            stored.retention_column_attnum,
+            stored.retention_column_type,
+        ) == (None, None)
 
     async def test_a_date_column_dry_run_returns_utc_midnight_of_the_cutoff_date(
         self, client: AsyncClient, admin_auth_header, seed, test_db_session

@@ -678,33 +678,6 @@ def _bind_task_log_context(*, task_name: str, job_id: str, **extra: object) -> N
     )
 
 
-# File formats whose missing CRS declaration conventionally means EPSG:4326
-# (lon/lat). Anything else with geometry but no detectable CRS must fail (or
-# carry a user srid_override) instead of silently assuming 4326. Shared by
-# ingest_file and reupload_file, so a reupload cannot skip the gate.
-ASSUMES_4326_SUFFIXES = (".csv", ".geojson", ".json", ".xlsx", ".xls")
-
-
-def check_missing_crs(
-    *,
-    file_path: str,
-    has_geometry: bool,
-    detected_srid: int | None,
-    srid_override: int | None,
-) -> str | None:
-    """Missing-CRS gate: the error message when a spatial source declares no
-    CRS and the user gave no override, or None when ingest may proceed."""
-    if not has_geometry or detected_srid is not None or srid_override is not None:
-        return None
-    if file_path.lower().endswith(ASSUMES_4326_SUFFIXES):
-        return None
-    return (
-        "Missing CRS: no coordinate system detected. "
-        "Ensure the file includes CRS information "
-        "(e.g., .prj file for Shapefiles) or provide an SRID override."
-    )
-
-
 def _resolve_effective_srid(
     *,
     detected_srid: int | None,
@@ -1238,7 +1211,9 @@ async def install_candidate_table(
 
     from app.platform.jobs.heartbeat import previous_version_table
     from app.processing.ingest.metadata import _qtable
+    from app.platform.dataset_origin import geolens_owns_live_relation
     from app.processing.ingest.previous_version import (
+        forget_kept_versions,
         kept_tables_to_drop,
         refuse_dependent_relations,
         require_free_previous_version_name,
@@ -1278,16 +1253,22 @@ async def install_candidate_table(
     )
     # A partitioned table's partitions would keep their own names under the
     # renamed parent, where discovery lists them and registration accepts
-    # them, so a replacement drops it rather than keeping it.
-    keeps_live = live_exists and not (live_partitioned and restoring is None)
+    # them, so a replacement drops one GeoLens made rather than keeping it.
+    # A registered one and its partitions are the operator's, and are kept.
+    keeps_live = live_exists and not (
+        live_partitioned
+        and restoring is None
+        and await geolens_owns_live_relation(session, dataset, schema=_tenant_schema)
+    )
     if keeps_live:
         await require_free_previous_version_name(
             session, dataset, keep, schema=_tenant_schema
         )
 
-    dropped = await kept_tables_to_drop(
+    dropped, detached, vacant = await kept_tables_to_drop(
         session, dataset, keeping=keeps_live, restoring=restoring
     )
+    await forget_kept_versions(session, dataset, detached, vacant=vacant)
     locked = (table_name, *([candidate] if restoring is not None else []), *dropped)
 
     # The swap DDL runs in SAVEPOINTs with a single retry on lock_timeout.
@@ -1430,7 +1411,7 @@ async def _write_reupload_catalog(
 
     await record_live_version(session, dataset)
     schema_diff = await project(
-        session, dataset, measurement, field_labels=field_labels
+        session, dataset, measurement, field_labels=field_labels, table_replaced=True
     )
     await stamp_kept_versions(session, dataset, dataset.current_version)
 
