@@ -29,11 +29,14 @@ from app.platform.dataset_origin import (
 from app.platform.jobs.models import IngestJob
 from app.platform.security import SSRFError
 from app.processing.ingest import tasks_database
+from app.processing.ingest.ogr import IngestionError
 from app.processing.ingest.tasks_reupload import reupload_service
 
 from tests.factories import create_dataset, get_user_id
 
 pytestmark = pytest.mark.anyio
+
+_TABLE = TableGeometry(column="shape", srid=2263, mixed=False)
 
 
 @pytest.fixture
@@ -212,8 +215,8 @@ async def test_a_fetch_that_never_left_geolens_asks_the_source_nothing(
     assert dataset.last_checked_at is None
 
 
-async def _database_refresh(session, monkeypatch, *, probe) -> Dataset:
-    """Refresh a healthy database dataset whose table read ends in ``probe``."""
+async def _database_refresh(session, monkeypatch, *, probe, copy=None) -> Dataset:
+    """Refresh a healthy database dataset whose reads end in ``probe`` and ``copy``."""
     admin_id = await get_user_id(session, "admin")
     dataset = await create_dataset(
         session, created_by=admin_id, source_format="database"
@@ -236,6 +239,8 @@ async def _database_refresh(session, monkeypatch, *, probe) -> Dataset:
     session.add(job)
     await session.commit()
     monkeypatch.setattr(tasks_database, "probe_table_geometry", probe)
+    if copy is not None:
+        monkeypatch.setattr(tasks_database, "copy_database_table", copy)
     try:
         await tasks_database.refresh_database.func.__wrapped__(
             job_id=str(job.id),
@@ -243,7 +248,7 @@ async def _database_refresh(session, monkeypatch, *, probe) -> Dataset:
             user_id=str(admin_id),
             attempt_id=str(job.attempt_id),
         )
-    except tasks_database.DatabaseImportError:
+    except IngestionError:
         pass
     await session.refresh(job)
     assert job.status == "failed"
@@ -270,6 +275,37 @@ async def test_a_database_that_cannot_be_read_is_not_left_healthy(
         "inaccessible",
         detail,
     )
+    assert dataset.last_checked_at is not None
+
+
+@pytest.mark.parametrize(
+    ("failure", "asked_again", "expected"),
+    [
+        (IngestionError("timed out"), _TABLE, ("healthy", None)),
+        (
+            IngestionError("timed out"),
+            DatabaseConnectError("gis"),
+            ("inaccessible", "network_error"),
+        ),
+        (
+            tasks_database.DatabaseImportError("copying failed"),
+            DatabaseConnectError("gis"),
+            ("inaccessible", "network_error"),
+        ),
+    ],
+    ids=["slow copy, source up", "stalled source", "dropped mid-copy"],
+)
+async def test_a_copy_that_fails_without_naming_the_source_asks_it_again(
+    test_db_session, monkeypatch, failure, asked_again, expected
+) -> None:
+    """The copy also writes GeoLens's own database."""
+    dataset = await _database_refresh(
+        test_db_session,
+        monkeypatch,
+        probe=AsyncMock(side_effect=[_TABLE, asked_again]),
+        copy=AsyncMock(side_effect=failure),
+    )
+    assert (dataset.source_health, dataset.source_health_detail) == expected
     assert dataset.last_checked_at is not None
 
 

@@ -302,6 +302,8 @@ async def probe_arcgis_origin(
         return OriginProbeResult(INACCESSIBLE, UNEXPECTED_STATUS)
     if code in _ARCGIS_AUTH_ERROR_CODES:
         return OriginProbeResult(INACCESSIBLE, AUTH_REQUIRED)
+    if code in _DENIED_STATUSES:
+        return OriginProbeResult(INACCESSIBLE, UNAUTHORIZED)
     # A removed service answers 404 here and a removed layer 400, the code a
     # malformed query gets, so none of them proves the data is `missing`.
     return OriginProbeResult(

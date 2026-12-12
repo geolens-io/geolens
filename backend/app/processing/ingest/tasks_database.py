@@ -47,6 +47,7 @@ from app.platform.refresh import verification as refresh_policy
 from app.platform.refresh.service import drift_status_from_diff, record_refresh_blocked
 from app.platform.source_copies import refuse_second_copy
 from app.processing.ingest import catalog_projection
+from app.processing.ingest.ogr import IngestionError
 from app.processing.ingest.publication import (
     PUBLISH,
     Failure,
@@ -384,6 +385,19 @@ class _DatabaseRefresh(_LiveComparison):
             raise
         self.health = (HEALTHY, None)
 
+    async def _ask_source(self) -> tuple[str, str | None] | None:
+        """What the source answers after a copy failed without naming it.
+
+        A copy also writes GeoLens's own database, so its failure can't say
+        whose it was.
+        """
+        source = self.table
+        try:
+            await probe_import_geometry(source.connection, source.schema, source.table)
+        except DatabaseImportError as exc:
+            return (INACCESSIBLE, exc.health_detail) if exc.health_detail else None
+        return HEALTHY, None
+
     async def _fetch(self) -> None:
         source = self.source
         if not isinstance(source, DatabaseSource):
@@ -402,15 +416,20 @@ class _DatabaseRefresh(_LiveComparison):
         if self.srid is None:
             raise DatabaseRefusal(MISSING_CRS_DATABASE)
         schema = _current_tenant_schema()
-        self.zm_dropped = await copy_database_table(
-            source.connection,
-            schema_name=source.schema,
-            table_name=source.table,
-            column=probed.column,
-            target_schema=schema,
-            target_table=self.staging_table,
-            srid=self.srid,
-        )
+        try:
+            self.zm_dropped = await copy_database_table(
+                source.connection,
+                schema_name=source.schema,
+                table_name=source.table,
+                column=probed.column,
+                target_schema=schema,
+                target_table=self.staging_table,
+                srid=self.srid,
+            )
+        except IngestionError as exc:
+            if getattr(exc, "health_detail", None) is None:
+                self.health = await self._ask_source()
+            raise
         self.live_scan = await _live_geometry_types(
             self.live_table, schema=schema, dataset_id=self.dataset_id
         )
