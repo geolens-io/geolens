@@ -39,6 +39,17 @@ def test_aws_proper_gets_creds_and_region_only():
     }
 
 
+def test_missing_keys_leave_credentials_to_gdals_own_chain():
+    """With no static keys (instance profile, IRSA), nothing is derived: an
+    empty AWS_ACCESS_KEY_ID would outrank those sources in GDAL's lookup."""
+    derived = derive_gdal_s3_env(
+        _s3_settings(s3_access_key_id=None, s3_secret_access_key=None)
+    )
+    assert "AWS_ACCESS_KEY_ID" not in derived
+    assert "AWS_SECRET_ACCESS_KEY" not in derived
+    assert derived["AWS_DEFAULT_REGION"] == "us-east-1"
+
+
 def test_minio_style_endpoint_derives_full_trio():
     derived = derive_gdal_s3_env(
         _s3_settings(s3_endpoint="http://minio:9000", s3_addressing_style="path")

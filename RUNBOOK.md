@@ -127,10 +127,14 @@ has the details.
 Offsite upload is opt-in (`BACKUP_S3_ENABLED=true` plus the shared `S3_*`
 settings; see the guide's
 [Configuration](https://docs.getgeolens.com/guides/admin/backups/#configuration)
-table). A failed upload is logged as `ERROR: S3 upload failed for <key>`, and
-missing bucket or credential settings as `ERROR: BACKUP_S3_ENABLED=true but
-S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not all set`. Either one
-fails the cycle (non-zero exit) **after** local retention pruning has run, so
+table). A failed upload is logged as `ERROR: S3 upload failed for <key>`. Missing
+bucket or credential settings fail closed with `ERROR: BACKUP_S3_ENABLED=true but
+S3_BUCKET is not set` (missing bucket), `ERROR: only one of S3_ACCESS_KEY_ID /
+S3_SECRET_ACCESS_KEY is set` (half-configured pair, which fails even with
+`AWS_USE_INSTANCE_PROFILE=true`), or `ERROR: BACKUP_S3_ENABLED=true but
+S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set` (no credential source and no
+instance-profile opt-in); the retention-prune paths use the same prefixes. Any of
+these fails the cycle (non-zero exit) **after** local retention pruning has run, so
 the local dump is kept and pruned normally and the failure shows in the
 container logs.
 

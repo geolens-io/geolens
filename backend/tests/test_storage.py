@@ -120,6 +120,22 @@ async def test_local_list(local_provider: LocalStorageProvider):
 # ---------------------------------------------------------------------------
 
 
+def test_provider_without_static_keys_uses_the_sdk_credential_chain(monkeypatch):
+    """A role (IRSA, container, EC2 instance profile) resolves through boto3's
+    default chain, so the provider must omit -- not blank out -- the key args."""
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        "app.platform.storage.s3.boto3.client",
+        lambda **kwargs: calls.append(kwargs) or object(),
+    )
+
+    S3StorageProvider(bucket="bucket", region="us-east-1")
+
+    assert len(calls) == 1
+    assert "aws_access_key_id" not in calls[0]
+    assert "aws_secret_access_key" not in calls[0]
+
+
 @pytest.mark.asyncio
 async def test_s3_put_get_bytes(s3_provider: S3StorageProvider):
     data = b"s3 hello world"
