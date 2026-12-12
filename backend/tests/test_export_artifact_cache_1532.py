@@ -3033,24 +3033,17 @@ async def test_a_matching_if_range_resumes_even_on_a_contested_selection(
 
     first = await client.get(url, headers=admin_auth_header)
     etag = first.headers["etag"]
-    selection = [
-        k.split(f"/{dataset.id}/", 1)[1].rsplit("/", 1)[0]
-        for k in await get_storage().list(
-            f"export-cache/{cache._tenant_segment()}/{dataset.id}/"
-        )
-    ][0]
+    [key] = await get_storage().list(
+        f"export-cache/{cache._tenant_segment()}/{dataset.id}/"
+    )
+    selection = key.split(f"/{dataset.id}/", 1)[1].rsplit("/", 1)[0]
+    built_at = cache.parse_artifact_key(key)[0]
     rival = b"a second builder's output, same window"
-    # Stamped a second BEFORE the artifact the client names, deliberately: the
-    # key stamp is whole seconds, and a rival minted in the same second ties
-    # with it, so which one `lookup` calls newest was a tie-break. If the rival
-    # won, the client's If-Range named a representation that was no longer the
-    # current one and the (correct) answer was 200 — a flake that pinned the
-    # wrong thing. Older by a second, the selection is contested and the named
-    # artifact stays current, which is what this test is about.
+    # Older than the artifact the client names, measured from that artifact's own
+    # whole-second stamp: the newest stamp is the current representation, and a
+    # rival dated from the clock overtakes it when the export above is slow.
     await get_storage().put(
-        cache._artifact_key(
-            dataset.id, selection, "c" * 64, len(rival), time.time() - 1
-        ),
+        cache._artifact_key(dataset.id, selection, "c" * 64, len(rival), built_at - 1),
         rival,
     )
 

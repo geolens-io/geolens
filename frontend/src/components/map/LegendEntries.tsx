@@ -8,9 +8,13 @@ import { rampGradient } from './legend-facts';
 import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
 
 // Swatch colours are data, so forced colors must not repaint them; the edge keeps
-// a swatch visible against the system background.
+// a swatch visible against the system background. In dark mode a faint edge keeps
+// a very dark class colour from vanishing into the legend.
 export const KEEP_DATA_COLOR = 'forced-color-adjust-none';
-export const SWATCH_EDGE = 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
+const DARK_DOT_EDGE = 'dark:not-forced-colors:stroke-white/25 dark:not-forced-colors:[stroke-width:1]';
+export const FORCED_EDGE = 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
+// Dark-mode edge only outside forced colours, where the system edge must win.
+export const SWATCH_EDGE = `dark:not-forced-colors:outline-1 dark:not-forced-colors:outline-white/25 ${FORCED_EDGE}`;
 // Underlays are drawn first and only shown in forced colors: a system-coloured
 // halo behind a glyph keeps it visible whatever data colour it carries.
 export const UNDERLAY = 'hidden forced-colors:block';
@@ -72,7 +76,10 @@ function swatchOpacityStyle(s?: LegendSwatch | null): React.CSSProperties | unde
 
 /** SVG stroke attributes for a swatch's ring: none when the layer draws no stroke. */
 function ringProps(s?: LegendSwatch | null) {
-  return s?.stroke ? { stroke: s.stroke.color, strokeWidth: s.stroke.width } : { strokeWidth: 0 };
+  // CSS stroke-width beats the attribute, so a ring-less dot gets a faint dark-mode edge.
+  return s?.stroke
+    ? { stroke: s.stroke.color, strokeWidth: s.stroke.width }
+    : { strokeWidth: 0, className: DARK_DOT_EDGE };
 }
 
 
@@ -141,7 +148,7 @@ export function GeometrySwatch({ geometryType, color, style: s }: GeometrySwatch
   }
   return (
     <div
-      className={cn('relative w-3.5 h-3.5 rounded-sm shrink-0 overflow-hidden', KEEP_DATA_COLOR, SWATCH_EDGE, stroke && 'border')}
+      className={cn('relative w-3.5 h-3.5 rounded-sm shrink-0 overflow-hidden', KEEP_DATA_COLOR, stroke ? FORCED_EDGE : SWATCH_EDGE, stroke && 'border')}
       style={{
         ...(stroke ? { borderColor: stroke.color, borderWidth: stroke.width } : {}),
         ...opacityStyle,

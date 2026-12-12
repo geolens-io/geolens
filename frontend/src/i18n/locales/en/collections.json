@@ -80,7 +80,7 @@
     "noMatch": "No datasets match \"{{filter}}\"",
     "featureCount_one": "{{count}} feature",
     "featureCount_other": "{{count}} features",
-    "removeTitle": "Remove from collection"
+    "removeNamed": "Remove {{name}} from collection"
   },
   "membership": {
     "title": "Add Datasets",

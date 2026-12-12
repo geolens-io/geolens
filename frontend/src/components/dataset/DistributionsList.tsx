@@ -74,6 +74,21 @@ function distributionFilename(distribution: DistributionResponse, datasetTitle?:
   return `${base}.${distribution.format}`;
 }
 
+/** The server names generated downloads in English ("KML Download"); show them in the UI language. Names a person typed stay as written. */
+function distributionDisplayTitle(
+  distribution: DistributionResponse,
+  t: (key: string, options: Record<string, unknown>) => string,
+): string {
+  if (
+    distribution.auto_generated &&
+    distribution.distribution_type === 'download' &&
+    isExportFormat(distribution.format)
+  ) {
+    return t('distributions.downloadTitle', { format: t(`export.${distribution.format}`, {}) });
+  }
+  return distribution.title ?? '';
+}
+
 /** The row's title without a leading or trailing "Download" word, so "GeoParquet Download" reads "Download GeoParquet" in a button name. */
 export function distributionShortName(distribution: DistributionResponse): string {
   const stripped = (distribution.title ?? '')
@@ -351,7 +366,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
                     {dist.format}
                   </Badge>
                   {dist.title && (
-                    <span className="text-sm font-medium">{dist.title}</span>
+                    <span className="text-sm font-medium">{distributionDisplayTitle(dist, t)}</span>
                   )}
                   {dist.is_primary && (
                     <Badge variant="secondary" className="text-xs">

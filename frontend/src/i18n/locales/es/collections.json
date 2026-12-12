@@ -74,7 +74,7 @@
     "noMatch": "Ningún conjunto de datos coincide con \"{{filter}}\"",
     "featureCount_one": "{{count}} entidad",
     "featureCount_other": "{{count}} entidades",
-    "removeTitle": "Eliminar de la colección"
+    "removeNamed": "Eliminar {{name}} de la colección"
   },
   "membership": {
     "title": "Agregar conjuntos de datos",

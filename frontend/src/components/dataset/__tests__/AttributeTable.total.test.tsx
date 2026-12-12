@@ -43,4 +43,9 @@ describe('AttributeTable row total', () => {
     renderWithTotal({ approximate_total: 4200, total_kind: 'estimate' });
     expect(screen.getByText('Showing 1-2 of ~4,200 rows')).toBeInTheDocument();
   });
+
+  it('uses the singular for a single row', () => {
+    renderWithTotal({ approximate_total: 1, total_kind: 'exact' });
+    expect(screen.getByText(/of 1 row$/)).toBeInTheDocument();
+  });
 });

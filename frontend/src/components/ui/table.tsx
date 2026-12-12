@@ -4,6 +4,11 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+/** Pins a table's last column at the end edge while the table scrolls sideways. The row needs `STICKY_END_ROW`. */
+export const STICKY_END_CELL =
+  "sticky end-0 z-10 **:-scroll-me-32 bg-card group-hover/row:bg-[color-mix(in_oklab,var(--card),var(--muted)_50%)] group-data-[state=selected]/row:bg-muted"
+export const STICKY_END_ROW = "group/row"
+
 function Table({
   className,
   "aria-label": ariaLabel = "Scrollable table",
@@ -16,7 +21,7 @@ function Table({
   return (
     <div
       data-slot="table-container"
-      className="relative w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      className="relative w-full overflow-x-auto has-[.sticky.end-0]:scroll-pe-32 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       tabIndex={containerFocusable ? 0 : undefined} // eslint-disable-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable when it overflows
       role="region"
       aria-label={ariaLabel}

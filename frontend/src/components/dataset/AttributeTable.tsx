@@ -760,7 +760,12 @@ export function AttributeTable({
       : isExact
         ? 'attributes.showingExact'
         : 'attributes.showing',
-    { start: formatNumber(rangeStart), end: formatNumber(rangeEnd), total: formatNumber(effectiveTotal) },
+    {
+      count: effectiveTotal,
+      start: formatNumber(rangeStart),
+      end: formatNumber(rangeEnd),
+      total: formatNumber(effectiveTotal),
+    },
   );
   const countNode = (
     <span className="whitespace-nowrap text-muted-foreground">

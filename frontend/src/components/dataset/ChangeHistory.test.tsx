@@ -82,4 +82,35 @@ describe('ChangeHistory', () => {
     renderEdit({ title: 'x', description: 'y' });
     expect(screen.getByText('Changed: title, description')).toBeInTheDocument();
   });
+
+  function renderAction(action: string, details: Record<string, unknown>) {
+    vi.mocked(useDatasetHistory).mockReturnValue({
+      data: {
+        logs: [{ id: 'log-3', action, username: 'ada', created_at: '2026-10-10T12:00:00Z', details }],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useDatasetHistory>);
+    render(<ChangeHistory datasetId="dataset-1" />);
+  }
+
+  it('shows only the format for an export, never the other detail values', () => {
+    renderAction('dataset.export', {
+      format: 'gpkg',
+      bbox: null,
+      where: 'secret=1',
+      target_crs: 'https://example.test/crs',
+    });
+
+    expect(screen.getByText('Format: GPKG')).toBeInTheDocument();
+    expect(screen.queryByText(/bbox|target/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/example\.test|secret/)).not.toBeInTheDocument();
+  });
+
+  it('lists only the populated keys, without values, for other events', () => {
+    renderAction('dataset.download_cog', { range: 'bytes=0-9', bbox: null, target_crs: '', url: 'https://x.test/a' });
+
+    expect(screen.getByText('Range, url')).toBeInTheDocument();
+    expect(screen.queryByText(/x\.test/)).not.toBeInTheDocument();
+  });
 });

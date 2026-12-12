@@ -80,7 +80,7 @@
     "noMatch": "没有数据集匹配“{{filter}}”",
     "featureCount_one": "{{count}} 个要素",
     "featureCount_other": "{{count}} 个要素",
-    "removeTitle": "从集合中移除"
+    "removeNamed": "将 {{name}} 从集合中移除"
   },
   "membership": {
     "title": "添加数据集",

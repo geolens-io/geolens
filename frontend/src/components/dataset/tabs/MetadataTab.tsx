@@ -228,6 +228,7 @@ export function MetadataTab({
           <button
             type="button"
             onClick={() => setHistoryExpanded(!historyExpanded)}
+            aria-expanded={historyExpanded}
             className="flex items-center gap-2 w-full text-start"
           >
             <History className="h-5 w-5" />

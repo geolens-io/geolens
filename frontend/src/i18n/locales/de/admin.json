@@ -466,6 +466,7 @@
     "noLink": "Kein Link",
     "never": "Nie",
     "revoke": "Widerrufen",
+    "revokeFor": "Freigabelink für {{map}} widerrufen",
     "revokeSuccess": "Freigabe-Token widerrufen",
     "revokeFailed": "Token konnte nicht widerrufen werden",
     "revokeDialogTitle": "Freigabelink widerrufen",

@@ -466,6 +466,7 @@
     "noLink": "Sin enlace",
     "never": "Nunca",
     "revoke": "Revocar",
+    "revokeFor": "Revocar el enlace compartido de {{map}}",
     "revokeSuccess": "Token de compartir revocado",
     "revokeFailed": "No se pudo revocar el token",
     "revokeDialogTitle": "Revocar enlace compartido",

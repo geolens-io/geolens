@@ -257,17 +257,17 @@ test.describe.serial('Collections', () => {
       timeout: 10_000,
     });
     await expect(page.getByText('No datasets in this collection', { exact: true })).toHaveCount(0);
-    await expect(page.getByTitle('Remove from collection').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Remove .+ from collection$/ }).first()).toBeVisible();
   });
 
   test('remove dataset from collection', async ({ page }) => {
     await openCollectionDetail(page);
 
-    await expect(page.getByTitle('Remove from collection').first()).toBeVisible({
+    await expect(page.getByRole('button', { name: /^Remove .+ from collection$/ }).first()).toBeVisible({
       timeout: 10_000,
     });
 
-    await page.getByTitle('Remove from collection').first().click();
+    await page.getByRole('button', { name: /^Remove .+ from collection$/ }).first().click();
 
     await expect(
       page.getByText('Dataset removed from collection'),

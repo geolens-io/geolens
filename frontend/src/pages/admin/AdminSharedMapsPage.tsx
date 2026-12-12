@@ -18,7 +18,10 @@ import {
   TableRow,
   TableHead,
   TableCell,
+  STICKY_END_CELL,
+  STICKY_END_ROW,
 } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -339,7 +342,7 @@ export function AdminSharedMapsPage() {
           </div>
           <Table aria-label={t('sharedMaps.title')}>
             <TableHeader>
-              <TableRow>
+              <TableRow className={STICKY_END_ROW}>
                 {/* The disclosure column has no data to order by. */}
                 <TableHead className="w-10" />
                 <SortableColumnHeader
@@ -380,7 +383,7 @@ export function AdminSharedMapsPage() {
                   direction={sortOrder}
                   onSort={handleSort}
                 />
-                <TableHead className="text-end">{t('sharedMaps.actions')}</TableHead>
+                <TableHead className={cn('text-end', STICKY_END_CELL)}>{t('sharedMaps.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -417,7 +420,7 @@ export function AdminSharedMapsPage() {
                   const isExpanded = expandedId === token.map_id;
                   return (
                     <Fragment key={token.map_id}>
-                      <TableRow>
+                      <TableRow className={STICKY_END_ROW}>
                         <TableCell className="w-10">
                           {token.embed_token_count > 0 ? (
                             <button
@@ -444,7 +447,7 @@ export function AdminSharedMapsPage() {
                             <span className="inline-block w-4" />
                           )}
                         </TableCell>
-                        <TableCell className="font-medium">
+                        <TableCell className="font-medium max-w-[16rem] truncate" title={token.map_name}>
                           <Link to={`/maps/${token.map_id}`} className="hover:underline text-foreground">
                             {token.map_name}
                           </Link>
@@ -469,7 +472,7 @@ export function AdminSharedMapsPage() {
                         <TableCell className="text-muted-foreground truncate max-w-[120px]" title={token.created_by ?? undefined}>
                           {token.created_by ?? '—'}
                         </TableCell>
-                        <TableCell className="text-end">
+                        <TableCell className={cn('text-end', STICKY_END_CELL)}>
                           {s === 'active' && (
                             <AlertDialog>
                               <AlertDialogTrigger asChild>
@@ -478,9 +481,10 @@ export function AdminSharedMapsPage() {
                                   size="sm"
                                   disabled={revoke.isPending}
                                   className="text-destructive hover:text-destructive"
+                                  aria-label={t('shareTokens.revokeFor', { map: token.map_name })}
+                                  title={t('shareTokens.revoke')}
                                 >
-                                  <Link2Off className="h-3.5 w-3.5 me-1" />
-                                  {t('shareTokens.revoke')}
+                                  <Link2Off className="h-3.5 w-3.5" />
                                 </Button>
                               </AlertDialogTrigger>
                               <AlertDialogContent>

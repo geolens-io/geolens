@@ -76,6 +76,13 @@ const RASTER_META: RasterMetadata = {
 };
 
 describe('DatasetStatsBar', () => {
+  it('lets a long value wrap instead of truncating it', () => {
+    render(<DatasetStatsBar dataset={BASE} />);
+    const value = screen.getByText('EPSG:4326');
+    expect(value).toHaveClass('break-words');
+    expect(value).not.toHaveClass('truncate');
+  });
+
   it('renders vector dataset with feature count and CRS', () => {
     render(<DatasetStatsBar dataset={BASE} />);
     expect(screen.getByText('100')).toBeInTheDocument();
