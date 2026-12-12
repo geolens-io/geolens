@@ -22,7 +22,12 @@ async def with_column_meanings(
     ``MAX_INLINE_VALUE_LABEL_BYTES``. A column whose set doesn't fit reports
     only its ``value_label_count``.
     """
-    attributes = {a.field_name: a for a in await list_attributes(db, dataset_id)}
+    names = {column.name for column in columns}
+    attributes = {
+        a.field_name: a
+        for a in await list_attributes(db, dataset_id)
+        if a.field_name in names
+    }
     sizes = {
         name: value_labels_bytes(a.value_labels)
         for name, a in attributes.items()

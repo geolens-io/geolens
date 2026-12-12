@@ -175,6 +175,26 @@ class TestColumnMeaningsOnTheDataset:
         assert columns["name"]["value_label_count"] == 100
         assert columns["area_sqkm"]["value_labels"] == {"1": "Small"}
 
+    async def test_labels_on_an_unlisted_column_use_none_of_the_limit(
+        self, client: AsyncClient, test_db_session: AsyncSession
+    ):
+        """The geometry has an attribute but is not one of the columns."""
+        admin_id = await get_user_id(test_db_session, "admin")
+        ds = await _create_dataset_with_attributes(test_db_session, created_by=admin_id)
+        labels = {str(i): "x" * 400 for i in range(60)}
+        await _set_attribute(test_db_session, ds.id, "name", value_labels=labels)
+        await _set_attribute(
+            test_db_session,
+            ds.id,
+            "geom",
+            value_labels={str(i): "x" * 400 for i in range(30)},
+        )
+        await test_db_session.commit()
+
+        columns = (await client.get(f"/datasets/{ds.id}")).json()["column_info"]
+
+        assert next(c for c in columns if c["name"] == "name")["value_labels"] == labels
+
 
 # ---------------------------------------------------------------------------
 # Auto-population tests
