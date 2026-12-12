@@ -240,7 +240,8 @@ export function BuilderRail({
 
   // The app-wide report button is fixed to the viewport corner, where an open
   // panel puts its last controls. The rail's lower end is empty, so the button
-  // sits there instead, wherever the panel moves the rail.
+  // sits there instead, wherever the panel moves the rail, when the window is
+  // tall enough.
   useEffect(() => {
     if (!showRail) return;
     const root = document.documentElement;

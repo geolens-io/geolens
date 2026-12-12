@@ -47,8 +47,9 @@ export function exportClassRows(classes: LegendClasses[], t: Translator): Export
 
 /**
  * Trims each layer's rows so they total at most `room`, with a counted row in
- * place of the classes left out. Every later classified layer keeps one row, so
- * a long list can't hide that another layer has classes.
+ * place of the classes left out. Later classified layers keep one row each while
+ * there is room, so a long list can't hide that another layer has classes; a
+ * layer past the last of the room gets none.
  */
 export function fitClassRows(lists: ExportClassRow[][], room: number, t: Translator): ExportClassRow[][] {
   let left = room;
@@ -81,12 +82,29 @@ export function drawGlyphChip(
   ctx.fillText(glyph, x + (size - ctx.measureText(glyph).width) / 2, y + (size - glyphPx) / 2);
 }
 
-/** Draws one class row with its top-left at (`x`, `y`), its swatch shaped like the layer's features. */
+/** The text, or as much of its start as fits `maxWidth` with an ellipsis. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  // Whole code points, so a cut never splits a surrogate pair.
+  const chars = Array.from(text);
+  const cut = (length: number) => `${chars.slice(0, length).join('').trimEnd()}…`;
+  let fits = 0;
+  let over = chars.length;
+  while (over - fits > 1) {
+    const middle = (fits + over) >> 1;
+    if (ctx.measureText(cut(middle)).width <= maxWidth) fits = middle;
+    else over = middle;
+  }
+  return cut(fits);
+}
+
+/** Draws one class row with its top-left at (`x`, `y`) and its text ending by `right`, its swatch shaped like the layer's features. */
 export function drawClassRow(
   ctx: CanvasRenderingContext2D,
   row: ExportClassRow,
-  { x, y, rowH, dpr, geometryType, swatch }: {
+  { x, right, y, rowH, dpr, geometryType, swatch }: {
     x: number;
+    right: number;
     y: number;
     rowH: number;
     dpr: number;
@@ -116,7 +134,8 @@ export function drawClassRow(
         ctx.stroke();
       }
     } else {
-      ctx.strokeStyle = swatch?.stroke?.color ?? MAP_COLORS.previewOutline;
+      const outline = swatch ? swatch.stroke?.color : MAP_COLORS.previewOutline;
+      if (outline) ctx.strokeStyle = outline;
       ctx.lineWidth = Math.max(1, dpr);
       if (row.target === 'radius' || geometry.includes('POINT')) {
         const radius = (row.target === 'radius' ? row.size : 5) * dpr;
@@ -126,18 +145,18 @@ export function drawClassRow(
           ctx.globalAlpha = fillAlpha;
           ctx.fill();
           ctx.globalAlpha = opacity;
-          ctx.stroke();
+          if (outline) ctx.stroke();
         }
       } else {
         ctx.globalAlpha = fillAlpha;
         ctx.fillRect(left, middle - cell / 2, cell, cell);
         ctx.globalAlpha = opacity;
-        ctx.strokeRect(left, middle - cell / 2, cell, cell);
+        if (outline) ctx.strokeRect(left, middle - cell / 2, cell, cell);
       }
     }
     ctx.globalAlpha = 1;
   }
   ctx.font = `400 ${CLASS_FONT_PX * dpr}px ${FONT_FAMILY}`;
   ctx.fillStyle = MAP_COLORS.exportImage.mutedText;
-  ctx.fillText(row.text, textX, middle - (CLASS_FONT_PX * dpr) / 2);
+  ctx.fillText(fitText(ctx, row.text, right - textX), textX, middle - (CLASS_FONT_PX * dpr) / 2);
 }

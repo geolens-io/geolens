@@ -459,8 +459,11 @@ function waitForVisibleLayerSources(
     .filter((layer) => layer.visible && !isTableLayer(layer))
     .map((layer) => getSourceIdForLayer(layer));
 
+  // The map can go idle after an unmount, so the capture checks again then.
+  const captureUnlessCancelled = () => { if (!signal?.cancelled) fn(); };
+
   if (visibleSourceIds.length === 0) {
-    whenMapIdleAndRasterLoaded(map, mapId, [], fn);
+    whenMapIdleAndRasterLoaded(map, mapId, [], captureUnlessCancelled);
     return;
   }
 
@@ -471,7 +474,7 @@ function waitForVisibleLayerSources(
     const sourcesReady = visibleSourceIds.every((sourceId) => !!map.getSource(sourceId));
     if (sourcesReady || Date.now() >= deadline) {
       if (!signal?.cancelled) {
-        whenMapIdleAndRasterLoaded(map, mapId, visibleSourceIds, () => { if (!signal?.cancelled) fn(); });
+        whenMapIdleAndRasterLoaded(map, mapId, visibleSourceIds, captureUnlessCancelled);
       }
       return;
     }
@@ -1754,14 +1757,14 @@ export function useBuilderSave(state: SaveState) {
             legendRows.forEach(({ layer, facts }, index) => {
               ctx.font = rowFont;
               const nameY = cursorY + (legendRowH - 13 * dpr) / 2;
-              if (facts.classes) {
+              if (facts.classes && classRows[index].length > 0) {
                 ctx.fillStyle = MAP_COLORS.exportImage.text;
                 ctx.fillText(facts.name, pad, nameY);
                 cursorY += legendRowH;
                 const geometryType = inferGeometryType(layer.paint, layer.dataset_geometry_type);
                 for (const row of classRows[index]) {
                   drawClassRow(ctx, row, {
-                    x: pad, y: cursorY, rowH: legendRowH, dpr, geometryType, swatch: facts.swatch,
+                    x: pad, right: totalW - pad, y: cursorY, rowH: legendRowH, dpr, geometryType, swatch: facts.swatch,
                   });
                   cursorY += legendRowH;
                 }
@@ -1806,7 +1809,10 @@ export function useBuilderSave(state: SaveState) {
               ctx.strokeRect(pad, rowY, swatchSize, swatchSize);
               ctx.globalAlpha = 1;
               ctx.fillStyle = MAP_COLORS.exportImage.text;
-              ctx.fillText(facts.name, pad + swatchSize + 10 * dpr, nameY);
+              // Classes reach here only when the canvas had no room for any of their rows.
+              const count = facts.classes?.reduce((sum, { items }) => sum + items.length, 0);
+              const name = count ? `${facts.name} · ${t('export.moreClasses', { count })}` : facts.name;
+              ctx.fillText(name, pad + swatchSize + 10 * dpr, nameY);
               cursorY += legendRowH;
             });
           }

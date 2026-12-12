@@ -2873,6 +2873,28 @@ describe('useBuilderSave', () => {
       vi.useRealTimers();
     });
 
+    it('drops an auto-capture of a table-only map that goes idle after an unmount', () => {
+      vi.useFakeTimers();
+      const mockMap = createMockMap({ loaded: false });
+      const state = makeSaveState({
+        hasThumbnail: false,
+        localLayers: [SAVED_LAYERS.table],
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result, unmount } = renderHook(() => useBuilderSave(state));
+      act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+      act(() => { vi.advanceTimersByTime(500); });
+      const idle = mockMap.once.mock.calls.find((c: unknown[]) => c[0] === 'idle');
+      expect(idle).toBeDefined();
+
+      unmount();
+      (idle![1] as () => void)();
+
+      expect(mockMap.triggerRepaint).not.toHaveBeenCalled();
+
+      vi.useRealTimers();
+    });
+
     it('uploads the thumbnail once the raster source finishes loading before the idle fallback', async () => {
       vi.useFakeTimers();
       const mockMap = createMockMap({ loaded: false });
@@ -4686,6 +4708,71 @@ describe('SHARE-09 export PNG composition', () => {
       const texts = drawn.map((call) => call[0]);
       expect(texts).toContain('< 1');
       expect(texts.filter((text) => text === 'export.moreClasses')).toHaveLength(2);
+    });
+
+    it('gives a classified layer a swatch and a count when the canvas has no room for its classes', () => {
+      const mockMap = makeExportMap();
+      const tall = createMockCanvas();
+      // Room for the legend header, one layer row and the footer, and no class row.
+      tall.height = EXPORT_CANVAS_MAX_DIMENSION - 12 - 32 - 22 - 12 - 32;
+      mockMap.getCanvas = vi.fn(() => tall);
+
+      const drawn = exportLayers([graduated('Population', 3)], mockMap);
+
+      expect(drawn.map((call) => call[0])).toContain('Population · export.moreClasses');
+      expect(fillAtFillRect.map((fill) => fill.style)).toContain('#000000');
+      expect(offscreenCanvas.height).toBe(EXPORT_CANVAS_MAX_DIMENSION);
+      expect(encodedBlobs).toEqual([expect.any(Blob)]);
+    });
+
+    it('draws the credits below the last class row', () => {
+      const drawn = exportLayers(
+        [graduated('Population', 3)],
+        createMockMap({ loaded: true, attribution: '© Test Provider' }),
+      );
+
+      const y = (text: string) => drawn.find((call) => call[0] === text)![2];
+      expect(y('© Test Provider')).toBeGreaterThan(y('\u2265 2'));
+    });
+
+    it('labels the class of every other value and draws swatches at the fill opacity', () => {
+      const drawn = exportLayers([
+        { ...SAVED_LAYERS.categorical, paint: { ...SAVED_LAYERS.categorical.paint, 'fill-opacity': 0.4 } },
+      ]);
+
+      expect(drawn.map((call) => call[0])).toContain('common:viewer.legend.other');
+      expect(fillAtFillRect).toContainEqual({ style: '#66c2a5', alpha: 0.4 });
+      expect(fillAtFillRect).toContainEqual({ style: '#cccccc', alpha: 0.4 });
+    });
+
+    it('shortens a class label to the width that is left', () => {
+      const label = 'a long category name '.repeat(20).trim();
+      const drawn = exportLayers([{
+        ...SAVED_LAYERS.categorical,
+        paint: { 'fill-color': ['match', ['get', 'zone'], label, '#66c2a5', 'C', '#fc8d62', '#cccccc'] },
+        style_config: null,
+      }]);
+
+      const [text, x] = drawn.find((call) => call[0].startsWith('a long category name'))!;
+      expect(text).toMatch(/…$/);
+      const pad = 20;
+      const end = x + text.length * 6;
+      expect(end).toBeLessThanOrEqual(offscreenCanvas.width - pad);
+      expect(end).toBeGreaterThan(offscreenCanvas.width - pad - 3 * 6);
+      expect(drawn.map((call) => call[0])).toContain('C');
+    });
+
+    it('outlines class swatches only when the layer draws a stroke', () => {
+      const color = ['match', ['get', 'zone'], 'R', '#66c2a5', '#cccccc'];
+      const points = { ...SAVED_LAYERS.ringlessPoint, paint: { ...SAVED_LAYERS.ringlessPoint.paint, 'circle-color': color } };
+      exportLayers([{ ...SAVED_LAYERS.strokeOnlyPolygon, paint: { 'fill-color': color }, style_config: { builder: { strokeDisabled: true } } }, points]);
+      expect(fillAtFillRect.map((fill) => fill.style)).toContain('#66c2a5');
+      expect(fillAtPathFill).toContain('#66c2a5');
+      expect(strokeStyleAtStroke).toEqual([]);
+      expect(lineWidthAtStroke).toEqual([]);
+
+      exportLayers([SAVED_LAYERS.categorical]);
+      expect(strokeStyleAtStroke.length).toBeGreaterThan(0);
     });
 
     it('draws rasters and hillshades as their glyph chip', () => {
