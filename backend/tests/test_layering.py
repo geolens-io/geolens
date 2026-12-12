@@ -1363,7 +1363,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # admission that credits a replacement with the bytes it supersedes, and
     # the dispatch of an entry that changes only sharing, whose row lock and
     # owner refusal are this module's.
-    "backend/app/processing/ingest/manifest_service.py": 1636,
+    "backend/app/processing/ingest/manifest_service.py": 1639,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the

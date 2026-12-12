@@ -1618,7 +1618,10 @@ async def apply_manifest(
         except Exception as exc:  # broad: per-entry isolation — any unexpected failure is recorded as that entry's error
             await db.rollback()
             # A row lock that timed out or deadlocked: applying again works.
-            answer = _dataset_busy_result if is_lock_conflict(exc) else _error_result
+            answer = _error_result
+            if is_lock_conflict(exc):
+                log.warning("Manifest entry hit a lock conflict", key=dataset.key)
+                answer = _dataset_busy_result
             results.append(answer(dataset, exc))
 
     for result in results:
