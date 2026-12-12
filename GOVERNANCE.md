@@ -51,7 +51,9 @@ branch.
 GeoLens aims to avoid gratuitous breaking changes. When a breaking change is
 necessary, it is called out in [CHANGELOG.md](CHANGELOG.md), and — where
 feasible — announced at least one minor release ahead of the change so operators
-have time to adapt.
+have time to adapt. A REST API, stable publish manifest or CLI form that callers
+use keeps working for the later of the next minor release and 90 days, with its
+removal date under **Deprecated** in the changelog.
 
 ## Roadmap and priorities
 

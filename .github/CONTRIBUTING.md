@@ -69,6 +69,8 @@ docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRO
   uv run pytest -o cache_dir=/app/staging/.pytest_cache tests/test_auth.py   # Run a single test file
 ```
 
+Any change under `backend/` also runs `make backend-gates` on the host: the structural tests for access control, URL fetching, locking and module layering, which need uv but no database.
+
 Backend tests live under `backend/tests/` as a flat directory of `test_*.py` files (no `unit/` or `api/` subdirectories). Coverage thresholds are configured in `backend/pyproject.toml`.
 
 **Frontend:**
@@ -113,6 +115,7 @@ cd backend && uv run ruff check . && uv run ruff format --check .
 # Frontend
 docker compose exec frontend npx eslint src/
 docker compose exec frontend npm run typecheck
+docker compose exec frontend npm run knip   # unused files, exports and dependencies
 ```
 
 ## Commit Messages
