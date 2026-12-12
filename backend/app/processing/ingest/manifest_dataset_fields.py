@@ -199,28 +199,17 @@ class ManifestEntryFields:
     def note_edits_since_publish(
         self,
         dataset: ManifestDataset,
-        completed_job: Any,
         existing: Any,
         *,
         dry_run: bool,
     ) -> None:
-        """Warn when the dataset's tile cache version moved since that publish.
+        """Warn that the dataset's data changed since its key's last publish.
 
         A dry run asks whether to replace; an apply has queued the replacement
         and says where the previous version can be restored. A replaced raster
         keeps no previous version, so its warning says the data it replaces
         can't be restored.
         """
-        recorded = (completed_job.user_metadata or {}).get(
-            TILE_CACHE_VERSION_METADATA_KEY
-        )
-        current = getattr(existing, "tile_cache_version", None)
-        if not (
-            isinstance(recorded, int)
-            and isinstance(current, int)
-            and current > recorded
-        ):
-            return
         self.messages.append(
             _edits_warning(dataset, existing, "dry_run" if dry_run else "queued")
         )
@@ -1349,7 +1338,8 @@ async def share_groups_for_job(
 
 
 def record_manifest_tile_cache_version(job: Any, dataset: Any) -> None:
-    """Remember the tile cache version this publish left, for the next publish's A053 check."""
+    """Remember the tile cache version this publish left, which
+    ``changed_since_publish`` compares with."""
     metadata = job.user_metadata or {}
     if "manifest_key" not in metadata:
         return
@@ -1359,13 +1349,16 @@ def record_manifest_tile_cache_version(job: Any, dataset: Any) -> None:
     }
 
 
-def keep_tile_cache_baseline(job: Any, completed_job: Any) -> None:
-    """Carry ``completed_job``'s recorded tile cache version onto ``job``, for
-    a publish that left the dataset's data alone: edits made since that job
-    are still unpublished, so the next replacement must warn of them (A053)."""
-    key = TILE_CACHE_VERSION_METADATA_KEY
-    metadata = {k: v for k, v in job.user_metadata.items() if k != key}
-    recorded = completed_job.user_metadata or {}
-    if key in recorded:
-        metadata[key] = recorded[key]
-    job.user_metadata = metadata
+async def changed_since_publish(
+    db: AsyncSession, completed_job: Any, existing: Any
+) -> bool | None:
+    """Whether the data of ``existing`` changed since ``completed_job``, its
+    key's last publish. Every write to a dataset's data moves its tile cache
+    version, read again here; choosing its tile columns moves it too and
+    counts as a change. None when the job recorded no version, so nothing
+    shows the data is the same."""
+    recorded = (completed_job.user_metadata or {}).get(TILE_CACHE_VERSION_METADATA_KEY)
+    if not isinstance(recorded, int):
+        return None
+    await db.refresh(existing, attribute_names=["tile_cache_version"])
+    return existing.tile_cache_version != recorded

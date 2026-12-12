@@ -1,4 +1,4 @@
-"""A version 2 republish that changes only a dataset's sharing publishes it without importing the data again.
+"""A version 2 republish that changes only a dataset's sharing publishes it without importing the data again, unless the data changed since the last publish.
 
 Requirements: the docker database must be running with migrations applied.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from unittest.mock import AsyncMock, patch
 
@@ -15,6 +16,7 @@ import pytest
 from sqlalchemy import delete, select, text, update
 
 import app.core.db as db_module
+from app.core.config import settings
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import Group, User
 from app.modules.catalog.collections.models import Collection
@@ -25,6 +27,7 @@ from app.modules.catalog.datasets.domain.models import (
 )
 from app.platform.jobs.models import IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
+from app.platform.refresh.service import create_pending_run
 from app.processing.ingest.manifest_dataset_fields import (
     GroupsOutsideEntry,
     ManifestEntryFields,
@@ -41,7 +44,12 @@ from app.processing.ingest.manifest_sources import (
     manifest_job_metadata,
 )
 from tests.factories import create_dataset, stored_api_key
+from tests.test_dataset_refresh_runs import (
+    _stubbed_reupload_dispatch,
+    _upload_for_reupload,
+)
 from tests.test_manifest_dataset_fields import (
+    _FIXTURE,
     _admin,
     _bump_tile_cache_version,
     _entry,
@@ -92,7 +100,8 @@ def _v2_metadata(entry: dict, prepared) -> dict:
 
 
 async def _imported_v2(session, user, entry: dict, dataset_id: uuid.UUID) -> None:
-    """Record that an earlier version 2 apply of ``entry`` imported the dataset."""
+    """Record that an earlier version 2 apply of ``entry`` imported the data
+    the dataset holds now."""
     # The source's routing only names the job's file, so the fixture's serves.
     prepared = await classify_manifest_source(
         _request(_entry(entry["key"])).datasets[0].sources[0]
@@ -106,11 +115,17 @@ async def _imported_v2(session, user, entry: dict, dataset_id: uuid.UUID) -> Non
             completed_at=datetime.now(timezone.utc),
             user_metadata={
                 **_v2_metadata(entry, prepared),
-                "manifest_tile_cache_version": 1,
+                "manifest_tile_cache_version": await _tile_version(session, dataset_id),
             },
         )
     )
     await session.commit()
+
+
+async def _tile_version(session, dataset_id: uuid.UUID) -> int:
+    return await session.scalar(
+        select(Dataset.tile_cache_version).where(Dataset.id == dataset_id)
+    )
 
 
 async def _published_v2(session, user, entry: dict) -> uuid.UUID:
@@ -268,8 +283,9 @@ async def test_a_publish_key_cannot_widen_through_a_sharing_change(
     assert await _record(test_db_session, dataset_id) == ("private", "published")
 
 
-async def test_a_publish_key_narrows_a_rasters_sharing_without_a054(
-    test_db_session, raster_storage
+@pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "changed"])
+async def test_a_publish_key_changes_a_rasters_sharing_only_while_its_data_is_unchanged(
+    test_db_session, raster_storage, changed
 ):
     user = await _admin(test_db_session)
     published = await _published_raster(test_db_session, raster_storage, user)
@@ -298,6 +314,8 @@ async def test_a_publish_key_narrows_a_rasters_sharing_without_a054(
     }
     await test_db_session.commit()
     await _set_record(test_db_session, published.dataset_id, "internal", "published")
+    if changed:
+        await _bump_tile_cache_version(test_db_session, published.dataset_id)
     try:
         with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
             result, defer = await _apply_raster(
@@ -314,16 +332,18 @@ async def test_a_publish_key_narrows_a_rasters_sharing_without_a054(
                 user,
             )
 
-        assert "A054" not in [m.code for m in result.messages]
-        assert (result.action, result.message) == (
-            "update",
-            f"{SHARING_CHANGED} Cancel the unused upload.",
-        )
         defer.assert_not_awaited()
-        assert await _record(test_db_session, published.dataset_id) == (
-            "private",
-            "published",
-        )
+        record = await _record(test_db_session, published.dataset_id)
+        if changed:
+            assert (result.action, _codes(result)) == ("error", ["A054"]), result
+            assert record == ("internal", "published")
+        else:
+            assert "A054" not in _codes(result)
+            assert (result.action, result.message) == (
+                "update",
+                f"{SHARING_CHANGED} Cancel the unused upload.",
+            )
+            assert record == ("private", "published")
     finally:
         await _delete_job(test_db_session, upload_id)
         await _cleanup_raster(test_db_session, published)
@@ -592,8 +612,77 @@ def _codes(result) -> list[str]:
     return [message.code for message in result.messages]
 
 
+async def _restore_previous(client, headers, session, dataset) -> None:
+    await previous_versions._restore(client, headers, session, dataset, 1)
+    assert await previous_versions._names(session, dataset.table_name) == ["New York"]
+
+
+async def _delete_a_feature(client, headers, _session, dataset) -> None:
+    response = await client.delete(
+        f"/api/datasets/{dataset.id}/features/1", headers=headers
+    )
+    assert response.status_code == 204, response.text
+
+
+async def _add_a_column(client, headers, _session, dataset) -> None:
+    response = await client.post(
+        f"/api/layers/{dataset.id}/columns/",
+        json={"column": {"name": "owner_phone", "type": "text"}},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+
+
+async def _replace_in_the_web_app(_client, _headers, session, dataset) -> None:
+    admin_id = (await _admin(session)).id
+    await previous_versions._replace(session, dataset, admin_id, ["london"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_restore_previous, _delete_a_feature, _add_a_column, _replace_in_the_web_app],
+)
+async def test_a_dataset_changed_in_geolens_is_imported_again_with_its_new_sharing(
+    client, admin_auth_header, test_db_session, clean_tables, change
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    admin_id, dataset = await previous_versions._seed(test_db_session)
+    key = "share-changed-data"
+    try:
+        await previous_versions._replace(test_db_session, dataset, admin_id, ["paris"])
+        await _imported_v2(
+            test_db_session, user, _entry(key, visibility="private"), dataset.id
+        )
+        await _set_record(test_db_session, dataset.id, "private", "published")
+        await change(client, admin_auth_header, test_db_session, dataset)
+
+        for dry_run in (True, False):
+            result, task = await _queue_update(
+                test_db_session,
+                user,
+                _entry(key, visibility="public"),
+                dry_run=dry_run,
+            )
+
+            # A dry run also warns that the dataset becomes more visible.
+            assert (result.action, _codes(result)) == (
+                "update",
+                ["A053", "A057"] if dry_run else ["A053"],
+            ), result
+            assert "Its data is unchanged" not in result.message
+            assert task.defer_async.await_count == (0 if dry_run else 1)
+            # Public only once the queued import has replaced the data.
+            assert await _record(test_db_session, dataset.id) == (
+                "private",
+                "published",
+            )
+    finally:
+        await previous_versions._cleanup(test_db_session, dataset)
+
+
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
-async def test_edits_made_before_a_sharing_change_still_warn_the_next_replacement(
+async def test_a_narrower_sharing_of_an_edited_dataset_also_imports_the_data(
     test_db_session, clean_tables, dry_run
 ):
     _stage_fixture()
@@ -605,22 +694,17 @@ async def test_edits_made_before_a_sharing_change_still_warn_the_next_replacemen
     await _set_record(test_db_session, dataset_id, "public", "published")
     await _bump_tile_cache_version(test_db_session, dataset_id)
 
-    shared, _task = await _queue_update(
-        test_db_session, user, _entry(key, visibility="private")
-    )
-    assert (shared.message, _codes(shared)) == (SHARING_CHANGED, [])
-
-    replaced, _task = await _queue_update(
-        test_db_session,
-        user,
-        _entry(key, visibility="private", title="New data"),
-        dry_run=dry_run,
+    result, task = await _queue_update(
+        test_db_session, user, _entry(key, visibility="private"), dry_run=dry_run
     )
 
-    assert (replaced.action, _codes(replaced)) == ("update", ["A053"])
+    assert (result.action, _codes(result)) == ("update", ["A053"]), result
+    assert "Its data is unchanged" not in result.message
+    assert task.defer_async.await_count == (0 if dry_run else 1)
+    assert await _record(test_db_session, dataset_id) == ("public", "published")
 
 
-async def test_a_sharing_change_records_no_edit_baseline_its_import_lacked(
+async def test_a_sharing_change_imports_the_data_when_the_last_publish_recorded_no_version(
     test_db_session, clean_tables
 ):
     _stage_fixture()
@@ -638,14 +722,135 @@ async def test_a_sharing_change_records_no_edit_baseline_its_import_lacked(
     }
     await test_db_session.commit()
 
-    result, _task = await _queue_update(
+    result, task = await _queue_update(
         test_db_session, user, _entry(key, visibility="private")
     )
 
-    assert result.message == SHARING_CHANGED, result
-    job = await _latest_job(test_db_session, key)
-    assert job.id == result.job_id
-    assert "manifest_tile_cache_version" not in job.user_metadata
+    # Nothing shows that the data changed either, so there is no A053.
+    assert (result.action, _codes(result)) == ("update", []), result
+    assert "Its data is unchanged" not in result.message
+    task.defer_async.assert_awaited_once()
+    assert await _record(test_db_session, dataset_id) == ("public", "published")
+
+
+async def _apply_until_it_waits(session, user, entry: dict, *, then):
+    """Apply ``entry``, and run ``then`` once the apply waits on a lock."""
+    async with db_module.async_session() as observer:
+        applying = asyncio.create_task(_queue_update(session, user, entry))
+        try:
+            for _ in range(200):
+                if await previous_versions._admission_waits_on_a_lock(observer):
+                    break
+                assert not applying.done(), applying.result()
+                # test-wait: poll interval until the apply waits for the rows
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("the apply never waited for the dataset's rows")
+            await then()
+            return await asyncio.wait_for(applying, timeout=20)
+        finally:
+            applying.cancel()
+
+
+async def test_data_changed_while_a_sharing_change_waits_for_the_rows_refuses_it_as_busy(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-changed-in-wait"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    await _set_record(test_db_session, dataset_id, "private", "published")
+    changed = _entry(key, visibility="public")
+
+    async with db_module.async_session() as editor:
+        await editor.execute(
+            update(Dataset)
+            .where(Dataset.id == dataset_id)
+            .values(tile_cache_version=Dataset.tile_cache_version + 1)
+        )
+        result, task = await _apply_until_it_waits(
+            test_db_session, user, changed, then=editor.commit
+        )
+
+    assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
+    assert result.message == (
+        "The dataset's data changed while its sharing was being published. "
+        "Apply the manifest again."
+    )
+    task.defer_async.assert_not_awaited()
+    assert await _record(test_db_session, dataset_id) == ("private", "published")
+    assert await _jobs_of(test_db_session, key) == 1
+
+    retried, task = await _queue_update(
+        test_db_session, await _admin(test_db_session), changed
+    )
+
+    assert (retried.action, _codes(retried)) == ("update", ["A053"]), retried
+    task.defer_async.assert_awaited_once()
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+@pytest.mark.parametrize("before", ["needs_import", "update_sharing"])
+async def test_a_dataset_deleted_while_its_sharing_change_is_planned_is_not_owned(
+    test_db_session, clean_tables, before, dry_run
+):
+    from app.processing.ingest import manifest_service
+
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-deleted"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    record_id = await test_db_session.scalar(
+        select(Dataset.record_id).where(Dataset.id == dataset_id)
+    )
+    step = getattr(manifest_service, before)
+
+    async def deleted_first(*args, **kwargs):
+        await _commit(delete(Record).where(Record.id == record_id))
+        return await step(*args, **kwargs)
+
+    with patch.object(manifest_service, before, new=deleted_first):
+        result, task = await _queue_update(
+            test_db_session, user, _entry(key, visibility="public"), dry_run=dry_run
+        )
+
+    assert (result.action, _codes(result), result.message) == (
+        "error",
+        ["A050"],
+        manifest_service.MANIFEST_KEY_NOT_OWNED,
+    ), result
+    task.defer_async.assert_not_awaited()
+
+
+async def test_repeated_sharing_changes_all_keep_the_data(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    group = await _group(test_db_session, user.id)
+    key = "share-twice"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    for sharing in (
+        {"visibility": "public"},
+        {"visibility": "private", "groups": [str(group.id)]},
+        {"visibility": "internal", "groups": []},
+    ):
+        result, task = await _queue_update(
+            test_db_session, user, _entry(key, **sharing)
+        )
+
+        assert (result.message, _codes(result)) == (SHARING_CHANGED, []), result
+        task.defer_async.assert_not_awaited()
+
+    assert await _record(test_db_session, dataset_id) == ("internal", "published")
 
 
 async def test_a_sharing_change_is_audited_as_a_metadata_edit(
@@ -1040,22 +1245,26 @@ async def test_a_collection_deleted_during_the_wait_is_reported_refused(
     assert await _record(test_db_session, dataset_id) == ("private", "published")
 
 
-async def test_a_reupload_running_during_a_sharing_change_keeps_what_it_published(
-    client, test_db_session, clean_tables
+async def test_a_sharing_change_during_a_running_reupload_is_refused_as_busy(
+    test_db_session, clean_tables
 ):
+    _stage_fixture()
     user = await _admin(test_db_session)
-    group = await _group(test_db_session, user.id)
     admin_id, dataset = await previous_versions._seed(test_db_session)
     key = "share-during-reupload"
-    sent = _entry(key, visibility="public", description="As published")
+    sent = _entry(key, visibility="public")
     await _imported_v2(test_db_session, user, sent, dataset.id)
-    shared = {**sent, "visibility": "private", "groups": [str(group.id)]}
+    shared = {**sent, "visibility": "private"}
     stager = previous_versions._stager
+    refused = []
 
     def sharing_first(cities):
         async def stage(*args, **kwargs):
-            result, _task = await _queue_update(test_db_session, user, shared)
-            assert result.message == SHARING_CHANGED, result
+            async with db_module.async_session() as session:
+                result, _task = await _queue_update(
+                    session, await _admin(session), shared
+                )
+            refused.append((result.action, result.errors))
             return await stager(cities)(*args, **kwargs)
 
         return stage
@@ -1066,20 +1275,169 @@ async def test_a_reupload_running_during_a_sharing_change_keeps_what_it_publishe
                 test_db_session, dataset, admin_id, ["paris"]
             )
 
+        assert refused == [("error", ["dataset_busy"])]
         names = await previous_versions._names(test_db_session, dataset.table_name)
         assert names == ["Paris"]
-        assert await _record(test_db_session, dataset.id) == ("restricted", "published")
-        assert await _dataset_grants(test_db_session, dataset.id) == {group.id}
-        texts = await test_db_session.execute(
-            select(Record.title, Record.summary)
-            .join(Dataset, Dataset.record_id == Record.id)
-            .where(Dataset.id == dataset.id)
+        assert await _record(test_db_session, dataset.id) == ("public", "published")
+        assert await _jobs_of(test_db_session, key) == 1
+        # Applied again once the re-upload has ended, the entry imports its data.
+        again, task = await _queue_update(
+            test_db_session, await _admin(test_db_session), shared
         )
-        assert tuple(texts.one()) == ("Road centerlines", "As published")
-        # The re-upload's data is not the manifest's, so replacing it warns.
-        replaced, _task = await _queue_update(
-            test_db_session, user, {**shared, "title": "New data"}, dry_run=True
-        )
-        assert "A053" in _codes(replaced)
+        assert (again.action, _codes(again)) == ("update", ["A053"]), again
+        task.defer_async.assert_awaited_once()
     finally:
         await previous_versions._cleanup(test_db_session, dataset)
+
+
+async def _commit_a_reupload(client, headers, _session, dataset, _admin_id) -> None:
+    with _stubbed_reupload_dispatch():
+        job_id = await _upload_for_reupload(client, dataset.id, headers)
+        response = await client.post(
+            f"/datasets/{dataset.id}/reupload/{job_id}/commit",
+            json={},
+            headers=headers,
+        )
+    assert response.status_code == 202, response.text
+
+
+async def _start_a_restore(client, headers, _session, dataset, _admin_id) -> None:
+    with patch(
+        "app.modules.catalog.datasets.api.router_previous_version."
+        "defer_async_with_tenant",
+        new=AsyncMock(),
+    ):
+        response = await client.post(
+            f"/datasets/{dataset.id}/previous-version/restore",
+            json={"expected_version_number": 1},
+            headers=headers,
+        )
+    assert response.status_code == 202, response.text
+
+
+async def _accept_a_held_run(client, headers, session, dataset, admin_id) -> None:
+    held = IngestJob(
+        dataset_id=dataset.id,
+        status="failed",
+        source_filename="roads.geojson",
+        file_path=str(Path(settings.upload_staging_dir) / _FIXTURE),
+        created_by=admin_id,
+        user_metadata={"reupload": True, "dataset_id": str(dataset.id)},
+    )
+    session.add(held)
+    await session.flush()
+    version = (
+        await previous_versions._dataset_row(session, dataset.id)
+    ).current_version
+    run = DatasetRefreshRun(
+        dataset_id=dataset.id,
+        ingest_job_id=held.id,
+        origin_kind="upload",
+        trigger="manual",
+        status="blocked",
+        triggered_by=admin_id,
+        verification={"review_fingerprint": "fp", "live_version": version},
+    )
+    session.add(run)
+    await session.commit()
+    with patch(
+        "app.modules.catalog.datasets.api.refresh_acceptance.defer_async_with_tenant",
+        new=AsyncMock(),
+    ):
+        response = await client.post(
+            f"/datasets/{dataset.id}/refresh",
+            json={"accept_blocked_run_id": str(run.id)},
+            headers=headers,
+        )
+    assert response.status_code == 202, response.text
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+@pytest.mark.parametrize(
+    "start", [_commit_a_reupload, _start_a_restore, _accept_a_held_run]
+)
+async def test_a_sharing_change_is_refused_as_busy_while_another_run_is_active(
+    client, admin_auth_header, test_db_session, clean_tables, start, status
+):
+    _stage_fixture()
+    admin_id, dataset = await previous_versions._seed(test_db_session)
+    key = "share-active-run"
+    changed = _entry(key, visibility="public")
+    try:
+        await previous_versions._replace(test_db_session, dataset, admin_id, ["paris"])
+        await _imported_v2(
+            test_db_session,
+            await _admin(test_db_session),
+            _entry(key, visibility="private"),
+            dataset.id,
+        )
+        await _set_record(test_db_session, dataset.id, "private", "published")
+        version = await _tile_version(test_db_session, dataset.id)
+        await start(client, admin_auth_header, test_db_session, dataset, admin_id)
+        moved = await test_db_session.execute(
+            update(DatasetRefreshRun)
+            .where(
+                DatasetRefreshRun.dataset_id == dataset.id,
+                DatasetRefreshRun.status == "pending",
+            )
+            .values(status=status)
+        )
+        assert moved.rowcount == 1
+        await test_db_session.commit()
+
+        result, task = await _queue_update(
+            test_db_session, await _admin(test_db_session), changed
+        )
+
+        assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
+        assert result.message == (
+            "A refresh, replacement or restore is running for this dataset. "
+            "Wait for it to finish, then apply the manifest again."
+        )
+        task.defer_async.assert_not_awaited()
+        assert await _tile_version(test_db_session, dataset.id) == version
+        assert await _record(test_db_session, dataset.id) == ("private", "published")
+        assert await _jobs_of(test_db_session, key) == 1
+    finally:
+        await previous_versions._cleanup(test_db_session, dataset)
+
+
+@pytest.mark.parametrize("admitted", [True, False], ids=["committed", "rolled_back"])
+async def test_a_sharing_change_waits_for_a_run_being_admitted_and_judges_it(
+    test_db_session, clean_tables, admitted
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    user_id = user.id
+    key = "share-run-admitted"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    async with db_module.async_session() as door:
+        # An admission between its run's insert and its commit, before it takes
+        # any of the dataset's rows itself.
+        await create_pending_run(
+            door,
+            dataset_id=dataset_id,
+            origin_kind="upload",
+            trigger="manual",
+            triggered_by=user_id,
+            ingest_job_id=None,
+            feature_count_before=1,
+        )
+        result, _task = await _apply_until_it_waits(
+            test_db_session,
+            user,
+            _entry(key, visibility="public"),
+            then=door.commit if admitted else door.rollback,
+        )
+
+    if admitted:
+        assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
+        assert await _record(test_db_session, dataset_id) == ("private", "published")
+        assert await _jobs_of(test_db_session, key) == 1
+    else:
+        assert result.message == SHARING_CHANGED, result
+        assert await _record(test_db_session, dataset_id) == ("public", "published")

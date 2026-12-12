@@ -95,7 +95,8 @@ from app.processing.ingest.manifest_reservation import (
 )
 from app.processing.ingest.publication import WriteAccessRevoked
 from app.processing.ingest.manifest_sharing_update import (
-    held_run_waits,
+    DataChangedDuringPublish,
+    needs_import,
     update_sharing,
 )
 from app.processing.ingest.manifest_schemas import (
@@ -1297,7 +1298,9 @@ def _dataset_busy_result(
         dataset_key=dataset.key,
         action="error",
         job_id=getattr(exc, "job_id", None),
-        message=(
+        message=str(exc)
+        if isinstance(exc, DataChangedDuringPublish)
+        else (
             "A refresh, replacement or restore is running for this dataset. "
             "Wait for it to finish, then apply the manifest again."
         ),
@@ -1372,28 +1375,38 @@ async def _answer_completed(
 ) -> ManifestApplyEntryResult | None:
     """Answer an entry whose data matches its key's last import: unchanged,
     or with ``sharing_only`` its new sharing published without importing the
-    data again. None when it must be queued as an update instead, because a
-    run of the key is held for review."""
+    data again. None when it must be queued as an update instead
+    (``needs_import``)."""
     if existing_dataset is None:
         raise _key_not_owned()
     await _admit_key_dataset(db, existing_dataset, user)
     if sharing_only and fields is not None:
-        if await held_run_waits(db, dataset.key, completed_job):
-            return None
-        return await update_sharing(
-            db,
-            request,
-            user,
-            dataset,
-            fields,
-            prepared,
-            completed_job,
-            existing_dataset,
-            job_metadata=lambda: _job_metadata(
-                db, dataset, prepared, fingerprint, user, fields, existing_dataset.id
-            ),
-            lock_rows=lambda: _lock_rows_to_share(db, existing_dataset, user),
-        )
+        try:
+            if await needs_import(db, dataset.key, completed_job, existing_dataset):
+                return None
+            return await update_sharing(
+                db,
+                request,
+                user,
+                dataset,
+                fields,
+                prepared,
+                completed_job,
+                existing_dataset,
+                job_metadata=lambda: _job_metadata(
+                    db,
+                    dataset,
+                    prepared,
+                    fingerprint,
+                    user,
+                    fields,
+                    existing_dataset.id,
+                ),
+                lock_rows=lambda: _lock_rows_to_share(db, existing_dataset, user),
+            )
+        except InvalidRequestError as exc:
+            # Deleted since it was looked up, as ``_admit_key_dataset`` answers.
+            raise _key_not_owned() from exc
     await attach_unchanged_entry(
         db, dataset, user, fields, existing_dataset.id, dry_run=request.dry_run
     )
