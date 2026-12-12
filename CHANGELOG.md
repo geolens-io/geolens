@@ -7,6 +7,16 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
+  column means: its `title`, `description`, `units` and `value_labels`, the
+  label for each stored code. Up to 32 KB of labels are listed per dataset; a
+  column whose labels don't fit gives its `value_label_count`, and
+  `/api/datasets/{id}/attributes/` still lists them all.
+- The aggregate route's `stats` takes a date or timestamp column for `count`,
+  `min` and `max`, so the first and last date no longer need SQL.
+
 ### Changed
 
 - `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.

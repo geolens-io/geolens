@@ -828,11 +828,68 @@ class TestOperations:
             points.id,
             {"op": "group_by", "group_column": "seen", "stat": "count"},
         )
+        stats = await _aggregate(
+            client, points.id, {"op": "stats", "column": "seen", "stats": ["min"]}
+        )
 
+        assert stats.json()["result"]["min"] == "10000-01-01T00:00:00+00:00"
         values = counted.json()["result"]["values"]
         groups = grouped.json()["result"]["groups"]
         assert {v["value"]: v["count"] for v in values if v["value"]} == expected
         assert {g["key"]: g["value"] for g in groups if g["key"]} == expected
+
+    @pytest.mark.parametrize(
+        ("sql_type", "earliest", "latest"),
+        [
+            ("DATE", "2024-03-01", "2024-03-08"),
+            ("TIMESTAMP", "2024-03-01 06:30:00", "2024-03-08 06:30:00"),
+            (
+                "TIMESTAMPTZ",
+                "2024-03-01T06:30:00+00:00",
+                "2024-03-08T06:30:00+00:00",
+            ),
+        ],
+    )
+    async def test_stats_give_the_first_and_last_date(
+        self, client: AsyncClient, test_db_session, points, sql_type, earliest, latest
+    ):
+        table = points.table_name
+        await test_db_session.execute(
+            text(f"ALTER TABLE data.{table} ADD COLUMN seen {sql_type}")
+        )
+        await test_db_session.execute(
+            text(
+                f"UPDATE data.{table} SET seen = (CAST(:start AS text)"  # noqa: S608
+                f"::{sql_type} + gid * interval '1 day')"
+            ),
+            {"start": "2024-02-29 06:30:00+00"},
+        )
+        await test_db_session.commit()
+
+        stats = await _aggregate(
+            client,
+            points.id,
+            {"op": "stats", "column": "seen", "stats": ["min", "max", "count"]},
+        )
+        counted = await _aggregate(
+            client, points.id, {"op": "value_counts", "column": "seen"}
+        )
+        summed = await _aggregate(
+            client, points.id, {"op": "stats", "column": "seen", "stats": ["sum"]}
+        )
+
+        assert stats.status_code == 200, stats.text
+        assert stats.json()["result"] == {
+            "count": 8,
+            "sum": None,
+            "avg": None,
+            "min": earliest,
+            "max": latest,
+        }
+        values = {v["value"] for v in counted.json()["result"]["values"]}
+        assert {earliest, latest} <= values
+        assert summed.status_code == 422
+        assert summed.json()["detail"]["code"] == "invalid_column"
 
     async def test_nested_and_or_groups_filter_the_rows(
         self, client: AsyncClient, points

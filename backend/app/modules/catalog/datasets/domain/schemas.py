@@ -113,6 +113,23 @@ class ColumnInfo(BaseModel):
     sample_values: list | None = None
     stats: dict | None = None
     source_name: str | None = None
+    title: str | None = Field(
+        default=None,
+        description="Display name. This and the fields below are on the detail endpoint only.",
+    )
+    description: str | None = None
+    units: str | None = None
+    value_labels: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Label for each stored code, keyed by the code as text. Null with a "
+            "`value_label_count` when the labels are too large to inline: "
+            "read them from `/datasets/{id}/attributes/`."
+        ),
+    )
+    value_label_count: int | None = Field(
+        default=None, description="How many codes have a label."
+    )
 
 
 class QualityDetail(BaseModel):
@@ -535,7 +552,9 @@ class DatasetResponse(BaseModel):
         default="unknown",
         description=(
             "healthy, missing, inaccessible, or unknown. 'unknown' means "
-            "never probed, or an origin kind with nothing to probe."
+            "never probed, or an origin kind with nothing to probe. A refresh "
+            "that couldn't reach a remote service or STAC catalog keeps the "
+            "earlier value."
         ),
     )
     source_health_detail: str | None = Field(

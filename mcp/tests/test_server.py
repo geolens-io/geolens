@@ -91,6 +91,7 @@ def test_dataset_tool_descriptions_explain_source_trust_contract():
     assert "last_checked_at" in detail
     assert "last_refreshed_at" in detail
     assert "Raw provider URLs" in detail
+    assert "value_labels" in detail
 
 
 def test_tool_functions_stay_plain_callables():

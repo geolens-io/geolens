@@ -13,7 +13,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalog.datasets.domain.models import AttributeMetadata, Dataset
@@ -105,6 +105,95 @@ async def _create_dataset_with_attributes(
     await session.commit()
     await session.refresh(dataset)
     return dataset
+
+
+async def _set_attribute(session: AsyncSession, dataset_id, field: str, **values):
+    await session.execute(
+        update(AttributeMetadata)
+        .where(
+            AttributeMetadata.dataset_id == dataset_id,
+            AttributeMetadata.field_name == field,
+        )
+        .values(**values)
+    )
+
+
+class TestColumnMeaningsOnTheDataset:
+    """GET /datasets/{id} says what each column means, beside its type."""
+
+    async def test_columns_carry_their_labels_units_and_description(
+        self, client: AsyncClient, test_db_session: AsyncSession
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        ds = await _create_dataset_with_attributes(test_db_session, created_by=admin_id)
+        await _set_attribute(
+            test_db_session,
+            ds.id,
+            "pop_2020",
+            title="Land use",
+            description="How the parcel is used.",
+            units="code",
+            value_labels={"210": "One family home", "311": "Vacant land"},
+        )
+        await test_db_session.commit()
+
+        resp = await client.get(f"/datasets/{ds.id}")
+
+        assert resp.status_code == 200, resp.text
+        columns = {c["name"]: c for c in resp.json()["column_info"]}
+        assert list(columns) == ["name", "pop_2020", "area_sqkm", "created_date"]
+        meaning = ("title", "description", "units", "value_labels", "value_label_count")
+        assert {k: columns["pop_2020"][k] for k in meaning} == {
+            "title": "Land use",
+            "description": "How the parcel is used.",
+            "units": "code",
+            "value_labels": {"210": "One family home", "311": "Vacant land"},
+            "value_label_count": 2,
+        }
+        assert columns["pop_2020"]["type"] == "integer"
+        assert columns["name"]["value_labels"] is None
+        assert columns["name"]["value_label_count"] is None
+
+    async def test_labels_too_large_to_inline_leave_their_count(
+        self, client: AsyncClient, test_db_session: AsyncSession
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        ds = await _create_dataset_with_attributes(test_db_session, created_by=admin_id)
+        large = {str(i): "x" * 400 for i in range(100)}
+        await _set_attribute(test_db_session, ds.id, "name", value_labels=large)
+        await _set_attribute(
+            test_db_session, ds.id, "area_sqkm", value_labels={"1": "Small"}
+        )
+        await test_db_session.commit()
+
+        columns = {
+            c["name"]: c
+            for c in (await client.get(f"/datasets/{ds.id}")).json()["column_info"]
+        }
+
+        assert columns["name"]["value_labels"] is None
+        assert columns["name"]["value_label_count"] == 100
+        assert columns["area_sqkm"]["value_labels"] == {"1": "Small"}
+
+    async def test_labels_on_an_unlisted_column_use_none_of_the_limit(
+        self, client: AsyncClient, test_db_session: AsyncSession
+    ):
+        """The geometry has an attribute but is not one of the columns."""
+        admin_id = await get_user_id(test_db_session, "admin")
+        ds = await _create_dataset_with_attributes(test_db_session, created_by=admin_id)
+        labels = {str(i): "x" * 400 for i in range(60)}
+        await _set_attribute(test_db_session, ds.id, "name", value_labels=labels)
+        await _set_attribute(
+            test_db_session,
+            ds.id,
+            "geom",
+            value_labels={str(i): "x" * 400 for i in range(30)},
+        )
+        await test_db_session.commit()
+
+        columns = (await client.get(f"/datasets/{ds.id}")).json()["column_info"]
+
+        assert next(c for c in columns if c["name"] == "name")["value_labels"] == labels
 
 
 # ---------------------------------------------------------------------------

@@ -5388,6 +5388,67 @@
               }
             ],
             "title": "Source Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display name. This and the fields below are on the detail endpoint only.",
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
+          },
+          "value_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Label for each stored code, keyed by the code as text. Null with a `value_label_count` when the labels are too large to inline: read them from `/datasets/{id}/attributes/`.",
+            "title": "Value Labels"
+          },
+          "value_label_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many codes have a label.",
+            "title": "Value Label Count"
           }
         },
         "required": [
@@ -8560,7 +8621,7 @@
           },
           "source_health": {
             "default": "unknown",
-            "description": "healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an origin kind with nothing to probe.",
+            "description": "healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an origin kind with nothing to probe. A refresh that couldn't reach a remote service or STAC catalog keeps the earlier value.",
             "title": "Source Health",
             "type": "string"
           },
@@ -25875,7 +25936,7 @@
         "type": "object"
       },
       "StatsResult": {
-        "description": "The requested statistics; one over no rows is null.\n\n``sum``, ``min`` and ``max`` are exact: a number when JSON can carry it\nexactly, else text. ``avg`` is a float, or text for NaN and infinity.",
+        "description": "The requested statistics; one over no rows is null.\n\n``sum``, ``min`` and ``max`` are exact: a number when JSON can carry it\nexactly, else text. ``avg`` is a float, or text for NaN and infinity. A\ndate or timestamp column takes ``count``, ``min`` and ``max``, and answers\nthe last two as the text ``value_counts`` gives its values.",
         "properties": {
           "count": {
             "anyOf": [

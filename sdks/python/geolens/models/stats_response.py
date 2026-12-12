@@ -27,7 +27,9 @@ class StatsResponse:
         result (StatsResult): The requested statistics; one over no rows is null.
 
             ``sum``, ``min`` and ``max`` are exact: a number when JSON can carry it
-            exactly, else text. ``avg`` is a float, or text for NaN and infinity.
+            exactly, else text. ``avg`` is a float, or text for NaN and infinity. A
+            date or timestamp column takes ``count``, ``min`` and ``max``, and answers
+            the last two as the text ``value_counts`` gives its values.
         approximate (bool | Unset): Always false: a view too wide to count exactly is refused. Default: False.
     """
 
