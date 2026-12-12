@@ -53,6 +53,17 @@ SHARING_CHANGED = (
 )
 
 
+class DataChangedDuringPublish(DatasetBusyError):
+    """The dataset's data changed after its sharing was planned. No run is
+    left to wait for, so applying again is enough."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The dataset's data changed while its sharing was being published. "
+            "Apply the manifest again."
+        )
+
+
 async def needs_import(
     db: AsyncSession, key: str, completed_job: IngestJob, existing: Any
 ) -> bool:
@@ -89,9 +100,10 @@ async def _held_run_waits(db: AsyncSession, key: str, completed_job: IngestJob) 
 async def _refuse_while_data_is_replaced(
     db: AsyncSession, completed_job: IngestJob, existing: Any
 ) -> None:
-    """Raise ``DatasetBusyError`` when the dataset's data changed since
-    ``completed_job``, or a run that may replace it is pending or running: that
-    data would land under sharing chosen for other data.
+    """Raise ``DataChangedDuringPublish`` when the dataset's data changed since
+    ``completed_job``, and ``DatasetBusyError`` when a run that may replace it
+    is pending or running: that data would land under sharing chosen for other
+    data.
 
     Call holding the dataset's row ``FOR UPDATE``. Inserting a run takes a key
     share of that row for its foreign key, so every run admitted before the
@@ -99,9 +111,7 @@ async def _refuse_while_data_is_replaced(
     publish to end.
     """
     if await changed_since_publish(db, completed_job, existing) is not False:
-        raise DatasetBusyError(
-            "The dataset's data changed while its sharing was being published."
-        )
+        raise DataChangedDuringPublish
     active = await db.scalar(
         select(DatasetRefreshRun.id)
         .where(

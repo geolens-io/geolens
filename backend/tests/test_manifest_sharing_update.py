@@ -775,6 +775,10 @@ async def test_data_changed_while_a_sharing_change_waits_for_the_rows_refuses_it
         )
 
     assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
+    assert result.message == (
+        "The dataset's data changed while its sharing was being published. "
+        "Apply the manifest again."
+    )
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == ("private", "published")
     assert await _jobs_of(test_db_session, key) == 1
@@ -785,6 +789,41 @@ async def test_data_changed_while_a_sharing_change_waits_for_the_rows_refuses_it
 
     assert (retried.action, _codes(retried)) == ("update", ["A053"]), retried
     task.defer_async.assert_awaited_once()
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+@pytest.mark.parametrize("before", ["needs_import", "update_sharing"])
+async def test_a_dataset_deleted_while_its_sharing_change_is_planned_is_not_owned(
+    test_db_session, clean_tables, before, dry_run
+):
+    from app.processing.ingest import manifest_service
+
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-deleted"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    record_id = await test_db_session.scalar(
+        select(Dataset.record_id).where(Dataset.id == dataset_id)
+    )
+    step = getattr(manifest_service, before)
+
+    async def deleted_first(*args, **kwargs):
+        await _commit(delete(Record).where(Record.id == record_id))
+        return await step(*args, **kwargs)
+
+    with patch.object(manifest_service, before, new=deleted_first):
+        result, task = await _queue_update(
+            test_db_session, user, _entry(key, visibility="public"), dry_run=dry_run
+        )
+
+    assert (result.action, _codes(result), result.message) == (
+        "error",
+        ["A050"],
+        manifest_service.MANIFEST_KEY_NOT_OWNED,
+    ), result
+    task.defer_async.assert_not_awaited()
 
 
 async def test_repeated_sharing_changes_all_keep_the_data(
@@ -1351,6 +1390,10 @@ async def test_a_sharing_change_is_refused_as_busy_while_another_run_is_active(
         )
 
         assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
+        assert result.message == (
+            "A refresh, replacement or restore is running for this dataset. "
+            "Wait for it to finish, then apply the manifest again."
+        )
         task.defer_async.assert_not_awaited()
         assert await _tile_version(test_db_session, dataset.id) == version
         assert await _record(test_db_session, dataset.id) == ("private", "published")
