@@ -124,17 +124,24 @@ def search_datasets(
 def get_dataset_schema(dataset_id: str) -> Any:
     """Get a dataset's schema and source trust metadata.
 
-    Returns columns (name/type/role), geometry type, CRS/SRID, feature count,
-    spatial extent, and the safe `source_origin`. `source_health` is healthy,
+    Returns columns, geometry type, CRS/SRID, feature count, spatial extent,
+    and the safe `source_origin`. Each column has its name, type and role, and
+    where known its `title`, `description`, `units` and `value_labels`: what
+    each stored code means, keyed by the code as text. A `value_label_count`
+    without `value_labels` means the labels were too many to list here; say so
+    rather than guess what a code means. `source_health` is healthy,
     missing, inaccessible, or unknown: inaccessible means GeoLens could not
     determine whether the source still exists, while unknown means it was never
     probed or cannot be probed. `source_health_detail` is a fixed GeoLens reason
     code, not provider text. `last_checked_at` records the latest probe attempt;
-    `last_refreshed_at` records only the latest successful committed refresh.
-    `source_freshness` is advisory; overdue means two declared update intervals
-    elapsed without a successful refresh. Raw provider URLs, origin pointers,
-    and credentials are excluded. Call this before writing spatial questions so
-    you know both the available columns and whether the source may be stale.
+    `last_refreshed_at` records only the latest successful committed refresh. A
+    refresh that couldn't reach the source leaves `source_health` as it was, so
+    healthy with an overdue `source_freshness` may be a source that has since
+    stopped answering. `source_freshness` is advisory; overdue means two
+    declared update intervals elapsed without a successful refresh.
+    Raw provider URLs, origin pointers, and credentials are excluded. Call this
+    before writing spatial questions so you know both the available columns and
+    whether the source may be stale.
 
     Args:
         dataset_id: Dataset id (e.g. from search_datasets).
@@ -240,7 +247,8 @@ def aggregate(dataset_id: str, request: dict[str, Any]) -> Any:
     op takes an optional CQL2-JSON `filter` and an optional `bbox`
     `[west, south, east, north]` in WGS 84. Unknown keys are refused.
     - `{"op": "count"}`
-    - `{"op": "stats", "column", "stats": [count|sum|avg|min|max, ...]}`
+    - `{"op": "stats", "column", "stats": [count|sum|avg|min|max, ...]}`; a
+      date or timestamp column takes count, min and max
     - `{"op": "value_counts", "column", "limit"}` (limit 1-50, default 10)
     - `{"op": "histogram", "column", "bins"}` (bins 1-50, default 10)
     - `{"op": "group_by", "group_column", "stat", "column"}` or `"stats":

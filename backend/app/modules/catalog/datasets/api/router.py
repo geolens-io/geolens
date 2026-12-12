@@ -57,6 +57,7 @@ from app.modules.catalog.authorization import (
     visible_lineage_summary,
     visible_vrt_extents,
 )
+from app.modules.catalog.datasets.domain.column_meanings import with_column_meanings
 from app.modules.catalog.datasets.domain.helpers import (
     DatasetInSharedMapsError,
     DatasetNotFoundError,
@@ -262,6 +263,10 @@ async def get_single_dataset(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Dataset not found",
+        )
+    if result.column_info:
+        result.column_info = await with_column_meanings(
+            db, dataset_id, result.column_info
         )
     return result
 

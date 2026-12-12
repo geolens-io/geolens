@@ -234,6 +234,14 @@ def _stat_sql(stat: str, column: str | None, columns: dict) -> str:
     return f"{stat}({_number_sql(column, data_type)})"
 
 
+def _extreme_date_sql(stat: str, column: str, data_type: str) -> str:
+    """The earliest or latest date in the text a category key gives it."""
+    extreme = f"{stat}({quote_ident_for_text(column)})"
+    if data_type == "timestamp with time zone":
+        return _full_year_utc_text(extreme)
+    return value_expr(extreme, data_type)
+
+
 def _stat_value(stat: str, value: Any) -> Any:
     """Counts as integers, averages as floats, and sums and extremes exactly."""
     if value is None:
@@ -268,9 +276,15 @@ def build_aggregate_sql(
     if request.op == "count":
         return f"SELECT count(*) AS _n{from_where()}"
     if request.op == "stats":
-        _column_type(columns, request.column, numeric=True)
+        dated = columns.get(request.column) in DATE_TYPES
+        data_type = _column_type(columns, request.column, numeric=not dated)
         selects = ", ".join(
-            f"{_stat_sql(stat, request.column, columns)} AS _s{i}"
+            (
+                _extreme_date_sql(stat, request.column, data_type)
+                if dated and stat in ("min", "max")
+                else _stat_sql(stat, request.column, columns)
+            )
+            + f" AS _s{i}"
             for i, stat in enumerate(request.stats)
         )
         return f"SELECT {selects}{from_where()}"

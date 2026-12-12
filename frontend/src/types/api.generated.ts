@@ -9118,6 +9118,27 @@ export interface components {
             } | null;
             /** Source Name */
             source_name?: string | null;
+            /**
+             * Title
+             * @description Display name. This and the fields below are on the detail endpoint only.
+             */
+            title?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Units */
+            units?: string | null;
+            /**
+             * Value Labels
+             * @description Label for each stored code, keyed by the code as text. Null with a `value_label_count` when the labels are too large to inline: read them from `/datasets/{id}/attributes/`.
+             */
+            value_labels?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Value Label Count
+             * @description How many codes have a label.
+             */
+            value_label_count?: number | null;
         };
         /** ColumnListResponse */
         ColumnListResponse: {
@@ -10545,7 +10566,7 @@ export interface components {
             last_checked_at?: string | null;
             /**
              * Source Health
-             * @description healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an origin kind with nothing to probe.
+             * @description healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an origin kind with nothing to probe. A refresh that couldn't reach the source keeps the earlier value.
              * @default unknown
              */
             source_health: string;
@@ -18052,7 +18073,9 @@ export interface components {
          * @description The requested statistics; one over no rows is null.
          *
          *     ``sum``, ``min`` and ``max`` are exact: a number when JSON can carry it
-         *     exactly, else text. ``avg`` is a float, or text for NaN and infinity.
+         *     exactly, else text. ``avg`` is a float, or text for NaN and infinity. A
+         *     date or timestamp column takes ``count``, ``min`` and ``max``, and answers
+         *     the last two as the text ``value_counts`` gives its values.
          */
         StatsResult: {
             /** Count */

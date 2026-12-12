@@ -218,6 +218,7 @@ from .column_definition import ColumnDefinition
 from .column_definition_type import ColumnDefinitionType
 from .column_info import ColumnInfo
 from .column_info_stats_type_0 import ColumnInfoStatsType0
+from .column_info_value_labels_type_0 import ColumnInfoValueLabelsType0
 from .column_list_response import ColumnListResponse
 from .column_list_response_columns_item import ColumnListResponseColumnsItem
 from .column_preview import ColumnPreview
@@ -1380,6 +1381,7 @@ __all__ = (
     "ColumnDefinitionType",
     "ColumnInfo",
     "ColumnInfoStatsType0",
+    "ColumnInfoValueLabelsType0",
     "ColumnListResponse",
     "ColumnListResponseColumnsItem",
     "ColumnPreview",
