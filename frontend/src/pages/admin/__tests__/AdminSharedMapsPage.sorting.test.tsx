@@ -238,3 +238,13 @@ describe('AdminSharedMapsPage row actions', () => {
     expect(button).not.toHaveTextContent('Revoke');
   });
 });
+
+describe('AdminSharedMapsPage pinned actions', () => {
+  it('pins the Actions header and cells at the end edge', () => {
+    renderPage();
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('sticky', 'end-0', 'bg-card');
+    const row = screen.getByRole('link', { name: 'Parcels' }).closest('tr')!;
+    expect(row).toHaveClass('group/row');
+    expect(row.lastElementChild).toHaveClass('sticky', 'end-0', 'bg-card');
+  });
+});

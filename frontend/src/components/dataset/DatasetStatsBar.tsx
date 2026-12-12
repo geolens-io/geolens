@@ -21,7 +21,7 @@ function StatCell({ label, value, mono }: StatCellProps) {
       </div>
       <div
         className={cn(
-          'text-base font-medium truncate',
+          'text-base font-medium break-words',
           mono && 'font-mono text-sm tracking-wide',
         )}
         title={value}

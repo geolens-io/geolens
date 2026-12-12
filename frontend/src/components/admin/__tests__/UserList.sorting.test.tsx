@@ -251,3 +251,11 @@ describe('UserList sorting', () => {
     }
   });
 });
+
+describe('UserList pinned actions', () => {
+  it('pins the Actions column header at the end edge', () => {
+    renderList();
+
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('sticky', 'end-0', 'bg-card');
+  });
+});

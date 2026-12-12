@@ -16,7 +16,7 @@ import { userStatusColors } from '@/lib/status-colors';
 import type { UserResponse } from '@/types/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, STICKY_END_CELL, STICKY_END_ROW } from '@/components/ui/table';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import {
@@ -62,6 +62,7 @@ import { UserCreateDialog } from './UserCreateDialog';
 import { UserEditDialog } from './UserEditDialog';
 import { UserDeleteDialog } from './UserDeleteDialog';
 import { UserResetPasswordDialog } from './UserResetPasswordDialog';
+import { cn } from '@/lib/utils';
 import { DataTablePagination } from './DataTablePagination';
 import { SortableColumnHeader, type SortDirection } from './SortableColumnHeader';
 import { DataTableSearch } from './DataTableSearch';
@@ -297,7 +298,7 @@ export function UserList() {
         <CardContent>
           <Table aria-label={t('users.title')}>
             <TableHeader>
-              <TableRow>
+              <TableRow className={STICKY_END_ROW}>
                 <SortableColumnHeader
                   label={t('users.table.username')}
                   field="username"
@@ -337,7 +338,7 @@ export function UserList() {
                   direction={sortOrder}
                   onSort={handleSort}
                 />
-                <TableHead>{t('users.table.actions')}</TableHead>
+                <TableHead className={STICKY_END_CELL}>{t('users.table.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -388,7 +389,7 @@ export function UserList() {
                 (data?.users ?? []).map((user) => (
                   <TableRow
                     key={user.id}
-                    className={!user.is_active ? 'text-muted-foreground' : ''}
+                    className={cn(STICKY_END_ROW, !user.is_active && 'text-muted-foreground')}
                   >
                     <TableCell className="font-medium">{user.username}</TableCell>
                     <TableCell>{user.email ?? '-'}</TableCell>
@@ -427,7 +428,7 @@ export function UserList() {
                       {user.last_login_at ? formatDate(user.last_login_at) : '—'}
                     </TableCell>
                     <TableCell>{formatDate(user.created_at)}</TableCell>
-                    <TableCell>
+                    <TableCell className={STICKY_END_CELL}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm" aria-label={t('users.actionsFor', { name: user.username })}>

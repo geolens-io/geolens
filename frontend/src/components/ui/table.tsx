@@ -4,6 +4,11 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+/** Pins a table's last column at the end edge while the table scrolls sideways. The row needs `STICKY_END_ROW`. */
+export const STICKY_END_CELL =
+  "sticky end-0 z-10 bg-card group-hover/row:bg-[color-mix(in_oklab,var(--card),var(--muted)_50%)] group-data-[state=selected]/row:bg-muted"
+export const STICKY_END_ROW = "group/row"
+
 function Table({
   className,
   "aria-label": ariaLabel = "Scrollable table",
