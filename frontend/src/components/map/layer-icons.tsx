@@ -7,7 +7,7 @@ import type { MapLayerResponse } from '@/types/api';
 import { legendFacts, rampGradient } from './legend-facts';
 import type { LegendFacts, LegendRamp, LegendSwatch } from './legend-facts';
 import { lineStrokeParts } from './line-dash';
-import { KEEP_DATA_COLOR, KNOCKOUT, SWATCH_EDGE, UNDERLAY } from './LegendEntries';
+import { FORCED_EDGE, KEEP_DATA_COLOR, KNOCKOUT, SWATCH_EDGE, UNDERLAY } from './LegendEntries';
 
 /** Shape hints for the icon glyph. Its stroke, fill opacity and pattern come from the layer's legend swatch. */
 interface StyleHints {
@@ -177,8 +177,8 @@ function ShapeIcon({ colors, layerId, opacityStyle, styleHints, swatch, isPoint,
   // drawn and gets an edge outside the glyph, which leaves a translucent fill's
   // colour alone.
   const glyphEdge = swatch?.stroke
-    ? `${SWATCH_EDGE}${isPoint ? ' rounded-full' : ''}`
-    : 'dark:stroke-white/25 dark:[stroke-width:1] forced-colors:[stroke:CanvasText] forced-colors:[stroke-width:1.5px]';
+    ? `${FORCED_EDGE}${isPoint ? ' rounded-full' : ''}`
+    : 'dark:not-forced-colors:stroke-white/25 dark:not-forced-colors:[stroke-width:1] forced-colors:[stroke:CanvasText] forced-colors:[stroke-width:1.5px]';
   const ring = swatch?.stroke ?? null;
   const fillOpacity = fillOpacityOf(swatch);
 
@@ -195,7 +195,7 @@ function ShapeIcon({ colors, layerId, opacityStyle, styleHints, swatch, isPoint,
     if (fillOpacity !== undefined) patternFillStyle.opacity = fillOpacity;
     return (
       <span
-        className={`relative inline-block h-3.5 w-3.5 shrink-0 overflow-hidden rounded-sm border ${KEEP_DATA_COLOR} ${SWATCH_EDGE}`}
+        className={`relative inline-block h-3.5 w-3.5 shrink-0 overflow-hidden rounded-sm border ${KEEP_DATA_COLOR} ${ring ? FORCED_EDGE : SWATCH_EDGE}`}
         style={{
           borderColor: ring?.color ?? 'transparent',
           ...opacityStyle,

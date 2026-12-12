@@ -95,7 +95,7 @@ and releases use semantic versioning.
 - A dataset's change history shows an export as "Format: GPKG" and no longer lists the raw audit field names. Other events with no label list only the fields that were set.
 - Count labels read correctly for one item: "1 numeric column available in graduated mode" in the style editor and "Showing 1-1 of 1 row" in the attribute table.
 - The Metadata tab's History toggle reports whether it is expanded to screen readers, and each remove button on a collection page now names its dataset.
-- In Windows high-contrast mode the selected tab is marked, a very dark class colour in a dark-mode legend keeps a faint edge, and a long unbroken URL in the Metadata tab wraps instead of scrolling the page sideways. Opening a dataset at `#access` on a narrow screen scrolls the tab strip to the selected tab.
+- In Windows high-contrast mode the selected tab is marked, a very dark point or polygon class colour in a dark-mode legend keeps a faint edge, and a long unbroken URL in the Metadata tab wraps instead of scrolling the page sideways. Opening a dataset at `#access` on a narrow screen scrolls the tab strip to the selected tab.
 - The Actions column on the Published Maps and Users admin pages stays pinned at the end edge while the table scrolls, so row actions are reachable on tablets and at 1440 px. Revoke on Published Maps is an icon button named after its map, and long map names are truncated.
 - A dataset page's stat tiles wrap a long value, such as "14 minutes ago" on a tablet, instead of cutting it off.
 - Generated download rows on a dataset's Access tab (for example "KML Download") are titled in the interface language. Button names and saved file names are unchanged.

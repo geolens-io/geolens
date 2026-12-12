@@ -130,8 +130,8 @@ describe('GeometrySwatch — dark mode edge', () => {
       unmount();
       return circle;
     };
-    expect(dot({})).toHaveClass('dark:stroke-white/25');
-    expect(dot({ stroke: { color: '#ff0000', width: 2 } })).not.toHaveClass('dark:stroke-white/25');
+    expect(dot({})).toHaveClass('dark:not-forced-colors:stroke-white/25');
+    expect(dot({ stroke: { color: '#ff0000', width: 2 } })).not.toHaveClass('dark:not-forced-colors:stroke-white/25');
   });
 
   it('gives a swatch a faint edge in dark mode so a very dark class colour stays visible', () => {
@@ -143,7 +143,7 @@ describe('GeometrySwatch — dark mode edge', () => {
       />,
     );
     const swatch = container.querySelector('[aria-hidden="true"]') as HTMLElement;
-    expect(swatch).toHaveClass('dark:outline-1', 'dark:outline-white/25');
+    expect(swatch).toHaveClass('dark:not-forced-colors:outline-1', 'dark:not-forced-colors:outline-white/25');
   });
 });
 

@@ -636,3 +636,18 @@ describe('layer icons in forced colors', () => {
     expect(container.querySelector('svg[viewBox="0 0 14 14"]')).toHaveClass('forced-color-adjust-none', 'forced-colors:outline-[CanvasText]');
   });
 });
+
+describe('ColorizedGeometryIcon dark-mode edge', () => {
+  const pentagon = (swatch?: ReturnType<typeof legendSwatch>) =>
+    render(<ColorizedGeometryIcon geometryType="POLYGON" colors={['#440154']} layerId="x" swatch={swatch} />)
+      .container.querySelector('.lucide-pentagon') as SVGElement;
+
+  it('edges a ring-less glyph in dark mode only outside forced colours', () => {
+    expect(pentagon()).toHaveClass('dark:not-forced-colors:stroke-white/25');
+  });
+
+  it('leaves a glyph that has its own ring without a dark-mode edge', () => {
+    const glyph = pentagon(legendSwatch({ stroke: { color: '#ec4b7f', width: 1 } }));
+    expect(glyph.getAttribute('class')).not.toContain('dark:');
+  });
+});

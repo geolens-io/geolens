@@ -12,8 +12,9 @@ describe('TabsTrigger', () => {
       </Tabs>,
     );
     expect(screen.getByRole('tab', { name: 'A' })).toHaveClass(
-      'forced-colors:data-[state=active]:bg-[Highlight]',
-      'forced-colors:data-[state=active]:text-[HighlightText]',
+      // Important, so the dark theme's active-tab colours can't win in forced colours.
+      'forced-colors:data-[state=active]:bg-[Highlight]!',
+      'forced-colors:data-[state=active]:text-[HighlightText]!',
       'forced-colors:data-[state=active]:forced-color-adjust-none',
     );
   });
