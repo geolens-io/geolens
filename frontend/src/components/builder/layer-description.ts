@@ -8,7 +8,7 @@ import type {
 } from 'maplibre-gl';
 import type { TileToken, UnsignedRasterTileTemplate } from '@/api/tiles';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
-import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { isFolderGroupLayer, isTableLayer } from '@/lib/layer-capabilities';
 import { sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
 import { extractPlaceholders } from '@/lib/popup-template';
 import { CLUSTER_OUTPUT_PROPERTIES, columnsReadBy } from './spec-columns';
@@ -504,11 +504,12 @@ function vectorSource(
 
 /**
  * Describe how the map draws each layer and the sources it draws them from.
- * Folder rows and terrain-mode DEMs get no entry. A source takes its dataset
+ * Folder rows, tables and terrain-mode DEMs get no entry. A source takes its dataset
  * facts from the first layer on it, and its `cols=` and `lineMetrics` from all.
  */
 export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderContext): Description {
-  const drawn = layers.filter((layer) => !isFolderGroupLayer(layer) && !isDemTerrainVisualSuppressed(layer));
+  const drawn = layers.filter((layer) =>
+    !isFolderGroupLayer(layer) && !isTableLayer(layer) && !isDemTerrainVisualSuppressed(layer));
   const sources = new Map<string, SourceSpecification>();
   const described: DescribedLayer[] = [];
   const specColumns = new Map<string, Set<string>>();

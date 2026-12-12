@@ -229,6 +229,16 @@ export const SAVED_LAYERS = {
     is_dem: true,
     style_config: { render_mode: 'terrain' },
   }),
+  // A dataset with no geometry: the API still issues it a tile token.
+  table: savedLayer({
+    id: 'budget',
+    dataset_id: 'ds-budget',
+    dataset_name: 'Budget 2026',
+    display_name: 'Budget 2026',
+    dataset_table_name: 'budget',
+    dataset_geometry_type: null,
+    dataset_record_type: 'table',
+  }),
   // Built the way hydrateFolderGroupLayers builds it: the first child's fields under the group's id and name.
   folderRow: {
     ...vectorLayer('transit-stops', 'Transit', 'MULTIPOINT'),

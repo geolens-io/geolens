@@ -1,4 +1,4 @@
-import { useCallback, useMemo, lazy, Suspense } from 'react';
+import { useCallback, useEffect, useMemo, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { FileText, History, Sparkles, ChevronRight, Loader2, BotOff, FlaskConical, LayoutDashboard, Bookmark } from 'lucide-react';
@@ -92,6 +92,9 @@ function AIDisabledState() {
     </div>
   );
 }
+
+/** Keeps the 40px report button inside the 44px rail. */
+const REPORT_BUTTON_RAIL_INSET = 4;
 
 export type RailPanel = 'notes' | 'dashboard' | 'bookmarks' | 'history' | 'analysis' | 'ai' | null;
 
@@ -234,6 +237,19 @@ export function BuilderRail({
       });
     }
   }, [activePanel, onPanelChange]);
+
+  // The app-wide report button is fixed to the viewport corner, where an open
+  // panel puts its last controls. The rail's lower end is empty, so the button
+  // sits there instead, wherever the panel moves the rail.
+  useEffect(() => {
+    if (!showRail) return;
+    const root = document.documentElement;
+    const right = (activePanel ? BUILDER_RIGHT_PANEL_WIDTH : 0) + REPORT_BUTTON_RAIL_INSET;
+    root.style.setProperty('--report-button-right', `${right}px`);
+    return () => {
+      root.style.removeProperty('--report-button-right');
+    };
+  }, [showRail, activePanel]);
 
   const widgetCount = dashboard?.widgets.length ?? 0;
   const bookmarkCount = bookmarks?.length ?? 0;

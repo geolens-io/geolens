@@ -3,13 +3,14 @@ import type { MapTerrainConfig, SharedLayerResponse } from '@/types/api';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
 import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
-import { ChevronDown, Eye, EyeOff, Layers, X } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Layers, Table2, X } from 'lucide-react';
 import { createViewerLayerEntries, isTerrainBackingLiveVisible } from '@/components/viewer/layer-identity';
 import {
   deriveTerrainLegendEntry,
   terrainSourceIsShownAsLayer,
 } from '@/components/builder/terrain-legend';
-import { legendFacts, type DrawnLayer } from '@/components/map/legend-facts';
+import { legendEntryName, legendFacts, type DrawnLayer } from '@/components/map/legend-facts';
+import { isTableLayer } from '@/lib/layer-capabilities';
 
 interface LayerLegendProps {
   layers: SharedLayerResponse[];
@@ -55,7 +56,8 @@ export function LayerLegend({
         .flatMap((entry) => {
           if (entry.layer.show_in_legend === false) return [];
           const facts = legendFacts(entry.layer, drawn?.get(entry.key));
-          return facts ? [{ ...entry, facts }] : [];
+          // A table draws nothing, but its row is the reader's switch for its attribute table.
+          return facts || isTableLayer(entry.layer) ? [{ ...entry, facts }] : [];
         })
         .sort((a, b) => a.layer.sort_order - b.layer.sort_order),
     [layers, drawn],
@@ -230,27 +232,31 @@ export function LayerLegend({
           {sorted.map(({ layer, key, facts }) => {
             const isVisible = visibleLayers.has(key);
             const sc = layer.style_config;
-            const layerName = facts.name;
-            const clusterKind = facts.cluster?.kind;
+            const layerName = facts?.name ?? legendEntryName(layer) ?? '';
+            const clusterKind = facts?.cluster?.kind;
             return (
               <li key={key} className="px-3 py-2 hover:bg-accent/50">
                 <div className="flex items-center gap-2">
                   {/* One shared icon component with the builder layer
                       stack — raster/DEM rows get the same glyph chip (▦/⛰/◬),
                       vector rows the same colorized geometry icon. */}
-                  <LayerTypeIcon
-                    layer={{
-                      dataset_geometry_type: layer.geometry_type,
-                      layer_type: layer.layer_type,
-                      dataset_record_type: layer.dataset_record_type,
-                      is_dem: layer.is_dem,
-                      paint: layer.paint,
-                      layout: layer.layout,
-                      opacity: layer.opacity,
-                      style_config: sc,
-                    }}
-                    iconId={`viewer-legend-${key}`}
-                  />
+                  {isTableLayer(layer) ? (
+                    <Table2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  ) : (
+                    <LayerTypeIcon
+                      layer={{
+                        dataset_geometry_type: layer.geometry_type,
+                        layer_type: layer.layer_type,
+                        dataset_record_type: layer.dataset_record_type,
+                        is_dem: layer.is_dem,
+                        paint: layer.paint,
+                        layout: layer.layout,
+                        opacity: layer.opacity,
+                        style_config: sc,
+                      }}
+                      iconId={`viewer-legend-${key}`}
+                    />
+                  )}
                   <span className="text-sm text-foreground flex-1 line-clamp-2" title={layerName}>
                     {layerName}
                   </span>
@@ -282,7 +288,7 @@ export function LayerLegend({
 
                 {/* Data-driven legend entries */}
                 {isVisible && (
-                  facts.ramp ? (
+                  facts?.ramp ? (
                     <div className="mt-1.5 ms-6">
                       <HeatmapLegend
                         name=""
@@ -296,13 +302,13 @@ export function LayerLegend({
                           : undefined}
                       />
                     </div>
-                  ) : facts.classes ? (
+                  ) : facts?.classes ? (
                     <div className="mt-1.5 ms-6">
                       <LegendClassesList classes={facts.classes} geometryType={layer.geometry_type} style={facts.swatch} />
                     </div>
                   ) : null
                 )}
-                {isVisible && facts.cluster?.steps && (
+                {isVisible && facts?.cluster?.steps && (
                   <div className="mt-1.5 ms-6 space-y-1">
                     <div className="text-mini font-medium text-muted-foreground">{t('viewer.legend.cluster.pointsPerCluster')}</div>
                     <LegendClassesList classes={[facts.cluster.steps.classes]} geometryType="POINT" style={facts.cluster.steps.swatch} />

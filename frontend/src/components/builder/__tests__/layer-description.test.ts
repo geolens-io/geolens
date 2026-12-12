@@ -44,6 +44,7 @@ const DRAWS_AS = {
   raster: ['raster', 'own'],
   hillshadeDem: ['hillshade', 'own'],
   terrainDem: null,
+  table: null,
   folderRow: null,
 } satisfies Record<SavedLayerKey, [LayerAdapter['type'], SourceKind] | null>;
 

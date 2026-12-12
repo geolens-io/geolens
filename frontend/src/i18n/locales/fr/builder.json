@@ -1203,6 +1203,8 @@
     "poweredBy": "Propulsé par GeoLens",
     "moreCredits_one": "+{{count}} crédit supplémentaire",
     "moreCredits_other": "+{{count}} crédits supplémentaires",
+    "moreClasses_one": "+{{count}} classe supplémentaire",
+    "moreClasses_other": "+{{count}} classes supplémentaires",
     "imageCredit": "(crédit image)",
     "imageCreditFrom": "(crédit image : {{host}})"
   },
@@ -1499,6 +1501,7 @@
     "tabsLabel": "Onglets de l'éditeur de couche",
     "openAttributeTable": "Ouvrir la table attributaire",
     "attributeTableShort": "Table",
+    "tableLayer": "Cette table n'a pas de géométrie : la carte n'affiche rien pour elle. Ses lignes sont disponibles dans la table attributaire et dans les widgets du tableau de bord.",
     "section": {
       "renderAs": "Afficher comme",
       "appearance": "Apparence",

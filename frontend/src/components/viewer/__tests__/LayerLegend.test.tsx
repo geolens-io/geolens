@@ -100,6 +100,24 @@ describe('LayerLegend', () => {
     expect(container.querySelector('circle[fill="#6366f1"]')).toBeNull();
   });
 
+  it('lists a table with its visibility switch and no swatch', () => {
+    const onToggleVisibility = vi.fn();
+    const { container } = render(
+      <LayerLegend
+        layers={[layer({ id: 'budget', display_name: 'Budget', dataset_record_type: 'table', geometry_type: null })]}
+        visibleLayers={new Set(['budget'])}
+        onToggleVisibility={onToggleVisibility}
+        isOpen
+        onToggle={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector('li .lucide-table-2')).not.toBeNull();
+    expect(container.querySelector('li polygon')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Budget' }));
+    expect(onToggleVisibility).toHaveBeenCalledWith('budget');
+  });
+
   it('uses stable layer keys for duplicate sort orders', () => {
     const onToggleVisibility = vi.fn();
     render(

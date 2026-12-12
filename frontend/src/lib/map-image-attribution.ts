@@ -933,8 +933,8 @@ export function exportCanvasHeightCeiling(canvasWidth: number): number {
 
 /**
  * How much of that ceiling is left for the band once the fixed blocks (title,
- * map, legend, footer) have taken theirs. The band is the only elastic term in
- * the export's height, so it absorbs the whole clamp.
+ * map, legend, footer) have taken theirs. The legend's class rows are the only
+ * other elastic term, and they get what the band leaves.
  *
  * Actual positive headroom, never more: a minimum-band floor would push a
  * canvas past the very limit the ceiling holds (width 2048, dpr 2 and 8,140px

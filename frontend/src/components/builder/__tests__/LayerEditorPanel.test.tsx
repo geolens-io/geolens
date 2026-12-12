@@ -787,6 +787,23 @@ describe('LayerEditorPanel', () => {
     });
   });
 
+  it('offers a table its attribute table and no styling', () => {
+    render(
+      <LayerEditorPanel
+        layer={makeLayer({ dataset_record_type: 'table', dataset_geometry_type: null })}
+        onClose={vi.fn()}
+        handlers={makeHandlers()}
+        activeTab="style"
+        editorScene="default"
+        onOpenAttributeTable={vi.fn()}
+      />
+    );
+    expect(screen.getByText('search.table')).toBeInTheDocument();
+    expect(screen.getByText('layerEditor.tableLayer')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('button', { name: /open attribute table/i })).toBeInTheDocument();
+  });
+
   describe('EASY-18: featureCount prop forwarding to LayerFilterEditor', () => {
     beforeEach(() => {
       capturedFilterEditorProps = {};

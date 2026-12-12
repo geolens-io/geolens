@@ -1108,7 +1108,7 @@ export function syncLayersToMap(
     try {
       const described = describedById.get(prefixed('layer', layer.id, prefix));
       const source = described && description.sources.get(described.sourceId);
-      // Terrain-mode DEMs have no entry, and a raster without a tile URL no source.
+      // Tables and terrain-mode DEMs have no entry, and a raster without a tile URL no source.
       if (!described || !source) continue;
 
       const adapterInput: AdapterLayerInput = {

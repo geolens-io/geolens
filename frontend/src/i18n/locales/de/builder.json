@@ -1203,6 +1203,8 @@
     "poweredBy": "Bereitgestellt von GeoLens",
     "moreCredits_one": "+{{count}} weiterer Nachweis",
     "moreCredits_other": "+{{count}} weitere Nachweise",
+    "moreClasses_one": "+{{count}} weitere Klasse",
+    "moreClasses_other": "+{{count}} weitere Klassen",
     "imageCredit": "(Bildnachweis)",
     "imageCreditFrom": "(Bildnachweis: {{host}})"
   },
@@ -1499,6 +1501,7 @@
     "tabsLabel": "Layer-Editor-Tabs",
     "openAttributeTable": "Attributtabelle öffnen",
     "attributeTableShort": "Tabelle",
+    "tableLayer": "Diese Tabelle hat keine Geometrie, daher zeichnet die Karte nichts für sie. Ihre Zeilen sind in der Attributtabelle und in Dashboard-Widgets verfügbar.",
     "section": {
       "renderAs": "Darstellung",
       "appearance": "Darstellung",

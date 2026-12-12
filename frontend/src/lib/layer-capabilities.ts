@@ -1,7 +1,7 @@
 import type { MapLayerResponse } from '@/types/api';
 import { classifyGeometry } from '@/components/builder/layer-adapters/shared';
 
-type LayerKind = 'vector' | 'raster' | 'vrt';
+type LayerKind = 'vector' | 'raster' | 'vrt' | 'table';
 
 /**
  * Returns true when a layer represents a folder group (layer_type starts with
@@ -12,6 +12,15 @@ export function isFolderGroupLayer(
   layer: { layer_type?: string | null },
 ): boolean {
   return ((layer.layer_type as string | null | undefined) ?? '').startsWith('group:folder');
+}
+
+/**
+ * True for a layer on a non-spatial dataset. The map draws nothing for it, but
+ * its attribute table and dashboard widgets work. A missing geometry type alone
+ * doesn't say so: a spatial layer's can be unknown, and that layer still draws.
+ */
+export function isTableLayer(layer: { dataset_record_type?: string | null }): boolean {
+  return layer.dataset_record_type === 'table';
 }
 
 interface LayerCapabilities {
@@ -44,10 +53,11 @@ export function getLayerCapabilities(
     };
   }
 
-  // Vector layer with no geometry — restrict capabilities
-  if (!layer.dataset_geometry_type) {
+  // A table, or a vector layer with no known geometry — restrict capabilities
+  const isTable = isTableLayer(layer);
+  if (isTable || !layer.dataset_geometry_type) {
     return {
-      kind: 'vector',
+      kind: isTable ? 'table' : 'vector',
       supportsStyleEditor: false,
       supportsFilterEditor: false,
       supportsLabelEditor: false,

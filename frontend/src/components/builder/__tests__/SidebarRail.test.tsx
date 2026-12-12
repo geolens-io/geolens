@@ -93,6 +93,13 @@ describe('SidebarRail', () => {
     expect(screen.getByRole('button', { name: /Beta/i })).toBeInTheDocument();
   });
 
+  it('shows a table glyph for a table layer', () => {
+    const table = makeLayer({ dataset_name: 'Budget', dataset_record_type: 'table', dataset_geometry_type: null });
+    render(<SidebarRail {...defaultProps({ layers: [table] })} />);
+
+    expect(screen.getByRole('button', { name: /Budget/i }).querySelector('.lucide-table-2')).not.toBeNull();
+  });
+
   it('clicking a layer icon calls onSelectLayer(layer.id)', () => {
     const onSelectLayer = vi.fn();
     const layer = makeLayer({ id: 'click-layer', dataset_name: 'Click Me' });

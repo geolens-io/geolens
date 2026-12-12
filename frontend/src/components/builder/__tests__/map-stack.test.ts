@@ -279,6 +279,14 @@ describe('buildMapStack', () => {
       .toContainEqual({ label: 'Missing source', tone: 'warning' });
   });
 
+  it('badges a table as a table, not as unsupported', () => {
+    const table = makeLayer({ id: 'budget', dataset_geometry_type: null, dataset_record_type: 'table' });
+
+    const entries = flattenMapStack(buildMapStack(makeMap({ layers: [table] })));
+
+    expect(entries.find((entry) => entry.id === 'data:budget')?.badges).toEqual([{ label: 'Table', tone: 'neutral' }]);
+  });
+
   it('distinguishes bounded, server-side, and fallback cluster rows', () => {
     const bounded = makeLayer({
       id: 'bounded-cluster',
