@@ -359,6 +359,30 @@ def _left_off_message(dataset: ManifestDataset, group_ids: list[uuid.UUID]):
     )
 
 
+def raced_group_messages(dataset: ManifestDataset, job: Any) -> list[ManifestMessage]:
+    """Warning A058 for each group warning ``job``'s publish gave, for an
+    entry answered after that publish: what its plan could not know."""
+    messages = []
+    for warning in (job.user_metadata or {}).get("warnings", []):
+        if warning["kind"] != GROUPS_LEFT_OFF_KIND:
+            continue
+        if warning["details"]["reason"] == "left_off":
+            messages.append(_left_off_message(dataset, warning["details"]["group_ids"]))
+            continue
+        messages.append(
+            ManifestMessage(
+                code=GROUP_LEFT_OFF,
+                severity="warning",
+                message=(
+                    f"{dataset.title!r} wasn't shared with all the groups this "
+                    "publish names: the group change was refused or held back."
+                ),
+                fix="Change the dataset's groups in GeoLens.",
+            )
+        )
+    return messages
+
+
 async def resolve_entry_groups(
     db: AsyncSession,
     dataset: ManifestDataset,
@@ -497,7 +521,7 @@ async def settle_job_groups(
         # Only a job held to its entry's groups reads the grants it leaves.
         left_with = set()
         if held_to is not None:
-            left_with = await _granted_now(db, existing.id)
+            left_with = await granted_now(db, existing.id)
     else:
         wanted, granted = stored
         level, record_status = level_at_share(written, job_metadata, existing.record)
@@ -1173,7 +1197,7 @@ _GRANTED_GROUPS = text(
 )
 
 
-async def _granted_now(session: AsyncSession, dataset_id: uuid.UUID) -> set[uuid.UUID]:
+async def granted_now(session: AsyncSession, dataset_id: uuid.UUID) -> set[uuid.UUID]:
     """The dataset's group grants as they are now, in SQL, since processing
     may not import the catalog models."""
     return set(
@@ -1238,7 +1262,7 @@ async def hold_to_entry_groups(
     if held_to is None:
         return
     allowed, unreadable = held_to
-    if await _granted_now(session, dataset_id) - allowed:
+    if await granted_now(session, dataset_id) - allowed:
         raise GroupsOutsideEntry(unreadable or because)
 
 
@@ -1315,3 +1339,15 @@ def record_manifest_tile_cache_version(job: Any, dataset: Any) -> None:
         **metadata,
         TILE_CACHE_VERSION_METADATA_KEY: dataset.tile_cache_version,
     }
+
+
+def keep_tile_cache_baseline(job: Any, completed_job: Any) -> None:
+    """Carry ``completed_job``'s recorded tile cache version onto ``job``, for
+    a publish that left the dataset's data alone: edits made since that job
+    are still unpublished, so the next replacement must warn of them (A053)."""
+    key = TILE_CACHE_VERSION_METADATA_KEY
+    metadata = {k: v for k, v in job.user_metadata.items() if k != key}
+    recorded = completed_job.user_metadata or {}
+    if key in recorded:
+        metadata[key] = recorded[key]
+    job.user_metadata = metadata

@@ -15,14 +15,19 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
+from app.platform.audit import AuditEvent, audit_emit
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.jobs import ledger
 from app.platform.jobs.models import ADMITTED_CAPABILITY_METADATA_KEY, IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
+from app.processing.embeddings.helpers import defer_embedding
 from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
     check_job_capabilities,
+    granted_now,
+    keep_tile_cache_baseline,
     note_more_visible,
+    raced_group_messages,
     refuse_a_share_its_job_refuses,
     resolve_entry_collection,
     resolve_entry_groups,
@@ -72,13 +77,14 @@ async def update_sharing(
     dataset: ManifestDataset,
     fields: ManifestEntryFields,
     prepared: ManifestPreparedSource,
+    completed_job: IngestJob,
     existing: Any,
     *,
     job_metadata: Callable[[], dict],
     lock_rows: Callable[[], Awaitable[None]],
 ) -> ManifestApplyEntryResult:
-    """Publish the visibility and groups of an entry whose data matches the
-    last import of its key, without importing it again.
+    """Publish the visibility and groups of an entry whose data matches
+    ``completed_job``, the last import of its key, without importing it again.
 
     The caller has admitted the key's owner. ``job_metadata`` builds what an
     update's job would store as the entry stands, and ``lock_rows`` takes the
@@ -103,6 +109,9 @@ async def update_sharing(
         await db.commit()
         return result
 
+    # Before the job is written: its foreign key takes the dataset's row too,
+    # and would wait for a busy one with no lock timeout.
+    await lock_rows()
     # The record of this publish, which the next apply of the key compares
     # against, as it does a replacement's.
     job = ledger.create(
@@ -115,7 +124,6 @@ async def update_sharing(
         user_metadata=metadata,
     )
     await db.flush()
-    await lock_rows()
     # The checks a replacement's worker makes under the same rows, and its
     # refusals, which fail the entry and roll back everything above.
     await require_submitter_can_write(
@@ -126,6 +134,21 @@ async def update_sharing(
 
     await apply_manifest_replacement(
         db, existing, job_id=str(job.id), user_id=str(user.id), user_metadata=metadata
+    )
+    keep_tile_cache_baseline(job, completed_job)
+    fields.messages += raced_group_messages(dataset, job)
+    details: dict[str, object] = {"visibility": existing.record.visibility}
+    if fields.groups is not None:
+        details["group_ids"] = sorted(map(str, await granted_now(db, existing.id)))
+    await audit_emit(
+        db,
+        AuditEvent(
+            user_id=user.id,
+            action="metadata.edit",
+            resource_type="dataset",
+            resource_id=existing.id,
+            details=details,
+        ),
     )
     await db.flush()
     await ledger.complete(db, job.id, job.attempt_id, mirror=job)
@@ -142,4 +165,7 @@ async def update_sharing(
     result.mark_settled()
     await db.commit()
     await invalidate_catalog_cache()
+    # The publish wrote the entry's title and summary, which the embedding is
+    # built from; its task skips text that did not change.
+    await defer_embedding(existing)
     return result

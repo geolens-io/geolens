@@ -5,24 +5,35 @@ Requirements: the docker database must be running with migrations applied.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select, text, update
 
-from app.modules.auth.models import User
-from app.modules.catalog.datasets.domain.models import DatasetGroupGrant
+import app.core.db as db_module
+from app.modules.audit.models import AuditLog
+from app.modules.auth.models import Group, User
+from app.modules.catalog.datasets.domain.models import (
+    Dataset,
+    DatasetGroupGrant,
+    Record,
+)
 from app.platform.jobs.models import IngestJob
+from app.platform.refresh.models import DatasetRefreshRun
 from app.processing.ingest.manifest_dataset_fields import (
     GroupsOutsideEntry,
     ManifestEntryFields,
 )
 from app.processing.ingest.manifest_publication import changes_only_sharing
 from app.processing.ingest.manifest_sharing_update import SHARING_CHANGED
-from app.processing.ingest.publication import WriteAccessRevoked
+from app.processing.ingest.publication import (
+    PublicVisibilityRefused,
+    WriteAccessRevoked,
+)
 from app.processing.ingest.manifest_sources import (
     classify_manifest_source,
     manifest_dataset_fingerprint,
@@ -31,6 +42,7 @@ from app.processing.ingest.manifest_sources import (
 from tests.factories import create_dataset, stored_api_key
 from tests.test_manifest_dataset_fields import (
     _admin,
+    _bump_tile_cache_version,
     _entry,
     _in_flight,
     _publish_key,
@@ -42,6 +54,7 @@ from tests.test_manifest_dataset_fields import (
     _uploaded,
 )
 from tests.test_manifest_groups import _dataset_grants, _group
+from tests.test_manifest_maps_apply import _count, _layer, _map
 from tests.test_manifest_raster_replace import (
     _apply as _apply_raster,
     _cleanup as _cleanup_raster,
@@ -555,3 +568,358 @@ async def test_the_sharing_is_written_only_after_the_rows_are_locked_and_recheck
         "apply_manifest_replacement",
         "update_dataset_metadata",
     ]
+
+
+async def _audited(session, dataset_id: uuid.UUID) -> list[tuple]:
+    return [
+        tuple(row)
+        for row in await session.execute(
+            select(AuditLog.user_id, AuditLog.action, AuditLog.details).where(
+                AuditLog.resource_id == dataset_id
+            )
+        )
+    ]
+
+
+def _codes(result) -> list[str]:
+    return [message.code for message in result.messages]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+async def test_edits_made_before_a_sharing_change_still_warn_the_next_replacement(
+    test_db_session, clean_tables, dry_run
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-edited"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+    await _bump_tile_cache_version(test_db_session, dataset_id)
+
+    shared, _task = await _queue_update(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    assert (shared.message, _codes(shared)) == (SHARING_CHANGED, [])
+
+    replaced, _task = await _queue_update(
+        test_db_session,
+        user,
+        _entry(key, visibility="private", title="New data"),
+        dry_run=dry_run,
+    )
+
+    assert (replaced.action, _codes(replaced)) == ("update", ["A053"])
+
+
+async def test_a_sharing_change_records_no_edit_baseline_its_import_lacked(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-no-baseline"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+    imported = await _latest_job(test_db_session, key)
+    imported.user_metadata = {
+        name: value
+        for name, value in imported.user_metadata.items()
+        if name != "manifest_tile_cache_version"
+    }
+    await test_db_session.commit()
+
+    result, _task = await _queue_update(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+
+    assert result.message == SHARING_CHANGED, result
+    job = await _latest_job(test_db_session, key)
+    assert job.id == result.job_id
+    assert "manifest_tile_cache_version" not in job.user_metadata
+
+
+async def test_a_sharing_change_is_audited_as_a_metadata_edit(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    mine = await _group(test_db_session, user.id)
+    key = "share-audit"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    await _queue_update(test_db_session, user, _entry(key, visibility="public"))
+    await _queue_update(
+        test_db_session, user, _entry(key, visibility="private", groups=[str(mine.id)])
+    )
+
+    audited = await _audited(test_db_session, dataset_id)
+    assert len(audited) == 2
+    assert (user.id, "metadata.edit", {"visibility": "public"}) in audited
+    assert (
+        user.id,
+        "metadata.edit",
+        {"visibility": "restricted", "group_ids": [str(mine.id)]},
+    ) in audited
+
+
+async def test_a_refused_sharing_change_is_not_audited(test_db_session, clean_tables):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-audit-refused"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+
+    # The last write before the commit.
+    with patch(
+        "app.processing.ingest.manifest_sharing_update.ledger.complete",
+        new=AsyncMock(side_effect=WriteAccessRevoked()),
+    ):
+        result, _task = await _queue_update(
+            test_db_session, user, _entry(key, visibility="private")
+        )
+
+    assert result.action == "error", result
+    assert await _audited(test_db_session, dataset_id) == []
+
+
+async def test_a_sharing_change_after_a_held_run_is_queued_as_an_update(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-held"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+    held = await _in_flight(
+        test_db_session,
+        user,
+        _entry(key, visibility="internal", title="Resurveyed"),
+        manifest_version="2",
+    )
+    held.status = "failed"
+    held.dataset_id = dataset_id
+    test_db_session.add(
+        DatasetRefreshRun(
+            dataset_id=dataset_id,
+            ingest_job_id=held.id,
+            origin_kind="upload",
+            trigger="manual",
+            status="blocked",
+            triggered_by=user.id,
+        )
+    )
+    await test_db_session.commit()
+
+    result, task = await _queue_update(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+
+    assert result.action == "update", result
+    assert result.message != SHARING_CHANGED
+    task.defer_async.assert_awaited_once()
+    assert await _record(test_db_session, dataset_id) == ("public", "published")
+
+
+async def test_one_apply_publishes_sharing_and_a_map_on_the_same_dataset(
+    test_db_session, clean_tables
+):
+    from app.modules.catalog.maps.models import Map
+
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-with-map"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+
+    result, _task = await _queue_update(
+        test_db_session,
+        user,
+        _entry(key, visibility="private"),
+        maps=[_map("share-map", _layer(dataset_key=key))],
+    )
+
+    assert result.message == SHARING_CHANGED, result
+    assert await _count(test_db_session, Map, "share-map") == 1
+
+
+async def test_a_sharing_change_of_a_busy_dataset_answers_busy_instead_of_waiting(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-busy"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+
+    async with db_module.async_session() as other:
+        await other.execute(
+            text("SELECT id FROM catalog.datasets WHERE id = :id FOR UPDATE"),
+            {"id": dataset_id},
+        )
+        result, _task = await asyncio.wait_for(
+            _queue_update(test_db_session, user, _entry(key, visibility="private")),
+            timeout=20,
+        )
+        await other.rollback()
+
+    assert (result.action, result.errors) == ("error", ["dataset_busy"])
+    assert await _jobs_of(test_db_session, key) == 1
+
+
+async def test_a_sharing_change_links_the_tiles_a_repeat_links(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-links"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+    changed = _entry(key, visibility="internal")
+
+    shared, _task = await _queue_update(test_db_session, user, changed)
+    repeated, _task = await _queue_update(test_db_session, user, changed)
+
+    assert (shared.message, repeated.action) == (SHARING_CHANGED, "skip")
+    assert shared.links.tiles is not None
+    assert shared.links == repeated.links
+
+
+async def test_a_sharing_change_queues_a_new_embedding_for_the_title_it_writes(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-embedding"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+    record_id = await test_db_session.scalar(
+        select(Dataset.record_id).where(Dataset.id == dataset_id)
+    )
+    await _commit(
+        update(Record).where(Record.id == record_id).values(title="Edited in GeoLens")
+    )
+
+    with patch(
+        "app.processing.embeddings.helpers.defer_async_with_tenant", new=AsyncMock()
+    ) as defer:
+        result, _task = await _queue_update(
+            test_db_session, user, _entry(key, visibility="private")
+        )
+
+    assert result.message == SHARING_CHANGED, result
+    assert [call.kwargs for call in defer.await_args_list] == [
+        {"record_id": str(record_id)}
+    ]
+
+
+async def test_a_group_deleted_during_the_wait_is_reported_left_off(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    group = await _group(test_db_session, user.id)
+    key = "share-group-gone"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    with _committing_first(delete(Group).where(Group.id == group.id)):
+        result, _task = await _queue_update(
+            test_db_session,
+            user,
+            _entry(key, visibility="private", groups=[str(group.id)]),
+        )
+
+    assert (result.action, _codes(result)) == ("update", ["A058"]), result
+    assert str(group.id) in result.messages[0].message
+    assert (result.visibility, result.groups) == ("private", [])
+
+
+async def test_a_group_share_refused_under_the_lock_is_reported(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    group = await _group(test_db_session, user.id)
+    key = "share-group-refused"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="private")
+    )
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    with patch(
+        "app.modules.catalog.datasets.domain.service_sharing.write_group_grants",
+        new=AsyncMock(side_effect=RuntimeError("raced")),
+    ):
+        result, _task = await _queue_update(
+            test_db_session,
+            user,
+            _entry(key, visibility="private", groups=[str(group.id)]),
+        )
+
+    assert (result.action, _codes(result)) == ("update", ["A058"]), result
+    assert "refused or held back" in result.messages[0].message
+    assert (result.visibility, result.groups) == ("private", [])
+    assert await _dataset_grants(test_db_session, dataset_id) == set()
+
+
+@pytest.mark.parametrize("restricted", ["before", "during the wait"])
+async def test_a_sharing_change_cannot_make_a_dataset_public_while_that_is_restricted(
+    client, test_db_session, people, monkeypatch, restricted
+):
+    import app.core.persistent_config as pc
+    from app.modules.catalog import authorization
+
+    class _Restriction:
+        on = restricted == "before"
+
+        async def get(self, _db):
+            return self.on
+
+        get_uncached = get
+
+    restriction = _Restriction()
+    monkeypatch.setattr(pc, "RESTRICT_PUBLIC_VISIBILITY", restriction)
+    real = authorization.lock_catalog_rows
+
+    async def lock(*args, **kwargs):
+        restriction.on = True
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(authorization, "lock_catalog_rows", lock)
+    headers, owner_id = people["owner"]
+    owner = await test_db_session.get(User, owner_id)
+    key = f"share-public-{uuid.uuid4().hex[:6]}"
+    sent = await _uploaded(client, headers, key, visibility="internal")
+    dataset_id = await _published_v2(test_db_session, owner, sent)
+    await _set_record(test_db_session, dataset_id, "internal", "published")
+
+    result, _task = await _queue_update(
+        test_db_session, owner, {**sent, "visibility": "public"}
+    )
+
+    refusal = "A020" if restricted == "before" else str(PublicVisibilityRefused())
+    assert result.action == "error", result
+    assert refusal in [*_codes(result), result.message]
+    assert await _record(test_db_session, dataset_id) == ("internal", "published")
+    assert await _jobs_of(test_db_session, key) == 1
+    assert await _audited(test_db_session, dataset_id) == []

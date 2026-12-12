@@ -110,9 +110,11 @@ def _with_groups(visibility: str, groups: list[str] | None, role_granted: bool) 
 
 
 def _writes(result: ManifestApplyEntryResult) -> bool:
-    """Whether the entry's job, queued, running or held, publishes the
-    dataset, rather than leaving it as it is."""
-    return result.pending or result.action in ("create", "update")
+    """Whether the entry's job, queued, running or held, is still to publish
+    the dataset, rather than leaving it as it is now."""
+    return result.pending or (
+        result.action in ("create", "update") and not result.settled
+    )
 
 
 def _pending_visibility(
@@ -126,7 +128,7 @@ def _pending_visibility(
     """
     if result.pending:
         return result.pending_visibility
-    if result.action in ("create", "update") and result.dataset_key in entries:
+    if _writes(result) and result.dataset_key in entries:
         return planned_publication(entries[result.dataset_key], result)[0]
     return None
 
@@ -227,7 +229,7 @@ async def _link(
             # A job still writing the dataset bumps the tile version when it
             # publishes, so a template read now would name the old tiles.
             settled = (
-                result.action == "skip"
+                (result.action == "skip" or result.settled)
                 and not result.pending
                 and result.dataset_id not in busy
             )

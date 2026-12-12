@@ -1386,6 +1386,7 @@ async def _answer_completed(
             dataset,
             fields,
             prepared,
+            completed_job,
             existing_dataset,
             job_metadata=lambda: _job_metadata(
                 db, dataset, prepared, fingerprint, user, fields, existing_dataset.id

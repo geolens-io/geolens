@@ -1363,12 +1363,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # admission that credits a replacement with the bytes it supersedes, and
     # the dispatch of an entry that changes only sharing, whose row lock and
     # owner refusal are this module's.
-    "backend/app/processing/ingest/manifest_service.py": 1632,
+    "backend/app/processing/ingest/manifest_service.py": 1633,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1317,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1353,
     # One map's check, plan and write: the styling decision, layer matching, the
     # history event, the share link and the result's visibility, groups and
     # removed layers share the row lock the apply holds, which is also where its
