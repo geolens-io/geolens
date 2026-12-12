@@ -129,10 +129,10 @@ async def test_a_raster_dataset_links_its_tiles(
     assert links["tiles"][0]["href"].startswith(f"{APP_URL}/raster-tiles/{dataset.id}/")
     assert "items" not in links
     # No file is stored for it, so there is nothing to download.
-    assert await _cog_links(client, dataset.id, {}) == [[], []]
+    assert await _downloads(client, dataset.id, {}) == [[], []]
 
 
-async def _cog_links(
+async def _downloads(
     client: AsyncClient, dataset_id: uuid.UUID, headers: dict
 ) -> list[list[str]]:
     """The bulk downloads the detail and collection responses each link."""
@@ -153,18 +153,20 @@ async def test_a_raster_links_its_cog_to_whoever_may_download_it(
     test_db_session: AsyncSession,
 ) -> None:
     admin_id = await get_user_id(test_db_session, "admin")
-    public, internal, imported = [
+    public, internal, imported, mosaic = [
         await create_raster_dataset(
             test_db_session,
             created_by=admin_id,
             visibility=visibility,
+            record_type=record_type,
             source_format=source_format,
             create_raster_asset=True,
         )
-        for visibility, source_format in (
-            ("public", "geotiff"),
-            ("internal", "geotiff"),
-            ("public", "stac"),
+        for visibility, record_type, source_format in (
+            ("public", "raster_dataset", "geotiff"),
+            ("internal", "raster_dataset", "geotiff"),
+            ("public", "raster_dataset", "stac"),
+            ("public", "vrt_dataset", "geotiff"),
         )
     ]
     roleless, _ = await create_roleless_user(client, admin_auth_header, test_db_session)
@@ -173,14 +175,46 @@ async def test_a_raster_links_its_cog_to_whoever_may_download_it(
     def cog(dataset) -> list[str]:
         return [f"{APP_URL}/api/datasets/{dataset.id}/download/cog"]
 
-    assert await _cog_links(client, public.id, {}) == [cog(public)] * 2
-    assert await _cog_links(client, internal.id, viewer_auth_header) == (
+    assert await _downloads(client, public.id, {}) == [cog(public)] * 2
+    assert await _downloads(client, internal.id, viewer_auth_header) == (
         [cog(internal)] * 2
     )
     # May read the dataset but lacks the export capability.
-    assert await _cog_links(client, internal.id, roleless) == [[], []]
+    assert await _downloads(client, internal.id, roleless) == [[], []]
     # The file stays at the STAC catalog.
-    assert await _cog_links(client, imported.id, viewer_auth_header) == [[], []]
+    assert await _downloads(client, imported.id, viewer_auth_header) == [[], []]
+    # A mosaic has no single file.
+    assert await _downloads(client, mosaic.id, viewer_auth_header) == [[], []]
+
+
+async def test_an_export_is_linked_only_to_whoever_may_run_it(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    viewer_auth_header: dict,
+    test_db_session: AsyncSession,
+) -> None:
+    admin_id = await get_user_id(test_db_session, "admin")
+    dataset = await create_dataset(
+        test_db_session, created_by=admin_id, visibility="internal"
+    )
+    export = f"/datasets/{dataset.id}/export?format=gpkg"
+    elsewhere = "https://example.org/wells.gpkg"
+    test_db_session.add_all(
+        RecordDistribution(
+            record_id=dataset.record_id,
+            distribution_type="download",
+            format="gpkg",
+            url=url,
+        )
+        for url in (export, elsewhere)
+    )
+    roleless, _ = await create_roleless_user(client, admin_auth_header, test_db_session)
+    await test_db_session.commit()
+
+    for linked in await _downloads(client, dataset.id, viewer_auth_header):
+        assert set(linked) == {f"{APP_URL}/api{export}", elsewhere}
+    assert (await client.get(export, headers=roleless)).status_code == 403
+    assert await _downloads(client, dataset.id, roleless) == [[elsewhere]] * 2
 
 
 async def test_a_public_dataset_page_gets_its_own_escaped_tags(

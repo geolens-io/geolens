@@ -65,7 +65,7 @@ from app.modules.catalog.records.service import (
     list_distributions,
     list_keywords,
     list_translations,
-    record_publication_version,
+    record_tile_versions,
     upsert_translation,
     delete_translation,
     update_contact,
@@ -705,12 +705,12 @@ async def list_distributions_endpoint(
         await count_distributions(db, record_id),
     )
     # The Connect panel copies the vector template from this endpoint, so
-    # republish it at the dataset's counter like every feed does.
-    counter = await record_publication_version(db, record_id)
+    # republish it at the dataset's versions like every feed does.
+    versions = await record_tile_versions(db, record_id)
     return DistributionListResponse(
         distributions=[
             DistributionResponse.model_validate(d).model_copy(
-                update={"url": republished_tile_url(d.url, counter)}
+                update={"url": republished_tile_url(d.url, *versions)}
             )
             for d in distributions
         ],

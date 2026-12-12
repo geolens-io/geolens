@@ -161,7 +161,7 @@ def is_cog_download_eligible(dataset: Dataset) -> bool:
 
 
 def _links_cog_download(
-    dataset: Dataset, *, has_raster_asset: bool, caller_may_download: bool
+    dataset: Dataset, *, has_raster_asset: bool, may_export: bool | None
 ) -> bool:
     """Whether a COG download link may be advertised for *dataset*.
 
@@ -171,7 +171,11 @@ def _links_cog_download(
     """
     return has_raster_asset and (
         is_cog_download_eligible(dataset)
-        or (caller_may_download and dataset.source_format != "stac")
+        or (
+            may_export is True
+            and dataset.record.record_type == "raster_dataset"
+            and dataset.source_format != "stac"
+        )
     )
 
 
@@ -209,7 +213,7 @@ def published_distributions(
     api_base_url: str,
     app_base_url: str,
     has_raster_asset: bool = False,
-    caller_may_download: bool = False,
+    may_export: bool | None = None,
 ) -> list[PublishedDistribution]:
     """Every distribution a catalog feed should publish for *dataset*.
 
@@ -218,8 +222,9 @@ def published_distributions(
     ``dataset.record.distributions`` to be loaded. ``has_raster_asset`` gates
     the COG download entry and defaults closed; the caller resolves it once
     per page (see the dcat/dcat_us/geodcat_ap catalog serializers).
-    ``caller_may_download`` is ``can_download_raster_cog`` for a response made
-    for one caller; a feed leaves it closed.
+    ``may_export`` is ``can_export_dataset`` for a response made for one
+    caller, who is shown only the file downloads GeoLens would serve them; a
+    feed leaves it None.
     """
     record = dataset.record
     entries: list[PublishedDistribution] = []
@@ -229,7 +234,7 @@ def published_distributions(
         if _links_cog_download(
             dataset,
             has_raster_asset=has_raster_asset,
-            caller_may_download=caller_may_download,
+            may_export=may_export,
         ):
             entries.append(
                 _cog_download_distribution(dataset, api_base_url=api_base_url)
@@ -241,6 +246,8 @@ def published_distributions(
 
     for row in record.distributions or ():
         if not is_publishable_url(row.url):
+            continue
+        if may_export is False and row.url.startswith(f"/datasets/{dataset.id}/export"):
             continue
         entries.append(
             PublishedDistribution(

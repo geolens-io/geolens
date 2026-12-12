@@ -34,7 +34,7 @@ from app.modules.auth.dependencies import (
 )
 from app.modules.catalog.authorization import (
     apply_visibility_filter,
-    can_download_raster_cog,
+    can_export_dataset,
     get_user_roles,
     visible_vrt_extents,
 )
@@ -544,7 +544,7 @@ async def get_dataset_collection(
                 has_raster_asset=is_coverage
                 and await get_catalog_port().get_raster_asset(db, dataset.id)
                 is not None,
-                caller_may_download=await can_download_raster_cog(db, dataset, user),
+                may_export=await can_export_dataset(db, dataset, dataset.id, user),
             )
         )
         if link.rel == "enclosure"

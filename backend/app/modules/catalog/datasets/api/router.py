@@ -48,7 +48,7 @@ from app.modules.auth.dependencies import (
 )
 from app.modules.catalog.authorization import (
     apply_visibility_filter,
-    can_download_raster_cog,
+    can_export_dataset,
     can_view_dataset_provenance,
     check_dataset_access_or_anonymous,
     check_dataset_write_access,
@@ -281,9 +281,7 @@ async def get_single_dataset(
         request,
         dataset,
         has_raster_asset=result.raster is not None,
-        caller_may_download=await can_download_raster_cog(
-            db, dataset, user, user_roles
-        ),
+        may_export=await can_export_dataset(db, dataset, dataset_id, user, user_roles),
     )
     return result
 
@@ -294,7 +292,7 @@ async def _dataset_links(
     dataset: Any,
     *,
     has_raster_asset: bool,
-    caller_may_download: bool,
+    may_export: bool,
 ) -> list[OGCLink]:
     """Where the dataset's data is: its OGC API pages, downloads and tiles."""
     api_url = await get_public_api_url(db, request=request)
@@ -324,7 +322,7 @@ async def _dataset_links(
             api_base_url=api_url,
             app_base_url=await get_public_app_url(db, request=request),
             has_raster_asset=has_raster_asset,
-            caller_may_download=caller_may_download,
+            may_export=may_export,
         )
     )
 

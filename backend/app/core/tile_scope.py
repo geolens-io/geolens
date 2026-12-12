@@ -136,7 +136,7 @@ _STORED_TILE_TEMPLATE_PREFIXES = ("/tiles/data.", "/tiles/clusters/data.")
 
 
 def republished_tile_url(
-    url: str, publication_version: int | None, tile_cache_version: int | None = None
+    url: str, publication_version: int | None, tile_cache_version: int | None
 ) -> str:
     """Return a stored tile template carrying the dataset's CURRENT versions.
 
