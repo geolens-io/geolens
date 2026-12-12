@@ -24,13 +24,13 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server.
 
-### Fixed
-
-- `/sitemap.xml` answers 404 instead of the app's page.
-
 ### Changed
 
 - `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
+
+### Fixed
+
+- `/sitemap.xml` answers 404 instead of the app's page.
 
 ## [1.37.0] - 2026-12-12
 

@@ -125,12 +125,12 @@ def _raster_tiles_distribution(
 def _cog_download_distribution(
     dataset: Dataset, *, api_base_url: str
 ) -> PublishedDistribution:
-    """The COG download, advertised only where an anonymous harvester can use it.
+    """The COG download, advertised only where the reader can use it.
 
-    A feed has one URL per distribution and no per-caller variant, so the
-    link is published for public, published rasters only: the route serves
-    those without credentials and 404s or 403s the rest. VRTs have no single
-    COG to download, and a STAC import's COG is not served by GeoLens.
+    A feed has one URL per distribution and no per-caller variant, so it
+    links public, published rasters only: the route serves those without
+    credentials and 404s or 403s the rest. VRTs have no single COG to
+    download, and a STAC import's COG is not served by GeoLens.
     """
     return PublishedDistribution(
         distribution_type="download",
@@ -160,14 +160,19 @@ def is_cog_download_eligible(dataset: Dataset) -> bool:
     )
 
 
-def _anonymous_cog_download(dataset: Dataset, *, has_raster_asset: bool) -> bool:
-    """Whether an anonymous COG download link may be advertised for *dataset*.
+def _links_cog_download(
+    dataset: Dataset, *, has_raster_asset: bool, caller_may_download: bool
+) -> bool:
+    """Whether a COG download link may be advertised for *dataset*.
 
     ``has_raster_asset`` is the caller's per-page bulk answer to whether the
     download route's RasterAsset row exists -- the route 404s without one, so
     an incomplete or pre-backfill upload must not advertise the link either.
     """
-    return has_raster_asset and is_cog_download_eligible(dataset)
+    return has_raster_asset and (
+        is_cog_download_eligible(dataset)
+        or (caller_may_download and dataset.source_format != "stac")
+    )
 
 
 def _tileset_distribution(
@@ -204,6 +209,7 @@ def published_distributions(
     api_base_url: str,
     app_base_url: str,
     has_raster_asset: bool = False,
+    caller_may_download: bool = False,
 ) -> list[PublishedDistribution]:
     """Every distribution a catalog feed should publish for *dataset*.
 
@@ -212,13 +218,19 @@ def published_distributions(
     ``dataset.record.distributions`` to be loaded. ``has_raster_asset`` gates
     the COG download entry and defaults closed; the caller resolves it once
     per page (see the dcat/dcat_us/geodcat_ap catalog serializers).
+    ``caller_may_download`` is ``can_download_raster_cog`` for a response made
+    for one caller; a feed leaves it closed.
     """
     record = dataset.record
     entries: list[PublishedDistribution] = []
 
     if is_raster_family(record.record_type):
         entries.append(_raster_tiles_distribution(dataset, app_base_url=app_base_url))
-        if _anonymous_cog_download(dataset, has_raster_asset=has_raster_asset):
+        if _links_cog_download(
+            dataset,
+            has_raster_asset=has_raster_asset,
+            caller_may_download=caller_may_download,
+        ):
             entries.append(
                 _cog_download_distribution(dataset, api_base_url=api_base_url)
             )

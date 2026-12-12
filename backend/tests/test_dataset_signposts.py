@@ -7,7 +7,12 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalog.datasets.domain.models import RecordDistribution
-from tests.factories import create_dataset, create_raster_dataset, get_user_id
+from tests.factories import (
+    create_dataset,
+    create_raster_dataset,
+    create_roleless_user,
+    get_user_id,
+)
 from tests.test_map_link_preview_3018 import (
     APP_URL,
     _meta,
@@ -118,6 +123,59 @@ async def test_a_raster_dataset_links_its_tiles(
 
     assert links["tiles"][0]["href"].startswith(f"{APP_URL}/raster-tiles/{dataset.id}/")
     assert "items" not in links
+    # No file is stored for it, so there is nothing to download.
+    assert await _cog_links(client, dataset.id, {}) == [[], []]
+
+
+async def _cog_links(
+    client: AsyncClient, dataset_id: uuid.UUID, headers: dict
+) -> list[list[str]]:
+    """The bulk downloads the detail and collection responses each link."""
+    linked = []
+    for path in (f"/datasets/{dataset_id}", f"/collections/{dataset_id}"):
+        resp = await client.get(path, headers=headers)
+        assert resp.status_code == 200, resp.text
+        linked.append(
+            [x["href"] for x in resp.json()["links"] if x["rel"] == "enclosure"]
+        )
+    return linked
+
+
+async def test_a_raster_links_its_cog_to_whoever_may_download_it(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    viewer_auth_header: dict,
+    test_db_session: AsyncSession,
+) -> None:
+    admin_id = await get_user_id(test_db_session, "admin")
+    public, internal, imported = [
+        await create_raster_dataset(
+            test_db_session,
+            created_by=admin_id,
+            visibility=visibility,
+            source_format=source_format,
+            create_raster_asset=True,
+        )
+        for visibility, source_format in (
+            ("public", "geotiff"),
+            ("internal", "geotiff"),
+            ("public", "stac"),
+        )
+    ]
+    roleless, _ = await create_roleless_user(client, admin_auth_header, test_db_session)
+    await test_db_session.commit()
+
+    def cog(dataset) -> list[str]:
+        return [f"{APP_URL}/api/datasets/{dataset.id}/download/cog"]
+
+    assert await _cog_links(client, public.id, {}) == [cog(public)] * 2
+    assert await _cog_links(client, internal.id, viewer_auth_header) == (
+        [cog(internal)] * 2
+    )
+    # May read the dataset but lacks the export capability.
+    assert await _cog_links(client, internal.id, roleless) == [[], []]
+    # The file stays at the STAC catalog.
+    assert await _cog_links(client, imported.id, viewer_auth_header) == [[], []]
 
 
 async def test_a_public_dataset_page_gets_its_own_escaped_tags(

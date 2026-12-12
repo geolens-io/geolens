@@ -39,4 +39,4 @@
 ## Access
 
 - Public data needs no credentials. For anything else send an API key in the `X-Api-Key` header; a user creates one in Settings under API Keys.
-- MCP: `uvx geolens-mcp` with `GEOLENS_INSTANCE` set to this site's address gives an MCP client search, schema, features, aggregates, SQL and map tools. Guide: https://docs.getgeolens.com/guides/sdk/mcp/
+- MCP: `uvx geolens-mcp` with `GEOLENS_INSTANCE` set to this site's address gives an MCP client search, schema, features, aggregates and maps. SQL and map editing also need an API key in `GEOLENS_API_KEY`. Guide: https://docs.getgeolens.com/guides/sdk/mcp/
