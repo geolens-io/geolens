@@ -262,8 +262,13 @@ async def test_an_audit_event_on_a_snapshot_session_is_committed(client):
 
 
 async def test_get_requests_run_on_the_snapshot_and_posts_do_not(
-    client, admin_auth_header
+    client, admin_auth_header, monkeypatch
 ):
+    from app.api.middleware import body_limit
+
+    # The middleware re-reads the upload limit on a session of its own once its
+    # cache expires, which is no part of the request's snapshot.
+    monkeypatch.setattr(body_limit, "_LIMIT_CACHE_TTL", float("inf"))
     seen: list[dict] = []
 
     def _record(conn, cursor, statement, params, context, many):
@@ -272,6 +277,7 @@ async def test_get_requests_run_on_the_snapshot_and_posts_do_not(
             {
                 "isolation": options.get("isolation_level"),
                 "read_only": options.get("postgresql_readonly", False),
+                "statement": statement,
             }
         )
 
@@ -291,12 +297,15 @@ async def test_get_requests_run_on_the_snapshot_and_posts_do_not(
         event.remove(engine, "before_cursor_execute", _record)
     assert response.status_code == 200, response.text
     assert get_modes
-    assert all(
-        m == {"isolation": "REPEATABLE READ", "read_only": True} for m in get_modes
-    )
+    off_snapshot = [
+        m
+        for m in get_modes
+        if (m["isolation"], m["read_only"]) != ("REPEATABLE READ", True)
+    ]
+    assert off_snapshot == []
     assert posted.status_code < 500, posted.text
     assert post_modes
-    assert not any(m["read_only"] for m in post_modes)
+    assert [m for m in post_modes if m["read_only"]] == []
 
 
 async def test_a_savepoint_on_a_snapshot_session_keeps_the_snapshot(client):
