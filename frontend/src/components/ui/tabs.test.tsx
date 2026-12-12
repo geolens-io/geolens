@@ -16,6 +16,9 @@ describe('TabsTrigger', () => {
       'forced-colors:data-[state=active]:bg-[Highlight]!',
       'forced-colors:data-[state=active]:text-[HighlightText]!',
       'forced-colors:data-[state=active]:forced-color-adjust-none',
+      // The browser no longer recolours the transparent focus outline here.
+      'forced-colors:data-[state=active]:focus-visible:outline-[HighlightText]!',
+      'forced-colors:data-[state=active]:focus-visible:-outline-offset-4!',
     );
   });
 });

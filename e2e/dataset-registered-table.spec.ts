@@ -108,10 +108,10 @@ for (const viewport of [
 
       await page.getByRole('button', { name: 'More actions' }).click();
       await expect(page.getByRole('menuitem', { name: 'Re-upload' })).toBeVisible();
-      // The menu fades in, and axe reads a half-faded item as low contrast.
-      await page
-        .getByRole('menu')
-        .evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+      // The menu fades in once it is positioned, and axe reads a half-faded item as low contrast.
+      const openMenu = page.getByRole('menu');
+      await expect(openMenu).not.toHaveCSS('animation-name', 'none');
+      await openMenu.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
       const menu = await new AxeBuilder({ page })
         .withTags(wcagTags)
         .include('[role="menu"]')
