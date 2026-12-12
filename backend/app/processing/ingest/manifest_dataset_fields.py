@@ -364,9 +364,10 @@ def note_raced_warnings(
     fields: ManifestEntryFields, dataset: ManifestDataset, job: Any
 ) -> None:
     """Add what ``job``'s publish warned of, for an entry answered after that
-    publish, to ``fields``: public that fell back to internal (A020), a level
-    a publish key may not widen (A056) and groups left off (A058). A warning
-    the plan already gave is not repeated."""
+    publish, to ``fields``: public that fell back to internal (A020), a
+    collection the dataset wasn't added to (A033), a level a publish key may
+    not widen (A056) and groups left off (A058). A warning the plan already
+    gave is not repeated."""
     for warning in (job.user_metadata or {}).get("warnings", []):
         message = _raced_message(dataset, warning["kind"], warning["details"])
         if message is not None and message not in fields.messages:
@@ -382,6 +383,9 @@ def _raced_message(
         )
     if kind == WIDENING_KEPT_KIND:
         return widening_kept_message(dataset, details["visibility"])
+    if kind == COLLECTION_REFUSED_KIND:
+        busy = details.get("reason") == "busy"
+        return _collection_message(COLLECTION_BUSY_CODE if busy else COLLECTION_REFUSED)
     if kind != GROUPS_LEFT_OFF_KIND:
         return None
     if details["reason"] == "left_off":

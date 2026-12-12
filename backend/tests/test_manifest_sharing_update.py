@@ -17,6 +17,7 @@ from sqlalchemy import delete, select, text, update
 import app.core.db as db_module
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import Group, User
+from app.modules.catalog.collections.models import Collection
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     DatasetGroupGrant,
@@ -66,6 +67,7 @@ from tests.test_manifest_raster_replace import (
     _resurveyed,
 )
 from tests.test_manifest_raster_replace import raster_storage as raster_storage
+from tests import test_previous_version_2590 as previous_versions
 from tests.write_recheck_races import (
     _commit,
     _deactivate,
@@ -89,23 +91,15 @@ def _v2_metadata(entry: dict, prepared) -> dict:
     )
 
 
-async def _published_v2(session, user, entry: dict) -> uuid.UUID:
-    """A dataset an earlier version 2 apply of ``entry`` created."""
-    dataset = await create_dataset(
-        session,
-        created_by=user.id,
-        name="Road centerlines",
-        table_name=f"manifest_share_{uuid.uuid4().hex[:10]}",
-        record_type="vector_dataset",
-        feature_count=1,
-    )
+async def _imported_v2(session, user, entry: dict, dataset_id: uuid.UUID) -> None:
+    """Record that an earlier version 2 apply of ``entry`` imported the dataset."""
     # The source's routing only names the job's file, so the fixture's serves.
     prepared = await classify_manifest_source(
         _request(_entry(entry["key"])).datasets[0].sources[0]
     )
     session.add(
         IngestJob(
-            dataset_id=dataset.id,
+            dataset_id=dataset_id,
             source_filename=prepared.source_filename,
             created_by=user.id,
             status="complete",
@@ -117,6 +111,19 @@ async def _published_v2(session, user, entry: dict) -> uuid.UUID:
         )
     )
     await session.commit()
+
+
+async def _published_v2(session, user, entry: dict) -> uuid.UUID:
+    """A dataset an earlier version 2 apply of ``entry`` created."""
+    dataset = await create_dataset(
+        session,
+        created_by=user.id,
+        name="Road centerlines",
+        table_name=f"manifest_share_{uuid.uuid4().hex[:10]}",
+        record_type="vector_dataset",
+        feature_count=1,
+    )
+    await _imported_v2(session, user, entry, dataset.id)
     return dataset.id
 
 
@@ -1007,3 +1014,72 @@ async def test_a_sharing_change_answers_busy_while_the_callers_account_is_locked
     assert "SQL" not in result.message
     assert await _record(test_db_session, dataset_id) == ("public", "published")
     assert await _jobs_of(test_db_session, key) == 1
+
+
+async def test_a_collection_deleted_during_the_wait_is_reported_refused(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    collection = Collection(name=f"share-{uuid.uuid4().hex[:8]}", created_by=user.id)
+    test_db_session.add(collection)
+    await test_db_session.commit()
+    key = "share-collection-gone"
+    within = {"collection": {"id": str(collection.id)}}
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public", **within)
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+
+    with _committing_first(delete(Collection).where(Collection.id == collection.id)):
+        result, _task = await _queue_update(
+            test_db_session, user, _entry(key, visibility="private", **within)
+        )
+
+    assert (result.message, _codes(result)) == (SHARING_CHANGED, ["A033"]), result
+    assert await _record(test_db_session, dataset_id) == ("private", "published")
+
+
+async def test_a_reupload_running_during_a_sharing_change_keeps_what_it_published(
+    client, test_db_session, clean_tables
+):
+    user = await _admin(test_db_session)
+    group = await _group(test_db_session, user.id)
+    admin_id, dataset = await previous_versions._seed(test_db_session)
+    key = "share-during-reupload"
+    sent = _entry(key, visibility="public", description="As published")
+    await _imported_v2(test_db_session, user, sent, dataset.id)
+    shared = {**sent, "visibility": "private", "groups": [str(group.id)]}
+    stager = previous_versions._stager
+
+    def sharing_first(cities):
+        async def stage(*args, **kwargs):
+            result, _task = await _queue_update(test_db_session, user, shared)
+            assert result.message == SHARING_CHANGED, result
+            return await stager(cities)(*args, **kwargs)
+
+        return stage
+
+    try:
+        with patch.object(previous_versions, "_stager", sharing_first):
+            await previous_versions._replace(
+                test_db_session, dataset, admin_id, ["paris"]
+            )
+
+        names = await previous_versions._names(test_db_session, dataset.table_name)
+        assert names == ["Paris"]
+        assert await _record(test_db_session, dataset.id) == ("restricted", "published")
+        assert await _dataset_grants(test_db_session, dataset.id) == {group.id}
+        texts = await test_db_session.execute(
+            select(Record.title, Record.summary)
+            .join(Dataset, Dataset.record_id == Record.id)
+            .where(Dataset.id == dataset.id)
+        )
+        assert tuple(texts.one()) == ("Road centerlines", "As published")
+        # The re-upload's data is not the manifest's, so replacing it warns.
+        replaced, _task = await _queue_update(
+            test_db_session, user, {**shared, "title": "New data"}, dry_run=True
+        )
+        assert "A053" in _codes(replaced)
+    finally:
+        await previous_versions._cleanup(test_db_session, dataset)
