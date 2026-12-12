@@ -7,8 +7,39 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+## [1.37.0] - 2026-12-12
+
+1.37.0 adds two migrations, and neither changes an existing row. 0112 adds the
+`catalog.cache_generations` table. 0113 makes user names and emails unique
+regardless of letter case. If two accounts already differ only in case, 0113
+stops the upgrade, lists them and leaves the database as 1.36 left it;
+`UPGRADING.md` has a query to run first. Instances still on 1.36.0 keep serving
+while the migrations run. `EXTENSION_API_VERSION` moves from 29 to 31. Publish
+manifest version 2 is still a preview and may change in any release; version 1
+is stable.
+
+REST contract changes, each described below: a GeoJSON export that names no
+`target_crs` is WGS 84; OGC API Records search no longer returns collection
+records; a map, layer, sharing, dataset, record, collection or story write
+whose caller's account, session or API key ended while it waited answers 401,
+and one that names its caller answers 409 while another change holds that
+account; a map copy answers 409 while a delete, ownership transfer or image
+write holds its source map; a GET that waits on an embedding provider or an
+export build answers 401 when its caller's account, session or key ended
+meanwhile; an OGC items page answers the retryable 503 when its table was
+replaced after the request began; the files of a public, published 3D Tiles
+tileset or COPC point cloud may be kept by shared caches; a manifest update of
+a dataset that reads a registered table is refused at apply; and in manifest
+version 2, `publication` is optional on an update (`A022`) and required on a
+create (`A021`), and an update that changes only sharing answers with a job that
+has already completed. The flat `token` request field is deprecated and is
+refused from 2027-03-12.
+
+The upgrade steps, and the notes for overlay authors, are in `UPGRADING.md`.
+
 ### Added
 
+- `AWS_USE_INSTANCE_PROFILE` (default `false`) lets GeoLens read and write S3 with an EC2 instance's IAM role, with no access keys in `.env`. With it on and both `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` unset, the API, the worker and off-site backups start and the AWS libraries get credentials from the role. Setting only one of the two keys is still refused. A container needs the instance's metadata hop limit set to 2, and the instance should require IMDSv2; `.env.example` has the command and the bucket policy, and `EGRESS.md` lists the metadata address. (thanks @chrishimm)
 - Publishing clients get two shared files next to the publish manifest v2 schema. `publish_loss_kinds.json` lists the kind names a client writes to a map's `loss_report`, with each kind's scope, what it means, what still publishes, the related server code where there is one and the clients that declare it; it keeps the 16 names GeoLibre has released and adds `non_spatial_layer` and `scale_range_clamped`, which the QGIS plugin declares. `publish_style_fixtures.json` holds 11 vector styling cases, each a map layer's `style_config`, `paint`, labels and zoom range as the builder keeps them, for client tests to compare against. The CLI ships them as `cli/geolens_cli/manifest/schemas/geolens-loss-kinds.json` and `cli/geolens_cli/manifest/schemas/geolens-style-fixtures.json`. The server still accepts any loss kind.
 - `python -m scripts.repair_restored_bindings --as-upload <dataset_id>` lets an operator record an upload as an upload again after a restore of a version it kept on 1.22. The 1.27 upgrade recorded those versions with no source, so GeoLens can't tell one from a registered table's, and after a restore it refused to replace the dataset's data and left its table behind on delete. The command prints what it would change and what it can't check; `--apply` makes the change and records a `dataset.binding_repair` audit event. It refuses a dataset whose live data doesn't trace to such a version, or whose version GeoLens recorded from a registered table.
 
@@ -8096,7 +8127,8 @@ regression-covered fixes:
 - Initial public release of the GeoLens catalog, API, map builder, CLI, SDKs,
   Docker development stack, and public documentation entrypoints.
 
-[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.36.0...HEAD
+[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.37.0...HEAD
+[1.37.0]: https://github.com/geolens-io/geolens/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/geolens-io/geolens/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/geolens-io/geolens/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/geolens-io/geolens/compare/v1.33.0...v1.34.0
