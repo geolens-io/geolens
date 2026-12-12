@@ -56,9 +56,11 @@ from app.modules.catalog.features.service import (
 )
 from app.platform.ratelimit import limiter
 from app.platform.extensions import (
+    get_catalog_port,
     get_billing_extensions,
     get_data_serving_extension,
 )
+from app.standards.distributions import access_links, published_distributions
 from app.standards.ogc.desktop import desktop_entry_gate
 from app.standards.ogc.errors import ERROR_RESPONSES_PUBLIC
 from app.standards.ogc.items_stream import (
@@ -529,6 +531,30 @@ async def get_dataset_collection(
                 title="Raster tiles",
             )
         )
+    await db.refresh(dataset.record, ["distributions"])
+    # The other entries are the items and tiles linked above.
+    links += [
+        link
+        for link in access_links(
+            published_distributions(
+                dataset,
+                api_base_url=public_api_url,
+                app_base_url=await get_public_app_url(db, request=request),
+                has_raster_asset=is_coverage
+                and await get_catalog_port().get_raster_asset(db, dataset.id)
+                is not None,
+            )
+        )
+        if link.rel == "enclosure"
+    ]
+    links.append(
+        OGCLink(
+            rel="describedby",
+            href=build_url(f"/datasets/{dataset.id}", base_url=public_api_url),
+            type="application/json",
+            title="Dataset details and column meanings",
+        )
+    )
     links.append(
         OGCLink(
             rel="root",
@@ -542,6 +568,7 @@ async def get_dataset_collection(
         id=str(dataset.id),
         title=dataset.record.title,
         description=dataset.record.summary,
+        license=dataset.record.license,
         extent=extent if extent else None,
         itemType=item_type,
         links=links,

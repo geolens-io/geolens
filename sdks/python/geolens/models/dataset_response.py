@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from ..models.dataset_retention import DatasetRetention
     from ..models.derived_from_response import DerivedFromResponse
     from ..models.group_ref import GroupRef
+    from ..models.ogc_link import OGCLink
     from ..models.point_cloud_metadata import PointCloudMetadata
     from ..models.previous_version_response import PreviousVersionResponse
     from ..models.quality_detail import QualityDetail
@@ -141,6 +142,9 @@ class DatasetResponse:
         stac_assets (DatasetResponseStacAssetsType0 | None | Unset): STAC-style asset dictionary
         stac_extensions (list[str] | None | Unset):
         language (None | str | Unset): ISO 639-1 language code, e.g. en, fr
+        links (list[OGCLink] | None | Unset): Where the data is: `enclosure` for each bulk download, `items` for its
+            features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail
+            endpoint only.
         metadata_warnings (list[str] | None | Unset): Advisory warnings produced by a metadata update — e.g. a
             visibility or status change exposing keywords inherited from an analysis source the new audience cannot open.
             Only ever set on the PATCH response; the change has already applied.
@@ -219,6 +223,7 @@ class DatasetResponse:
     stac_assets: DatasetResponseStacAssetsType0 | None | Unset = UNSET
     stac_extensions: list[str] | None | Unset = UNSET
     language: None | str | Unset = UNSET
+    links: list[OGCLink] | None | Unset = UNSET
     metadata_warnings: list[str] | None | Unset = UNSET
     previous_version: None | PreviousVersionResponse | Unset = UNSET
     previous_versions: list[PreviousVersionResponse] | None | Unset = UNSET
@@ -621,6 +626,18 @@ class DatasetResponse:
         else:
             language = self.language
 
+        links: list[dict[str, Any]] | None | Unset
+        if isinstance(self.links, Unset):
+            links = UNSET
+        elif isinstance(self.links, list):
+            links = []
+            for links_type_0_item_data in self.links:
+                links_type_0_item = links_type_0_item_data.to_dict()
+                links.append(links_type_0_item)
+
+        else:
+            links = self.links
+
         metadata_warnings: list[str] | None | Unset
         if isinstance(self.metadata_warnings, Unset):
             metadata_warnings = UNSET
@@ -790,6 +807,8 @@ class DatasetResponse:
             field_dict["stac_extensions"] = stac_extensions
         if language is not UNSET:
             field_dict["language"] = language
+        if links is not UNSET:
+            field_dict["links"] = links
         if metadata_warnings is not UNSET:
             field_dict["metadata_warnings"] = metadata_warnings
         if previous_version is not UNSET:
@@ -814,6 +833,7 @@ class DatasetResponse:
         from ..models.dataset_retention import DatasetRetention
         from ..models.derived_from_response import DerivedFromResponse
         from ..models.group_ref import GroupRef
+        from ..models.ogc_link import OGCLink
         from ..models.point_cloud_metadata import PointCloudMetadata
         from ..models.previous_version_response import PreviousVersionResponse
         from ..models.quality_detail import QualityDetail
@@ -1508,6 +1528,28 @@ class DatasetResponse:
 
         language = _parse_language(d.pop("language", UNSET))
 
+        def _parse_links(data: object) -> list[OGCLink] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                links_type_0 = []
+                _links_type_0 = data
+                for links_type_0_item_data in _links_type_0:
+                    links_type_0_item = OGCLink.from_dict(links_type_0_item_data)
+
+                    links_type_0.append(links_type_0_item)
+
+                return links_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[OGCLink] | None | Unset, data)
+
+        links = _parse_links(d.pop("links", UNSET))
+
         def _parse_metadata_warnings(data: object) -> list[str] | None | Unset:
             if data is None:
                 return data
@@ -1659,6 +1701,7 @@ class DatasetResponse:
             stac_assets=stac_assets,
             stac_extensions=stac_extensions,
             language=language,
+            links=links,
             metadata_warnings=metadata_warnings,
             previous_version=previous_version,
             previous_versions=previous_versions,

@@ -16,6 +16,17 @@ and releases use semantic versioning.
   `/api/datasets/{id}/attributes/` still lists them all.
 - The aggregate route's `stats` takes a date or timestamp column for `count`,
   `min` and `max`, so the first and last date no longer need SQL.
+- `GET /api/datasets/{id}` has `links` to the dataset's downloads, features,
+  tiles, OGC API collection and catalog record. Its OGC API collection links each
+  bulk download (`enclosure`) and the dataset's details, and gives its `license`.
+- A dataset page shared in chat or on social media shows the dataset's title and
+  summary when the dataset is public, as map and story pages already did. With
+  JavaScript off, every page says where its data is in the API, and `/llms.txt`
+  covers column meanings, aggregates, maps, stories and the MCP server.
+
+### Fixed
+
+- `/sitemap.xml` answers 404 instead of the app's page.
 
 ### Changed
 

@@ -337,6 +337,7 @@ def test_get_dataset_schema_contract(live):
     assert columns["name"].get("type"), "columns carry a type"
     for key in ("title", "description", "units", "value_labels", "value_label_count"):
         assert key in columns["name"], key
+    assert {"enclosure", "items"} <= {link["rel"] for link in schema["links"]}
     assert isinstance(schema["feature_count"], int)
 
 

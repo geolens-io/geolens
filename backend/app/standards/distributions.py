@@ -19,6 +19,7 @@ which is what STAC advertises for the same datasets.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -27,6 +28,7 @@ from app.core.pointcloud import POINTCLOUD_MEDIA_TYPE, pointcloud_path
 from app.core.record_types import is_raster_family
 from app.core.tile_scope import republished_tile_url, tile_template_query
 from app.core.tiles3d import TILESET_MEDIA_TYPE, tileset_path
+from app.standards.ogc.schemas import OGCLink
 
 if TYPE_CHECKING:
     from app.modules.catalog.datasets.domain.models import Dataset
@@ -247,3 +249,28 @@ def published_distributions(
         )
 
     return entries
+
+
+_LINK_RELS = {
+    "download": "enclosure",
+    "ogc_features": "items",
+    "vector_tiles": "tiles",
+    RASTER_TILES_DISTRIBUTION_TYPE: "tiles",
+    TILESET_DISTRIBUTION_TYPE: "tiles",
+}
+
+
+def access_links(entries: Iterable[PublishedDistribution]) -> list[OGCLink]:
+    """*entries* as links: ``enclosure`` for a bulk download, as OGC API
+    Features names one, then ``items``, ``tiles``, or ``related`` for any
+    other service."""
+    return [
+        OGCLink(
+            rel=_LINK_RELS.get(entry.distribution_type, "related"),
+            href=entry.url,
+            type=entry.media_type or "application/octet-stream",
+            title=entry.title,
+            templated=is_uri_template(entry.url) or None,
+        )
+        for entry in entries
+    ]

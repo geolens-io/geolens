@@ -1,4 +1,4 @@
-"""nginx sends link-preview crawlers on a map or story page to the api's tags.
+"""nginx sends link-preview crawlers on a dataset, map or story page to the api's tags.
 
 Browsers must keep getting the SPA shell from ``location /`` with its headers,
 and the embed shell under ``/m/`` must not move.
@@ -17,7 +17,8 @@ from tests.test_nginx_raster_proxy_ratelimit_1778 import (
 
 MAP_PAGE = "/maps/0b6f1c2e-6a4f-4e43-9d0e-3b2f8f0c9a11"
 STORY_PAGE = "/stories/5d1e7f3a-2c4b-4a8e-9f60-1b7c3d9e8a22"
-PAGES = (MAP_PAGE, STORY_PAGE)
+DATASET_PAGE = "/datasets/7c2a9d4b-1e5f-4b7a-8c30-6d9e2f1a4b55"
+PAGES = (DATASET_PAGE, MAP_PAGE, STORY_PAGE)
 
 CRAWLERS = (
     "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
@@ -98,6 +99,8 @@ def test_page_only_rewrites_and_leaves_headers_to_location_root(page: str) -> No
         "/maps/",
         "/maps/new",
         "/m/sharetoken",
+        "/datasets",
+        f"{DATASET_PAGE}/edit",
         "/stories",
         "/stories/",
         f"{STORY_PAGE}/edit",
@@ -155,6 +158,12 @@ def test_every_spelling_a_page_accepts_reaches_its_preview_route(page: str) -> N
     internal = _page_uri_for(CRAWLERS[0], uri=page)
     kind, page_id = page.strip("/").split("/")
     assert _rewrite_preview(internal) == f"/{kind.lower()}/{page_id}/link-preview"
+
+
+def test_the_sitemap_is_missing_rather_than_the_spa_shell() -> None:
+    selected = _select(_tree(), "/sitemap.xml")
+    assert selected is not None
+    assert "return 404;" in selected.own
 
 
 def test_preview_failures_fall_back_to_the_spa_shell() -> None:

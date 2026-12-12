@@ -33,9 +33,23 @@
     <meta name="twitter:title" content="GeoLens" />
     <meta name="twitter:description" content="Open-source spatial data catalog with search, map builder, and OGC API support." />
     <title>GeoLens</title>
+    <style>@media (scripting: enabled) { #no-script { display: none; } }</style>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- For readers that run no JavaScript; React replaces it on mount. It is
+         the same on every page, so it can't reveal a private one. Page readers
+         drop a noscript element, so this is ordinary text. -->
+    <div id="root">
+      <div id="no-script">
+        <p>GeoLens is a spatial data catalog. This page needs JavaScript, but everything it shows is also available as JSON.</p>
+        <ul>
+          <li>A page at /datasets/{id} has its data at /api/datasets/{id}, with column meanings, license and download links.</li>
+          <li>A page at /maps/{id} has its data at /api/maps/{id}, and a page at /stories/{id} at /api/stories/{id}.</li>
+          <li>To search the catalog, use /api/search/datasets/?q=.</li>
+          <li><a href="/llms.txt">/llms.txt</a> describes the rest.</li>
+        </ul>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
