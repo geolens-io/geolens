@@ -5,7 +5,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-.PHONY: dev dev-init down reset-db migrate migration alembic-check overlay-migration-check test test-sequential test-cov env-test ai-evals e2e smoke-auth logs logs-db logs-api status doctor preflight openapi openapi-check sdks _sdks_generate sdks-check sdks-test manifest-contract-check publish-sdks-py publish-sdks-ts cli-build cli-test cli-check publish-cli mcp-build mcp-test mcp-live-test publish-mcp audit-sink-discipline billing-extraction-discipline catalog-domain-discipline bump version-check env-doc-check public-surface-check deployed-surface-check
+.PHONY: dev dev-init down reset-db migrate migration alembic-check overlay-migration-check test test-sequential test-cov env-test backend-gates ai-evals e2e smoke-auth logs logs-db logs-api status doctor preflight openapi openapi-check sdks _sdks_generate sdks-check sdks-test manifest-contract-check publish-sdks-py publish-sdks-ts cli-build cli-test cli-check publish-cli mcp-build mcp-test mcp-live-test publish-mcp audit-sink-discipline billing-extraction-discipline catalog-domain-discipline bump version-check env-doc-check public-surface-check deployed-surface-check
 
 # Pre-flight: verify boot-required env vars are non-empty in .env before any
 # `docker compose` build (which takes 5-10 minutes on a cold cache only to crash
@@ -383,6 +383,16 @@ mcp-live-test: ## Run MCP live-contract tests against a running instance
 # `make publish-mcp` — manual user action; requires PyPI credentials outside CI.
 publish-mcp: ## Build + publish geolens-mcp to PyPI
 	cd mcp && uv build && uv publish
+
+# The dp04 gate checks a live tenant schema, so it needs the database and runs
+# in the full suite only. The lock-order tests that need one skip without it.
+backend-gates: env-test ## Run the structural backend checks (no database needed)
+	set -a; . ./.env.test; set +a; cd backend && uv run pytest -q -n auto \
+		$$(ls tests/test_*structural*.py | grep -v test_dp04_) \
+		tests/test_layering.py tests/test_standards_layering.py \
+		tests/test_migration_upgrade_contract.py tests/test_feature_lock_order_1847.py
+	python3 backend/tests/finding_markers.py
+	python3 backend/tests/wait_reasons.py
 
 # Invariant: log_action() is called only by DefaultAuditSink.emit(); every
 # emit site routes through audit_emit(session, AuditEvent(...)).

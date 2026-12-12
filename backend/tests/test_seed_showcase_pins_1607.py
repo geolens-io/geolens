@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 import subprocess
 import sys
 
@@ -84,6 +85,18 @@ def test_pinned_map_names_are_the_ones_the_examples_address_by_id():
         "Cambridge Open Data: Land and Zoning in Numbers",
         "Cambridge Open Data: Street Tree Operations",
     )
+
+
+def test_the_showcase_smoke_names_maps_the_seeder_describes():
+    """The smoke skips on an unseeded stack, so CI never sees a stale name in it."""
+    smoke = repo_root(__file__) / "e2e" / "showcase-smoke-shared.ts"
+    lists = re.findall(
+        r"SHOWCASE_MAP_NAMES = \[(.*?)\]", smoke.read_text(encoding="utf-8"), re.S
+    )
+    names = {m[1] for block in lists for m in re.findall(r"""(['"])(.+?)\1""", block)}
+
+    assert len(lists) == 2 and names
+    assert names <= set(seeder.MAP_DESCRIPTIONS)
 
 
 def test_the_cambridge_dashboard_pins_match_the_cambridge_module():

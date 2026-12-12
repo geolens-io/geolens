@@ -1,7 +1,17 @@
 import { test, expect } from './helpers/session';
+import { deleteDataset } from './helpers/catalog';
 import path from 'path';
 
 test.describe('Upload Flow', () => {
+  let importedId: string | undefined;
+
+  test.afterEach(async () => {
+    if (!importedId) return;
+    const id = importedId;
+    importedId = undefined;
+    expect(await deleteDataset(id, 'sample')).toBe(true);
+  });
+
   test('upload file, see preview, commit ingestion', async ({ page }) => {
     test.slow();
 
@@ -38,9 +48,10 @@ test.describe('Upload Flow', () => {
     await expect(page.getByText('Importing 1 file', { exact: true })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByRole('link', { name: 'Open dataset' })).toBeVisible({
-      timeout: 30_000,
-    });
+    const openDataset = page.getByRole('link', { name: 'Open dataset' });
+    await expect(openDataset).toBeVisible({ timeout: 30_000 });
+    importedId = (await openDataset.getAttribute('href'))?.split('/').pop();
+    expect(importedId).toBeTruthy();
   });
 
   // A tab switch must not unmount UploadForm and drop
