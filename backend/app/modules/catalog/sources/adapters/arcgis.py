@@ -26,6 +26,7 @@ from app.modules.catalog.sources.layer_types import (
     arcgis_probe_layers,
     reject_unsupported_arcgis_type,
 )
+from app.platform.origin_probe import build_arcgis_count_query_url
 from app.platform.probe_bounds import bounded_probe_read
 from app.platform.security import SSRFError, same_origin
 from app.platform.service_auth import refuse_credential_over_http
@@ -648,36 +649,6 @@ async def enrich_arcgis_feature_counts(
     return enriched + [
         {**layer, "feature_count": None} for layer in layers[_COUNTED_LAYER_LIMIT:]
     ]
-
-
-def build_arcgis_count_query_url(layer_url: str, query_token: str | None = None) -> str:
-    """The bounded count query for one FeatureServer layer.
-
-    *query_token* is the pre-10.5.1 fallback only. On the header transport
-    it is ``None``, so the returned URL carries no credential (it is logged
-    at INFO by httpx, recorded by proxies, and echoed in error bodies).
-
-    ``<layer>/query?where=1=1&returnCountOnly=true&f=json`` exercises the
-    same QUERY operation ``build_gdal_source`` uses, so a probe that
-    succeeds here means the worker's own read will too; a deployment can
-    serve layer metadata while gating ``/query``. This is the one producer
-    of that URL; ``enrich_arcgis_feature_counts`` and the health probe both
-    call it.
-    """
-    # A stored origin_uri is provenance, not a curated endpoint — it may carry
-    # a query, fragment, or trailing /query. Strip all three first (like
-    # `normalize_arcgis_url`) so this doesn't compose `.../0?f=html/query?...`.
-    clean = urlparse(layer_url)._replace(query="", fragment="").geturl().rstrip("/")
-    if clean.lower().endswith("/query"):
-        clean = clean[: -len("/query")].rstrip("/")
-    params: dict[str, str] = {
-        "where": "1=1",
-        "returnCountOnly": "true",
-        "f": "json",
-    }
-    if query_token:
-        params["token"] = query_token
-    return f"{clean}/query?{urlencode(params)}"
 
 
 def build_arcgis_id_query_url(layer_url: str, query_token: str | None = None) -> str:

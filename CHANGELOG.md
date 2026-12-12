@@ -22,7 +22,8 @@ and releases use semantic versioning.
 - A dataset page shared in chat or on social media shows the dataset's title and
   summary when the dataset is public, as map and story pages already did. With
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
-  covers column meanings, aggregates, maps, stories and the MCP server.
+  covers column meanings, aggregates, maps, stories and the MCP server. Every
+  page links to `/llms.txt` at the top of its `<head>`.
 
 ### Changed
 
@@ -34,6 +35,15 @@ and releases use semantic versioning.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
+- A failed refresh updates the dataset's source health. A web service, STAC
+  catalog or SQL Server table that stopped answering used to stay "Healthy"
+  beside a new "Last checked" time, or keep its old time. It now reads
+  "Inaccessible" with the reason, or "Missing" when a service answers that the
+  data is gone. A failure on GeoLens's side, such as its outbound policy, leaves
+  the status alone.
+- Checking an ArcGIS source reads any error the service returns as
+  "Inaccessible". A removed service answers HTTP 200 with the error inside, and
+  the check called that healthy.
 
 ## [1.37.0] - 2026-12-12
 

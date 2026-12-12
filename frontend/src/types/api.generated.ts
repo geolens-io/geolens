@@ -10566,7 +10566,7 @@ export interface components {
             last_checked_at?: string | null;
             /**
              * Source Health
-             * @description healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an origin kind with nothing to probe. A refresh that couldn't reach a remote service or STAC catalog keeps the earlier value.
+             * @description healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an origin kind with nothing to probe. Set by a source check and by every refresh that reached a verdict, a failed one included.
              * @default unknown
              */
             source_health: string;

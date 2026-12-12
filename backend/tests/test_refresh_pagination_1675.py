@@ -24,6 +24,7 @@ from app.platform.refresh.verification import (
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.jobs.models import IngestJob
 from app.platform.dataset_origin import KEEP, BoundPointer, SourceBinding, restamp
+from app.platform.origin_probe import HEALTHY, OriginProbeResult
 from app.processing.ingest import tasks_vector
 from app.processing.ingest.tasks_arcgis import _ARCGIS_GDAL_GET_URL_MAX_BYTES
 from app.processing.ingest.tasks_reupload import (
@@ -36,6 +37,16 @@ from app.processing.ingest.tasks_reupload import (
 
 from tests.factories import create_dataset, get_user_id
 from tests.test_refresh_gate_1269 import _dispatch_harness, _runs_ordered
+
+
+@pytest.fixture(autouse=True)
+def _source_answers(monkeypatch):
+    """The source check that follows a failed fetch stays off the network."""
+    monkeypatch.setattr(
+        "app.processing.ingest.tasks_reupload.probe_service_origin",
+        AsyncMock(return_value=OriginProbeResult(HEALTHY)),
+    )
+
 
 _ARCGIS_BASE = "https://services.example.com/arcgis/rest/services/Big/FeatureServer"
 

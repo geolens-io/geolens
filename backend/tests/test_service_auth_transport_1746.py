@@ -9132,7 +9132,7 @@ class TestAdapterProbeReadsAreBounded:
       docstring.
     - `platform/storage/remote_quicklook.py`'s `_draw`: the same internal
       Titiler, asked for a preview no larger than 512 px, with no credential.
-    - `catalog/sources/origin_probe.py`'s `probe_remote_uri`/
+    - `platform/origin_probe.py`'s `probe_remote_uri`/
       `fetch_json_document`: neither attaches a credential header; both
       already run under their own doubled hard deadline and (for the JSON
       fetch) accumulate into a `bytearray` the caller bounds separately.
@@ -9246,9 +9246,9 @@ class TestAdapterProbeReadsAreBounded:
             ("app.modules.catalog.sources.cog_info", "fetch_cog_info", "get"),
             ("app.modules.catalog.sources.cog_info", "fetch_cog_header", "get"),
             ("app.platform.storage.remote_quicklook", "_draw", "get"),
-            ("app.modules.catalog.sources.origin_probe", "probe_remote_uri", "stream"),
+            ("app.platform.origin_probe", "probe_remote_uri", "stream"),
             (
-                "app.modules.catalog.sources.origin_probe",
+                "app.platform.origin_probe",
                 "fetch_json_document",
                 "stream",
             ),

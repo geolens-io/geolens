@@ -320,25 +320,11 @@ describe('SourcePanel', () => {
     expect(screen.queryByText('Safe source pointer')).not.toBeInTheDocument();
   });
 
-  it('explains when an unchecked source health is evaluated', () => {
-    render(
-      <SourcePanel
-        dataset={makeDataset({
-          source_health: 'unknown',
-          origin: 'postgis',
-        })}
-      />,
-    );
+  it.each(['postgis', 'stac', 'service', 'database'] as const)('explains when an unchecked %s source is checked', (origin) => {
+    render(<SourcePanel dataset={makeDataset({ source_health: 'unknown', origin })} />);
 
     expect(screen.getByText('Not checked')).toBeInTheDocument();
     expect(screen.getByText('Checked when the source is refreshed.')).toBeInTheDocument();
-  });
-
-  it('does not promise a health check for a service source', () => {
-    render(<SourcePanel dataset={makeDataset({ source_health: 'unknown', origin: 'service' })} />);
-
-    expect(screen.getByText('Not checked')).toBeInTheDocument();
-    expect(screen.queryByText('Checked when the source is refreshed.')).not.toBeInTheDocument();
   });
 
   it('renders refresh run history distinctly from source version history', () => {

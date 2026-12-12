@@ -44,3 +44,9 @@ def test_each_named_api_path_is_a_route(text: str, named: str) -> None:
 
 def test_the_page_text_links_llms_txt() -> None:
     assert 'href="/llms.txt"' in _page_text()
+
+
+def test_a_script_reading_only_the_first_lines_finds_llms_txt() -> None:
+    """30 lines of ``curl -i`` are the response headers and the page's start."""
+    start = (FRONTEND / "index.html").read_text().splitlines()[:10]
+    assert any('href="/llms.txt"' in line for line in start)

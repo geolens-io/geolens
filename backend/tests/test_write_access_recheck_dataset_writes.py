@@ -32,7 +32,7 @@ from app.modules.catalog.datasets.domain.models import (
     RecordTranslation,
 )
 from app.modules.catalog.records import router as records_router
-from app.modules.catalog.sources.origin_probe import HEALTHY, OriginProbeResult
+from app.platform.origin_probe import HEALTHY, OriginProbeResult
 from app.platform.extensions import get_catalog_port
 from tests.factories import create_dataset
 from tests.test_source_health_1222 import _stac_dataset

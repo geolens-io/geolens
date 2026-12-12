@@ -30,7 +30,7 @@ from app.modules.catalog.sources.cog_info import (
     fetch_cog_header,
     reconcile_epsg,
 )
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     BLOCKED_BY_POLICY,
     MISSING,
     fetch_json_document,

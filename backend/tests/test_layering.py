@@ -1389,7 +1389,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # protocol.
     "backend/app/modules/catalog/sources/arcgis_signin.py": 1130,
     # ArcGIS identity enumeration and bounded verification share this adapter.
-    "backend/app/modules/catalog/sources/adapters/arcgis.py": 1084,
+    "backend/app/modules/catalog/sources/adapters/arcgis.py": 1055,
     # Source API router debt; each credential door judges its URL's scheme in
     # place. Split discovery, preview and dispatch endpoints before raising further.
     "backend/app/modules/catalog/sources/router.py": 1730,
@@ -1440,8 +1440,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # that lets a refresh or file re-upload of unchanged data publish nothing,
     # the rebuild of geometry from the columns a dataset's was built from, the
     # task names that keep earlier workers off newer replacements, and the
-    # refusal of a replacement over a registered table.
-    "backend/app/processing/ingest/tasks_reupload.py": 2082,
+    # refusal of a replacement over a registered table, and the source check that
+    # follows a failed fetch.
+    "backend/app/processing/ingest/tasks_reupload.py": 2124,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1505,7 +1506,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.
-    "backend/app/processing/ingest/tasks_postgis_refresh.py": 737,
+    "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
     "backend/app/modules/catalog/datasets/domain/schemas.py": 2082,
     # Records, datasets and their grant, translation and attribute children map

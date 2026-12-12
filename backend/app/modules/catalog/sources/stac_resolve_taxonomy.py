@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     BLOCKED_BY_POLICY,
     INACCESSIBLE,
     ITEM_WITHDRAWN,

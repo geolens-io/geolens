@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.service_tokens import ServiceCredential
-from app.modules.catalog.sources.origin_probe import MISSING, fetch_json_document
+from app.platform.origin_probe import MISSING, fetch_json_document
 from app.modules.catalog.sources.stac_resolve_asset_gate import _resolve_from_item
 from app.modules.catalog.sources.stac_resolve_identity import (
     _search_root_and_item_id,

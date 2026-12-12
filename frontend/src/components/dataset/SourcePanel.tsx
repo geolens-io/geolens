@@ -111,9 +111,6 @@ const HEALTH_DETAILS = new Set<HealthDetail>([
 
 const MAX_REFRESH_HISTORY_LIMIT = 200;
 
-// Service refreshes leave health unset, so only these origins get a verdict from a refresh.
-const HEALTH_CHECKED_ON_REFRESH: ReadonlySet<string> = new Set(['postgis', 'stac']);
-
 const healthClasses: Record<SourceHealth, string> = {
   healthy: semanticBadgeColors.success,
   missing: semanticBadgeColors.destructive,
@@ -869,7 +866,7 @@ export function SourcePanel({
     : null;
   const healthNote =
     translatedHealthDetail ??
-    (health === 'unknown' && origin != null && HEALTH_CHECKED_ON_REFRESH.has(origin)
+    (health === 'unknown' && origin != null && REFRESHABLE_ORIGINS.has(origin)
       ? t('sourcePanel.healthUnknownHint')
       : null);
   // Health, freshness, drift and scheduled sync describe a remote source; an uploaded or drawn dataset has none.

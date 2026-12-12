@@ -44,6 +44,13 @@ from app.platform.dataset_origin import (
     read_source,
     restamp,
 )
+from app.platform.origin_probe import (
+    BLOCKED_BY_POLICY,
+    MISSING,
+    NETWORK_ERROR,
+    NOT_FOUND,
+    TIMEOUT,
+)
 from app.platform.refresh.credentials import (
     CredentialExpiredError,
     CredentialStoreUnavailable,
@@ -70,20 +77,9 @@ from app.processing.ingest.tasks_common import (
 
 logger = structlog.get_logger(__name__)
 
-# ADR-002's stored source_health values, retyped rather than imported because
-# processing/ may not import app.modules.catalog
-# (test_no_processing_imports_catalog). test_stac_refresh_1266 asserts them
-# against the probe's own vocabulary.
-_MISSING = "missing"
-# The two `missing` details this strategy can receive, mirrored for the same
-# reason: they select which diagnosis the run reports.
-_ITEM_WITHDRAWN = "item_withdrawn"
-_NOT_FOUND = "not_found"
-# An `inaccessible` detail, mirrored for the same reason as the two above: it
-# selects the refusal diagnosis instead of the generic unreachable one.
-_BLOCKED_BY_POLICY = "blocked_by_policy"
-# The resolver's refusal of an asset whose CRS it can't identify, mirrored
-# for the same reason: it selects its own message.
+# The resolver's refusal of an asset whose CRS it can't identify, retyped
+# because processing/ may not import app.modules.catalog
+# (test_no_processing_imports_catalog). It selects its own message.
 _CRS_UNIDENTIFIED = "crs_unidentified"
 
 _ERROR_CODE_MISSING = "source_missing"
@@ -124,8 +120,8 @@ class StacRefreshError(Exception):
         self.health = health
         self.detail = detail
         # Whether an outbound attempt reached the publisher, apart from the
-        # verdict: a 5xx/401 establishes nothing about where the asset is
-        # (health stays None) but is still a contact `last_checked_at` should
+        # verdict: a refusal of GeoLens's own after the publisher answered
+        # carries no verdict but is still a contact `last_checked_at` should
         # date. False by default, so a failure raised before any request
         # cannot date a contact that never happened.
         self.contacted = contacted
@@ -229,27 +225,27 @@ def _stac_source(origin_ref: Any) -> StacSource:
 def _failure_for(resolution: Any) -> StacRefreshError:
     """The refusal a resolution that found nothing turns into.
 
-    ``missing`` is the only verdict that says something about the origin and
-    so the only one that writes health: the item answered 404/410 and the
-    re-search didn't produce it elsewhere. Everything else (timeout, 5xx,
-    401/403, a non-STAC body) is inconclusive and passes ``health=None``,
-    leaving the last conclusive observation as-is. Reporting a live dataset
-    as missing on one timeout is worse than reporting nothing.
+    ``missing`` is the one conclusive verdict: the item answered 404/410 and
+    the re-search didn't produce it elsewhere. A publisher that couldn't be
+    reached or read (timeout, 5xx, 401/403, a non-STAC body) is
+    ``inaccessible``, which says GeoLens couldn't tell. GeoLens's own refusals
+    (its outbound policy, a CRS it can't identify, a binding it can't verify)
+    aren't about the publisher, so they pass ``health=None``.
     """
-    if resolution.health == _MISSING:
+    if resolution.health == MISSING:
         # Missing-shaped but not the same thing: the item is gone from the
         # catalog (`item_withdrawn`), or the item is fine and the asset is
         # gone from it (`not_found`). `detail` carries which.
         return StacRefreshError(
             _ASSET_REMOVED_MESSAGE
-            if resolution.detail == _NOT_FOUND
+            if resolution.detail == NOT_FOUND
             else _WITHDRAWN_MESSAGE,
             error_code=_ERROR_CODE_MISSING,
             health=resolution.health,
             detail=resolution.detail,
             contacted=resolution.contacted,
         )
-    if resolution.detail == _BLOCKED_BY_POLICY:
+    if resolution.detail == BLOCKED_BY_POLICY:
         # The policy refuses the same address every time, so retrying can't help.
         return StacRefreshError(
             _BLOCKED_BY_POLICY_MESSAGE,
@@ -267,11 +263,14 @@ def _failure_for(resolution: Any) -> StacRefreshError:
             detail=None,
             contacted=resolution.contacted,
         )
+    # A catalog name that doesn't resolve sends no request either, and is still
+    # the publisher's failure.
+    judged = resolution.contacted or resolution.detail in (NETWORK_ERROR, TIMEOUT)
     return StacRefreshError(
         _UNREACHABLE_MESSAGE,
         error_code=_ERROR_CODE_INACCESSIBLE,
-        health=None,
-        detail=None,
+        health=resolution.health if judged else None,
+        detail=resolution.detail if judged else None,
         contacted=resolution.contacted,
     )
 

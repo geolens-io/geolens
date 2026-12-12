@@ -466,9 +466,7 @@ def _install_stac_transport(
             transport=httpx.MockTransport(_handle), timeout=timeout
         )
 
-    monkeypatch.setattr(
-        "app.modules.catalog.sources.origin_probe.make_safe_client", _factory
-    )
+    monkeypatch.setattr("app.platform.origin_probe.make_safe_client", _factory)
 
 
 async def _stac_dataset(session, *, created_by: uuid.UUID) -> Dataset:
@@ -839,6 +837,9 @@ class TestLifecycleBraids:
         """A reviewed protected refresh succeeds, then an origin rebind refuses."""
         admin_id = await get_user_id(test_db_session, "admin")
         dataset = await _service_dataset(test_db_session, created_by=admin_id)
+        dataset.source_health = "inaccessible"
+        dataset.source_health_detail = "timeout"
+        await test_db_session.commit()
 
         secret = "tok-" + uuid.uuid4().hex
         async with _dispatch_harness() as task:
@@ -860,6 +861,12 @@ class TestLifecycleBraids:
             "source_count_unavailable",
             "empty_result",
         ]
+        # The fetch worked, so waiting for review doesn't leave the source down.
+        await test_db_session.refresh(dataset)
+        assert (dataset.source_health, dataset.source_health_detail) == (
+            "healthy",
+            None,
+        )
 
         retry_secret = "tok-" + uuid.uuid4().hex
         async with _dispatch_harness() as task:

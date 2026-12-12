@@ -60,7 +60,7 @@ from app.platform.security import SSRFError, validate_url_for_ssrf
 from app.modules.catalog.sources.schemas import service_credential_from_request
 from app.modules.catalog.sources.stac_resolve import states_verifiable_identity
 from app.platform.service_auth import credential_over_http_or_422, wire_credential
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     AUTH_CHALLENGE_DETAILS,
     probe_arcgis_origin,
     service_probe_target,

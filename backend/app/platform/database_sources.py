@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.core.config_database_sources import DatabaseConnection
 from app.core.url_redaction import redact_odbc_credentials, scrub_secret_value
 from app.platform.gdal_env import gdal_database_safe_env
+from app.platform.origin_probe import NETWORK_ERROR, TIMEOUT, UNEXPECTED_STATUS
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -46,7 +47,13 @@ _CONNECT_FAILURE = "Unable to initialize connection"
 
 
 class DatabaseSourceError(Exception):
-    """A read failed. The message names the connection and nothing else."""
+    """A read failed. The message names the connection and nothing else.
+
+    ``health_detail`` is what the failure says about the source, as a member of
+    ``origin_probe.DETAIL_CODES``, or None when it says nothing.
+    """
+
+    health_detail: str | None = None
 
     def __init__(self, connection: str, message: str) -> None:
         super().__init__(message)
@@ -61,6 +68,8 @@ class UnknownDatabaseConnectionError(DatabaseSourceError):
 
 
 class DatabaseConnectError(DatabaseSourceError):
+    health_detail = NETWORK_ERROR
+
     def __init__(self, connection: str) -> None:
         super().__init__(
             connection,
@@ -69,6 +78,8 @@ class DatabaseConnectError(DatabaseSourceError):
 
 
 class DatabaseReadTimeoutError(DatabaseSourceError):
+    health_detail = TIMEOUT
+
     def __init__(self, connection: str, seconds: float) -> None:
         super().__init__(
             connection,
@@ -78,6 +89,9 @@ class DatabaseReadTimeoutError(DatabaseSourceError):
 
 
 class DatabaseTableError(DatabaseSourceError):
+    # SQL Server gives a missing table and an unreadable one the same answer.
+    health_detail = UNEXPECTED_STATUS
+
     def __init__(self, connection: str) -> None:
         super().__init__(
             connection,

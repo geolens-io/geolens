@@ -41,7 +41,7 @@ from app.core.dependencies import get_db
 from app.modules.catalog.write_recheck import hold_caller_row, recheck_after_locks
 from app.platform.catalog_locks import admit_vrt_mutation
 from app.platform.extensions import get_catalog_port, get_permission_extension
-from app.modules.catalog.sources.origin_probe import remote_asset_exists
+from app.platform.origin_probe import remote_asset_exists
 from app.platform.storage.titiler_url import resolve_storage_key
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE, FORBIDDEN_RESPONSE
 

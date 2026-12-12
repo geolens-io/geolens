@@ -39,7 +39,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.modules.catalog.datasets.api import router_refresh
 from app.modules.catalog.datasets.domain.schemas import DatasetRefreshRequest
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     AUTH_REQUIRED,
     HEALTHY,
     INACCESSIBLE,

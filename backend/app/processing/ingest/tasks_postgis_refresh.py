@@ -28,6 +28,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.db.feature_ids import TABLE_RELKINDS, VIEW_RELKIND_NAMES
 from app.core.db.sqlstate import sqlstate
 from app.core.db.tenant_session import tenant_task
+from app.platform import origin_probe
 from app.platform.catalog_locks import bump_tile_cache_version_atomic
 from app.platform.dataset_origin import (
     BoundPointer,
@@ -59,19 +60,15 @@ from app.processing.ingest.tasks_common import (
 
 logger = structlog.get_logger(__name__)
 
-# ADR-002's stored source_health values, retyped because processing/ may not
-# import app.modules.catalog; test_postgis_refresh_1265 asserts them against
-# the probe's vocabulary.
-_HEALTHY = "healthy"
-_MISSING = "missing"
-_INACCESSIBLE = "inaccessible"
-
-# Members of the probe's closed DETAIL_CODES set: dropped relation = resource
-# gone, revoked GRANT = access lost, dead connection = transport failing, the
-# distinctions the probe draws over HTTP.
-_NOT_FOUND = "not_found"
-_UNAUTHORIZED = "unauthorized"
-_NETWORK_ERROR = "network_error"
+# The shared probe's words, so a database verdict reads like an HTTP one:
+# dropped relation = resource gone, revoked GRANT = access lost, dead
+# connection = transport failing.
+_HEALTHY = origin_probe.HEALTHY
+_MISSING = origin_probe.MISSING
+_INACCESSIBLE = origin_probe.INACCESSIBLE
+_NOT_FOUND = origin_probe.NOT_FOUND
+_UNAUTHORIZED = origin_probe.UNAUTHORIZED
+_NETWORK_ERROR = origin_probe.NETWORK_ERROR
 
 _ERROR_CODE_MISSING = "source_missing"
 _ERROR_CODE_INACCESSIBLE = "source_inaccessible"
