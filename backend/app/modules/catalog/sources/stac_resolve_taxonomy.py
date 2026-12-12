@@ -120,9 +120,10 @@ _ASSET_UNUSABLE = StacResolution(INACCESSIBLE, UNAUTHORIZED, refusal=DECLINED)
 # against; declining beats composing a path under /search and hoping.
 _ASSET_UNADDRESSABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS, refusal=DECLINED)
 
-# "The publisher named a new asset and GeoLens could not read it." Item and
-# address are fine; inconclusive, so nothing adopted and a retry can succeed.
-_ASSET_UNREADABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS)
+# "The publisher named a new asset, its host serves it, and GeoLens could not
+# read it": Titiler failed, or it isn't a GeoTIFF. Nothing adopted, and a retry
+# can succeed.
+_ASSET_UNREADABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS, refusal=DECLINED)
 
 # "The publisher moved the asset somewhere GeoLens is not allowed to fetch."
 # A security property, not a health one: the tile path hands the stored href

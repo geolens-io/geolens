@@ -32,7 +32,7 @@ from app.modules.catalog.sources.cog_info import (
 )
 from app.platform.origin_probe import (
     BLOCKED_BY_POLICY,
-    MISSING,
+    HEALTHY,
     fetch_json_document,
     probe_remote_uri,
 )
@@ -291,14 +291,10 @@ async def _resolve_from_item(
         # re-describing. Carrying a key to the tiler is overlay work.
         metadata = await fetch_cog_info(href)
         if metadata is None or metadata.get("not_geotiff"):
-            # A 404/410 from the probe is conclusively gone, so keep that
-            # verdict rather than an inconclusive one. The pointer is not
-            # adopted either way.
-            if probed.health == MISSING:
+            # The probe says whether the asset's own host failed. The pointer
+            # is not adopted either way, since GeoLens could not read it.
+            if probed.health != HEALTHY:
                 return StacResolution(probed.health, probed.detail)
-            # Do not publish a pointer to an object GeoLens could not read;
-            # inconclusive, so the stored binding is unchanged and a retry
-            # can succeed.
             return _ASSET_UNREADABLE
         if metadata.get("crs_unidentified"):
             return _ASSET_CRS_UNIDENTIFIED

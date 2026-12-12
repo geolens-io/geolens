@@ -647,24 +647,29 @@ async def test_any_other_copy_is_left_as_copied(test_db_session, values):
 
 
 @pytest.mark.parametrize(
-    ("stderr", "message"),
+    ("stderr", "message", "health_detail"),
     [
         (
             "ERROR 1: Unable to initialize connection to the server for MSSQL:x",
             "Couldn't connect or sign in to the database connection 'gis'.",
+            "network_error",
         ),
         (
             "ERROR 1: Couldn't fetch requested layer 'dbo.parcels'!",
             "A table in the database connection 'gis' was not found or is not "
             "readable.",
+            "unexpected_status",
         ),
         (
             "ERROR 1: COPY statement failed.",
             "Copying the table from the database connection 'gis' failed.",
+            None,
         ),
     ],
 )
-async def test_copy_failures_name_only_the_connection(monkeypatch, stderr, message):
+async def test_copy_failures_name_only_the_connection(
+    monkeypatch, stderr, message, health_detail
+):
     monkeypatch.setattr(settings, "database_sources", {"gis": _connection()})
 
     async def _spawn(*argv, **kwargs):
@@ -687,6 +692,7 @@ async def test_copy_failures_name_only_the_connection(monkeypatch, stderr, messa
             srid=2263,
         )
     assert str(raised.value) == message
+    assert raised.value.health_detail == health_detail
 
 
 @pytest.mark.parametrize(("schema", "table"), [("dbo", "a.b"), ("-x", "t")])

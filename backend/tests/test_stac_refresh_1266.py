@@ -505,7 +505,6 @@ def test_only_the_publishers_failures_are_a_verdict_on_the_catalog() -> None:
         "_WITHDRAWN": "missing",
         "_ASSET_GONE": "missing",
         "_SEARCH_UNUSABLE": "inaccessible",
-        "_ASSET_UNREADABLE": "inaccessible",
         "_NOT_THIS_ITEM": "inaccessible",
         "_NOT_AN_ITEM": "inaccessible",
         "_UNVERIFIABLE": None,
@@ -513,6 +512,7 @@ def test_only_the_publishers_failures_are_a_verdict_on_the_catalog() -> None:
         "_ASSET_CRS_UNIDENTIFIED": None,
         "_ASSET_UNIDENTIFIED": None,
         "_ASSET_UNUSABLE": None,
+        "_ASSET_UNREADABLE": None,
         "_ASSET_UNADDRESSABLE": None,
     }
 
@@ -1808,22 +1808,31 @@ class TestResolution:
         # held, dead as it is — the next refresh searches again.
         assert result.item_href == _ITEM
 
+    @pytest.mark.parametrize(
+        ("asset_status", "read", "verdict"),
+        [
+            (206, None, (None, None)),
+            (206, {"not_geotiff": True}, (None, None)),
+            (503, None, ("inaccessible", "server_error")),
+        ],
+        ids=["Titiler failed", "not a GeoTIFF", "the asset's host failed"],
+    )
     async def test_a_moved_asset_that_cannot_be_read_is_not_adopted(
-        self, stac_transport, monkeypatch
+        self, stac_transport, monkeypatch, asset_status, read, verdict
     ) -> None:
         """A publisher's document saying where the
-        asset is, is not the same fact as that asset being openable. Same
-        discipline as the raster replace path's read-back of its own COG."""
+        asset is, is not the same fact as that asset being openable. Only a
+        host that didn't serve it is a verdict on the publisher."""
         install, _ = stac_transport
         install(
             {
                 _ITEM: (200, _item_doc(asset_href=_MOVED_ASSET)),
-                _MOVED_ASSET: (206, None),
+                _MOVED_ASSET: (asset_status, None),
             }
         )
 
         async def _unreadable(url: str):
-            return None
+            return read
 
         monkeypatch.setattr(
             "app.modules.catalog.sources.stac_resolve_asset_gate.fetch_cog_info",
@@ -1833,7 +1842,8 @@ class TestResolution:
             item_href=_ITEM, collection_id="scenes", asset_href=_ASSET
         )
         assert not result.resolved
-        assert result.health == "inaccessible"
+        failure = tasks_stac_refresh._failure_for(result)
+        assert (failure.health, failure.detail) == verdict
 
     async def test_an_unchanged_asset_is_not_re_read_from_titiler(
         self, stac_transport, cog_info

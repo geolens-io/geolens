@@ -39,6 +39,10 @@ pytestmark = pytest.mark.anyio
 _TABLE = TableGeometry(column="shape", srid=2263, mixed=False)
 
 
+class _PublishFailed(Exception):
+    """What a test raises once the table has been copied."""
+
+
 @pytest.fixture
 def source(monkeypatch):
     """Make the source answer ``respond(request)``, and record what it was asked."""
@@ -72,9 +76,17 @@ def _raises(exc: Exception):
 
 
 async def _service_refresh(
-    session, monkeypatch, *, kind: str = "wfs", token: str | None = None, spawns=True
+    session,
+    monkeypatch,
+    *,
+    kind: str = "wfs",
+    token: str | None = None,
+    spawns=True,
+    fetched=False,
+    stored=("healthy", None),
 ) -> Dataset:
-    """Refresh a healthy service dataset whose fetch fails, and reload it."""
+    """Refresh a service dataset and reload it. The fetch fails, or with
+    ``fetched`` the publish that follows it does."""
     admin_id = await get_user_id(session, "admin")
     arcgis = kind == "arcgis_featureserver"
     service = f"https://svc.test/{uuid.uuid4().hex}"
@@ -87,7 +99,7 @@ async def _service_refresh(
         ),
         contacted_at=None,
         refreshed_at=KEEP,
-        health=("healthy", None),
+        health=stored,
     )
     job = IngestJob(
         dataset_id=dataset.id,
@@ -111,7 +123,8 @@ async def _service_refresh(
     async def fetch_fails(*_args, on_spawn=None, **_kwargs):
         if spawns and on_spawn is not None:
             on_spawn()
-        raise RuntimeError("the fetch failed")
+        if not fetched:
+            raise RuntimeError("the fetch failed")
 
     monkeypatch.setattr(
         "app.platform.security.validate_url_for_ssrf", AsyncMock(return_value=None)
@@ -129,7 +142,12 @@ async def _service_refresh(
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr("app.processing.ingest.ogr.run_ogr2ogr_service", fetch_fails)
-    with pytest.raises(RuntimeError, match="the fetch failed"):
+    monkeypatch.setattr(
+        "app.processing.ingest.tasks_reupload._ServiceReupload.stage",
+        AsyncMock(side_effect=RuntimeError("the publish failed")),
+    )
+    expected = "the publish failed" if fetched else "the fetch failed"
+    with pytest.raises(RuntimeError, match=expected):
         await reupload_service.__wrapped__(  # type: ignore[attr-defined]
             job_id=str(job.id),
             dataset_id=str(dataset.id),
@@ -185,6 +203,32 @@ async def test_a_failure_of_geolens_own_leaves_an_answering_service_healthy(
     assert (dataset.source_health, dataset.source_health_detail) == ("healthy", None)
 
 
+async def test_a_publish_that_fails_after_a_good_fetch_still_clears_the_verdict(
+    test_db_session, monkeypatch, source
+) -> None:
+    asked = source(_status(503))
+    dataset = await _service_refresh(
+        test_db_session,
+        monkeypatch,
+        fetched=True,
+        stored=("inaccessible", "timeout"),
+    )
+    assert asked == []
+    assert (dataset.source_health, dataset.source_health_detail) == ("healthy", None)
+
+
+async def test_a_check_that_breaks_never_hides_why_the_fetch_failed(
+    test_db_session, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "app.processing.ingest.tasks_reupload.probe_service_origin",
+        AsyncMock(side_effect=RuntimeError("the check broke")),
+    )
+    dataset = await _service_refresh(test_db_session, monkeypatch)
+    assert dataset.source_health == "healthy"
+    assert dataset.last_checked_at is not None
+
+
 async def test_a_source_the_policy_refuses_keeps_its_verdict(
     test_db_session, monkeypatch, source
 ) -> None:
@@ -215,8 +259,10 @@ async def test_a_fetch_that_never_left_geolens_asks_the_source_nothing(
     assert dataset.last_checked_at is None
 
 
-async def _database_refresh(session, monkeypatch, *, probe, copy=None) -> Dataset:
-    """Refresh a healthy database dataset whose reads end in ``probe`` and ``copy``."""
+async def _database_refresh(
+    session, monkeypatch, *, probe, copy=None, stored=("healthy", None)
+) -> Dataset:
+    """Refresh a database dataset whose reads end in ``probe`` and ``copy``."""
     admin_id = await get_user_id(session, "admin")
     dataset = await create_dataset(
         session, created_by=admin_id, source_format="database"
@@ -226,7 +272,7 @@ async def _database_refresh(session, monkeypatch, *, probe, copy=None) -> Datase
         SourceBinding.database("gis", schema="dbo", table=f"t_{uuid.uuid4().hex}"),
         contacted_at=None,
         refreshed_at=KEEP,
-        health=("healthy", None),
+        health=stored,
     )
     job = IngestJob(
         dataset_id=dataset.id,
@@ -248,7 +294,7 @@ async def _database_refresh(session, monkeypatch, *, probe, copy=None) -> Datase
             user_id=str(admin_id),
             attempt_id=str(job.attempt_id),
         )
-    except IngestionError:
+    except (IngestionError, _PublishFailed):
         pass
     await session.refresh(job)
     assert job.status == "failed"
@@ -307,6 +353,24 @@ async def test_a_copy_that_fails_without_naming_the_source_asks_it_again(
     )
     assert (dataset.source_health, dataset.source_health_detail) == expected
     assert dataset.last_checked_at is not None
+
+
+async def test_a_table_that_was_copied_clears_the_verdict_before_it_publishes(
+    test_db_session, monkeypatch
+) -> None:
+    monkeypatch.setattr(tasks_database, "_live_geometry_types", AsyncMock())
+    monkeypatch.setattr(tasks_database, "_table_row_count", AsyncMock(return_value=-1))
+    monkeypatch.setattr(
+        tasks_database._DatabaseRefresh, "stage", AsyncMock(side_effect=_PublishFailed)
+    )
+    dataset = await _database_refresh(
+        test_db_session,
+        monkeypatch,
+        probe=AsyncMock(return_value=_TABLE),
+        copy=AsyncMock(return_value=0),
+        stored=("inaccessible", "timeout"),
+    )
+    assert (dataset.source_health, dataset.source_health_detail) == ("healthy", None)
 
 
 async def test_a_connection_the_operator_removed_says_nothing_about_the_source(
