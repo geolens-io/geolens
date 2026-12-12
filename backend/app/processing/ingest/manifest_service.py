@@ -95,7 +95,7 @@ from app.processing.ingest.manifest_reservation import (
 )
 from app.processing.ingest.publication import WriteAccessRevoked
 from app.processing.ingest.manifest_sharing_update import (
-    held_run_waits,
+    needs_import,
     update_sharing,
 )
 from app.processing.ingest.manifest_schemas import (
@@ -1372,13 +1372,13 @@ async def _answer_completed(
 ) -> ManifestApplyEntryResult | None:
     """Answer an entry whose data matches its key's last import: unchanged,
     or with ``sharing_only`` its new sharing published without importing the
-    data again. None when it must be queued as an update instead, because a
-    run of the key is held for review."""
+    data again. None when it must be queued as an update instead
+    (``needs_import``)."""
     if existing_dataset is None:
         raise _key_not_owned()
     await _admit_key_dataset(db, existing_dataset, user)
     if sharing_only and fields is not None:
-        if await held_run_waits(db, dataset.key, completed_job):
+        if await needs_import(db, dataset.key, completed_job, existing_dataset):
             return None
         return await update_sharing(
             db,

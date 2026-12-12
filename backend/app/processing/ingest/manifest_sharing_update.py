@@ -1,8 +1,9 @@
 """A version 2 republish whose entry changes only its dataset's sharing.
 
-The dataset keeps its data. The apply decides the entry's visibility and
-groups as an update's does, then publishes them itself, in one transaction,
-through the step a replacement's worker ends with
+The dataset keeps its data, which must still be what its key's last publish
+left; otherwise the entry is queued as an update. The apply decides the
+entry's visibility and groups as an update's does, then publishes them itself,
+in one transaction, through the step a replacement's worker ends with
 (``apply_manifest_replacement``) and the checks that worker makes before it.
 """
 
@@ -20,12 +21,13 @@ from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.jobs import ledger
 from app.platform.jobs.models import ADMITTED_CAPABILITY_METADATA_KEY, IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
+from app.platform.refresh.service import DatasetBusyError
 from app.processing.embeddings.helpers import defer_embedding
 from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
+    changed_since_publish,
     check_job_capabilities,
     granted_now,
-    keep_tile_cache_baseline,
     note_more_visible,
     note_raced_warnings,
     refuse_a_share_its_job_refuses,
@@ -51,7 +53,21 @@ SHARING_CHANGED = (
 )
 
 
-async def held_run_waits(db: AsyncSession, key: str, completed_job: IngestJob) -> bool:
+async def needs_import(
+    db: AsyncSession, key: str, completed_job: IngestJob, existing: Any
+) -> bool:
+    """Whether an entry that changes only sharing must import its data too,
+    because the dataset isn't known to hold what ``completed_job``, the last
+    publish of ``key``, left, or a run of the key is held for review.
+
+    The new sharing was chosen for the entry's data, and what replaced that
+    data, such as a restored version, can hold more than the entry shares."""
+    if await changed_since_publish(db, completed_job, existing) is not False:
+        return True
+    return await _held_run_waits(db, key, completed_job)
+
+
+async def _held_run_waits(db: AsyncSession, key: str, completed_job: IngestJob) -> bool:
     """Whether ``key`` has a run held for review since its last completed
     import. Accepting it later would publish the sharing it was held with,
     so an entry that changes only sharing is queued as a changed entry is."""
@@ -84,13 +100,17 @@ async def update_sharing(
     lock_rows: Callable[[], Awaitable[None]],
 ) -> ManifestApplyEntryResult:
     """Publish the visibility and groups of an entry whose data matches
-    ``completed_job``, the last import of its key, without importing it again.
+    ``completed_job``, the last publish of its key, without importing it
+    again.
 
-    The caller has admitted the key's owner. ``job_metadata`` builds what an
-    update's job would store as the entry stands, and ``lock_rows`` takes the
-    dataset's catalog rows and judges the caller again under them. The job is
-    created and completed in the transaction that publishes the sharing, so
-    a refusal or failure leaves neither. A dry run writes nothing. Commits.
+    The caller has admitted the key's owner and found that the entry needs no
+    import (``needs_import``). Raises ``DatasetBusyError`` when the dataset's
+    data changed before its rows were locked: applying again imports it.
+    ``job_metadata`` builds what an update's job would store as the entry
+    stands, and ``lock_rows`` takes the dataset's catalog rows and judges the
+    caller again under them. The job is created and completed in the
+    transaction that publishes the sharing, so a refusal or failure leaves
+    neither. A dry run writes nothing. Commits.
     """
     await check_job_capabilities(db, user, job_metadata())
     await decide_publication(db, fields, dataset, existing)
@@ -112,6 +132,12 @@ async def update_sharing(
     # Before the job is written: its foreign key takes the dataset's row too,
     # and would wait for a busy one with no lock timeout.
     await lock_rows()
+    # Refused, not queued as an update, which takes its run slot before these
+    # rows and could deadlock with a job that holds the slot and waits for them.
+    if await changed_since_publish(db, completed_job, existing) is not False:
+        raise DatasetBusyError(
+            "The dataset's data changed while its sharing was being published."
+        )
     # The record of this publish, which the next apply of the key compares
     # against, as it does a replacement's.
     job = ledger.create(
@@ -135,7 +161,6 @@ async def update_sharing(
     await apply_manifest_replacement(
         db, existing, job_id=str(job.id), user_id=str(user.id), user_metadata=metadata
     )
-    keep_tile_cache_baseline(job, completed_job)
     note_raced_warnings(fields, dataset, job)
     details: dict[str, object] = {"visibility": existing.record.visibility}
     if fields.groups is not None:

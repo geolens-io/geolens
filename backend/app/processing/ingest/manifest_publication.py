@@ -53,6 +53,7 @@ from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
     ManifestEntryRefused,
     append_job_warning,
+    changed_since_publish,
     check_job_capabilities,
     job_is_refused,
     load_submitter,
@@ -310,11 +311,13 @@ async def judge_update(
     dry_run: bool,
 ) -> None:
     """A version 2 update's capabilities, judged on the job ``metadata`` it
-    would queue, and A053 when the dataset was edited since the last publish."""
+    would queue, and A053 when the dataset's data changed since the last
+    publish."""
     if fields is None:
         return
     await check_job_capabilities(db, user, metadata)
-    fields.note_edits_since_publish(dataset, completed_job, existing, dry_run=dry_run)
+    if await changed_since_publish(db, completed_job, existing):
+        fields.note_edits_since_publish(dataset, existing, dry_run=dry_run)
 
 
 async def _replaced_dataset(
