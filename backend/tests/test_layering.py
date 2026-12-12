@@ -1244,7 +1244,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them.
         "backend/app/modules/catalog/maps/service_public.py": 1195,
         # Record assembly keeps one format and asset branch per record type.
-        "backend/app/modules/catalog/search/service_records.py": 663,
+        "backend/app/modules/catalog/search/service_records.py": 666,
         # Embedding resolution (and its connection release), the vector arm and the RRF
         # merge share one semantic-mode decision.
         "backend/app/modules/catalog/search/service_semantic.py": 606,
@@ -1507,7 +1507,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 737,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2073,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2082,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
@@ -1542,7 +1542,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # release and truncated-reply refusal around provider calls and SSE failures.
     "backend/app/processing/ai/service.py": 1016,
     # Record children share ownership, ordering and publication-version invariants.
-    "backend/app/modules/catalog/records/service.py": 871,
+    "backend/app/modules/catalog/records/service.py": 875,
     # Export formats and catalog feeds share visibility, lineage, raster-asset
     # presence and private-artifact authorization.
     "backend/app/modules/catalog/datasets/api/router_export.py": 1644,

@@ -296,6 +296,40 @@ async def test_get_dataset_collection_metadata(
     assert "application/json" in resp.headers["content-type"]
 
 
+@pytest.mark.anyio
+async def test_collection_links_its_downloads_details_and_license(
+    client: AsyncClient, test_db_session, public_dataset: Dataset
+):
+    """A client that starts at the collection can reach the bulk files."""
+    await test_db_session.execute(
+        text(
+            "INSERT INTO catalog.record_distributions"
+            " (record_id, distribution_type, format, url, title, media_type)"
+            " VALUES (:record, 'download', 'parquet', :url, 'GeoParquet Download',"
+            " 'application/vnd.apache.parquet')"
+        ),
+        {
+            "record": public_dataset.record_id,
+            "url": f"/datasets/{public_dataset.id}/export?format=parquet",
+        },
+    )
+    await test_db_session.execute(
+        text("UPDATE catalog.records SET license = 'CC-BY-4.0' WHERE id = :id"),
+        {"id": public_dataset.record_id},
+    )
+    await test_db_session.commit()
+
+    data = (await client.get(f"/collections/{public_dataset.id}")).json()
+
+    by_rel = {link["rel"]: link for link in data["links"]}
+    assert by_rel["enclosure"]["type"] == "application/vnd.apache.parquet"
+    assert by_rel["enclosure"]["href"].endswith(
+        f"/api/datasets/{public_dataset.id}/export?format=parquet"
+    )
+    assert by_rel["describedby"]["href"].endswith(f"/api/datasets/{public_dataset.id}")
+    assert data["license"] == "CC-BY-4.0"
+
+
 def _tiles_links(data: dict) -> list[dict]:
     return [link for link in data["links"] if link["rel"] == "tiles"]
 

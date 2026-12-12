@@ -8958,6 +8958,21 @@
             "description": "ISO 639-1 language code, e.g. en, fr",
             "title": "Language"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OGCLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.",
+            "title": "Links"
+          },
           "metadata_warnings": {
             "anyOf": [
               {
@@ -18803,6 +18818,18 @@
             ],
             "description": "Collection description.",
             "title": "Description"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The dataset's license, as its catalog record gives it.",
+            "title": "License"
           },
           "extent": {
             "anyOf": [

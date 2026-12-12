@@ -283,20 +283,24 @@ async def delete_keyword(
     await session.flush()
 
 
-async def record_publication_version(
+async def record_tile_versions(
     session: AsyncSession, record_id: uuid.UUID
-) -> int | None:
-    """The counter a stored tile template on this record is republished at.
+) -> tuple[int | None, int | None]:
+    """The publication and content versions a stored tile template on this
+    record is republished at.
 
     A distribution row is written once at ingest, so its stored vector
     template is rewritten at read time to name the dataset's current
-    publication version. None when the record has no dataset.
+    versions. Both are None when the record has no dataset.
     """
-    return (
+    row = (
         await session.execute(
-            select(Dataset.publication_version).where(Dataset.record_id == record_id)
+            select(Dataset.publication_version, Dataset.tile_cache_version).where(
+                Dataset.record_id == record_id
+            )
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+    return (None, None) if row is None else (row[0], row[1])
 
 
 async def list_distributions(

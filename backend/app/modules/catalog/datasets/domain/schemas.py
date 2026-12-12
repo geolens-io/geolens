@@ -32,6 +32,7 @@ from app.modules.catalog.sources.schemas import (
 )
 from app.platform.analysis_sql import MAX_SPATIAL_JOIN_FIELDS
 from app.platform.dataset_origin import OriginKind
+from app.standards.ogc.schemas import OGCLink
 
 # The shared rule, not a second copy of it. Every request
 # model carrying a service-credential token judges it by this one function.
@@ -681,6 +682,14 @@ class DatasetResponse(BaseModel):
     stac_extensions: list[str] | None = None
     language: str | None = Field(
         default=None, description="ISO 639-1 language code, e.g. en, fr"
+    )
+    links: list[OGCLink] | None = Field(
+        default=None,
+        description=(
+            "Where the data is: `enclosure` for each bulk download, `items` "
+            "for its features, `tiles` for its tile template, `collection` and "
+            "`alternate` for its OGC API pages. On the detail endpoint only."
+        ),
     )
     metadata_warnings: list[str] | None = Field(
         default=None,

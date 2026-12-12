@@ -263,6 +263,7 @@ jobs:
               - 'frontend/Dockerfile.dev'
               - 'frontend/docker-entrypoint.sh'
               - 'frontend/index.html'
+              - 'frontend/public/llms.txt'
               - 'frontend/public/theme-init.js'
               - 'frontend/src/types/api.ts'
               - 'frontend/src/lib/basemap-utils.ts'

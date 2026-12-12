@@ -370,28 +370,36 @@ class TestAStoredTemplateIsRepublishedAtTheCurrentCounter:
     """
 
     def test_the_auto_generated_vector_template_gains_the_counter(self):
-        url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf", 4)
+        url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf", 4, None)
         assert url == "/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4"
 
     def test_a_cluster_template_gains_it_too(self):
-        url = republished_tile_url("/tiles/clusters/data.roads/{z}/{x}/{y}.pbf", 4)
+        url = republished_tile_url(
+            "/tiles/clusters/data.roads/{z}/{x}/{y}.pbf", 4, None
+        )
         assert url.endswith("?pv=4")
 
     def test_a_stale_counter_on_the_row_is_replaced_not_repeated(self):
-        url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf?pv=1", 4)
+        url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf?pv=1", 4, None)
         assert url.count("pv=") == 1
         assert url.endswith("pv=4")
 
+    def test_the_content_version_rolls_too(self):
+        url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf?_v=2&pv=1", 4, 9)
+        assert url == "/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4&_v=9"
+
     def test_other_params_on_the_row_survive(self):
-        url = republished_tile_url("/tiles/data.roads/{z}/{x}/{y}.pbf?cols=name", 4)
+        url = republished_tile_url(
+            "/tiles/data.roads/{z}/{x}/{y}.pbf?cols=name", 4, None
+        )
         assert "cols=name" in url
         assert url.endswith("pv=4")
 
     def test_a_link_to_another_service_is_untouched(self):
         """Only our own tile routes are rewritten; an operator's URL is theirs."""
         other = "https://tiles.example.org/roads/{z}/{x}/{y}.pbf"
-        assert republished_tile_url(other, 4) == other
-        assert republished_tile_url("/datasets/x/export?format=gpkg", 4) == (
+        assert republished_tile_url(other, 4, None) == other
+        assert republished_tile_url("/datasets/x/export?format=gpkg", 4, None) == (
             "/datasets/x/export?format=gpkg"
         )
 
@@ -427,7 +435,7 @@ class TestTheDcatFeedRepublishesAStoredTemplate:
         )
 
         assert [e.url for e in entries] == [
-            "https://api.example.org/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4"
+            "https://api.example.org/tiles/data.roads/{z}/{x}/{y}.pbf?pv=4&_v=1"
         ]
 
 
@@ -465,13 +473,13 @@ class TestTheRecordDocumentRepublishesAStoredTemplate:
             before = await self._distribution_urls(
                 client, dataset.id, admin_auth_header
             )
-            assert any(u.endswith(".pbf?pv=0") for u in before), before
+            assert any(".pbf?pv=0&_v=" in u for u in before), before
 
             await _set_status(client, dataset.id, admin_auth_header, "internal")
             after = await self._distribution_urls(client, dataset.id, admin_auth_header)
 
-            assert any(u.endswith(".pbf?pv=1") for u in after), after
-            assert not any(u.endswith(".pbf?pv=0") for u in after), after
+            assert any(".pbf?pv=1&_v=" in u for u in after), after
+            assert not any(".pbf?pv=0&_v=" in u for u in after), after
         finally:
             await _drop_table(test_db_session, dataset.table_name)
 
@@ -526,13 +534,13 @@ class TestTheConnectEndpointRepublishesAStoredTemplate:
             await test_db_session.commit()
 
             before = await self._urls(client, dataset.record_id, admin_auth_header)
-            assert before["vector_tiles"].endswith(".pbf?pv=0"), before
+            assert ".pbf?pv=0&_v=" in before["vector_tiles"], before
             assert before["download"] == download_url
 
             await _set_status(client, dataset.id, admin_auth_header, "internal")
             after = await self._urls(client, dataset.record_id, admin_auth_header)
 
-            assert after["vector_tiles"].endswith(".pbf?pv=1"), after
+            assert ".pbf?pv=1&_v=" in after["vector_tiles"], after
             assert "pv=0" not in after["vector_tiles"]
             assert after["download"] == download_url
         finally:

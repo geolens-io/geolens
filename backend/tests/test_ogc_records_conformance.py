@@ -385,7 +385,8 @@ async def test_records_never_list_collection_records(
         types = {f["properties"]["type"] for f in body["features"]}
         assert "collection" not in types, params
         assert str(collection.id) not in {f["id"] for f in body["features"]}, params
-        assert body["numberMatched"] == len(body["features"]), params
+        # Other tests' records can fill the page of an unfiltered query.
+        assert min(body["numberMatched"], 100) == len(body["features"]), params
 
     resp = await client.get("/collections/datasets/items", params={"q": token})
     assert [f["id"] for f in resp.json()["features"]] == [str(dataset.id)]

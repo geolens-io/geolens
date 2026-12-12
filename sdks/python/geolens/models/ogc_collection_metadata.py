@@ -29,6 +29,7 @@ class OGCCollectionMetadata:
         title (str): Human-readable collection title.
         links (list[OGCLink]): Collection navigation links (self, items, queryables, etc.).
         description (None | str | Unset): Collection description.
+        license_ (None | str | Unset): The dataset's license, as its catalog record gives it.
         extent (None | OGCCollectionMetadataExtentType0 | Unset): Spatial and temporal extent (OGC API Features extent
             object).
         item_type (str | Unset): Type of items in the collection: 'feature' for vector feature collections, 'coverage'
@@ -40,6 +41,7 @@ class OGCCollectionMetadata:
     title: str
     links: list[OGCLink]
     description: None | str | Unset = UNSET
+    license_: None | str | Unset = UNSET
     extent: None | OGCCollectionMetadataExtentType0 | Unset = UNSET
     item_type: str | Unset = "feature"
     crs: list[str] | Unset = UNSET
@@ -64,6 +66,12 @@ class OGCCollectionMetadata:
             description = UNSET
         else:
             description = self.description
+
+        license_: None | str | Unset
+        if isinstance(self.license_, Unset):
+            license_ = UNSET
+        else:
+            license_ = self.license_
 
         extent: dict[str, Any] | None | Unset
         if isinstance(self.extent, Unset):
@@ -90,6 +98,8 @@ class OGCCollectionMetadata:
         )
         if description is not UNSET:
             field_dict["description"] = description
+        if license_ is not UNSET:
+            field_dict["license"] = license_
         if extent is not UNSET:
             field_dict["extent"] = extent
         if item_type is not UNSET:
@@ -127,6 +137,15 @@ class OGCCollectionMetadata:
 
         description = _parse_description(d.pop("description", UNSET))
 
+        def _parse_license_(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        license_ = _parse_license_(d.pop("license", UNSET))
+
         def _parse_extent(
             data: object,
         ) -> None | OGCCollectionMetadataExtentType0 | Unset:
@@ -155,6 +174,7 @@ class OGCCollectionMetadata:
             title=title,
             links=links,
             description=description,
+            license_=license_,
             extent=extent,
             item_type=item_type,
             crs=crs,

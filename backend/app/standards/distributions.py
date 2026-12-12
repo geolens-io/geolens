@@ -19,6 +19,7 @@ which is what STAC advertises for the same datasets.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -27,6 +28,7 @@ from app.core.pointcloud import POINTCLOUD_MEDIA_TYPE, pointcloud_path
 from app.core.record_types import is_raster_family
 from app.core.tile_scope import republished_tile_url, tile_template_query
 from app.core.tiles3d import TILESET_MEDIA_TYPE, tileset_path
+from app.standards.ogc.schemas import OGCLink
 
 if TYPE_CHECKING:
     from app.modules.catalog.datasets.domain.models import Dataset
@@ -123,12 +125,12 @@ def _raster_tiles_distribution(
 def _cog_download_distribution(
     dataset: Dataset, *, api_base_url: str
 ) -> PublishedDistribution:
-    """The COG download, advertised only where an anonymous harvester can use it.
+    """The COG download, advertised only where the reader can use it.
 
-    A feed has one URL per distribution and no per-caller variant, so the
-    link is published for public, published rasters only: the route serves
-    those without credentials and 404s or 403s the rest. VRTs have no single
-    COG to download, and a STAC import's COG is not served by GeoLens.
+    A feed has one URL per distribution and no per-caller variant, so it
+    links public, published rasters only: the route serves those without
+    credentials and 404s or 403s the rest. VRTs have no single COG to
+    download, and a STAC import's COG is not served by GeoLens.
     """
     return PublishedDistribution(
         distribution_type="download",
@@ -158,14 +160,23 @@ def is_cog_download_eligible(dataset: Dataset) -> bool:
     )
 
 
-def _anonymous_cog_download(dataset: Dataset, *, has_raster_asset: bool) -> bool:
-    """Whether an anonymous COG download link may be advertised for *dataset*.
+def _links_cog_download(
+    dataset: Dataset, *, has_raster_asset: bool, may_export: bool | None
+) -> bool:
+    """Whether a COG download link may be advertised for *dataset*.
 
     ``has_raster_asset`` is the caller's per-page bulk answer to whether the
     download route's RasterAsset row exists -- the route 404s without one, so
     an incomplete or pre-backfill upload must not advertise the link either.
     """
-    return has_raster_asset and is_cog_download_eligible(dataset)
+    return has_raster_asset and (
+        is_cog_download_eligible(dataset)
+        or (
+            may_export is True
+            and dataset.record.record_type == "raster_dataset"
+            and dataset.source_format != "stac"
+        )
+    )
 
 
 def _tileset_distribution(
@@ -202,6 +213,7 @@ def published_distributions(
     api_base_url: str,
     app_base_url: str,
     has_raster_asset: bool = False,
+    may_export: bool | None = None,
 ) -> list[PublishedDistribution]:
     """Every distribution a catalog feed should publish for *dataset*.
 
@@ -210,13 +222,20 @@ def published_distributions(
     ``dataset.record.distributions`` to be loaded. ``has_raster_asset`` gates
     the COG download entry and defaults closed; the caller resolves it once
     per page (see the dcat/dcat_us/geodcat_ap catalog serializers).
+    ``may_export`` is ``can_export_dataset`` for a response made for one
+    caller, who is shown only the file downloads GeoLens would serve them; a
+    feed leaves it None.
     """
     record = dataset.record
     entries: list[PublishedDistribution] = []
 
     if is_raster_family(record.record_type):
         entries.append(_raster_tiles_distribution(dataset, app_base_url=app_base_url))
-        if _anonymous_cog_download(dataset, has_raster_asset=has_raster_asset):
+        if _links_cog_download(
+            dataset,
+            has_raster_asset=has_raster_asset,
+            may_export=may_export,
+        ):
             entries.append(
                 _cog_download_distribution(dataset, api_base_url=api_base_url)
             )
@@ -228,15 +247,19 @@ def published_distributions(
     for row in record.distributions or ():
         if not is_publishable_url(row.url):
             continue
+        if may_export is False and row.url.startswith(f"/datasets/{dataset.id}/export"):
+            continue
         entries.append(
             PublishedDistribution(
                 distribution_type=row.distribution_type,
                 format=row.format,
-                # A stored vector-tile template predates every
-                # transition since ingest, so republish it at the row's counter.
+                # A stored vector-tile template predates every edit and
+                # transition since ingest.
                 url=_absolute(
                     republished_tile_url(
-                        row.url, getattr(dataset, "publication_version", None)
+                        row.url,
+                        getattr(dataset, "publication_version", None),
+                        getattr(dataset, "tile_cache_version", None),
                     ),
                     api_base_url,
                 ),
@@ -247,3 +270,28 @@ def published_distributions(
         )
 
     return entries
+
+
+_LINK_RELS = {
+    "download": "enclosure",
+    "ogc_features": "items",
+    "vector_tiles": "tiles",
+    RASTER_TILES_DISTRIBUTION_TYPE: "tiles",
+    TILESET_DISTRIBUTION_TYPE: "tiles",
+}
+
+
+def access_links(entries: Iterable[PublishedDistribution]) -> list[OGCLink]:
+    """*entries* as links: ``enclosure`` for a bulk download, as OGC API
+    Features names one, then ``items``, ``tiles``, or ``related`` for any
+    other service."""
+    return [
+        OGCLink(
+            rel=_LINK_RELS.get(entry.distribution_type, "related"),
+            href=entry.url,
+            type=entry.media_type or "application/octet-stream",
+            title=entry.title,
+            templated=is_uri_template(entry.url) or None,
+        )
+        for entry in entries
+    ]

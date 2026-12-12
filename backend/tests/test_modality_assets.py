@@ -44,8 +44,9 @@ class TestRasterTilesAssetVersion:
         is what a shared cache keys its response on."""
         ds = _make_dataset(record_type="vector_dataset", table_name="parcels")
         ds.publication_version = 4
+        ds.tile_cache_version = 9
         assets = build_assets(ds, API_URL)
-        assert assets["vector_tiles"]["href"].endswith(".pbf?pv=4")
+        assert assets["vector_tiles"]["href"].endswith(".pbf?pv=4&_v=9")
 
 
 class TestModalityAssets:

@@ -32,7 +32,7 @@ from app.platform.catalog_locks import (
     CatalogLockConflict,
     bump_tile_cache_version_on,
 )
-from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
+from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.modules.audit.schemas import AuditLogListResponse, AuditLogResponse
 from app.modules.audit.service import (
     AuditEvent,
@@ -48,6 +48,7 @@ from app.modules.auth.dependencies import (
 )
 from app.modules.catalog.authorization import (
     apply_visibility_filter,
+    can_export_dataset,
     can_view_dataset_provenance,
     check_dataset_access_or_anonymous,
     check_dataset_write_access,
@@ -113,11 +114,18 @@ from app.modules.catalog.datasets.domain.service import (
     update_user_metadata,
 )
 from app.core.dependencies import get_db
-from app.core.public_urls import get_dataset_service_url
+from app.core.public_urls import (
+    get_dataset_service_url,
+    get_public_api_url,
+    get_public_app_url,
+)
 from app.platform.request_credential import refuse_publish_key
 from app.platform.storage import get_storage
 from app.platform.extensions import get_catalog_port
+from app.standards.distributions import access_links, published_distributions
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE, FORBIDDEN_RESPONSE
+from app.standards.ogc.schemas import OGCLink
+from app.standards.ogc.utils import build_url
 
 logger = structlog.get_logger()
 
@@ -268,7 +276,55 @@ async def get_single_dataset(
         result.column_info = await with_column_meanings(
             db, dataset_id, result.column_info
         )
+    result.links = await _dataset_links(
+        db,
+        request,
+        dataset,
+        has_raster_asset=result.raster is not None,
+        may_export=await can_export_dataset(db, dataset, dataset_id, user, user_roles),
+    )
     return result
+
+
+async def _dataset_links(
+    db: AsyncSession,
+    request: Request,
+    dataset: Any,
+    *,
+    has_raster_asset: bool,
+    may_export: bool,
+) -> list[OGCLink]:
+    """Where the dataset's data is: its OGC API pages, downloads and tiles."""
+    api_url = await get_public_api_url(db, request=request)
+    links = [
+        OGCLink(
+            rel="alternate",
+            href=build_url(
+                f"/collections/datasets/items/{dataset.id}", base_url=api_url
+            ),
+            type="application/geo+json",
+            title="Catalog record",
+        )
+    ]
+    if capabilities(dataset.record.record_type).ogc_item_type is not None:
+        links.append(
+            OGCLink(
+                rel="collection",
+                href=build_url(f"/collections/{dataset.id}", base_url=api_url),
+                type="application/json",
+                title="OGC API collection",
+            )
+        )
+    await db.refresh(dataset.record, ["distributions"])
+    return links + access_links(
+        published_distributions(
+            dataset,
+            api_base_url=api_url,
+            app_base_url=await get_public_app_url(db, request=request),
+            has_raster_asset=has_raster_asset,
+            may_export=may_export,
+        )
+    )
 
 
 _QUICKLOOK_READ_ATTEMPTS = 3

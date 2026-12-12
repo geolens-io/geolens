@@ -24,6 +24,19 @@
 
 ## Data access
 
-- Per-dataset metadata: `/api/datasets/{id}` — full record, schema, extent, and distributions.
+- A dataset page at `/datasets/{id}` has its data at `/api/datasets/{id}`: description, license, source and freshness, extent, columns and `links` to its downloads, features and tiles.
+- Columns: `column_info` there gives each column's type, title, units, description and `value_labels`, what each stored code means. `/api/datasets/{id}/attributes/` lists every label when a column has too many to inline.
+- Rows: `/api/datasets/{id}/rows/?limit=` — attribute rows a page at a time, with filters and sorting.
+- Counts and statistics: `POST /api/datasets/{id}/aggregate/` — exact counts, sums, histograms and group-by, with no download.
 - Features: `/api/collections/{id}/items` — GeoJSON features (OGC API — Features).
 - Export: `/api/datasets/{id}/export?format=parquet` — GeoParquet (also gpkg, geojson, shp, csv); query the result with DuckDB.
+
+## Maps and stories
+
+- Maps: `/api/maps/` lists the maps you can open, and `/api/maps/{id}` gives one with its layers. A page at `/maps/{id}` is the same map.
+- Stories: `/api/stories/` and `/api/stories/{id}`, for a page at `/stories/{id}`.
+
+## Access
+
+- Public data needs no credentials. For anything else send an API key in the `X-Api-Key` header; a user creates one in Settings under API Keys.
+- MCP: `uvx geolens-mcp` with `GEOLENS_INSTANCE` set to this site's address gives an MCP client search, schema, features, aggregates and maps. SQL and map editing also need an API key in `GEOLENS_API_KEY`. Guide: https://docs.getgeolens.com/guides/sdk/mcp/

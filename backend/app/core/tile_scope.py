@@ -98,6 +98,20 @@ def tile_template_query(
     )
 
 
+def _vector_tile_params(
+    tile_cache_version: int | None, publication_version: int | None
+) -> dict[str, int]:
+    """:func:`tile_template_params` as the vector tile route spells them.
+
+    It reads the content version as ``_v``, not the raster cache's ``v``, to
+    learn that its metadata snapshot is stale.
+    """
+    versions = tile_template_params(tile_cache_version, publication_version)
+    if "v" in versions:
+        versions["_v"] = versions.pop("v")
+    return versions
+
+
 def vector_tile_template(
     table_name: str,
     tile_cache_version: int | None,
@@ -109,12 +123,10 @@ def vector_tile_template(
     ``signature`` is the ``sig``, ``exp`` and ``scope`` a private dataset's
     tiles are requested with.
     """
-    # The vector tile route reads the content version as ``_v``, not the
-    # raster cache's ``v``, to learn that its metadata snapshot is stale.
-    versions = tile_template_params(tile_cache_version, publication_version)
-    if "v" in versions:
-        versions["_v"] = versions.pop("v")
-    params = {**(signature or {}), **versions}
+    params = {
+        **(signature or {}),
+        **_vector_tile_params(tile_cache_version, publication_version),
+    }
     return f"/tiles/data.{table_name}/{{z}}/{{x}}/{{y}}.pbf?{urlencode(params)}"
 
 
@@ -123,30 +135,30 @@ def vector_tile_template(
 _STORED_TILE_TEMPLATE_PREFIXES = ("/tiles/data.", "/tiles/clusters/data.")
 
 
-def republished_tile_url(url: str, publication_version: int | None) -> str:
-    """Return a stored tile template carrying the CURRENT publication version.
+def republished_tile_url(
+    url: str, publication_version: int | None, tile_cache_version: int | None
+) -> str:
+    """Return a stored tile template carrying the dataset's CURRENT versions.
 
     A ``record_distributions`` row is written once at ingest, so it cannot hold
     a value that rolls. A feed republishes the row's template with the
-    dataset's counter instead of as stored, which is the same reason the raster
+    dataset's counters instead of as stored, which is the same reason the raster
     template is synthesized per request rather than persisted.
 
     Any other URL, including an operator's own link to another service, is
-    returned untouched. Other query params on the row survive; a stale ``pv``
+    returned untouched. Other query params on the row survive; a stale version
     on it does not.
     """
     base, _, query = url.partition("?")
     if not base.startswith(_STORED_TILE_TEMPLATE_PREFIXES):
         return url
+    versions = _vector_tile_params(tile_cache_version, publication_version)
     # Split raw rather than decoding: a shared cache reads the name the same
     # way, so a stale `pv` is dropped by exactly the spelling that would key it.
     kept = [
         pair
         for pair in query.split("&")
-        if pair and pair.split("=", 1)[0].lower() != TILE_PUBLICATION_VERSION_PARAM
+        if pair and pair.split("=", 1)[0].lower() not in versions
     ]
-    kept += [
-        f"{name}={value}"
-        for name, value in tile_template_params(None, publication_version).items()
-    ]
+    kept += [f"{name}={value}" for name, value in versions.items()]
     return f"{base}?{'&'.join(kept)}"

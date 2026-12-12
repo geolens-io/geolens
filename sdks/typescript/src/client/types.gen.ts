@@ -5260,6 +5260,12 @@ export type DatasetResponse = {
      */
     language?: string | null;
     /**
+     * Links
+     *
+     * Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
+     */
+    links?: Array<OgcLink> | null;
+    /**
      * Metadata Warnings
      *
      * Advisory warnings produced by a metadata update — e.g. a visibility or status change exposing keywords inherited from an analysis source the new audience cannot open. Only ever set on the PATCH response; the change has already applied.
@@ -10761,6 +10767,12 @@ export type OgcCollectionMetadata = {
      * Collection description.
      */
     description?: string | null;
+    /**
+     * License
+     *
+     * The dataset's license, as its catalog record gives it.
+     */
+    license?: string | null;
     /**
      * Extent
      *

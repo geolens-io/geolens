@@ -16,10 +16,24 @@ and releases use semantic versioning.
   `/api/datasets/{id}/attributes/` still lists them all.
 - The aggregate route's `stats` takes a date or timestamp column for `count`,
   `min` and `max`, so the first and last date no longer need SQL.
+- `GET /api/datasets/{id}` has `links` to the dataset's downloads, features,
+  tiles, OGC API collection and catalog record. Its OGC API collection links each
+  bulk download (`enclosure`) and the dataset's details, and gives its `license`.
+- A dataset page shared in chat or on social media shows the dataset's title and
+  summary when the dataset is public, as map and story pages already did. With
+  JavaScript off, every page says where its data is in the API, and `/llms.txt`
+  covers column meanings, aggregates, maps, stories and the MCP server.
 
 ### Changed
 
 - `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
+
+### Fixed
+
+- `/sitemap.xml` answers 404 instead of the app's page.
+- Vector tile links in catalog records, a record's distributions and the DCAT
+  feeds carry the dataset's content version (`_v`), so a client that rereads
+  one after an edit doesn't get tiles its cache kept from before it.
 
 ## [1.37.0] - 2026-12-12
 

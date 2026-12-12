@@ -29,6 +29,9 @@ from app.observability.health.router import router as readiness_router
 from app.modules.catalog.datasets.api.router_health import (
     router as datasets_health_router,
 )
+from app.modules.catalog.datasets.api.router_link_preview import (
+    router as datasets_link_preview_router,
+)
 from app.modules.catalog.datasets.api.router_metadata import (
     router as datasets_metadata_router,
 )
@@ -128,6 +131,7 @@ api_router.include_router(datasets_reupload_router)
 api_router.include_router(datasets_refresh_router)
 api_router.include_router(datasets_previous_version_router)
 api_router.include_router(datasets_api_keys_router)
+api_router.include_router(datasets_link_preview_router)
 api_router.include_router(datasets_retention_router)
 api_router.include_router(datasets_health_router)
 api_router.include_router(readiness_router)
