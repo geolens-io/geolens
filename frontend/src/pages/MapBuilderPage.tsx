@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, type
 import { useParams, Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { FileText, History, Sparkles, Info, FlaskConical, Loader2, LayoutDashboard, Bookmark } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { ApiError } from '@/api/client';
 import {
@@ -52,7 +53,7 @@ import {
   BLANK_BASEMAP_ID,
 } from '@/lib/basemap-utils';
 import type { MapLayerResponse, MapSublayerOverride } from '@/types/api';
-import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { canOpenAttributeTable, isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { clearPersistedFolderGroup, getParentGroupId, resolveDropGroupMembership } from '@/components/builder/folder-groups';
 import { SidebarRail } from '@/components/builder/SidebarRail';
 import { LayerEditorPanel, type LayerEditorHandlers } from '@/components/builder/LayerEditorPanel';
@@ -180,6 +181,8 @@ export function MapBuilderPage() {
   const [localProjection, setLocalProjection] = useState<'mercator' | 'globe'>('mercator');
   const [showStyleJson, setShowStyleJson] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [toolColumnEl, setToolColumnEl] = useState<HTMLDivElement | null>(null);
+  const [slotHostEl, setSlotHostEl] = useState<HTMLDivElement | null>(null);
   // Session-local and deliberately not persisted to MapBasemapConfig (a new
   // backend field would hit the extra=forbid silent-422 class). Hiding renders
   // BLANK_BASEMAP_ID in the live map while the stack row's preset name still
@@ -360,6 +363,8 @@ export function MapBuilderPage() {
     remapLayerIds: layers.remapLayerIds,
     saveFence: layers.saveFence,
   });
+
+  const toolCorner = mapInstance?.getContainer?.()?.querySelector<HTMLElement>('.maplibregl-ctrl-top-left') ?? null;
 
   const handleMapRef = useCallback((map: MaplibreMap | null) => {
     mapInstanceRef.current = map;
@@ -973,8 +978,8 @@ export function MapBuilderPage() {
   );
   // What opened the table, so closing it returns focus there: the layer's
   // kebab trigger on the stack path, the editor's open-attribute-table button
-  // on the editor path.
-  const attributeTableOpenerRef = useRef<{ path: 'stack' | 'editor'; layerId: string } | null>(null);
+  // on the editor path, the Table tool on the toolbar path.
+  const attributeTableOpenerRef = useRef<{ path: 'stack' | 'editor' | 'toolbar'; layerId: string } | null>(null);
   // One focus return per close, whether the ✕, a second activation of the
   // opener, or the layer's removal closed the table.
   const attributeTableWasOpenRef = useRef(false);
@@ -992,7 +997,9 @@ export function MapBuilderPage() {
     attributeTableOpenerRef.current = null;
     requestAnimationFrame(() => {
       const openerEl = opener
-        ? opener.path === 'stack'
+        ? opener.path === 'toolbar'
+          ? document.querySelector<HTMLElement>('[data-testid="toolbar-attribute-table"]')
+          : opener.path === 'stack'
           // Below 1100px the rail replaces the stack rows.
           ? document
             .getElementById(`stack-row-${opener.layerId}`)
@@ -1010,7 +1017,7 @@ export function MapBuilderPage() {
   // A second activation of the same entry point closes the table; a different
   // layer's activation replaces it.
   const handleOpenAttributeTable = useCallback(
-    (layerId: string, path: 'stack' | 'editor' = 'stack') => {
+    (layerId: string, path: 'stack' | 'editor' | 'toolbar' = 'stack') => {
       if (attributeTableLayerId === layerId) {
         handleCloseAttributeTable();
         return;
@@ -1020,6 +1027,14 @@ export function MapBuilderPage() {
     },
     [attributeTableLayerId, handleCloseAttributeTable],
   );
+
+  // The toolbar's Table tool targets the selected layer, else the first layer
+  // that can open a table; the drawer's own picker switches from there.
+  const toolbarTableLayer = useMemo(() => {
+    const selected = layers.localLayers.find((l) => l.id === layers.expandedLayerId);
+    if (selected && canOpenAttributeTable(selected)) return selected;
+    return layers.localLayers.find(canOpenAttributeTable) ?? null;
+  }, [layers.localLayers, layers.expandedLayerId]);
 
   // Clearing on any navigation away from the panel keeps a later ordinary
   // opening from remounting the form with stale handoff params.
@@ -1811,6 +1826,28 @@ export function MapBuilderPage() {
   // contract the e2e suite pins.
   const builderBodyColumns = builderGridColumns(isRail, isEditorOpen && !isEditorHidden);
 
+  const mapToolbar = (
+    <MapToolbar
+      ref={setToolColumnEl}
+      onTableClick={() => {
+        if (attributeTableLayer) {
+          attributeTableOpenerRef.current = { path: 'toolbar', layerId: attributeTableLayer.id };
+          handleCloseAttributeTable();
+        }
+        else if (toolbarTableLayer) {
+          // The narrow-screen editor sheet would cover the features the table fits to.
+          // Not handleCloseEditor: it moves focus to the layer's row, and the Table tool keeps it.
+          if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
+          handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
+        }
+      }}
+      tableActive={attributeTableLayer !== null}
+      tableUnavailableReason={toolbarTableLayer
+        ? null
+        : t('toolbar.tableUnavailable', { defaultValue: 'No layer on this map has an attribute table' })}
+    />
+  );
+
   return (
     // Fills the flex space <main> leaves (navbar, demo banner and footer
     // included), like PublicMapViewerPage.
@@ -1865,6 +1902,8 @@ export function MapBuilderPage() {
           onViewAsViewer: id
             ? () => window.open(`/maps/${id}?preview=viewer`, '_blank', 'noopener,noreferrer')
             : undefined,
+          onShowStyleJson: id ? () => setShowStyleJson(true) : undefined,
+          onShowShortcuts: () => setShowShortcuts(true),
         }}
       />
 
@@ -2127,11 +2166,15 @@ export function MapBuilderPage() {
               />
             )}
 
-            {/* Centered toolbar */}
-            <MapToolbar
-              onStyleJsonClick={() => setShowStyleJson(true)}
-              onShortcutsClick={() => setShowShortcuts(true)}
-            />
+            {/* Inside MapLibre's top-left corner the tools follow the zoom and
+                compass in tab order, before the bottom-right attribution, and
+                the filter chips (PluginHost's slot, portaled into the host)
+                follow the tools. One portal keeps that order however the two
+                mount. With no map (loading, or the map crashed) the tools stay
+                in this overlay. */}
+            {toolCorner
+              ? createPortal(<>{mapToolbar}<div ref={setSlotHostEl} /></>, toolCorner)
+              : mapToolbar}
             {isEditorHidden && (
               // In phone landscape the buttons would run down over the attribution
               // toggle, so the column stops above the credits corner and scrolls.
@@ -2176,6 +2219,8 @@ export function MapBuilderPage() {
             <PluginHost
               byAnchor={byAnchor}
               ctx={pluginCtx}
+              toolColumn={toolColumnEl}
+              slotHost={toolCorner ? slotHostEl : null}
               topLeftSlot={
                 <ActiveFilterChips
                   layers={layers.localLayers}

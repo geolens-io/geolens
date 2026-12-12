@@ -127,6 +127,7 @@ from app.modules.catalog.maps.removed_layer_ids import record_publish_removals
 from app.modules.catalog.maps.service_groups import map_groups
 from app.modules.catalog.maps.service_update import apply_map_create, apply_map_update
 from app.modules.settings.basemaps import list_public_basemaps
+from app.modules.catalog.write_recheck import ACCOUNT_BUSY
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.extensions import get_catalog_port, get_permission_extension
 from app.platform.jobs.in_flight import (
@@ -1149,9 +1150,11 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
     except HTTPException as exc:
         await session.rollback()
         return _error_result(entry.key, _refusal(exc))
-    except CatalogLockConflict:
+    except CatalogLockConflict as exc:
         await session.rollback()
-        return _error_result(entry.key, MAP_BUSY)
+        # The wait that ran out was for the publisher's account, not the map.
+        busy = ACCOUNT_BUSY if str(exc) == ACCOUNT_BUSY else MAP_BUSY
+        return _error_result(entry.key, busy)
     except Exception:  # broad: one map's failure must not fail the other maps
         await session.rollback()
         log.exception("manifest_map_apply_failed", map_key=entry.key)

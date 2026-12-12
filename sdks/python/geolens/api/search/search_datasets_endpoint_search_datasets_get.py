@@ -284,6 +284,16 @@ def sync_detailed(
 
      Search datasets with text, spatial, and faceted filters.
 
+    Paging is best effort when a query ranks by meaning (hybrid or semantic
+    search). Pages are not a snapshot: a record removed, made private or newly
+    embedded between two page requests can repeat or drop a result.
+    ``numberMatched`` is exact until the catalog holds more than 5000 usable
+    embeddings (those for the current model and configuration); past that it
+    counts only the 200 nearest vector matches plus the text matches, so treat
+    it as an estimate. A last page with no ``next`` link does not mean every
+    semantic match was returned. Matching collections add at most five to
+    ``numberMatched``.
+
     Args:
         q (None | str | Unset): Full-text search query
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
@@ -383,6 +393,16 @@ def sync(
 
      Search datasets with text, spatial, and faceted filters.
 
+    Paging is best effort when a query ranks by meaning (hybrid or semantic
+    search). Pages are not a snapshot: a record removed, made private or newly
+    embedded between two page requests can repeat or drop a result.
+    ``numberMatched`` is exact until the catalog holds more than 5000 usable
+    embeddings (those for the current model and configuration); past that it
+    counts only the 200 nearest vector matches plus the text matches, so treat
+    it as an estimate. A last page with no ``next`` link does not mean every
+    semantic match was returned. Matching collections add at most five to
+    ``numberMatched``.
+
     Args:
         q (None | str | Unset): Full-text search query
         bbox (None | str | Unset): Bounding box: minx,miny,maxx,maxy
@@ -476,6 +496,16 @@ async def asyncio_detailed(
     """Search datasets
 
      Search datasets with text, spatial, and faceted filters.
+
+    Paging is best effort when a query ranks by meaning (hybrid or semantic
+    search). Pages are not a snapshot: a record removed, made private or newly
+    embedded between two page requests can repeat or drop a result.
+    ``numberMatched`` is exact until the catalog holds more than 5000 usable
+    embeddings (those for the current model and configuration); past that it
+    counts only the 200 nearest vector matches plus the text matches, so treat
+    it as an estimate. A last page with no ``next`` link does not mean every
+    semantic match was returned. Matching collections add at most five to
+    ``numberMatched``.
 
     Args:
         q (None | str | Unset): Full-text search query
@@ -573,6 +603,16 @@ async def asyncio(
     """Search datasets
 
      Search datasets with text, spatial, and faceted filters.
+
+    Paging is best effort when a query ranks by meaning (hybrid or semantic
+    search). Pages are not a snapshot: a record removed, made private or newly
+    embedded between two page requests can repeat or drop a result.
+    ``numberMatched`` is exact until the catalog holds more than 5000 usable
+    embeddings (those for the current model and configuration); past that it
+    counts only the 200 nearest vector matches plus the text matches, so treat
+    it as an estimate. A last page with no ``next`` link does not mean every
+    semantic match was returned. Matching collections add at most five to
+    ``numberMatched``.
 
     Args:
         q (None | str | Unset): Full-text search query

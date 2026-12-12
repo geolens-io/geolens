@@ -259,7 +259,7 @@ export const LegendClassesList = memo(function LegendClassesList({ classes, geom
           ? t('viewer.legend.sizeLabel', { label: entry.title })
           : entry.target === 'width'
             ? t('viewer.legend.widthLabel', { label: entry.title })
-            : i > 0 ? t('viewer.legend.colorLabel', { label: entry.title }) : null;
+            : i > 0 && entry.title ? t('viewer.legend.colorLabel', { label: entry.title }) : null;
         const ClassList = CLASS_LISTS[entry.target];
         return (
           <Fragment key={i}>

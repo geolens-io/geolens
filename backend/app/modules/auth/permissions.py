@@ -10,7 +10,7 @@ import copy
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Select, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.read_snapshot import admit_next_snapshot
@@ -133,6 +133,17 @@ def _role_names(user_id: Any) -> Select[tuple[str]]:
     )
 
 
+def account_key_share(user_id: Any, *, wait: bool = True) -> Select:
+    """``user_id``'s account row under the lock a row that references the
+    account takes: a change to the account waits for the holder. Without
+    ``wait`` the statement fails at once when the row is not free."""
+    return (
+        select(User.id)
+        .where(User.id == user_id)
+        .with_for_update(read=True, key_share=True, nowait=not wait)
+    )
+
+
 def user_standing_columns(user_id: Any) -> tuple[ColumnElement, ...]:
     """``user_id``'s role names (``roles``, an array), whether the account is
     active (``active``, NULL for no account), and its ``username``, ``email``
@@ -172,51 +183,97 @@ async def refresh_caller(db: AsyncSession, user: Identity | None) -> set[str]:
     admit_next_snapshot(db)
     if user is None:
         return set()
+    return request_roles(db, await caller_roles_now(db, user))
+
+
+def _credential_live(
+    db: AsyncSession, session_token: tuple[Any, Any] | None
+) -> ColumnElement[bool]:
+    """Whether a ``User`` row still stands as ``db``'s request was admitted:
+    the account active, and the API key ``db`` records live or, with no key,
+    the session unchanged from ``session_token``, the ``(token_version,
+    sessions_revoked_at)`` it was admitted with. None leaves the session
+    unjudged."""
+    live: list[ColumnElement[bool]] = [
+        User.is_active.is_(True),
+        User.status == "active",
+    ]
     key = api_key_credential(db)
-    key_live = (
-        exists()
-        .where(
-            ApiKey.id == key.id,
-            ApiKey.is_active.is_(True),
-            ApiKey.key_epoch == User.key_epoch,
-            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
+    if key is not None:
+        # A session token ends with a token_version bump or a revocation
+        # horizon; an API key outlives both.
+        live.append(
+            exists().where(
+                ApiKey.id == key.id,
+                ApiKey.user_id == User.id,
+                ApiKey.scope == key.scope,
+                ApiKey.is_active.is_(True),
+                ApiKey.key_epoch == User.key_epoch,
+                # Not now(): that is when the transaction began, and a key
+                # can run out while the transaction waits for a row.
+                or_(
+                    ApiKey.expires_at.is_(None),
+                    ApiKey.expires_at > func.statement_timestamp(),
+                ),
+            )
         )
-        .label("key_live")
-        if key is not None
-        else None
+    elif session_token is not None:
+        token_version, sessions_revoked_at = session_token
+        live += [
+            User.token_version.is_not_distinct_from(token_version),
+            User.sessions_revoked_at.is_not_distinct_from(sessions_revoked_at),
+        ]
+    return and_(*live)
+
+
+def caller_live(
+    db: AsyncSession, user_id: Any, session_token: tuple[Any, Any] | None
+) -> ColumnElement:
+    """Whether ``user_id``'s account and the session or API key of ``db``'s
+    request still stand (``live``, NULL for no account), as a column for
+    another statement to select. ``session_token`` as in ``caller_roles_now``."""
+    return (
+        select(_credential_live(db, session_token))
+        .where(User.id == user_id)
+        .scalar_subquery()
+        .label("live")
     )
+
+
+async def caller_roles_now(
+    db: AsyncSession,
+    user: Identity,
+    *,
+    session_token: tuple[Any, Any] | None = None,
+) -> set[str]:
+    """Every role ``user`` holds as committed now, admin included whatever
+    credential the request carries, or 401 once the account, the session or
+    the API key ``db`` records stopped being valid.
+
+    ``session_token`` is the ``(token_version, sessions_revoked_at)`` a stored
+    account was admitted with, for a caller whose instance may have expired
+    since or that is a snapshot of one; without it they are read off a
+    stored ``user``, and any other caller's session is not judged here.
+    """
+    stored = isinstance(user, User)
+    if session_token is None and stored and api_key_credential(db) is None:
+        session_token = (user.token_version, user.sessions_revoked_at)
     statement = select(
         func.array(_role_names(user.id).scalar_subquery()).label("roles"),
-        User.is_active,
-        User.status,
-        User.token_version,
-        User.sessions_revoked_at,
-        *([key_live] if key_live is not None else []),
+        _credential_live(db, session_token).label("live"),
     ).where(User.id == user.id)
     row = (await db.execute(statement)).one_or_none()
     if row is None:
-        if isinstance(user, User):
-            raise _caller_revoked()
-        return request_roles(db, await get_user_roles(db, user))
-    revoked = (
-        not row.is_active
-        or row.status != "active"
-        or (key_live is not None and not row.key_live)
-    )
-    if key is None and isinstance(user, User):
-        # A session token ends with a token_version bump or a revocation
-        # horizon; an API key outlives both and is judged by key_live.
-        revoked = (
-            revoked
-            or row.token_version != user.token_version
-            or row.sessions_revoked_at != user.sessions_revoked_at
-        )
-    if revoked:
-        raise _caller_revoked()
-    return request_roles(db, set(row.roles))
+        if stored or session_token is not None:
+            raise caller_revoked()
+        return await get_user_roles(db, user)
+    if not row.live:
+        raise caller_revoked()
+    return set(row.roles)
 
 
-def _caller_revoked() -> HTTPException:
+def caller_revoked() -> HTTPException:
+    """The 401 a request gets once its account, session or API key ended."""
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -257,15 +314,21 @@ async def user_has_capability(db: AsyncSession, user: Any, capability: str) -> b
     return any(matrix.get(role, {}).get(capability, False) for role in roles)
 
 
-async def get_effective_permissions(db: AsyncSession) -> dict[str, dict[str, bool]]:
+async def get_effective_permissions(
+    db: AsyncSession, *, uncached: bool = False
+) -> dict[str, dict[str, bool]]:
     """Return the effective permission matrix, merging DB overrides with defaults.
 
     New capabilities added in code updates will get their default values even if
-    a custom matrix was saved before the capability existed.
+    a custom matrix was saved before the capability existed. ``uncached`` reads
+    the stored matrix as committed now, for a caller judging a write after a
+    lock wait: the cache can hold the value from before a change committed.
     """
     from app.core.persistent_config import ROLE_PERMISSIONS
 
-    stored: dict = await ROLE_PERMISSIONS.get(db)
+    stored: dict = await (
+        ROLE_PERMISSIONS.get_uncached(db) if uncached else ROLE_PERMISSIONS.get(db)
+    )
 
     result: dict[str, dict[str, bool]] = copy.deepcopy(DEFAULT_ROLE_PERMISSIONS)
     for role, caps in stored.items():

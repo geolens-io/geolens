@@ -450,6 +450,129 @@ function colorCategories(value: unknown): MatchClasses | null {
   return matchClasses(value) ?? caseClasses(value);
 }
 
+const FLIPPED: Record<string, string> = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '==': '==', '!=': '!=' };
+
+interface RuleTerm {
+  column: string;
+  op: string;
+  value: string | number | (string | number)[];
+}
+
+/**
+ * The tests a rule condition makes, from a comparison of a column with a literal
+ * (either way round), a literal `in`, or an `all` of them. Null guards drop out,
+ * since the legend names a class by the values it holds; null for any other condition.
+ */
+function ruleTerms(condition: unknown): RuleTerm[] | null {
+  if (!Array.isArray(condition)) return null;
+  const [op, left, right] = condition;
+  if (op === 'all') {
+    const terms: RuleTerm[] = [];
+    for (const part of condition.slice(1)) {
+      const inner = ruleTerms(part);
+      if (inner === null) return null;
+      terms.push(...inner);
+    }
+    return terms;
+  }
+  if (condition.length !== 3) return null;
+  // The column an `!= null` test reads: `null` against a column, or "null" against its `typeof`.
+  const guardedColumn = (side: unknown, other: unknown): string | null => {
+    if (side === null) return plainColumn(other);
+    return side === 'null' && Array.isArray(other) && other[0] === 'typeof' ? plainColumn(other[1]) : null;
+  };
+  const guarded = op === '!=' ? guardedColumn(right, left) ?? guardedColumn(left, right) : null;
+  if (guarded !== null) return [{ column: guarded, op: 'notnull', value: '' }];
+  if (op === 'in' && Array.isArray(right) && right[0] === 'literal' && Array.isArray(right[1])) {
+    const column = plainColumn(left);
+    return column !== null && right[1].length > 0 && right[1].every((v: unknown) => typeof v === 'string' || typeof v === 'number')
+      ? [{ column, op, value: right[1] }]
+      : null;
+  }
+  if (!(op in FLIPPED)) return null;
+  const forward = plainColumn(left);
+  const column = forward ?? plainColumn(right);
+  const value = forward !== null ? right : left;
+  if (column === null || (typeof value !== 'string' && typeof value !== 'number')) return null;
+  return [{ column, op: forward !== null ? op : FLIPPED[op], value }];
+}
+
+/** A rule's literal as text; float noise from a computed bound is rounded away. */
+function shown(value: unknown): string {
+  if (typeof value !== 'number') return String(value);
+  return Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(15)));
+}
+
+/** What one column's tests in a rule say, as a class label; null when they don't pin down a readable one. */
+function columnLabel(terms: RuleTerm[]): string | null {
+  const only = (ops: string[]) => terms.filter((term) => ops.includes(term.op));
+  const [lower, upper, equal, unequal, listed] = [['>=', '>'], ['<', '<='], ['=='], ['!='], ['in']].map(only);
+  const exact = equal.length + unequal.length + listed.length;
+  if (terms.every((term) => term.op === 'notnull')) return '≠ null';
+  if (lower.length > 1 || upper.length > 1 || exact > 1 || (exact === 1 && lower.length + upper.length > 0)) return null;
+  if (equal.length) return shown(equal[0].value);
+  if (unequal.length) return `≠ ${shown(unequal[0].value)}`;
+  if (listed.length) return (listed[0].value as unknown[]).map(shown).join(', ');
+  if (lower.length && upper.length) return `${shown(lower[0].value)} – ${shown(upper[0].value)}`;
+  if (lower.length) return `${lower[0].op === '>=' ? '≥' : '>'} ${shown(lower[0].value)}`;
+  return upper.length ? `${upper[0].op === '<=' ? '≤' : '<'} ${shown(upper[0].value)}` : null;
+}
+
+/**
+ * A colour `case` of rules, one class per arm in arm order and then the fallback,
+ * each named from its condition ("10 – 20", "≥ 50", "type: park"). Null when an
+ * arm's colour isn't a plain colour or its condition isn't a comparison the legend can word.
+ * The fallback is left out when the layer's filter keeps only the features an arm matches.
+ */
+function ruleClasses(value: unknown, layer: LegendLayer, config: StyleConfig): LegendClasses | null {
+  if (!Array.isArray(value) || value[0] !== 'case' || value.length < 4 || value.length % 2 === 1) return null;
+  const fallback = value[value.length - 1];
+  if (typeof fallback !== 'string') return null;
+  const arms: { terms: RuleTerm[]; color: string; condition: unknown }[] = [];
+  const seen = new Set<string>();
+  for (let i = 1; i < value.length - 1; i += 2) {
+    const all = ruleTerms(value[i]);
+    const color = value[i + 1];
+    if (all === null || all.length === 0 || typeof color !== 'string') return null;
+    // A null guard says something only on a column the rule tests no other way.
+    const tested = new Set(all.filter((term) => term.op !== 'notnull').map((term) => term.column));
+    const terms = all.filter((term) => term.op !== 'notnull' || !tested.has(term.column));
+    // The first arm for a condition wins, so a later one draws nothing.
+    const key = JSON.stringify(value[i]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    arms.push({ terms, color, condition: value[i] });
+  }
+  const columns = [...new Set(arms.flatMap((arm) => arm.terms.map((term) => term.column)))];
+  const items: LegendClasses['items'] = [];
+  for (const { terms, color } of arms) {
+    const parts: string[] = [];
+    for (const column of [...new Set(terms.map((term) => term.column))]) {
+      const text = columnLabel(terms.filter((term) => term.column === column));
+      if (text === null) return null;
+      parts.push(columns.length === 1 ? text : `${displayColumn(column)}: ${text}`);
+    }
+    items.push({ color, label: parts.join(' & ') });
+  }
+  const conditions = new Set(arms.map((arm) => JSON.stringify(arm.condition)));
+  // Whether every feature a filter admits matches an arm: an `any` needs all its branches to, an `all` one of its conjuncts.
+  const onlyRules = (filter: unknown): boolean => {
+    if (filter == null) return false;
+    if (conditions.has(JSON.stringify(filter))) return true;
+    if (!Array.isArray(filter)) return false;
+    if (filter[0] === 'any') return filter.length > 1 && filter.slice(1).every(onlyRules);
+    return filter[0] === 'all' && filter.slice(1).some(onlyRules);
+  };
+  if (!onlyRules(layer.filter) && !isTransparentColor(fallback)) items.push({ color: fallback, other: true });
+  return {
+    mode: 'categorical',
+    target: 'color',
+    title: columns.length === 1 ? colorTitle(config, columns[0]) : '',
+    items,
+    breaks: [],
+  };
+}
+
 /**
  * A literal as a match input reads it, through the coercions and `coalesce` a
  * plain column read allows; undefined where MapLibre would fail to convert it.
@@ -714,15 +837,16 @@ function classesFor(
   const steps = match ? null : colorSteps(color);
   // Colour steps on zoom or a transformed input have no column, and list nothing.
   const listed = steps?.column ? { ...steps, column: steps.column } : null;
+  const rules = match || listed ? null : ruleClasses(color, layer, config);
   const colors: LegendClasses | null = match
     ? categoricalClasses(match, config, layer, colorTitle(config, match.column))
-    : listed && {
+    : rules ?? (listed && {
       mode: 'graduated',
       target: 'color',
       title: colorTitle(config, listed.column),
       items: listed.colors.map((stepColor) => ({ color: stepColor })),
       breaks: listed.breaks,
-    };
+    });
   const sized = sizeClassesFor(kind, paint, config);
   if (!sized) return colors && [colors];
   // A colour step on the size column at the size breaks, over sizes that step there

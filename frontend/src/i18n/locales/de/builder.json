@@ -408,7 +408,8 @@
     "title": "Filter",
     "layerTitle": "Layer-Filter",
     "clearAll": "Alle löschen",
-    "toggle": "Aktive Filter ein- oder ausblenden",
+    "summary_one": "Filter, {{count}} aktiv",
+    "summary_other": "Filter, {{count}} aktiv",
     "thisLayer": "dieser Layer",
     "scopeHelp": "Gilt nur für {{layer}}. Duplizierte Layer desselben Datasets behalten eigene Filter und die öffentliche Ausgabe folgt dem gespeicherten Layer-Filter.",
     "noColumns": "Dieser Layer hat keine filterbaren Spalten.",
@@ -433,7 +434,7 @@
       "exists": "vorhanden"
     },
     "removeCondition": "Bedingung entfernen",
-    "clear": "Filter löschen",
+    "clearLayer": "Filter für {{layer}} löschen",
     "combinator": "Verknüpfungsbedingung"
   },
   "labels": {
@@ -1253,6 +1254,7 @@
       "pan": "Verschieben-Werkzeug",
       "measure": "Mess-Werkzeug",
       "legend": "Legende ein-/ausblenden",
+      "mapTools": "Zwischen Kartenwerkzeugen wechseln (Werkzeugspalte fokussiert)",
       "showSheet": "Diesen Dialog anzeigen",
       "reorderToggle": "Sortiermodus umschalten (fokussierter Ziehgriff)",
       "reorderMove": "Ebene nach oben / unten verschieben (Sortiermodus)",
@@ -1496,6 +1498,7 @@
     "close": "Layer-Editor schließen",
     "tabsLabel": "Layer-Editor-Tabs",
     "openAttributeTable": "Attributtabelle öffnen",
+    "attributeTableShort": "Tabelle",
     "section": {
       "renderAs": "Darstellung",
       "appearance": "Darstellung",
@@ -1589,8 +1592,11 @@
     "mapMessage": "Kartenfehler – Seite neu laden, um Kachelzugriff wiederherzustellen."
   },
   "toolbar": {
+    "table": "Tabelle",
+    "tableUnavailable": "Keine Ebene dieser Karte hat eine Attributtabelle",
     "pan": "Schwenken",
-    "styleJson": "Style-JSON"
+    "styleJson": "Style-JSON",
+    "label": "Kartenwerkzeuge"
   },
   "cluster": {
     "popupTitle_one": "Cluster: {{countLabel}} Objekt",

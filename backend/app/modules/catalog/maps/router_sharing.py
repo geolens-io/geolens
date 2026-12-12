@@ -30,6 +30,7 @@ from app.core.public_urls import (
 )
 from app.core.tenancy import is_multi_tenant
 from app.modules.audit.service import AuditEvent, audit_emit
+from app.modules.catalog.write_recheck import expect_caller_row
 from app.modules.auth.dependencies import (
     get_current_active_user,
     get_optional_user,
@@ -381,6 +382,8 @@ async def share_map_endpoint(
             live.expires_at is None or live.expires_at > datetime.now(timezone.utc)
         ):
             refuse_publish_key(db, "A publish key can't change a share link's expiry")
+    # A new link's row references its creator's account.
+    expect_caller_row(db, user)
     try:
         token_obj = await create_share_token(
             db,

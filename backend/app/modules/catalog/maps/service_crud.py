@@ -45,13 +45,24 @@ from app.modules.catalog.maps.removed_layer_ids import refuse_removed_layer_ids
 from app.modules.catalog.maps.sharing import readable_thumbnail_urls
 from app.modules.catalog.maps.service_layers import (
     MAP_WRITE_DENIED,
+    _MAP_BUSY,
     bulk_check_dataset_access,
+    lock_layer_move_ends,
     lock_map_layers,
     recheck_map_ownership,
     terrain_dataset_ids_visible_to,
     touch_map,
 )
-from app.modules.catalog.write_recheck import admit_writer, refuse_stale_write
+from app.modules.catalog.write_recheck import (
+    admit_writer,
+    expect_caller_row,
+    expect_dataset_read,
+    expect_map_edit,
+    expect_map_read,
+    recheck_after_locks,
+    refuse_stale_write,
+    write_scope,
+)
 from app.core.text import escape_ilike
 from app.modules.catalog.maps.style_json import project_terrain_config
 from app.modules.catalog.maps.service_shared import (
@@ -100,7 +111,9 @@ async def lock_map_for_asset_write(
 
     Callers take it after validating the payload, so no decode or image
     verification runs under the lock. Re-checks the writer
-    ``check_map_ownership`` admitted.
+    ``check_map_ownership`` admitted, and judges the write again
+    (``recheck_after_locks``): it is the last row an asset write or a delete
+    waits on.
 
     Overlapping uploads can race their cleanup and strand the row on an
     object the other just deleted (404 on read). Held through the caller's
@@ -128,7 +141,9 @@ async def lock_map_for_asset_write(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Map not found",
         )
+    write_scope(session).hold("maps", [map_id])
     await recheck_map_ownership(session, map_id)
+    await recheck_after_locks(session)
     return row
 
 
@@ -203,6 +218,7 @@ async def check_map_ownership(
             status_code=status.HTTP_403_FORBIDDEN, detail=MAP_WRITE_DENIED
         )
     admit_writer(db, ("map", map_obj.id), user)
+    expect_map_edit(db, user, map_obj.id)
     return roles
 
 
@@ -218,7 +234,10 @@ async def create_map(
     created_by_api_key_id: uuid.UUID | None = None,
     manifest_key: str | None = None,
 ) -> Map:
-    """Create a map. Does NOT commit."""
+    """Create a map. Judges the write again first (``recheck_after_locks``),
+    so the caller records what it admitted, the owner's account row
+    (``expect_caller_row``) included, before calling. Does NOT commit."""
+    await recheck_after_locks(session)
     map_obj = Map(
         name=name,
         description=description,
@@ -502,7 +521,11 @@ async def update_map(
 ) -> tuple[Map, list[LayerRow], str | None, str | None]:
     """Update map fields. If 'layers' key present, replace all layers.
 
-    ``user`` is the caller the save acts for (None reads as anonymous). Layers
+    ``user`` is the caller the save acts for (None reads as anonymous), and a
+    ``layers`` replacement needs one, or raises ``TypeError``. The save is
+    judged again once it holds the map row and the datasets it waits on
+    (``recheck_after_locks``): the caller's right to edit the map and to read
+    each dataset it names. Layers
     whose dataset map reads hide from it, and those in ``keep_layer_ids``,
     survive a replacement, and a stored
     terrain binding to a DEM hidden from it survives a request naming no DEM.
@@ -528,13 +551,11 @@ async def update_map(
     ``(Map, layer_rows, forked_from_name, owner_username)``. Built from
     in-session ORM state so callers don't need a post-save re-fetch.
     """
-    if (
-        layers is not None
-        or dashboard_config is not _UNSET
-        or expected_updated_at is not None
-        or visibility is not None
-    ):
-        await lock_map_layers(session, map_id)
+    if layers is not None and user is None:
+        raise TypeError("A layer replacement needs the caller it acts for")
+    if user is not None:
+        expect_map_edit(session, user, map_id)
+    await lock_map_layers(session, map_id)
     # The caller loaded this map before any lock; the merges below need the
     # stored values as they are now, not the identity map's copy.
     result = await session.execute(
@@ -554,6 +575,7 @@ async def update_map(
         stored_visibility, visibility = await prepare_map_visibility(
             session, map_id, visibility
         )
+    await recheck_after_locks(session)
 
     # Update scalar fields (skip None values, except explicit notes=null which
     # clears private builder notes, and explicit plugins=null which restores
@@ -609,8 +631,6 @@ async def update_map(
         )
 
     await session.flush()
-    # The flush's UPDATE holds the map row when there was one to write.
-    await recheck_map_ownership(session, map_id)
     if stored_visibility is not None and visibility is not None:
         from app.modules.catalog.maps.service_links import retire_map_links
 
@@ -769,7 +789,10 @@ async def duplicate_map(
     map_id: uuid.UUID,
     user: Identity,
 ) -> tuple[Map, list[LayerRow], str | None, str | None, int]:
-    """Deep-copy a map with RBAC-filtered layers. Does NOT commit.
+    """Deep-copy a map with RBAC-filtered layers. The copy is judged again
+    once it holds the source map's key and the datasets its layers reference
+    (``recheck_after_locks``); a source held by another write for the request
+    budget answers 409. Does NOT commit.
 
     Returns the 4-tuple shape from ``get_map_with_layers`` plus
     ``excluded_layer_count`` appended:
@@ -782,6 +805,19 @@ async def duplicate_map(
         raise ValueError(f"Map {map_id} not found")
 
     user_roles = await check_map_access(session, source, user)
+    expect_map_read(session, user, source.id)
+    expect_caller_row(session, user)
+    # The copy's `forked_from` key waits on an asset write or a delete that
+    # holds the source's row, so the key is taken here, ahead of the datasets
+    # as every map write takes them. A source deleted meanwhile is judged gone.
+    await bounded_row_lock(
+        session,
+        select(Map.id)
+        .where(Map.id == source.id)
+        .with_for_update(read=True, key_share=True),
+        message=_MAP_BUSY,
+        lock_timeout=REQUEST_LOCK_TIMEOUT,
+    )
 
     fork_name = await _generate_fork_name(session, source.name, user.id)
 
@@ -799,6 +835,20 @@ async def duplicate_map(
         session, layer_dataset_ids, user, user_roles
     )
 
+    # The copies' foreign keys wait on a change to these datasets, so they are
+    # taken first and the copy is judged after the wait. One deleted
+    # meanwhile is left out like one the caller can't read.
+    accessible_ids &= await lock_layer_move_ends(session, accessible_ids)
+    expect_dataset_read(session, user, accessible_ids)
+    await recheck_after_locks(session)
+    # The DEM's row is not held, so it is read once the copy has nothing left
+    # to wait on.
+    terrain_config = project_terrain_config(
+        source.terrain_config,
+        await terrain_dataset_ids_visible_to(
+            session, source.terrain_config, accessible_ids, user
+        ),
+    )
     copied_layers = {
         layer.id: uuid.uuid4() for layer in layers if layer.dataset_id in accessible_ids
     }
@@ -818,12 +868,7 @@ async def duplicate_map(
         basemap_config=source.basemap_config,
         # The fork's owner may not see the source's DEM, and every later read of
         # the fork would return the id stored here.
-        terrain_config=project_terrain_config(
-            source.terrain_config,
-            await terrain_dataset_ids_visible_to(
-                session, source.terrain_config, accessible_ids, user
-            ),
-        ),
+        terrain_config=terrain_config,
         # Widgets follow their layers, so one on a layer the fork skips goes too.
         dashboard_config=fork_dashboard(source.dashboard_config, copied_layers),
         bookmarks=source.bookmarks,

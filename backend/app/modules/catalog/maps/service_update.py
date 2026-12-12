@@ -36,6 +36,7 @@ from app.modules.catalog.maps.service import (
     validate_public_visibility,
 )
 from app.modules.catalog.maps.service_links import retire_dropped_embed_tokens
+from app.modules.catalog.write_recheck import expect_caller_row
 from app.platform.request_credential import api_key_audit_details
 
 _HISTORY_FIELDS = ("name", "visibility", "terrain_config", "basemap_config")
@@ -115,6 +116,8 @@ async def apply_map_create(
         else None
     )
     await _readable_terrain(db, user, terrain_config)
+    # The map row references its owner's account.
+    expect_caller_row(db, user)
     basemap_config = (
         body.basemap_config.model_dump(mode="json")
         if body.basemap_config is not None

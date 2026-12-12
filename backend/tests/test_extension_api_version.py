@@ -195,11 +195,15 @@ class TestExtensionApiVersionConstant:
         required ``refresh_caller`` and the optional ``embedding`` keyword on
         ``search_datasets``.
 
+        v31 adds the required ``recheck_after_locks`` method to
+        ``ProcessingPort``. An overlay that replaces the ``processing_port``
+        key without it fails every generated map and every VRT source change.
+
         Update this pin, and the note above it, whenever the constant moves.
         """
         from app.platform.extensions.version import EXTENSION_API_VERSION
 
-        assert EXTENSION_API_VERSION == 30
+        assert EXTENSION_API_VERSION == 31
 
 
 class TestCheckExtensionApiVersion:

@@ -1345,17 +1345,27 @@ describe('legendFacts for styles GeoLibre publishes', () => {
     expect(legendFacts(layer)?.classes).toEqual([categories('rank', [{ color: '#e41a1c', label: 'Third' }, other('#999999')])]);
   });
 
-  it.each([
-    ['rules on two fields', ['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'country'], 'NZ'], '#377eb8', '#999999']],
-    ['a rule that is not an equality', ['case', ['>', ['get', 'pop'], 1000000], '#e41a1c', '#999999']],
-    ['a rule against null', ['case', ['==', ['get', 'type'], null], '#e41a1c', '#999999']],
-  ])('lists nothing for %s', (_label, circleColor) => {
-    expect(legendFacts(cities(circleColor, { style_config: null }))?.classes).toBeNull();
+  it('lists a class for each of rules on two fields, named by column', () => {
+    const layer = cities(['case', ['==', ['get', 'type'], 'capital'], '#e41a1c', ['==', ['get', 'country'], 'NZ'], '#377eb8', '#999999'], { style_config: null });
+    expect(legendFacts(layer)?.classes).toEqual([{
+      mode: 'categorical', target: 'color', title: '',
+      items: [{ color: '#e41a1c', label: 'type: capital' }, { color: '#377eb8', label: 'country: NZ' }, other('#999999')],
+      breaks: [],
+    }]);
+  });
+
+  it('lists a class for a rule that is not an equality', () => {
+    const layer = cities(['case', ['>', ['get', 'pop'], 1000000], '#e41a1c', '#999999'], { style_config: null });
+    expect(legendFacts(layer)?.classes).toEqual([categories('pop', [{ color: '#e41a1c', label: '> 1000000' }, other('#999999')])]);
+  });
+
+  it('lists nothing for a rule against null', () => {
+    expect(legendFacts(cities(['case', ['==', ['get', 'type'], null], '#e41a1c', '#999999'], { style_config: null }))?.classes).toBeNull();
   });
 });
 
 describe('legendFacts for builder styles that share these paths', () => {
-  it("lists nothing for the builder's rule-based fallback, whose rules test more than one value", () => {
+  it("lists the builder's rule-based fallback by what each rule tests", () => {
     const layer = savedLayer({
       dataset_geometry_type: 'MULTIPOLYGON',
       paint: {
@@ -1366,7 +1376,12 @@ describe('legendFacts for builder styles that share these paths', () => {
           '#d1d5db'],
       },
     });
-    expect(legendFacts(layer)?.classes).toBeNull();
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([
+      { color: '#b2182b', label: 'zoning: commercial & height m: ≥ 50' },
+      { color: '#ef8a62', label: 'zoning: commercial' },
+      { color: '#67a9cf', label: 'height m: < 10' },
+      other('#d1d5db'),
+    ]);
   });
 
   it('keeps a geometry test when no geometry is stored, since polygons may take its other branch', () => {
@@ -1402,5 +1417,128 @@ describe('legendFacts for builder styles that share these paths', () => {
       filter: ['any', ['==', ['get', 'kind'], 'a'], ['>', ['get', 'size'], 3]],
     });
     expect(legendFacts(layer)?.classes?.[0].items.at(-1)).toEqual(other('#cccccc'));
+  });
+});
+
+describe('rule-based colours with range conditions', () => {
+  const NOT_NULL = ['!=', ['typeof', ['get', 'height_m']], 'null'];
+  const height = (value: unknown, overrides: Partial<MapLayerResponse> = {}) => savedLayer({
+    dataset_geometry_type: 'POLYGON',
+    paint: { 'fill-color': value },
+    style_config: {},
+    ...overrides,
+  });
+
+  it('lists a class for each range rule and then the fallback', () => {
+    const layer = height([
+      'case',
+      ['all', ['!=', ['get', 'height_m'], null], ['>=', ['get', 'height_m'], 10], ['<', ['get', 'height_m'], 20]], '#fee8c8',
+      ['all', ['!=', ['get', 'height_m'], null], ['>=', ['get', 'height_m'], 50]], '#e34a33',
+      '#d1d5db',
+    ]);
+    expect(legendFacts(layer)?.classes).toEqual([{
+      mode: 'categorical',
+      target: 'color',
+      title: 'height m',
+      items: [{ color: '#fee8c8', label: '10 – 20' }, { color: '#e34a33', label: '≥ 50' }, other('#d1d5db')],
+      breaks: [],
+    }]);
+  });
+
+  it("names GeoLibre's rules on two columns by column and value", () => {
+    const layer = height([
+      'case',
+      ['all', ['==', ['get', 'zoning'], 'commercial'], NOT_NULL, ['>=', ['to-number', ['get', 'height_m'], -1000000000000], 50]], '#b2182b',
+      ['==', ['get', 'zoning'], 'commercial'], '#ef8a62',
+      ['all', NOT_NULL, ['<', ['to-number', ['get', 'height_m'], 1000000000000], 10]], '#67a9cf',
+      '#d1d5db',
+    ]);
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([
+      { color: '#b2182b', label: 'zoning: commercial & height m: ≥ 50' },
+      { color: '#ef8a62', label: 'zoning: commercial' },
+      { color: '#67a9cf', label: 'height m: < 10' },
+      other('#d1d5db'),
+    ]);
+  });
+
+  it('reads a value written before the column and leaves out a fallback the filter never reaches', () => {
+    const rules = [['>', 50, ['get', 'pop']], ['>=', ['get', 'pop'], 50]];
+    const layer = height(['case', rules[0], '#fee8c8', rules[1], '#e34a33', '#cccccc'], { filter: ['any', ...rules] as never });
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([
+      { color: '#fee8c8', label: '< 50' },
+      { color: '#e34a33', label: '≥ 50' },
+    ]);
+  });
+
+  it('leaves out the fallback when a conjunct of the filter already requires a rule', () => {
+    const rule = ['in', ['get', 'kind'], ['literal', ['park', 'trail']]];
+    const paint = ['case', rule, '#f00000', '#cccccc'];
+    expect(legendFacts(height(paint, { filter: ['all', rule, ['has', 'name']] as never }))?.classes?.[0].items).toEqual([
+      { color: '#f00000', label: 'park, trail' },
+    ]);
+    expect(legendFacts(height(paint, { filter: ['any', ['all', ['has', 'name'], rule], rule] as never }))?.classes?.[0].items).toHaveLength(1);
+  });
+
+  it('keeps the fallback when a branch of the filter can still reach it', () => {
+    const rule = ['in', ['get', 'kind'], ['literal', ['park', 'trail']]];
+    const paint = ['case', rule, '#f00000', '#cccccc'];
+    expect(legendFacts(height(paint, { filter: ['any', rule, ['has', 'name']] as never }))?.classes?.[0].items).toHaveLength(2);
+    expect(legendFacts(height(paint, { filter: ['all', ['has', 'name'], ['has', 'id']] as never }))?.classes?.[0].items).toHaveLength(2);
+  });
+
+  it('keeps a null guard on a column the rule tests no other way', () => {
+    const layer = height(['case', ['all', ['!=', ['get', 'a'], null], ['!=', ['get', 'b'], null], ['>=', ['get', 'b'], 5]], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([{ color: '#f00000', label: 'a: ≠ null & b: ≥ 5' }, other('#cccccc')]);
+  });
+
+  it('gives rules on several columns no column title, whatever colour label is stored', () => {
+    const layer = height(['case', ['==', ['get', 'a'], 'x'], '#f00000', ['>', ['get', 'b'], 5], '#00f000', '#cccccc'], {
+      style_config: { colorLabel: 'Old label' },
+    });
+    expect(legendFacts(layer)?.classes?.[0].title).toBe('');
+  });
+
+  it('ignores a stored colour label that names another column', () => {
+    const layer = height(['case', ['>', ['get', 'b'], 5], '#00f000', '#cccccc'], { style_config: { column: 'a', colorLabel: 'Old label' } });
+    expect(legendFacts(layer)?.classes?.[0].title).toBe('b');
+  });
+
+  it('lists a duplicated condition once, as the first arm is the one that draws', () => {
+    const layer = height(['case', ['>', ['get', 'x'], 5], '#f00000', ['>', ['get', 'x'], 5], '#00f000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items).toEqual([{ color: '#f00000', label: '> 5' }, other('#cccccc')]);
+  });
+
+  it('rounds float noise out of a bound', () => {
+    const layer = height(['case', ['>=', ['get', 'x'], 0.30000000000000004], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items[0].label).toBe('≥ 0.3');
+  });
+
+  it('keeps every digit of a large integer bound or equality value', () => {
+    const layer = height(['case', ['>=', ['get', 'x'], 1700000123456], '#f00000', ['==', ['get', 'id'], 1700000123457], '#00f000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items.map((item) => item.label)).toEqual(['x: ≥ 1700000123456', 'id: 1700000123457', undefined]);
+  });
+
+  it('rounds float noise out of the numbers in a list', () => {
+    const layer = height(['case', ['in', ['get', 'x'], ['literal', [0.30000000000000004, 2]]], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items[0].label).toBe('0.3, 2');
+  });
+
+  it('reads the text "null" against a plain column as a value, not a null guard', () => {
+    const layer = height(['case', ['all', ['!=', ['get', 's'], 'null'], ['==', ['get', 's'], 'x']], '#f00000', '#cccccc']);
+    expect(legendFacts(layer)?.classes).toBeNull();
+  });
+
+  it('words a list, an inequality and an inclusive upper bound', () => {
+    const layer = height(['case',
+      ['in', ['get', 'k'], ['literal', ['a', 'b']]], '#111111',
+      ['!=', ['get', 'k'], 'c'], '#222222',
+      ['<=', ['get', 'k'], 9], '#333333',
+      '#cccccc']);
+    expect(legendFacts(layer)?.classes?.[0].items.map((item) => item.label)).toEqual(['a, b', '≠ c', '≤ 9', undefined]);
+  });
+
+  it('lists nothing for a condition it cannot word or a colour that is not plain', () => {
+    expect(legendFacts(height(['case', ['any', ['>', ['get', 'a'], 1], ['<', ['get', 'a'], 0]], '#111111', '#222222']))?.classes).toBeNull();
+    expect(legendFacts(height(['case', ['>', ['get', 'a'], 1], ['step', ['get', 'a'], '#111111', 5, '#333333'], '#222222']))?.classes).toBeNull();
   });
 });

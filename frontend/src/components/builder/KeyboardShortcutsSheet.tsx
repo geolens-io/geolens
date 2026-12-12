@@ -61,6 +61,11 @@ export function KeyboardShortcutsSheet({
       label: t('a11y.shortcuts.legend', { defaultValue: 'Toggle legend' }),
       chord: 'L',
     },
+    {
+      id: 'map-tools',
+      label: t('a11y.shortcuts.mapTools', { defaultValue: 'Move between map tools (tool column focused)' }),
+      chord: '↑ / ↓',
+    },
     // Every row below documents a binding that exists (MapBuilderPage '?'
     // hotkey, StackRow reorder mode, panel Escape handlers, UnifiedStackPanel
     // multi-select).

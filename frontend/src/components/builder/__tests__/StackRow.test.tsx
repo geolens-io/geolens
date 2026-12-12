@@ -1056,6 +1056,22 @@ describe('categorical subtitle (ux #840)', () => {
     expect(screen.getByTestId('stack-row-categories')).toHaveTextContent('fall · 2 categories');
   });
 
+  it('names the colour column, not the size column, of a size classification with a colour rule', () => {
+    const paint = { 'circle-color': ['case', ['>', ['get', 'depth'], 10], '#f59e0b', '#cccccc'], 'circle-radius': 5 };
+    const layer = makeLayer({ dataset_geometry_type: 'POINT', paint, style_config: { mode: 'graduated', target: 'radius', column: 'mag' } });
+    render(<StackRow {...defaultProps({ layer })} />);
+    const subtitle = screen.getByTestId('stack-row-categories');
+    expect(subtitle).toHaveTextContent('depth');
+    expect(subtitle).not.toHaveTextContent('mag');
+  });
+
+  it('renders no subtitle for rules on several columns, which have no one column to name', () => {
+    const paint = { 'circle-color': ['case', ['==', ['get', 'a'], 'x'], '#f59e0b', ['>', ['get', 'b'], 5], '#94a3b8', '#cccccc'] };
+    const layer = makeLayer({ dataset_geometry_type: 'POINT', paint, style_config: null });
+    render(<StackRow {...defaultProps({ layer })} />);
+    expect(screen.queryByTestId('stack-row-categories')).not.toBeInTheDocument();
+  });
+
   it('renders no subtitle for categories the paint no longer draws', () => {
     const layer = makeLayer({ dataset_geometry_type: 'POINT', paint: { 'circle-color': '#f59e0b' }, style_config: categoricalConfig });
     render(<StackRow {...defaultProps({ layer })} />);

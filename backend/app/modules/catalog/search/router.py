@@ -637,7 +637,18 @@ async def search_datasets_endpoint(
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> OGCFeatureCollectionResponse:
-    """Search datasets with text, spatial, and faceted filters."""
+    """Search datasets with text, spatial, and faceted filters.
+
+    Paging is best effort when a query ranks by meaning (hybrid or semantic
+    search). Pages are not a snapshot: a record removed, made private or newly
+    embedded between two page requests can repeat or drop a result.
+    ``numberMatched`` is exact until the catalog holds more than 5000 usable
+    embeddings (those for the current model and configuration); past that it
+    counts only the 200 nearest vector matches plus the text matches, so treat
+    it as an estimate. A last page with no ``next`` link does not mean every
+    semantic match was returned. Matching collections add at most five to
+    ``numberMatched``.
+    """
     _finalize_semantic_search_claim(request)
     params = _resolve_filter_lang(params, request)
     result = await _handle_search(db, user, request, params)
@@ -1201,7 +1212,17 @@ async def collection_items(
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
-    """OGC API Records items endpoint -- mirrors /search/datasets."""
+    """OGC API Records items endpoint -- mirrors /search/datasets.
+
+    Paging is best effort when a query ranks by meaning (hybrid or semantic
+    search). Pages are not a snapshot: a record removed, made private or newly
+    embedded between two page requests can repeat or drop a result.
+    ``numberMatched`` is exact until the catalog holds more than 5000 usable
+    embeddings (those for the current model and configuration); past that it
+    counts only the 200 nearest vector matches plus the text matches, so treat
+    it as an estimate. A last page with no ``next`` link does not mean every
+    semantic match was returned.
+    """
     parsed_types = parse_array_query_values(type_param, parameter="type")
     resource_types = (
         frozenset(value.lower() for value in parsed_types)

@@ -71,6 +71,16 @@ def is_usable_generation(generation: int) -> bool:
 _SEED_EXPR = "(floor(random() * 4611686018427387904))::bigint"
 
 
+async def hold_revocation_generation(db: AsyncSession) -> None:
+    """Take the generation row for the rest of the CALLER's transaction, so
+    its later ``bump_revocation_generation`` waits on no other revocation.
+
+    For a caller that is judged once it holds every row it changes. Call
+    holding the token rows, the order every revocation takes the two in.
+    """
+    await db.execute(text(f"SELECT 1 FROM {_TABLE} WHERE id IS TRUE FOR NO KEY UPDATE"))
+
+
 async def bump_revocation_generation(db: AsyncSession) -> int:
     """Advance the generation inside the CALLER's transaction. Returns the new value.
 

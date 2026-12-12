@@ -1,5 +1,16 @@
 """Which dataset responses a shared cache may store, and for how long."""
 
+from typing import Any
+
+from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.platform.extensions import (
+    decides_reads_as_community,
+    get_permission_extension,
+)
+from app.platform.request_credential import api_key_credential
+
 # A visibility change purges no CDN or proxy cache, so this lifetime is the
 # longest an edge keeps serving a response after its data stops being public.
 SHARED_CACHE_MAX_AGE = 60
@@ -18,6 +29,33 @@ def is_publicly_cacheable(visibility: str | None, record_status: str | None) -> 
     requests.
     """
     return visibility == "public" and record_status == "published"
+
+
+async def shared_cache_may_store(
+    request: Request, db: AsyncSession, dataset: Any
+) -> bool:
+    """Whether a shared cache may replay this admitted read of ``dataset`` to anyone.
+
+    The dataset must be public and published, and an anonymous caller must be
+    admitted too: the community authority admits one to every such dataset,
+    and any other permission extension is asked. A session that carries an API
+    key is never shared under an extension, which may read the key in place of
+    the anonymous question. A key in the query string would land in the shared
+    cache's key, so that read is never shared either.
+    """
+    record = dataset.record
+    if not is_publicly_cacheable(record.visibility, record.record_status):
+        return False
+    if any(name.lower() == "api_key" for name in request.query_params):
+        return False
+    permission = get_permission_extension()
+    if decides_reads_as_community(permission):
+        return True
+    if api_key_credential(db) is not None:
+        return False
+    return await permission.can_access_dataset(
+        db, dataset, dataset.id, None, user_roles=set()
+    )
 
 
 def public_cache_control(max_age: int) -> str:

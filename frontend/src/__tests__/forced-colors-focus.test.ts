@@ -28,6 +28,9 @@ describe('keyboard focus in forced colors', () => {
     expect(block).toMatch(/:root \.maplibregl-ctrl-group button:is\(\.maplibregl-ctrl-terrain-enabled, \.maplibregl-ctrl-globe-enabled\) \{\s*filter: brightness\(0\.6\);/);
     expect(block).toMatch(/:root \.maplibregl-ctrl-group button:is\(\.maplibregl-ctrl-terrain, \.maplibregl-ctrl-globe\) \{\s*filter: invert\(1\);/);
     expect(block).toMatch(/button:is\(\.maplibregl-ctrl-terrain, \.maplibregl-ctrl-globe\):focus-visible \{\s*outline-color: Canvas;/);
+    // A pressed map tool keeps the system's selected colours, its focus outline included.
+    expect(block).toMatch(/\.map-tool-column > button\[aria-pressed="true"\] \{\s*forced-color-adjust: none;\s*background: Highlight;\s*color: HighlightText;/);
+    expect(block).toMatch(/\.map-tool-column > button\[aria-pressed="true"\]:focus-visible \{\s*outline-color: HighlightText;/);
     // A selected toggle keeps its Highlight background, so CanvasText is too faint on it.
     expect(block).toMatch(/\[data-slot="toggle-group-item"\]\[data-state="on"\]:focus-visible \{\s*outline-color: HighlightText;/);
   });

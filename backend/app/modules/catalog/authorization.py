@@ -48,8 +48,11 @@ from app.modules.catalog.write_recheck import (
     admit_public_visibility,
     admit_writer,
     admitted_public_visibility as admitted_public_visibility,
+    expect_dataset_write,
+    expect_public,
     forget_public_visibility,
     recheck_dataset_write_access,
+    write_scope,
 )
 from app.platform.catalog_locks import lock_catalog_rows
 from app.platform.record_audience import may_set_public
@@ -366,11 +369,18 @@ async def _accessible_dataset_ids(
 
 
 async def datasets_account_can_read(
-    db: AsyncSession, dataset_ids: Iterable[uuid.UUID], user_id: uuid.UUID | None
+    db: AsyncSession,
+    dataset_ids: Iterable[uuid.UUID],
+    user_id: uuid.UUID | None,
+    *,
+    roles: Iterable[str] | None = None,
 ) -> set[uuid.UUID]:
     """The subset of ``dataset_ids`` the account ``user_id`` may read now.
 
     Empty for an account that is missing or that sign-in would refuse.
+    ``roles`` are the account's role names as the caller read them
+    committed; without them the account's loaded roles decide, which are
+    those it had when this session first loaded it.
     """
     wanted = set(dataset_ids)
     if user_id is None or not wanted:
@@ -382,7 +392,7 @@ async def datasets_account_can_read(
     if account is None or not account.is_active or account.status != "active":
         return set()
     # User.roles loads with the account, so the role set costs no extra query.
-    user_roles = {role.name for role in account.roles}
+    user_roles = set(roles) if roles is not None else {r.name for r in account.roles}
     return await _accessible_dataset_ids(db, wanted, account, user_roles)
 
 
@@ -692,6 +702,7 @@ async def check_dataset_write_access(
     created_by = dataset.record.created_by
     if (created_by is not None and created_by == user.id) or "admin" in user_roles:
         admit_writer(db, ("dataset", dataset_id), user)
+        expect_dataset_write(db, user, dataset)
         return user_roles
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN, detail=DATASET_WRITE_DENIED
@@ -705,7 +716,7 @@ async def lock_dataset_rows_for_write(
     db: AsyncSession, dataset: Any, *, raster_asset_cls: Any = None, also: Any = None
 ) -> None:
     """Take the dataset's catalog rows in the house order, then re-check the
-    writer :func:`check_dataset_write_access` admitted, with its 404 or 403.
+    writer :func:`check_dataset_write_access` admitted, with its 404, 403 or 401.
 
     ``also`` is a second dataset whose rows the write references. Both pairs
     are taken in dataset id order, so two writes between the same datasets
@@ -726,6 +737,7 @@ async def lock_dataset_rows_for_write(
             record_id=held[dataset_id].record_id,
             raster_asset_cls=raster_asset_cls if dataset_id == dataset.id else None,
         )
+    write_scope(db).hold("datasets", held)
     await recheck_dataset_write_access(db, dataset)
 
 
@@ -805,6 +817,7 @@ async def check_public_visibility_allowed(
         )
     if restricted:
         admit_public_visibility(db, user.id)
+    expect_public(db, user)
     return user_roles
 
 

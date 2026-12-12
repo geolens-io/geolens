@@ -34,6 +34,11 @@ from app.modules.catalog.group_sharing import GroupNotJoinedError, joined_groups
 from app.modules.catalog.maps.models import MapLayer
 from app.modules.catalog.maps.schemas import MapLayerAccessGap
 from app.modules.catalog.maps.service_shared import readable_dataset_ids
+from app.modules.catalog.write_recheck import (
+    expect_groups_joined,
+    recheck_after_locks,
+    system_write,
+)
 
 
 class DatasetGroupNotJoinedError(GroupNotJoinedError):
@@ -131,11 +136,13 @@ async def _vrt_would_pass_a_source(
         return True
 
     async def grant() -> None:
-        await session.execute(
-            pg_insert(DatasetGroupGrant)
-            .values([{"dataset_id": dataset_id, "group_id": g} for g in group_ids])
-            .on_conflict_do_nothing()
-        )
+        # A question, not a share: the savepoint below takes the grant back.
+        with system_write(session, "a trial grant its savepoint rolls back"):
+            await session.execute(
+                pg_insert(DatasetGroupGrant)
+                .values([{"dataset_id": dataset_id, "group_id": g} for g in group_ids])
+                .on_conflict_do_nothing()
+            )
 
     savepoint = await session.begin_nested()
     try:
@@ -159,9 +166,14 @@ async def share_layer_datasets(
 ) -> dict[uuid.UUID, tuple[list[uuid.UUID], str]]:
     """Share each dataset the caller may share with the groups that lack it,
     through the dataset sharing path and its guards. A dataset deleted since
-    is skipped."""
+    is skipped.
+
+    Every dataset's rows are taken first, in id order, and the shares are
+    written after, so the whole share is judged once
+    (``recheck_after_locks``) with nothing left to wait on."""
     from app.modules.catalog.datasets.domain.service import (
         get_dataset,
+        lock_dataset_share,
         set_dataset_groups,
     )
 
@@ -169,12 +181,28 @@ async def share_layer_datasets(
     for gap in gaps:
         if gap.can_share:
             wanted.setdefault(gap.dataset_id, set()).update(gap.group_ids)
-    shared = {}
+    datasets = {}
     for dataset_id in sorted(wanted):
         dataset = await get_dataset(session, dataset_id)
         if dataset is None:
             continue
         await check_dataset_write_access(session, dataset, dataset_id, actor)
+        await lock_dataset_share(session, dataset, wanted[dataset_id], actor)
+        granted = await session.scalars(
+            select(DatasetGroupGrant.group_id).where(
+                DatasetGroupGrant.dataset_id == dataset_id
+            )
+        )
+        expect_groups_joined(
+            session,
+            actor,
+            wanted[dataset_id] - set(granted),
+            DatasetGroupNotJoinedError,
+        )
+        datasets[dataset_id] = dataset
+    await recheck_after_locks(session)
+    shared = {}
+    for dataset_id, dataset in datasets.items():
         try:
             # The current groups are read under the dataset's lock.
             await set_dataset_groups(

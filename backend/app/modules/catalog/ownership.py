@@ -31,6 +31,7 @@ from app.modules.catalog.maps.service import (
     lock_map_layers,
     terrain_dataset_ids_visible_to,
 )
+from app.modules.catalog.write_recheck import recheck_after_locks
 from app.platform.catalog_locks import bump_publication_version_on
 from app.platform.extensions import get_catalog_port, get_permission_extension
 from app.platform.refresh.models import DatasetRefreshRun
@@ -248,6 +249,8 @@ async def transfer_map_owner(
     # both see this value rather than the one loaded before it.
     await db.refresh(map_obj, ["terrain_config"])
     await lock_layer_datasets(db, map_obj.id, with_terrain=True)
+    standing = await recheck_after_locks(db)
+    require_transfer_admin(set(standing.roles), owner_id)
     new_owner = await _vet_new_owner(db, owner_id, EDIT_METADATA)
     await _refuse_hidden_datasets(db, map_obj.id, new_owner)
     map_obj.created_by = new_owner.id

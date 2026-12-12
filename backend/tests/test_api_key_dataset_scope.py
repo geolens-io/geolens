@@ -997,7 +997,7 @@ async def test_a_revoke_is_refused_when_the_caller_is_deactivated_mid_request(
     resp = await client.delete(
         f"/datasets/{bound.id}/api-keys/{admins['id']}", headers=headers
     )
-    assert resp.status_code == 403, resp.text
+    assert resp.status_code == 401, resp.text
     assert await _key_is_active(test_db_session, admins["id"])
 
 

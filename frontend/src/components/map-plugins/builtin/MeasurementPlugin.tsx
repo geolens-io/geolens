@@ -12,6 +12,10 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import type { PluginContext } from '../types';
 
 type MeasureMode = 'distance' | 'area';
+
+// The mode buttons and the unit button share one look.
+const BUTTON = 'flex items-center gap-1 px-2 py-1 rounded-sm text-xs border transition-colors';
+const BUTTON_IDLE = 'border-border hover:bg-accent/50';
 type Unit = 'metric' | 'imperial';
 
 interface LngLat {
@@ -276,10 +280,8 @@ export function MeasurementPlugin({ ctx }: { ctx: PluginContext }) {
         <button
           onClick={() => handleModeChange('distance')}
           className={cn(
-            'flex items-center gap-1 px-2 py-1 rounded-sm text-xs border transition-colors',
-            mode === 'distance'
-              ? 'bg-primary text-primary-foreground border-primary'
-              : 'border-border hover:bg-accent/50'
+            BUTTON,
+            mode === 'distance' ? 'bg-primary text-primary-foreground border-primary' : BUTTON_IDLE
           )}
           title={t('plugins.measurement.distance')}
           aria-pressed={mode === 'distance'}
@@ -290,10 +292,8 @@ export function MeasurementPlugin({ ctx }: { ctx: PluginContext }) {
         <button
           onClick={() => handleModeChange('area')}
           className={cn(
-            'flex items-center gap-1 px-2 py-1 rounded-sm text-xs border transition-colors',
-            mode === 'area'
-              ? 'bg-primary text-primary-foreground border-primary'
-              : 'border-border hover:bg-accent/50'
+            BUTTON,
+            mode === 'area' ? 'bg-primary text-primary-foreground border-primary' : BUTTON_IDLE
           )}
           title={t('plugins.measurement.area')}
           aria-pressed={mode === 'area'}
@@ -319,8 +319,9 @@ export function MeasurementPlugin({ ctx }: { ctx: PluginContext }) {
       {/* Unit toggle + clear */}
       <div className="flex items-center justify-between">
         <button
+          type="button"
           onClick={() => setUnit((u) => (u === 'metric' ? 'imperial' : 'metric'))}
-          className="text-xs text-muted-foreground hover:text-foreground transition-colors underline-offset-2 hover:underline"
+          className={cn(BUTTON, BUTTON_IDLE)}
         >
           {unit === 'metric' ? t('plugins.measurement.metric') : t('plugins.measurement.imperial')}
         </button>

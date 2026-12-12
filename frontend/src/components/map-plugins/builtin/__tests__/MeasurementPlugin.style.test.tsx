@@ -130,3 +130,16 @@ describe('MeasurementPlugin', () => {
     });
   });
 });
+
+describe('MeasurementPlugin unit control', () => {
+  it('is a button drawn like an unpressed mode button and named by the current unit', () => {
+    const { getByRole } = render(
+      <MeasurementPlugin ctx={{ mapInstance: fakeMap().map as unknown as MaplibreMap, layers: [], mapId: 'm' }} />,
+    );
+    const unit = getByRole('button', { name: 'Metric' });
+    expect(unit.className).toBe(getByRole('button', { name: 'Area' }).className);
+
+    act(() => unit.click());
+    expect(getByRole('button', { name: 'Imperial' }).className).toBe(getByRole('button', { name: 'Area' }).className);
+  });
+});

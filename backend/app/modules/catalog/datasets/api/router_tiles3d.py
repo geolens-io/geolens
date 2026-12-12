@@ -21,6 +21,7 @@ from app.modules.auth.dependencies import get_optional_user
 from app.modules.catalog.authorization import check_dataset_access_or_anonymous
 from app.modules.catalog.datasets.api.sandboxed_route import SandboxedRoute
 from app.modules.catalog.datasets.domain.service import get_dataset, get_tileset_href
+from app.platform.cache.scope import shared_cache_may_store
 from app.platform.http.stored_bytes import evaluate_preconditions
 from app.platform.ratelimit import limiter
 from app.platform.storage import get_storage
@@ -58,8 +59,11 @@ _TILES3D_BODY = {
 _ATTEMPT_ENTRY = re.compile(r"[A-Za-z0-9_-]+/tileset\.json")
 
 # A client may store a file but must ask before each reuse, so every read is
-# authorized again; the live attempt's ETag turns that into a 304.
-_CACHE_CONTROL = "private, no-cache"
+# authorized again; the live attempt's ETag turns that into a 304. A
+# replacement publish serves new files under the same URLs, so a shared cache
+# keeping a public tileset's files revalidates every reuse too.
+_PRIVATE_CACHE_CONTROL = "private, no-cache"
+_PUBLIC_CACHE_CONTROL = "public, no-cache"
 
 
 router = APIRouter(prefix="/datasets", tags=["Datasets"], route_class=SandboxedRoute)
@@ -178,6 +182,11 @@ async def get_tileset_file(
         key = resolve_current_storage_key(attempt + relative)
     except ValueError:
         raise _not_found() from None
+    cache_control = (
+        _PUBLIC_CACHE_CONTROL
+        if await shared_cache_may_store(request, db, dataset)
+        else _PRIVATE_CACHE_CONTROL
+    )
     # The body streams for as long as the client takes, and the session would
     # keep its pooled connection until the last byte.
     await release_for_wait(db)
@@ -196,12 +205,12 @@ async def get_tileset_file(
             request, etag, changed_detail="The tileset has changed since that version"
         )
         if not_modified is not None:
-            not_modified.headers["Cache-Control"] = _CACHE_CONTROL
+            not_modified.headers["Cache-Control"] = cache_control
             return not_modified
     content_type = _CONTENT_TYPES.get(
         posixpath.splitext(relative)[1].lower(), _OCTET_STREAM
     )
-    headers = {"Cache-Control": _CACHE_CONTROL, "ETag": etag}
+    headers = {"Cache-Control": cache_control, "ETag": etag}
     if head:
         response = Response(media_type=content_type, headers=headers)
         # GET streams without a length, and the empty body's 0 would misstate it.

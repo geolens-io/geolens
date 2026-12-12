@@ -126,7 +126,8 @@ async def test_the_admin_share_revocation_rechecks_the_admin(
         assert await _active_shares(map_id) == 0
         assert not await _embed_still_live(map_id, token_hash)
     else:
-        assert resp.status_code == 403, resp.text
+        # A new request from an account that ended answers 401.
+        assert resp.status_code == (401 if change == "deactivated" else 403), resp.text
         assert await _active_shares(map_id) == 1
         assert await _embed_still_live(map_id, token_hash)
 
@@ -162,7 +163,8 @@ async def test_the_admin_bulk_embed_revocation_rechecks_the_admin(
         assert resp.json()["revoked_count"] == 1
         assert not await _embed_still_live(map_id, token_hash)
     else:
-        assert resp.status_code == 403, resp.text
+        # A new request from an account that ended answers 401.
+        assert resp.status_code == (401 if change == "deactivated" else 403), resp.text
         assert await _embed_still_live(map_id, token_hash)
     async with db_module.async_session() as session:
         active = await session.scalar(

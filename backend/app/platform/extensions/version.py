@@ -206,7 +206,14 @@ logger = logging.getLogger(__name__)
 # provisioning a user, must open a session of its own. ProcessingPort gained
 # the required ``refresh_caller`` and ``search_datasets`` the optional keyword
 # ``embedding``; a port without them fails the AI search and details tools.
-EXTENSION_API_VERSION: int = 30
+# 30 -> 31: ProcessingPort gained the required ``recheck_after_locks``, which
+# judges the caller again once a write holds the rows it waits on; a port
+# without it fails AI map generation and the VRT source routes. Its keyword
+# ``unreadable_is_missing`` answers a withdrawn dataset read with 404; only
+# adding a VRT source passes it. A write to a
+# map, its layers, share or embed tokens, a group grant or a record's
+# visibility, on any session and for no caller, runs inside ``system_write``.
+EXTENSION_API_VERSION: int = 31
 
 
 def check_extension_api_version(name: str, declared_version: int | None) -> None:

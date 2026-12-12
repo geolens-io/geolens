@@ -16,11 +16,11 @@ from collections.abc import AsyncIterator
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, event, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
-from app.modules.auth.models import Role, User, UserRole
+from app.modules.auth.models import ApiKey, Role, User, UserRole
 from app.modules.catalog.authorization import (
     DATASET_WRITE_DENIED,
     check_dataset_write_access,
@@ -31,14 +31,27 @@ from app.modules.catalog.datasets.domain.service import get_dataset
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 from app.modules.catalog.maps import service_update as map_update
 from app.modules.catalog.maps.models import Map
+from app.modules.catalog.records import router as records_router
+from app.modules.catalog.stories.service import (
+    check_story_ownership,
+    get_story,
+    lock_story,
+)
+from app.modules.catalog.write_recheck import recheck_record_write_access
 from app.platform.extensions import DefaultPermissionExtension
+from app.platform.request_credential import record_api_key
 from app.modules.catalog.maps.service import (
     check_map_ownership,
     get_map,
     lock_map_for_asset_write,
     lock_map_layers,
 )
-from tests.factories import create_dataset, create_map_via_api, create_user
+from tests.factories import (
+    create_dataset,
+    create_map_via_api,
+    create_user,
+    stored_api_key,
+)
 from tests.write_recheck_races import delete_users
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("clean_tables")]
@@ -212,7 +225,7 @@ async def test_deactivated_owner_is_refused_under_the_lock(
     )
     await test_db_session.commit()
 
-    assert await _refused(lock_catalog_rows_for_write(request_session, dataset)) == 403
+    assert await _refused(lock_catalog_rows_for_write(request_session, dataset)) == 401
 
 
 async def test_recheck_costs_one_query_per_transaction(
@@ -348,6 +361,113 @@ async def test_bulk_delete_reports_a_refusal_under_the_lock_per_item(
     )
 
 
+@pytest.mark.parametrize(
+    ("with_key", "change", "refused"),
+    [
+        (False, "signed_out", 401),
+        (True, "key_revoked", 401),
+        (True, "key_expired", 401),
+        # A key outlives its owner's sessions.
+        (True, "signed_out", None),
+        (False, None, None),
+    ],
+)
+async def test_dataset_lock_judges_the_session_or_key_the_writer_came_with(
+    test_db_session: AsyncSession,
+    request_session: AsyncSession,
+    people: dict,
+    with_key: bool,
+    change: str | None,
+    refused: int | None,
+) -> None:
+    _, owner_id = people["owner"]
+    created = await create_dataset(test_db_session, created_by=owner_id)
+    key = None
+    if with_key:
+        owner = await test_db_session.get(User, owner_id)
+        key = await stored_api_key(test_db_session, owner, "full")
+        record_api_key(request_session, key)
+    dataset = await _admitted_dataset_writer(request_session, created.id, owner_id)
+
+    if change == "signed_out":
+        await test_db_session.execute(
+            update(User)
+            .where(User.id == owner_id)
+            .values(token_version=User.token_version + 1)
+        )
+    elif change == "key_revoked":
+        await test_db_session.execute(
+            update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
+        )
+    elif change == "key_expired":
+        # After the writer's transaction began, which the guard's reads did.
+        await test_db_session.execute(
+            update(ApiKey)
+            .where(ApiKey.id == key.id)
+            .values(expires_at=func.clock_timestamp())
+        )
+    await test_db_session.commit()
+
+    write = lock_catalog_rows_for_write(request_session, dataset)
+    if refused is None:
+        await write
+    else:
+        assert await _refused(write) == refused
+
+
+@pytest.mark.parametrize("credential", ["session", "key", "key_expiry"])
+async def test_owner_patch_is_refused_when_its_session_or_key_ends_mid_request(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    credential: str,
+) -> None:
+    headers, owner_id = people["owner"]
+    dataset = await create_dataset(test_db_session, created_by=owner_id)
+    dataset_id, record_id = dataset.id, dataset.record_id
+    ended = (
+        update(User)
+        .where(User.id == owner_id)
+        .values(token_version=User.token_version + 1)
+    )
+    if credential != "session":
+        made = await client.post(
+            "/auth/api-keys/", json={"name": "writer", "scope": "full"}, headers=headers
+        )
+        assert made.status_code == 201, made.text
+        headers = {"X-Api-Key": made.json()["key"]}
+        ended = (
+            update(ApiKey)
+            .where(ApiKey.user_id == owner_id)
+            .values(
+                {"is_active": False}
+                if credential == "key"
+                else {"expires_at": func.clock_timestamp()}
+            )
+        )
+    original = datasets_router.check_public_visibility_allowed
+
+    # Runs after the handler's write guard and before it locks the rows.
+    async def end_then_continue(db, user, visibility, **kwargs):
+        await test_db_session.execute(ended)
+        await test_db_session.commit()
+        return await original(db, user, visibility, **kwargs)
+
+    monkeypatch.setattr(
+        datasets_router, "check_public_visibility_allowed", end_then_continue
+    )
+    resp = await client.patch(
+        f"/datasets/{dataset_id}", json={"title": "renamed"}, headers=headers
+    )
+
+    assert resp.status_code == 401, resp.text
+    title = await test_db_session.scalar(
+        select(Record.title).where(Record.id == record_id)
+    )
+    assert title != "renamed"
+
+
 async def test_a_later_transaction_checks_again(
     test_db_session: AsyncSession, request_session: AsyncSession, people: dict
 ) -> None:
@@ -419,7 +539,53 @@ async def test_map_lock_refuses_a_deactivated_owner(
     )
     await test_db_session.commit()
 
-    assert await _refused(lock_map_layers(request_session, map_id)) == 403
+    assert await _refused(lock_map_layers(request_session, map_id)) == 401
+
+
+async def _deactivate(session: AsyncSession, user_id: uuid.UUID) -> None:
+    await session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(status="deactivated", is_active=False)
+    )
+    await session.commit()
+
+
+async def test_record_recheck_refuses_a_deactivated_owner(
+    test_db_session: AsyncSession, request_session: AsyncSession, people: dict
+) -> None:
+    _, owner_id = people["owner"]
+    created = await create_dataset(test_db_session, created_by=owner_id)
+    await records_router._check_record_ownership(
+        request_session, created.record_id, await request_session.get(User, owner_id)
+    )
+
+    await _deactivate(test_db_session, owner_id)
+
+    refused = recheck_record_write_access(request_session, created.record_id)
+    assert await _refused(refused) == 401
+
+
+async def test_story_lock_refuses_a_deactivated_owner(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    request_session: AsyncSession,
+    people: dict,
+) -> None:
+    owner_headers, owner_id = people["owner"]
+    created = await client.post(
+        "/stories/", json={"title": "A story"}, headers=owner_headers
+    )
+    assert created.status_code == 201, created.text
+    story_id = uuid.UUID(created.json()["id"])
+    owner = await request_session.get(User, owner_id)
+    await check_story_ownership(
+        request_session, await get_story(request_session, story_id), owner
+    )
+
+    await _deactivate(test_db_session, owner_id)
+
+    assert await _refused(lock_story(request_session, story_id, owner)) == 401
 
 
 async def test_a_map_deleted_before_the_lock_is_not_found(

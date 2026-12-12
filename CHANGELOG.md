@@ -14,6 +14,12 @@ and releases use semantic versioning.
 
 ### Changed
 
+- TiTiler no longer sets `MALLOC_ARENA_MAX=2` by default, and `TITILER_MALLOC_ARENA_MAX` is no longer read. Measured on TiTiler 2.4.1, the cap made a worker's memory grow faster under tile load (+148 MB against +86 to 118 MB uncapped over 2,880 distinct tiles). Operators who want a cap can set `MALLOC_ARENA_MAX` on the `titiler` service in a compose override file.
+- `make sdks-check` now also fails on an untracked file under `sdks/`, so a regenerated SDK file that was never committed no longer passes. The `download-cog-token` e2e spec, which never ran because nothing set its dataset, is removed. Backend tests cover the server-side download-token checks, but the browser flow (the page mints a download token and the COG URL carries it) no longer has an end-to-end check. `scripts/README.md` now lists the scripts it was missing.
+- A CDN or other shared cache may now keep the files of a public, published 3D Tiles tileset or COPC point cloud. Before, they answered `Cache-Control: private, no-cache` to everyone. A COPC file, whole or by range, now answers `public, max-age=3600, s-maxage=60`, and a tileset's files answer `public, no-cache`, since a replacement publish serves new files under the same URLs. Any other dataset keeps `private, no-cache`, and so does a read with `api_key` in its query, a read the permission extension would refuse an anonymous caller, and, under such an extension, a read carrying an API key. After a dataset turns private, a shared cache can keep serving a COPC file's ranges for up to 60 seconds, and a browser can keep serving the ranges it already fetched for up to an hour. A COPC read answered from either cache writes no `dataset.pointcloud_read` audit row. A dataset's quicklook follows the same rule: under a permission extension that refuses anonymous callers, or with `api_key` in its query, it now answers `private, no-store` where it used to be public.
+- The map builder's tools (Pan, Measure, Legend and Table) now sit in one column under the zoom buttons, and the Measure panel opens beside its tool as a callout pointing at it, with no title bar or close button of its own. When nothing is being measured, Escape closes it and returns focus to the Measure tool. Style JSON and Keyboard shortcuts moved from the map to the header's More actions menu. The `?` key still opens the shortcuts, which now list Up and Down for moving between the map tools. The coordinate readout sits level with the zoom buttons.
+- The map builder's attribute table is easier to find. The layer editor's header button now reads "Table" beside its icon, and the map toolbar has a Table tool that opens the table for the selected layer, or for the first layer that has one. The tool is disabled, with the reason, when no layer on the map can show a table.
+- The API reference for `/search/datasets/` and `/collections/datasets/items` now says that paging a query ranked by meaning (hybrid or semantic search) is best effort. Pages are not a snapshot, so a record removed, made private or newly embedded between two page requests can repeat or drop a result, and once the catalog holds more than 5000 usable embeddings (those for the current model and configuration) `numberMatched` counts only the 200 nearest vector matches plus the text matches (below that it is exact), and a last page with no `next` link does not mean every semantic match was returned. No behavior changes.
 - In publish manifest version 2 (still a preview), `publication` is optional on an update. An entry that leaves it out keeps the dataset's current status, says so with info `A022`, and its job stores a null status, so a status changed in GeoLens before the job runs is kept too. An entry otherwise the same as an earlier run of its key, completed, in flight, held or accepted, is answered as a repeat of that run with that run's intent, as it would be had it sent that intent. Before, every entry had to send `publication.intent`, so a republish from a desktop client reset a dataset its owner had moved to another status. A create without it is refused with error `A021`, in the dry run too. Entries that send it work as before, and version 1 still requires it. The publish manifest v2 schema and the SDKs' `ManifestDataset` mark the field optional; the Python SDK keeps it the fourth constructor argument.
 - OGC API Records search (`/collections/datasets/items`) no longer returns collection records. They were listed with item URLs that answered 404, and only a `q`, `ids` or `type=collection` request showed them, so the unfiltered listing and `numberMatched` disagreed with filtered ones. `type=collection` now returns an empty result, and `q` returns datasets only. The catalog's own `/search/datasets/` still lists collections, and `/catalog/collections/{id}` still serves them.
 - The CLI's v1 manifest schema and its ArcGIS inventory and migration plan
@@ -43,6 +49,40 @@ and releases use semantic versioning.
   request session during a GET must open a session of its own, `ProcessingPort`
   gains the required `refresh_caller`, and `search_datasets` gains the optional
   keyword `embedding`. See UPGRADING.md.
+- A map, layer or sharing change is judged again, as a new request would be,
+  once it has waited on the rows it changes; a caller whose account or key
+  ended meanwhile gets 401, and one who lost a permission or access gets the
+  refusal a new request would. An account that ended before the change
+  applied now gets 401 instead of 403, and a permission withdrawn by then
+  stops the change with 403 `Missing permission`, where it used to go ahead.
+  A change that stores a row naming its caller (a new or copied map, an
+  import, a share link, an embed token, a share with groups, a generated map,
+  a VRT change) answers 409 `This account is being changed. Retry shortly.`
+  when the caller's account stays held by another change for two seconds.
+  This covers map and layer saves, map and dataset sharing with groups, share links,
+  embed tokens, ownership transfer, style and ArcGIS web map import, generated
+  maps, VRT source changes and manifest map applies. Sharing a dataset and
+  deactivating its sharer at the same moment no longer makes one of the two
+  fail and need a retry. A publish job that finds its submitter's account
+  held by another change when it shares the dataset, and still held a moment
+  later, leaves the dataset's groups as they were, with warning A058;
+  publishing again shares it. A publish job whose publish key was revoked
+  after the run was queued still publishes the dataset; it leaves the groups
+  as they were with A058 and now also leaves the manifest's collection as
+  it was, with warning A033: a dataset not yet in the collection is not
+  added, and one already in it stays. A manifest map whose publisher's
+  account stays held for two seconds is not written, and its message names
+  the account.
+  A dataset, record, collection or story write whose caller's account,
+  session or API key ended while it waited for its rows gets the same 401;
+  an ended account got 403, and an ended session or key went ahead. An API
+  key that expires while a write waits is refused the same way. A map copy
+  answers 409 `Another change to this map is in progress. Retry shortly.`
+  when its source map is held for two seconds by a delete or ownership
+  transfer of that map, or by a write or clearing of its thumbnail or share
+  image. Saves of the source map and its layers do not hold a copy up.
+  `EXTENSION_API_VERSION` moves from 30 to 31:
+  `ProcessingPort` gains the required `recheck_after_locks`.
 
 ### Deprecated
 
@@ -50,6 +90,9 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- In the map builder, the Measure panel and other top-left plugin panels no longer cover the zoom buttons. They now start to the right of them and below the coordinate readout. The readout hides while the map column is under 360 px, where it would run into the zoom buttons.
+- The map legend now lists a class for each rule of a rule-based colour, such as the QGIS plugin's or GeoLibre's rule styles, named from its condition ("10 – 20", "≥ 50", "type: park"), followed by the fallback colour, and keeps a null test that no other test on that column covers. Before, a colour `case` with range or multi-column conditions listed no classes.
+- A server-clustered point layer whose filter can't be sent with its cluster tiles now draws plain points under that filter. Before, its bubbles counted points the filter hides. That covers a filter with no CQL2 form (such as the empty `any` the QGIS plugin sends for a layer QGIS never draws), a value that doesn't match its column's type, a property outside the dataset's tile columns, and a filter past the route's size limits. A filter on a property outside the tile columns can't match on it, so the layer shows none of its points, or all of them for a negated test.
 - `scripts/audit_retention.sh` now deletes only the audit rows whose archive it verified. Before, it deleted by date, so a row whose transaction began before the cutoff and committed after the check was deleted without being archived. Such a row is now kept, the run names it and exits non-zero, and the next run archives and deletes it.
 - A refresh, replacement, restore, held-run accept or manifest apply refused because another run holds the dataset no longer says a refresh is running. The message, and the refresh panel's "already in progress" hint, now say a refresh, replacement or restore is running.
 - A rerun of `geolens arcgis migrate` that translates a changed web map again no longer deletes map layers it didn't make. Its save replaces the map's layers, so a layer someone else added in GeoLens, hidden from the run's account at its last save and readable to it now, was deleted. The rerun now sends those layers back unchanged, below the web map's own. The `PUT /maps/{map_id}` description now states the full-replace rule: a `layers` list deletes every stored layer the caller can read and doesn't name; `PATCH /maps/{map_id}/layers` with `removed` deletes only the layers it names. The server's behavior is unchanged.

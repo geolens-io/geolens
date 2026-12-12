@@ -13,6 +13,8 @@ export interface MapCorner {
   clearance: number;
   /** The map's own height. */
   mapHeight: number;
+  /** The map's own width. */
+  mapWidth: number;
   /** Distance from the map's top edge to the bottom of the top-left controls (zoom, compass); 0 with none. */
   controlsBottom: number;
 }
@@ -45,6 +47,7 @@ export function observeMapCorner(
       height: hasCredits ? Math.max(0, container.getBoundingClientRect().bottom - top) : 0,
       clearance: hasCredits && !folded ? Math.max(0, window.innerHeight - top) : 0,
       mapHeight: container.offsetHeight,
+      mapWidth: container.offsetWidth,
       controlsBottom:
         controls && controls.offsetHeight > 0
           ? Math.max(0, controls.getBoundingClientRect().bottom - container.getBoundingClientRect().top)
@@ -73,6 +76,7 @@ export function useMapCorner(map: MaplibreMap | null): MapCorner | null {
         setCorner((prev) =>
           prev && prev.height === next.height &&
           prev.mapHeight === next.mapHeight &&
+          prev.mapWidth === next.mapWidth &&
           prev.controlsBottom === next.controlsBottom
             ? prev
             : next,
@@ -85,9 +89,10 @@ export function useMapCorner(map: MaplibreMap | null): MapCorner | null {
 
 /**
  * Distance from the map's top edge to the bottom of `el`, an overlay laid over
- * the map, kept current as `el` or the map resizes; 0 with no element.
+ * the map, kept current as `el` or the map resizes, and as `top`, the offset
+ * `el` is placed at, changes; 0 with no element.
  */
-export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null): number {
+export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null, top?: number): number {
   const [bottom, setBottom] = useState(0);
   useEffect(() => {
     const container = map?.getContainer();
@@ -102,6 +107,6 @@ export function useOverlayBottom(el: HTMLElement | null, map: MaplibreMap | null
     observer.observe(el);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [el, map]);
+  }, [el, map, top]);
   return bottom;
 }

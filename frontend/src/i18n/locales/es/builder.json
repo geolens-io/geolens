@@ -408,7 +408,8 @@
     "title": "Filtros",
     "layerTitle": "Filtro de capa",
     "clearAll": "Borrar todo",
-    "toggle": "Mostrar u ocultar filtros activos",
+    "summary_one": "Filtros, {{count}} activo",
+    "summary_other": "Filtros, {{count}} activos",
     "thisLayer": "esta capa",
     "scopeHelp": "Se aplica solo a {{layer}}. Las capas duplicadas del mismo dataset conservan filtros separados y la salida pública sigue el filtro de capa guardado.",
     "noColumns": "Esta capa no tiene columnas filtrables.",
@@ -433,7 +434,7 @@
       "exists": "existe"
     },
     "removeCondition": "Eliminar condición",
-    "clear": "Borrar filtro",
+    "clearLayer": "Borrar el filtro de {{layer}}",
     "combinator": "Condición de coincidencia"
   },
   "labels": {
@@ -1253,6 +1254,7 @@
       "pan": "Herramienta de desplazamiento",
       "measure": "Herramienta de medición",
       "legend": "Mostrar/ocultar leyenda",
+      "mapTools": "Moverse entre las herramientas del mapa (columna de herramientas enfocada)",
       "showSheet": "Mostrar este diálogo",
       "reorderToggle": "Alternar modo de reordenación (asa de arrastre enfocada)",
       "reorderMove": "Mover capa arriba / abajo (modo de reordenación)",
@@ -1496,6 +1498,7 @@
     "close": "Cerrar editor de capa",
     "tabsLabel": "Pestañas del editor de capa",
     "openAttributeTable": "Abrir tabla de atributos",
+    "attributeTableShort": "Tabla",
     "section": {
       "renderAs": "Renderizar como",
       "appearance": "Apariencia",
@@ -1589,8 +1592,11 @@
     "mapMessage": "Error de mapa — recarga la página para restaurar el acceso a los tiles."
   },
   "toolbar": {
+    "table": "Tabla",
+    "tableUnavailable": "Ninguna capa de este mapa tiene tabla de atributos",
     "pan": "Desplazar",
-    "styleJson": "JSON de estilo"
+    "styleJson": "JSON de estilo",
+    "label": "Herramientas del mapa"
   },
   "cluster": {
     "popupTitle_one": "Grupo: {{countLabel}} entidad",

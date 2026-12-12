@@ -1680,6 +1680,15 @@ export const getCollectionMetadataCollectionsDatasetsGet = <ThrowOnError extends
  * List catalog records
  *
  * OGC API Records items endpoint -- mirrors /search/datasets.
+ *
+ * Paging is best effort when a query ranks by meaning (hybrid or semantic
+ * search). Pages are not a snapshot: a record removed, made private or newly
+ * embedded between two page requests can repeat or drop a result.
+ * ``numberMatched`` is exact until the catalog holds more than 5000 usable
+ * embeddings (those for the current model and configuration); past that it
+ * counts only the 200 nearest vector matches plus the text matches, so treat
+ * it as an estimate. A last page with no ``next`` link does not mean every
+ * semantic match was returned.
  */
 export const collectionItemsCollectionsDatasetsItemsGet = <ThrowOnError extends boolean = false>(options?: Options<CollectionItemsCollectionsDatasetsItemsGetData, ThrowOnError>): RequestResult<CollectionItemsCollectionsDatasetsItemsGetResponses, CollectionItemsCollectionsDatasetsItemsGetErrors, ThrowOnError> => (options?.client ?? client).get<CollectionItemsCollectionsDatasetsItemsGetResponses, CollectionItemsCollectionsDatasetsItemsGetErrors, ThrowOnError>({
     querySerializer: { parameters: {
@@ -5732,6 +5741,16 @@ export const upsertTranslationEndpointRecordsRecordIdTranslationsLanguagePut = <
  * Search datasets
  *
  * Search datasets with text, spatial, and faceted filters.
+ *
+ * Paging is best effort when a query ranks by meaning (hybrid or semantic
+ * search). Pages are not a snapshot: a record removed, made private or newly
+ * embedded between two page requests can repeat or drop a result.
+ * ``numberMatched`` is exact until the catalog holds more than 5000 usable
+ * embeddings (those for the current model and configuration); past that it
+ * counts only the 200 nearest vector matches plus the text matches, so treat
+ * it as an estimate. A last page with no ``next`` link does not mean every
+ * semantic match was returned. Matching collections add at most five to
+ * ``numberMatched``.
  */
 export const searchDatasetsEndpointSearchDatasetsGet = <ThrowOnError extends boolean = false>(options?: Options<SearchDatasetsEndpointSearchDatasetsGetData, ThrowOnError>): RequestResult<SearchDatasetsEndpointSearchDatasetsGetResponses, SearchDatasetsEndpointSearchDatasetsGetErrors, ThrowOnError> => (options?.client ?? client).get<SearchDatasetsEndpointSearchDatasetsGetResponses, SearchDatasetsEndpointSearchDatasetsGetErrors, ThrowOnError>({
     security: [

@@ -272,7 +272,7 @@ async def test_a_publish_key_gives_a_public_map_its_link(
     )
     assert made_public.status_code == 200, made_public.text
     assert await _share_rows(test_db_session, created.map_id) == []
-    _as_publish_key(test_db_session)
+    await _as_publish_key(test_db_session, admin)
 
     [first] = (await _apply(test_db_session, admin, entry)).maps
     [again] = (await _apply(test_db_session, admin, entry)).maps
@@ -313,7 +313,7 @@ async def test_a_publish_never_changes_a_live_links_expiry(
     assert expires_at > datetime.now(timezone.utc) + timedelta(days=6)
     if as_key:
         # A publish key may keep a map public but never ask for public.
-        _as_publish_key(test_db_session)
+        await _as_publish_key(test_db_session, admin)
         entry = {k: v for k, v in entry.items() if k != "visibility"}
 
     [republished] = (await _apply(test_db_session, admin, entry)).maps
