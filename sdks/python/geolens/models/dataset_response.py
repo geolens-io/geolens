@@ -91,8 +91,8 @@ class DatasetResponse:
         last_checked_at (datetime.datetime | None | Unset): Last time GeoLens contacted the origin at all, whether the
             attempt succeeded or failed
         source_health (str | Unset): healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an
-            origin kind with nothing to probe. A refresh that couldn't reach the source keeps the earlier value. Default:
-            'unknown'.
+            origin kind with nothing to probe. A refresh that couldn't reach a remote service or STAC catalog keeps the
+            earlier value. Default: 'unknown'.
         source_health_detail (None | str | Unset): Why the origin is not healthy, as one of a fixed set of GeoLens
             codes: auth_required, blocked_by_policy, item_withdrawn, network_error, not_found, server_error, timeout,
             unauthorized, unexpected_status. Null when healthy or never probed. Never provider text, a URL, or a response

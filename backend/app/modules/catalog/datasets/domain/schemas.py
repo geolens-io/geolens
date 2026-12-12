@@ -553,7 +553,8 @@ class DatasetResponse(BaseModel):
         description=(
             "healthy, missing, inaccessible, or unknown. 'unknown' means "
             "never probed, or an origin kind with nothing to probe. A refresh "
-            "that couldn't reach the source keeps the earlier value."
+            "that couldn't reach a remote service or STAC catalog keeps the "
+            "earlier value."
         ),
     )
     source_health_detail: str | None = Field(

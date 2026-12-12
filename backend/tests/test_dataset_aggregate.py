@@ -828,7 +828,11 @@ class TestOperations:
             points.id,
             {"op": "group_by", "group_column": "seen", "stat": "count"},
         )
+        stats = await _aggregate(
+            client, points.id, {"op": "stats", "column": "seen", "stats": ["min"]}
+        )
 
+        assert stats.json()["result"]["min"] == "10000-01-01T00:00:00+00:00"
         values = counted.json()["result"]["values"]
         groups = grouped.json()["result"]["groups"]
         assert {v["value"]: v["count"] for v in values if v["value"]} == expected

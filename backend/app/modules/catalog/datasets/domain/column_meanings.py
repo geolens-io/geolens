@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalog.datasets.domain.schemas import ColumnInfo
-from app.modules.catalog.datasets.domain.service_metadata import list_attributes
+from app.modules.catalog.datasets.domain.service import list_attributes
 from app.platform.value_labels import value_labels_bytes
 
 # Across one dataset's columns. A dataset may store 1 MB of labels, which a
