@@ -256,7 +256,7 @@ async def test_a_publish_key_cannot_widen_through_a_sharing_change(
         "update",
         f"{SHARING_CHANGED} Cancel the unused upload.",
     ), result
-    assert "A056" in [m.code for m in result.messages]
+    assert _codes(result) == ["A056"]
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == ("private", "published")
 
@@ -882,15 +882,14 @@ async def test_a_group_share_refused_under_the_lock_is_reported(
     assert await _dataset_grants(test_db_session, dataset_id) == set()
 
 
-@pytest.mark.parametrize("restricted", ["before", "during the wait"])
-async def test_a_sharing_change_cannot_make_a_dataset_public_while_that_is_restricted(
-    client, test_db_session, people, monkeypatch, restricted
-):
+def _restrict_public(monkeypatch, *, when: str) -> None:
+    """Restrict public visibility to admins ``before`` the request, or while
+    it waits for the dataset's rows."""
     import app.core.persistent_config as pc
     from app.modules.catalog import authorization
 
     class _Restriction:
-        on = restricted == "before"
+        on = when == "before"
 
         async def get(self, _db):
             return self.on
@@ -906,6 +905,13 @@ async def test_a_sharing_change_cannot_make_a_dataset_public_while_that_is_restr
         return await real(*args, **kwargs)
 
     monkeypatch.setattr(authorization, "lock_catalog_rows", lock)
+
+
+@pytest.mark.parametrize("restricted", ["before", "during the wait"])
+async def test_a_sharing_change_cannot_make_a_dataset_public_while_that_is_restricted(
+    client, test_db_session, people, monkeypatch, restricted
+):
+    _restrict_public(monkeypatch, when=restricted)
     headers, owner_id = people["owner"]
     owner = await test_db_session.get(User, owner_id)
     key = f"share-public-{uuid.uuid4().hex[:6]}"
@@ -923,3 +929,81 @@ async def test_a_sharing_change_cannot_make_a_dataset_public_while_that_is_restr
     assert await _record(test_db_session, dataset_id) == ("internal", "published")
     assert await _jobs_of(test_db_session, key) == 1
     assert await _audited(test_db_session, dataset_id) == []
+
+
+@pytest.mark.parametrize("restricted", ["before", "during the wait"])
+async def test_a_public_fallback_taken_by_a_sharing_change_is_warned_of_once(
+    client, test_db_session, people, monkeypatch, restricted
+):
+    _restrict_public(monkeypatch, when=restricted)
+    headers, owner_id = people["owner"]
+    owner = await test_db_session.get(User, owner_id)
+    key = f"share-fallback-{uuid.uuid4().hex[:6]}"
+    sent = await _uploaded(client, headers, key, visibility="private")
+    dataset_id = await _published_v2(test_db_session, owner, sent)
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    result, _task = await _queue_update(
+        test_db_session,
+        owner,
+        {**sent, "visibility": "public"},
+        public_fallback="internal",
+    )
+
+    assert (result.action, _codes(result)) == ("update", ["A020"]), result
+    assert result.visibility == "internal"
+    assert await _record(test_db_session, dataset_id) == ("internal", "published")
+
+
+async def test_a_level_narrowed_during_the_wait_is_reported_kept_for_a_publish_key(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    user = await _admin(test_db_session)
+    key = "share-key-raced"
+    sent = await _uploaded(client, admin_auth_header, key, visibility="private")
+    dataset_id = await _published_v2(test_db_session, user, sent)
+    await _set_record(test_db_session, dataset_id, "internal", "published")
+    record_id = await test_db_session.scalar(
+        select(Dataset.record_id).where(Dataset.id == dataset_id)
+    )
+    narrowed = update(Record).where(Record.id == record_id).values(visibility="private")
+
+    with (
+        _publish_key(test_db_session, await stored_api_key(test_db_session, user)),
+        _committing_first(narrowed),
+    ):
+        result, _task = await _queue_update(
+            test_db_session, user, {**sent, "visibility": "internal"}
+        )
+
+    assert (result.action, _codes(result)) == ("update", ["A056"]), result
+    assert result.visibility == "private"
+    assert await _record(test_db_session, dataset_id) == ("private", "published")
+
+
+async def test_a_sharing_change_answers_busy_while_the_callers_account_is_locked(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "share-account-busy"
+    dataset_id = await _published_v2(
+        test_db_session, user, _entry(key, visibility="public")
+    )
+    await _set_record(test_db_session, dataset_id, "public", "published")
+
+    async with db_module.async_session() as other:
+        await other.execute(
+            text("SELECT id FROM catalog.users WHERE id = :id FOR UPDATE"),
+            {"id": user.id},
+        )
+        result, _task = await asyncio.wait_for(
+            _queue_update(test_db_session, user, _entry(key, visibility="private")),
+            timeout=20,
+        )
+        await other.rollback()
+
+    assert (result.action, result.errors) == ("error", ["dataset_busy"])
+    assert "SQL" not in result.message
+    assert await _record(test_db_session, dataset_id) == ("public", "published")
+    assert await _jobs_of(test_db_session, key) == 1

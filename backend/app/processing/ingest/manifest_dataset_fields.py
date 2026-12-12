@@ -79,6 +79,7 @@ GROUPS_PLANNED_FROM_METADATA_KEY = "manifest_groups_planned_from"
 # And its groups then.
 GROUPS_GRANTED_METADATA_KEY = "manifest_groups_granted"
 WIDENING_KEPT_KIND = "manifest_widening_kept"
+PUBLIC_FALLBACK_KIND = "manifest_public_fallback"
 
 # Job warning kinds, which a client reads as the codes beside them.
 COLLECTION_REFUSED_KIND = "manifest_collection_refused"
@@ -359,28 +360,41 @@ def _left_off_message(dataset: ManifestDataset, group_ids: list[uuid.UUID]):
     )
 
 
-def raced_group_messages(dataset: ManifestDataset, job: Any) -> list[ManifestMessage]:
-    """Warning A058 for each group warning ``job``'s publish gave, for an
-    entry answered after that publish: what its plan could not know."""
-    messages = []
+def note_raced_warnings(
+    fields: ManifestEntryFields, dataset: ManifestDataset, job: Any
+) -> None:
+    """Add what ``job``'s publish warned of, for an entry answered after that
+    publish, to ``fields``: public that fell back to internal (A020), a level
+    a publish key may not widen (A056) and groups left off (A058). A warning
+    the plan already gave is not repeated."""
     for warning in (job.user_metadata or {}).get("warnings", []):
-        if warning["kind"] != GROUPS_LEFT_OFF_KIND:
-            continue
-        if warning["details"]["reason"] == "left_off":
-            messages.append(_left_off_message(dataset, warning["details"]["group_ids"]))
-            continue
-        messages.append(
-            ManifestMessage(
-                code=GROUP_LEFT_OFF,
-                severity="warning",
-                message=(
-                    f"{dataset.title!r} wasn't shared with all the groups this "
-                    "publish names: the group change was refused or held back."
-                ),
-                fix="Change the dataset's groups in GeoLens.",
-            )
+        message = _raced_message(dataset, warning["kind"], warning["details"])
+        if message is not None and message not in fields.messages:
+            fields.messages.append(message)
+
+
+def _raced_message(
+    dataset: ManifestDataset, kind: str, details: dict
+) -> ManifestMessage | None:
+    if kind == PUBLIC_FALLBACK_KIND:
+        return public_refused_message(
+            dataset, "warning", publish_key=details["reason"] == "key"
         )
-    return messages
+    if kind == WIDENING_KEPT_KIND:
+        return widening_kept_message(dataset, details["visibility"])
+    if kind != GROUPS_LEFT_OFF_KIND:
+        return None
+    if details["reason"] == "left_off":
+        return _left_off_message(dataset, details["group_ids"])
+    return ManifestMessage(
+        code=GROUP_LEFT_OFF,
+        severity="warning",
+        message=(
+            f"{dataset.title!r} wasn't shared with all the groups this "
+            "publish names: the group change was refused or held back."
+        ),
+        fix="Change the dataset's groups in GeoLens.",
+    )
 
 
 async def resolve_entry_groups(

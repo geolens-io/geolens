@@ -27,7 +27,7 @@ from app.processing.ingest.manifest_dataset_fields import (
     granted_now,
     keep_tile_cache_baseline,
     note_more_visible,
-    raced_group_messages,
+    note_raced_warnings,
     refuse_a_share_its_job_refuses,
     resolve_entry_collection,
     resolve_entry_groups,
@@ -136,7 +136,7 @@ async def update_sharing(
         db, existing, job_id=str(job.id), user_id=str(user.id), user_metadata=metadata
     )
     keep_tile_cache_baseline(job, completed_job)
-    fields.messages += raced_group_messages(dataset, job)
+    note_raced_warnings(fields, dataset, job)
     details: dict[str, object] = {"visibility": existing.record.visibility}
     if fields.groups is not None:
         details["group_ids"] = sorted(map(str, await granted_now(db, existing.id)))

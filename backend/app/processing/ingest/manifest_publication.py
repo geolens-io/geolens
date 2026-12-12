@@ -45,6 +45,7 @@ from app.processing.ingest.manifest_dataset_fields import (
     COLLECTION_METADATA_KEY,
     GROUPS_METADATA_KEY,
     MANIFEST_VERSION_METADATA_KEY,
+    PUBLIC_FALLBACK_KIND,
     PUBLIC_FALLBACK_METADATA_KEY,
     REQUESTED_GROUPS_METADATA_KEY,
     REQUESTED_VISIBILITY_METADATA_KEY,
@@ -74,7 +75,6 @@ from app.processing.ingest.manifest_sources import (
     repeated_entry,
 )
 
-PUBLIC_FALLBACK_KIND = "manifest_public_fallback"
 INTENT_REQUIRED = "A021"
 STATUS_KEPT = "A022"
 

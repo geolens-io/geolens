@@ -42,6 +42,7 @@ from app.platform.jobs.defer_guard import (
     settle_ingest_job_failed,
 )
 from app.platform.jobs.sweep import JOB_TIMEOUT_SECONDS
+from app.core.db.sqlstate import is_lock_conflict
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.refresh.service import DatasetBusyError, create_pending_run
 from app.platform.request_credential import (
@@ -1288,7 +1289,7 @@ class _InFlightBusy(DatasetBusyError):
 
 
 def _dataset_busy_result(
-    dataset: ManifestDataset, exc: DatasetBusyError
+    dataset: ManifestDataset, exc: Exception
 ) -> ManifestApplyEntryResult:
     """The other doors' 409 ``dataset_busy``, with the code in ``errors``,
     naming the job it waits for when that is the key's own."""
@@ -1616,7 +1617,9 @@ async def apply_manifest(
             results.append(_dataset_busy_result(dataset, busy))
         except Exception as exc:  # broad: per-entry isolation — any unexpected failure is recorded as that entry's error
             await db.rollback()
-            results.append(_error_result(dataset, exc))
+            # A row lock that timed out or deadlocked: applying again works.
+            answer = _dataset_busy_result if is_lock_conflict(exc) else _error_result
+            results.append(answer(dataset, exc))
 
     for result in results:
         result.messages = (
