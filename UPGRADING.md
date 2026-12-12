@@ -470,13 +470,16 @@ stops, lists them and changes nothing, and `scripts/upgrade.sh` starts 1.36
 again. Fix them as below, then run the upgrade again. You can check before you
 upgrade with the query in the next section.
 
-If you ran `configure-runtime-db-role.sh` on Amazon RDS before 1.37, the master
-user may still be a member of the runtime role. `RUNBOOK.md` has the query that
-finds the membership and the `REVOKE` to run once.
+If you ran `configure-runtime-db-role.sh` before 1.37 on Amazon RDS with
+PostgreSQL 16 or later, the master user may still be a member of the runtime
+role. `RUNBOOK.md` has the query that finds the membership and the `REVOKE` to
+run once.
 
 From 1.37, `TITILER_MALLOC_ARENA_MAX` is no longer read, and TiTiler runs with
 no glibc arena cap. Remove it from `.env`. To keep a cap, set
-`MALLOC_ARENA_MAX` on the `titiler` service in a Compose override file.
+`MALLOC_ARENA_MAX` on the `titiler` service in a Compose override file. When
+`.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
+that list after the base file, separated by a colon, or Compose ignores it.
 
 ## Accounts whose names differ only in case
 
