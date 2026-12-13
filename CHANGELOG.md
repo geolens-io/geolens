@@ -29,6 +29,14 @@ and releases use semantic versioning.
 
 ### Changed
 
+- `POST /api/services/stac/import` rolls back the whole batch if the caller
+  loses access (401 or 403) or another change keeps the caller's account row
+  busy (409). This includes items that succeeded before the final permission
+  check. A quota refusal affects only the item that exceeded the limit.
+- `POST /api/ingest/register/` returns 409 if it cannot lock the caller's
+  account. Retry after the account change finishes. Bulk registration at
+  `POST /api/ingest/register/bulk/` still reports failures per table and keeps
+  successful registrations.
 - `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
 
 ### Fixed
