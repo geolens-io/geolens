@@ -1,18 +1,5 @@
-/**
- * Regression spec (#122):
- *
- * Asserts zero `createRoot() on a container that has already been passed to
- * createRoot()` React warnings under an HMR-like re-execution of main.tsx.
- *
- * Why forced re-import?
- *   A cold page load already produces 0 warnings (the bug fires only when
- *   main.tsx is re-evaluated, which Vite HMR does on every file-edit). This
- *   spec simulates that by dynamically importing `/src/main.tsx` with a
- *   cache-busting query string AFTER the initial load — causing the module to
- *   re-execute its `bootstrap()` → `createRoot()` call on an already-rooted
- *   container. Without the Plan-01 `__glRoot` guard that call would produce
- *   >= 1 warning; WITH the guard it reuses the existing root → 0 warnings.
- */
+// A cold page load can't reveal a duplicate root. Re-evaluate the entry
+// on a mounted page to exercise the same startup guard as a hot reload.
 import { test, expect } from './helpers/session';
 
 test('MAPS-01: no duplicate createRoot warning under HMR-like re-exec', async ({
@@ -23,8 +10,6 @@ test('MAPS-01: no duplicate createRoot warning under HMR-like re-exec', async ({
   // is captured.
   const consoleMessages: string[] = [];
 
-  // Navigate to the home/search route (main.tsx is the single shared entry,
-  // so the regression surface is app-wide — '/' is the canonical target).
   await page.goto('/');
   await page.waitForLoadState('networkidle');
 
@@ -45,15 +30,11 @@ test('MAPS-01: no duplicate createRoot warning under HMR-like re-exec', async ({
     }
   });
 
-  // Force an HMR-like re-execution of the entry module.
-  // Vite serves source over HTTP in dev; the cache-busting query forces a
-  // fresh module evaluation, re-running bootstrap() → createRoot() path.
-  await page.evaluate(() => import('/src/main.tsx?t=' + Date.now()));
-
-  // createRoot()'s warning fires synchronously inside the awaited import above;
-  // this short buffer only covers CDP console-event delivery to the test process.
-  // test-wait: covers console-event delivery to the test process after the import
-  await page.waitForTimeout(100);
+  // A unique URL makes the browser evaluate main.tsx and call startApp again.
+  await page.evaluate(async () => {
+    const entry = await import('/src/main.tsx?t=' + Date.now());
+    await entry.startup;
+  });
 
   // Assert 0 duplicate-createRoot warnings across errors and warnings.
   const dupRootWarnings = consoleMessages.filter((m) =>

@@ -2,18 +2,20 @@ import { describe, expect, it, vi } from 'vitest';
 import { Route } from 'react-router';
 import { preload } from '@/lib/route-preload';
 
-const { load, restore } = vi.hoisted(() => ({
+const { load, restore, render, sync } = vi.hoisted(() => ({
   load: vi.fn(() => Promise.resolve()),
   restore: vi.fn(),
+  render: vi.fn(),
+  sync: vi.fn(),
 }));
 
 vi.mock('@/i18n', () => ({ initializeI18n: () => Promise.resolve() }));
 vi.mock('@/lib/session-sync', () => ({
   restoreSessionBeforeRender: restore,
-  wireSessionSync: vi.fn(),
+  wireSessionSync: sync,
 }));
 vi.mock('react-dom/client', () => ({
-  default: { createRoot: () => ({ render: vi.fn() }) },
+  default: { createRoot: () => ({ render }) },
 }));
 vi.mock('./index.css', () => ({}));
 vi.mock('./App', () => ({
@@ -26,7 +28,7 @@ vi.mock('./App', () => ({
 
 async function boot(path: string): Promise<void> {
   vi.resetModules();
-  load.mockClear();
+  vi.clearAllMocks();
   window.history.pushState({}, '', path);
   document.body.innerHTML = '<div id="root"></div>';
   await import('./main');
@@ -39,7 +41,10 @@ describe('bootstrap', () => {
     await boot('/lazy-route');
     expect(restore).toHaveBeenCalled();
     expect(load).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(render).not.toHaveBeenCalled();
     finish();
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   });
 
   it('starts nothing for an unmatched path', async () => {
