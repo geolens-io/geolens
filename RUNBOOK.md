@@ -127,10 +127,14 @@ has the details.
 Offsite upload is opt-in (`BACKUP_S3_ENABLED=true` plus the shared `S3_*`
 settings; see the guide's
 [Configuration](https://docs.getgeolens.com/guides/admin/backups/#configuration)
-table). A failed upload is logged as `ERROR: S3 upload failed for <key>`, and
-missing bucket or credential settings as `ERROR: BACKUP_S3_ENABLED=true but
-S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not all set`. Either one
-fails the cycle (non-zero exit) **after** local retention pruning has run, so
+table). A failed upload is logged as `ERROR: S3 upload failed for <key>`. Missing
+bucket or credential settings fail closed with `ERROR: BACKUP_S3_ENABLED=true but
+S3_BUCKET is not set` (missing bucket), `ERROR: only one of S3_ACCESS_KEY_ID /
+S3_SECRET_ACCESS_KEY is set` (half-configured pair, which fails even with
+`AWS_USE_INSTANCE_PROFILE=true`), or `ERROR: BACKUP_S3_ENABLED=true but
+S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set` (no credential source and no
+instance-profile opt-in); the retention-prune paths use the same prefixes. Any of
+these fails the cycle (non-zero exit) **after** local retention pruning has run, so
 the local dump is kept and pruned normally and the failure shows in the
 container logs.
 
@@ -530,7 +534,35 @@ that authority to grant the runtime reader transition. It likewise preserves
 the automatic ADMIN-only membership on a runtime role it creates, enables SET
 through a separate grant only inside the reconciliation transaction, and
 revokes that grant before commit so only the original SET=false ADMIN authority
-remains. Start runtime services only after that command succeeds. Provider
+remains. Where the admin holds ADMIN through another role, as on Amazon RDS,
+PostgreSQL records that role (RDS records `rdsadmin`) as the grantor; the
+script removes the grant with a plain `REVOKE` and puts back the options of any
+membership its grant changed. If that fails, the script warns which membership
+is left, prints the SQL to fix it, and commits anyway: the leftover lets a
+privileged role act as the runtime role, never the reverse.
+
+An install that ran an earlier version of this script on Amazon RDS with
+PostgreSQL 16 or later kept that grant, and later runs don't report it. Before
+PostgreSQL 16 the script's `REVOKE` removed it, and the query below fails for
+lack of the option columns. List the runtime role's members:
+
+```sql
+SELECT pg_get_userbyid(member) AS member, pg_get_userbyid(grantor) AS grantor,
+       admin_option, inherit_option, set_option
+FROM pg_auth_members
+WHERE roleid = 'geolens_app'::regrole;
+```
+
+If the master user appears with grantor `rdsadmin` and `set_option` true,
+connect as the master user, run `REVOKE geolens_app FROM <master_user>;`, and
+run the query again. Use your `GEOLENS_RUNTIME_DB_ROLE` in place of
+`geolens_app`. If the `rdsadmin` row is still there, the master user can't
+remove it: that takes `REVOKE geolens_app FROM <master_user> GRANTED BY
+rdsadmin;` run by a role that can act as `rdsadmin`, which on RDS only the
+provider can. The row lets the master user act as the runtime role and gives
+the runtime role nothing, so it can stay until then.
+
+Start runtime services only after the reconciliation script succeeds. Provider
 snapshot/PITR restore normally preserves the database-scoped marker; a globals
 backup preserves it as a role comment. After any logical restore, rerun the
 same script before restarting writers, using the explicit rebind procedure
@@ -558,25 +590,89 @@ restore-test instance its own storage, or keep its worker stopped.
    that the target cluster is missing. This happens **before** anything
    destructive, because replaying globals is a pre-restore step. It is a
    warning, not a gate: a same-cluster restore already has its roles.
-3. Creates required extensions and schemas in the database.
-4. Stops `api` and `worker` to prevent write conflicts.
-5. Runs `pg_restore --clean --if-exists --no-owner` against the bundled `db` container.
-6. Runs the same privileged role/grant reconciler as bootstrap. It re-applies
+3. Stops `api` and `worker` to prevent write conflicts. If either is still
+   running afterwards (a `docker compose run` one-off survives the stop), or
+   Compose cannot say, the script exits nonzero before creating anything. It
+   refuses a `POSTGRES_DB` of `postgres`, `template0` or `template1` before
+   this step, since it renames the target from the `postgres` database. Also
+   before this step, it refuses when the database volume lacks room for a
+   second copy of the database (at least twice the dump, and five times the
+   dump when the dump is larger, as on a new install), plus as much again (up to `max_wal_size`) for WAL and
+   a tenth for index builds. The need is an estimate: a check that can't run
+   warns and goes on, `RESTORE_SKIP_DISK_CHECK=1` turns a refusal into a
+   warning, and a `pg_wal` on a volume of its own isn't checked.
+4. Creates a new, empty database, `<db>_restoring_<UTC timestamp>`, and copies
+   onto it what lives on the database object rather than in the dump: owner,
+   encoding and locale, tablespace, connection limit, comment, database grants,
+   and `ALTER DATABASE` and `ALTER ROLE ... IN DATABASE` settings. Then it
+   creates the required extensions and schemas there.
+5. Runs `pg_restore --clean --if-exists --no-owner` into that new database. The
+   database being replaced is not touched. It then clears
+   `retention_column_attnum` and `retention_column_type` on `catalog.datasets`
+   when the dump carries them: `pg_dump` leaves dropped columns out, so the
+   restored tables number their columns again and a stamp could name a
+   different column. The next retention run or refresh stamps the restored
+   column again. A manual `pg_restore` needs the same update after the load,
+   before the API or worker starts, or the first retention run can turn a
+   setting off as `retention_column_replaced`.
+6. Swaps the restored database in. It first checks that `<db>` is still the
+   database it started from, by OID. If not, it renames nothing, drops its
+   copy and leaves `<db>` to whatever now holds it. It closes any session still open on the original (the backup
+   service, a connection pooler, an operator's `psql`) and, in one
+   transaction, renames the original to `<db>_before_restore_<UTC timestamp>`
+   and the restored one to `<db>`.
+7. Runs the same privileged role/grant reconciler as bootstrap. It re-applies
    `geolens_reader`; when `GEOLENS_RUNTIME_DB_ROLE` is set it also restores
    the database connection boundary, catalog runtime grants, and re-owns only
-   `data.*` runtime relations. `--clean` drops schema ACLs/default privileges
-   and `--no-owner` makes the restore login own every restored relation, so this
-   post-restore step is mandatory.
-7. Restarts `api` and `worker` on exit, but only after steps 5 and 6 both
-   succeed. Any nonzero `pg_restore` exit (an error, a killed or interrupted
-   `docker compose exec`, a Docker CLI failure) or a failed reconciliation
-   leaves them stopped and makes the script exit nonzero, because the database
-   has already been `--clean`-dropped and may be only partly restored. Fix the
-   cause and re-run the restore, or restore a different dump, before starting
-   them.
-8. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
-9. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
-   prints the exact manual object-storage extract command.
+   `data.*` runtime relations. `--no-acl` dumps carry no grants and
+   `--no-owner` makes the restore login own every restored relation, so this
+   post-restore step is mandatory. It runs after the swap because the runtime
+   role's marker names the database it serves.
+8. Restarts `api` and `worker` on exit, but only after steps 5 to 7 succeed.
+   On any failure (a nonzero `pg_restore` exit, a killed or interrupted
+   `docker compose exec`, a Docker CLI failure, a failed reconciliation or
+   check, an interrupt or a closed terminal) the script leaves `api` and
+   `worker` stopped, exits nonzero and puts the original back under `<db>`,
+   exactly as it was before the run (if another session renamed the restored
+   copy, the original may stay under its kept name, and the script prints
+   that name). A second Ctrl-C while it does this doesn't stop it. What
+   happens to the restored copy depends on how far the run got:
+   - Before the swap, it drops the copy.
+   - After the swap, a client may already have written to the copy under
+     `<db>`, so the script renames it back to `<db>_restoring_<UTC timestamp>`,
+     keeps it and prints the command that drops it.
+   - A copy another session renamed, before or after the swap, is kept under
+     that name, with no drop command.
+   - If `CREATE DATABASE` itself fails or is interrupted, or succeeds but
+     the script can't read the new database's OID, it drops nothing and
+     prints no drop command, since the name may belong to another run.
+     If a `<db>_restoring_<UTC timestamp>` database exists afterwards, check
+     that it is empty and that no other restore is using it before you drop
+     it.
+
+   If putting the original back fails, the script looks up which database
+   now holds which name and prints the next safe command. If that lookup
+   fails or is interrupted, it prints only the OIDs of the original and the
+   restored copy and the `psql` command to inspect them, and says to drop
+   nothing until `<db>` names the original again.
+9. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
+10. Prints the name and size of the kept `<db>_before_restore_<UTC timestamp>`
+    database and the command that drops it.
+11. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
+    prints the exact manual object-storage extract command.
+
+Every command the script prints carries the same `-f` and
+`--project-directory` arguments as its own Compose calls, so it works from any
+directory. Run one restore of a database at a time: two at once can each take
+the other's database for the original.
+
+The restore needs free disk for a second copy of the database while it runs,
+and the replaced database keeps that space until you drop it. Once the restored
+data checks out:
+
+```bash
+docker compose exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
+```
 
 **Never** use `psql < <dump>` on a custom-format (`-Fc`) dump file — it is binary,
 not plain SQL, and will fail.
@@ -589,9 +685,9 @@ not plain SQL, and will fail.
 
 PostgreSQL roles are cluster objects and are not included in a database-only
 `pg_dump`. A same-cluster restore normally retains the roles themselves — but
-not the ACLs on schemas that `--clean` drops and recreates: those (including
-default privileges) die with the schema and must be re-granted after the
-restore, which is why `restore.sh` re-applies the `geolens_reader` grants as a
+not the ACLs on the schemas the restore recreates: those (including default
+privileges) are not in the dump and must be re-granted after the restore,
+which is why `restore.sh` re-applies the `geolens_reader` grants as a
 post-restore step.
 
 Nothing about roles travels inside a GeoLens dump: `scripts/backup-entrypoint.sh`
@@ -1846,8 +1942,10 @@ docker compose pull   # or: docker compose build, if you build locally.
 docker compose up -d --wait --scale backup=0
 
 # 4. Restore the dump (canonical entry point: validates the file, stops
-#    api/worker, restores over the freshly migrated schema via
-#    --clean --if-exists, and restarts api/worker when done).
+#    api/worker, restores into a new database that replaces the freshly
+#    migrated one, and restarts api/worker when done). It keeps the replaced,
+#    empty database as <db>_before_restore_<timestamp>; drop it with the
+#    command it prints.
 #    If the shell that ran step 1 is gone, $DUMP is unset — pick the newest
 #    verified dump explicitly:
 #      ls -t ./backups/pre-upgrade/*.dump | head -1
@@ -2096,7 +2194,13 @@ The script exits non-zero and deletes nothing if any of these fails:
   archive describes the wrong history. If your server predates this check it
   will not send the id at all, and the script stops rather than guessing;
   upgrade the deployment.
-- **After the delete**, no row at or before the cutoff remains in scope.
+
+The delete then removes only the ids that passed the identity check. An audit
+row is stamped when its transaction starts, so a row can commit into the window
+after its archive was verified. The script keeps such a row instead of deleting
+it unarchived. After the delete it checks the window again. If rows remain, it
+lists them and exits non-zero, with the verified rows already deleted and
+archived. Run the script again to archive and delete the rest.
 
 Two structural properties sit behind those checks:
 
@@ -2656,13 +2760,22 @@ is nothing to do.
 The last row of the table is the one case where the script deliberately does not
 act. Once migrations have committed, starting the previous release's containers
 is not a rollback; it is old code on a new schema. Rolling back from there means
-restoring the dump (§2) and then re-pinning the previous version.
+re-pinning the previous version and restoring the dump, in the order under
+"You want out" below.
 
 ### If the script itself dies mid-way
 
 A closed terminal, a dropped SSH session, or a host reboot can leave the upgrade
 half-finished. The automatic restore lives in the script's own shell, so when
 that shell is gone, put the instance back by hand.
+
+Run every command below from the install directory, with the Compose files the
+install uses. The examples pass `-f docker-compose.prod.yml`; when `.env` sets
+`COMPOSE_FILE`, leave the `-f` out so Compose reads that list, or pass each file
+in it, and add `--project-directory .` as `scripts/upgrade.sh` does, or the
+commands can reach another Compose project. Export the `COMPOSE_PROJECT_NAME`
+the upgrade ran with first, or `unset COMPOSE_PROJECT_NAME` if it ran without
+one. The rollback the script printed already carries the right flags.
 
 Find out where it got to first:
 
@@ -2733,9 +2846,26 @@ prunes that directory, so the newest file there belongs to this attempt:
 ls -t ./backups/pre-upgrade/*.dump | head -1
 ```
 
-Re-pin the previous `GEOLENS_VERSION` in `.env`, restore that dump with
-`scripts/restore.sh` (§2), and bring the stack up. `alembic downgrade` is not a
-supported rollback; see §7 for why.
+Re-pin the previous `GEOLENS_VERSION` in `.env` and run `unset GEOLENS_VERSION`,
+since Compose reads an exported value ahead of `.env`. If the pin was `latest`,
+set the exact version you ran before (the upgrade script prints it): `latest` now
+names the new release.
+Remove the new release's containers with
+`docker compose --project-directory . -f docker-compose.prod.yml rm -sf migrate api worker backup`,
+restore that dump with `scripts/restore.sh` (§2), and bring the stack up with
+`docker compose --project-directory . -f docker-compose.prod.yml up -d`.
+`restore.sh` restarts `api` and `worker`, which starts any new-release
+container it finds, `migrate` included through `depends_on`, and that would
+migrate the restored data forward again; a scheduled backup during the restore
+would dump the upgraded database as the newest backup. `restore.sh` keeps the
+upgraded database as `<db>_before_restore_<timestamp>` and prints the command
+that drops it. `alembic downgrade` is not a supported
+rollback; see §7 for why.
+
+Restore what the upgrade reported. When it printed a pre-upgrade dump path,
+restore that dump. When it said it took no dump because the database is
+external, stop any other writer to that database after removing the containers,
+then restore it from the backup you took before the upgrade.
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 

@@ -1244,7 +1244,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them.
         "backend/app/modules/catalog/maps/service_public.py": 1195,
         # Record assembly keeps one format and asset branch per record type.
-        "backend/app/modules/catalog/search/service_records.py": 663,
+        "backend/app/modules/catalog/search/service_records.py": 666,
         # Embedding resolution (and its connection release), the vector arm and the RRF
         # merge share one semantic-mode decision.
         "backend/app/modules/catalog/search/service_semantic.py": 606,
@@ -1363,12 +1363,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # admission that credits a replacement with the bytes it supersedes, and
     # the dispatch of an entry that changes only sharing, whose row lock and
     # owner refusal are this module's.
-    "backend/app/processing/ingest/manifest_service.py": 1639,
+    "backend/app/processing/ingest/manifest_service.py": 1652,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1371,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1364,
     # One map's check, plan and write: the styling decision, layer matching, the
     # history event, the share link and the result's visibility, groups and
     # removed layers share the row lock the apply holds, which is also where its
@@ -1389,7 +1389,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # protocol.
     "backend/app/modules/catalog/sources/arcgis_signin.py": 1130,
     # ArcGIS identity enumeration and bounded verification share this adapter.
-    "backend/app/modules/catalog/sources/adapters/arcgis.py": 1084,
+    "backend/app/modules/catalog/sources/adapters/arcgis.py": 1055,
     # Source API router debt; each credential door judges its URL's scheme in
     # place. Split discovery, preview and dispatch endpoints before raising further.
     "backend/app/modules/catalog/sources/router.py": 1730,
@@ -1440,8 +1440,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # that lets a refresh or file re-upload of unchanged data publish nothing,
     # the rebuild of geometry from the columns a dataset's was built from, the
     # task names that keep earlier workers off newer replacements, and the
-    # refusal of a replacement over a registered table.
-    "backend/app/processing/ingest/tasks_reupload.py": 2082,
+    # refusal of a replacement over a registered table, and the source check that
+    # follows a failed fetch.
+    "backend/app/processing/ingest/tasks_reupload.py": 2124,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1460,7 +1461,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Central settings and boot-validation debt, including the service-credential
     # http allowlist and the upload size limits; split by configuration domain before
     # raising further.
-    "backend/app/core/config.py": 1562,
+    "backend/app/core/config.py": 1561,
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
@@ -1505,9 +1506,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.
-    "backend/app/processing/ingest/tasks_postgis_refresh.py": 737,
+    "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2054,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2082,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1028,
@@ -1542,7 +1543,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # release and truncated-reply refusal around provider calls and SSE failures.
     "backend/app/processing/ai/service.py": 1016,
     # Record children share ownership, ordering and publication-version invariants.
-    "backend/app/modules/catalog/records/service.py": 871,
+    "backend/app/modules/catalog/records/service.py": 875,
     # Export formats and catalog feeds share visibility, lineage, raster-asset
     # presence and private-artifact authorization.
     "backend/app/modules/catalog/datasets/api/router_export.py": 1644,

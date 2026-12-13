@@ -1173,6 +1173,53 @@ async def test_a_refresh_turns_retention_off_for_a_recreated_column(
         await _drop_with_record(session, table, record_id)
 
 
+async def test_a_refresh_keeps_retention_saved_on_a_recreated_column(
+    test_db_session,
+) -> None:
+    """Retention saved after a column was dropped and recreated is stamped
+    on the recreated column, so a refresh keeps it instead of judging it
+    against the column that was dropped."""
+    session = test_db_session
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns="name text, seen_at timestamptz",
+        )
+        await session.execute(sa.text(f"ALTER TABLE data.{table} DROP COLUMN seen_at"))
+        await session.execute(
+            sa.text(f"ALTER TABLE data.{table} ADD COLUMN seen_at timestamptz")
+        )
+        await session.commit()
+        stamped = await _stamp_retention_elsewhere(dataset)
+        dataset = await _reload(session, dataset.id)
+
+        await _measure_and_project(session, dataset, dataset.table_name)
+
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (
+            "seen_at",
+            30,
+        )
+        assert projected.retention_column_attnum == stamped
+        assert projected.retention_column_type == "timestamp with time zone"
+        assert await _retention_audit(session, dataset.id) == []
+    finally:
+        await _drop_with_record(session, table, record_id)
+
+
 async def test_a_replaced_table_restamps_retention_it_keeps(test_db_session) -> None:
     """A publication that installed a new table restamps a surviving setting
     on that table's column, whose attnum cannot match the old table's."""
