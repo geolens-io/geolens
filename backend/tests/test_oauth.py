@@ -164,21 +164,26 @@ class TestSecretEncryption:
         encrypted = encrypt_secret(original)
         assert decrypt_secret(encrypted) == original
 
-    def test_encryption_key_derived_via_hkdf(self):
-        """Key derivation uses HKDF, not raw JWT secret."""
-        # Reads the legacy key directly. _get_fernet() is now the
-        # whole key chain (MultiFernet), which exposes no single signing key.
-        from app.modules.auth.oauth.encryption import _jwt_derived_fernet
+    def test_legacy_key_is_the_hkdf_derivation_of_the_jwt_secret(self, monkeypatch):
+        """Ciphertexts stored before SECRET_ENCRYPTION_KEY existed open only
+        under this exact derivation, so its output is pinned to a known value."""
+        from cryptography.fernet import Fernet
+        from pydantic import SecretStr
+
         from app.core.config import settings
+        from app.modules.auth.oauth.encryption import _jwt_derived_fernet
 
-        fernet = _jwt_derived_fernet()
-        # The Fernet key should NOT be a simple encoding of jwt_secret_key
-        import base64
-
-        raw_key = base64.urlsafe_b64encode(
-            settings.jwt_secret_key.get_secret_value().encode()[:32].ljust(32, b"\x00")
+        monkeypatch.setattr(
+            settings,
+            "jwt_secret_key",
+            SecretStr("legacy-jwt-secret-for-the-hkdf-test"),
         )
-        assert fernet._signing_key != raw_key[:16]
+        # HKDF-SHA256 of the secret above, salt b"geolens-oauth-secrets",
+        # info b"fernet-key", url-safe base64.
+        expected = Fernet("TR_YkWNBRemdERpVFqucZTEUIigEAZBYlfLGORV6-8g=")
+
+        assert expected.decrypt(_jwt_derived_fernet().encrypt(b"v")) == b"v"
+        assert _jwt_derived_fernet().decrypt(expected.encrypt(b"v")) == b"v"
 
 
 # ---------------------------------------------------------------------------
