@@ -1933,6 +1933,19 @@ async def _spawn_then_explode(*args, on_spawn=None, **kwargs):
 
 
 class TestFailedServiceReuploadDatesTheContact:
+    @pytest.fixture(autouse=True)
+    def _source_is_down(self, monkeypatch):
+        from app.platform.origin_probe import (
+            INACCESSIBLE,
+            NETWORK_ERROR,
+            OriginProbeResult,
+        )
+
+        monkeypatch.setattr(
+            "app.processing.ingest.tasks_reupload.probe_service_origin",
+            AsyncMock(return_value=OriginProbeResult(INACCESSIBLE, NETWORK_ERROR)),
+        )
+
     async def test_failed_fetch_still_stamps_last_checked_at(self, test_db_session):
         """last_checked_at means "last time GeoLens
         contacted the origin at all", and a failed refresh contact counts —
@@ -1998,8 +2011,10 @@ class TestFailedServiceReuploadDatesTheContact:
 
         await test_db_session.refresh(dataset)
         assert dataset.last_checked_at is not None
-        # The verdict stays with the probe's classifier, and the job failed.
-        assert dataset.source_health is None
+        assert (dataset.source_health, dataset.source_health_detail) == (
+            "inaccessible",
+            "network_error",
+        )
         await test_db_session.refresh(job)
         assert job.status == "failed"
 
@@ -2078,6 +2093,7 @@ class TestFailedServiceReuploadDatesTheContact:
 
         await test_db_session.refresh(dataset)
         assert dataset.last_checked_at is None
+        assert dataset.source_health is None
 
     async def test_failed_fetch_of_a_replacement_url_stamps_nothing(
         self, test_db_session

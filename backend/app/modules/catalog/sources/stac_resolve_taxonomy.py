@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     BLOCKED_BY_POLICY,
     INACCESSIBLE,
     ITEM_WITHDRAWN,
@@ -64,8 +64,8 @@ class StacResolution:
     # the same document as the asset so the two describe the same object.
     # None when the item states none, which is not a claim it changed.
     bbox: list[float] | None = None
-    # Why GeoLens declined an asset it could read, for a refusal that has
-    # its own message. None for every verdict about the origin.
+    # Why GeoLens declined an answer it could read. None for every verdict
+    # about the origin.
     refusal: str | None = None
     # An unmoved asset's backfill, when repair was requested and Titiler
     # reported a scalar nodata value. None otherwise.
@@ -91,9 +91,13 @@ _UNVERIFIABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS, contacted=False)
 # "The item document is gone and nothing else knows where it went."
 _WITHDRAWN = StacResolution(MISSING, ITEM_WITHDRAWN)
 
+# The publisher answered and GeoLens declined what it said, so the answer is no
+# verdict on the publisher.
+DECLINED = "declined"
+
 # "The item publishes assets and none is provably this dataset's." Reached
 # when a keyless binding's recorded href has moved — GeoLens won't guess.
-_ASSET_UNIDENTIFIED = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS)
+_ASSET_UNIDENTIFIED = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS, refusal=DECLINED)
 
 # "The publisher moved the asset to one whose CRS GeoLens can't identify."
 # Adopting it would store either no CRS or the item's declared one, which may
@@ -109,16 +113,17 @@ _ASSET_GONE = StacResolution(MISSING, NOT_FOUND)
 
 # "The asset is there and GeoLens may not store where it now lives" (e.g. a
 # signed href, forbidden by ADR-002 invariant 4). Not `missing`.
-_ASSET_UNUSABLE = StacResolution(INACCESSIBLE, UNAUTHORIZED)
+_ASSET_UNUSABLE = StacResolution(INACCESSIBLE, UNAUTHORIZED, refusal=DECLINED)
 
 # "The asset exists and GeoLens cannot work out its address." Only reachable
 # on the search path with no usable self link to resolve a relative href
 # against; declining beats composing a path under /search and hoping.
-_ASSET_UNADDRESSABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS)
+_ASSET_UNADDRESSABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS, refusal=DECLINED)
 
-# "The publisher named a new asset and GeoLens could not read it." Item and
-# address are fine; inconclusive, so nothing adopted and a retry can succeed.
-_ASSET_UNREADABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS)
+# "The publisher named a new asset, its host serves it, and GeoLens could not
+# read it": Titiler failed, or it isn't a GeoTIFF. Nothing adopted, and a retry
+# can succeed.
+_ASSET_UNREADABLE = StacResolution(INACCESSIBLE, UNEXPECTED_STATUS, refusal=DECLINED)
 
 # "The publisher moved the asset somewhere GeoLens is not allowed to fetch."
 # A security property, not a health one: the tile path hands the stored href

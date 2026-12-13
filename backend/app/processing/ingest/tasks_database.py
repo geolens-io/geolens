@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import datetime, timezone
 from functools import partial
 
 import structlog
@@ -36,6 +37,7 @@ from app.platform.jobs.heartbeat import (
     stop_ingest_job_heartbeat,
 )
 from app.platform.jobs.models import DATABASE_SOURCE_METADATA_KEY
+from app.platform.origin_probe import HEALTHY, INACCESSIBLE
 from app.processing.ingest.database_import import (
     DatabaseImportError,
     copy_database_table,
@@ -45,6 +47,7 @@ from app.platform.refresh import verification as refresh_policy
 from app.platform.refresh.service import drift_status_from_diff, record_refresh_blocked
 from app.platform.source_copies import refuse_second_copy
 from app.processing.ingest import catalog_projection
+from app.processing.ingest.ogr import IngestionError
 from app.processing.ingest.publication import (
     PUBLISH,
     Failure,
@@ -132,7 +135,7 @@ async def probe_import_geometry(
     try:
         return await probe_table_geometry(connection, schema_name, table_name)
     except DatabaseSourceError as exc:
-        raise DatabaseImportError(str(exc)) from None
+        raise DatabaseImportError.from_source(exc) from None
 
 
 async def _rename_reserved(session, job, table: str) -> None:
@@ -348,6 +351,8 @@ class _DatabaseRefresh(_LiveComparison):
         self.measured_schema_diff: dict | None = None
         self.verification: dict | None = None
         self.zm_dropped = 0
+        # What this attempt's read said about the source; None before one.
+        self.health: tuple[str, str | None] | None = None
 
     def prepare(self, job, dataset, staging_table: str) -> None:
         self.staging_table = staging_table
@@ -368,6 +373,34 @@ class _DatabaseRefresh(_LiveComparison):
         self.accepted_run_id = um.get("accepted_refresh_run_id")
 
     async def fetch(self) -> None:
+        try:
+            await self._fetch()
+        except DatabaseRefusal:
+            # Raised about a table that was just read.
+            self.health = (HEALTHY, None)
+            raise
+        except DatabaseImportError as exc:
+            if exc.health_detail is not None:
+                self.health = (INACCESSIBLE, exc.health_detail)
+            raise
+        self.health = (HEALTHY, None)
+
+    async def _ask_source(self) -> tuple[str, str | None] | None:
+        """What the source answers after a copy failed without naming it.
+
+        A copy also writes GeoLens's own database, so its failure can't say
+        whose it was.
+        """
+        source = self.table
+        try:
+            await probe_import_geometry(source.connection, source.schema, source.table)
+        except DatabaseImportError as exc:
+            return (INACCESSIBLE, exc.health_detail) if exc.health_detail else None
+        except Exception:  # broad: the copy's own failure is the one to report
+            return None
+        return HEALTHY, None
+
+    async def _fetch(self) -> None:
         source = self.source
         if not isinstance(source, DatabaseSource):
             raise DatabaseImportError(
@@ -385,15 +418,20 @@ class _DatabaseRefresh(_LiveComparison):
         if self.srid is None:
             raise DatabaseRefusal(MISSING_CRS_DATABASE)
         schema = _current_tenant_schema()
-        self.zm_dropped = await copy_database_table(
-            source.connection,
-            schema_name=source.schema,
-            table_name=source.table,
-            column=probed.column,
-            target_schema=schema,
-            target_table=self.staging_table,
-            srid=self.srid,
-        )
+        try:
+            self.zm_dropped = await copy_database_table(
+                source.connection,
+                schema_name=source.schema,
+                table_name=source.table,
+                column=probed.column,
+                target_schema=schema,
+                target_table=self.staging_table,
+                srid=self.srid,
+            )
+        except IngestionError as exc:
+            if getattr(exc, "health_detail", None) is None:
+                self.health = await self._ask_source()
+            raise
         self.live_scan = await _live_geometry_types(
             self.live_table, schema=schema, dataset_id=self.dataset_id
         )
@@ -505,7 +543,10 @@ class _DatabaseRefresh(_LiveComparison):
             update(type(dataset))
             .where(still_bound(type(dataset), dataset.id, self.bound))
             .values(
-                schema_drift_status=drift_status_from_diff(self.measured_schema_diff)
+                last_checked_at=datetime.now(timezone.utc),
+                source_health=HEALTHY,
+                source_health_detail=None,
+                schema_drift_status=drift_status_from_diff(self.measured_schema_diff),
             )
         )
         await record_refresh_blocked(
@@ -570,9 +611,16 @@ class _DatabaseRefresh(_LiveComparison):
         )
 
     def classify(self, exc: BaseException) -> Failure:
+        contacted = self.bound if self.health is not None else None
         if isinstance(exc, DatabaseRefusal):
             # The table as it stands, not a failed read: recorded, not raised.
-            return Failure(exc.reason.code, reason=exc.reason, refused=True)
+            return Failure(
+                exc.reason.code,
+                reason=exc.reason,
+                refused=True,
+                contacted=contacted,
+                health=self.health,
+            )
         if isinstance(exc, CatalogLockConflict):
             code = CATALOG_LOCK_CONFLICT_CODE
         elif isinstance(exc, RefreshPublicationFenceError):
@@ -584,6 +632,8 @@ class _DatabaseRefresh(_LiveComparison):
             feature_count_after=self.measured_feature_count,
             schema_diff=self.measured_schema_diff,
             verification=self.verification,
+            contacted=contacted,
+            health=self.health,
         )
 
     async def release(

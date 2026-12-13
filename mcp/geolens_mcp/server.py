@@ -138,9 +138,8 @@ def get_dataset_schema(dataset_id: str) -> Any:
     probed or cannot be probed. `source_health_detail` is a fixed GeoLens reason
     code, not provider text. `last_checked_at` records the latest probe attempt;
     `last_refreshed_at` records only the latest successful committed refresh. A
-    refresh that couldn't reach a remote service or STAC catalog leaves
-    `source_health` as it was, so healthy with an overdue `source_freshness` may
-    be a source that has since stopped answering. `source_freshness` is
+    failed refresh updates `source_health` too, so one that can't read its
+    source leaves it inaccessible or missing. `source_freshness` is
     advisory; overdue means two declared update intervals elapsed without a
     successful refresh. Raw provider URLs, origin pointers and stored
     credentials are excluded. Call this before writing spatial questions so you

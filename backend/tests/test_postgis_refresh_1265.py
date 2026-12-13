@@ -270,16 +270,12 @@ def _pg_error(code: str) -> DBAPIError:
 
 
 def test_the_health_words_are_the_ones_the_api_already_describes() -> None:
-    """Structural: processing/ retypes these, so a test has to pin them.
-
-    ``app.modules.catalog.sources.origin_probe`` owns the closed vocabulary
-    and the API description is generated from it, but processing/ may not
-    import catalog (``test_no_processing_imports_catalog``). The constants are
-    therefore mirrored, and this is what makes the mirror non-optional: a
-    value that drifts out of the probe's set would be persisted, served, and
-    absent from the schema that claims to enumerate it.
+    """``app.platform.origin_probe`` owns the closed vocabulary and the API
+    description is generated from it. A value that drifts out of the probe's
+    set would be persisted, served, and absent from the schema that claims to
+    enumerate it.
     """
-    from app.modules.catalog.sources.origin_probe import DETAIL_CODES
+    from app.platform.origin_probe import DETAIL_CODES
     from app.platform.dataset_origin import SOURCE_HEALTH_VALUES
 
     healths = {

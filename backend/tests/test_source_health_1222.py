@@ -43,7 +43,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.modules.catalog.sources.adapters.stac import self_link_href
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     AUTH_REQUIRED,
     BLOCKED_BY_POLICY,
     DETAIL_CODES,
@@ -141,7 +141,7 @@ def probe_transport(monkeypatch):
 
     def install(handler) -> None:
         monkeypatch.setattr(
-            "app.modules.catalog.sources.origin_probe.make_safe_client",
+            "app.platform.origin_probe.make_safe_client",
             _client_factory(handler, recorded),
         )
 
@@ -256,7 +256,7 @@ class TestProbeStatusMapping:
                 return None
 
         monkeypatch.setattr(
-            "app.modules.catalog.sources.origin_probe.make_safe_client",
+            "app.platform.origin_probe.make_safe_client",
             lambda **_: _StalledClient(),
         )
         import time
@@ -272,7 +272,7 @@ class TestProbeStatusMapping:
         response hop arrived before the failure — a public origin redirecting
         to a blocked target WAS contacted; a first-hop refusal was not. Wire
         attempts (timeout, connect failure) always count."""
-        from app.modules.catalog.sources.origin_probe import _classify_failure
+        from app.platform.origin_probe import _classify_failure
 
         assert _classify_failure(SSRFError("x"), responded=False) == (
             BLOCKED_BY_POLICY,
@@ -965,17 +965,29 @@ class TestArcgisAuthEnvelope:
         assert recorded[0].url.params.get_list("f") == ["json"]
         assert recorded[0].url.params["returnCountOnly"] == "true"
 
-    async def test_a_non_auth_envelope_is_left_alone(self, probe_transport) -> None:
-        """Only 498 and 499 are read.
-
-        Parsing the rest of the ArcGIS error space is the connector-
-        completeness contract ADR-002 leaves out of v1, and guessing at it
-        would report ``missing`` for services that still answer.
-        """
+    @pytest.mark.parametrize(
+        ("code", "detail"),
+        [
+            (400, UNEXPECTED_STATUS),
+            (401, UNAUTHORIZED),
+            (403, UNAUTHORIZED),
+            (404, UNEXPECTED_STATUS),
+            (500, SERVER_ERROR),
+            ("500", UNEXPECTED_STATUS),
+            ([], UNEXPECTED_STATUS),
+            (None, UNEXPECTED_STATUS),
+        ],
+    )
+    async def test_any_other_envelope_is_inaccessible_and_never_missing(
+        self, probe_transport, code, detail
+    ) -> None:
+        """A removed service answers 404 and a removed layer 400, both inside
+        a 200. The 400 is also a malformed query's code, so neither is read as
+        proof that the data is gone."""
         install, _ = probe_transport
-        install(_json_body({"error": {"code": 400, "message": "Invalid where"}}))
+        install(_json_body({"error": {"code": code, "message": "x"}}))
         result = await probe_arcgis_origin(self._LAYER_URI)
-        assert result.health == HEALTHY
+        assert (result.health, result.detail) == (INACCESSIBLE, detail)
 
     async def test_a_transport_verdict_still_wins(self, probe_transport) -> None:
         """A 404 is still ``missing``; the envelope check runs after the status."""
@@ -1254,7 +1266,7 @@ class TestServiceOriginProbe:
         origin's verdict must not land on the new binding — for a service
         replaced by an upload it would stick forever, since uploads 409."""
         from app.modules.catalog.datasets.api import router_health
-        from app.modules.catalog.sources.origin_probe import OriginProbeResult
+        from app.platform.origin_probe import OriginProbeResult
         from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 
         admin_id = await get_user_id(test_db_session, "admin")

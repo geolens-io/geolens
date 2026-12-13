@@ -9,8 +9,8 @@ not a boolean: a 401/403 (auth now required) must map to ``inaccessible``,
 never ``missing``, or an operator is told to replace data that is still there.
 
 :func:`probe_arcgis_origin` reads past the status code because ArcGIS reports
-auth refusals as an error envelope inside an HTTP 200 body; it maps
-``error.code`` ``498``/``499`` onto ``inaccessible``/``auth_required``.
+errors as an envelope inside an HTTP 200 body; every one is ``inaccessible``,
+and ``error.code`` ``498``/``499`` is ``auth_required``.
 
 ``source_health_detail`` is persisted and served on ordinary dataset reads, so
 it must never carry provider text, response bodies, or URLs (which may hold
@@ -24,14 +24,11 @@ import asyncio
 import json
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import httpx
 
 from app.core.service_tokens import ServiceCredential, build_credential_header
-from app.modules.catalog.sources.adapters.arcgis import (
-    build_arcgis_count_query_url,
-)
-from app.modules.catalog.sources.adapters.wfs import build_capabilities_url
 from app.platform.security import (
     SSRFError,
     SSRFResolutionError,
@@ -205,10 +202,64 @@ async def probe_remote_uri(
     return _status_result(status_code)
 
 
-# ArcGIS reports auth refusals as an error envelope inside an HTTP 200 (499
-# token required, 498 token rejected); a status-code probe reads both as
-# healthy.
+# ArcGIS reports errors as an envelope inside an HTTP 200, which a status-code
+# probe reads as healthy. These two are refusals of the caller: 499 token
+# required, 498 token rejected.
 _ARCGIS_AUTH_ERROR_CODES = frozenset({498, 499})
+
+
+def build_arcgis_count_query_url(layer_url: str, query_token: str | None = None) -> str:
+    """The bounded count query for one FeatureServer layer.
+
+    *query_token* is the pre-10.5.1 fallback only. On the header transport
+    it is ``None``, so the returned URL carries no credential (it is logged
+    at INFO by httpx, recorded by proxies, and echoed in error bodies).
+
+    ``<layer>/query?where=1=1&returnCountOnly=true&f=json`` exercises the
+    same QUERY operation ``build_gdal_source`` uses, so a probe that
+    succeeds here means the worker's own read will too; a deployment can
+    serve layer metadata while gating ``/query``. This is the one producer
+    of that URL; ``enrich_arcgis_feature_counts`` and the health probe both
+    call it.
+    """
+    # A stored origin_uri is provenance, not a curated endpoint — it may carry
+    # a query, fragment, or trailing /query. Strip all three first (like
+    # `normalize_arcgis_url`) so this doesn't compose `.../0?f=html/query?...`.
+    clean = urlparse(layer_url)._replace(query="", fragment="").geturl().rstrip("/")
+    if clean.lower().endswith("/query"):
+        clean = clean[: -len("/query")].rstrip("/")
+    params: dict[str, str] = {
+        "where": "1=1",
+        "returnCountOnly": "true",
+        "f": "json",
+    }
+    if query_token:
+        params["token"] = query_token
+    return f"{clean}/query?{urlencode(params)}"
+
+
+def build_capabilities_url(url: str) -> str:
+    """Build a GetCapabilities URL, preserving existing query params.
+
+    Every caller passes a ``url`` capped upstream, never a value read from a
+    third-party response: the periodic health check passes
+    ``origin_ref["url"]``, persisted from a probe/preview submission capped
+    at 2048 chars (~350 fields of ``a=1&``). That is what makes
+    ``# parse_qs: unbounded`` correct here, as in
+    ``preview.py::_encode_url_for_gdal``. A ``max_num_fields`` bound would
+    raise a ``ValueError`` that callers other than ``_header_auth_probe``
+    don't expect, reaching the health-check route as a bare 500.
+    """
+    parsed = urlparse(url)
+    existing_params = parse_qs(parsed.query)  # parse_qs: unbounded
+
+    existing_params["service"] = ["WFS"]
+    existing_params["request"] = ["GetCapabilities"]
+
+    new_query = urlencode(
+        {k: v[0] for k, v in existing_params.items()},
+    )
+    return urlunparse(parsed._replace(query=new_query))
 
 
 async def probe_arcgis_origin(
@@ -242,11 +293,22 @@ async def probe_arcgis_origin(
     if not result.ok:
         return result
     error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, dict) and error.get("code") in _ARCGIS_AUTH_ERROR_CODES:
-        # No provider text: `source_health_detail` is served on every dataset
-        # read, and the closed vocabulary is what keeps it leak-proof.
+    if not isinstance(error, dict):
+        return result
+    # No provider text: `source_health_detail` is served on every dataset
+    # read, and the closed vocabulary is what keeps it leak-proof.
+    code = error.get("code")
+    if not isinstance(code, int):
+        return OriginProbeResult(INACCESSIBLE, UNEXPECTED_STATUS)
+    if code in _ARCGIS_AUTH_ERROR_CODES:
         return OriginProbeResult(INACCESSIBLE, AUTH_REQUIRED)
-    return result
+    if code in _DENIED_STATUSES:
+        return OriginProbeResult(INACCESSIBLE, UNAUTHORIZED)
+    # A removed service answers 404 here and a removed layer 400, the code a
+    # malformed query gets, so none of them proves the data is `missing`.
+    return OriginProbeResult(
+        INACCESSIBLE, SERVER_ERROR if code >= 500 else UNEXPECTED_STATUS
+    )
 
 
 def service_probe_target(origin_ref: Any, origin_uri: str | None) -> str | None:

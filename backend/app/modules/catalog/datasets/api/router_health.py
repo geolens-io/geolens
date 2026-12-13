@@ -1,7 +1,8 @@
 """On-demand source-health probe for live-referenced dataset origins.
 
 One of two writers of ``datasets.source_health``/``last_checked_at`` (the
-other is the refresh executor). Only ``stac``/``service`` origins are
+other is the refresh executor, which asks a service the same question after
+a failed fetch). Only ``stac``/``service`` origins are
 probeable; everything else 409s rather than returning ``unknown``, keeping
 "nothing to probe" distinct from "couldn't tell".
 
@@ -30,7 +31,7 @@ from app.modules.catalog.authorization import check_dataset_write_access
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.datasets.domain.schemas import SourceHealthResponse
 from app.modules.catalog.datasets.domain.service import get_dataset
-from app.modules.catalog.sources.origin_probe import (
+from app.platform.origin_probe import (
     ITEM_WITHDRAWN,
     MISSING,
     OriginProbeResult,
@@ -155,13 +156,13 @@ def _service_probe_target(dataset: Dataset) -> str:
     """The URL a service probe contacts. Reachability is all it can claim.
 
     ArcGIS answers several conditions with HTTP 200 and an
-    error envelope, so :func:`probe_arcgis_origin` parses codes 498/499
-    (auth refusals) from the ``/query`` operation the worker actually
-    reads, not the layer document. A DROPPED LAYER still reads as
-    ``missing``, not detected as such -- out of scope for v1 (ADR-002).
+    error envelope, so :func:`probe_arcgis_origin` reads the envelope of the
+    ``/query`` operation the worker actually uses, not the layer document. A
+    dropped layer reads as ``inaccessible``: its code is also a malformed
+    query's, so it can't be called ``missing``.
 
     Target rule lives in
-    :func:`~app.modules.catalog.sources.origin_probe.service_probe_target`
+    :func:`~app.platform.origin_probe.service_probe_target`
     (shared with the refresh door); this wrapper just answers 409 when
     nothing is safe to probe.
     """

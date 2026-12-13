@@ -32,7 +32,7 @@ from __future__ import annotations
 import structlog
 
 from app.core.service_tokens import ServiceCredential
-from app.modules.catalog.sources.origin_probe import MISSING, fetch_json_document
+from app.platform.origin_probe import MISSING, fetch_json_document
 from app.modules.catalog.sources.stac_resolve_asset_gate import (
     _bound_asset_key,  # noqa: F401 -- re-exported, see __all__
     _horizontal_bbox,  # noqa: F401 -- re-exported, see __all__

@@ -23,7 +23,7 @@ from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
 from app.core.text import normalize_nfc as _nfc
 from app.core.text import reject_html_markup as _reject_markup
 from app.modules.auth.schemas import GroupRef
-from app.modules.catalog.sources.origin_probe import DETAIL_CODES
+from app.platform.origin_probe import DETAIL_CODES
 from app.modules.catalog.sources.schemas import (
     DEPRECATED_TOKEN_SUFFIX,
     SERVICE_AUTH_FIELD_DESCRIPTION,
@@ -553,9 +553,9 @@ class DatasetResponse(BaseModel):
         default="unknown",
         description=(
             "healthy, missing, inaccessible, or unknown. 'unknown' means "
-            "never probed, or an origin kind with nothing to probe. A refresh "
-            "that couldn't reach a remote service or STAC catalog keeps the "
-            "earlier value."
+            "never probed, or an origin kind with nothing to probe. Set by a "
+            "source check and by every refresh that reached a verdict, a "
+            "failed one included."
         ),
     )
     source_health_detail: str | None = Field(

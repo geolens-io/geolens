@@ -620,7 +620,7 @@ async def _stac_replacement(
                 ),
             ),
             patch(
-                "app.modules.catalog.sources.origin_probe.make_safe_client",
+                "app.platform.origin_probe.make_safe_client",
                 new=_stac_client,
             ),
         ):

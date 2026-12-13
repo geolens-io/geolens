@@ -494,24 +494,23 @@ async def test_a_raster_progress_stamp_leaves_a_job_that_left_running(
     assert (job.status, job.current_step) == ("cancelled", "queued")
 
 
+@pytest.mark.parametrize(
+    "outcome", ["_NOT_AN_ITEM", "_ASSET_UNUSABLE"], ids=["verdict", "contact only"]
+)
 async def test_a_stac_failure_lands_while_its_dataset_row_is_held(
-    replace, monkeypatch
+    replace, monkeypatch, outcome
 ) -> None:
-    """A STAC refresh that reached its catalog fails without waiting on a held dataset row."""
-    from types import SimpleNamespace
-
+    """A STAC refresh that reached its catalog fails even when its dataset row stays held."""
+    from app.modules.catalog.sources import stac_resolve_taxonomy
     from app.platform.extensions import get_processing_port
     from app.processing.ingest.tasks_stac_refresh import StacRefreshError
 
     monkeypatch.setattr("app.platform.jobs.heartbeat.JOB_ERROR_WRITE_TIMEOUT_MS", 1500)
     replacement = await replace("stac")
-    unresolved = SimpleNamespace(
-        resolved=False, health=None, detail=None, contacted=True
-    )
     monkeypatch.setattr(
         type(get_processing_port()),
         "resolve_stac_binding",
-        AsyncMock(return_value=unresolved),
+        AsyncMock(return_value=getattr(stac_resolve_taxonomy, outcome)),
     )
     sent = AsyncMock()
     async with db_module.async_session() as holder:

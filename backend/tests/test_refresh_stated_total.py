@@ -10,6 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
+from app.platform.origin_probe import HEALTHY, OriginProbeResult
 from app.platform.service_items import materialise_oapif_items
 from app.processing.ingest.ogr import WfsCountMismatchError, run_ogr2ogr_service
 from app.processing.ingest.tasks_reupload import reupload_service
@@ -27,6 +28,16 @@ from tests.test_esri_ogc_features import (
     _three_esri_pages,
 )
 from tests.test_refresh_gate_1269 import _dispatch_harness, _runs_ordered
+
+
+@pytest.fixture(autouse=True)
+def _source_answers(monkeypatch):
+    """The source check that follows a failed fetch stays off the network."""
+    monkeypatch.setattr(
+        "app.processing.ingest.tasks_reupload.probe_service_origin",
+        AsyncMock(return_value=OriginProbeResult(HEALTHY)),
+    )
+
 
 pytestmark = pytest.mark.anyio
 

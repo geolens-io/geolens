@@ -15,7 +15,6 @@ vector feature service by OGC spec; raster sources use STAC instead.
 
 import asyncio
 from dataclasses import replace
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import defusedxml.ElementTree as ET
 import httpx
@@ -26,6 +25,7 @@ from app.core.url_redaction import (
     credential_free_url,
     http_failure_summary,
 )
+from app.platform.origin_probe import build_capabilities_url
 from app.platform.probe_bounds import bounded_probe_read
 from app.platform.service_endpoints import (
     DEFAULT_CHECK_TIMEOUT,
@@ -84,30 +84,6 @@ def parse_wfs_capabilities(xml_text: str | bytes) -> tuple[str, list[dict]]:
                 )
 
     return version, layers
-
-
-def build_capabilities_url(url: str) -> str:
-    """Build a GetCapabilities URL, preserving existing query params.
-
-    Every caller passes a ``url`` capped upstream, never a value read from a
-    third-party response: the periodic health check passes
-    ``origin_ref["url"]``, persisted from a probe/preview submission capped
-    at 2048 chars (~350 fields of ``a=1&``). That is what makes
-    ``# parse_qs: unbounded`` correct here, as in
-    ``preview.py::_encode_url_for_gdal``. A ``max_num_fields`` bound would
-    raise a ``ValueError`` that callers other than ``_header_auth_probe``
-    don't expect, reaching the health-check route as a bare 500.
-    """
-    parsed = urlparse(url)
-    existing_params = parse_qs(parsed.query)  # parse_qs: unbounded
-
-    existing_params["service"] = ["WFS"]
-    existing_params["request"] = ["GetCapabilities"]
-
-    new_query = urlencode(
-        {k: v[0] for k, v in existing_params.items()},
-    )
-    return urlunparse(parsed._replace(query=new_query))
 
 
 async def probe_wfs(

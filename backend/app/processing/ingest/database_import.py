@@ -46,6 +46,15 @@ _MISSING_LAYER = "Couldn't fetch requested layer"
 class DatabaseImportError(IngestionError):
     """A database read failed; the message names the connection only."""
 
+    health_detail: str | None = None
+
+    @classmethod
+    def from_source(cls, error: DatabaseSourceError) -> "DatabaseImportError":
+        """The same failure, keeping what it says about the source."""
+        failure = cls(str(error))
+        failure.health_detail = error.health_detail
+        return failure
+
 
 def require_importable_table(
     connection: str, schema_name: str, table_name: str
@@ -97,7 +106,7 @@ async def copy_database_table(
     try:
         connection = get_database_connection(connection_name)
     except DatabaseSourceError as exc:
-        raise DatabaseImportError(str(exc)) from None
+        raise DatabaseImportError.from_source(exc) from None
     before = await _dimensions(connection_name, schema_name, table_name, column)
     dim = before.shared_dimension()
 
@@ -174,7 +183,7 @@ async def copy_database_table(
                 "Copying the table from the database connection "
                 f"{connection_name!r} failed."
             )
-        raise DatabaseImportError(str(error))
+        raise DatabaseImportError.from_source(error)
     after = await _dimensions(connection_name, schema_name, table_name, column)
     await _grant_reader(target_schema, target_table)
     kept = dim is not None and after.shared_dimension() == dim
@@ -201,7 +210,7 @@ async def _dimensions(
             timeout=OGR2OGR_FILE_TIMEOUT_SECONDS,
         )
     except DatabaseSourceError as exc:
-        raise DatabaseImportError(str(exc)) from None
+        raise DatabaseImportError.from_source(exc) from None
 
 
 async def _grant_reader(target_schema: str, target_table: str) -> None:

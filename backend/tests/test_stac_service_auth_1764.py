@@ -32,7 +32,7 @@ from app.core.service_tokens import (
     requires_header_token_policy,
     sends_credential_as_header,
 )
-from app.modules.catalog.sources import origin_probe
+from app.platform import origin_probe
 from app.modules.catalog.sources.adapters import stac as stac_adapter
 from app.modules.catalog.sources.stac_resolve import resolve_stac_binding
 from app.platform import security

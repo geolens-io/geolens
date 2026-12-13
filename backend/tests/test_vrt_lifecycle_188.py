@@ -371,13 +371,13 @@ class TestIngestRouterTriggeredBy:
 
 @pytest.mark.anyio
 async def test_remote_vrt_source_health_uses_bounded_safe_http_probe(monkeypatch):
-    # The probe moved to app.modules.catalog.sources.origin_probe so the
+    # The probe moved to app.platform.origin_probe so the
     # standalone STAC/service health check reuses it. router_vrt still holds
     # the name, so calling it through the router module keeps this test's
     # original claim — the VRT flow probes through the safe client — while
     # the patch target follows the implementation.
     from app.modules.catalog.datasets.api import router_vrt
-    from app.modules.catalog.sources import origin_probe as probe_mod
+    from app.platform import origin_probe as probe_mod
 
     captured: dict[str, object] = {}
 

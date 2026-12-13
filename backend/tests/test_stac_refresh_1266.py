@@ -40,7 +40,7 @@ from app.modules.catalog.datasets.api import router_refresh
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.sources import stac_resolve, stac_resolve_taxonomy
 from app.modules.catalog.sources.adapters.stac import pick_data_asset
-from app.modules.catalog.sources.origin_probe import DETAIL_CODES
+from app.platform.origin_probe import DETAIL_CODES
 from app.platform.security import SSRFError, SSRFResolutionError
 from app.modules.catalog.sources.stac_resolve import resolve_stac_binding
 from app.platform import refresh as _refresh_pkg  # noqa: F401 -- see credentials import below
@@ -237,9 +237,7 @@ def stac_transport(monkeypatch):
                 follow_redirects=True,
             )
 
-        monkeypatch.setattr(
-            "app.modules.catalog.sources.origin_probe.make_safe_client", factory
-        )
+        monkeypatch.setattr("app.platform.origin_probe.make_safe_client", factory)
 
     return install, recorded
 
@@ -483,17 +481,10 @@ async def _origin_asset_rows(dataset_id: uuid.UUID) -> list[DatasetAsset]:
 
 
 def test_the_health_words_are_the_ones_the_api_already_describes() -> None:
-    """Structural: processing/ retypes these, so a test has to pin them.
-
-    ``origin_probe`` owns the closed vocabulary and the API description is
-    generated from it, but processing/ may not import catalog. A value that
-    drifted out of the probe's set would be persisted, served, and absent
-    from the schema that claims to enumerate it.
+    """``origin_probe`` owns the closed vocabulary and the API description is
+    generated from it. A value that drifted out of the probe's set would be
+    persisted, served, and absent from the schema that claims to enumerate it.
     """
-    assert tasks_stac_refresh._MISSING in SOURCE_HEALTH_VALUES
-    assert tasks_stac_refresh._ITEM_WITHDRAWN in DETAIL_CODES
-    assert tasks_stac_refresh._NOT_FOUND in DETAIL_CODES
-    assert tasks_stac_refresh._BLOCKED_BY_POLICY in DETAIL_CODES
     assert stac_resolve._WITHDRAWN.health in SOURCE_HEALTH_VALUES
     assert stac_resolve._WITHDRAWN.detail in DETAIL_CODES
     assert stac_resolve._ASSET_GONE.health in SOURCE_HEALTH_VALUES
@@ -501,6 +492,29 @@ def test_the_health_words_are_the_ones_the_api_already_describes() -> None:
     assert (
         tasks_stac_refresh._CRS_UNIDENTIFIED == stac_resolve_taxonomy.CRS_UNIDENTIFIED
     )
+
+
+def test_only_the_publishers_failures_are_a_verdict_on_the_catalog() -> None:
+    """Every outcome is listed, so a new one has to be sorted here."""
+    verdicts = {
+        name: tasks_stac_refresh._failure_for(outcome).health
+        for name, outcome in vars(stac_resolve_taxonomy).items()
+        if isinstance(outcome, stac_resolve_taxonomy.StacResolution)
+    }
+    assert verdicts == {
+        "_WITHDRAWN": "missing",
+        "_ASSET_GONE": "missing",
+        "_SEARCH_UNUSABLE": "inaccessible",
+        "_NOT_THIS_ITEM": "inaccessible",
+        "_NOT_AN_ITEM": "inaccessible",
+        "_UNVERIFIABLE": None,
+        "_ASSET_BLOCKED": None,
+        "_ASSET_CRS_UNIDENTIFIED": None,
+        "_ASSET_UNIDENTIFIED": None,
+        "_ASSET_UNUSABLE": None,
+        "_ASSET_UNREADABLE": None,
+        "_ASSET_UNADDRESSABLE": None,
+    }
 
 
 def test_stored_failure_text_is_composed_here_and_carries_no_origin_words() -> None:
@@ -1794,22 +1808,31 @@ class TestResolution:
         # held, dead as it is — the next refresh searches again.
         assert result.item_href == _ITEM
 
+    @pytest.mark.parametrize(
+        ("asset_status", "read", "verdict"),
+        [
+            (206, None, (None, None)),
+            (206, {"not_geotiff": True}, (None, None)),
+            (503, None, ("inaccessible", "server_error")),
+        ],
+        ids=["Titiler failed", "not a GeoTIFF", "the asset's host failed"],
+    )
     async def test_a_moved_asset_that_cannot_be_read_is_not_adopted(
-        self, stac_transport, monkeypatch
+        self, stac_transport, monkeypatch, asset_status, read, verdict
     ) -> None:
         """A publisher's document saying where the
-        asset is, is not the same fact as that asset being openable. Same
-        discipline as the raster replace path's read-back of its own COG."""
+        asset is, is not the same fact as that asset being openable. Only a
+        host that didn't serve it is a verdict on the publisher."""
         install, _ = stac_transport
         install(
             {
                 _ITEM: (200, _item_doc(asset_href=_MOVED_ASSET)),
-                _MOVED_ASSET: (206, None),
+                _MOVED_ASSET: (asset_status, None),
             }
         )
 
         async def _unreadable(url: str):
-            return None
+            return read
 
         monkeypatch.setattr(
             "app.modules.catalog.sources.stac_resolve_asset_gate.fetch_cog_info",
@@ -1819,7 +1842,8 @@ class TestResolution:
             item_href=_ITEM, collection_id="scenes", asset_href=_ASSET
         )
         assert not result.resolved
-        assert result.health == "inaccessible"
+        failure = tasks_stac_refresh._failure_for(result)
+        assert (failure.health, failure.detail) == verdict
 
     async def test_an_unchanged_asset_is_not_re_read_from_titiler(
         self, stac_transport, cog_info
@@ -2948,14 +2972,30 @@ class TestWorker:
         # Invariant 10 holds either way.
         assert refreshed.origin_uri == _ASSET
 
-    async def test_an_unreachable_catalog_leaves_the_stored_verdict_alone(
-        self, client, admin_auth_header, test_db_session, stac_transport
+    @pytest.mark.parametrize(
+        ("answer", "detail"),
+        [
+            ({_ITEM: (503, None)}, "server_error"),
+            (_raising(lambda _req: httpx.ReadTimeout("slow")), "timeout"),
+            (_raising(lambda _req: SSRFResolutionError("no host")), "network_error"),
+        ],
+        ids=["503", "timeout", "dns"],
+    )
+    async def test_an_unreachable_catalog_is_not_left_healthy(
+        self,
+        client,
+        admin_auth_header,
+        test_db_session,
+        stac_transport,
+        answer,
+        detail,
     ) -> None:
-        """A 5xx establishes nothing about the origin. Overwriting a
-        conclusive verdict with an inconclusive attempt would make the column
-        report the last REQUEST rather than the last thing GeoLens learned."""
+        """``inaccessible`` claims only that GeoLens couldn't tell. Keeping
+        ``healthy`` beside the attempt's own ``last_checked_at`` would read as
+        a check that passed."""
         install, _ = stac_transport
-        install({_ITEM: (503, None)})
+
+        install(answer)
         admin_id = await get_user_id(test_db_session, "admin")
         dataset = await _stac_dataset(
             test_db_session, created_by=admin_id, source_health="healthy"
@@ -2966,7 +3006,11 @@ class TestWorker:
             await _execute(test_db_session, payload)
 
         refreshed = await _reload(dataset.id)
-        assert refreshed.source_health == "healthy"
+        assert (refreshed.source_health, refreshed.source_health_detail) == (
+            "inaccessible",
+            detail,
+        )
+        assert refreshed.last_checked_at is not None
         assert refreshed.origin_uri == _ASSET
         run = await _run_for(dataset.id)
         assert run.status == "failed"
@@ -2978,10 +3022,7 @@ class TestWorker:
         """`last_checked_at` means the last time
         GeoLens contacted the origin AT ALL, success or failure.
 
-        A 5xx establishes nothing about where the asset is, so no verdict is
-        written — but the publisher answered, and the failure case is the one
-        an operator most needs dated. Exactly one writer does it: the health
-        stamp when it has a verdict, the run finalizer when it does not.
+        The failure case is the one an operator most needs dated.
         """
         install, _ = stac_transport
         install({_ITEM: (503, None)})
@@ -2998,8 +3039,6 @@ class TestWorker:
         refreshed = await _reload(dataset.id)
         assert refreshed.last_checked_at is not None
         assert refreshed.last_checked_at >= before - timedelta(seconds=5)
-        # ...and still no verdict, because none was established.
-        assert refreshed.source_health == "healthy"
 
     async def test_a_refusal_that_never_left_geolens_does_not_date_a_contact(
         self, client, admin_auth_header, test_db_session, stac_transport

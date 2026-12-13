@@ -33,6 +33,13 @@ from app.platform.dataset_origin import (
     service_layer_identity,
     still_bound,
 )
+from app.platform.origin_probe import (
+    AUTH_CHALLENGE_DETAILS,
+    BLOCKED_BY_POLICY,
+    HEALTHY,
+    probe_service_origin,
+    service_probe_target,
+)
 from app.platform.source_geometry_columns import (
     GeometrySelection,
     build_srid,
@@ -1542,8 +1549,9 @@ class _ServiceReupload(_LiveComparison):
         self.credential_ref = credential_ref
         self.options = options
         # Whether the outbound fetch was reached, so a failure can date the
-        # contact.
+        # contact, and what the attempt learned about the source's health.
         self.contacted = False
+        self.health: tuple[str, str | None] | None = None
         self.field_labels: dict | None = None
         self.column_casts: dict[str, str] | None = None
         self.measured_feature_count: int | None = None
@@ -1578,6 +1586,37 @@ class _ServiceReupload(_LiveComparison):
         )
 
     async def fetch(self) -> None:
+        try:
+            await self._fetch()
+        except Exception:  # broad: re-raised once the source has been asked
+            if self.contacted:
+                self.health = await self._ask_source()
+            raise
+        self.health = (HEALTHY, None)
+
+    async def _ask_source(self) -> tuple[str, str | None] | None:
+        """What the source answers right after a failed fetch, as the manual check says it.
+
+        The failure can't say whose it was: it may be a limit of GeoLens's own,
+        and GDAL reports a source that is down as free text. None when the
+        answer says nothing about the source.
+        """
+        try:
+            target = service_probe_target(self.bound.origin_ref, self.bound.origin_uri)
+            if target is None:
+                return None
+            result = await probe_service_origin(target, self.source_format)
+        except Exception:  # broad: the fetch's own failure is the one to report
+            return None
+        if result.detail == BLOCKED_BY_POLICY:
+            return None
+        # The probe sends no credential, so a refusal is no news about a source
+        # this attempt had one for.
+        if self.token and result.detail in AUTH_CHALLENGE_DETAILS:
+            return None
+        return result.health, result.detail
+
+    async def _fetch(self) -> None:
         from app.platform.security import SSRFError, validate_url_for_ssrf
         from app.processing.ingest import tasks_vector as _tv
         from app.processing.ingest.ogr import IngestionError, build_pg_conn_str
@@ -1908,6 +1947,8 @@ class _ServiceReupload(_LiveComparison):
                 .where(still_bound(type(dataset), dataset.id, self.bound))
                 .values(
                     last_checked_at=datetime.now(timezone.utc),
+                    source_health=HEALTHY,
+                    source_health_detail=None,
                     schema_drift_status=drift_status_from_diff(
                         self.measured_schema_diff
                     ),
@@ -2013,6 +2054,7 @@ class _ServiceReupload(_LiveComparison):
             schema_diff=self.measured_schema_diff,
             verification=self.verification,
             contacted=self.bound if self.contacted else None,
+            health=self.health if self.contacted else None,
         )
 
     async def release(
