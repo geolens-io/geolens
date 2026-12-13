@@ -189,7 +189,7 @@ QGIS 可以把同一个 API 添加为 OGC API Features 连接，做法见 [QGIS 
 
 数据可导出为 GeoJSON、Shapefile、GeoPackage、CSV、FlatGeobuf、GeoParquet、PMTiles 或云优化 GeoTIFF。
 
-`geolens` CLI 可发布文件并应用目录清单，Python 和 TypeScript SDK 覆盖整个 API，MCP 服务器让 AI 代理搜索目录，并在使用 `map_author` API 密钥时创建地图并设置样式。[API 参考](https://docs.getgeolens.com/guides/api/)和 [SDK 指南](https://docs.getgeolens.com/guides/sdk/)有详细说明，[示例库](https://geolens-io.github.io/geolens-examples/)提供可运行的代码，涵盖 MapLibre、Leaflet、OpenLayers、ArcGIS Maps SDK、QGIS 和 DuckDB。
+`geolens` CLI 可发布文件并应用目录清单，Python 和 TypeScript SDK 覆盖整个 API，MCP 服务器让 AI 代理搜索目录，并在使用 `map_author` API 密钥时创建地图并设置样式。[API 参考](https://docs.getgeolens.com/guides/api/)和 [SDK 指南](https://docs.getgeolens.com/guides/sdk/)有详细说明，[示例库](https://geolens-io.github.io/geolens-examples/)提供可运行的代码，涵盖 MapLibre、deck.gl、Leaflet、OpenLayers、ArcGIS Maps SDK、QGIS、Rasterio 和 DuckDB。
 
 ## 可选的 AI
 

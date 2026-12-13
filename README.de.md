@@ -236,7 +236,7 @@ durchsuchen und mit einem API-Schlüssel `map_author` Karten erstellen und gesta
 [API-Referenz](https://docs.getgeolens.com/guides/api/) und
 [SDK-Anleitungen](https://docs.getgeolens.com/guides/sdk/) dokumentieren sie, und die
 [Beispielgalerie](https://geolens-io.github.io/geolens-examples/) enthält lauffähigen Code für
-MapLibre, Leaflet, OpenLayers, das ArcGIS Maps SDK, QGIS und DuckDB.
+MapLibre, deck.gl, Leaflet, OpenLayers, das ArcGIS Maps SDK, QGIS, Rasterio und DuckDB.
 
 ## Optionale KI
 
