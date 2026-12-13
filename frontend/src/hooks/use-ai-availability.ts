@@ -50,10 +50,9 @@ export function useAIAvailability() {
   const token = useAuthStore((s) => s.token);
   // Branch on the backend's actual gate (mode-aware capability), not the isAdmin flag.
   const canReadStatus = useAIStatusReader();
-  // canReadStatus derives from the edition query's tenancy mode, which reads as
-  // single-tenant until that query settles; probing earlier can hit the wrong
-  // endpoint (a 403 in error telemetry). Hold both probes until the edition is known.
-  const editionResolved = !useEdition().isLoading;
+  // Wait for the mode lookup before choosing a probe. If it fails, an editor
+  // with chat access can still use the public availability endpoint.
+  const { isLoading: editionLoading } = useEdition();
   // can() returns false while the permissions query is loading, which would flash
   // reason='permission' at permitted editors on a cold mount. Fold its loading
   // into isLoading so the spinner covers the window.
@@ -61,13 +60,13 @@ export function useAIAvailability() {
   const canUse = can('use_ai_chat');
 
   // Status readers get the detailed admin status (provider/key info for the reason taxonomy).
-  const adminStatus = useAIStatus({ enabled: !!token && editionResolved && canReadStatus });
+  const adminStatus = useAIStatus({ enabled: !!token && canReadStatus });
   // Other editors holding use_ai_chat read the public-safe availability signal.
   // Viewers (!canUse) fire nothing — avoids 403 console noise.
   const availabilityQuery = useQuery({
     queryKey: queryKeys.maps.aiAvailability,
     queryFn: getAIAvailability,
-    enabled: !!token && editionResolved && !canReadStatus && canUse,
+    enabled: !!token && !editionLoading && !canReadStatus && canUse,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
   });
@@ -105,7 +104,7 @@ export function useAIAvailability() {
   const isLoading =
     permissionsLoading ||
     (canUse &&
-      (!editionResolved || (activeQuery.fetchStatus !== 'idle' && activeQuery.isLoading)));
+      (editionLoading || (activeQuery.fetchStatus !== 'idle' && activeQuery.isLoading)));
 
   return {
     ...activeQuery,

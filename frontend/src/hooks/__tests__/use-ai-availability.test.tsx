@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   capabilities: new Set<string>(),
   isMultiTenant: false,
   editionLoading: false,
+  editionFailed: false,
   permissionsLoading: false,
 }));
 vi.mock('@/hooks/use-permissions', () => ({
@@ -36,6 +37,7 @@ vi.mock('@/hooks/use-edition', () => ({
     isEnterprise: false,
     isMultiTenant: mocks.isMultiTenant,
     isLoading: mocks.editionLoading,
+    isResolved: !mocks.editionLoading && !mocks.editionFailed,
   }),
 }));
 
@@ -443,6 +445,7 @@ describe('useAIAvailability — mode-aware status gate (fix #815)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isMultiTenant = false;
+    mocks.editionFailed = false;
     mocks.editionLoading = false;
     mocks.permissionsLoading = false;
     mockGetAIStatus.mockResolvedValue({
@@ -452,6 +455,19 @@ describe('useAIAvailability — mode-aware status gate (fix #815)', () => {
       model: 'gpt-4',
     } as never);
     mockGetAIAvailability.mockResolvedValue({ available: true });
+  });
+
+  it('uses only public availability if the mode lookup fails', async () => {
+    mocks.editionFailed = true;
+    mocks.capabilities = new Set(['use_ai_chat', 'manage_users']);
+    useAuthStore.setState({ token: 'admin-token', user: adminUser });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const { result } = renderHook(() => useAIAvailability(), { wrapper: makeWrapper(qc) });
+
+    await waitFor(() => expect(result.current.isAIAvailable).toBe(true));
+    expect(mockGetAIStatus).not.toHaveBeenCalled();
+    expect(mockGetAIAvailability).toHaveBeenCalledOnce();
   });
 
   it('multi-tenant: admin-flagged user WITHOUT manage_tenants falls back to the public endpoint (no 403 probe)', async () => {
