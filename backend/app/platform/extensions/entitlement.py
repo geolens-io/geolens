@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.db.tenant_session import current_tenant_var
 from app.core.tenancy import is_multi_tenant
@@ -121,8 +122,8 @@ async def check_quota_reservation(
         allowed = await provider.check_quota_reservation(
             db, tenant_id=tenant_id, owner_id=owner_id, dimension=dimension, delta=delta
         )
-    except ValueError as exc:
-        # Creation endpoints return ValueError messages as input validation errors.
+    except (ValueError, StarletteHTTPException) as exc:
+        # Creation endpoints expose validation and HTTP errors to callers.
         raise RuntimeError("Quota reservation failed") from exc
     if not isinstance(allowed, bool):
         raise TypeError("check_quota_reservation must return a boolean")

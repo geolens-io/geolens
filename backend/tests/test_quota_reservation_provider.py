@@ -7,12 +7,14 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import delete, select, text, update
 
 import app.core.db as db_module
 from app.core.config import settings
 from app.core.db.tenant_session import install_tenant_session_hook, tenant_job_context
 from app.core.failure_reason import failure_code, redact_failure_reason
+from app.modules.auth.models import User
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.quota import service as quota
 from app.platform import extensions
@@ -229,12 +231,16 @@ async def test_dataset_creation_rechecks_a_deactivated_caller(
     )
 
 
+@pytest.mark.parametrize(
+    "scenario", ["demotion", "failed_first", "quota_denied", "busy"]
+)
 async def test_stac_rechecks_public_access_on_each_reservation(
     client,
     people,  # noqa: F811 - fixture
     provider,
     monkeypatch,
     test_db_session,
+    scenario,
 ):
     from app.core.persistent_config import RESTRICT_PUBLIC_VISIBILITY
     from app.modules.catalog.sources import stac_router
@@ -247,55 +253,75 @@ async def test_stac_rechecks_public_access_on_each_reservation(
     monkeypatch.setattr(stac_router, "validate_url_for_ssrf", AsyncMock())
     monkeypatch.setattr(stac_router, "fetch_cog_info", AsyncMock(return_value=None))
 
-    async def demote_on_second_item(session, **kwargs):
-        if provider.await_count == 2:
+    async def change_during_reservation(session, **kwargs):
+        if scenario == "busy":
+            await test_db_session.execute(
+                select(User.id).where(User.id == admin).with_for_update()
+            )
+        elif provider.await_count == 2:
             await _commit(_move_to_role(admin, "editor"))
+            return scenario != "quota_denied"
         return True
 
-    provider.side_effect = demote_on_second_item
-    response = await client.post(
-        "/services/stac/import",
-        headers=headers,
-        json={
-            "url": "https://stac.example.com/v1",
-            "visibility": "public",
-            "items": [
-                {
-                    "id": str(uuid4()),
-                    "collection": "imagery",
-                    "title": title,
-                    "data_asset_href": f"https://example.com/{uuid4()}.tif",
-                }
-                for _ in range(2)
-            ],
-        },
-    )
-    assert provider.await_count == 2, response.text
-    assert response.status_code == 403, response.text
+    provider.side_effect = change_during_reservation
+    try:
+        # test-wait: a swallowed lock conflict can leave the audit insert blocked.
+        async with asyncio.timeout(15):
+            response = await client.post(
+                "/services/stac/import",
+                headers=headers,
+                json={
+                    "url": "https://stac.example.com/v1",
+                    "visibility": "public",
+                    "items": [
+                        {
+                            "id": str(uuid4()),
+                            "collection": "imagery",
+                            "title": title,
+                            "data_asset_href": f"https://example.com/{uuid4()}.tif",
+                            # A duplicate keyword rolls back the first item's savepoint.
+                            "keywords": ["ice", "ice"]
+                            if scenario == "failed_first" and i == 0
+                            else [],
+                        }
+                        for i in range(2)
+                    ],
+                },
+            )
+    finally:
+        await test_db_session.rollback()
+    assert response.status_code == (409 if scenario == "busy" else 403), response.text
+    assert provider.await_count == (1 if scenario == "busy" else 2), response.text
     assert (
         await test_db_session.scalar(select(Record.id).where(Record.title == title))
         is None
     )
 
 
-@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.parametrize("scenario", ["single", "bulk", "busy"])
 async def test_table_registration_rechecks_the_registrar(
     client,
     people,  # noqa: F811 - fixture
     provider,
     test_db_session,
-    bulk,
+    scenario,
 ):
     from tests.test_registered_delete_detach_1452 import _operator_table
 
     headers, admin = people["admin"]
     table = await _operator_table(test_db_session)
 
-    async def demote_during_check(session, **kwargs):
-        await _commit(_move_to_role(admin, "editor"))
+    async def change_during_check(session, **kwargs):
+        if scenario == "busy":
+            await test_db_session.execute(
+                select(User.id).where(User.id == admin).with_for_update()
+            )
+        else:
+            await _commit(_move_to_role(admin, "editor"))
         return True
 
-    provider.side_effect = demote_during_check
+    provider.side_effect = change_during_check
+    bulk = scenario == "bulk"
     try:
         item = {"table_name": table, "title": table}
         response = await client.post(
@@ -307,12 +333,15 @@ async def test_table_registration_rechecks_the_registrar(
         if bulk:
             assert response.json()["results"][0]["status"] == "error", response.text
         else:
-            assert response.status_code == 403, response.text
+            assert response.status_code == (409 if scenario == "busy" else 403), (
+                response.text
+            )
         assert (
             await test_db_session.scalar(select(Record.id).where(Record.title == table))
             is None
         )
     finally:
+        await test_db_session.rollback()
         await test_db_session.execute(text(f'DROP TABLE IF EXISTS data."{table}"'))
         await test_db_session.commit()
 
@@ -369,12 +398,23 @@ async def test_initial_mosaic_rechecks_access_after_reserving_capacity(
     assert not list(local_storage.base_dir.rglob("*.vrt"))
 
 
-async def test_provider_value_error_is_not_a_client_validation_message(
-    client, admin_auth_header, provider
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("internal configuration diagnostic"),
+        HTTPException(
+            503,
+            "internal configuration diagnostic",
+            headers={"X-Diagnostic": "private"},
+        ),
+    ],
+)
+async def test_provider_diagnostic_does_not_reach_the_client(
+    client, admin_auth_header, provider, error
 ):
     from app.api.main import app
 
-    provider.side_effect = ValueError("internal configuration diagnostic")
+    provider.side_effect = error
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url=client.base_url) as http:
         response = await http.post(
@@ -384,6 +424,7 @@ async def test_provider_value_error_is_not_a_client_validation_message(
         )
     provider.assert_awaited_once()
     assert response.status_code == 500
+    assert "X-Diagnostic" not in response.headers
     assert "internal configuration diagnostic" not in response.text
 
 

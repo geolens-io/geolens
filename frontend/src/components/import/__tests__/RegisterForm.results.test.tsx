@@ -1,4 +1,5 @@
 import userEvent from '@testing-library/user-event';
+import { changeTestLanguage } from '@/test/i18n';
 import { render, screen } from '@/test/test-utils';
 import { RegisterForm } from '../RegisterForm';
 
@@ -40,6 +41,20 @@ async function registerParcels() {
 }
 
 describe('RegisterForm results', () => {
+  it('translates a shared quota refusal returned inside a batch', async () => {
+    await changeTestLanguage('es');
+    mockBulkRegister.mockResolvedValue({
+      results: [
+        { table_name: 'parcels', status: 'error', error: 'Dataset quota exceeded', refusal_code: null },
+      ],
+    });
+
+    await registerParcels();
+
+    expect(await screen.findByText('Se superaría el límite compartido de conjuntos de datos.')).toBeInTheDocument();
+    expect(screen.queryByText('Dataset quota exceeded')).not.toBeInTheDocument();
+  });
+
   it('shows the localized sentence for a repeated gid refusal', async () => {
     mockBulkRegister.mockResolvedValue({
       results: [

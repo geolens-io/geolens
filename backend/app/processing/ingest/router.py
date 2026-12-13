@@ -142,7 +142,7 @@ from app.processing.ingest.validation import (
     UnsafeUploadError,
     validate_file_content,
 )
-from app.platform.catalog_locks import admit_vrt_mutation
+from app.platform.catalog_locks import CatalogLockConflict, admit_vrt_mutation
 from app.platform.jobs.defer_guard import (
     DeferFailed,
     defer_with_orphan_guard,
@@ -1256,7 +1256,7 @@ async def register_table(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
-    except (HTTPException, DatasetQuotaExceededError):
+    except (HTTPException, DatasetQuotaExceededError, CatalogLockConflict):
         raise
     except Exception:  # broad: metadata extraction involves PostGIS queries that can fail unpredictably
         logger.exception(

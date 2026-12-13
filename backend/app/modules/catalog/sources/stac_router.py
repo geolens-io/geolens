@@ -31,11 +31,9 @@ from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.identity import Identity
 from app.modules.auth.dependencies import require_permission
 from app.modules.catalog.authorization import check_public_visibility_allowed
-from app.modules.catalog.write_recheck import (
-    expect_caller_row,
-    recheck_after_locks,
-    write_scope,
-)
+from app.modules.catalog import write_recheck
+from app.modules.quota import service as quota
+from app.platform.catalog_locks import CatalogLockConflict
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -743,6 +741,15 @@ async def _draw_quicklooks(
     return quicklooks
 
 
+async def _recheck_import(db: AsyncSession, user: Identity, visibility: str) -> None:
+    # A failed flush can clear admission and a provider wait can go unobserved.
+    write_recheck.write_scope(db).settle()
+    write_recheck.expect_caller_row(db, user)
+    if visibility == "public":
+        write_recheck.expect_public(db, user)
+    await write_recheck.recheck_after_locks(db)
+
+
 @router.post(
     "/import",
     response_model=StacImportResponse,
@@ -759,7 +766,6 @@ async def stac_import(
     remote COG asset URL. Titiler serves the tiles directly from the
     remote source — no file download required.
     """
-    expect_caller_row(db, user)
     await check_public_visibility_allowed(db, user, request.visibility)
 
     results: list[StacImportResult] = []
@@ -870,11 +876,6 @@ async def stac_import(
             importable, dataset_ids, cog_info_map, publication
         )
 
-        from app.modules.quota.service import (
-            DatasetQuotaExceededError,
-            reserve_dataset_slot,
-        )
-
         for item, dataset_id in zip(importable, dataset_ids, strict=True):
             refusal = import_refusal(cog_info_map.get(item.data_asset_href))
             if refusal is not None:
@@ -883,12 +884,10 @@ async def stac_import(
                 )
                 errors += 1
                 continue
-            # Each reservation can wait, including inside a provider.
-            write_scope(db).settle()
             try:
                 async with db.begin_nested():
-                    await reserve_dataset_slot(db, user.id)
-                    await recheck_after_locks(db)
+                    await quota.reserve_dataset_slot(db, user.id)
+                    await _recheck_import(db, user, request.visibility)
                     record = Record(
                         title=item.title,
                         record_type="raster_dataset",
@@ -1014,9 +1013,9 @@ async def stac_import(
                 )
                 created += 1
 
-            except HTTPException:
+            except (HTTPException, CatalogLockConflict):
                 raise
-            except DatasetQuotaExceededError as exc:
+            except quota.DatasetQuotaExceededError as exc:
                 results.append(
                     StacImportResult(item_id=item.id, status="error", error=str(exc))
                 )
@@ -1030,8 +1029,9 @@ async def stac_import(
                 )
                 errors += 1
 
-        # Drawn for an item that was then not created.
         await discard_remote_quicklooks(k for keys in quicklooks.values() for k in keys)
+        # Even a refused last item can wait after earlier items succeeded.
+        await _recheck_import(db, user, request.visibility)
         await audit_emit(
             db,
             AuditEvent(
