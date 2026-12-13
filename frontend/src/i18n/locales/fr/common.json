@@ -196,6 +196,8 @@
     "storageUploadMissingEtag": "La partie {{part}} a été envoyée, mais le bucket de stockage n'a pas renvoyé d'ETag. La politique CORS du bucket doit exposer l'en-tête ETag.",
     "storageQuotaExceeded": "Quota de stockage dépassé : {{used}} octets utilisés sur {{limit}} (ajout de {{adding}} octets).",
     "datasetQuotaExceeded": "Quota de jeux de données dépassé : {{used}} utilisés sur {{limit}}.",
+    "sharedDatasetQuotaExceeded": "Cette opération dépasserait le quota partagé de jeux de données.",
+    "sharedStorageQuotaExceeded": "Cette opération dépasserait le quota de stockage partagé.",
     "analysisSourceTooLarge": "Cette couche est trop volumineuse pour cette analyse (limite : {{limit}} entités). Il faut d'abord la filtrer vers un jeu de données plus petit.",
     "analysisMaskTooLarge": "La couche de masque contient trop d’entités pour le découpage (limite : {{limit}}). Il faut choisir une couche de masque plus petite ou dessiner le masque sur la carte.",
     "analysisJobAlreadyRunning": "Votre analyse précédente est encore en cours. Attendez qu’elle se termine avant d’en lancer une autre.",

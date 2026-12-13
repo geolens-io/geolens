@@ -54,6 +54,8 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   review_required: 'errors.jobFailureReviewRequired',
   scheduled_claim_expired: 'errors.jobFailureScheduledClaimExpired',
   scheduled_execution_timeout: 'errors.jobFailureScheduledExecutionTimeout',
+  shared_dataset_quota: 'errors.sharedDatasetQuotaExceeded',
+  shared_storage_quota: 'errors.sharedStorageQuotaExceeded',
   scheduled_job_missing: 'errors.jobFailureScheduledJobMissing',
   service_auth_refused: 'errors.serviceAuthRefused',
   service_empty_page: 'errors.serviceEmptyPage',

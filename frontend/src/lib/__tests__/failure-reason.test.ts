@@ -42,6 +42,14 @@ describe('describeFailureReason', () => {
     );
   });
 
+  it.each([
+    ['shared_dataset_quota', 'Se superaría el límite compartido de conjuntos de datos.'],
+    ['shared_storage_quota', 'Se superaría el límite de almacenamiento compartido.'],
+  ])('localizes the worker refusal %s', async (code, expected) => {
+    await changeTestLanguage('es');
+    expect(describeFailureReason('Worker diagnostic', 'Fallback', code)).toBe(expected);
+  });
+
   it("shows a fixed reason in the reader's language", async () => {
     await changeTestLanguage('de');
 

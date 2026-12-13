@@ -9,6 +9,8 @@ and releases use semantic versioning.
 
 ### Added
 
+- An entitlement provider can check shared dataset and storage limits in the
+  transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
   column means: its `title`, `description`, `units` and `value_labels`, the
   label for each stored code. Up to 32 KB of labels are listed per dataset; a

@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { render, screen, waitFor } from '@/test/test-utils';
+import { changeTestLanguage } from '@/test/i18n';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { StacImportForm } from '../StacImportForm';
@@ -146,7 +147,8 @@ beforeEach(() => {
   useAuthStore.setState(initialAuthState, true);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await changeTestLanguage('en');
   clearStacImport();
   useAuthStore.setState(initialAuthState, true);
 });
@@ -440,9 +442,11 @@ describe('StacImportForm unmount survival', () => {
   });
 
   test.each([
+    ['Dataset quota exceeded', 'Se superaría el límite compartido de conjuntos de datos.'],
     ['import_failed', 'stac.itemErrorImportFailed'],
     ['too_long', 'stac.itemErrorTooLong'],
   ])('the per-item failure code %s renders as its translated text', async (code, key) => {
+    await changeTestLanguage('es');
     mockImportStacItems.mockResolvedValue({
       created: 0,
       skipped: 0,

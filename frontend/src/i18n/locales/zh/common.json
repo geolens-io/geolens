@@ -355,6 +355,8 @@
     "storageUploadMissingEtag": "上传分片 {{part}} 已完成，但存储桶未返回 ETag。存储桶的 CORS 策略必须暴露 ETag 标头。",
     "storageQuotaExceeded": "存储配额已超限：已使用 {{used}} / {{limit}} 字节（将再增加 {{adding}} 字节）。",
     "datasetQuotaExceeded": "数据集配额已超限：已使用 {{used}} / {{limit}} 个数据集。",
+    "sharedDatasetQuotaExceeded": "此操作将超出共享数据集数量限制。",
+    "sharedStorageQuotaExceeded": "此操作将超出共享存储空间限制。",
     "analysisSourceTooLarge": "此图层对该分析来说过大（上限 {{limit}} 个要素）。请先用筛选器将其缩减为更小的数据集。",
     "analysisMaskTooLarge": "掩膜图层要素过多，无法用于裁剪（上限 {{limit}} 个）。请选择更小的掩膜图层，或在地图上绘制掩膜。",
     "analysisJobAlreadyRunning": "您的上一个分析仍在运行。请等待其完成后再启动另一个。",

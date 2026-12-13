@@ -196,6 +196,8 @@
     "storageUploadMissingEtag": "Teil {{part}} wurde hochgeladen, aber der Speicher-Bucket hat kein ETag zurückgegeben. Die CORS-Richtlinie des Buckets muss den ETag-Header freigeben.",
     "storageQuotaExceeded": "Speicherkontingent überschritten: {{used}} von {{limit}} Byte belegt (zusätzlich {{adding}} Byte).",
     "datasetQuotaExceeded": "Datensatzkontingent überschritten: {{used}} von {{limit}} Datensätzen belegt.",
+    "sharedDatasetQuotaExceeded": "Damit würde das gemeinsame Datensatzkontingent überschritten.",
+    "sharedStorageQuotaExceeded": "Damit würde das gemeinsame Speicherkontingent überschritten.",
     "analysisSourceTooLarge": "Diese Ebene ist für diese Analyse zu groß (Grenzwert: {{limit}} Objekte). Sie muss zuerst auf einen kleineren Datensatz gefiltert werden.",
     "analysisMaskTooLarge": "Die Maskenebene hat zu viele Objekte zum Zuschneiden (Grenzwert: {{limit}}). Es muss eine kleinere Maskenebene gewählt oder die Maske auf der Karte gezeichnet werden.",
     "analysisJobAlreadyRunning": "Deine vorherige Analyse läuft noch. Warte, bis sie abgeschlossen ist, bevor du eine neue startest.",

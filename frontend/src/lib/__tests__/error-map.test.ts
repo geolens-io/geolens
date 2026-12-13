@@ -173,6 +173,13 @@ describe('API error localization boundary', () => {
     );
   });
 
+  it.each([
+    ['Dataset quota exceeded', 422, 'This would exceed the shared dataset limit.'],
+    ['Storage quota exceeded', 413, 'This would exceed the shared storage limit.'],
+  ] as const)('localizes a shared refusal without usage totals for %s', (message, status, expected) => {
+    expect(translateApiErrorDetail(message, status)).toBe(expected);
+  });
+
   it('localizes storage quotas while preserving and formatting every number', () => {
     expect(
       translateApiErrorDetail(
