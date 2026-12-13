@@ -1,4 +1,4 @@
-import i18n from 'i18next';
+import i18n, { type Resource } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
 import { detectionOptions, defaultNS, fallbackLng, namespaces, supportedLngs } from './config';
@@ -65,37 +65,33 @@ function detectInitialLanguage() {
   return normalizeLanguage(browserLanguage);
 }
 
-async function buildInitialResources() {
+async function buildInitialResources(translations: Resource) {
   const initialLanguage = detectInitialLanguage();
-
-  if (initialLanguage === fallbackLng) {
-    // `resources` is frozen/non-extensible; passed by reference, a later
-    // addResourceBundle() for another language throws. Clone it.
-    return {
-      initialLanguage,
-      initialResources: { ...resources },
-    };
+  // The bundled resources are frozen. Keep the store extensible for locale switches.
+  const initialResources: Resource = { ...resources };
+  if (initialLanguage !== fallbackLng) {
+    initialResources[initialLanguage] = await loadLocaleResources(initialLanguage);
   }
-
-  return {
-    initialLanguage,
-    initialResources: {
-      ...resources,
-      [initialLanguage]: await loadLocaleResources(initialLanguage),
-    },
-  };
+  for (const [lng, bundles] of Object.entries(translations)) {
+    // The default namespace also marks a core locale as loaded on language change.
+    if (namespaces.some((ns) => ns in bundles)) {
+      throw new Error('Additional translations must use their own namespace');
+    }
+    initialResources[lng] = { ...initialResources[lng], ...bundles };
+  }
+  return { initialLanguage, initialResources };
 }
 
 let initializationPromise: Promise<typeof i18n> | null = null;
 
-export async function initializeI18n() {
+export async function initializeI18n(translations: Resource = {}) {
   if (i18n.isInitialized) {
     return i18n;
   }
 
   if (!initializationPromise) {
     initializationPromise = (async () => {
-      const { initialLanguage, initialResources } = await buildInitialResources();
+      const { initialLanguage, initialResources } = await buildInitialResources(translations);
 
       await i18n
         .use(initReactI18next)

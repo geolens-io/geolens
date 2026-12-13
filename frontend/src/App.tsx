@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { Route, Navigate, Outlet, useLocation } from 'react-router';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AdminCapabilityRoute, AdminIndexRoute, AdminRoute, AdminSettingsRoute, AdminGroupsRoute } from '@/components/auth/AdminRoute';
@@ -139,8 +139,7 @@ function RootLayout() {
     framed && frameable && (entryUrl === null || !isSameEmbed(entryUrl, location.pathname, location.search));
   return (
     <LazyLoadErrorBoundary>
-      {/* Needs router context for the sign-in-returns-to-route action, so it
-          lives here rather than main.tsx. */}
+      {/* Returning to the current route after sign-in needs router context. */}
       <SessionExpiredDialog />
       <SessionRestoreNotice />
       {/* Analysis-job notifier, global so a materialize job that outlives the
@@ -189,7 +188,12 @@ function SearchRedirect() {
   return <Navigate to={{ pathname: '/', search, hash }} replace />;
 }
 
-export const appRoutes = (
+export interface AdditionalRoutes {
+  publicRoutes?: ReactNode;
+  protectedRoutes?: ReactNode;
+}
+
+export const createAppRoutes = ({ publicRoutes, protectedRoutes }: AdditionalRoutes = {}) => (
   <Route element={<RootLayout />}>
     <Route element={<BannerShell />}>
       <Route path="/login" element={<LoginPage />} handle={preload(loadLoginPage)} errorElement={<RouteErrorBoundary />} />
@@ -215,6 +219,8 @@ export const appRoutes = (
       <Route path="stories" element={<Navigate to={{ pathname: '/maps', search: '?type=stories' }} replace />} />
       <Route path="maps/:id" element={<MapViewerGate />} handle={preload(loadMapViewerGate)} errorElement={<RouteErrorBoundary />} />
       <Route path="stories/:id" element={<StoryPage />} handle={preload(loadStoryPage)} errorElement={<RouteErrorBoundary />} />
+
+      {publicRoutes}
 
       {/* Protected routes — auth required */}
       <Route element={<ProtectedRoute />} handle={requires('user')} errorElement={<RouteErrorBoundary />}>
@@ -266,8 +272,11 @@ export const appRoutes = (
             <Route path="admin/infrastructure" element={<Navigate to="/admin/overview" replace />} />
           </Route>
         </Route>
+        {protectedRoutes}
       </Route>
       <Route path="*" element={<NotFoundPage />} handle={preload(loadNotFoundPage)} />
     </Route>
   </Route>
 );
+
+export const appRoutes = createAppRoutes();
