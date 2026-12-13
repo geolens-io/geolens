@@ -1,10 +1,7 @@
-"""Dataset domain service — thin re-export façade.
+"""Dataset operations for callers outside the domain.
 
-Logic lives in the service_* sub-modules plus _sql_safety; cross-imports
-between them are fine. External callers MUST import from this façade, never
-a sub-module directly — enforced by
-`test_no_external_imports_of_dataset_domain_submodules` in
-`backend/tests/test_layering.py`.
+The service modules may import each other. External callers use this façade
+so splitting a module leaves their imports intact.
 """
 
 from app.modules.catalog.datasets.domain._sql_safety import (
@@ -23,6 +20,7 @@ from app.modules.catalog.datasets.domain.service_analysis import (
     run_analysis_preview,
 )
 from app.modules.catalog.datasets.domain.service_create import (
+    admit_registrar,
     create_dataset,
     create_empty_dataset,
 )
@@ -104,6 +102,7 @@ __all__ = [
     "build_preview_sql",
     "compile_layer_filter",
     "compute_schema_diff",
+    "admit_registrar",
     "create_dataset",
     "create_empty_dataset",
     "create_relationship",

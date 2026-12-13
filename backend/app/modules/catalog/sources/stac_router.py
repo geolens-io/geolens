@@ -31,6 +31,9 @@ from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.identity import Identity
 from app.modules.auth.dependencies import require_permission
 from app.modules.catalog.authorization import check_public_visibility_allowed
+from app.modules.catalog import write_recheck
+from app.modules.quota import service as quota
+from app.platform.catalog_locks import CatalogLockConflict
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -711,6 +714,12 @@ def _parse_date(iso_str: str | None) -> date | None:
         return None
 
 
+def _item_extent(item: StacImportItem):
+    bbox = _horizontal_bbox(item.bbox)
+    # Split west > east at the antimeridian (RFC 7946 §5.2).
+    return func.ST_GeomFromText(bbox_to_extent_wkt(*bbox), 4326) if bbox else None
+
+
 async def _draw_quicklooks(
     items: list[StacImportItem],
     dataset_ids: list[uuid.UUID],
@@ -732,6 +741,15 @@ async def _draw_quicklooks(
     return quicklooks
 
 
+async def _recheck_import(db: AsyncSession, user: Identity, visibility: str) -> None:
+    # A failed flush can clear admission and a provider wait can go unobserved.
+    write_recheck.write_scope(db).settle()
+    write_recheck.expect_caller_row(db, user)
+    if visibility == "public":
+        write_recheck.expect_public(db, user)
+    await write_recheck.recheck_after_locks(db)
+
+
 @router.post(
     "/import",
     response_model=StacImportResponse,
@@ -748,8 +766,6 @@ async def stac_import(
     remote COG asset URL. Titiler serves the tiles directly from the
     remote source — no file download required.
     """
-    # A non-admin may not create public datasets when the
-    # restrict_public_visibility setting is on.
     await check_public_visibility_allowed(db, user, request.visibility)
 
     results: list[StacImportResult] = []
@@ -758,10 +774,7 @@ async def stac_import(
     skipped = 0
     errors = 0
 
-    # Keyed on origin_ref's asset_href (structured pointer), not origin_uri's
-    # string spelling, matching the service-preview guard in
-    # catalog/sources/router.py. source_url is the fallback for rows
-    # migration 0036 could not backfill and which are PATCHable.
+    # Fall back to source_url only for rows without a structured origin.
     hrefs = [i.data_asset_href for i in request.items]
     existing_hrefs: set[str] = {
         row.asset_href or row.source_url
@@ -863,14 +876,6 @@ async def stac_import(
             importable, dataset_ids, cog_info_map, publication
         )
 
-        # STAC import inserts Record rows directly, beside the datasets façade,
-        # raster and VRT creators, so it takes part in the atomic count-cap
-        # reservation too.
-        from app.modules.quota.service import (
-            DatasetQuotaExceededError,
-            reserve_dataset_slot,
-        )
-
         for item, dataset_id in zip(importable, dataset_ids, strict=True):
             refusal = import_refusal(cog_info_map.get(item.data_asset_href))
             if refusal is not None:
@@ -880,26 +885,15 @@ async def stac_import(
                 errors += 1
                 continue
             try:
-                # Savepoint per item so a failure doesn't corrupt the session
                 async with db.begin_nested():
-                    await reserve_dataset_slot(db, user.id)
-                    spatial_extent = None
-                    horizontal = _horizontal_bbox(item.bbox)
-                    if horizontal is not None:
-                        w, s, e, n = horizontal
-                        # RFC 7946 §5.2 mandates west > east for a bbox crossing
-                        # the antimeridian; bbox_to_extent_wkt splits those at
-                        # ±180 rather than building the wrong 340° ring.
-                        spatial_extent = func.ST_GeomFromText(
-                            bbox_to_extent_wkt(w, s, e, n), 4326
-                        )
-
+                    await quota.reserve_dataset_slot(db, user.id)
+                    await _recheck_import(db, user, request.visibility)
                     record = Record(
                         title=item.title,
                         record_type="raster_dataset",
                         visibility=request.visibility,
                         record_status="published",
-                        spatial_extent=spatial_extent,
+                        spatial_extent=_item_extent(item),
                         temporal_start=_parse_date(item.datetime_start),
                         temporal_end=_parse_date(item.datetime_end),
                         source_organization="STAC Import",
@@ -1019,7 +1013,9 @@ async def stac_import(
                 )
                 created += 1
 
-            except DatasetQuotaExceededError as exc:
+            except (HTTPException, CatalogLockConflict):
+                raise
+            except quota.DatasetQuotaExceededError as exc:
                 results.append(
                     StacImportResult(item_id=item.id, status="error", error=str(exc))
                 )
@@ -1033,8 +1029,9 @@ async def stac_import(
                 )
                 errors += 1
 
-        # Drawn for an item that was then not created.
         await discard_remote_quicklooks(k for keys in quicklooks.values() for k in keys)
+        # Even a refused last item can wait after earlier items succeeded.
+        await _recheck_import(db, user, request.visibility)
         await audit_emit(
             db,
             AuditEvent(

@@ -12,6 +12,7 @@ import {
   Image,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { describeUploadRefusal } from '@/lib/error-map';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { ApiError } from '@/api/client';
 import {
@@ -147,7 +148,7 @@ export function StacImportForm() {
   const itemErrorText = (error: string) => {
     if (error === 'import_failed') return t('stac.itemErrorImportFailed');
     if (error === 'too_long') return t('stac.itemErrorTooLong');
-    return error;
+    return describeUploadRefusal(error, 422);
   };
   const [step, setStep] = useState<Step>('idle');
   const [url, setUrl] = useState('');

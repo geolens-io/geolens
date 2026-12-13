@@ -1,27 +1,9 @@
-"""Per-user upload and storage quota enforcement service.
+"""Per-user upload and storage limits with optional shared reservations.
 
-The core check is authoritative for community and enterprise editions. The
-EntitlementPort ``enforce_limit`` calls are an additive cloud seam; in
-OSS/Enterprise the DefaultEntitlementPort is grant-all and never raises.
-
-Ownerless datasets: every seam here resolves the billed identity from
-``catalog.records.created_by``, which is nullable. A NULL ``created_by`` is
-EXEMPT from quota accounting everywhere, by policy. It is a live state:
-``created_by`` is ``ON DELETE SET NULL``, so hard-deleting a user orphans
-their datasets while the datasets keep serving.
-
-The exemption is one mechanism: ``get_user_quota_usage`` filters
-``created_by = :user_id``, which is never true for NULL, so a NULL identity
-reads zero usage and every other function inherits that through the one
-aggregate. It is not an early return: the count cap can never refuse a NULL
-owner, but the byte cap still weighs the incoming amount (net of what a
-replacement supersedes), so one oversized new file is still refused.
-
-Chosen over refusing mutation (no ownership-assignment surface exists, so a
-refusal has no remedy) or billing the admin pool (misattributes storage to
-whichever operator happens to be listed). The durable fix is ownership
-adoption (#998); ``TestOwnerlessDatasetsAreExemptAtEverySeam`` in
-``backend/tests/test_raster_replace_1221.py`` pins the current policy.
+Deleting a user sets ``catalog.records.created_by`` to NULL. Such datasets
+count toward no user's usage because ``created_by = :user_id`` never matches
+NULL. The byte cap still applies to the incoming amount alone. Shared
+reservations receive the missing owner and the active scope independently.
 """
 
 from __future__ import annotations
@@ -32,6 +14,7 @@ from fastapi import HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failure_reason import FixedReason
 from app.core.persistent_config import (
     MAX_DATASETS_PER_USER,
     MAX_STORAGE_BYTES_PER_USER,
@@ -41,7 +24,7 @@ from app.core.pointcloud import POINTCLOUD_ASSET_KEY
 from app.core.tiles3d import TILESET_ASSET_KEY
 from app.modules.quota.schemas import UserQuotaUsage
 from app.platform.extensions import get_catalog_port
-from app.platform.extensions.entitlement import enforce_limit
+from app.platform.extensions.entitlement import check_quota_reservation, enforce_limit
 
 
 async def get_user_quota_usage(
@@ -391,13 +374,13 @@ async def reserve_dataset_slot(db: AsyncSession, user_id: uuid.UUID | None) -> N
     new ``Record`` row. Takes a per-user transaction-scoped advisory lock and
     recounts, so concurrent creations for one user serialize.
 
-    No-op when the cap is 0 (default unlimited).
-
-    ``user_id`` is nullable like every other seam here, though no current
-    caller passes None (a Record always has an authenticated uploader). The
-    module docstring's ownerless policy applies: a NULL identity counts as
-    zero, below every positive cap.
+    A zero cap disables only the per-user check. An ownerless dataset
+    still needs a slot when a shared limit applies.
     """
+    if not await check_quota_reservation(db, user_id, "dataset_count", 1):
+        raise DatasetQuotaExceededError(
+            FixedReason("Dataset quota exceeded", code="shared_dataset_quota")
+        )
     cap = await MAX_DATASETS_PER_USER.get(db)
     if cap <= 0:
         return
@@ -436,12 +419,16 @@ async def reserve_storage_bytes(
     the SAME transaction that persists the byte-bearing asset, under the
     same per-user advisory lock, recounting so concurrent uploads serialize.
 
-    No-op when the cap is 0 (default unlimited).
+    A zero cap disables only the per-user check.
 
     ``user_id`` is None for an ownerless dataset (the replacement path passes
     ``record.created_by`` through unchanged): the recount reads zero, so
     ``incoming_bytes`` alone is weighed against the cap.
     """
+    if not await check_quota_reservation(db, user_id, "storage_bytes", incoming_bytes):
+        raise StorageQuotaExceededError(
+            FixedReason("Storage quota exceeded", code="shared_storage_quota")
+        )
     cap = await MAX_STORAGE_BYTES_PER_USER.get(db)
     if cap <= 0:
         return

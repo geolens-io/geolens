@@ -19,6 +19,7 @@ from app.modules.catalog.authorization import (
     require_dataset_editing_enabled,
 )
 from app.modules.catalog.datasets.domain.service import get_dataset
+from app.modules.catalog.write_recheck import expect_caller_row
 from app.modules.catalog.features.retention import RetentionRefused
 from app.modules.catalog.layers.schemas import (
     AddColumnRequest,
@@ -119,6 +120,7 @@ async def create_layer_endpoint(
 
     Requires editor or admin role.
     """
+    expect_caller_row(db, user)
     try:
         dataset = await create_layer(
             db,

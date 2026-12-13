@@ -468,22 +468,13 @@ async def create_vrt_dataset(
     built_from: dict | None = None,
     dataset_id: uuid.UUID | None = None,
 ) -> tuple:
-    """Create Record + Dataset + RasterAsset records for a VRT dataset.
+    """Create a VRT and its ordered links, returning (record, dataset, raster_asset).
 
-    Similar to create_raster_dataset but:
-    - record_type="vrt_dataset"
-    - source_format=None (avoids chk_datasets_source_format constraint)
-    - Sets vrt_type and resolution_strategy on RasterAsset
-    - Inserts vrt_source_links rows with position ordering
-
-    ``dataset_id`` lets the manifest-VRT tail name its object keys on the
-    durable job row before this transaction opens, as on
-    ``create_raster_dataset``.
-
-    Returns (record, dataset, raster_asset).
+    A preallocated dataset id lets the job record object keys before publishing.
     """
     from sqlalchemy import func, text
 
+    from app.modules.quota.service import reserve_dataset_slot
     from app.platform.extensions import get_processing_port
     from app.processing.raster.models import RasterAsset
 
@@ -491,10 +482,15 @@ async def create_vrt_dataset(
     Dataset = port.get_dataset_orm_class()
     Record = port.get_record_orm_class()
 
-    # Authoritative count-cap check in the transaction that inserts the
-    # Record (the upload-time pre-check is not atomic).
-    from app.modules.quota.service import reserve_dataset_slot
-
+    # Replacement locks a source before reserving bytes. Take the links'
+    # foreign-key locks first so a mosaic never waits on it while holding quota.
+    if source_dataset_ids:
+        await session.execute(
+            select(Dataset.id)
+            .where(Dataset.id.in_(source_dataset_ids))
+            .order_by(Dataset.id)
+            .with_for_update(read=True, key_share=True)
+        )
     await reserve_dataset_slot(session, created_by)
 
     record = Record(
@@ -597,25 +593,10 @@ async def ingest_vrt(
     attempt_id: str | None = None,
     **kwargs,
 ) -> None:
-    """Background task: build a VRT, extract metadata, and register as a catalog dataset.
+    """Build a VRT outside a database session and publish it with its source links.
 
-    Full pipeline:
-    1. Update job status to running
-    2. Parse source_dataset_ids JSON
-    3. Load RasterAsset rows for each source dataset
-    4. Resolve asset_uri -> filesystem/S3 paths
-    5. Build VRT via gdalbuildvrt (spatial mosaic or band stack)
-    6. Extract metadata from assembled VRT via rasterio
-    7. Hash VRT file
-    8. Generate quicklooks (non-fatal)
-    9. Create DB records (Record + Dataset + RasterAsset + vrt_source_links)
-    10. Store VRT and quicklooks to managed storage
-    11. Update asset URIs and create distribution record
-    12. Set job.dataset_id on completion
-    13. Invalidate cache, defer embedding
-
-    The AsyncSession is split into short-lived blocks so it is not held open
-    across the CPU work in steps 5-8 (each runs via ``asyncio.to_thread``).
+    Check the source audience before reading the rasters and again after the
+    capacity and storage waits, while publication can still roll back.
     """
     _bind_task_log_context(task_name="ingest_vrt", job_id=job_id)
     import asyncio
@@ -923,6 +904,12 @@ async def ingest_vrt(
 
                 # 12. Finalize job
                 await refuse_restricted_public(session, job, None, um)
+                await session.refresh(dataset, ["record"])
+                await require_submitter_can_write(
+                    session, dataset, job, capability="upload"
+                )
+                if await _port.vrt_members_beyond_audience(session, ids, new_vrt):
+                    raise ValueError(_MEMBER_AUDIENCE_FAILURE)
                 await note_publish_followups(
                     session, job_uuid, attempt_uuid, "ingest_vrt"
                 )
@@ -1705,14 +1692,6 @@ async def regenerate_vrt(
                     next_ql256_uri=next_ql256_uri,
                     next_ql512_uri=next_ql512_uri,
                 )
-                await record_vrt_overview(
-                    session,
-                    dataset_id=vrt_id,
-                    owner_id=plan.vrt_owner_id,
-                    overview_key=overview_key_for(next_vrt_storage_key),
-                    overview_paths=built.overview_paths,
-                )
-
                 # 12. Status transitions
                 vrt_asset.status = "ready"
                 # The snapshot instant, not now() (see snapshot_member_sources).
@@ -1737,6 +1716,15 @@ async def regenerate_vrt(
                     await apply_staged_source_links(
                         session, vrt_id, plan.staged_source_ids
                     )
+
+                # Staged source links must hold their foreign-key locks before quota.
+                await record_vrt_overview(
+                    session,
+                    dataset_id=vrt_id,
+                    owner_id=plan.vrt_owner_id,
+                    overview_key=overview_key_for(next_vrt_storage_key),
+                    overview_paths=built.overview_paths,
+                )
 
                 # 12b. Update generation record
                 generation.status = "completed"
