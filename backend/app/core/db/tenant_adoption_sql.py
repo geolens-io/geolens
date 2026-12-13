@@ -1205,16 +1205,8 @@ BEGIN
                   reader_name, relation.oid, 'SELECT'
               )
           )
-          OR (
-              relation.relkind = 'S'
-              AND NOT pg_catalog.has_sequence_privilege(
-                  reader_name, relation.oid, 'SELECT'
-              )
-          )
-          -- Missing SELECT is only half of it: the reader is the SET target of
-          -- the sandbox and tile gateways, so any privilege beyond reading is a
-          -- write path into tenant data. Read out of the ACL rather than named
-          -- one by one, because the set of privilege types grows by release.
+          -- Readers need only table SELECT. Sequence USAGE would let a
+          -- sandbox or tile reader advance the writer's next ID.
           -- Grantee 0 is PUBLIC, which the reader holds too — along with every
           -- other role that can reach the schema. And a named role with its own
           -- grant plus USAGE on the schema reads or writes tenant data without
@@ -1234,12 +1226,12 @@ BEGIN
               SELECT 1
               FROM LATERAL pg_catalog.aclexplode(relation.relacl) AS acl
               WHERE acl.grantee NOT IN (writer_oid, reader_oid)
-                 OR (acl.grantee = reader_oid AND acl.is_grantable)
                  OR (
                      acl.grantee = reader_oid
-                     AND acl.privilege_type <> 'SELECT'
-                     AND NOT (
-                         relation.relkind = 'S' AND acl.privilege_type = 'USAGE'
+                     AND (
+                         relation.relkind = 'S'
+                         OR acl.is_grantable
+                         OR acl.privilege_type <> 'SELECT'
                      )
                  )
           )
@@ -2041,10 +2033,6 @@ BEGIN
     END LOOP;
     EXECUTE pg_catalog.format(
         'GRANT SELECT ON ALL TABLES IN SCHEMA %I TO %I', schema_name, reader_name
-    );
-    EXECUTE pg_catalog.format(
-        'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO %I',
-        schema_name, reader_name
     );
     EXECUTE pg_catalog.format(
         'REVOKE ALL ON ALL ROUTINES IN SCHEMA %I FROM PUBLIC', schema_name

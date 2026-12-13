@@ -535,6 +535,19 @@ the accounts table, so sign-ups and changes to accounts wait until it
 finishes. If it can't take the lock within five seconds it stops without
 changing anything; run it again when the deployment is quieter.
 
+## Check reader privileges on tenant sequences
+
+If `catalog.tenants` has rows, check reader privileges even if you never ran
+the tenant ownership adoption command. An earlier migration could also give
+tenant readers permission to advance sequences. An upgrade alone leaves
+those grants in place. Single-organization installations need no action.
+
+From the backend environment, connect to the intended database with the
+migration login and run `python -m app.core.db.tenant_adoption`. Review all
+reported differences before running `python -m app.core.db.tenant_adoption --apply`.
+It removes reader grants on sequences as part of the full ownership repair.
+Run the check again without `--apply` to verify the result.
+
 ## Change the published default database password
 
 Earlier `.env.example` files set `POSTGRES_PASSWORD=geolens`. An install whose
