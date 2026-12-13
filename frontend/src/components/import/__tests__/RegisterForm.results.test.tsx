@@ -41,6 +41,8 @@ async function registerParcels() {
 }
 
 describe('RegisterForm results', () => {
+  afterEach(() => changeTestLanguage('en'));
+
   it('translates a shared quota refusal returned inside a batch', async () => {
     await changeTestLanguage('es');
     mockBulkRegister.mockResolvedValue({
