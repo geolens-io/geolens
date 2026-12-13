@@ -1042,8 +1042,10 @@ class TestFindOrCreateOAuthUser:
             "name": "Attacker",
         }
 
-        with pytest.raises(OAuthEmailUnverifiedError):
+        with pytest.raises(OAuthEmailUnverifiedError) as refusal:
             await find_or_create_oauth_user(test_db_session, provider, userinfo, {})
+        assert "Verify your email with your identity provider" in str(refusal.value)
+        assert "profile" not in str(refusal.value)
 
     async def test_unverified_email_collision_persists_no_partial_user(
         self, client, test_db_session

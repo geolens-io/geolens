@@ -350,13 +350,7 @@ logger = structlog.stdlib.get_logger(__name__)
 
 
 class OAuthEmailUnverifiedError(Exception):
-    """Raised when an OAuth login presents an unverified email that collides
-    with an existing local user.
-
-    Router redirects with ``error=email_not_verified``. Revealing the
-    collision is acceptable here since the attacker already supplied that
-    email.
-    """
+    """The provider did not verify an address required for linking or a domain allowlist."""
 
 
 class OAuthDomainNotAllowedError(Exception):
@@ -1123,10 +1117,8 @@ async def find_or_create_oauth_user(
                 email=email,
             )
             raise OAuthEmailUnverifiedError(
-                "OAuth provider returned an unverified email that matches an "
-                "existing account. Sign in with the local account first and "
-                "link OAuth from your profile, or have your IdP verify the "
-                "email."
+                "Verify your email with your identity provider and try again. "
+                "If you need help, contact an administrator."
             )
         logger.info(
             "OAuth login: email not verified by IdP, dropping email for new user",

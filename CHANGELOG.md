@@ -31,6 +31,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The `email_not_verified` sign-in error now asks you to verify your email with
+  your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
