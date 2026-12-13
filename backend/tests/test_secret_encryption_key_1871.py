@@ -53,10 +53,9 @@ def _new_key() -> str:
     return Fernet.generate_key().decode()
 
 
-# Fixed bytes whose standard base64 holds both "+" and "/". Every
-# non-canonical shape of them below was accepted by cryptography 50, which
-# decoded keys with the non-validating urlsafe_b64decode, and is refused by
-# cryptography 51.
+# Fixed bytes whose standard base64 holds both "+" and "/". cryptography 50
+# accepted every non-canonical shape of them below, since it decoded keys with
+# the non-validating urlsafe_b64decode. cryptography 51 refuses most of them.
 _KEY_BYTES = bytes(range(0xE0, 0x100))
 _CANONICAL = base64.urlsafe_b64encode(_KEY_BYTES).decode()
 
