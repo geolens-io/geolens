@@ -96,7 +96,7 @@ from app.modules.catalog.collections.service import (
 )
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 from app.modules.catalog.maps.service import touch_maps_after_dataset_delete
-from app.modules.catalog.write_recheck import refuse_stale_write
+from app.modules.catalog.write_recheck import expect_caller_row, refuse_stale_write
 from app.modules.catalog.ownership import (
     require_transfer_admin,
     transfer_dataset_owner,
@@ -186,6 +186,7 @@ async def create_empty_dataset_endpoint(
 
     Creates a PostGIS table in the data schema and a catalog record.
     """
+    expect_caller_row(db, user)
     try:
         dataset = await create_empty_dataset(db, body, user)
         await db.commit()

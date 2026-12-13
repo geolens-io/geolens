@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
 from app.core.identity import Identity
+from app.modules.auth.permissions import admit_capabilities, admitted_capabilities
 from app.modules.catalog.datasets.domain._sql_safety import (
     SAFE_COLUMN_NAME_RE,
     _safe_table_ref,
@@ -28,9 +29,16 @@ from app.modules.catalog.features.service import is_writable_feature_column
 from app.modules.catalog.datasets.domain.service_relationships import (
     auto_detect_relationships,
 )
+from app.modules.catalog.write_recheck import (
+    expect_caller_row,
+    expect_public,
+    recheck_after_locks,
+    write_scope,
+)
 from app.platform.extensions import get_catalog_port
+from app.platform.request_credential import api_key_credential, record_api_key
 
-__all__ = ["create_empty_dataset", "create_dataset"]
+__all__ = ["admit_registrar", "create_empty_dataset", "create_dataset"]
 
 
 _RESERVED_COLUMNS = {"gid", "geom", "geom_4326"}
@@ -43,6 +51,25 @@ _TYPE_MAP = {
     "boolean": "BOOLEAN",
     "timestamp": "TIMESTAMP WITH TIME ZONE",
 }
+
+
+def admit_registrar(
+    db: AsyncSession,
+    user: Identity,
+    visibility: str,
+    *,
+    request_db: AsyncSession | None = None,
+) -> None:
+    """Carry the registrar's admission into the transaction that claims the table."""
+    expect_caller_row(db, user)
+    if request_db is not None:
+        # Each bulk item has its own transaction and needs the same credential
+        # and capability checks as a single registration after the quota wait.
+        admit_capabilities(db, user.id, *admitted_capabilities(request_db, user.id))
+        if credential := api_key_credential(request_db):
+            record_api_key(db, credential)
+        if visibility == "public":
+            expect_public(db, user)
 
 
 async def create_empty_dataset(
@@ -203,6 +230,10 @@ async def create_dataset(
     from app.modules.quota.service import reserve_dataset_slot
 
     await reserve_dataset_slot(session, created_by)
+    # A request records its caller before entering the service. Workers
+    # judge their job's submitter separately at publication.
+    if write_scope(session).caller_row:
+        await recheck_after_locks(session)
 
     record = Record(
         title=title,

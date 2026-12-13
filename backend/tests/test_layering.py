@@ -1395,7 +1395,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/sources/router.py": 1730,
     # STAC import door: per-item refusals, failure codes and quicklook draws sit
     # beside the batch loop.
-    "backend/app/modules/catalog/sources/stac_router.py": 1062,
+    "backend/app/modules/catalog/sources/stac_router.py": 1059,
     # Adoption DDL mirrors the current schema without importing historical migrations.
     "backend/app/core/db/tenant_adoption_sql.py": 2088,
     # Adoption coordinates resumable tenant transactions with ownership and ACL repair.
@@ -1421,7 +1421,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
     # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1715,
+    "backend/app/processing/ingest/router.py": 1714,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1476,7 +1476,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
-    "backend/app/processing/ingest/tasks_vrt.py": 2008,
+    "backend/app/processing/ingest/tasks_vrt.py": 1999,
     # Raster replacement owns conversion, read-back, published-object cleanup
     # and the task name that keeps earlier workers off a manifest's replacement.
     "backend/app/processing/ingest/tasks_raster_replace.py": 629,

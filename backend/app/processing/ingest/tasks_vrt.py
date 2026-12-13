@@ -593,25 +593,10 @@ async def ingest_vrt(
     attempt_id: str | None = None,
     **kwargs,
 ) -> None:
-    """Background task: build a VRT, extract metadata, and register as a catalog dataset.
+    """Build a VRT outside a database session and publish it with its source links.
 
-    Full pipeline:
-    1. Update job status to running
-    2. Parse source_dataset_ids JSON
-    3. Load RasterAsset rows for each source dataset
-    4. Resolve asset_uri -> filesystem/S3 paths
-    5. Build VRT via gdalbuildvrt (spatial mosaic or band stack)
-    6. Extract metadata from assembled VRT via rasterio
-    7. Hash VRT file
-    8. Generate quicklooks (non-fatal)
-    9. Create DB records (Record + Dataset + RasterAsset + vrt_source_links)
-    10. Store VRT and quicklooks to managed storage
-    11. Update asset URIs and create distribution record
-    12. Set job.dataset_id on completion
-    13. Invalidate cache, defer embedding
-
-    The AsyncSession is split into short-lived blocks so it is not held open
-    across the CPU work in steps 5-8 (each runs via ``asyncio.to_thread``).
+    Check the source audience before reading the rasters and again after the
+    capacity and storage waits, while publication can still roll back.
     """
     _bind_task_log_context(task_name="ingest_vrt", job_id=job_id)
     import asyncio
@@ -919,6 +904,12 @@ async def ingest_vrt(
 
                 # 12. Finalize job
                 await refuse_restricted_public(session, job, None, um)
+                await session.refresh(dataset, ["record"])
+                await require_submitter_can_write(
+                    session, dataset, job, capability="upload"
+                )
+                if await _port.vrt_members_beyond_audience(session, ids, new_vrt):
+                    raise ValueError(_MEMBER_AUDIENCE_FAILURE)
                 await note_publish_followups(
                     session, job_uuid, attempt_uuid, "ingest_vrt"
                 )

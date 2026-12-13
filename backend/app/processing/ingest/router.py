@@ -1244,9 +1244,10 @@ async def register_table(
     catalog entry. Administrators only.
     """
     from app.modules.catalog.authorization import check_public_visibility_allowed
+    from app.modules.catalog.datasets.domain.service import admit_registrar
 
     await check_public_visibility_allowed(db, user, request.visibility)
-
+    admit_registrar(db, user, request.visibility)
     try:
         dataset = await register_existing_table(db, request, user)
         await db.commit()
@@ -1323,21 +1324,19 @@ async def bulk_register_tables(
     """
     from app.core.db import async_session
 
-    # Gated once for the whole batch: any item requesting public visibility
-    # puts the request through the admin check before any table is registered
-    # (403, not a per-item error, so nothing partial runs).
+    # Refuse a public batch before any item runs. Each item rechecks after waiting.
     from app.modules.catalog.authorization import check_public_visibility_allowed
+    from app.modules.catalog.datasets.domain.service import admit_registrar
 
     if any(item.visibility == "public" for item in request.tables):
         await check_public_visibility_allowed(db, user, "public")
 
     slots = asyncio.Semaphore(_BULK_REGISTER_CONCURRENCY)
 
-    async def _register_one(
-        table_req: BulkRegisterItem,
-    ) -> BulkRegisterResult:
+    async def _register_one(table_req: BulkRegisterItem) -> BulkRegisterResult:
         async with slots, async_session() as task_db:
             try:
+                admit_registrar(task_db, user, table_req.visibility, request_db=db)
                 reg_request = RegisterRequest(
                     table_name=table_req.table_name,
                     title=table_req.title,

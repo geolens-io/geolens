@@ -117,9 +117,13 @@ async def check_quota_reservation(
     # A textual recount would otherwise miss pending rows from an earlier
     # item in the same batch.
     await db.flush()
-    allowed = await provider.check_quota_reservation(
-        db, tenant_id=tenant_id, owner_id=owner_id, dimension=dimension, delta=delta
-    )
+    try:
+        allowed = await provider.check_quota_reservation(
+            db, tenant_id=tenant_id, owner_id=owner_id, dimension=dimension, delta=delta
+        )
+    except ValueError as exc:
+        # Creation endpoints return ValueError messages as input validation errors.
+        raise RuntimeError("Quota reservation failed") from exc
     if not isinstance(allowed, bool):
         raise TypeError("check_quota_reservation must return a boolean")
     return allowed
