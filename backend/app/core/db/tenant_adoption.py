@@ -816,31 +816,15 @@ async def tenant_ownership_state(conn, tenant_id: str) -> TenantOwnershipState:
                     SELECT count(*) FROM relations
                     WHERE owner <> (SELECT writer_name FROM names)
                 ) AS relations_not_owned_by_writer,
-                -- CASE, not OR: SQL does not promise to short-circuit an OR, and
-                -- has_table_privilege() errors outright on a role name that the
-                -- restore never brought back.
-                CASE
-                    WHEN NOT EXISTS (SELECT 1 FROM reader)
-                    THEN (SELECT count(*) FROM relations)
-                    ELSE (
-                        SELECT count(*) FROM relations
-                        WHERE (
-                            relations.relkind IN ('r', 'p', 'v', 'm', 'f')
-                            AND NOT pg_catalog.has_table_privilege(
-                                (SELECT oid FROM reader), relations.oid, 'SELECT'
-                            )
-                        )
-                        OR (
-                            relations.relkind = 'S'
-                            AND NOT pg_catalog.has_sequence_privilege(
-                                (SELECT oid FROM reader), relations.oid, 'SELECT'
-                            )
-                        )
-                    )
-                END AS relations_without_reader_select,
-                -- Beyond SELECT is a write path: the sandbox and tile gateways
-                -- SET ROLE to this reader. Read out of the ACL rather than
-                -- named privilege by privilege, which grows by release.
+                -- A missing reader yields a NULL role OID. Reading stored IDs
+                -- needs SELECT on the table, no rights on its sequence.
+                (
+                    SELECT count(*) FROM relations
+                    WHERE relkind <> 'S'
+                      AND pg_catalog.has_table_privilege(
+                          (SELECT oid FROM reader), relations.oid, 'SELECT'
+                      ) IS NOT TRUE
+                ) AS relations_without_reader_select,
                 CASE
                     WHEN NOT EXISTS (SELECT 1 FROM reader) THEN 0
                     ELSE (
@@ -876,19 +860,12 @@ async def tenant_ownership_state(conn, tenant_id: str) -> TenantOwnershipState:
                                       COALESCE((SELECT oid FROM writer), 0),
                                       (SELECT oid FROM reader)
                                   )
-                                  -- Grantable SELECT lets a gateway that SET
-                                  -- ROLEs to the reader hand tenant reads to
-                                  -- any role it likes.
                                   OR (
                                       acl.grantee = (SELECT oid FROM reader)
-                                      AND acl.is_grantable
-                                  )
-                                  OR (
-                                      acl.grantee = (SELECT oid FROM reader)
-                                      AND acl.privilege_type <> 'SELECT'
-                                      AND NOT (
+                                      AND (
                                           relations.relkind = 'S'
-                                          AND acl.privilege_type = 'USAGE'
+                                          OR acl.is_grantable
+                                          OR acl.privilege_type <> 'SELECT'
                                       )
                                   )
                               )

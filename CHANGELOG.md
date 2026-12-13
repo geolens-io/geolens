@@ -33,6 +33,9 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Tenant ownership adoption now accepts a reader with table access and no
+  sequence privileges. Applying adoption removes old reader grants on sequences,
+  so a reader cannot advance a table's next ID.
 - The `email_not_verified` sign-in error now asks you to verify your email with
   your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.

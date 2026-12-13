@@ -1397,9 +1397,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # beside the batch loop.
     "backend/app/modules/catalog/sources/stac_router.py": 1059,
     # Adoption DDL mirrors the current schema without importing historical migrations.
-    "backend/app/core/db/tenant_adoption_sql.py": 2088,
+    "backend/app/core/db/tenant_adoption_sql.py": 2076,
     # Adoption coordinates resumable tenant transactions with ownership and ACL repair.
-    "backend/app/core/db/tenant_adoption.py": 1256,
+    "backend/app/core/db/tenant_adoption.py": 1233,
     # CQL2 parsing, feature-filter validation, record-filter literal handling and
     # the requester's spatial extent share one pygeofilter walk.
     "backend/app/standards/ogc/filtering.py": 1343,
