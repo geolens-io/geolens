@@ -32,6 +32,9 @@ and releases use semantic versioning.
 ### Fixed
 
 - `/sitemap.xml` answers 404 instead of the app's page.
+- GeoLens waits for the deployment mode before requesting or showing detailed
+  AI status. If the lookup fails, editors with chat access can still check
+  whether chat is available.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.

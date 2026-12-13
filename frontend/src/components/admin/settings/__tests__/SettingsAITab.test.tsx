@@ -45,6 +45,7 @@ vi.mock('@/hooks/use-edition', () => ({
     isEnterprise: false,
     isMultiTenant: hoisted.isMultiTenant,
     isLoading: false,
+    isResolved: true,
   }),
 }));
 

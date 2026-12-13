@@ -8,7 +8,6 @@ vi.mock('@/hooks/use-auth', () => ({
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ can: () => false }),
 }));
-vi.mock('@/hooks/use-settings-admin', () => ({ useSettingsAdmin: () => false }));
 vi.mock('@/hooks/use-settings', () => ({
   useFeatureFlags: () => ({ data: { enable_dataset_editing: false } }),
 }));
