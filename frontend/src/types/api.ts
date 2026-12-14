@@ -790,6 +790,7 @@ export interface FileEntry {
   submittedKind?: DataKind | null;
   dispatchUnconfirmed?: boolean;
   canRetryFanOut?: boolean;
+  rejectedLayerCount?: number;
   /** The latest commit's request, so a refused commit's review keeps the user's edits. */
   commitRequest?: CommitImportRequest | null;
 }

@@ -71,7 +71,7 @@
     "hintEmpty": "El archivo parece estar vacío o no contiene entidades geográficas",
     "multiLayerSuccess": "Se importaron {{count}} capas como conjuntos de datos separados.",
     "multiLayerAllFailed": "Todas las capas fallaron al importar.",
-    "multiLayerPartialFailed": "{{succeeded}} capas importadas, {{failed}} fallidas.",
+    "multiLayerPartialFailed": "Capa «{{layer}}» · {{reason}}",
     "multiLayerResultsTitle": "Resultados de ingesta multicapa",
     "multiLayerResultsSummary": "{{succeeded}} correctas, {{failed}} fallidas.",
     "multiLayerPendingSummary": "{{succeeded}} en cola, {{pending}} pendientes de confirmación, {{failed}} fallidas.",

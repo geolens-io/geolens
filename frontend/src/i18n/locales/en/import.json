@@ -71,7 +71,7 @@
     "hintEmpty": "The file appears to be empty or contains no geographic features",
     "multiLayerSuccess": "Imported {{count}} layers as separate datasets.",
     "multiLayerAllFailed": "All layers failed to import.",
-    "multiLayerPartialFailed": "{{succeeded}} layers imported, {{failed}} failed.",
+    "multiLayerPartialFailed": "Layer “{{layer}}” · {{reason}}",
     "multiLayerResultsTitle": "Multi-layer ingest results",
     "multiLayerResultsSummary": "{{succeeded}} succeeded, {{failed}} failed.",
     "multiLayerPendingSummary": "{{succeeded}} queued, {{pending}} awaiting confirmation, {{failed}} failed.",

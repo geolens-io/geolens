@@ -71,7 +71,7 @@
     "hintEmpty": "Die Datei scheint leer zu sein oder enthält keine geographischen Features",
     "multiLayerSuccess": "{{count}} Ebenen als separate Datensätze importiert.",
     "multiLayerAllFailed": "Alle Ebenen konnten nicht importiert werden.",
-    "multiLayerPartialFailed": "{{succeeded}} Ebenen importiert, {{failed}} fehlgeschlagen.",
+    "multiLayerPartialFailed": "Ebene „{{layer}}“ · {{reason}}",
     "multiLayerResultsTitle": "Mehrebenige Import-Ergebnisse",
     "multiLayerResultsSummary": "{{succeeded}} erfolgreich, {{failed}} fehlgeschlagen.",
     "multiLayerPendingSummary": "{{succeeded}} in der Warteschlange, {{pending}} warten auf Bestätigung, {{failed}} fehlgeschlagen.",

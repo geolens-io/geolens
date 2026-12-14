@@ -71,7 +71,7 @@
     "hintEmpty": "Le fichier semble être vide ou ne contient aucune entité géographique",
     "multiLayerSuccess": "{{count}} couches importées comme jeux de données séparés.",
     "multiLayerAllFailed": "Toutes les couches ont échoué à l'importation.",
-    "multiLayerPartialFailed": "{{succeeded}} couches importées, {{failed}} échouées.",
+    "multiLayerPartialFailed": "Couche « {{layer}} » · {{reason}}",
     "multiLayerResultsTitle": "Résultats d'ingestion multicouche",
     "multiLayerResultsSummary": "{{succeeded}} réussies, {{failed}} échouées.",
     "multiLayerPendingSummary": "{{succeeded}} en file d’attente, {{pending}} en attente de confirmation, {{failed}} en échec.",

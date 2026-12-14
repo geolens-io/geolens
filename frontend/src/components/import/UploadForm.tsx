@@ -106,7 +106,13 @@ function deriveSessionEntryError(
     return buildErrorDisplay(se.error, fallbackKey, t);
   }
   if (se.status === 'commit-failed' && se.fanOut) {
-    return fanOutSummary(se.fanOut, t, true);
+    if (canRetryFanOut(se.fanOut)) return t('upload.multiLayerAllFailed');
+    return se.fanOut
+      .filter((r) => r.status === 'rejected')
+      .map((r) => t('upload.multiLayerPartialFailed', {
+        layer: r.layerName, reason: layerFailure(r.error, t),
+      }))
+      .join('\n');
   }
   if (se.status === 'preview' && se.error != null) {
     return se.error instanceof ApiError ? se.error.message : t('upload.uploadFailed');
@@ -134,19 +140,17 @@ function toFileEntry(
     submittedKind: se.submitted?.kind ?? null,
     dispatchUnconfirmed: se.submitted?.dispatchUnconfirmed,
     canRetryFanOut: se.fanOut ? canRetryFanOut(se.fanOut) : undefined,
+    rejectedLayerCount: se.fanOut?.filter((r) => r.status === 'rejected').length,
     commitRequest: se.request,
   };
 }
 
-function fanOutSummary(results: FanOutLayerOutcome[], t: TFunction<'import'>, failedEntry = false) {
+function fanOutSummary(results: FanOutLayerOutcome[], t: TFunction<'import'>) {
   const succeeded = results.filter((r) => r.status === 'fulfilled').length;
   const failed = results.filter((r) => r.status === 'rejected').length;
   const pending = results.length - succeeded - failed;
   if (pending) return t('upload.multiLayerPendingSummary', { succeeded, pending, failed });
-  if (!failedEntry) return t('upload.multiLayerResultsSummary', { succeeded, failed });
-  return succeeded === 0
-    ? t('upload.multiLayerAllFailed')
-    : t('upload.multiLayerPartialFailed', { succeeded, failed });
+  return t('upload.multiLayerResultsSummary', { succeeded, failed });
 }
 
 function layerFailure(error: string | null, t: TFunction<'import'>) {
