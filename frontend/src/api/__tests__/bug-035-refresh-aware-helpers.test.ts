@@ -312,6 +312,30 @@ describe('streamed file exports', () => {
     }
   });
 
+  it.each(['cancel', 'sign-in'])('discards the file on %s while the final write is pending after EOF', async (action) => {
+    let finishWrite!: () => void;
+    const write = vi.fn(() => new Promise<void>((resolve) => { finishWrite = resolve; }));
+    const close = vi.fn();
+    const abort = vi.fn();
+    const writable = new WritableStream({ write, close, abort });
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable: async () => writable }));
+    const response = streamingResponse(['parks']);
+    mockFetch.mockResolvedValueOnce(response);
+    const transfer = new AbortController();
+    const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal);
+
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    if (action === 'cancel') transfer.abort();
+    else useAuthStore.getState().setAuth('replacement', 'r2', 900, null);
+    finishWrite();
+
+    await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+    expect(abort).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+    expect(writable.locked).toBe(false);
+    expect(response.body?.locked).toBe(false);
+  });
+
   it.each(['cancel', 'logout', 'finish'])('writes chunks before the response ends, then handles %s', async (action) => {
     const chunks: number[] = [];
     const abort = vi.fn();

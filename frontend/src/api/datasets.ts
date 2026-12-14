@@ -205,7 +205,14 @@ async function saveExport(url: string, filename: string, signal: AbortSignal): P
     });
     throw error;
   }
-  await response.body.pipeTo(writable, { signal });
+  // Once the response ends, pipeTo can ignore an abort while the last
+  // write drains. Check again before close commits the file.
+  await response.body.pipeTo(writable, { signal, preventClose: true });
+  if (signal.aborted) {
+    await writable.abort(signal.reason);
+    throw signal.reason;
+  }
+  await writable.close();
 }
 
 /**
