@@ -512,6 +512,10 @@ _env_parse_assignment_line() {
   _epa_bare=0
   _epa_value=""
 
+  # Avoid a subshell for each comment in a documented environment file.
+  case "$_epa_line" in
+    ""|"#"*) return 0 ;;
+  esac
   _epa_s="$(_env_lstrip_ws "$_epa_line")"
   case "$_epa_s" in
     ""|"#"*) return 0 ;;
@@ -579,23 +583,12 @@ _env_tokenize() {
   _etk_cur_key=""
   _etk_cur_start=0
   _etk_result=""
-  _etk_remaining="$_etk_content"
 
-  while :; do
+  # Keep the checked file read above. Splitting off the first line of a
+  # shrinking string copies the rest on every pass. The here-document also
+  # terminates a final line that lacks a newline.
+  while IFS= read -r _etk_line; do
     _etk_lineno=$((_etk_lineno + 1))
-    case "$_etk_remaining" in
-      *"$_ENV_NL"*)
-        _env_split_on_token "$_etk_remaining" "$_ENV_NL"
-        _etk_line="$_env_split_before"
-        _etk_remaining="$_env_split_after"
-        _etk_at_eof=0
-        ;;
-      *)
-        _etk_line="$_etk_remaining"
-        _etk_remaining=""
-        _etk_at_eof=1
-        ;;
-    esac
     case "$_etk_line" in
       *"$_ENV_CR") _etk_line="${_etk_line%"$_ENV_CR"}" ;;
     esac
@@ -635,9 +628,9 @@ _env_tokenize() {
         fi
       fi
     fi
-
-    [ "$_etk_at_eof" -eq 0 ] || break
-  done
+  done <<ENV_LINES || return 1
+$_etk_content
+ENV_LINES
 
   if [ "$_etk_in_quote" -eq 1 ]; then
     _etk_result="${_etk_result}U ${_etk_cur_start} ${_etk_lineno} ${_etk_cur_key}
@@ -719,23 +712,9 @@ _env_extract_record_raw() {
   esac
 
   _eer_lineno=0
-  _eer_remaining="$_eer_content"
   _eer_acc=""
-  while :; do
+  while IFS= read -r _eer_line; do
     _eer_lineno=$((_eer_lineno + 1))
-    case "$_eer_remaining" in
-      *"$_ENV_NL"*)
-        _env_split_on_token "$_eer_remaining" "$_ENV_NL"
-        _eer_line="$_env_split_before"
-        _eer_remaining="$_env_split_after"
-        _eer_at_eof=0
-        ;;
-      *)
-        _eer_line="$_eer_remaining"
-        _eer_remaining=""
-        _eer_at_eof=1
-        ;;
-    esac
     case "$_eer_line" in
       *"$_ENV_CR") _eer_line="${_eer_line%"$_ENV_CR"}" ;;
     esac
@@ -748,10 +727,10 @@ _env_extract_record_raw() {
 ${_eer_line}"
     fi
 
-    if [ "$_eer_lineno" -ge "$_eer_end" ] || [ "$_eer_at_eof" -eq 1 ]; then
-      break
-    fi
-  done
+    [ "$_eer_lineno" -lt "$_eer_end" ] || break
+  done <<ENV_LINES || return 1
+$_eer_content
+ENV_LINES
   printf '%s' "$_eer_acc"
 }
 

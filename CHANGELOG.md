@@ -41,6 +41,7 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Dev stack checks start faster with long `.env` files, especially on macOS.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

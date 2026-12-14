@@ -94,6 +94,17 @@ function buildUrl(recordType: RecordType, target: AuditTarget): string {
   return url.href;
 }
 
+type HeaderBox = Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>;
+
+export function hasHeaderClearance(heading: HeaderBox, action: HeaderBox): boolean {
+  return Math.max(
+    action.x - (heading.x + heading.width),
+    heading.x - (action.x + action.width),
+    action.y - (heading.y + heading.height),
+    heading.y - (action.y + action.height),
+  ) >= 8;
+}
+
 async function countVisibleH1(page: Page): Promise<number> {
   return page.evaluate(() =>
     Array.from(document.querySelectorAll('h1')).filter((node) => {
@@ -283,33 +294,44 @@ async function runAudit(
     }
 
     if (viewportName === 'mobile' && headingVisible) {
-      const headingBox = await headingHandle.boundingBox();
-      const overflowBox =
-        recordType === 'collection'
-          ? null
-          : await page.getByTestId('dataset-header-overflow-trigger').boundingBox().catch(() => null);
-      const lineEstimate = await headingHandle.evaluate((node) => {
-        if (!(node instanceof HTMLElement)) return 0;
+      // Take one layout snapshot so a wrapping action row can't move between measurements.
+      const { headingBox, lineEstimate, actions } = await headingHandle.evaluate((node) => {
+        const box = (element: Element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        const headingBox = box(node);
         const style = window.getComputedStyle(node);
         const fontSize = Number.parseFloat(style.fontSize || '0');
         const lineHeight = Number.parseFloat(style.lineHeight || `${fontSize * 1.2}`);
-        return lineHeight > 0 ? Math.round(node.getBoundingClientRect().height / lineHeight) : 0;
+        const lineEstimate = lineHeight > 0 ? Math.round(headingBox.height / lineHeight) : 0;
+        const controls = document.querySelectorAll<HTMLElement>(
+          '[data-testid="dataset-header-overflow-trigger"], [data-testid^="dataset-header-action-"]',
+        );
+        const actions = Array.from(controls, (control) => ({
+          name: control.dataset.testid,
+          ...box(control),
+        })).filter(({ width, height }) => width > 0 && height > 0);
+        return { headingBox, lineEstimate, actions };
       });
 
-      recordNote(
-        `mobile heading width=${Math.round(headingBox?.width ?? 0)}px lines=${lineEstimate} overflowLeft=${Math.round(overflowBox?.x ?? 0)}px`,
-      );
+      recordNote(`mobile heading width=${Math.round(headingBox.width)}px lines=${lineEstimate}`);
 
-      if (!headingBox || headingBox.width <= 100) {
+      if (headingBox.width <= 100) {
         recordFailure(
-          `mobile H1 is visually too narrow (${headingBox?.width ?? 0}px), matching the truncated-header regression`,
+          `mobile H1 is visually too narrow (${headingBox.width}px), matching the truncated-header regression`,
         );
       }
       if (lineEstimate >= 5) {
         recordFailure(`mobile H1 wraps to ${lineEstimate} lines, which makes the header feel crowded`);
       }
-      if (overflowBox && headingBox && headingBox.x + headingBox.width > overflowBox.x - 8) {
-        recordFailure('mobile H1 and action area overlap horizontally, so the header has no safe title lane');
+      if (recordType !== 'collection' && !actions.some(({ name }) => name === 'dataset-header-overflow-trigger')) {
+        recordFailure('mobile header overflow trigger has no measurable bounds');
+      }
+      for (const action of actions) {
+        if (!hasHeaderClearance(headingBox, action)) {
+          recordFailure(`mobile H1 and ${action.name} have less than 8px of clearance`);
+        }
       }
     }
 

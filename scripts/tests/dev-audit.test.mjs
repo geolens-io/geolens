@@ -74,3 +74,21 @@ test('an explicit missing target manifest fails during discovery', async () => {
   rmSync(manifest, { force: true });
   await assert.rejects(import('../../e2e/record-detail-ux-audit.spec.ts?missing'), /E2E_QA_TARGETS_PATH/);
 });
+
+test('mobile title and actions need 8px of clearance on either axis', async () => {
+  writeFileSync(manifest, JSON.stringify({ targets: {} }));
+  const { hasHeaderClearance } = await import('../../e2e/record-detail-ux-audit.spec.ts?geometry');
+  const heading = { x: 64, y: 80, width: 200, height: 48 };
+  const action = { x: 192, y: 208, width: 32, height: 32 };
+  assert.equal(hasHeaderClearance(heading, action), true, 'stacked with stats below the title');
+  for (const [x, y, expected] of [
+    [192, 136, true], [192, 135.75, false],   // below
+    [192, 40, true], [192, 40.25, false],     // above
+    [272, 88, true], [271.75, 88, false],     // right
+    [24, 88, true], [24.25, 88, false],       // left
+    [240, 96, false],                         // overlap
+    [264, 128, false],                        // touching corners
+  ]) {
+    assert.equal(hasHeaderClearance(heading, { ...action, x, y }), expected, `action at (${x}, ${y})`);
+  }
+});
