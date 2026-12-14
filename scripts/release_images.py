@@ -161,7 +161,8 @@ def check_release(tag, sha, images):
         "-H",
         "Accept: application/vnd.github.raw+json",
     )
-    validate_tag(tag, tomllib.loads(project)["project"]["version"])
+    core = validate_tag(tag, tomllib.loads(project)["project"]["version"])
+    version = tuple(map(int, core.split(".")))
     pages = json.loads(
         gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
     )
@@ -193,19 +194,37 @@ def check_release(tag, sha, images):
                 ):
                     raise ValueError("Refusing to replace an existing release")
                 state = "draft" if release["draft"] else "published"
-            if (
-                "-" not in tag
-                and not release["draft"]
-                and not release["prerelease"]
-                and tuple(map(int, validate_tag(previous).split(".")))
-                > tuple(map(int, tag[1:].split(".")))
-            ):
-                newer = True
+            if not release["draft"] and not release["prerelease"]:
+                stable = tuple(map(int, validate_tag(previous).split(".")))
+                if stable > version or (stable == version and "-" in tag):
+                    newer = True
     if newer:
         if state != "published":
             raise ValueError("A newer stable release is already published")
         return "repair"
     return state
+
+
+def publish_version(tag, images):
+    validate_tag(tag)
+    state = os.environ["RELEASE_STATE"]
+    attempt = os.environ["CLASSIFIED_ATTEMPT"]
+    if attempt != os.environ["GITHUB_RUN_ATTEMPT"] or state not in (
+        "new",
+        "draft",
+        "published",
+        "repair",
+    ):
+        raise ValueError(
+            "Missing or stale release classification. Re-run all Release jobs."
+        )
+    if state == "repair":
+        for image in IMAGES:
+            check_index(image, images[image])
+            if inspect(image, ":" + tag[1:]) != images[image]:
+                raise ValueError(f"Numbered tag mismatch for {image}")
+    else:
+        promote(images, [tag[1:]])
 
 
 def main(command):
@@ -243,21 +262,17 @@ def main(command):
         print(json.dumps(record, indent=2))
         Path("image-digests.json").write_text(json.dumps(record))
         Path("pinned.json").write_text(json.dumps(compose(images)))
-    elif command in ("version", "aliases"):
+    elif command in ("classify", "version", "aliases"):
         tag = env["TAG"]
         record = json.loads(Path("image-digests.json").read_text())
         images = smoked(
             record, tag, env["SMOKED_SHA"], env["SMOKE_RUN"], env["SMOKE_ATTEMPT"]
         )
-        state = check_release(tag, env["SMOKED_SHA"], images)
         if command == "version":
-            if state == "repair":
-                for image in IMAGES:
-                    check_index(image, images[image])
-                    if inspect(image, ":" + tag[1:]) != images[image]:
-                        raise ValueError(f"Numbered tag mismatch for {image}")
-            else:
-                promote(images, [tag[1:]])
+            publish_version(tag, images)
+            return
+        state = check_release(tag, env["SMOKED_SHA"], images)
+        if command == "classify":
             with Path(env["GITHUB_OUTPUT"]).open("a") as output:
                 print("manifest=" + json.dumps(record), file=output)
                 print("state=" + state, file=output)

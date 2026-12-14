@@ -21,8 +21,8 @@ env:
   SMOKE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
 
 jobs:
-  promote:
-    name: Check the smoked digests and publish exact image versions
+  classify:
+    name: Check the smoked digests against published and draft releases
     if: >
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -33,12 +33,12 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: read
-      contents: read
-      packages: write
+      # GitHub omits draft releases from the list without push access.
+      contents: write
     outputs:
-      manifest: ${{ steps.promote.outputs.manifest }}
-      state: ${{ steps.promote.outputs.state }}
-      attempt: ${{ steps.promote.outputs.attempt }}
+      manifest: ${{ steps.classify.outputs.manifest }}
+      state: ${{ steps.classify.outputs.state }}
+      attempt: ${{ steps.classify.outputs.attempt }}
     steps:
       # Run the default branch's code. The artifact is data only.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -52,17 +52,43 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/smoke
 
+      - id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$RUNNER_TEMP/smoke/image-digests.json" .
+          python3 scripts/release_images.py classify
+
+  promote:
+    name: Publish exact image versions
+    needs: classify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      manifest: ${{ needs.classify.outputs.manifest }}
+      state: ${{ needs.classify.outputs.state }}
+      attempt: ${{ needs.classify.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - id: promote
+      - name: Check and publish numbered tags
         env:
-          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.classify.outputs.manifest }}
+          RELEASE_STATE: ${{ needs.classify.outputs.state }}
+          CLASSIFIED_ATTEMPT: ${{ needs.classify.outputs.attempt }}
         run: |
-          cp "$RUNNER_TEMP/smoke/image-digests.json" .
+          printf '%s\n' "$MANIFEST" > image-digests.json
           python3 scripts/release_images.py version
 
   release:

@@ -129,6 +129,7 @@ Once a newer stable release exists, the retry can only fill in missing assets
 on an already published release. Its digest record and numbered tags must
 still match. The retry leaves image tags and GitHub's latest release alone
 and skips downstream notifications. An older draft stays unpublished.
+The stable release also supersedes release candidates for the same version.
 
 If a draft for the tag lacks `image-digests.json`, promotion stops again on
 retry. Inspect the draft and check the Release logs to see where publishing

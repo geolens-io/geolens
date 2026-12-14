@@ -254,12 +254,24 @@ def test_manual_smoke_pins_published_aliases(release, monkeypatch, version):
             release.validate_tag("v" + version)
 
 
-def _retry(release, monkeypatch, *, draft, newer, conflict=False):
+def _retry(
+    release, monkeypatch, *, draft, stable=None, tag=TAG, conflict=False, missing=False
+):
+    jobs = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
+    classifier = next(
+        job
+        for job in jobs.values()
+        if any(
+            "release_images.py classify" in step.get("run", "")
+            for step in job.get("steps", [])
+        )
+    )
+    can_see_drafts = classifier["permissions"]["contents"] == "write"
     images = dict.fromkeys(release.IMAGES, release.read_index(_index()))
-    record = {"tag": TAG, "sha": SHA, "images": images, "run": "12", "attempt": "1"}
+    record = {"tag": tag, "sha": SHA, "images": images, "run": "12", "attempt": "1"}
     Path("image-digests.json").write_text(json.dumps(record))
     for key, value in {
-        "TAG": TAG,
+        "TAG": tag,
         "SMOKED_SHA": SHA,
         "SMOKE_RUN": "12",
         "SMOKE_ATTEMPT": "1",
@@ -270,12 +282,18 @@ def _retry(release, monkeypatch, *, draft, newer, conflict=False):
 
     def fake_gh(*args):
         if args[:2] == ("release", "download"):
+            if missing:
+                raise subprocess.CalledProcessError(1, args)
             return json.dumps({**record, "sha": "b" * 40} if conflict else record)
         if args[1] == "--paginate":
-            pages = [[{"tag_name": TAG, "draft": draft, "prerelease": False}]]
-            if newer:
+            pages = [[]]
+            if not draft or can_see_drafts:
+                pages[0].append(
+                    {"tag_name": tag, "draft": draft, "prerelease": "-" in tag}
+                )
+            if stable:
                 pages.insert(
-                    0, [{"tag_name": "v1.38.0", "draft": False, "prerelease": False}]
+                    0, [{"tag_name": stable, "draft": False, "prerelease": False}]
                 )
             return json.dumps(pages)
         if "/commits/" in args[1]:
@@ -295,20 +313,66 @@ def _retry(release, monkeypatch, *, draft, newer, conflict=False):
 def test_retry_rejects_conflicting_evidence_before_tag_writes(
     release, monkeypatch, draft
 ):
-    _retry(release, monkeypatch, draft=draft, newer=not draft, conflict=True)
+    _retry(
+        release,
+        monkeypatch,
+        draft=draft,
+        stable=None if draft else "v1.38.0",
+        conflict=True,
+    )
     with pytest.raises(ValueError, match="replace"):
-        release.main("version")
+        release.main("classify")
     assert not Path("output").exists()
 
 
-def test_retry_never_publishes_a_superseded_draft(release, monkeypatch):
-    _retry(release, monkeypatch, draft=True, newer=True)
+def test_draft_must_have_evidence_before_tag_writes(release, monkeypatch):
+    _retry(release, monkeypatch, draft=True, missing=True)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.main("classify")
+    assert not Path("output").exists()
+
+
+@pytest.mark.parametrize(
+    ("tag", "stable"),
+    [
+        (TAG, "v1.38.0"),
+        (TAG + "-rc.1", "v1.38.0"),
+        (TAG + "-rc.1", TAG),
+    ],
+)
+def test_retry_never_publishes_a_superseded_draft(release, monkeypatch, tag, stable):
+    _retry(release, monkeypatch, draft=True, tag=tag, stable=stable)
     with pytest.raises(ValueError, match="newer"):
+        release.main("classify")
+
+
+def _classify(release, monkeypatch):
+    release.main("classify")
+    output = dict(
+        line.split("=", 1) for line in Path("output").read_text().splitlines()
+    )
+    monkeypatch.setenv("CLASSIFIED_ATTEMPT", output["attempt"])
+    monkeypatch.setenv("RELEASE_STATE", output["state"])
+    Path("image-digests.json").write_text(output["manifest"])
+    return output
+
+
+@pytest.mark.parametrize(("attempt", "state"), [("1", "new"), ("2", "")])
+def test_promotion_requires_current_classification(
+    release, monkeypatch, attempt, state
+):
+    _retry(release, monkeypatch, draft=True)
+    monkeypatch.setenv("CLASSIFIED_ATTEMPT", attempt)
+    monkeypatch.setenv("RELEASE_STATE", state)
+    monkeypatch.setattr(
+        release, "inspect", lambda *a, **kw: pytest.fail("registry access")
+    )
+    with pytest.raises(ValueError, match="classification"):
         release.main("version")
 
 
 def test_older_release_repair_never_recreates_a_missing_tag(release, monkeypatch):
-    _retry(release, monkeypatch, draft=False, newer=True)
+    _retry(release, monkeypatch, draft=False, stable="v1.38.0")
 
     def inspect(image, ref, *, missing_ok=False):
         if ref == ":" + TAG[1:]:
@@ -318,23 +382,30 @@ def test_older_release_repair_never_recreates_a_missing_tag(release, monkeypatch
         return release.read_index(_index())
 
     monkeypatch.setattr(release, "inspect", inspect)
+    _classify(release, monkeypatch)
     with pytest.raises(subprocess.CalledProcessError):
         release.main("version")
-    assert not Path("output").exists()
 
 
-@pytest.mark.parametrize("draft", [True, False])
+@pytest.mark.parametrize(
+    ("draft", "tag", "stable"),
+    [
+        (True, TAG, None),
+        (True, TAG + "-rc.1", "v1.36.9"),
+        (False, TAG, "v1.38.0"),
+        (False, TAG + "-rc.1", "v1.38.0"),
+        (False, TAG + "-rc.1", TAG),
+    ],
+)
 def test_release_retry_finishes_a_draft_or_repairs_missing_assets(
-    release, monkeypatch, tmp_path, draft
+    release, monkeypatch, tmp_path, draft, tag, stable
 ):
     import os
 
     with monkeypatch.context() as patch:
-        _retry(release, patch, draft=draft, newer=not draft)
+        _retry(release, patch, draft=draft, tag=tag, stable=stable)
+        output = _classify(release, patch)
         release.main("version")
-    output = dict(
-        line.split("=", 1) for line in Path("output").read_text().splitlines()
-    )
     jobs = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
     steps = {step.get("name"): step for step in jobs["release"]["steps"]}
     _stub(tmp_path, "sha256sum", 'echo "checksum  install.sh"')
@@ -350,7 +421,7 @@ esac""",
     Path("scripts").mkdir()
     Path("scripts/install.sh").write_text("installer")
     env = {
-        "TAG": TAG,
+        "TAG": tag,
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "RELEASE_STATE": output["state"],
         "PROMOTED_ATTEMPT": output["attempt"],
@@ -364,9 +435,9 @@ esac""",
     )
     calls = Path("calls").read_text()
     assert "release create" not in calls
-    assert f"tag={TAG}" in Path("created").read_text()
+    assert f"tag={tag}" in Path("created").read_text()
     if draft:
-        assert f"release edit {TAG}" in calls and "--draft=false" in calls
+        assert f"release edit {tag}" in calls and "--draft=false" in calls
         assert "image-digests.json" not in calls
         return
 
@@ -394,7 +465,7 @@ esac""",
     )
     assert (
         Path("calls").read_text().splitlines()[-1]
-        == f"release upload {TAG} scripts/install.sh --clobber=false"
+        == f"release upload {tag} scripts/install.sh --clobber=false"
     )
 
 

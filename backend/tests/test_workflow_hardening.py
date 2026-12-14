@@ -134,12 +134,9 @@ def test_install_script_provenance_cannot_stop_a_release():
 
     # A runner fetches every action a job uses before its first step, so an
     # attest action here could stop the release before it was created.
-    assert set(jobs) == {"promote", "release", "aliases", "verify"}
-    assert jobs["promote"]["permissions"] == {
-        "actions": "read",
-        "contents": "read",
-        "packages": "write",
-    }
+    assert set(jobs) == {"classify", "promote", "release", "aliases", "verify"}
+    assert jobs["classify"]["permissions"] == {"actions": "read", "contents": "write"}
+    assert jobs["promote"]["permissions"] == {"contents": "read", "packages": "write"}
     assert jobs["aliases"]["permissions"] == {"contents": "read", "packages": "write"}
     assert "permissions" not in jobs["verify"]
     assert all(
@@ -426,10 +423,16 @@ def test_smoke_is_bound_to_the_successful_publish_attempt():
     jobs = workflow["jobs"]
     assert jobs["release"]["needs"] == "promote"
     assert set(jobs["aliases"]["needs"]) == {"release", "promote"}
-    assert "github.event.workflow_run.event == 'push'" in jobs["promote"]["if"]
+    assert jobs["promote"]["needs"] == "classify"
+    assert "github.event.workflow_run.event == 'push'" in jobs["classify"]["if"]
+    for key in ("classify", "promote"):
+        checkout = next(
+            step for step in jobs[key]["steps"] if "checkout@" in step.get("uses", "")
+        )
+        assert checkout["with"] == {"persist-credentials": False}
     artifact = next(
         s["with"]
-        for s in jobs["promote"]["steps"]
+        for s in jobs["classify"]["steps"]
         if "download-artifact@" in s.get("uses", "")
     )
     assert artifact["run-id"] == "${{ env.SMOKE_RUN }}"
