@@ -412,7 +412,11 @@ def _class_breaks(request: StyleRequest, stats: dict[str, Any]) -> list[float]:
     if request.method == "quantile" and quantiles:
         breaks = list(quantiles)
     elif request.method == "jenks":
-        breaks = jenks_breaks([low, *quantiles, high], count)
+        sample = [low, *quantiles, high]
+        # Interpolated quantiles can outnumber the observations. Keep ties
+        # as weights, but never split a tied value between two classes.
+        count = min(count, len(set(sample)), stats.get("count", count))
+        breaks = [b for b in jenks_breaks(sample, count) if low < b <= high]
     elif request.method == "std_dev":
         mean, stddev = stats.get("mean"), stats.get("stddev")
         if not _number(mean) or not _number(stddev):
@@ -570,17 +574,13 @@ def classes(
         **_colour_owned_paint(paint),
         prop: graduated_expression(request.column, breaks, colors, FALLBACK_COLOR),
     }
-    class_count = (
-        len(breaks) + 1
-        if request.method == "manual"
-        else request.count or DEFAULT_CLASS_COUNT
-    )
+    requested_count = request.count or len(colors)
     config = {
         "mode": "graduated",
         "column": request.column,
         "ramp": ramp,
         "reversed": False,
-        "classCount": class_count,
+        "classCount": len(colors),
         "method": request.method,
         "breaks": breaks,
         "colors": colors,
@@ -590,9 +590,24 @@ def classes(
         "type": "classes",
         "column": request.column,
         "method": request.method,
+        "requested_count": requested_count,
+        "effective_count": len(colors),
         "breaks": breaks,
         "colors": colors,
     }
+    if request.method == "jenks":
+        summary["estimate"] = "Jenks uses the minimum, column quantiles and maximum."
+    if len(colors) < requested_count:
+        reason = "Some class boundaries have the same value."
+        if request.method == "jenks":
+            distinct = len({stats["min"], *stats["quantiles"], stats["max"]})
+            if stats.get("count", requested_count) < requested_count:
+                reason = f"Only {stats['count']} non-null values are available."
+            elif distinct < requested_count:
+                reason = (
+                    f"The quantile sample contains only {distinct} distinct values."
+                )
+        summary["reduction_reason"] = reason
     return new_paint, _carried_config(style_config, config), summary
 
 

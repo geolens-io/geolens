@@ -223,6 +223,7 @@ async def update_sharing(
         dataset_key=dataset.key,
         action="update",
         job_id=job.id,
+        unused_upload_id=prepared.upload.job_id if prepared.upload else None,
         dataset_id=existing.id,
         message=message,
     )

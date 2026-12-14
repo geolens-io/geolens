@@ -52,6 +52,8 @@ class ManifestApplyEntryResult:
             running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client
             polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out
             in manifest version 1.
+        unused_upload_id (None | Unset | UUID): Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-
+            upload, which checks it is still unclaimed.
     """
 
     dataset_key: str
@@ -67,6 +69,7 @@ class ManifestApplyEntryResult:
     links: ManifestDatasetLinks | None | Unset = UNSET
     groups: list[str] | None | Unset = UNSET
     job_pending: bool | None | Unset = UNSET
+    unused_upload_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -151,6 +154,14 @@ class ManifestApplyEntryResult:
         else:
             job_pending = self.job_pending
 
+        unused_upload_id: None | str | Unset
+        if isinstance(self.unused_upload_id, Unset):
+            unused_upload_id = UNSET
+        elif isinstance(self.unused_upload_id, UUID):
+            unused_upload_id = str(self.unused_upload_id)
+        else:
+            unused_upload_id = self.unused_upload_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -180,6 +191,8 @@ class ManifestApplyEntryResult:
             field_dict["groups"] = groups
         if job_pending is not UNSET:
             field_dict["job_pending"] = job_pending
+        if unused_upload_id is not UNSET:
+            field_dict["unused_upload_id"] = unused_upload_id
 
         return field_dict
 
@@ -326,6 +339,23 @@ class ManifestApplyEntryResult:
 
         job_pending = _parse_job_pending(d.pop("job_pending", UNSET))
 
+        def _parse_unused_upload_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                unused_upload_id_type_0 = UUID(data)
+
+                return unused_upload_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        unused_upload_id = _parse_unused_upload_id(d.pop("unused_upload_id", UNSET))
+
         manifest_apply_entry_result = cls(
             dataset_key=dataset_key,
             action=action,
@@ -340,6 +370,7 @@ class ManifestApplyEntryResult:
             links=links,
             groups=groups,
             job_pending=job_pending,
+            unused_upload_id=unused_upload_id,
         )
 
         manifest_apply_entry_result.additional_properties = d

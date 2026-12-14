@@ -215,7 +215,12 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
             return request, values if isinstance(values, list) else []
         if request.method == "manual":
             return request, {}
-        stats = self._get(f"{base}/stats/")
+        params = None
+        if request.method == "jenks":
+            params = {
+                "class_count": max(styles.DEFAULT_CLASS_COUNT, request.count or 0)
+            }
+        stats = self._get(f"{base}/stats/", params)
         return request, stats if isinstance(stats, dict) else {}
 
     @staticmethod

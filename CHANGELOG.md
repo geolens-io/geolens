@@ -162,6 +162,20 @@ and releases use semantic versioning.
   request returns the existing IDs without importing the layers twice.
   The import dialog shows which layers are awaiting confirmation and
   tracks their jobs separately from layers that failed to queue.
+- If `geolens apply --wait` loses contact with the server or you interrupt
+  it after the manifest was accepted, the CLI still prints the job IDs and
+  new share links. Save those links before retrying. The server only returns
+  them once. If a later step fails, the JSON report identifies the step
+  in `failed_stage` and includes the CLI exit code in `exit_code`.
+- `POST /api/ingest/manifest/apply` identifies a spare upload by
+  `unused_upload_id` when a dataset is unchanged or only its sharing changes.
+  The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
+  while it remains unclaimed. Older servers leave the upload in place.
+  Check `uncancelled_uploads` after a refusal, an error or an interruption.
+- MCP can now estimate up to nine Jenks classes from column quantiles.
+  `add_layer` and `update_layer_style` report the requested and effective
+  counts and explain any reduction. The column stats endpoint accepts an
+  optional `class_count` from 1 to 9 and still defaults to 5.
 - Import workers send failure notices only after recording the failure.
   A late error after cancellation no longer triggers a false alarm.
 

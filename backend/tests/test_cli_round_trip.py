@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import socket
 import sys as _sys
 from pathlib import Path
@@ -129,8 +130,9 @@ def in_memory_keyring(monkeypatch):
 
 @pytest.fixture
 def cli_xdg_home(monkeypatch, tmp_path):
-    """Redirect XDG_CONFIG_HOME so config.toml / credentials.toml writes
-    land in tmp_path and never touch the developer's real ~/.config."""
+    """Isolate CLI login and subsequent commands from the developer's profile."""
+    monkeypatch.delenv("GEOLENS_INSTANCE", raising=False)
+    monkeypatch.delenv("GEOLENS_TOKEN", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     return tmp_path
 
@@ -311,26 +313,25 @@ class TestScanDryRun:
 
 
 class TestPublishRoundTrip:
-    """Full 3-step ingest against a live uvicorn instance.
-
-    The CLI's publish.py uses a multipart workaround (calls the SDK's
-    ``client.get_httpx_client()`` directly to bypass the broken
-    ``BodyUploadFileIngestUploadPost.to_multipart()``). Running it against a real
-    socket exercises the workaround end-to-end. If the round-trip fails for any
-    reason (server-side
-    rejection of the test fixture, race in commit polling, etc.), the
-    test skips with a documented reason — the unit slice in
-    ``cli/tests/test_publish_unit.py`` covers the formatter logic with a
-    mocked SDK.
-    """
+    """Upload, preview, and commit a file over a real HTTP connection."""
 
     @pytest.mark.anyio
     async def test_publish_geojson_runs_three_step_flow(
         self, runner, cli_xdg_home, in_memory_keyring, uvicorn_url, tmp_path
     ) -> None:
+        from procrastinate.jobs import JobDeferrer
+
+        from app.processing.ingest.tasks import ingest_file
+
+        if shutil.which("ogrinfo") is None:
+            pytest.fail(
+                "Install the GDAL command-line tools (ogrinfo) to test publishing."
+            )
+
         base_url, token = uvicorn_url
-        await _invoke(runner, ["login", base_url, "--token", token])
-        # Stage the fixture in tmp_path (publish takes a Path).
+        login = await _invoke(runner, ["login", base_url, "--token", token])
+        assert login.exit_code == 0, login.output
+
         fixture_src = (
             _REPO_ROOT
             / "backend"
@@ -342,30 +343,21 @@ class TestPublishRoundTrip:
         target = tmp_path / "cities.geojson"
         target.write_bytes(fixture_src.read_bytes())
 
-        # ``--no-wait`` skips the post-commit job-status poll (the commit
-        # is async on the backend; polling for completion adds ~5-10s and
-        # is not required to prove the round-trip works). The unit slice
-        # already covers the wait/no-wait branch.
-        result = await _invoke(runner, ["publish", str(target), "--no-wait"])
-        # Accept exit 0 (full success) OR exit 1 (commit returns success
-        # but resolve_dataset_id can't extract — accepted).
-        # Anything else is a real failure.
-        if result.exit_code == 0:
-            # Either a /datasets/<id> URL or a /datasets?job_id=... URL
-            # (the --no-wait fallback).
-            assert "/datasets/" in result.output or "/datasets?" in result.output, (
-                result.output
-            )
-        else:
-            # pytest.skip kept inline: branches on the runtime CLI exit code
-            # AND interpolates exit_code + output into the reason string —
-            # the value is only known after the test has executed the publish
-            # command. A decorator cannot model post-execution branching.
-            pytest.skip(
-                f"Publish round-trip exited {result.exit_code}; "
-                f"unit test cli/tests/test_publish_unit.py covers the "
-                f"formatter logic with a mocked SDK. Output:\n{result.output}"
-            )
+        # Stop at queue submission so the test can run without a worker.
+        with patch.object(
+            JobDeferrer, "defer_async", autospec=True, return_value=1
+        ) as defer:
+            result = await _invoke(runner, ["publish", str(target), "--no-wait"])
+
+        assert result.exit_code == 0, result.output
+        defer.assert_awaited_once()
+        (deferrer,) = defer.await_args.args
+        assert deferrer.job.task_name == ingest_file.name
+        job_id = defer.await_args.kwargs["job_id"]
+        assert (
+            f"Published: {base_url}/datasets?job_id={job_id}"
+            in result.output.splitlines()
+        )
 
 
 def _write_first_catalog_manifest(tmp_path: Path) -> Path:

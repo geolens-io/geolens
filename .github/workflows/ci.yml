@@ -1396,7 +1396,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.cli == 'true' || needs.changes.outputs.backend == 'true' || (github.event_name == 'push' && needs.changes.outputs.queue_verified != 'true') || github.event_name == 'merge_group'
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       GEOLENS_REQUIRE_TEST_DB: "1"
       # CLI round-trip tests import the FastAPI app and exercise DB-backed
@@ -1461,6 +1461,32 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.14"
+
+      # The CLI publish test previews a real GeoJSON file with ogrinfo.
+      - &install-backend-tools
+        name: Install system dependencies
+        timeout-minutes: 16
+        run: |
+          for i in 1 2 3; do
+            sudo timeout -k 10 90 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
+              && sudo timeout -k 10 150 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y gdal-bin xmlsec1 \
+              && break
+            echo "apt attempt $i failed"
+            [ "$i" = 3 ] && exit 1
+            # A stalled regional mirror (azure, ec2) stays stalled for the retries, so fall back to archive.ubuntu.com.
+            sudo sed -i '/[a-z0-9]\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
+            sudo pkill -TERM -x apt-get || true
+            sudo pkill -TERM -x dpkg || true
+            sleep 5
+            sudo pkill -KILL -x apt-get || true
+            sudo pkill -KILL -x dpkg || true
+            for _ in 1 2 3 4 5; do
+              pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
+              sleep 2
+            done
+            sudo timeout -k 10 30 dpkg --configure -a || true
+            sleep 10
+          done
 
       # Install backend + SDK + CLI editable into ONE shared venv
       # (backend/.venv). The round-trip test in backend/tests/ imports
@@ -1694,32 +1720,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install system dependencies
-        # See backup-roundtrip's "Install postgresql-client + tooling" for
-        # the full incident writeup (a silent https fallback stalled a step
-        # for the full 10-minute cap, which an http-only timeout never bounds).
-        timeout-minutes: 16
-        run: |
-          for i in 1 2 3; do
-            sudo timeout -k 10 90 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
-              && sudo timeout -k 10 150 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y gdal-bin xmlsec1 \
-              && break
-            echo "apt attempt $i failed"
-            [ "$i" = 3 ] && exit 1
-            # A stalled regional mirror (azure, ec2) stays stalled for the retries, so fall back to archive.ubuntu.com.
-            sudo sed -i '/[a-z0-9]\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
-            sudo pkill -TERM -x apt-get || true
-            sudo pkill -TERM -x dpkg || true
-            sleep 5
-            sudo pkill -KILL -x apt-get || true
-            sudo pkill -KILL -x dpkg || true
-            for _ in 1 2 3 4 5; do
-              pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
-              sleep 2
-            done
-            sudo timeout -k 10 30 dpkg --configure -a || true
-            sleep 10
-          done
+      - *install-backend-tools
 
       - name: Install Python dependencies
         run: uv sync --locked --dev
@@ -2825,32 +2826,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install system dependencies
-        # See backup-roundtrip's "Install postgresql-client + tooling" for
-        # the full incident writeup (a silent https fallback stalled a step
-        # for the full 10-minute cap, which an http-only timeout never bounds).
-        timeout-minutes: 16
-        run: |
-          for i in 1 2 3; do
-            sudo timeout -k 10 90 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
-              && sudo timeout -k 10 150 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y gdal-bin xmlsec1 \
-              && break
-            echo "apt attempt $i failed"
-            [ "$i" = 3 ] && exit 1
-            # A stalled regional mirror (azure, ec2) stays stalled for the retries, so fall back to archive.ubuntu.com.
-            sudo sed -i '/[a-z0-9]\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
-            sudo pkill -TERM -x apt-get || true
-            sudo pkill -TERM -x dpkg || true
-            sleep 5
-            sudo pkill -KILL -x apt-get || true
-            sudo pkill -KILL -x dpkg || true
-            for _ in 1 2 3 4 5; do
-              pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
-              sleep 2
-            done
-            sudo timeout -k 10 30 dpkg --configure -a || true
-            sleep 10
-          done
+      - *install-backend-tools
 
       - name: Install Python dependencies
         run: uv sync --locked --dev

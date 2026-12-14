@@ -5,18 +5,27 @@ from urllib.parse import quote
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.column_stats_response import ColumnStatsResponse
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 from uuid import UUID
 
 
 def _get_kwargs(
     dataset_id: UUID,
     column_name: str,
+    *,
+    class_count: int | Unset = 5,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["class_count"] = class_count
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
@@ -24,6 +33,7 @@ def _get_kwargs(
             dataset_id=quote(str(dataset_id), safe=""),
             column_name=quote(str(column_name), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -104,6 +114,7 @@ def sync_detailed(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    class_count: int | Unset = 5,
 ) -> Response[ColumnStatsResponse | ProblemDetail]:
     """Get a numeric column's statistics
 
@@ -112,6 +123,7 @@ def sync_detailed(
     Args:
         dataset_id (UUID):
         column_name (str):
+        class_count (int | Unset): Number of quantile classes for numeric columns. Default: 5.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,6 +136,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         dataset_id=dataset_id,
         column_name=column_name,
+        class_count=class_count,
     )
 
     response = client.get_httpx_client().request(
@@ -138,6 +151,7 @@ def sync(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    class_count: int | Unset = 5,
 ) -> ColumnStatsResponse | ProblemDetail | None:
     """Get a numeric column's statistics
 
@@ -146,6 +160,7 @@ def sync(
     Args:
         dataset_id (UUID):
         column_name (str):
+        class_count (int | Unset): Number of quantile classes for numeric columns. Default: 5.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +174,7 @@ def sync(
         dataset_id=dataset_id,
         column_name=column_name,
         client=client,
+        class_count=class_count,
     ).parsed
 
 
@@ -167,6 +183,7 @@ async def asyncio_detailed(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    class_count: int | Unset = 5,
 ) -> Response[ColumnStatsResponse | ProblemDetail]:
     """Get a numeric column's statistics
 
@@ -175,6 +192,7 @@ async def asyncio_detailed(
     Args:
         dataset_id (UUID):
         column_name (str):
+        class_count (int | Unset): Number of quantile classes for numeric columns. Default: 5.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -187,6 +205,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         dataset_id=dataset_id,
         column_name=column_name,
+        class_count=class_count,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -199,6 +218,7 @@ async def asyncio(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    class_count: int | Unset = 5,
 ) -> ColumnStatsResponse | ProblemDetail | None:
     """Get a numeric column's statistics
 
@@ -207,6 +227,7 @@ async def asyncio(
     Args:
         dataset_id (UUID):
         column_name (str):
+        class_count (int | Unset): Number of quantile classes for numeric columns. Default: 5.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -221,5 +242,6 @@ async def asyncio(
             dataset_id=dataset_id,
             column_name=column_name,
             client=client,
+            class_count=class_count,
         )
     ).parsed

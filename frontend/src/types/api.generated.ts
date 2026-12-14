@@ -4096,6 +4096,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/{job_id}/cancel-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an unclaimed upload
+         * @description Cancel the caller's pending upload only if it is still unclaimed.
+         *
+         *     Returns 409 if an import has taken the upload. Use this route for
+         *     automated cleanup after applying a manifest.
+         */
+        post: operations["cancel_upload_jobs__job_id__cancel_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}/retry": {
         parameters: {
             query?: never;
@@ -12403,7 +12426,7 @@ export interface components {
         };
         /**
          * JobCancelResponse
-         * @description Outcome of ``POST /jobs/{id}/cancel``.
+         * @description Outcome of cancelling a job or an unclaimed upload.
          *
          *     ``run_id`` is the ``dataset_refresh_runs`` row this cancel finalized, when
          *     the job had one bound (refreshes and reuploads do; plain imports don't).
@@ -12869,6 +12892,11 @@ export interface components {
              * @description True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.
              */
             job_pending?: boolean | null;
+            /**
+             * Unused Upload Id
+             * @description Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-upload, which checks it is still unclaimed.
+             */
+            unused_upload_id?: string | null;
         };
         /** ManifestApplyRequest */
         ManifestApplyRequest: {
@@ -30920,7 +30948,10 @@ export interface operations {
     };
     get_column_stats_endpoint_datasets__dataset_id__columns__column_name__stats__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of quantile classes for numeric columns. */
+                class_count?: number;
+            };
             header?: never;
             path: {
                 dataset_id: string;
@@ -39149,6 +39180,111 @@ export interface operations {
         };
     };
     cancel_job_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCancelResponse"];
+                };
+            };
+            /** @description Bad request — invalid query parameters or payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict — resource state prevents the operation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    cancel_upload_jobs__job_id__cancel_upload_post: {
         parameters: {
             query?: never;
             header?: never;

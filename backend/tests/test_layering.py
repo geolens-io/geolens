@@ -1353,17 +1353,10 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
 # Caps equal current LOC. Lower them when modules shrink; split or explain growth.
 # Full paths cover oversized modules beyond the router glob.
 _MODULE_LOC_CAPS: dict[str, int] = {
-    # Manifest reservation, staging, run admission and fenced settlement share one
-    # apply workflow, including the settlement of a contended or refused admission,
-    # the records of an admin's raw seed source, restricted public intent and a
-    # publish key, where a version 2 entry's publication and groups are decided and
-    # a held or in-flight job is reused, an accepted one by its held run's
-    # submitter too, the updates a publish key may not make and those over a
-    # registered table, the maps section's results beside the datasets', quota
-    # admission that credits a replacement with the bytes it supersedes, and
-    # the dispatch of an entry that changes only sharing, whose row lock and
-    # owner refusal are this module's.
-    "backend/app/processing/ingest/manifest_service.py": 1652,
+    # Reservation, quota and staging share the apply transaction boundaries.
+    # The service takes the key lock before classification and checks ownership
+    # again under the catalog locks before it publishes a sharing change.
+    "backend/app/processing/ingest/manifest_service.py": 1601,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
@@ -1378,7 +1371,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/manifest_apply.py": 1266,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1094,
+    "backend/app/processing/ingest/manifest_schemas.py": 1100,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1518,7 +1511,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
-    "backend/app/modules/auth/dependencies.py": 1130,
+    "backend/app/modules/auth/dependencies.py": 1131,
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling, and

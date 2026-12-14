@@ -321,7 +321,7 @@ READ_TEST_DB_PASSWORD = . ./.env.test && pg_pw="$${POSTGRES_PASSWORD-}"
 cli-test: check-test-db ## Run CLI unit tests + round-trip integration test
 	cd cli && uv run --extra dev python -m pytest -v
 	@set -a; $(READ_TEST_DB_PASSWORD) && set +a && \
-	cd backend && PYTHONPATH=. POSTGRES_PASSWORD="$$pg_pw" uv run --with-editable ../sdks/python --with-editable '../cli[dev]' pytest tests/test_cli_round_trip.py -v
+	cd backend && PYTHONPATH=. GEOLENS_REQUIRE_TEST_DB=1 POSTGRES_PASSWORD="$$pg_pw" uv run --with-editable ../sdks/python --with-editable '../cli[dev]' pytest tests/test_cli_round_trip.py -v
 
 # `make cli-check` — version drift in cli/pyproject.toml is caught by sdks-check.
 cli-check: sdks-check ## Alias — version drift in cli/pyproject.toml is caught by sdks-check

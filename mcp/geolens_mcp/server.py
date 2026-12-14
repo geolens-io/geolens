@@ -332,9 +332,11 @@ _STYLE_DOC = """`style` is one of:
   of a text, boolean or integer column (at most 100 values).
 - `{"type": "classes", "column", "method", "count", "colors"}`: a colour per
   range of a numeric column. `method` is equal_interval (default), quantile
-  (always five classes, no `count`), jenks or std_dev; `count` is 3-9
-  (default 5). Or give `"breaks": [10, 50, 100]` instead of `method` and
-  `count`.
+  (targets five classes, no `count`), jenks or std_dev. `count` is 3-9
+  (default 5). Jenks estimates breaks from the minimum, column quantiles
+  and maximum. The style reports `requested_count`, `effective_count` and
+  a `reduction_reason` when fewer classes fit. Or give
+  `"breaks": [10, 50, 100]` instead of `method` and `count`.
 `colors` is optional: a ramp name (Set2 for categories and YlOrRd for classes
 by default; also Blues, Viridis, RdBu, Paired and the other ColorBrewer names)
 or a list of hex colours, one per value or class. `popup_fields` are column
