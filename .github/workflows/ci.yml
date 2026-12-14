@@ -9,9 +9,8 @@ on:
   # CI OK) come from this workflow, so the queue cannot validate a candidate
   # merge commit without it.
   #
-  # The queue run is the full matrix: there is no path filter to trust there,
-  # and `ci-ok` counts a skip as a pass, so every gated job reads
-  # `|| github.event_name == 'merge_group'`. test_ci_merge_queue.py holds that.
+  # No path filter is reliable in the queue. CI OK requires every dependency
+  # to succeed there, and test_ci_merge_queue.py checks their conditions.
   #
   # The queue squash-merges, so main fast-forwards to the exact commit the
   # queue tested and the push run that follows sees the same SHA. Repeating
@@ -223,6 +222,7 @@ jobs:
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/*.y*ml'
+              - '.github/actions/setup-browser/**'
               # test_check_suppressed_alerts.py imports this script.
               - 'scripts/check_suppressed_alerts.py'
               # test_frontend_dev_entrypoint.py runs this script against a stub npm.
@@ -237,6 +237,7 @@ jobs:
               # Decides which test files each Backend Tests shard runs; a PR
               # touching only it must exercise the sharded run.
               - 'scripts/ci_backend_shards.py'
+              - 'scripts/ci_backend_timings.json'
               # test_sdks_round_trip.py asserts the generated
               # SDK carries no unguarded optional-body emission, which is what
               # this script produces during `make sdks`. A PR editing only the
@@ -403,6 +404,7 @@ jobs:
               # a change to this workflow alters HOW the e2e-smoke PR gate
               # runs, so the gate must run on PRs that touch it.
               - '.github/workflows/ci.yml'
+              - '.github/actions/setup-browser/**'
               # The smoke job copies .env.example and boots
               # the compose stack, so its remaining build/boot inputs must
               # trigger the gate: the root api/worker Dockerfile and the
@@ -1368,6 +1370,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
+      GEOLENS_REQUIRE_TEST_DB: "1"
       # CLI round-trip tests import the FastAPI app and exercise DB-backed
       # routes; point the test lifecycle at the local CI PostgreSQL container.
       JWT_SECRET_KEY: cli-test-padding-key-32characters-here
@@ -1592,6 +1595,7 @@ jobs:
       run:
         working-directory: backend
     env:
+      GEOLENS_REQUIRE_TEST_DB: "1"
       SHARD_COUNT: 4
       POSTGRES_USER: geolens
       POSTGRES_PASSWORD: geolens_test
@@ -1803,6 +1807,29 @@ jobs:
           uv run pytest -n 4 -v --tb=short --durations=25 -m 'not perf' \
             --junitxml="junit-shard-${{ matrix.shard }}.xml" \
             --cov=app --cov-report= --cov-fail-under=0 "${FILES[@]}"
+
+      - name: Report shard outcomes
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+
+          shard = os.environ["SHARD"]
+          suite, = ET.parse(f"junit-shard-{shard}.xml").iter("testsuite")
+          total, skipped, failed, errors = (
+              int(suite.attrib[key]) for key in ("tests", "skipped", "failures", "errors")
+          )
+          passed = total - skipped - failed - errors
+          line = f"Shard {shard}: {passed} passed, {skipped} skipped, {failed} failed, {errors} errors"
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(line, file=summary)
+          if failed or errors or passed <= 0:
+              raise SystemExit(f"::error::{line}")
+          PY
 
       - name: Verify SAML fixtures unchanged after pytest
         run: |
@@ -2210,6 +2237,7 @@ jobs:
             --summary
 
       - name: Upload license report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: license-report
@@ -2250,29 +2278,13 @@ jobs:
       - name: Run pip-audit (dependency vulnerability scan)
         run: uv run pip-audit --strict --desc
 
-  # ---------- required-checks aggregator ----------
-  # Most jobs below are path-filtered (skippable via `if:`), and GitHub treats a
-  # skipped required context as PASSING — the "main red while PRs green" hole.
-  # This job always runs and inspects each needed job's actual result: failure
-  # or cancelled fails it; skipped and success pass. Branch protection should
-  # require THIS single context instead of the individual skippable jobs.
-  #
-  # "skipped counts as pass" is right for a path-filtered PR and
-  # would be a hole in the merge queue, where a skip means "never ran against
-  # this candidate merge". The rule stays as it is
-  # because every job in this list actually
-  # RUNS on merge_group, so there is nothing to mis-credit. If you add a job to
-  # this aggregator, give it a merge_group clause too, or you have quietly
-  # reopened the hole.
-  #
-  # Accessibility and stac-validate run on merge_group and are listed here:
-  # a job that only runs once the batch lands on main cannot block the commit
-  # that broke it, so a failure would gate nothing and just paint main red
-  # with no owner.
-  #
-  # Still deliberately off merge_group: runtime-extension-image-probe (builds
-  # images), e2e-test (the full nightly suite) and ai-evals (spends provider
-  # tokens). They are not in this list and gate nothing here.
+  # The weekly scan runs independently. Even a docs-only pull request checks
+  # the current dependencies against new advisories.
+  dependency-audit:
+    needs: changes
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && needs.changes.outputs.queue_verified != 'true')
+    uses: ./.github/workflows/dep-audit.yml
+
   # ---------- SQL Server database import ----------
   # Database import and refresh against a real SQL Server. The tests run inside
   # the API image: it is the only place GDAL has the FreeTDS ODBC driver, and
@@ -2429,21 +2441,14 @@ jobs:
       # branch protection only sees CI OK.
       - monitoring-rules
       - database-import-mssql
-      # Always-run jobs must feed the aggregator too: otherwise
-      # a failure in version-coherence or docs-contract could not block a
-      # merge (branch protection only sees CI OK). changes and pre-commit are
-      # included so the aggregator is complete on its own: a failed `changes`
-      # job skips every path-filtered job above, which would otherwise leave
-      # CI OK green having gated nothing. license-check stays OUT on purpose:
-      # it is advisory, and test_phase_279_compose_ci.py::
-      # test_license_check_job_is_non_blocking fails any `needs:` on it.
+      - dependency-audit
+      - license-check
       - changes
       - pre-commit
       - version-coherence
       - docs-contract
       - readme-assets
-      # PR-only browser gate; skipped (non-stack PRs, push, cron)
-      # counts as pass below, failed blocks the merge.
+      # Stack changes on PRs and every merge group.
       - e2e-smoke
       # Skipped on PRs (both stay off pull_request), which the step below
       # counts as pass, so per-PR cost stays zero. They run on merge_group, and
@@ -2456,18 +2461,29 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Fail if any needed job failed or was cancelled
+      - name: Check required job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
-          echo "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          BAD=$(echo "$NEEDS_JSON" | jq -r \
-            'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')
-          if [ -n "$BAD" ]; then
-            echo "::error::Required jobs failed or were cancelled: $(echo "$BAD" | tr '\n' ' ')"
-            exit 1
-          fi
-          echo "OK: no needed job failed (skipped counts as pass)"
+          python3 - <<'PY'
+          import json
+          import os
+
+          event = os.environ["GITHUB_EVENT_NAME"]
+          blocked = []
+          for job, status in json.loads(os.environ["NEEDS_JSON"]).items():
+              result = status["result"]
+              print(f"{job}: {result}")
+              required = (
+                  event == "merge_group"
+                  or job == "license-check"
+                  or (event == "pull_request" and job == "dependency-audit")
+              )
+              if result != "success" and (required or result != "skipped"):
+                  blocked.append(job)
+          if blocked:
+              raise SystemExit(f"::error::Required checks did not pass: {', '.join(blocked)}")
+          PY
 
   # ---------- runtime extension image probe matrix ----------
   # Builds BOTH the 'api' and 'worker' image targets and runs a python probe
@@ -2571,123 +2587,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create .env file
-        run: |
-          cp .env.example .env
-          # Override the dev defaults with CI-distinct values. JWT_SECRET_KEY must
-          # be ≥ 32 chars to satisfy the Settings validator (backend/app/core/config.py).
-          sed -i -E 's|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=geolens_dev|' .env
-          sed -i -E 's|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=e2e-test-secret-key-padding-32chars-min|' .env
-          sed -i -E 's|^GEOLENS_ADMIN_PASSWORD=.*|GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password|' .env
-          echo "DATABASE_SSL_MODE=disable" >> .env
-
-      - name: Export admin credentials for E2E
-        run: |
-          echo "GEOLENS_ADMIN_USERNAME=admin" >> $GITHUB_ENV
-          echo "GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password" >> $GITHUB_ENV
-
-      - name: Start services
-        run: docker compose up -d --wait --wait-timeout 120
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        # Same npm-ci-stall settings as License Check
-        # (frontend)'s Install step, applied here for consistency —
-        # any job restoring the npm cache and then fetching from the
-        # registry can hit the same registry stall.
-        env:
-          NPM_CONFIG_FETCH_TIMEOUT: "30000"
-          NPM_CONFIG_FETCH_RETRIES: "2"
-          NPM_CONFIG_LOGLEVEL: http
-        run: npm ci
-
-      - name: Resolve Playwright version
-        id: playwright-version
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Playwright browsers and apt packages
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/playwright-apt-archives/*.deb
-          key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
-
-      - name: Install Playwright Browsers
-        timeout-minutes: 13
-        run: |
-          # playwright install-deps shells out to its own `apt-get update &&
-          # apt-get install` for font/library packages, with no timeout of
-          # its own (it has burned the full step cap). Three independent bounds, because
-          # apt's own Acquire::http::Timeout is a socket INACTIVITY timeout,
-          # not a minimum-transfer-rate one:
-          #   - a genuinely dead connection is caught by the apt.conf.d
-          #     write below.
-          #   - a connection that stays open but trickles a few KB/s never
-          #     goes inactive, so apt's timeout never fires (one run took
-          #     5m26s to fetch a 5.6 MB font package from a degraded
-          #     mirror). `timeout -k 10
-          #     180` bounds each attempt regardless of why it's slow.
-          #   - `timeout` only signals its DIRECT child; the real apt-get is
-          #     a grandchild (npx -> node -> sudo -> sh -c -> apt-get) that
-          #     sudo places outside its reach, so a cut attempt leaves
-          #     apt-get running and holding the dpkg lock (retry
-          #     attempts then died instantly with "Could not get
-          #     lock /var/lib/dpkg/lock-frontend. It is held by process
-          #     12362 (apt-get)"). Kill it and wait for it to actually exit
-          #     before retrying. psmisc (fuser) is not confirmed installed
-          #     on this runner image (no hit searching actions/runner-images'
-          #     build scripts), so poll with pgrep/pkill (procps — confirmed
-          #     present on the base Ubuntu 24.04 image, and already relied
-          #     on below) instead of fuser.
-          #
-          # The cleanup's own `dpkg --configure -a` is timeout-wrapped too,
-          # for the same reason: an unbounded maintainer script there could
-          # eat the rest of the step cap.
-          #
-          # Worst case: 3 attempts * (180 + 10 kill-grace)s + 2 cleanups *
-          # (5 + 5*2 + 30+10 + 10)s = 570 + 130 = 700s, under the 780s
-          # (13-minute) step cap.
-          echo 'Acquire::http::Timeout "30"; Acquire::https::Timeout "30"; Acquire::Retries "3";' \
-            | sudo tee /etc/apt/apt.conf.d/99-ci-fetch-timeouts >/dev/null
-          # Keep downloaded .debs in a cacheable directory: the slow part of
-          # this step is fetching them from the runner's apt mirror.
-          mkdir -p "$HOME/playwright-apt-archives"
-          echo "Dir::Cache::archives \"$HOME/playwright-apt-archives\";" \
-            | sudo tee /etc/apt/apt.conf.d/99-ci-apt-archives >/dev/null
-          for i in 1 2 3; do
-            timeout -k 10 180 npx playwright install --with-deps chromium && break
-            echo "playwright install attempt $i failed"
-            [ "$i" = 3 ] && exit 1
-            # A stalled regional mirror (azure, ec2) stays stalled for the retries, so fall back to archive.ubuntu.com.
-            sudo sed -i '/[a-z0-9]\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
-            sudo pkill -TERM -x apt-get || true
-            sudo pkill -TERM -x dpkg || true
-            sleep 5
-            sudo pkill -KILL -x apt-get || true
-            sudo pkill -KILL -x dpkg || true
-            for _ in 1 2 3 4 5; do
-              pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
-              sleep 2
-            done
-            sudo timeout -k 10 30 dpkg --configure -a || true
-            sleep 10
-          done
-
-      - name: Save Playwright browsers and apt packages
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/playwright-apt-archives/*.deb
-          key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
+      - uses: ./.github/actions/setup-browser
 
       - name: Run E2E tests
         run: npx playwright test
@@ -2777,129 +2677,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
-      # The recipe below mirrors the nightly e2e-test job above — same .env
-      # shape, same compose boot, same toolchain — only the spec set differs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Create .env file
-        run: |
-          cp .env.example .env
-          # Override the dev defaults with CI-distinct values. JWT_SECRET_KEY must
-          # be ≥ 32 chars to satisfy the Settings validator (backend/app/core/config.py).
-          sed -i -E 's|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=geolens_dev|' .env
-          sed -i -E 's|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=e2e-test-secret-key-padding-32chars-min|' .env
-          sed -i -E 's|^GEOLENS_ADMIN_PASSWORD=.*|GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password|' .env
-          echo "DATABASE_SSL_MODE=disable" >> .env
-
-      - name: Export admin credentials for E2E
-        run: |
-          echo "GEOLENS_ADMIN_USERNAME=admin" >> $GITHUB_ENV
-          echo "GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password" >> $GITHUB_ENV
-
-      - name: Start services
-        run: docker compose up -d --wait --wait-timeout 120
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        # Same npm-ci-stall settings as License Check
-        # (frontend)'s Install step, applied here for consistency —
-        # any job restoring the npm cache and then fetching from the
-        # registry can hit the same registry stall.
-        env:
-          NPM_CONFIG_FETCH_TIMEOUT: "30000"
-          NPM_CONFIG_FETCH_RETRIES: "2"
-          NPM_CONFIG_LOGLEVEL: http
-        run: npm ci
-
-      - name: Resolve Playwright version
-        id: playwright-version
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Playwright browsers and apt packages
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/playwright-apt-archives/*.deb
-          key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
-
-      - name: Install Playwright Browsers
-        timeout-minutes: 13
-        run: |
-          # playwright install-deps shells out to its own `apt-get update &&
-          # apt-get install` for font/library packages, with no timeout of
-          # its own (it has burned the full step cap). Three independent bounds, because
-          # apt's own Acquire::http::Timeout is a socket INACTIVITY timeout,
-          # not a minimum-transfer-rate one:
-          #   - a genuinely dead connection is caught by the apt.conf.d
-          #     write below.
-          #   - a connection that stays open but trickles a few KB/s never
-          #     goes inactive, so apt's timeout never fires (one run took
-          #     5m26s to fetch a 5.6 MB font package from a degraded
-          #     mirror). `timeout -k 10
-          #     180` bounds each attempt regardless of why it's slow.
-          #   - `timeout` only signals its DIRECT child; the real apt-get is
-          #     a grandchild (npx -> node -> sudo -> sh -c -> apt-get) that
-          #     sudo places outside its reach, so a cut attempt leaves
-          #     apt-get running and holding the dpkg lock (retry
-          #     attempts then died instantly with "Could not get
-          #     lock /var/lib/dpkg/lock-frontend. It is held by process
-          #     12362 (apt-get)"). Kill it and wait for it to actually exit
-          #     before retrying. psmisc (fuser) is not confirmed installed
-          #     on this runner image (no hit searching actions/runner-images'
-          #     build scripts), so poll with pgrep/pkill (procps — confirmed
-          #     present on the base Ubuntu 24.04 image, and already relied
-          #     on below) instead of fuser.
-          #
-          # The cleanup's own `dpkg --configure -a` is timeout-wrapped too,
-          # for the same reason: an unbounded maintainer script there could
-          # eat the rest of the step cap.
-          #
-          # Worst case: 3 attempts * (180 + 10 kill-grace)s + 2 cleanups *
-          # (5 + 5*2 + 30+10 + 10)s = 570 + 130 = 700s, under the 780s
-          # (13-minute) step cap.
-          echo 'Acquire::http::Timeout "30"; Acquire::https::Timeout "30"; Acquire::Retries "3";' \
-            | sudo tee /etc/apt/apt.conf.d/99-ci-fetch-timeouts >/dev/null
-          # Keep downloaded .debs in a cacheable directory: the slow part of
-          # this step is fetching them from the runner's apt mirror.
-          mkdir -p "$HOME/playwright-apt-archives"
-          echo "Dir::Cache::archives \"$HOME/playwright-apt-archives\";" \
-            | sudo tee /etc/apt/apt.conf.d/99-ci-apt-archives >/dev/null
-          for i in 1 2 3; do
-            timeout -k 10 180 npx playwright install --with-deps chromium && break
-            echo "playwright install attempt $i failed"
-            [ "$i" = 3 ] && exit 1
-            # A stalled regional mirror (azure, ec2) stays stalled for the retries, so fall back to archive.ubuntu.com.
-            sudo sed -i '/[a-z0-9]\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
-            sudo pkill -TERM -x apt-get || true
-            sudo pkill -TERM -x dpkg || true
-            sleep 5
-            sudo pkill -KILL -x apt-get || true
-            sudo pkill -KILL -x dpkg || true
-            for _ in 1 2 3 4 5; do
-              pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
-              sleep 2
-            done
-            sudo timeout -k 10 30 dpkg --configure -a || true
-            sleep 10
-          done
-
-      - name: Save Playwright browsers and apt packages
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/playwright-apt-archives/*.deb
-          key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
+      - uses: ./.github/actions/setup-browser
 
       - name: Run core E2E smoke suite
         run: npm run e2e:smoke:core
@@ -3106,148 +2888,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create .env file
-        run: |
-          cp .env.example .env
-          sed -i -E 's|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=geolens_dev|' .env
-          sed -i -E 's|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=e2e-test-secret-key-padding-32chars-min|' .env
-          sed -i -E 's|^GEOLENS_ADMIN_PASSWORD=.*|GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password|' .env
-          echo "DATABASE_SSL_MODE=disable" >> .env
+      - uses: ./.github/actions/setup-browser
 
-      - name: Export admin credentials for E2E
-        run: |
-          echo "GEOLENS_ADMIN_USERNAME=admin" >> $GITHUB_ENV
-          echo "GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password" >> $GITHUB_ENV
-
-      - name: Start services
-        run: docker compose up -d --wait --wait-timeout 120
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        # Same npm-ci-stall settings as License Check
-        # (frontend)'s Install step, applied here for consistency —
-        # any job restoring the npm cache and then fetching from the
-        # registry can hit the same registry stall.
-        env:
-          NPM_CONFIG_FETCH_TIMEOUT: "30000"
-          NPM_CONFIG_FETCH_RETRIES: "2"
-          NPM_CONFIG_LOGLEVEL: http
-        run: npm ci
-
-      - name: Resolve Playwright version
-        id: playwright-version
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Playwright browsers and apt packages
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/playwright-apt-archives/*.deb
-          key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
-
-      - name: Install Playwright Browsers
-        timeout-minutes: 13
-        run: |
-          # playwright install-deps shells out to its own `apt-get update &&
-          # apt-get install` for font/library packages, with no timeout of
-          # its own (it has burned the full step cap). Three independent bounds, because
-          # apt's own Acquire::http::Timeout is a socket INACTIVITY timeout,
-          # not a minimum-transfer-rate one:
-          #   - a genuinely dead connection is caught by the apt.conf.d
-          #     write below.
-          #   - a connection that stays open but trickles a few KB/s never
-          #     goes inactive, so apt's timeout never fires (one run took
-          #     5m26s to fetch a 5.6 MB font package from a degraded
-          #     mirror). `timeout -k 10
-          #     180` bounds each attempt regardless of why it's slow.
-          #   - `timeout` only signals its DIRECT child; the real apt-get is
-          #     a grandchild (npx -> node -> sudo -> sh -c -> apt-get) that
-          #     sudo places outside its reach, so a cut attempt leaves
-          #     apt-get running and holding the dpkg lock (retry
-          #     attempts then died instantly with "Could not get
-          #     lock /var/lib/dpkg/lock-frontend. It is held by process
-          #     12362 (apt-get)"). Kill it and wait for it to actually exit
-          #     before retrying. psmisc (fuser) is not confirmed installed
-          #     on this runner image (no hit searching actions/runner-images'
-          #     build scripts), so poll with pgrep/pkill (procps — confirmed
-          #     present on the base Ubuntu 24.04 image, and already relied
-          #     on below) instead of fuser.
-          #
-          # The cleanup's own `dpkg --configure -a` is timeout-wrapped too,
-          # for the same reason: an unbounded maintainer script there could
-          # eat the rest of the step cap.
-          #
-          # Worst case: 3 attempts * (180 + 10 kill-grace)s + 2 cleanups *
-          # (5 + 5*2 + 30+10 + 10)s = 570 + 130 = 700s, under the 780s
-          # (13-minute) step cap.
-          echo 'Acquire::http::Timeout "30"; Acquire::https::Timeout "30"; Acquire::Retries "3";' \
-            | sudo tee /etc/apt/apt.conf.d/99-ci-fetch-timeouts >/dev/null
-          # Keep downloaded .debs in a cacheable directory: the slow part of
-          # this step is fetching them from the runner's apt mirror.
-          mkdir -p "$HOME/playwright-apt-archives"
-          echo "Dir::Cache::archives \"$HOME/playwright-apt-archives\";" \
-            | sudo tee /etc/apt/apt.conf.d/99-ci-apt-archives >/dev/null
-          for i in 1 2 3; do
-            timeout -k 10 180 npx playwright install --with-deps chromium && break
-            echo "playwright install attempt $i failed"
-            [ "$i" = 3 ] && exit 1
-            # A stalled regional mirror (azure, ec2) stays stalled for the retries, so fall back to archive.ubuntu.com.
-            sudo sed -i '/[a-z0-9]\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt 2>/dev/null || true
-            sudo pkill -TERM -x apt-get || true
-            sudo pkill -TERM -x dpkg || true
-            sleep 5
-            sudo pkill -KILL -x apt-get || true
-            sudo pkill -KILL -x dpkg || true
-            for _ in 1 2 3 4 5; do
-              pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
-              sleep 2
-            done
-            sudo timeout -k 10 30 dpkg --configure -a || true
-            sleep 10
-          done
-
-      # A run that hits this job's 15-minute cap with the log frozen at
-      # "Running 68 tests using 1 worker" gets every step marked "cancelled",
-      # which the two upload steps below (correctly) skip via !cancelled(), so
-      # the ejected queue run would leave no report to look at. playwright.config.ts's CI
-      # reporter set ([github, html, json]) writes only at the end, so
-      # nothing streams to the log while a run is in progress; --reporter
-      # here is scoped to this invocation only (CLI --reporter replaces,
-      # rather than merges with, the config value) and keeps `html` so the
-      # report-upload step still has something to upload, while adding
-      # `line` for a per-test line as each test finishes.
-      #
-      # --timeout makes this job's per-test default explicit rather than
-      # inherited from playwright.config.ts (60_000ms there today). Measured
-      # on the two passing runs above, the step itself took 4m11s/4m29s for
-      # 68 tests (~3.8s/test average), so 60s leaves ~15x headroom on a
-      # normal test; the one test that legitimately needs more (the
-      # beforeAll hook in accessibility.spec.ts, which calls
-      # test.setTimeout(120_000) for its own seeding) already overrides its
-      # own timeout and is unaffected by this default.
-      #
-      # --global-timeout turns a real hang into a Playwright-reported
-      # failure (named test + stack, and a report artifact) instead of a
-      # GitHub cancellation. 480s (8 min) is ~1.8x the ~4.5-minute normal
-      # run and leaves several minutes of this job's 15-minute cap for the
-      # steps before and after (checkout/env/compose-up/npm-ci/browser-
-      # install ran in 2m45s-4m29s across the two measured passing runs).
-      - name: Save Playwright browsers and apt packages
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/playwright-apt-archives/*.deb
-          key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
-
+      # Stream progress before the final report and leave time for uploads
+      # and teardown within the job's 15-minute limit.
       - name: Run accessibility tests
         run: >-
           npx playwright test e2e/accessibility.spec.ts e2e/keyboard-nav.spec.ts

@@ -104,8 +104,13 @@ def test_license_tool_is_locked_and_never_resolved_by_npx():
 
 
 def test_external_actions_and_reusable_workflows_use_full_commit_ids():
-    for path in WORKFLOWS.glob("*.y*ml"):
-        for job in yaml.safe_load(path.read_text())["jobs"].values():
+    for path in [
+        *WORKFLOWS.glob("*.y*ml"),
+        *(ROOT / ".github/actions").glob("*/action.y*ml"),
+    ]:
+        doc = yaml.safe_load(path.read_text())
+        jobs = doc["jobs"].values() if "jobs" in doc else [doc["runs"]]
+        for job in jobs:
             for step in (job, *job.get("steps", [])):
                 action = step.get("uses")
                 if action and not action.startswith("./"):

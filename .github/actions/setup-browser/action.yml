@@ -1,0 +1,69 @@
+name: Set up browser tests
+description: Start the Compose stack and install the locked Playwright Chromium build
+runs:
+  using: composite
+  steps:
+    - name: Configure the test stack
+      shell: bash
+      run: |
+        pg=$(openssl rand -hex 16)
+        jwt=$(openssl rand -hex 32)
+        admin=$(openssl rand -hex 16)
+        for value in "$pg" "$jwt" "$admin"; do
+          echo "::add-mask::$value"
+        done
+        sed -E \
+          -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$pg|" \
+          -e "s|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=$jwt|" \
+          -e "s|^GEOLENS_ADMIN_PASSWORD=.*|GEOLENS_ADMIN_PASSWORD=$admin|" \
+          .env.example > .env
+        echo "DATABASE_SSL_MODE=disable" >> .env
+        {
+          echo "GEOLENS_ADMIN_USERNAME=admin"
+          echo "GEOLENS_ADMIN_PASSWORD=$admin"
+        } >> "$GITHUB_ENV"
+
+    - name: Start services
+      shell: bash
+      run: docker compose up -d --wait --wait-timeout 120
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: package-lock.json
+
+    - name: Install dependencies
+      env:
+        NPM_CONFIG_FETCH_TIMEOUT: "30000"
+        NPM_CONFIG_FETCH_RETRIES: "2"
+        NPM_CONFIG_LOGLEVEL: http
+      shell: bash
+      run: npm ci
+
+    - name: Resolve Playwright version
+      id: playwright-version
+      shell: bash
+      run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Playwright browsers and apt packages
+      id: playwright-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/playwright-apt-archives/*.deb
+        key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}
+
+    - name: Install Playwright Browsers
+      shell: bash
+      run: timeout -k 10 780 bash "$GITHUB_ACTION_PATH/install-browsers.sh"
+
+    - name: Save Playwright browsers and apt packages
+      if: steps.playwright-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/playwright-apt-archives/*.deb
+        key: playwright-${{ runner.os }}-ubuntu-26.04-${{ steps.playwright-version.outputs.version }}

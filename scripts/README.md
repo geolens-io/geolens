@@ -143,7 +143,7 @@ Wired into the `Makefile` / `package.json`, not run by operators directly:
 | `check_env_doc_drift.py` | Keep Settings, Compose, the installer and `.env.example` aligned (`make env-doc-check`) |
 | `check_suppressed_alerts.py` | Dismiss open CodeQL alerts that are suppressed in source and fail if a dismissal fails (CodeQL workflow) |
 | `check-readme-assets.mjs` | Pin the size of every committed README image in `.github/assets/` (`npm run check:readme-assets`) |
-| `ci_backend_shards.py` | Print the backend test files for one CI shard from `ci_backend_timings.json`; `--timings` refreshes that file from JUnit reports |
+| `ci_backend_shards.py` | List the files in one backend shard. Pass all four JUnit reports from each of several successful merge groups to `--timings` to refresh `ci_backend_timings.json` with median file durations. |
 | `fix_sdk_anonymous_client.py` | Widen the generated Python SDK's client type for operations that allow anonymous access (`make sdks`) |
 | `fix_sdk_optional_body.py` | Fix the generated Python SDK's handling of an omitted optional request body (`make sdks`) |
 | `audit_python.py` | Check licenses and advisories against the same Python production export in the dependency workflow |

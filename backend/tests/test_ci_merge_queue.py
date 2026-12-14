@@ -1,37 +1,7 @@
-"""A merge-queue run must actually run the gates it reports on.
+"""CI OK rejects a skipped dependency in the merge queue.
 
-`ci-ok` counts a SKIPPED dependency as a pass. That is right for a
-path-filtered pull request and wrong in the merge queue, where a skip means
-"never ran against this candidate merge". Twelve jobs were gated on
-``needs.changes.outputs.X == 'true' || github.event_name == 'push'``, and a
-``merge_group`` event matches neither ``push`` nor ``pull_request``, so
-enabling the queue without touching those conditionals would have produced a
-green `CI OK` on a run that tested nothing.
-
-The fix is that every job feeding `ci-ok` runs on ``merge_group``. That is an
-invariant about a YAML file, which nothing enforces, so it is asserted here:
-add a job to the aggregator without a ``merge_group`` clause and this fails
-instead of silently reopening the hole after the queue is switched on.
-
-Deliberately NOT asserted: that the queue is enabled. That is a
-repository-admin setting, not a file in this repo.
-
-Two GitHub behaviours this file depends on, both of which read the opposite
-way at a glance:
-
-- ``always()`` is a STATUS check, not an event gate. It means "run even if
-  the jobs I need failed or were cancelled" and says nothing about which
-  event triggered the run. ``always() && <clause>`` still evaluates
-  ``<clause>``, so ``e2e-test`` and ``accessibility`` — both written that
-  way with allowlists excluding ``merge_group`` — really do skip in the
-  queue.
-- ``if: ""`` is FALSY, and is not the same as omitting ``if:``. An empty or
-  whitespace-only condition evaluates false and the job skips, where a
-  missing ``if:`` key means no gate at all and the job runs. The natural
-  reading is that both mean "no condition"; only one does.
-
-Both are easy false all-clears in a predicate over this file, which is the
-argument for recording them here rather than in a commit message.
+Check job conditions independently so a new path filter cannot strand every
+queue entry. The runtime verdict is exercised in test_ci_job_selection.py.
 """
 
 import pathlib
@@ -180,8 +150,8 @@ def _runs_on_merge_group(job: dict) -> bool:
     need failed or were cancelled". It says nothing about which event triggered
     the run, and ``always() && <clause>`` still evaluates ``<clause>``. So it is
     stripped before looking at event context — treating its presence as "runs
-    everywhere" would report ``e2e-test`` and ``accessibility`` as running in
-    the queue when their event allowlists provably exclude it.
+    everywhere" would report ``e2e-test`` as running in the queue even though
+    its event allowlist excludes it.
 
     After stripping: nothing left means no gate at all, so the job runs.
     Otherwise the condition is split into top-level ``||`` disjuncts, and the
@@ -240,8 +210,7 @@ def test_every_required_gate_runs_in_the_queue():
         name for name in jobs["ci-ok"]["needs"] if not _runs_on_merge_group(jobs[name])
     ]
     assert not skipping, (
-        "these ci-ok dependencies would SKIP on a merge_group run, and ci-ok "
-        "counts a skip as a pass — the queue would merge them untested: "
+        "these ci-ok dependencies would skip and block every merge group: "
         f"{sorted(skipping)}. Add `|| github.event_name == 'merge_group'` to "
         "each one's `if:`."
     )

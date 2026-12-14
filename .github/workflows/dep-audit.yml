@@ -2,13 +2,13 @@ name: Dependency audit
 
 # The weekly run also checks unchanged dependencies for new advisories.
 on:
-  pull_request:
-    branches: [main]
+  workflow_call:
   schedule:
     - cron: "0 8 * * 1" # Monday 08:00 UTC
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A called workflow inherits the caller's workflow name. Keep its group distinct.
+  group: dep-audit-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:

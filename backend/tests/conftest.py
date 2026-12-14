@@ -1683,9 +1683,12 @@ def _skip_if_db_unavailable(request):
     pytest.skip(f"Postgres unreachable: {_db_unavailable_reason}")
 
 
-def _reraise_if_saturated(error: SQLAlchemyError) -> None:
-    """Re-raise ``error`` when the server refused a connection as "too many clients already"."""
-    if "too many clients already" in str(error).lower():
+def _check_setup_error(error: SQLAlchemyError) -> None:
+    """Fail integration workers on any setup error and all runs on saturation."""
+    if (
+        os.environ.get("GEOLENS_REQUIRE_TEST_DB") == "1"
+        or "too many clients already" in str(error).lower()
+    ):
         raise error
 
 
@@ -1754,10 +1757,8 @@ def _test_db_lifecycle():
     Uses sync SQLAlchemy because CREATE/DROP DATABASE require AUTOCOMMIT
     isolation which is simpler with the synchronous driver.
 
-    When the database host is unreachable (e.g. a pure unit-test run outside
-    Docker), DB setup is skipped and `_db_unavailable_reason` is recorded;
-    `_skip_if_db_unavailable` then skips the DB-backed tests individually and
-    everything else runs normally.
+    Integration workers require a working database. Offline runs can still
+    execute pure tests when the host is unreachable.
     """
     # geolens_admin_username has no default (app/core/config.py) and this
     # fixture seeds the ONE fixture admin user under whatever it resolves to
@@ -1790,8 +1791,6 @@ def _test_db_lifecycle():
     init_lock = ExitStack()
     try:
         # --- Setup: create test database ---
-        # Saturation is retried and then fails setup, so a worker never runs
-        # without its database; an unreachable host skips only DB-backed tests.
         quoted_db_name = _quote_database_identifier(db_name)
 
         # One worker is enough, and spares the server a burst of identical scans.
@@ -1807,16 +1806,7 @@ def _test_db_lifecycle():
             _create_test_db_with_retry(_open_dev_engine, quoted_db_name)
             should_drop_db = True
         except OperationalError as e:
-            err_msg = str(e).lower()
-            if "too many clients already" in err_msg:
-                # Retry budget exhausted: fail loudly so CI surfaces the real
-                # saturation, instead of masking it as 407 downstream
-                # InvalidCatalogNameError on this worker's tests.
-                raise
-            # Truly unreachable host (DNS failure, refused connection, auth
-            # error, etc.). Record it and hand control back: the per-test
-            # `_skip_if_db_unavailable` fixture skips only the DB-backed tests,
-            # so pure unit-test runs outside Docker still execute.
+            _check_setup_error(e)
             _db_unavailable_reason = str(e)
             yield
             return
@@ -1887,7 +1877,7 @@ def _test_db_lifecycle():
                 conn.commit()
         except SQLAlchemyError as e:
             test_engine_sync.dispose()
-            _reraise_if_saturated(e)
+            _check_setup_error(e)
             # DB is reachable but missing required extensions (for example pgvector).
             # Let DB-light tests run; DB-backed tests will fail when they request DB fixtures.
             init_lock.close()
