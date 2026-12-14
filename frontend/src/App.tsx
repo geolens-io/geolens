@@ -63,10 +63,11 @@ const ImportPage = lazy(loadImportPage);
 const loadMapsPage = () =>
   import('./pages/MapsPage').then(m => ({ default: m.MapsPage }));
 const MapsPage = lazy(loadMapsPage);
-const loadMapViewerGate = () =>
-  Promise.all([import('./pages/MapViewerGate'), import('maplibre-gl')]).then(
-    ([m]) => ({ default: m.MapViewerGate }),
-  );
+const loadMapViewerGate = () => {
+  // Start the vendor download without blocking the gate's access request.
+  void import('maplibre-gl').catch(() => {});
+  return import('./pages/MapViewerGate').then((m) => ({ default: m.MapViewerGate }));
+};
 const MapViewerGate = lazy(loadMapViewerGate);
 const loadStoryPage = () =>
   import('./pages/StoryPage').then(m => ({ default: m.StoryPage }));

@@ -901,6 +901,7 @@
   },
   "map": {
     "ariaLabel": "Mapa del conjunto de datos",
+    "basemapUnavailable": "Mapa base no disponible. Se muestran los datos sin mapa base.",
     "changeBasemap": "Cambiar mapa base",
     "deleteFeatureTitle": "Eliminar elemento",
     "deleteFeatureDescription": "¿Eliminar este elemento? No se puede deshacer.",

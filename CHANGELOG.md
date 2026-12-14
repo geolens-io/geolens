@@ -41,6 +41,11 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Maps wait for the site's basemap settings before contacting a provider.
+  When a provider is missing or its style fails to load, data layers still
+  appear against a blank background. Readers can retry the basemap.
+- Signed-in readers start loading the map viewer during the access check.
+  Maps with many distinct sources spend less time preparing tile requests.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

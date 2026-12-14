@@ -1,3 +1,4 @@
+import type { StyleSpecification } from 'maplibre-gl';
 import { useEffect } from 'react';
 import { act, render, screen } from '@/test/test-utils';
 import { changeTestLanguage } from '@/test/i18n';
@@ -9,7 +10,8 @@ import { BboxMapPicker } from '../BboxMapPicker';
 // unlabeled region with no test noticing.
 
 vi.mock('@vis.gl/react-maplibre', () => ({
-  Map: ({ children, onLoad, locale }: { children?: React.ReactNode; onLoad?: (e: { target: unknown }) => void; locale?: Record<string, string> }) => {
+  Map: ({ children, onLoad, locale, transformStyle }: { transformStyle?: typeof draw.transformStyle; children?: React.ReactNode; onLoad?: (e: { target: unknown }) => void; locale?: Record<string, string> }) => {
+    draw.transformStyle = transformStyle;
     useEffect(() => {
       onLoad?.({ target: {} });
     }, [onLoad]);
@@ -20,6 +22,7 @@ vi.mock('@vis.gl/react-maplibre', () => ({
 const draw = vi.hoisted(() => ({
   finish: undefined as undefined | ((id: string) => void),
   ring: [] as number[][],
+  transformStyle: undefined as undefined | ((prev: StyleSpecification, next: StyleSpecification) => StyleSpecification),
 }));
 
 vi.mock('terra-draw', () => ({
@@ -83,4 +86,23 @@ describe('BboxMapPicker — map locale', () => {
     const locale = JSON.parse(screen.getByTestId('mapgl').dataset.locale ?? 'null');
     expect(locale['NavigationControl.ZoomIn']).toBe('Zoom avant');
   });
+});
+
+it('keeps the drawing above a late basemap without carrying over old provider sources', () => {
+  render(<BboxMapPicker onBboxSelected={vi.fn()} />);
+  const previous: StyleSpecification = {
+    version: 8,
+    sources: {
+      'td-polygon': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+      streets: { type: 'vector', url: '/streets.json' },
+    },
+    layers: [
+      { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'roads' },
+      { id: 'td-polygon', type: 'fill', source: 'td-polygon' },
+    ],
+  };
+  const next: StyleSpecification = { version: 8, sources: {}, layers: [{ id: 'background', type: 'background' }] };
+  const merged = draw.transformStyle?.(previous, next);
+  expect(merged?.layers.map((layer) => layer.id)).toEqual(['background', 'td-polygon']);
+  expect(merged?.sources).toEqual({ 'td-polygon': previous.sources['td-polygon'] });
 });

@@ -6,7 +6,9 @@ import { ErrorState } from '@/components/layout/ErrorState';
 import { AppErrorBoundary } from '@/components/error';
 import { ApiError } from '@/api/client';
 import { MapUnavailableState } from '@/components/map/MapUnavailableState';
-import { useMapAccess } from '@/hooks/use-maps';
+import { useQueryClient } from '@tanstack/react-query';
+import { mapDetailQuery, useMapAccess } from '@/hooks/use-maps';
+import { viewerTokenQuery } from '@/components/viewer/hooks/use-viewer-tokens';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useTranslation } from 'react-i18next';
 
@@ -68,18 +70,34 @@ export function MapViewerGate() {
       : null,
   );
 
-  // React.lazy() fires its import() only at first render of <MapBuilderPage/>,
-  // so on the likely-editor path the chunk download would serialize BEHIND the
-  // /map-access round trip (the shape App.tsx works around for this gate).
-  // Start it in parallel when the editor branch is likely; a wrong guess still
-  // renders the right branch once accessQuery resolves, minus the head start.
-  // Viewers (editorFallback false) never trigger it, so public viewers never
-  // download editor code.
+  // Warm code only during the access check. A failed import is handled
+  // by the selected route's lazy component and error boundary.
+  const preview = searchParams.get('preview') === 'viewer';
   useEffect(() => {
-    if (hasToken && editorFallback) {
-      void import('./MapBuilderPage');
+    if (hasToken && editorFallback && !preview) {
+      void import('./MapBuilderPage').catch(() => {});
+    } else if (shouldCheckAccess) {
+      void import('./PublicMapViewerPage').catch(() => {});
+      void import('@/components/viewer/ViewerMap').catch(() => {});
     }
-  }, [hasToken, editorFallback]);
+  }, [hasToken, editorFallback, preview, shouldCheckAccess]);
+
+  // Both queries use the mounted viewer's keys. Never warm a protected
+  // request from stale access data after a failed or pending recheck.
+  const queryClient = useQueryClient();
+  const authorizedViewer = shouldCheckAccess && accessQuery.isSuccess && !accessQuery.isFetching
+    && accessQuery.data?.can_view && (!accessQuery.data.can_edit || preview);
+  useEffect(() => {
+    if (!id || !authorizedViewer) return;
+    let active = true;
+    const epoch = useAuthStore.getState().sessionEpoch;
+    void queryClient.fetchQuery(mapDetailQuery(id)).then((map) => {
+      if (!active || useAuthStore.getState().sessionEpoch !== epoch || map.dashboard_config?.map_hidden) return;
+      const tokens = viewerTokenQuery(map.layers);
+      if (tokens.enabled) void queryClient.prefetchQuery(tokens);
+    }, () => { /* The mounted map query owns error presentation. */ });
+    return () => { active = false; };
+  }, [authorizedViewer, id, queryClient, user?.id]);
 
   if (hasToken && !user) {
     return <LoadingState />;
@@ -110,7 +128,7 @@ export function MapViewerGate() {
   const canEdit = shouldCheckAccess
     ? accessQuery.data?.can_edit === true
     : editorFallback;
-  const previewAsViewer = canEdit && searchParams.get('preview') === 'viewer';
+  const previewAsViewer = canEdit && preview;
 
   return (
     <AppErrorBoundary>

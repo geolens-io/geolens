@@ -1,164 +1,99 @@
-// Shared remote-basemap-style fetch path for BuilderMap and
-// ViewerMap. Pins the parameterized divergence: the viewer falls back to the
-// raw style URL on fetch failure; the builder keeps the placeholder and
-// surfaces a notice via onFetchError.
-import { renderHook, waitFor } from '@testing-library/react';
-import type { RefObject } from 'react';
-import type { Map as MaplibreMap, StyleSpecification } from 'maplibre-gl';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { StyleSpecification } from 'maplibre-gl';
 import { useRemoteBasemapStyle } from '../use-remote-basemap-style';
 
-vi.mock('@/components/builder/map-sync', () => ({
-  clearTerrainForStyleSwap: vi.fn(),
-}));
+const preset = {
+  id: 'preset',
+  label: 'Preset',
+  url: 'https://tiles.example.test/styles/positron',
+  enabled: true,
+  is_preset: true,
+};
 
-import { clearTerrainForStyleSwap } from '@/components/builder/map-sync';
-
-const REMOTE_URL = 'https://tiles.openfreemap.org/styles/positron';
-const REMOTE_STYLE: StyleSpecification = {
+const style: StyleSpecification = {
   version: 8,
   sources: {},
   layers: [{ id: 'water', type: 'background' }],
 };
 
-const mapRef = { current: null } as RefObject<MaplibreMap | null>;
-
-function isPlaceholder(style: string | StyleSpecification): boolean {
-  return typeof style !== 'string'
-    && style.layers.length === 1
-    && style.layers[0].id === 'background';
-}
-
 describe('useRemoteBasemapStyle', () => {
   const fetchMock = vi.fn();
 
   beforeEach(() => {
-    vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
-    mapRef.current = null;
+    vi.stubGlobal('fetch', fetchMock);
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
-  });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it('passes inline styles through without fetching', () => {
-    const inline: StyleSpecification = { version: 8, sources: {}, layers: [] };
-    const { result } = renderHook(() => useRemoteBasemapStyle({
-      styleValue: inline,
-      mapRef,
-      logLabel: 'Test',
-    }));
-    expect(result.current).toBe(inline);
+  it('keeps inline raster attribution and bundled glyphs without fetching style JSON', () => {
+    const entry = { ...preset, url: '/{z}/{x}/{y}.png', attribution: 'Local tiles' };
+    const { result } = renderHook(() => useRemoteBasemapStyle({ entry }));
+    expect(result.current.mapStyle.sources.basemap).toMatchObject({ attribution: 'Local tiles' });
+    expect(result.current.mapStyle.glyphs).toContain(window.location.origin);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('passes non-/styles/ URLs through without fetching (carto fallback shape)', () => {
-    const url = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-    const { result } = renderHook(() => useRemoteBasemapStyle({
-      styleValue: url,
-      mapRef,
-      logLabel: 'Test',
-    }));
-    expect(result.current).toBe(url);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('shows the placeholder, then the sanitized remote style, and fires callbacks', async () => {
+  it('shows bundled glyphs from the first render, then sanitizes the preset and fires callbacks', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: () => Promise.resolve(REMOTE_STYLE),
+      json: async () => ({
+        ...style,
+        sources: { area: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } } },
+        layers: [{ id: 'fill', type: 'fill', source: 'area', paint: { 'fill-pattern': 'wood-pattern' } }],
+      }),
     });
     const onFetchStart = vi.fn();
     const onFetchSuccess = vi.fn();
-    const { result } = renderHook(() => useRemoteBasemapStyle({
-      styleValue: REMOTE_URL,
-      mapRef,
-      logLabel: 'Test',
-      onFetchStart,
-      onFetchSuccess,
-    }));
-
-    expect(isPlaceholder(result.current)).toBe(true);
+    const renders: StyleSpecification[] = [];
+    const { result } = renderHook(() => {
+      const state = useRemoteBasemapStyle({ entry: preset, onFetchStart, onFetchSuccess });
+      renders.push(state.mapStyle);
+      return state;
+    });
+    expect(renders[0].glyphs).toContain(window.location.origin);
     expect(onFetchStart).toHaveBeenCalledTimes(1);
-
-    await waitFor(() => {
-      expect(onFetchSuccess).toHaveBeenCalledTimes(1);
-    });
-    expect(typeof result.current).not.toBe('string');
-    expect((result.current as StyleSpecification).layers.some((l) => l.id === 'water')).toBe(true);
-  });
-
-  it('falls back to the raw URL on failure when fallbackToRawUrlOnError is set (viewer behavior)', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 502 });
-    const { result } = renderHook(() => useRemoteBasemapStyle({
-      styleValue: REMOTE_URL,
-      mapRef,
-      logLabel: 'Test',
-      fallbackToRawUrlOnError: true,
-    }));
-
-    await waitFor(() => {
-      expect(result.current).toBe(REMOTE_URL);
-    });
-  });
-
-  it('keeps the placeholder and calls onFetchError on failure by default (builder behavior)', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 502 });
-    const onFetchError = vi.fn();
-    const { result } = renderHook(() => useRemoteBasemapStyle({
-      styleValue: REMOTE_URL,
-      mapRef,
-      logLabel: 'Test',
-      onFetchError,
-    }));
-
-    await waitFor(() => {
-      expect(onFetchError).toHaveBeenCalledTimes(1);
-    });
-    expect(isPlaceholder(result.current)).toBe(true);
-  });
-
-  it('clears terrain on the current map before a style swap', () => {
-    const fakeMap = {} as MaplibreMap;
-    mapRef.current = fakeMap;
-    const inline: StyleSpecification = { version: 8, sources: {}, layers: [] };
-    renderHook(() => useRemoteBasemapStyle({
-      styleValue: inline,
-      mapRef,
-      logLabel: 'Test',
-    }));
-    expect(clearTerrainForStyleSwap).toHaveBeenCalledWith(fakeMap);
+    await waitFor(() => expect(onFetchSuccess).toHaveBeenCalledTimes(1));
+    expect(result.current.mapStyle.layers[0]).toMatchObject({ id: 'fill', paint: {} });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it.each([
-    ['the sanitized style', { ok: true, json: () => Promise.resolve(REMOTE_STYLE) }],
-    ['the raw URL fallback', { ok: false, status: 502 }],
-  ])('clears terrain on a map that loaded mid-fetch before swapping in %s', async (_label, response) => {
+    { version: 8 },
+    { ...style, layers: [{ id: 'bad', type: 'fill', source: 'missing' }] },
+  ])('keeps the local style when MapLibre cannot load %j', async (invalid) => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => invalid });
+    const { result } = renderHook(() => useRemoteBasemapStyle({ entry: preset }));
+    const blank = result.current.mapStyle;
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(result.current.mapStyle).toBe(blank);
+  });
+
+  it('clears terrain before swapping in a style that arrives after the map loads', async () => {
     let resolveFetch: (value: unknown) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((resolve) => { resolveFetch = resolve; }));
-    const { result } = renderHook(() => useRemoteBasemapStyle({
-      styleValue: REMOTE_URL,
-      mapRef,
-      logLabel: 'Test',
-      fallbackToRawUrlOnError: true,
-    }));
-    expect(clearTerrainForStyleSwap).not.toHaveBeenCalled();
+    const beforeSwap = vi.fn();
+    const { result } = renderHook(() => useRemoteBasemapStyle({ entry: preset, beforeSwap }));
+    expect(beforeSwap).not.toHaveBeenCalled();
+    const blank = result.current.mapStyle;
+    beforeSwap.mockImplementation(() => expect(result.current.mapStyle).toBe(blank));
+    resolveFetch({ ok: true, json: async () => style });
+    await waitFor(() => expect(result.current.mapStyle).toEqual(style));
+    expect(beforeSwap).toHaveBeenCalledTimes(1);
+  });
 
-    // The map loads the placeholder and turns terrain on while the fetch is in flight.
-    const fakeMap = {} as MaplibreMap;
-    mapRef.current = fakeMap;
-    const styleAtClear: Array<string | StyleSpecification> = [];
-    vi.mocked(clearTerrainForStyleSwap).mockImplementation(() => {
-      styleAtClear.push(result.current);
-    });
-    resolveFetch(response);
-
-    await waitFor(() => {
-      expect(isPlaceholder(result.current)).toBe(false);
-    });
-    expect(clearTerrainForStyleSwap).toHaveBeenCalledTimes(1);
-    expect(clearTerrainForStyleSwap).toHaveBeenCalledWith(fakeMap);
-    expect(isPlaceholder(styleAtClear[0])).toBe(true);
+  it('aborts a removed provider and ignores its late response', async () => {
+    let resolveFetch: (value: unknown) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { resolveFetch = resolve; }));
+    const { result, rerender } = renderHook(
+      (enabled) => useRemoteBasemapStyle({ entry: { ...preset, enabled } }),
+      { initialProps: true },
+    );
+    const blank = result.current.mapStyle;
+    rerender(false);
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => resolveFetch({ ok: true, json: async () => style }));
+    expect(result.current.mapStyle).toBe(blank);
+    expect(result.current.failed).toBe(false);
   });
 });

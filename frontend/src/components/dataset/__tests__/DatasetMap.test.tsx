@@ -1,6 +1,6 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import { toast } from 'sonner';
-import { render, screen, fireEvent, act, within } from '@/test/test-utils';
+import { render, screen, fireEvent, act, within, waitFor } from '@/test/test-utils';
 import type { BasemapEntry } from '@/api/settings';
 import { DatasetMap } from '@/components/dataset/DatasetMap';
 import { previewSourceId } from '@/components/maps/hooks/use-map-layers';
@@ -10,6 +10,7 @@ import { BLANK_BASEMAP_ID } from '@/lib/basemap-utils';
 // three camera/extent sites derive from the bbox prop alone, so recording the
 // props MapGL and Source receive is enough to pin all three.
 const mapSpy = vi.hoisted(() => ({
+  initialStyle: undefined as StyleSpecification | undefined,
   initialViewState: null as Record<string, unknown> | null,
   sourceData: null as { features: { geometry: { coordinates: number[][][][] } }[] } | null,
   bboxSourceAttribution: undefined as string | undefined,
@@ -73,13 +74,16 @@ vi.mock('@vis.gl/react-maplibre', async () => {
       children,
       interactive,
       initialViewState,
+      mapStyle,
       onLoad,
     }: {
       children?: React.ReactNode;
       interactive?: boolean;
+      mapStyle?: StyleSpecification;
       initialViewState?: Record<string, unknown>;
       onLoad?: (e: { target: unknown }) => void;
     }) => {
+      mapSpy.initialStyle = mapStyle;
       mapSpy.initialViewState = initialViewState ?? null;
       mapSpy.onLoad = onLoad ?? null;
       useEffect(() => {
@@ -2506,10 +2510,30 @@ describe('DatasetMap basemap switch', () => {
     (fakeMap.getStyle as ReturnType<typeof vi.fn>).mockReset();
   });
 
+  it('starts locally and installs a configured style that resolves before map load', async () => {
+    mapSpy.attachMapInstance = false;
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => NEXT_STYLE });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const { rerender } = render(<DatasetMap bbox={[0, 0, 1, 1]} tableName={null} geometryType={null} />);
+      expect(mapSpy.initialStyle?.glyphs).toContain(window.location.origin);
+      expect(fetch).not.toHaveBeenCalled();
+      basemapState.data = [{ id: 'local', url: '/local.json', label: 'Local', enabled: true, is_preset: false }];
+      rerender(<DatasetMap bbox={[0, 0, 1, 1]} tableName={null} geometryType={null} />);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      expect(fetch.mock.calls[0][0]).toBe('/local.json');
+      expect(fakeMap.setStyle).not.toHaveBeenCalled();
+      act(() => mapSpy.onLoad?.({ target: fakeMap }));
+      expect(fakeMap.setStyle).toHaveBeenCalledWith(NEXT_STYLE, expect.objectContaining({ transformStyle: expect.any(Function) }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   /** The style transform a vector dataset's preview hands setStyle when it switches to a blank basemap. */
   function switchTransform() {
-    basemapState.data = [{ id: 'blank', label: 'Blank', url: BLANK_BASEMAP_ID, enabled: true, is_preset: true }];
-    render(
+    basemapState.data = [{ id: 'local', label: 'Local', url: '/{z}/{x}/{y}.png', enabled: true, is_preset: false }];
+    const { rerender } = render(
       <DatasetMap
         bbox={[-10, -10, 10, 10]}
         tableName="cloud"
@@ -2517,6 +2541,10 @@ describe('DatasetMap basemap switch', () => {
         datasetId="dataset-1"
         recordType="vector_dataset"
       />,
+    );
+    basemapState.data = [{ id: 'blank', label: 'Blank', url: BLANK_BASEMAP_ID, enabled: true, is_preset: true }];
+    rerender(
+      <DatasetMap bbox={[-10, -10, 10, 10]} tableName="cloud" geometryType="Point" datasetId="dataset-1" recordType="vector_dataset" />,
     );
     const [, { transformStyle }] = (fakeMap.setStyle as ReturnType<typeof vi.fn>).mock.calls[0] as [
       unknown,

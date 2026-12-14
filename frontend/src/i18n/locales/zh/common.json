@@ -286,6 +286,7 @@
   },
   "map": {
     "ariaLabel": "数据集地图",
+    "basemapUnavailable": "底图不可用。当前仅显示数据。",
     "changeBasemap": "更改底图",
     "deleteFeatureTitle": "删除要素",
     "deleteFeatureDescription": "确定删除此要素？此操作无法撤销。",

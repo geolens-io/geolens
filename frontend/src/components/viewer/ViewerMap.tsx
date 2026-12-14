@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useCallback, useState, useMemo, memo, type ReactNode } from 'react';
+import { BasemapNotice } from '@/components/map/BasemapNotice';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Map as MapGL, NavigationControl, ScaleControl, FullscreenControl, AttributionControl, TerrainControl } from '@vis.gl/react-maplibre';
@@ -8,10 +9,7 @@ import { useMapLocale } from '@/hooks/use-map-locale';
 import {
   findBasemapById,
   makeStyleImageMissingResolver,
-  toMaplibreStyle,
-  resolveBasemapId,
   BLANK_BASEMAP_ID,
-  FALLBACK_BASEMAP_STYLE_URL,
 } from '@/lib/basemap-utils';
 import { buildTileTransformRequest, featureGid, isMvtSourceLayerConfigReady, isThirdPartyTileUrl, refreshRasterTileSources, resolveTileBaseUrl } from '@/lib/tile-utils';
 import { useMapSelectionStore } from '@/stores/map-selection-store';
@@ -51,7 +49,7 @@ import { LAYER_FADE_MS, LayerFades } from '@/lib/layer-fade';
 import { motionDuration } from '@/lib/reduced-motion';
 import { clampMinZoomAfterFit, FIT_BOUNDS_OPTIONS, getVisibleLayerBounds } from '@/components/builder/builder-bounds';
 import { adapterInputFor, describeLayers, getSourceIdForLayer } from '@/components/builder/layer-description';
-import { prefixed, isDemTerrainVisualSuppressed, registerBasemapStyleGeneration, syncRenderContext } from '@/components/builder/map-sync';
+import { clearTerrainForStyleSwap, prefixed, isDemTerrainVisualSuppressed, registerBasemapStyleGeneration, syncRenderContext } from '@/components/builder/map-sync';
 import { applyMapBasemapAppearance, syncMapComposition } from '@/components/builder/map-composition-sync';
 import type { SyncLayerInput } from '@/components/builder/map-sync';
 import { asFeatureCollection, fetchBoundedGeoJson } from '@/api/geojson-z';
@@ -366,7 +364,7 @@ export const ViewerMap = memo(function ViewerMap({
     truncated: false,
   });
 
-  const { data: basemaps } = useBasemaps();
+  const { data: basemaps, isError: basemapsFailed, refetch: reloadBasemaps } = useBasemaps();
   const { data: tileConfig } = useTileConfig();
   // `source-layer` is immutable in MapLibre. Do not compose vector layers
   // until the settings response supplies the tenant-aware MVT prefix.
@@ -375,30 +373,13 @@ export const ViewerMap = memo(function ViewerMap({
   // always reads the current tile config.
   const tileConfigRef = useRef(tileConfig);
   tileConfigRef.current = tileConfig;
-  const resolvedId = resolveBasemapId(basemapStyle);
-  const isBlank = resolvedId === BLANK_BASEMAP_ID;
-  const effectiveBasemap = isBlank
-    ? undefined
-    : findBasemapById(basemaps ?? [], basemapStyle);
-  // Falls back to OpenFreeMap like every other map surface.
-  const fallbackUrl = FALLBACK_BASEMAP_STYLE_URL;
-  const styleValue = useMemo(
-    // Pass the basemap's configured attribution through, as BuilderMap and
-    // DatasetMap do; it matters most on this public surface, including for
-    // raster XYZ basemaps.
-    () => (isBlank
-      ? toMaplibreStyle(BLANK_BASEMAP_ID)
-      : toMaplibreStyle(effectiveBasemap?.url ?? fallbackUrl, effectiveBasemap?.attribution)),
-    [effectiveBasemap?.url, effectiveBasemap?.attribution, fallbackUrl, isBlank],
-  );
-  // Shared fetch-and-sanitize path (see use-remote-basemap-style). On fetch
-  // failure, fall back to handing MapLibre the raw style URL so the map still
-  // gets a basemap.
-  const mapStyle = useRemoteBasemapStyle({
-    styleValue,
-    mapRef,
-    logLabel: 'ViewerMap',
-    fallbackToRawUrlOnError: true,
+  const entry = findBasemapById(basemaps ?? [], basemapStyle);
+  const unavailable = basemapStyle !== BLANK_BASEMAP_ID && (basemapsFailed || (basemaps && !entry));
+  const { mapStyle, failed, retry } = useRemoteBasemapStyle({
+    entry,
+    beforeSwap: () => {
+      if (mapRef.current) clearTerrainForStyleSwap(mapRef.current);
+    },
   });
 
   const boundedGeoJsonReady = boundedGeoJsonLayers.length === 0
@@ -1279,6 +1260,7 @@ export const ViewerMap = memo(function ViewerMap({
             />
           )}
         </MapGL>
+        {(failed || unavailable) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
         <MapCoordReadout map={mapRef.current} side={coordReadoutSide} />
         {overlays}
         <Button
