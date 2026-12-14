@@ -154,33 +154,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          pull_only=false
           if jq -e 'any(.assets[]; .name == "image-digests.json")' release.json; then
             gh release download "$VERSION" --repo "$REPOSITORY" -p image-digests.json
+            evidence=recorded
           elif [ "$SCOPE" = all ] && jq -e '
             (.publishedAt | fromdateiso8601) < ("2026-12-13T00:00:00Z" | fromdateiso8601) and
             (.tagName | ltrimstr("v") | split("-")[0] | split(".") | map(tonumber)) <= [1,37,0]
           ' release.json; then
-            pull_only=true
+            evidence=legacy
             echo "::warning::Legacy release has no digest record. Checking pullability only."
           else
             echo "::error::Missing image-digests.json"
             exit 1
           fi
+          echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
           for image in api frontend backup; do
-            ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/geolens-$image:${VERSION#v}"
+            repository="ghcr.io/$GITHUB_REPOSITORY_OWNER/geolens-$image"
+            tag="$repository:${VERSION#v}"
+            ref="$tag"
+            if [ "$evidence" = recorded ]; then
+              expected=$(jq -er --arg tag "$VERSION" --arg image "$image" '
+                select(.tag == $tag) | .images[$image].index | select(test("^sha256:[0-9a-f]{64}$"))
+              ' image-digests.json)
+              ref="$repository@$expected"
+            fi
             for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
               if docker pull "$ref"; then break; fi
               [ "$attempt" -lt "$MAX_ATTEMPTS" ] || exit 1
               sleep "$RETRY_DELAY"
             done
-            if [ "$pull_only" = false ]; then
-              expected=$(jq -er --arg tag "$VERSION" --arg image "$image" 'select(.tag == $tag) | .images[$image].index' image-digests.json)
-              actual=$(docker buildx imagetools inspect --raw "$ref" | sha256sum | cut -d' ' -f1)
+            if [ "$evidence" = recorded ]; then
+              actual=$(docker buildx imagetools inspect --raw "$tag" | sha256sum | cut -d' ' -f1)
               [ "$expected" = "sha256:$actual" ] || exit 1
             fi
           done
-          if [ "$pull_only" = false ]; then echo "digests=verified" >> "$GITHUB_OUTPUT"; fi
+          if [ "$evidence" = recorded ]; then echo "digests=verified" >> "$GITHUB_OUTPUT"; fi
 
       - name: Verify the install script's provenance
         id: provenance
@@ -189,6 +197,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERIFY_ATTEMPTS: "3"
           VERIFY_DELAY: "20"
+          EVIDENCE: ${{ steps.images.outputs.evidence }}
         run: |
           TAG="$VERSION"
           ASSETS=$(jq -r '.assets[].name' release.json)
@@ -198,9 +207,12 @@ jobs:
             exit 0
           fi
           source=()
-          if [ -f image-digests.json ]; then
-            sha=$(jq -er '.sha | select(test("^[0-9a-f]{40}$"))' image-digests.json)
+          if [ "$EVIDENCE" = recorded ]; then
+            sha=$(jq -er --arg tag "$TAG" 'select(.tag == $tag) | .sha | select(test("^[0-9a-f]{40}$"))' image-digests.json)
             source=(--source-digest "$sha")
+          elif [ "$EVIDENCE" != legacy ]; then
+            echo "::error::Cannot verify install.sh provenance without the release commit"
+            exit 1
           fi
           mkdir provenance
           gh release download "${TAG}" --repo "${REPOSITORY}" --dir provenance \

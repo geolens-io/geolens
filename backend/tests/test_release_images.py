@@ -327,6 +327,12 @@ def test_inspect_after_copy_detects_changed_index(release, monkeypatch):
 
 def _verification_step(tmp_path, name, **env):
     import os
+    import shutil
+
+    if env.get("SCOPE") in {"release", "all"} and shutil.which("jq") is None:
+        if os.environ.get("CI"):
+            raise RuntimeError("jq missing on a CI runner")
+        pytest.skip("jq is not installed")
 
     steps = yaml.safe_load((WORKFLOWS / "verify-published.yml").read_text())["jobs"][
         "verify"
@@ -440,7 +446,9 @@ def test_missing_image_record_only_allows_historical_pulls(
     assert (result.returncode == 0) == legacy, result.stderr
     if not legacy:
         assert not (tmp_path / "calls").exists()
+        assert not (tmp_path / "output").exists()
         return
+    assert (tmp_path / "output").read_text().strip() == "evidence=legacy"
     assert (tmp_path / "calls").read_text().splitlines() == [
         f"pull ghcr.io/example/geolens-{image}:1.37.0"
         for image in ("api", "frontend", "backup")
@@ -460,6 +468,26 @@ def test_missing_image_record_only_allows_historical_pulls(
     assert "Verified GHCR" not in report
 
 
+def test_failed_digest_download_cannot_grant_a_legacy_check(tmp_path):
+    metadata = {
+        "tagName": TAG,
+        "publishedAt": "2026-12-12T15:21:05Z",
+        "assets": [{"name": "image-digests.json"}],
+    }
+    (tmp_path / "release.json").write_text(json.dumps(metadata))
+    _stub(tmp_path, "gh", "exit 1")
+    _stub(tmp_path, "docker", 'echo "$@" >> calls')
+    result = _verification_step(
+        tmp_path,
+        "Verify the public GHCR images against the release",
+        VERSION=TAG,
+        SCOPE="all",
+    )
+    assert result.returncode != 0
+    assert not (tmp_path / "output").exists()
+    assert not (tmp_path / "calls").exists()
+
+
 @pytest.mark.parametrize("matches", [True, False])
 def test_full_verification_compares_image_digests(tmp_path, matches):
     version = "v1.38.0"
@@ -477,6 +505,7 @@ def test_full_verification_compares_image_digests(tmp_path, matches):
         tmp_path,
         "docker",
         """
+        echo "$@" >> calls
         if [ "$1" = pull ]; then exit 0; fi
         image=${5##*-}
         printf %s "${image%%:*}"
@@ -489,8 +518,18 @@ def test_full_verification_compares_image_digests(tmp_path, matches):
         SCOPE="all",
     )
     assert (result.returncode == 0) == matches, result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        call
+        for image, record in images.items()
+        for call in (
+            f"pull ghcr.io/example/geolens-{image}@{record['index']}",
+            f"buildx imagetools inspect --raw ghcr.io/example/geolens-{image}:1.38.0",
+        )
+    ]
+    outputs = (tmp_path / "output").read_text().splitlines()
+    assert "evidence=recorded" in outputs
+    assert ("digests=verified" in outputs) == matches
     if matches:
-        assert (tmp_path / "output").read_text().strip() == "digests=verified"
         summary = _verification_step(
             tmp_path,
             "Summarize verified and outstanding outputs",

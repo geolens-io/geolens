@@ -213,11 +213,15 @@ def test_release_refuses_a_tag_that_moved_after_its_smoke(tmp_path, smoked, rele
         assert "refusing to release" in proc.stdout
 
 
-def _attach(tmp_path: Path, verify_body: str, **env: str):
+def _require_jq():
     if shutil.which("jq") is None:
         if os.environ.get("CI"):
             raise RuntimeError("jq missing on a CI runner")
         pytest.skip("jq is not installed")
+
+
+def _attach(tmp_path: Path, verify_body: str, **env: str):
+    _require_jq()
     step = _named_step(
         "release.yml", "release", "Attach the install script's provenance"
     )
@@ -258,7 +262,10 @@ def test_release_reports_a_missing_attestation_without_uploading(tmp_path):
     assert not (tmp_path / "uploaded").exists()
 
 
-def _verify(tmp_path: Path, assets: str, verify_body: str = "exit 0"):
+def _verify(
+    tmp_path: Path, assets: str, verify_body: str = "exit 0", *, evidence="legacy"
+):
+    _require_jq()
     step = _named_step(
         "verify-published.yml",
         "verify",
@@ -266,6 +273,7 @@ def _verify(tmp_path: Path, assets: str, verify_body: str = "exit 0"):
     )
     assert "steps.resolve.outcome == 'success'" in step["if"]
     assert "env.SCOPE == 'release'" in step["if"]
+    assert step["env"]["EVIDENCE"] == "${{ steps.images.outputs.evidence }}"
     (tmp_path / "release.json").write_text(
         json.dumps({"assets": [{"name": name} for name in assets.split()]})
     )
@@ -281,6 +289,7 @@ esac""",
     }
     env = {
         "VERSION": "v1.2.3",
+        "EVIDENCE": evidence,
         "REPOSITORY": REPO,
         "VERIFY_DELAY": "0",
         "GITHUB_OUTPUT": str(tmp_path / "output"),
@@ -289,8 +298,14 @@ esac""",
 
 
 def test_verify_published_checks_the_attached_bundle_for_the_tag(tmp_path):
-    (tmp_path / "image-digests.json").write_text(json.dumps({"sha": SHA}))
-    proc = _verify(tmp_path, "install.sh SHA256SUMS install.sh.intoto.jsonl")
+    (tmp_path / "image-digests.json").write_text(
+        json.dumps({"tag": "v1.2.3", "sha": SHA})
+    )
+    proc = _verify(
+        tmp_path,
+        "install.sh SHA256SUMS install.sh.intoto.jsonl image-digests.json",
+        evidence="recorded",
+    )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     download = (tmp_path / "download-args").read_text().split()
@@ -303,6 +318,26 @@ def test_verify_published_checks_the_attached_bundle_for_the_tag(tmp_path):
     assert pairs["--source-ref"] == "refs/tags/v1.2.3"
     assert pairs["--signer-workflow"] == SIGNER
     assert pairs["--repo"] == REPO
+
+
+@pytest.mark.parametrize(
+    ("evidence", "record"),
+    [
+        ("", None),
+        ("", {"tag": "v1.2.3", "sha": SHA}),
+        ("recorded", {"tag": "v1.2.3"}),
+        ("recorded", {"tag": "v1.2.3", "sha": "bad"}),
+        ("recorded", {"tag": "v1.2.4", "sha": SHA}),
+    ],
+)
+def test_provenance_requires_the_advertised_commit(tmp_path, evidence, record):
+    if record is not None:
+        (tmp_path / "image-digests.json").write_text(json.dumps(record))
+    proc = _verify(
+        tmp_path, "install.sh.intoto.jsonl image-digests.json", evidence=evidence
+    )
+    assert proc.returncode != 0
+    assert not (tmp_path / "verify-args").exists()
 
 
 def test_verify_published_warns_when_a_release_has_no_bundle(tmp_path):
@@ -320,6 +355,9 @@ def test_verify_published_retries_then_fails_a_bundle_that_does_not_verify(tmp_p
     )
     assert flaky.returncode == 0, flaky.stdout + flaky.stderr
     assert (tmp_path / "flaky" / "count").read_text().strip() == "2"
+    args = (tmp_path / "flaky" / "verify-args").read_text()
+    assert "--source-ref refs/tags/v1.2.3" in args
+    assert "--source-digest" not in args
 
     (tmp_path / "bad").mkdir()
     bad = _verify(tmp_path / "bad", "install.sh.intoto.jsonl", "exit 1")
@@ -376,6 +414,11 @@ def test_smoke_is_bound_to_the_successful_publish_attempt():
         steps, "Record the successful smoke for this attempt"
     )
     assert steps[-1]["with"]["name"] == "smoked-${{ github.run_attempt }}"
+    for label, suffix in (("test results", "test-results"), ("report", "report")):
+        upload = steps[_step(steps, f"Upload Playwright {label}")]
+        assert upload["with"]["name"] == (
+            f"prod-smoke-playwright-{suffix}-" + "${{ github.run_attempt }}"
+        )
     assert steps[-1]["if"] == "inputs.candidate"
     workflow = _load(WORKFLOWS / "release.yml")
     assert workflow[True]["workflow_run"]["workflows"] == ["Publish Images"]
