@@ -72,7 +72,7 @@ def _serving_tile_headers(
         if empty
         else _tile_headers(cache_scope, cache_ttl)
     )
-    if cache_scope == "no-store":
+    if cache_scope == "no-store" or cache_ttl <= 0:
         headers["Cache-Control"] = "no-store"
     elif cache_scope == "public":
         headers["Cache-Control"] = bound_shared_cache_lifetime(

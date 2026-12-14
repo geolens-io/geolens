@@ -65,6 +65,21 @@ def split_embed_binding(scope: str) -> tuple[str, tuple[uuid.UUID, str] | None]:
     return scope, None
 
 
+def tile_scope_publication_hint(resource: str, scope: str | None) -> int:
+    """Return an untrusted refresh hint for this resource, never proof of access.
+
+    Map clients can send the signed scope without the separate ``pv`` parameter.
+    """
+    if not scope:
+        return 0
+    base, _ = split_embed_binding(scope)
+    raw = base.rpartition(":p")[2]
+    if not (0 < len(raw) <= 10 and raw.isascii() and raw.isdigit()):
+        return 0
+    version = int(raw)
+    return version if base == tile_signature_scope(resource, version) else 0
+
+
 TILE_PUBLICATION_VERSION_PARAM = "pv"
 
 

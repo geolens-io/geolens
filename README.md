@@ -56,7 +56,9 @@ or Microsoft to use the map builder. Demo data may be wiped at any time.
 
 ## Quick start
 
-You need Git, curl and Docker with the Compose plugin, with 8 GB of memory available to Docker.
+You need Git, curl and Docker with the Compose plugin.
+For installation, make 8 GB of memory available to Docker. Before running in production,
+[check capacity](RUNBOOK.md#sizing-a-deployment) for your maps and imports.
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack

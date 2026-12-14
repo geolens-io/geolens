@@ -59,6 +59,11 @@ def _safe_label(table: str) -> str:
     return table if _SAFE_TABLE_RE.match(table) else "_other"
 
 
+def _record_lookup(label: str, data: bytes | None) -> None:
+    counter = tile_cache_misses if data is None else tile_cache_hits
+    counter.labels(table_name=_safe_label(label)).inc()
+
+
 def _invalidation_table_segment(table: str) -> str:
     """Return the exact cache-table segment visible to this tenant context."""
     from app.core.db.tenant_schema import tenant_data_schema
@@ -104,27 +109,25 @@ class TileCacheProvider:
         y: int,
         cols_key: str = "",
         label: str | None = None,
+        *,
+        record_metrics: bool = True,
     ) -> bytes | None:
         """Return cached tile bytes or None on miss/error.
 
         `cols_key` differentiates tiles for the same table/z/x/y with
         different column projections. `label` is the bare table name for the
-        metric.
+        metric. Set `record_metrics=False` for a recheck on the same request.
         """
         suffix = f":{cols_key}" if cols_key else ""
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
-        label = _safe_label(table if label is None else label)
         try:
             data = await self._client.get(key)
-            if data is not None:
-                tile_cache_hits.labels(table_name=label).inc()
-                return data
-            tile_cache_misses.labels(table_name=label).inc()
-            return None
         except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache miss is non-fatal
             logger.warning("tile_cache_get_failed", key=key, exc_info=True)
-            tile_cache_misses.labels(table_name=label).inc()
-            return None
+            data = None
+        if record_metrics:
+            _record_lookup(table if label is None else label, data)
+        return data
 
     async def set(
         self,
@@ -240,21 +243,21 @@ class InMemoryTileCacheProvider:
         y: int,
         cols_key: str = "",
         label: str | None = None,
+        *,
+        record_metrics: bool = True,
     ) -> bytes | None:
         """Return cached tile bytes or None on miss / TTL expiry."""
         suffix = f":{cols_key}" if cols_key else ""
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
-        label = _safe_label(table if label is None else label)
         entry = self._cache.get(key)
-        if entry is None:
-            tile_cache_misses.labels(table_name=label).inc()
-            return None
-        data, expires_at = entry
-        if time.monotonic() > expires_at:
-            self._cache.pop(key, None)
-            tile_cache_misses.labels(table_name=label).inc()
-            return None
-        tile_cache_hits.labels(table_name=label).inc()
+        data = None
+        if entry is not None:
+            data, expires_at = entry
+            if time.monotonic() > expires_at:
+                self._cache.pop(key, None)
+                data = None
+        if record_metrics:
+            _record_lookup(table if label is None else label, data)
         return data
 
     async def set(

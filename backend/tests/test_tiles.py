@@ -375,6 +375,7 @@ class TestTileEndpoint:
             0,
             cols_key="",
             label=table_name,
+            record_metrics=True,
         )
 
     async def test_empty_tile_returns_204(

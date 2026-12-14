@@ -152,9 +152,10 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
           <Label htmlFor="tile-cache-ttl">{t('settings.uploads.tileCacheTtl')}</Label>
           <SettingSourceBadge source={findSetting(settings, 'tile_cache_ttl')?.source ?? 'default'} settingKey="tile_cache_ttl" onReset={onReset} />
         </div>
-        <p className="text-sm text-muted-foreground">{t('settings.uploads.tileCacheTtlDescription')}</p>
+        <p id="tile-cache-ttl-help" className="text-sm text-muted-foreground">{t('settings.uploads.tileCacheTtlDescription')}</p>
         <Input
           id="tile-cache-ttl"
+          aria-describedby="tile-cache-ttl-help"
           type="number"
           min={0}
           max={86400}

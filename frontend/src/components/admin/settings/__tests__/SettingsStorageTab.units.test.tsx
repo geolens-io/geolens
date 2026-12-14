@@ -14,6 +14,14 @@ function renderStorage(bytes: number) {
   return { onSave };
 }
 
+it('describes which tiles a zero cache lifetime affects on the TTL field', () => {
+  renderStorage(0);
+  const field = screen.getByRole('spinbutton', { name: 'Tile Cache TTL (seconds)' });
+  expect(field).toHaveAccessibleDescription(
+    expect.stringMatching(/vector and cluster tiles.*0 to disable caching unless the dataset overrides/),
+  );
+});
+
 describe('storage quota units', () => {
   beforeAll(() => {
     Element.prototype.hasPointerCapture = vi.fn();

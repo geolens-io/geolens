@@ -226,7 +226,7 @@ async def init_tile_pool() -> asyncpg.Pool:
     kwargs: dict = {
         "dsn": dsn,
         "min_size": settings.tile_pool_min_size,
-        "max_size": settings.tile_pool_max_size,
+        "max_size": max(settings.tile_pool_min_size, settings.tile_render_limit),
         "command_timeout": TILE_POOL_COMMAND_TIMEOUT_SECONDS,
         "init": _init_tile_connection,
     }
@@ -242,7 +242,7 @@ async def init_tile_pool() -> asyncpg.Pool:
     logger.info(
         "Tile connection pool initialized",
         min_size=settings.tile_pool_min_size,
-        max_size=settings.tile_pool_max_size,
+        max_size=kwargs["max_size"],
     )
     return _tile_pool
 

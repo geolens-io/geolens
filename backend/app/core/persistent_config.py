@@ -193,13 +193,10 @@ class PersistentConfig(Generic[T]):
     async def get_uncached(self, db: AsyncSession) -> T:
         """Resolve the effective value directly from the DB, bypassing the cache.
 
-        Used by callers that must observe a value committed inside a lock
-        they hold (e.g. the SSO lockout guards). The cached ``get`` has a
-        race: a writer invalidates the cache before its commit, so a
-        concurrent reader can repopulate it with the pre-commit value, and
-        a guard resuming after the row lock would then read that stale
-        value. This reads under READ COMMITTED and touches no cache, so it
-        can't observe or create a stale entry.
+        The caller's transaction determines visibility. A read-only request
+        sees its snapshot. Under READ COMMITTED, a guard such as the SSO
+        lockout check sees changes committed before it acquired its lock,
+        even if a concurrent cache fill still carries the previous value.
         """
         if _is_env_only():
             return self.env_default
@@ -1168,13 +1165,16 @@ async def get_allowed_extensions_list(db: AsyncSession) -> list[str]:
     return [e.strip() for e in raw.split(",")]
 
 
+# A direct lookup costs the same SQL round trip as checking the generation.
+# It avoids waiting on Redis and sees zero even if the generation fails to advance.
 TILE_CACHE_TTL = PersistentConfig[int](
     key="tile_cache_ttl",
     type_=int,
     env_default_factory=lambda: settings.tile_cache_ttl,
     tab="storage",
     label="Tile Cache TTL (s)",
-    fenced=False,
+    cache=False,
+    fenced=True,
 )
 
 # Defined inline to avoid a circular import of the router constants.

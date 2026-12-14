@@ -58,7 +58,9 @@ pueden borrarse en cualquier momento.
 
 ## Inicio rápido
 
-Necesitas Git, curl y Docker con el plugin Compose, con 8 GB de memoria disponibles para Docker.
+Necesitas Git, curl y Docker con el plugin Compose.
+Para instalar GeoLens, reserva 8 GB de memoria para Docker. Antes de pasar a producción,
+[comprueba la capacidad](RUNBOOK.md#sizing-a-deployment) para tus mapas e importaciones.
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack

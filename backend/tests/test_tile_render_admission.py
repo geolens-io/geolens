@@ -9,10 +9,11 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from starlette.responses import Response
 
+from app.platform.cache.tile_cache import tile_cache_misses
 from app.processing.tiles import admission
 from app.processing.tiles import router as tiles
+from tests.test_tile_cache_generation_key_1429 import PROVIDER_KINDS, _hits, _provider
 
 # Time bounds here are hang guards: CI load can stretch any wait severalfold.
 _HANG_GUARD = 30  # seconds
@@ -80,10 +81,10 @@ def held_slot(serving, monkeypatch):
     async def render(**kwargs):
         entered.set()
         await release.wait()
-        return Response(status_code=204)
+        return b""
 
     monkeypatch.setattr(tiles, "_resolve_dataset_meta_for_serving", resolve)
-    monkeypatch.setattr(tiles, "_acquire_and_serve_tile", render)
+    monkeypatch.setattr(tiles, "_render_tile", render)
 
     async def start(path: str) -> asyncio.Task:
         """Send a miss and return once it has reached admission."""
@@ -192,8 +193,9 @@ async def test_a_miss_that_outwaits_the_queue_sheds_before_catalog_probe(
     assert (await client.get(f"/tiles/{second}data.roads/0/0/0.pbf")).status_code == 204
 
 
+@pytest.mark.parametrize("tile", ["1/0/0", "0/0/0"], ids=["distinct", "follower"])
 async def test_misses_beyond_the_waiter_cap_shed_at_once(
-    serving, held_slot, monkeypatch
+    serving, held_slot, monkeypatch, tile
 ):
     client, _, _ = serving
     start, entered, release = held_slot
@@ -205,7 +207,7 @@ async def test_misses_beyond_the_waiter_cap_shed_at_once(
     try:
         assert not waiter.done()
         response = await asyncio.wait_for(
-            client.get("/tiles/data.roads/0/0/0.pbf"), _HANG_GUARD
+            client.get(f"/tiles/data.roads/{tile}.pbf"), _HANG_GUARD
         )
         assert response.status_code == 429
         assert response.headers["Retry-After"] == "2"
@@ -240,9 +242,10 @@ async def test_a_cancelled_waiter_returns_only_what_it_took(
         assert not quota.locked()
         monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", _SHORT_WAIT)
         began = time.monotonic()
-        response = await asyncio.wait_for(
-            client.get("/tiles/data.roads/0/0/0.pbf"), _HANG_GUARD
-        )
+        replacement = await _queued(start, "/tiles/data.roads/1/0/0.pbf")
+        assert not replacement.done()
+        assert quota.locked()
+        response = await asyncio.wait_for(replacement, _HANG_GUARD)
         assert time.monotonic() - began >= _SHORT_WAIT * 0.9
         assert response.status_code == 429
     finally:
@@ -266,8 +269,8 @@ async def test_render_slot_is_released_when_work_fails(serving, monkeypatch, fai
     probe.side_effect = None
     monkeypatch.setattr(
         tiles,
-        "_acquire_and_serve_tile",
-        AsyncMock(return_value=Response(status_code=204)),
+        "_render_tile",
+        AsyncMock(return_value=b""),
     )
     assert (await client.get("/tiles/clusters/data.roads/0/0/0.pbf")).status_code == 204
 
@@ -324,8 +327,8 @@ async def test_waiting_tenant_does_not_reserve_another_tenants_capacity(
     )
     monkeypatch.setattr(
         tiles,
-        "_acquire_and_serve_tile",
-        AsyncMock(return_value=Response(status_code=204)),
+        "_render_tile",
+        AsyncMock(return_value=b""),
     )
     task = asyncio.create_task(
         client.get(
@@ -381,3 +384,286 @@ async def test_shared_capacity_rejection_returns_the_tenant_permit(
     assert not quota.locked()
     assert budget.waiters == 0
     budget.slots.release()
+
+
+@pytest.fixture
+def blocked_query(serving, monkeypatch):
+    from unittest.mock import MagicMock
+    from app.processing.tiles.service import RenderedTile
+
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = MagicMock()
+    monkeypatch.setattr(tiles, "get_tile_pool", lambda: pool)
+    monkeypatch.setattr(tiles, "set_tenant_role_for_tile_request", AsyncMock())
+    monkeypatch.setattr(admission, "_vector_renders", admission._RenderBudget(4))
+    monkeypatch.setattr(admission, "_MAX_FOLLOWERS", 24)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def query(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        if render.return_value is None:
+            raise TimeoutError
+        return RenderedTile(b"sample", True)
+
+    render = AsyncMock(side_effect=query)
+    monkeypatch.setattr(tiles, "get_tile", render)
+    monkeypatch.setattr(tiles, "get_cluster_tile", render)
+    return render, entered, release
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+@pytest.mark.parametrize("clients", [10, 20])
+async def test_identical_misses_share_only_rendered_bytes(
+    serving, blocked_query, prefix, clients
+):
+    client, probe, cache = serving
+    render, entered, release = blocked_query
+    url = f"/tiles/{prefix}data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    followers = [
+        asyncio.create_task(
+            client.get(url, headers={"If-None-Match": "*"} if i == 0 else {})
+        )
+        for i in range(clients - 1)
+    ]
+    try:
+        async with asyncio.timeout(_HANG_GUARD):
+            while tiles._authorize_vector_tile_request.await_count < clients:
+                # test-wait: let every caller finish its own authorization
+                await asyncio.sleep(0)
+        assert probe.await_count == 1
+    finally:
+        release.set()
+        responses = await asyncio.gather(leader, *followers)
+    assert render.await_count == 1
+    assert probe.await_count == clients
+    cache.set.assert_awaited_once()
+    assert responses[1].status_code == 304
+    for response in responses:
+        assert response.headers["etag"] == responses[0].headers["etag"]
+        assert response.headers["X-GeoLens-Tile-Sampled"] == "true"
+        if response is not responses[1]:
+            assert response.status_code == 200
+            assert response.content == b"sample"
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_cache_filled_during_admission_skips_render(
+    serving, blocked_query, prefix
+):
+    client, probe, cache = serving
+    render, _, release = blocked_query
+    release.set()
+    cache.get.side_effect = [None, b""]
+    response = await client.get(f"/tiles/{prefix}data.roads/0/0/0.pbf")
+    assert response.status_code == 204
+    assert "content-encoding" not in response.headers
+    probe.assert_awaited_once()
+    render.assert_not_awaited()
+    cache.set.assert_not_awaited()
+
+
+async def _waiting_for_bytes(client, url):
+    task = asyncio.create_task(client.get(url))
+    async with asyncio.timeout(_HANG_GUARD):
+        while admission._followers == 0 and not task.done():
+            # test-wait: let the follower join the pending render
+            await asyncio.sleep(0)
+    assert not task.done()
+    return task
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_follower_outwaits_slot_admission_for_a_slow_render(
+    serving, blocked_query, monkeypatch, prefix
+):
+    client, probe, _ = serving
+    render, entered, release = blocked_query
+    monkeypatch.setattr(admission, "_vector_renders", admission._RenderBudget(1))
+    monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", 0.05)
+    url = f"/tiles/{prefix}data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    follower = await _waiting_for_bytes(client, url)
+    try:
+        # A distinct miss must exhaust its slot wait while the render is in flight.
+        other = await asyncio.wait_for(
+            client.get(f"/tiles/{prefix}data.roads/1/0/0.pbf"), _HANG_GUARD
+        )
+        assert other.status_code == 429
+        assert other.headers["Retry-After"] == "2"
+    finally:
+        release.set()
+        responses = await asyncio.gather(leader, follower)
+    assert [response.status_code for response in responses] == [200, 200]
+    assert responses[0].content == responses[1].content == b"sample"
+    render.assert_awaited_once()
+    assert probe.await_count == 2
+
+
+async def test_follower_times_out_without_cancelling_the_render(
+    serving, blocked_query, monkeypatch
+):
+    from app.processing.tiles import pool
+
+    client, _, _ = serving
+    render, entered, release = blocked_query
+    quota = asyncio.Semaphore(1)
+    monkeypatch.setattr(tiles, "is_multi_tenant", lambda: True)
+    monkeypatch.setattr(tiles, "_get_tile_serving_controls", lambda _: (quota, None))
+    # Divide the test budget between tenant, slot, pool and command waits.
+    monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", _SHORT_WAIT / 4)
+    monkeypatch.setattr(pool, "TILE_POOL_ACQUIRE_TIMEOUT_SECONDS", _SHORT_WAIT / 4)
+    monkeypatch.setattr(pool, "TILE_POOL_COMMAND_TIMEOUT_SECONDS", _SHORT_WAIT / 4)
+    url = "/tiles/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    try:
+        began = time.monotonic()
+        response = await asyncio.wait_for(client.get(url), _HANG_GUARD)
+        assert time.monotonic() - began >= _SHORT_WAIT * 0.9
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "2"
+        assert quota.locked()
+        assert admission._followers == 0
+    finally:
+        release.set()
+        result = await leader
+    assert result.status_code == 200
+    assert not quota.locked()
+    render.assert_awaited_once()
+
+
+async def test_follower_cap_cancellation_and_registration(
+    serving, blocked_query, monkeypatch
+):
+    client, probe, _ = serving
+    render, entered, release = blocked_query
+    monkeypatch.setattr(admission, "_MAX_FOLLOWERS", 1)
+    url = "/tiles/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    try:
+        follower = await _waiting_for_bytes(client, url)
+        refused = await client.get(url)
+        assert refused.status_code == 429
+        follower.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await follower
+        retry = await _waiting_for_bytes(client, url)
+        probe.side_effect = tiles.HTTPException(status_code=404)
+    finally:
+        release.set()
+    assert (await leader).status_code == 200
+    assert (await retry).status_code == 404
+    render.assert_awaited_once()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_failed_renderer_does_not_poison_retry(serving, blocked_query, cancel):
+    client, _, _ = serving
+    render, entered, release = blocked_query
+    url = "/tiles/clusters/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    follower = await _waiting_for_bytes(client, url)
+    if cancel:
+        leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+    else:
+        render.return_value = None
+        release.set()
+        assert (await leader).status_code == 503
+    assert (await follower).status_code == 429
+    render.side_effect = None
+    render.return_value = None
+    assert (await client.get(url)).status_code == 204
+    assert render.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["columns", "publication", "content", "scope", "radius", "tenant", "coordinate"],
+)
+async def test_distinct_misses_render_independently(
+    serving, blocked_query, variant, monkeypatch
+):
+    client, _, _ = serving
+    render, entered, release = blocked_query
+    resolve = tiles._resolve_dataset_meta_for_serving
+    resolve.return_value = resolve.return_value._replace(
+        column_info=[{"name": "cost", "type": "integer"}]
+    )
+    url = "/tiles/clusters/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    try:
+        if variant == "publication":
+            resolve.return_value = resolve.return_value._replace(publication_version=2)
+        if variant == "content":
+            resolve.return_value = resolve.return_value._replace(tile_cache_version=2)
+        if variant == "scope":
+            tiles._authorize_vector_tile_request.return_value = "private"
+        if variant == "tenant":
+            monkeypatch.setattr(
+                tiles, "_require_tile_tenant_context", lambda: str(uuid.uuid4())
+            )
+        if variant == "coordinate":
+            url = "/tiles/clusters/data.roads/1/0/0.pbf"
+        url += {"columns": "?cols=cost", "radius": "?cluster_radius=8"}.get(variant, "")
+        second = asyncio.create_task(client.get(url))
+        async with asyncio.timeout(_HANG_GUARD):
+            while (
+                render.await_count < 2
+                and admission._followers == 0
+                and not second.done()
+            ):
+                # test-wait: let the second request reach admission
+                await asyncio.sleep(0)
+    finally:
+        release.set()
+        responses = await asyncio.gather(leader, second)
+    assert [r.status_code for r in responses] == [200, 200]
+    assert render.await_count == 2
+
+
+@pytest.mark.parametrize("kind", PROVIDER_KINDS)
+@pytest.mark.parametrize("fill", [True, False])
+async def test_internal_recheck_does_not_count_as_a_second_lookup(
+    serving, monkeypatch, kind, fill
+):
+    client, probe, _ = serving
+    path = "/tiles/data.roads/0/0/0.pbf"
+    misses = tile_cache_misses.labels(table_name="roads")
+    before = misses._value.get()
+    hits = _hits("roads")
+    async with _provider(kind) as cache:
+        monkeypatch.setattr(tiles, "get_tile_cache", lambda: cache)
+        monkeypatch.setattr(tiles, "_render_tile", AsyncMock(return_value=b""))
+
+        async def populate_during_admission(*args, **kwargs):
+            meta = kwargs["snapshot"]
+            key = tiles.tile_cache_key("roads", meta.dataset_id, 1, 1, None)
+            await cache.set(key, 0, 0, 0, b"", ttl=60)
+
+        if fill:
+            probe.side_effect = populate_during_admission
+        assert (await client.get(path)).status_code == 204
+        assert misses._value.get() == before + 1
+        assert _hits("roads") == hits
+        assert (await client.get(path)).status_code == 204
+        assert misses._value.get() == before + 1
+        assert _hits("roads") == hits + 1
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_retry_rechecks_a_snapshot_repopulated_with_old_bytes(serving, prefix):
+    client, probe, cache = serving
+    probe.side_effect = tiles._SnapshotOutdated(1)
+    cache.get.side_effect = [None, b""]
+    response = await client.get(f"/tiles/{prefix}data.roads/0/0/0.pbf")
+    assert response.status_code == 429
+    assert probe.await_count == 2
