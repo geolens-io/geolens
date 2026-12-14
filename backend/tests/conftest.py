@@ -807,29 +807,20 @@ def _quote_database_identifier(db_name: str) -> str:
 
 
 def _worker_test_database_name(base_name: str) -> str:
-    """Compose a per-worker, per-session test DB name within PG's 63-char limit.
-
-    Layout: ``{safe_base}_{worker_id}_{8-hex-uuid}``
-
-    The worker_id is read fresh from the ``PYTEST_XDIST_WORKER`` env var so
-    callers (e.g. the regression test) can manipulate the value via
-    ``monkeypatch`` without relying on module-load-time capture. When the
-    env var is unset (sequential pytest, ``-x``, IDE runners), the worker_id
-    defaults to ``"master"`` — this gives the legacy single-session DB its
-    own non-empty namespace token, preventing collisions with concurrent
-    xdist runs against the same Postgres server.
-    """
+    """Give each temporary database its own worker identifier and random suffix."""
     suffix = uuid.uuid4().hex[:8]
     worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
     return f"{_worker_test_database_stem(base_name, worker_id)}_{worker_id}_{suffix}"
 
 
 def _worker_test_database_stem(base_name: str, worker_id: str) -> str:
-    """The base-name part of a generated name, cut to leave room for the suffix."""
-    # Reserve space for `_{worker_id}_{8 hex}` in the 63-char identifier budget.
-    max_base_len = 63 - (len(worker_id) + 8 + 2)
-    safe_base = (base_name or "geolens_test")[:max_base_len].rstrip("_")
-    return safe_base or "geolens"
+    """Keep the entire suffix within PostgreSQL's 63-byte identifier limit."""
+    budget = 63 - len(f"_{worker_id}_00000000".encode())
+    if budget < 1:
+        raise ValueError("Worker identifier leaves no room for a database name")
+    # Truncation can split the last UTF-8 character.
+    prefix = (base_name or "geolens_test").encode()[:budget]
+    return prefix.decode(errors="ignore").rstrip("_") or "geolens"[:budget]
 
 
 def _is_generated_test_database_name(name: str, base_name: str) -> bool:
@@ -939,41 +930,10 @@ def _create_test_db_with_retry(
     sleep_fn=time.sleep,
     backoffs=_CREATE_DB_RETRY_BACKOFFS,
 ) -> None:
-    """DROP + CREATE the per-worker test DB, with retry on transient contention.
+    """Create a fresh database, retrying only transient connection contention.
 
-    Args:
-        make_engine_fn: Zero-arg callable returning a fresh sync SQLAlchemy
-            engine bound to the main DB at AUTOCOMMIT. The caller is
-            responsible for the engine's lifecycle on the first attempt; this
-            helper disposes and recreates the engine on retries so each
-            attempt opens a fresh connection (avoids reusing a connection
-            that was rejected by Postgres).
-        quoted_db_name: Already-quoted-and-escaped identifier (the output of
-            `_quote_database_identifier(db_name)`). Pre-quoting keeps this
-            helper SQL-injection-safe at the call site.
-        sleep_fn: Injected for testability. Production passes `time.sleep`;
-            the regression pin patches this to a no-op so retries do not
-            actually wait.
-        backoffs: Tuple of per-attempt sleep durations (seconds) between
-            failed attempts. Length determines retry budget. The default
-            ``(1.0, 2.0, 4.0)`` waits up to 7s: every worker creates its
-            database as the session starts, so connections refused in that
-            burst get time to free up, and a server that stays saturated
-            still fails setup within seconds.
-
-    Raises:
-        OperationalError: If every attempt raises an OperationalError whose
-            message contains ``"too many clients already"``. Re-raised so
-            setup fails with it instead of running the worker's tests
-            without a database.
-        OperationalError: Re-raised immediately for any other OperationalError
-            (DNS failure, refused connection, authentication, etc.) — the
-            caller decides whether to translate that into a `pytest.skip` or
-            propagate it.
-
-    The helper opens a context-managed connection per attempt and disposes
-    the engine before retrying so the connection pool does not hold any
-    rejected connection past the failure point.
+    A collision or a lost acknowledgement leaves ownership unproven. The
+    caller may tear down the database only after this helper returns.
     """
     last_exc: OperationalError | None = None
     # Budget = 1 initial attempt + len(backoffs) retries.
@@ -982,7 +942,6 @@ def _create_test_db_with_retry(
         engine = make_engine_fn()
         try:
             with engine.connect() as conn:
-                conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_db_name}"))
                 conn.execute(text(f"CREATE DATABASE {quoted_db_name}"))
             return
         except OperationalError as e:
