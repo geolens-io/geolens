@@ -72,8 +72,9 @@ caveats below.
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
 a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
-Empty directories, temporary exports and known scratch files alone do not
-require an archive. On S3 and Azure installations, backups still include local
+Empty directories, cached downloads and temporary files alone do not require
+an archive. A cached download cannot replace the last backup of your source
+files. On S3 and Azure installations, backups still include local
 manifest sources such as `seeds/parcels.geojson`. Keep these in a dedicated
 subdirectory so their names cannot collide with temporary uploads or probes
 in the staging root. Those temporary files can disappear between backups
