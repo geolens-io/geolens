@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Outlet, Routes, createRoutesFromElements } from 'react-router';
 import { act, render, screen, waitFor } from '@/test/test-utils';
 import { preloadMatchedRoutes } from '@/lib/route-preload';
@@ -8,50 +9,76 @@ vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: Outlet }));
 vi.mock('@/components/auth/SessionExpiredDialog', () => ({ SessionExpiredDialog: () => null }));
 vi.mock('@/components/auth/SessionRestoreNotice', () => ({ SessionRestoreNotice: () => null }));
 vi.mock('@/components/analysis/AnalysisJobWatcher', () => ({ AnalysisJobWatcher: () => null }));
-vi.mock('@/components/viewer/ViewerMap', () => ({}));
+vi.mock('@/components/viewer/ViewerChatPanel', () => ({ ViewerChatPanel: () => null }));
+vi.mock('@/components/viewer/DashboardPanel', () => ({ DashboardPanel: () => null, dashboardLayout: () => 'right' }));
+vi.mock('@/components/viewer/LayerLegend', () => ({ LayerLegend: () => null }));
 
 const requests = vi.hoisted(() => ({
-  getMapAccess: vi.fn().mockResolvedValue({ can_view: true, can_edit: false }),
-  getMap: vi.fn().mockResolvedValue({ layers: [] }),
+  getMapAccess: vi.fn(),
+  getMap: vi.fn().mockResolvedValue({ name: 'Atlas', layers: [] }),
 }));
 vi.mock('@/api/maps', () => requests);
 
-async function openMap(signedIn: boolean) {
+type Access = 'anonymous' | 'viewer' | 404 | 503 | 'editor' | 'stale editor' | 'editor denied';
+type Asset = 'MapLibre' | 'viewer page' | 'viewer canvas' | 'builder page' | 'builder canvas';
+
+async function openMap(access: Access, slow: Asset) {
   // A new document gets fresh lazy imports but shares the tab's session storage.
   vi.resetModules();
   delete document.documentElement.dataset.assetRecovery;
   document.title = '';
-  let finishVendor!: () => void;
-  let rejectVendor!: (error: Error) => void;
-  const vendor = new Promise<void>((resolve, reject) => {
-    finishVendor = resolve;
-    rejectVendor = reject;
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const pending = new Promise<void>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
   });
-  const loadVendor = vi.fn(async () => {
-    await vendor;
+  const download = vi.fn((asset: Asset) => asset === slow ? pending : Promise.resolve());
+  vi.doMock('maplibre-gl', async () => {
+    await download('MapLibre');
     return {};
   });
-  vi.doMock('maplibre-gl', loadVendor);
-  let finishPage!: () => void;
-  const page = new Promise<void>((resolve) => { finishPage = resolve; });
-  vi.doMock('./pages/PublicMapViewerPage', async () => {
-    await page;
-    return { PublicMapViewerPage: () => <h1>Viewer</h1> };
+  vi.doMock('./pages/PublicMapViewerPage', async (original) => {
+    await download('viewer page');
+    return original();
+  });
+  vi.doMock('@/components/viewer/ViewerMap', async () => {
+    await download('viewer canvas');
+    return { ViewerMap: () => <div>Canvas</div> };
+  });
+  vi.doMock('./pages/MapBuilderPage', async () => {
+    await download('builder page');
+    const Canvas = lazy(() => import('@/components/builder/BuilderMap').then(() => ({ default: () => null })));
+    return { MapBuilderPage: () => <><h1>Builder</h1><Suspense><Canvas /></Suspense></> };
+  });
+  vi.doMock('@/components/builder/BuilderMap', async () => {
+    await download('builder canvas');
+    return { BuilderMap: () => null };
   });
   const { appRoutes } = await import('./App');
   const { useAuthStore } = await import('@/stores/auth-store');
-  useAuthStore.setState(signedIn
-    ? { token: 'session', user: { id: 'reader', roles: ['viewer'] } as UserResponse }
-    : { token: null, user: null });
+  const { ApiError } = await import('@/api/client');
+  const editor = access === 'editor' || access === 'stale editor' || access === 'editor denied';
+  useAuthStore.setState(access === 'anonymous'
+    ? { token: null, user: null }
+    : { token: 'session', user: { id: 'reader', roles: [editor ? 'editor' : 'viewer'] } as UserResponse });
+  const status = access === 'editor denied' ? 404 : access;
+  if (typeof status === 'number') requests.getMapAccess.mockRejectedValue(new ApiError('Unavailable', status));
+  else requests.getMapAccess.mockResolvedValue({ can_view: true, can_edit: access === 'editor' });
   requests.getMap.mockClear();
   const route = '/maps/map-1';
   preloadMatchedRoutes(createRoutesFromElements(appRoutes), { pathname: route });
-  const { unmount } = render(<Routes>{appRoutes}</Routes>, { route });
-  await waitFor(() => expect(document.title).toBe('Map - GeoLens'));
-  if (signedIn) await waitFor(() => expect(requests.getMap).toHaveBeenCalledWith('map-1'));
-  expect(loadVendor).toHaveBeenCalled();
-  expect(screen.getByRole('status')).toBeInTheDocument();
-  return { unmount, finishVendor, rejectVendor, finishPage };
+  const { unmount } = await act(async () => render(<Routes>{appRoutes}</Routes>, { route }));
+  await waitFor(() => expect(download).toHaveBeenCalledWith(slow));
+  if (status === 404) await screen.findByRole('heading', { name: /map not found/i });
+  else if (status === 503) await screen.findByRole('button', { name: 'Try again' });
+  else if (slow === 'viewer page' || (access === 'editor' && slow === 'builder page')) {
+    await waitFor(() => expect(document.title).toBe('Map - GeoLens'));
+    if (access === 'viewer') await waitFor(() => expect(requests.getMap).toHaveBeenCalledWith('map-1'));
+  } else {
+    await screen.findByRole('heading', { name: access === 'editor' ? 'Builder' : 'Atlas' });
+  }
+  return { unmount, resolve, reject };
 }
 
 function failSlowImport() {
@@ -69,7 +96,18 @@ afterEach(() => {
   delete document.documentElement.dataset.assetRecovery;
 });
 
-it.each([false, true])('reloads once across slow map startups and re-arms after success (signed in: %s)', async (signedIn) => {
+const cases: [Access, Asset][] = [];
+for (const access of ['anonymous', 'viewer', 404, 503] as const) {
+  cases.push([access, 'MapLibre'], [access, 'viewer page'], [access, 'viewer canvas']);
+}
+cases.push(
+  ['editor', 'builder page'],
+  ['editor', 'builder canvas'],
+  ['stale editor', 'builder page'],
+  ['editor denied', 'builder page'],
+);
+
+it.each(cases)('reloads once then recovers for %s with a slow %s', async (access, slow) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const reload = vi.fn();
   vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload });
@@ -79,22 +117,22 @@ it.each([false, true])('reloads once across slow map startups and re-arms after 
   listeners.mockRestore();
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const map = await openMap(signedIn);
-      if (attempt === 2) {
-        await act(async () => map.finishPage());
-        await screen.findByRole('heading', { name: 'Viewer' });
-      }
+      const map = await openMap(access, slow);
       // Vite dispatches the event before the import's rejection handler runs.
       expect(failSlowImport()).toBe(attempt === 0);
-      await act(async () => map.rejectVendor(new Error('MapLibre failed to load')));
       map.unmount();
+      await act(async () => {
+        map.reject(new Error('Failed to load ' + slow));
+        await vi.dynamicImportSettled();
+      });
     }
     expect(reload).toHaveBeenCalledOnce();
-    const map = await openMap(signedIn);
-    await act(async () => map.finishVendor());
+    const map = await openMap(access, slow);
     expect(sessionStorage.getItem('geolens-startup-asset-reload')).toBe('1');
-    await act(async () => map.finishPage());
-    await screen.findByRole('heading', { name: 'Viewer' });
+    await act(async () => {
+      map.resolve();
+      await vi.dynamicImportSettled();
+    });
     await waitFor(() => expect(sessionStorage.getItem('geolens-startup-asset-reload')).toBeNull());
     expect(failSlowImport()).toBe(true);
     expect(reload).toHaveBeenCalledTimes(2);

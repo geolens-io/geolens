@@ -5,6 +5,9 @@ import { LoadingState } from '@/components/layout/LoadingState';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { AppErrorBoundary } from '@/components/error';
 import { ApiError } from '@/api/client';
+import {
+  loadBuilderCanvas, loadBuilderPage, loadMapVendor, loadViewerCanvas, loadViewerPage, preloadViewer,
+} from '@/lib/map-route-assets';
 import { completeAssetStartup } from '@/lib/stale-asset-reload';
 import { MapUnavailableState } from '@/components/map/MapUnavailableState';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,10 +17,10 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useTranslation } from 'react-i18next';
 
 const MapBuilderPage = lazy(() =>
-  import('./MapBuilderPage').then((m) => ({ default: m.MapBuilderPage })),
+  loadBuilderPage().then((m) => ({ default: m.MapBuilderPage })),
 );
 const PublicMapViewerPage = lazy(() =>
-  import('./PublicMapViewerPage').then((m) => ({ default: m.PublicMapViewerPage })),
+  loadViewerPage().then((m) => ({ default: m.PublicMapViewerPage })),
 );
 
 /**
@@ -32,12 +35,18 @@ function MapLoadingFallback({ title }: { title: string }) {
   return <LoadingState />;
 }
 
-function MapStartupReady() {
+type AssetLoader = () => Promise<unknown>;
+
+function MapStartupReady({ warmup, canvas }: { warmup?: AssetLoader; canvas?: AssetLoader }) {
   useEffect(() => {
-    // The route starts this download before the gate mounts. A failed
-    // download must leave the startup reload latched across documents.
-    void import('maplibre-gl').then(completeAssetStartup, () => {});
-  }, []);
+    // Access can select a different page or an error screen while the
+    // speculative downloads are still able to trigger Vite preload errors.
+    let active = true;
+    void Promise.all([loadMapVendor(), warmup?.(), canvas?.()]).then(() => {
+      if (active) completeAssetStartup();
+    }, () => {});
+    return () => { active = false; };
+  }, [warmup, canvas]);
   return null;
 }
 
@@ -83,14 +92,12 @@ export function MapViewerGate() {
   // Warm code only during the access check. A failed import is handled
   // by the selected route's lazy component and error boundary.
   const preview = searchParams.get('preview') === 'viewer';
+  const warmup = hasToken && editorFallback && !preview
+    ? loadBuilderPage
+    : shouldCheckAccess ? preloadViewer : undefined;
   useEffect(() => {
-    if (hasToken && editorFallback && !preview) {
-      void import('./MapBuilderPage').catch(() => {});
-    } else if (shouldCheckAccess) {
-      void import('./PublicMapViewerPage').catch(() => {});
-      void import('@/components/viewer/ViewerMap').catch(() => {});
-    }
-  }, [hasToken, editorFallback, preview, shouldCheckAccess]);
+    void warmup?.().catch(() => {});
+  }, [warmup]);
 
   // Both queries use the mounted viewer's keys. Never warm a protected
   // request from stale access data after a failed or pending recheck.
@@ -124,7 +131,7 @@ export function MapViewerGate() {
     return (
       <>
         <MapUnavailableState error={accessQuery.error} mapId={id} />
-        <MapStartupReady />
+        <MapStartupReady warmup={warmup} />
       </>
     );
   }
@@ -132,7 +139,7 @@ export function MapViewerGate() {
   if (shouldCheckAccess && accessQuery.isError) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
-        <MapStartupReady />
+        <MapStartupReady warmup={warmup} />
         <ErrorState
           message={t('mapViewerGate.accessCheckFailed')}
           onRetry={() => accessQuery.refetch()}
@@ -144,13 +151,13 @@ export function MapViewerGate() {
   const canEdit = shouldCheckAccess
     ? accessQuery.data?.can_edit === true
     : editorFallback;
-  const previewAsViewer = canEdit && preview;
+  const showBuilder = canEdit && !preview;
 
   return (
     <AppErrorBoundary>
       <Suspense fallback={<MapLoadingFallback title={t('pageTitle.map')} />}>
-        {canEdit && !previewAsViewer ? <MapBuilderPage /> : <PublicMapViewerPage />}
-        <MapStartupReady />
+        {showBuilder ? <MapBuilderPage /> : <PublicMapViewerPage />}
+        <MapStartupReady warmup={warmup} canvas={showBuilder ? loadBuilderCanvas : loadViewerCanvas} />
       </Suspense>
     </AppErrorBoundary>
   );

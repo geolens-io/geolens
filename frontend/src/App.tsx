@@ -15,6 +15,7 @@ import { SessionExpiredDialog } from '@/components/auth/SessionExpiredDialog';
 import { SessionRestoreNotice } from '@/components/auth/SessionRestoreNotice';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { preload, requires } from '@/lib/route-preload';
+import { loadMapVendor } from '@/lib/map-route-assets';
 import { completeAssetStartup } from '@/lib/stale-asset-reload';
 import { embedEntryUrl, isEmbedViewer, isFramed, isFrameableRoute, isSameEmbed } from '@/lib/embed-context';
 import { useAuthStore } from '@/stores/auth-store';
@@ -66,7 +67,7 @@ const loadMapsPage = () =>
 const MapsPage = lazy(loadMapsPage);
 const loadMapViewerGate = () => {
   // Start the vendor download without blocking the gate's access request.
-  void import('maplibre-gl').catch(() => {});
+  void loadMapVendor().catch(() => {});
   return import('./pages/MapViewerGate').then((m) => ({ default: m.MapViewerGate }));
 };
 const MapViewerGate = lazy(loadMapViewerGate);
