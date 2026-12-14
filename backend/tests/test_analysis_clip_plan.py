@@ -1,8 +1,17 @@
-"""Layer clipping must keep row identity and avoid a full piece scan per row."""
+"""Layer clipping must bound dense previews and index bulk intersections."""
+
+import json
+import uuid
 
 import pytest
 from sqlalchemy import text
 
+from app.modules.catalog.datasets.domain.schemas import AnalysisPreviewRequest
+from app.modules.catalog.datasets.domain.service import (
+    PREVIEW_FEATURE_CAP,
+    build_preview_sql,
+)
+from app.platform.sandbox.executor import _rewrite_logical_data_schema
 from app.processing.analysis.tasks import _build_materialize_select
 
 
@@ -40,6 +49,93 @@ def _nodes(plan):
     yield plan
     for child in plan.get("Plans", ()):
         yield from _nodes(child)
+
+
+def _preview_sql(*, bbox=None):
+    request = AnalysisPreviewRequest(
+        operation="clip", mask_dataset_id=uuid.uuid4(), bbox=bbox
+    )
+    sql = build_preview_sql('"data"."clip_inputs"', request, '"data"."clip_masks"')
+    return _rewrite_logical_data_schema(sql, "pg_temp")
+
+
+async def _preview_plan(session):
+    sql = _preview_sql()
+    limit = PREVIEW_FEATURE_CAP + 1
+    result = await session.scalar(
+        text(f"EXPLAIN (ANALYZE, FORMAT JSON) SELECT * FROM ({sql}) q LIMIT {limit}")
+    )
+    plan = result[0]["Plan"]
+    assert plan["Actual Rows"] == limit
+    return plan
+
+
+async def test_clip_preview_stops_after_enough_matches(test_db_session):
+    session = test_db_session
+    for statement in (
+        "CREATE TEMP TABLE clip_inputs ON COMMIT DROP AS"
+        " SELECT i AS gid, ST_SetSRID(ST_Point(i / 10000.0, 1), 4326) AS geom_4326"
+        " FROM generate_series(100000, 1, -1) i",
+        "CREATE INDEX ON clip_inputs (gid)",
+        "CREATE INDEX ON clip_inputs USING gist(geom_4326)",
+        "CREATE TEMP TABLE clip_masks ON COMMIT DROP AS"
+        " SELECT ST_MakeEnvelope(0,0,11,2,4326) AS geom_4326",
+        "ANALYZE clip_inputs",
+        "ANALYZE clip_masks",
+    ):
+        await session.execute(text(statement))
+    plan = await _preview_plan(session)
+    # Every source point matches, so the sandbox's extra row ends the scan.
+    reads = sum(
+        node["Actual Rows"] * node["Actual Loops"]
+        for node in _nodes(plan)
+        if node.get("Relation Name") == "clip_inputs"
+    )
+    assert reads == PREVIEW_FEATURE_CAP + 1
+
+
+async def test_clip_preview_orders_unindexed_sources_before_clipping(test_db_session):
+    session = test_db_session
+    await _prepare_clip(session, 1000)
+    plan = await _preview_plan(session)
+    # Sorting may read all 10,000 inputs, but each matches exactly one
+    # mask. Work on source/mask pairs should stop at the sandbox limit.
+    assert max(node["Actual Loops"] for node in _nodes(plan)) <= PREVIEW_FEATURE_CAP + 1
+
+
+async def test_clip_preview_filters_before_limit_and_preserves_line_parts(
+    test_db_session,
+):
+    session = test_db_session
+    await session.execute(
+        text(
+            "CREATE TEMP TABLE clip_inputs ON COMMIT DROP AS"
+            " SELECT gid, ST_GeomFromText(wkt,4326) AS geom_4326 FROM (VALUES"
+            " (1,'POLYGON((-1 0,0 0,0 1,-1 1,-1 0))'),"
+            " (2,'POINT(10 10)'), (3,'POINT(3 1)'),"
+            " (4,'LINESTRING(0 1,2 1)'), (4,'LINESTRING(0 1,2 1)'),"
+            " (NULL,'MULTILINESTRING((0 1,1 1),(1 1,2 1))')"
+            " ) AS t(gid,wkt)"
+        )
+    )
+    await session.execute(
+        text(
+            "CREATE TEMP TABLE clip_masks ON COMMIT DROP AS"
+            " SELECT ST_MakeEnvelope(0,0,1,2,4326) AS geom_4326"
+            " UNION ALL SELECT ST_MakeEnvelope(1,0,2,2,4326)"
+            " UNION ALL SELECT ST_MakeEnvelope(9,9,11,11,4326)"
+            " UNION ALL SELECT ST_GeomFromText('LINESTRING(3 0,3 2)',4326)"
+        )
+    )
+    # A boundary touch, an offscreen point and a nonpolygonal mask must
+    # leave room for both identical rows and the multipart feature.
+    sql = _preview_sql(bbox=[-1, -1, 4, 3])
+    rows = await session.execute(text(f"SELECT * FROM ({sql}) q LIMIT 3"))  # noqa: S608
+    assert [(gid, json.loads(geom)["type"]) for gid, geom in rows] == [
+        (4, "LineString"),
+        (4, "LineString"),
+        (None, "MultiLineString"),
+    ]
 
 
 @pytest.mark.parametrize("n", [100, 1000])

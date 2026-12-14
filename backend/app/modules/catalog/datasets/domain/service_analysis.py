@@ -237,10 +237,11 @@ def build_preview_sql(
         lateral = "(SELECT geom_4326 AS geom_out OFFSET 0)"
         where = render_select_by_location_where(mask_table_ref, src="_src")
     elif mask_table_ref is not None:
-        clipped = render_clip_layer_join(table_ref, mask_table_ref, bbox=request.bbox)
-        return (
-            f"SELECT gid, ST_AsGeoJSON(geom, {_GEOJSON_PRECISION}) AS geometry_json"
-            f" FROM ({clipped}) AS _clipped ORDER BY gid"
+        return render_clip_layer_join(
+            table_ref,
+            mask_table_ref,
+            bbox=request.bbox,
+            preview_precision=_GEOJSON_PRECISION,
         )
     else:
         expr, where = render_geometry_expr(

@@ -1975,7 +1975,7 @@ class TestBuildPreviewSql:
             assert sql.endswith("ORDER BY gid")
 
     def test_clip_by_layer_sql_subdivides_instead_of_unioning(self):
-        """Match pieces through the source index without a whole-mask union."""
+        """Reuse subdivided pieces across source rows without a whole-mask union."""
         req = AnalysisPreviewRequest(operation="clip", mask_dataset_id=uuid.uuid4())
         sql = build_preview_sql('"data"."t1"', req, '"data"."m1"')
         assert "ST_Subdivide" in sql

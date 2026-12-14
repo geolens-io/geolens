@@ -392,7 +392,9 @@ class TestServiceReuploadWorker:
         )
 
         mock_clip.assert_awaited_once_with(ANY, staging_table, schema="data")
-        mock_add_4326.assert_awaited_once_with(ANY, staging_table, 4326, schema="data")
+        mock_add_4326.assert_awaited_once_with(
+            ANY, staging_table, 4326, schema="data", staging=True
+        )
         mock_grant.assert_awaited_once_with(
             ANY,
             staging_table,

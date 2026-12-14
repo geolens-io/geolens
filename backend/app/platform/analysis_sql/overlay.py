@@ -31,10 +31,15 @@ def render_clip_layer_join(
     *,
     src_columns: Sequence[str] = (),
     bbox: list[float] | None = None,
+    preview_precision: int | None = None,
 ) -> str:
     """One clipped geometry per source row, with already quoted attributes.
 
-    Join pieces to the source before deduplicating. PostgreSQL can probe a
+    Previews aggregate per source row so ORDER BY gid and the sandbox limit
+    can stop an ordered scan early. Probe the raw mask index first so rows
+    outside the mask skip the scan of the subdivided pieces.
+
+    Bulk jobs join pieces before deduplicating. PostgreSQL can probe a
     spatial index or materialize an unindexed source once. Join the clipped
     shapes back by exact geometry equality to preserve repeated or null gids
     and identical shapes with different attributes, including json and xml.
@@ -47,31 +52,59 @@ def render_clip_layer_join(
     """
     cols = "".join(f", _src.{col}" for col in src_columns)
     viewport = f" WHERE {render_bbox_predicate(bbox, src='_src')}" if bbox else ""
-    return (
+    # Without a gid index, sort the source before computing any intersections.
+    order = " ORDER BY _src.gid OFFSET 0" if preview_precision is not None else ""
+    inputs = (
         f"WITH _source AS NOT MATERIALIZED ("
-        f"SELECT _src.gid, _src.geom_4326{cols} FROM {src_table_ref} AS _src{viewport}),"
+        f"SELECT _src.gid, _src.geom_4326{cols} FROM {src_table_ref} AS _src{viewport}{order}),"
+        f" _mask AS NOT MATERIALIZED (SELECT geom_4326 FROM {mask_table_ref} AS _mk),"
         f" _mask_pieces AS MATERIALIZED ("
         f"SELECT ST_Subdivide(geom, {MASK_SUBDIVIDE_MAX_VERTICES}) AS geom"
         f" FROM (SELECT ST_CollectionExtract(ST_MakeValid(geom_4326), 3) AS geom"
-        f" FROM {mask_table_ref} AS _mk WHERE geom_4326 IS NOT NULL OFFSET 0) AS _p"
-        f" WHERE NOT ST_IsEmpty(geom)),"
+        f" FROM _mask WHERE geom_4326 IS NOT NULL OFFSET 0) AS _p"
+        f" WHERE NOT ST_IsEmpty(geom))"
+    )
+    part = (
+        "ST_CollectionExtract(ST_Intersection(_valid.g, _m.geom),"
+        " ST_Dimension(_src.geom_4326) + 1)"
+    )
+    valid = "LATERAL (SELECT ST_MakeValid(_src.geom_4326) AS g OFFSET 0) AS _valid"
+    merged = (
+        "CASE WHEN GeometryType(_src.geom_4326) = 'LINESTRING'"
+        " THEN ST_LineMerge(_clips.clipped) ELSE _clips.clipped END AS geom"
+    )
+    nonempty = "geom IS NOT NULL AND NOT ST_IsEmpty(geom)"
+    if preview_precision is not None:
+        # Keep ORDER BY alongside the lateral and the mask probe correlated.
+        # Sorting outside this WITH can force every intersection before LIMIT.
+        return (
+            f"{inputs}"
+            f" SELECT _src.gid, ST_AsGeoJSON(geom, {preview_precision}) AS geometry_json"
+            f" FROM _source AS _src"
+            f" CROSS JOIN LATERAL (SELECT ST_Union({part}) AS clipped"
+            f" FROM {valid} JOIN _mask_pieces AS _m ON _src.geom_4326 && _m.geom"
+            f" AND ST_Intersects(_m.geom, _valid.g)) AS _clips"
+            f" CROSS JOIN LATERAL (SELECT {merged} OFFSET 0) AS _out"
+            f" WHERE EXISTS (SELECT 1 FROM _mask WHERE geom_4326 && _src.geom_4326 OFFSET 0)"
+            f" AND {nonempty}"
+            f" ORDER BY gid"
+        )
+    return (
+        f"{inputs},"
         # Keep mask order inside the union so multipart components keep
         # their order across the sort. Sort only the cut, never a copy of
         # the entire mask piece for every hit.
         f" _clips AS ("
         f"SELECT geom_4326, ST_Union(part ORDER BY n) AS clipped"
-        f" FROM (SELECT DISTINCT _s.geom_4326, _m.n, ST_CollectionExtract("
-        f"ST_Intersection(_valid.g, _m.geom), ST_Dimension(_s.geom_4326) + 1) AS part"
+        f" FROM (SELECT DISTINCT _src.geom_4326, _m.n, {part} AS part"
         f" FROM (SELECT geom, row_number() OVER () AS n FROM _mask_pieces) AS _m"
-        f" JOIN _source AS _s ON _s.geom_4326 && _m.geom"
-        f" CROSS JOIN LATERAL (SELECT ST_MakeValid(_s.geom_4326) AS g OFFSET 0) AS _valid"
+        f" JOIN _source AS _src ON _src.geom_4326 && _m.geom"
+        f" CROSS JOIN {valid}"
         f" WHERE ST_Intersects(_m.geom, _valid.g) OFFSET 0) AS _parts"
         f" GROUP BY geom_4326)"
-        f" SELECT * FROM (SELECT _src.gid{cols},"
-        f" CASE WHEN GeometryType(_src.geom_4326) = 'LINESTRING'"
-        f" THEN ST_LineMerge(_clips.clipped) ELSE _clips.clipped END AS geom"
+        f" SELECT * FROM (SELECT _src.gid{cols}, {merged}"
         f" FROM _source AS _src JOIN _clips USING (geom_4326) OFFSET 0) AS _out"
-        f" WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)"
+        f" WHERE {nonempty}"
     )
 
 
