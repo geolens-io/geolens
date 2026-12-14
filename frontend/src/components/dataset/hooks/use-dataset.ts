@@ -144,11 +144,12 @@ export function useSetDatasetGroups() {
 export function useSetDatasetRetention() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ datasetId, retention, dryRun }: {
+    mutationFn: ({ datasetId, retention, dryRun, bindingToken }: {
       datasetId: string;
       retention: DatasetRetention | null;
       dryRun?: boolean;
-    }) => setDatasetRetention(datasetId, retention, { dryRun }),
+      bindingToken?: string;
+    }) => setDatasetRetention(datasetId, retention, { dryRun, bindingToken }),
     onSuccess: (_data, variables) => {
       if (variables.dryRun) return;
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });

@@ -1,5 +1,5 @@
 import { apiFetch } from '@/api/client';
-import { getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setTargetStatus } from '@/api/datasets';
+import { getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setDatasetRetention, setTargetStatus } from '@/api/datasets';
 import type {
   ReuploadCommitResponse,
   ReuploadResponse,
@@ -12,6 +12,15 @@ vi.mock('@/api/client', () => ({
 }));
 
 const mockApiFetch = vi.mocked(apiFetch);
+
+it('sends the preview binding with the retention save', async () => {
+  const retention = { column: 'seen_at', days: 30 };
+  await setDatasetRetention('dataset-1', retention, { bindingToken: 'preview' });
+  expect(mockApiFetch).toHaveBeenCalledWith('/datasets/dataset-1/retention/', {
+    method: 'PUT',
+    body: JSON.stringify({ retention, binding_token: 'preview' }),
+  });
+});
 
 // The app talks only to the target-status endpoint.
 describe('dataset publication-status API contract', () => {

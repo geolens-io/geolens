@@ -1373,6 +1373,7 @@
     "statusOn_one": "Keeping the last {{count}} day of rows, judged by {{column}}.",
     "statusOn_other": "Keeping the last {{count}} days of rows, judged by {{column}}.",
     "statusOn_many": "Keeping the last {{count}} days of rows, judged by {{column}}.",
+    "statusPaused": "Paused. All rows are kept. Check the date column (previously {{column}}) and save to resume.",
     "statusOff": "Off. Every row is kept.",
     "noTemporalColumns": "This dataset has no date or timestamp column, so retention is not available.",
     "notFeatureDataset": "This dataset no longer has geometry, so retention does not run. Turn it off to clear the setting.",

@@ -784,6 +784,7 @@ export function DatasetPage() {
           canEdit={canEdit}
           canEditData={canEditData}
           canManageKeys={canMutate}
+          canManageRetention={canMutate && can('edit_metadata')}
           capabilities={capabilities}
           activeTab={activeTab}
           onTabChange={handleTabChange}

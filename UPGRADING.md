@@ -487,6 +487,34 @@ no glibc arena cap. Remove it from `.env`. To keep a cap, set
 `.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
 that list after the base file, separated by a colon, or Compose ignores it.
 
+## Review paused row retention
+
+Before migration 0114, stop all workers. Older workers can delete rows by
+column name alone. Keep them stopped until you replace them, and wait until
+all API instances run the new version before saving retention settings.
+`scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0114 pauses every existing row retention policy. The old setting
+names a date column but cannot identify which table and column the owner
+chose. On each affected dataset, an owner or admin with `edit_metadata`
+can check the date column and days under **Structure → Retention**, then
+choose **Save** to resume or **Turn off** to discard the setting. Review
+the count of expired rows before confirming a save. Rows can accumulate
+while retention is paused.
+
+A managed re-upload or refresh carries an active policy forward only if
+GeoLens can verify the outgoing column and the new table keeps its name
+and base type. A refresh that detects an incompatible column pauses the
+policy even if the old type returns before the refresh finishes. Restoring
+a previous version also pauses retention because someone could have changed
+the archived table. Check the date column and save again to resume.
+
+Before a logical database restore, replace `scripts/restore.sh` and
+`scripts/lib/common.sh` with the target release's copies.
+`scripts/upgrade.sh` leaves the old restore script in place. Older scripts
+can restart workers with retention still active. Follow
+[the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
+
 ## Accounts whose names differ only in case
 
 The 1.37 upgrade stops when two accounts have user names or emails that differ

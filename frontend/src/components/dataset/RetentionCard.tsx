@@ -40,6 +40,7 @@ function parseDays(raw: string): number | null {
 }
 
 interface PendingConfirm {
+  bindingToken: string;
   retention: DatasetRetention;
   rows: number;
   cutoff: string | null;
@@ -53,12 +54,16 @@ interface RetentionCardProps {
 export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
   const { t, i18n } = useTranslation('dataset');
   const mutation = useSetDatasetRetention();
-  const current = dataset.retention ?? null;
+  const current = dataset.retention ?? dataset.paused_retention ?? null;
   const temporalColumns = useMemo(
     () => (dataset.column_info ?? []).filter(
-      (column) => isTemporalType(column.type) && PLAIN_COLUMN_RE.test(column.name),
+      // Nested date domains appear as USER-DEFINED. Let the preview resolve the saved one.
+      (column) => PLAIN_COLUMN_RE.test(column.name) && (
+        isTemporalType(column.type)
+        || (column.name === current?.column && column.type.toLowerCase() === 'user-defined')
+      ),
     ),
-    [dataset.column_info],
+    [dataset.column_info, current?.column],
   );
   const savedColumn = current?.column ?? '';
   const savedDays = current ? String(current.days) : '';
@@ -90,9 +95,9 @@ export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
     return formatDateTimeUtc(cutoff);
   }
 
-  async function save(retention: DatasetRetention | null) {
+  async function save(retention: DatasetRetention | null, bindingToken?: string) {
     try {
-      await mutation.mutateAsync({ datasetId: dataset.id, retention });
+      await mutation.mutateAsync({ datasetId: dataset.id, retention, bindingToken });
       toast.success(retention ? t('retention.saved') : t('retention.turnedOff'));
     } catch (err) {
       toast.error(formatMutationError('dataset:retention.saveFailed', err));
@@ -104,16 +109,20 @@ export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
     const retention = { column, days };
     try {
       const preview = await mutation.mutateAsync({ datasetId: dataset.id, retention, dryRun: true });
-      const rows = preview.rows_past_cutoff ?? 0;
-      if (rows > 0) {
-        setConfirm({ retention, rows, cutoff: preview.cutoff ?? null });
+      const bindingToken = preview.binding_token;
+      if (!bindingToken) {
+        toast.error(t('common:errors.retentionPreviewChanged'));
         return;
       }
+      const rows = preview.rows_past_cutoff ?? 0;
+      if (rows > 0) {
+        setConfirm({ retention, bindingToken, rows, cutoff: preview.cutoff ?? null });
+        return;
+      }
+      await save(retention, bindingToken);
     } catch (err) {
       toast.error(formatMutationError('dataset:retention.saveFailed', err));
-      return;
     }
-    await save(retention);
   }
 
   return (
@@ -124,9 +133,11 @@ export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm" data-testid="retention-status">
-          {current
-            ? t('retention.statusOn', { count: current.days, column: current.column })
-            : t('retention.statusOff')}
+          {dataset.retention
+            ? t('retention.statusOn', { count: dataset.retention.days, column: dataset.retention.column })
+            : dataset.paused_retention
+              ? t('retention.statusPaused', { column: dataset.paused_retention.column })
+              : t('retention.statusOff')}
         </p>
         {!isFeatureDataset ? (
           <p className="text-sm text-muted-foreground">{t('retention.notFeatureDataset')}</p>
@@ -204,9 +215,9 @@ export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
               onClick={(event) => {
                 event.preventDefault();
                 if (!confirm) return;
-                const { retention } = confirm;
+                const { retention, bindingToken } = confirm;
                 setConfirm(null);
-                void save(retention);
+                void save(retention, bindingToken);
               }}
             >
               {t('retention.confirmAction')}

@@ -627,14 +627,19 @@ class TestFKRelationships:
             stored = (
                 await session.execute(
                     text(
-                        "SELECT d.retention_column, d.retention_days, r.updated_by "
+                        "SELECT d.retention_column, d.retention_days, r.updated_by, d.paused_retention "
                         "FROM catalog.datasets d JOIN catalog.records r "
                         "ON r.id = d.record_id WHERE d.id = :id"
                     ),
                     {"id": target_id},
                 )
             ).one()
-            assert tuple(stored) == (None, None, None)
+            assert tuple(stored) == (
+                None,
+                None,
+                None,
+                {"column": "target_id", "days": 30},
+            )
             details = await session.scalars(
                 select(AuditLog.details).where(
                     AuditLog.action == "metadata.edit",

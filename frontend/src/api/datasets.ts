@@ -202,12 +202,12 @@ export async function setDatasetGroups(
 export async function setDatasetRetention(
   id: string,
   retention: DatasetRetention | null,
-  { dryRun = false }: { dryRun?: boolean } = {},
+  { dryRun = false, bindingToken }: { dryRun?: boolean; bindingToken?: string } = {},
 ): Promise<DatasetRetentionResponse> {
   const query = dryRun ? '?dry_run=true' : '';
   return apiFetch<DatasetRetentionResponse>(`/datasets/${encodeURIComponent(id)}/retention/${query}`, {
     method: 'PUT',
-    body: JSON.stringify({ retention }),
+    body: JSON.stringify({ retention, binding_token: bindingToken }),
   });
 }
 

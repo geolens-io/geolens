@@ -40,6 +40,11 @@ describe('API error localization boundary', () => {
     expect(translateApiErrorDetail(detail, 502)).toContain('took too long to preview');
   });
 
+  it('explains a stale retention preview on save', () => {
+    const detail = { code: 'retention_preview_changed', message: 'English diagnostic' };
+    expect(translateApiErrorDetail(detail, 409)).toContain('Preview the setting again');
+  });
+
   it('maps known backend details to stable keys', () => {
     expect(classifyApiError('Dataset not found', 404)).toEqual({
       key: 'errors.datasetNotFound',

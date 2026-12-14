@@ -3115,8 +3115,12 @@ export interface paths {
          *     cutoff, in batches, so a large backlog can take several runs; rows where
          *     it is null are kept. A dry run counts the rows past the cutoff now in
          *     `rows_past_cutoff`; a save skips that scan and returns null. The
-         *     instance's dataset editing switch does not apply: this is the owner's
-         *     setting, not an edit.
+         *     dry run also returns a `binding_token` for a non-null setting. Pass
+         *     it back on save to check the requested rule and the physical column.
+         *     An invalid rule still returns 422. A valid rule that no longer matches
+         *     the preview returns 409. The token does not track edits to the saved rule.
+         *     A save without the token binds the current column. Dataset editing
+         *     can be off when the owner sets retention.
          */
         put: operations["set_dataset_retention_datasets__dataset_id__retention__put"];
         post?: never;
@@ -10521,6 +10525,8 @@ export interface components {
             tile_columns?: string[] | null;
             /** @description How long rows are kept; null keeps every row. */
             retention?: components["schemas"]["DatasetRetention"] | null;
+            /** @description Inactive setting awaiting owner or admin review. */
+            paused_retention?: components["schemas"]["DatasetRetention"] | null;
             /**
              * Original Srid
              * @description EPSG SRID of the uploaded source file
@@ -10730,6 +10736,8 @@ export interface components {
         /** DatasetRetentionResponse */
         DatasetRetentionResponse: {
             retention: components["schemas"]["DatasetRetention"] | null;
+            /** Binding Token */
+            binding_token?: string | null;
             /**
              * Rows Past Cutoff
              * @description On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -10743,10 +10751,12 @@ export interface components {
         };
         /**
          * DatasetRetentionUpdate
-         * @description The retention setting to store; null turns retention off.
+         * @description Send a dry run's optional binding_token to save only the previewed column and window.
          */
         DatasetRetentionUpdate: {
             retention: components["schemas"]["DatasetRetention"] | null;
+            /** Binding Token */
+            binding_token?: string | null;
         };
         /** DatasetRowsResponse */
         DatasetRowsResponse: {
