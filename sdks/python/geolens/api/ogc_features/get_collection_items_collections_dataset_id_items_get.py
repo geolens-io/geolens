@@ -242,19 +242,17 @@ def sync_detailed(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
-        offset (int | Unset): Legacy offset-based pagination. Prefer `after_gid` keyset cursor
-            (via the `next` link) — offset is retained for backward compatibility but is O(N) at high
-            values. Default: 0.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
+        offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
+            feature id use offsets. Follow the `next` link to use keyset pagination where available.
+            Default: 0.
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
-        after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
-            `sortby`, whose pages use `offset`.
+        after_gid (int | None | Unset): Return features with gid > after_gid. Follow the rel=next
+            link for subsequent pages. This parameter cannot be combined with `sortby`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
             so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
@@ -355,19 +353,17 @@ def sync(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
-        offset (int | Unset): Legacy offset-based pagination. Prefer `after_gid` keyset cursor
-            (via the `next` link) — offset is retained for backward compatibility but is O(N) at high
-            values. Default: 0.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
+        offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
+            feature id use offsets. Follow the `next` link to use keyset pagination where available.
+            Default: 0.
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
-        after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
-            `sortby`, whose pages use `offset`.
+        after_gid (int | None | Unset): Return features with gid > after_gid. Follow the rel=next
+            link for subsequent pages. This parameter cannot be combined with `sortby`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
             so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
@@ -462,19 +458,17 @@ async def asyncio_detailed(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
-        offset (int | Unset): Legacy offset-based pagination. Prefer `after_gid` keyset cursor
-            (via the `next` link) — offset is retained for backward compatibility but is O(N) at high
-            values. Default: 0.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
+        offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
+            feature id use offsets. Follow the `next` link to use keyset pagination where available.
+            Default: 0.
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
-        after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
-            `sortby`, whose pages use `offset`.
+        after_gid (int | None | Unset): Return features with gid > after_gid. Follow the rel=next
+            link for subsequent pages. This parameter cannot be combined with `sortby`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
             so an unencoded `+` works. The sortable properties are `id`, the feature id, and the
@@ -573,19 +567,17 @@ async def asyncio(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
-        offset (int | Unset): Legacy offset-based pagination. Prefer `after_gid` keyset cursor
-            (via the `next` link) — offset is retained for backward compatibility but is O(N) at high
-            values. Default: 0.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
+        offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
+            feature id use offsets. Follow the `next` link to use keyset pagination where available.
+            Default: 0.
         startindex (int | None | Unset): Alias of `offset`, the name ArcGIS clients send. When
             both are given, a non-zero `offset` must equal it.
-        after_gid (int | None | Unset): Keyset cursor: returns features with gid > after_gid. The
-            preferred pagination path; use the rel=next link for follow-up pages. Not accepted with
-            `sortby`, whose pages use `offset`.
+        after_gid (int | None | Unset): Return features with gid > after_gid. Follow the rel=next
+            link for subsequent pages. This parameter cannot be combined with `sortby`.
         sortby (None | str | Unset): Comma-separated properties to order the features by, each
             ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending,
             so an unencoded `+` works. The sortable properties are `id`, the feature id, and the

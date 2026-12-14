@@ -266,6 +266,21 @@ async def test_a_tag_from_before_sorting_revalidates_only_an_unsorted_page(
     assert "offset=2" in next_href and "after_gid" not in next_href
 
 
+async def test_a_filtered_tag_with_a_possible_estimate_requires_a_fresh_response(
+    client: AsyncClient, test_db_session, dataset: Dataset
+):
+    base = "https://geolens.test/api"
+    await test_db_session.refresh(dataset)
+    old_tag = _pre_sorting_tag(dataset, base, [["cat", "2"]], 1)
+    with patch("app.standards.ogc.router.get_public_api_url", return_value=base):
+        response = await client.get(
+            f"/collections/{dataset.id}/items?cat=2&limit=1",
+            headers={"If-None-Match": old_tag},
+        )
+    assert response.status_code == 200
+    assert response.json()["numberMatched"] == 2
+
+
 async def test_the_unique_id_check_reads_the_page_snapshot(
     client: AsyncClient, dataset: Dataset
 ):

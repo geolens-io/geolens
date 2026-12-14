@@ -7204,3 +7204,128 @@ class TestAckLostCommitDoesNotDeleteThePublishedRaster:
             "regeneration can be relabelled failed and get_vrt_status will "
             "report the dataset as having no completed generation"
         )
+
+
+@pytest.mark.parametrize("cleanup_before_commit", [False, True])
+async def test_failed_replacement_cleanup_keeps_the_retry_archive(
+    test_db_session, raster_storage, tmp_path, monkeypatch, cleanup_before_commit
+) -> None:
+    import hashlib
+    from app.modules.quota.service import get_user_quota_usage
+    from app.processing.ingest import publication, tasks_raster_replace
+    from tests.lock_wait import await_lock_wait_query
+
+    db = test_db_session
+    admin = (
+        await db.execute(select(User.id).where(User.username == "admin"))
+    ).scalar_one()
+    live = await _make_live_raster(db, raster_storage, created_by=admin)
+    dataset_id, record_id = live.dataset.id, live.dataset.record_id
+    payload = _geotiff_bytes(seed=191)
+    prior_usage = (await get_user_quota_usage(db, admin)).bytes_used
+
+    async def enqueue(directory):
+        source = tmp_path / directory / "scene.tif"
+        source.parent.mkdir()
+        source.write_bytes(payload)
+        job = await _queue_replace_job(
+            db, dataset_id=dataset_id, user_id=admin, file_path=str(source)
+        )
+        job.user_metadata = {**(job.user_metadata or {}), "compression": "JPEG"}
+        await db.commit()
+        return dict(
+            job_id=str(job.id),
+            dataset_id=str(dataset_id),
+            file_path=str(source),
+            user_id=str(admin),
+            attempt_id=str(job.attempt_id),
+        )
+
+    record_success = publication.record_refresh_success
+    cleanup = tasks_raster_replace._cleanup_orphaned_storage_keys
+    waiting, resume = asyncio.Event(), asyncio.Event()
+    first = await enqueue("first")
+
+    async def finalize_retry(session, **kwargs):
+        if cleanup_before_commit:
+            pid = await session.scalar(text("SELECT pg_backend_pid()"))
+            resume.set()
+            await await_lock_wait_query(blocked_by=pid)
+        return await record_success(session, **kwargs)
+
+    async def fail_once(*args, **kwargs):
+        monkeypatch.setattr(publication, "record_refresh_success", finalize_retry)
+        raise RuntimeError("Publication failed after archiving")
+
+    async def delay_cleanup(keys, *, job_id):
+        if str(job_id) == first["job_id"]:
+            waiting.set()
+            await resume.wait()
+        return await cleanup(keys, job_id=job_id)
+
+    monkeypatch.setattr(publication, "record_refresh_success", fail_once)
+    monkeypatch.setattr(
+        tasks_raster_replace, "_cleanup_orphaned_storage_keys", delay_cleanup
+    )
+    attempt = asyncio.create_task(reupload_raster.func(**first))
+    try:
+        try:
+            # test-wait: ensure the failed attempt reached cleanup before retrying.
+            await asyncio.wait_for(waiting.wait(), 20)
+            retry = await enqueue("retry")
+            await reupload_raster.func(**retry)
+            keys = await raster_storage.list(f"originals/{dataset_id}/")
+            assert len(keys) == 1
+            assert await raster_storage.get(keys[0]) == payload
+        finally:
+            resume.set()
+            with pytest.raises(
+                RuntimeError, match="Publication failed after archiving"
+            ):
+                await attempt
+
+        await reupload_raster.func(**retry)
+        await db.refresh(live.asset)
+        assert hashlib.sha256(payload).hexdigest() == live.asset.source_sha256
+        usage = await get_user_quota_usage(db, admin)
+        assert usage.bytes_used - prior_usage == len(payload) + live.asset.size_bytes
+        assert len(await _archived_names(db, dataset_id)) == 1
+        assert await raster_storage.list(f"originals/{dataset_id}/") == keys
+        assert await raster_storage.get(keys[0]) == payload
+    finally:
+        await _purge(db, dataset_id=dataset_id, record_id=record_id)
+
+
+async def test_cancellation_drains_archive_delete_before_unlocking(
+    test_db_session, raster_storage, monkeypatch
+) -> None:
+    from app.processing.ingest.tasks_raster_swap import (
+        archived_original_uri,
+        reap_unpublished_archive,
+    )
+
+    dataset_id = uuid.uuid4()
+    digest = "e" * 64
+    key = archived_original_uri(dataset_id, source_sha256=digest)
+    await raster_storage.put(key, b"unpublished")
+    started, finish = asyncio.Event(), asyncio.Event()
+    delete = raster_storage.delete
+
+    async def paused_delete(key):
+        started.set()
+        await finish.wait()
+        await delete(key)
+
+    monkeypatch.setattr(raster_storage, "delete", paused_delete)
+    cleanup = asyncio.create_task(
+        reap_unpublished_archive(dataset_id, digest, job_id=str(uuid.uuid4()))
+    )
+    try:
+        # test-wait: cancel while the provider still has an outstanding delete.
+        await asyncio.wait_for(started.wait(), 5)
+        cleanup.cancel()
+    finally:
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+    assert not await raster_storage.exists(key)

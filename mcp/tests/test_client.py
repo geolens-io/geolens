@@ -243,6 +243,21 @@ def test_get_features_uses_ogc_items_and_bbox():
     assert req.url.params["bbox"] == "-1,-1,1,1"
 
 
+def test_get_features_labels_a_legacy_estimated_count():
+    api, _ = _api(
+        lambda request: httpx.Response(
+            200,
+            json={"numberMatched": 20001, "numberReturned": 1, "features": [{}]},
+            headers={"X-GeoLens-Number-Matched": "estimated"},
+        )
+    )
+    assert api.get_features(DS) == {
+        "numberMatchedEstimate": 20001,
+        "numberReturned": 1,
+        "features": [{}],
+    }
+
+
 def test_list_maps_pages_with_skip_not_offset():
     api, seen = _api(_ok({"maps": [], "total": 0}))
     api.list_maps(search="city", limit=25, offset=50)

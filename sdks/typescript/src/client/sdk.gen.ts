@@ -2709,10 +2709,8 @@ export const getFeaturesGeojsonZEndpointDatasetsDatasetIdFeaturesGeojsonGet = <T
  *
  * Get paginated GeoJSON features for a dataset.
  *
- * Offset pagination can skip or duplicate rows during concurrent writes,
- * though feature ids remain stable because rows are ordered by the primary
- * key. Clients that need stable
- * cursoring should use the OGC API Features endpoint, which supports keyset
+ * Offset pagination can skip or duplicate rows during concurrent writes.
+ * For tables with unique feature ids, OGC API Features also supports keyset
  * pagination via ``after_gid``.
  */
 export const listFeaturesDatasetsDatasetIdFeaturesGet = <ThrowOnError extends boolean = false>(options: Options<ListFeaturesDatasetsDatasetIdFeaturesGetData, ThrowOnError>): RequestResult<ListFeaturesDatasetsDatasetIdFeaturesGetResponses, ListFeaturesDatasetsDatasetIdFeaturesGetErrors, ThrowOnError> => (options.client ?? client).get<ListFeaturesDatasetsDatasetIdFeaturesGetResponses, ListFeaturesDatasetsDatasetIdFeaturesGetErrors, ThrowOnError>({
@@ -3844,23 +3842,13 @@ export const healthHealthGet = <ThrowOnError extends boolean = false>(options?: 
 /**
  * Commit a staged file as one import per layer
  *
- * Convert a single pending IngestJob into N independent per-layer ingest tasks.
+ * Queue one import per requested layer of a pending upload.
  *
- * For multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint
- * fans out the original upload into one Procrastinate task per requested
- * layer, each becoming a separate dataset. The original job is marked
- * 'fanned_out' (a terminal state).
- *
- * Required: original job must be in status='pending'. Each layer_name in
- * the request body must appear in job.user_metadata['all_layers']. Unknown
- * layer names return HTTP 422 with the list of unrecognized names.
- *
- * Returns HTTP 202 with per-layer outcomes. Partial success is possible:
- * each layer result carries status='queued' or status='failed' with a
- * user-safe error message. An account at its dataset-count cap gets a 422
- * and nothing is queued.
- *
- * Permission: same as POST /ingest/commit/{job_id} — 'upload' capability.
+ * A 202 lists each accepted job ID and any layers that failed to queue.
+ * Poll the job ID if a queue acknowledgement is lost. An exact repeat of
+ * a completed dispatch returns its child IDs without queuing new work.
+ * If no layer could be queued, the upload stays pending for another try.
+ * Unknown layers and a full dataset quota return 422. Requires upload permission.
  */
 export const commitFanOutIngestCommitFanOutJobIdPost = <ThrowOnError extends boolean = false>(options: Options<CommitFanOutIngestCommitFanOutJobIdPostData, ThrowOnError>): RequestResult<CommitFanOutIngestCommitFanOutJobIdPostResponses, CommitFanOutIngestCommitFanOutJobIdPostErrors, ThrowOnError> => (options.client ?? client).post<CommitFanOutIngestCommitFanOutJobIdPostResponses, CommitFanOutIngestCommitFanOutJobIdPostErrors, ThrowOnError>({
     security: [

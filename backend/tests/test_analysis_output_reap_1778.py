@@ -109,11 +109,12 @@ class TestUnadoptedAnalysisOutput:
 
         job_uuid = uuid.uuid4()
         session = AsyncMock()
+        session.in_transaction = MagicMock(return_value=False)
         probe = MagicMock()
         probe.first.return_value = (1,)
         session.execute = AsyncMock(return_value=probe)
 
-        await drop_unadopted_analysis_output(
+        outcome = await drop_unadopted_analysis_output(
             session,
             out_table=analysis_output_table_name_for_test("parcels_buffered", job_uuid),
             schema="data",
@@ -121,6 +122,8 @@ class TestUnadoptedAnalysisOutput:
             owner_job_uuid=job_uuid,
         )
 
+        assert outcome == "adopted"
+        probe.first.assert_called_once_with()
         statements = [str(call.args[0]) for call in session.execute.await_args_list]
         assert not any("DROP TABLE" in stmt for stmt in statements)
 

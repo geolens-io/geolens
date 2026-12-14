@@ -10,9 +10,8 @@ per tenant otherwise. The exact-case indexes stay.
 
 When case-only duplicates already exist the upgrade stops and lists them.
 Which account keeps a name is the operator's call (UPGRADING.md has the
-steps), so nothing here merges, changes or deletes an account. Alembic runs
-the pending migrations in one transaction, so a refusal leaves the schema as
-the previous release left it.
+steps), so nothing here merges, changes or deletes an account. Earlier migrations
+can commit before this revision runs, even if this check refuses the upgrade.
 
 ``catalog.users`` holds one row per account, so the indexes are built inside
 the transaction. A five-second ``lock_timeout`` bounds only the wait for the
@@ -91,8 +90,10 @@ def upgrade() -> None:
             "differ only in letter case, and none of them can sign in. Give "
             "every account but one in each set a different user name or email, "
             "following 'Accounts whose names differ only in case' in "
-            "UPGRADING.md, then run the upgrade again. Nothing was changed, so "
-            "the previous release still runs.\n" + "\n".join(duplicates)
+            "UPGRADING.md, then run the upgrade again. This check changed no "
+            "accounts. Earlier migrations may have committed. See RUNBOOK.md "
+            "section 10 before restarting the previous release.\n"
+            + "\n".join(duplicates)
         )
     for name, (columns, predicate) in _INDEXES.items():
         op.execute(

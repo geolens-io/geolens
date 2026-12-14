@@ -472,6 +472,21 @@ class TestGetFeaturesGeoJSONZEndpoint:
         assert body["truncated"] is True
         assert body["total_count"] > 5000
 
+    async def test_truncated_registered_layer_counts_external_writes(
+        self, client, large_dataset, test_db_session
+    ):
+        large_dataset.source_format = None
+        await test_db_session.execute(
+            text(f"DELETE FROM data.{large_dataset.table_name} WHERE gid = 1")
+        )
+        await test_db_session.commit()
+        response = await client.get(
+            f"/datasets/{large_dataset.id}/features.geojson?include_z=true"
+        )
+        assert response.status_code == 200
+        assert response.json()["truncated"]
+        assert response.json()["total_count"] == 5009
+
 
 class TestEmbedColumnAllowlist:
     """An embed token reads only the properties in the dataset's tile allowlist."""

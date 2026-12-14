@@ -1421,7 +1421,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
     # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1714,
+    "backend/app/processing/ingest/router.py": 1708,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1502,7 +1502,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # refuses a view whose gid repeats, with a code a client can localize, or
     # that lacks a gid or geom_4326, which only a table can be given, or an
     # analysis output its job still records, which only the analysis registers.
-    "backend/app/processing/ingest/service.py": 1864,
+    "backend/app/processing/ingest/service.py": 1839,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.
@@ -1527,13 +1527,13 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
-    "backend/app/modules/catalog/features/router.py": 1812,
+    "backend/app/modules/catalog/features/router.py": 1803,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1502,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
-    "backend/app/standards/stac/router.py": 1946,
+    "backend/app/standards/stac/router.py": 1939,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
     "backend/app/processing/tiles/router.py": 3424,
@@ -1567,7 +1567,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # expressions, since it runs only PostGIS functions on geom, and only
     # when every function the expression depends on is built in or an
     # extension's.
-    "backend/app/modules/catalog/features/service.py": 2157,
+    "backend/app/modules/catalog/features/service.py": 2114,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,

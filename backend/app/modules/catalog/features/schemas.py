@@ -244,7 +244,10 @@ class GeoJSONFeatureCollection(BaseModel):
     """A GeoJSON FeatureCollection with OGC API Features pagination fields."""
 
     type: Literal["FeatureCollection"] = "FeatureCollection"
-    numberMatched: int
+    numberMatched: int = Field(
+        description="Total matches across all pages. Approximate when the "
+        "X-GeoLens-Number-Matched response header is estimated."
+    )
     numberReturned: int
     features: list[GeoJSONFeature]
     links: list[Link]

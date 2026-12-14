@@ -83,7 +83,7 @@ async def test_an_account_differing_only_in_case_is_refused() -> None:
         await _delete(ids)
 
 
-async def test_the_upgrade_lists_case_only_duplicates_and_changes_nothing() -> None:
+async def test_refusal_lists_duplicates_and_leaves_accounts_unchanged() -> None:
     tag = uuid.uuid4().hex[:10]
     tenant = uuid.uuid4()
     assert await _indexes() == _INDEXES
@@ -106,6 +106,8 @@ async def test_the_upgrade_lists_case_only_duplicates_and_changes_nothing() -> N
         assert refused.returncode != 0
         output = refused.stdout + refused.stderr
         assert "differ only in letter case" in output
+        assert "Earlier migrations may have committed" in output
+        assert "the previous release still runs" not in output
         for user_id in ids[:4]:
             assert user_id in output
         assert ids[4] not in output

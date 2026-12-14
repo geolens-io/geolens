@@ -478,6 +478,9 @@ jobs:
               - 'scripts/tests/test-preflight-env.sh'
               - 'scripts/backup-entrypoint.sh'
               - 'scripts/tests/test-install-tag-resolution.sh'
+              - 'scripts/tests/installer-docker.sh'
+              - 'scripts/tests/test-install-upgrade-detection.sh'
+              - 'scripts/tests/test-install-readiness.sh'
               - 'scripts/tests/test-install-secret-generation.sh'
               - 'scripts/tests/test-env-file-mode.sh'
               - 'scripts/tests/test-install-bundled-cache.sh'
@@ -694,6 +697,12 @@ jobs:
 
       - name: Tag/branch shadowing regression test
         run: sh scripts/tests/test-install-tag-resolution.sh
+
+      - name: Installer reruns and upgrade detection
+        run: sh scripts/tests/test-install-upgrade-detection.sh
+
+      - name: Installer and upgrade readiness
+        run: sh scripts/tests/test-install-readiness.sh
 
       - name: Installer secret-generation regression test
         run: sh scripts/tests/test-install-secret-generation.sh
