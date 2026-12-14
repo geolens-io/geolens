@@ -1,7 +1,8 @@
 import userEvent from '@testing-library/user-event';
 import { changeTestLanguage } from '@/test/i18n';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { act, render, screen, fireEvent } from '@/test/test-utils';
+import { act, render, screen, fireEvent, waitFor } from '@/test/test-utils';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ReportProblemHost } from '../ReportProblemHost';
 import { useAuthStore } from '@/stores/auth-store';
 import { clearReportEntries, pushReportEntry, useReportDialog } from '@/lib/report';
@@ -89,7 +90,7 @@ describe('ReportProblemHost', () => {
     expect(await screen.findByText('What happened?')).toBeInTheDocument();
   });
 
-  it('opens the report dialog from the keyboard after a map failure', async () => {
+  it('returns focus to the floating button when a keyboard-opened report closes', async () => {
     const user = userEvent.setup();
     render(<ReportProblemHost />);
     act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed to load tiles' }));
@@ -98,7 +99,87 @@ describe('ReportProblemHost', () => {
     expect(button).toHaveFocus();
     expect(button).toHaveAccessibleDescription('1 error detected');
     await user.keyboard('{Enter}');
-    expect(await screen.findByRole('dialog')).toBeVisible();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('leaves floating-button focus alone when the account menu opened the wizard', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <DropdownMenu>
+          <DropdownMenuTrigger>Account</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem onClick={useReportDialog.getState().openReport}>Report from account menu</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <ReportProblemHost />
+      </>,
+    );
+    act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed to load tiles' }));
+    const floating = screen.getByRole('button', { name: 'Report a problem' });
+    await user.click(floating);
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'Account' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Report from account menu' }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(floating).not.toHaveFocus();
+  });
+
+  it('does not focus a replacement button after the floating opener disappears', async () => {
+    const user = userEvent.setup();
+    render(<ReportProblemHost />);
+    act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed to load tiles' }));
+    const floating = screen.getByRole('button', { name: 'Report a problem' });
+    await user.click(floating);
+    await screen.findByRole('dialog');
+    act(() => clearReportEntries());
+    expect(floating).not.toBeInTheDocument();
+    act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed again' }));
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Report a problem' })).not.toHaveFocus();
+  });
+
+  it('does not restore floating focus when another entry point reopens the sheet as it closes', async () => {
+    const user = userEvent.setup();
+    render(<ReportProblemHost />);
+    act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed to load tiles' }));
+    const floating = screen.getByRole('button', { name: 'Report a problem' });
+    await user.click(floating);
+    await screen.findByRole('dialog');
+    act(() => {
+      useReportDialog.getState().closeReport();
+      useReportDialog.getState().openReport();
+    });
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(floating).not.toHaveFocus();
+  });
+
+  it('does not restore floating-button focus after the opener signed out', async () => {
+    const user = userEvent.setup();
+    act(() => useAuthStore.getState().setAuth('tok-a', 'r', 900, null));
+    render(<ReportProblemHost />);
+    act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed to load tiles' }));
+    const floating = screen.getByRole('button', { name: 'Report a problem' });
+    await user.click(floating);
+    await screen.findByRole('dialog');
+
+    act(() => useAuthStore.getState().logout());
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(floating).not.toHaveFocus();
   });
 
   it('opens the wizard via the shared store (user-menu entry point) with no errors', async () => {

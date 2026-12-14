@@ -68,10 +68,11 @@ async function copyToClipboard(text: string): Promise<void> {
 interface ReportProblemWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   entries: ReportEntry[];
 }
 
-export function ReportProblemWizard({ open, onOpenChange, entries }: ReportProblemWizardProps) {
+export function ReportProblemWizard({ open, onOpenChange, onCloseAutoFocus, entries }: ReportProblemWizardProps) {
   const { t, i18n } = useTranslation('report');
   const [step, setStep] = useState(1);
   const [area, setArea] = useState<string>('Other');
@@ -160,7 +161,7 @@ export function ReportProblemWizard({ open, onOpenChange, entries }: ReportProbl
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
+      <SheetContent side="right" className="w-full gap-0 sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <SheetHeader className="border-b">
           <SheetTitle>{t('title')}</SheetTitle>
           <SheetDescription>{t('description')}</SheetDescription>
