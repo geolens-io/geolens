@@ -48,7 +48,7 @@ grep -q 'generated_admin_pw=true' "$INSTALL_SH" \
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pgfns="$work/pgfns.sh"
-for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value password_digest admin_password_marker ensure_admin_credentials say_generated_admin_login; do
+for fn in generate_jwt_secret generate_password get_env_value get_env_value_decoded update_env_value compose_env_value ensure_postgres_password ensure_bundled_runtime_role ensure_dedicated_signing_keys warn_if_database_volume_exists prompt_value password_digest admin_password_marker ensure_admin_credentials say_generated_admin_login; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" {f=1} f{print} f&&/^}/{exit}' "$INSTALL_SH" >>"$pgfns"
 done
 say() { :; }
@@ -146,6 +146,67 @@ for body in 'export POSTGRES_PASSWORD=existing' 'POSTGRES_PASSWORD='; do
   run_ensure false 0 0 && unchanged || { echo "FAIL: [$body] without the reader stopped or changed .env"; exit 1; }
 done
 mv "$work/common.sh" scripts/lib/common.sh
+
+# An earlier release's Compose file may not support splitting the two logins.
+(
+  unset GEOLENS_DEV_INSTALL POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB GEOLENS_RUNTIME_DB_ROLE \
+    GEOLENS_RUNTIME_DB_PASSWORD DATABASE_URL_OVERRIDE MIGRATION_DATABASE_URL_OVERRIDE \
+    TILE_DATABASE_URL_OVERRIDE GEOLENS_MIGRATION_DB_ROLE GEOLENS_API_RUN_MIGRATIONS \
+    GEOLENS_TENANCY_MODE GEOLENS_MIGRATION_DB_LOCAL GEOLENS_RUNTIME_DB_ROLE_ADOPT_EXISTING
+  compose() { echo 'name: fixture'; }
+  docker() { [ "$volume" = unknown ] && return 1; echo "$volume"; }
+  ENV_CREATED=true
+  volume=other_pgdata
+  bootstrap="$(generate_password)"
+  write_env "POSTGRES_DB=geolens\nPOSTGRES_PASSWORD=$bootstrap"
+  ensure_bundled_runtime_role
+  unchanged || fail "changed login on an older release"
+  cp "$(dirname "$INSTALL_SH")/../docker-compose.prod.yml" .
+  cp "$(dirname "$INSTALL_SH")/lib/configure-runtime-db-role.sh" scripts/lib/
+  for volume in fixture_pgdata unknown; do
+    ensure_bundled_runtime_role
+    unchanged || fail "changed login on existing or unknown volume"
+  done
+  volume=other_pgdata
+  ENV_CREATED=false
+  ensure_bundled_runtime_role
+  unchanged || fail "changed login on an existing install"
+  ENV_CREATED=true
+  (export GEOLENS_DEV_INSTALL=1; ensure_bundled_runtime_role)
+  unchanged || fail "changed development credentials"
+  (export DATABASE_URL_OVERRIDE=; ensure_bundled_runtime_role)
+  unchanged || fail "ignored exported URL override"
+  (export GEOLENS_TENANCY_MODE=multi_tenant; ensure_bundled_runtime_role)
+  unchanged || fail "changed multi-tenant credentials"
+  # Run the whole prebuilt path, including the call that persists the login.
+  mkdir "$work/bin"
+  cp "$(dirname "$INSTALL_SH")/tests/installer-docker.sh" "$work/bin/docker"
+  cat > "$work/bin/git" <<'GIT'
+#!/bin/sh
+case "$1" in
+  symbolic-ref) exit 1 ;;
+  describe) echo v1.0.0 ;;
+  *) exit 1 ;;
+esac
+GIT
+  chmod +x "$work/bin/git" "$work/bin/docker"
+  touch docker-compose.yml
+  mv .env .env.example
+  printf 'GEOLENS_ADMIN_USERNAME=admin\nGEOLENS_ADMIN_PASSWORD=%s\n' "$(generate_password)" >> .env.example
+  env -i PATH="$work/bin:$PATH" GEOLENS_REPO_URL=file:///fixture \
+    sh "$INSTALL_SH" </dev/null > "$work/runtime-output" 2>&1
+  runtime="$(get_env_value GEOLENS_RUNTIME_DB_PASSWORD)"
+  [ "${#runtime}" -ge 32 ] && [ "$runtime" != "$bootstrap" ] || fail "missing distinct runtime login"
+  [ "$(get_env_value GEOLENS_RUNTIME_DB_ROLE)" = geolens_app ] || fail "missing runtime role"
+  [ "$(get_env_value GEOLENS_MIGRATION_DB_ROLE)" = geolens ] || fail "wrong migration owner"
+  [ "$(get_env_value GEOLENS_API_RUN_MIGRATIONS)" = false ] || fail "API might run migrations"
+  [ "$(get_env_value DATABASE_URL_OVERRIDE)" = "postgresql://geolens_app:$runtime@db:5432/geolens" ] || fail "incorrect runtime URL"
+  [ "$(get_env_value MIGRATION_DATABASE_URL_OVERRIDE)" = "postgresql://geolens:$bootstrap@db:5432/geolens" ] || fail "incorrect migration URL"
+  [ "$(file_mode)" = "-rw-------" ] || fail "lost private mode"
+  case "$(cat "$work/runtime-output")" in
+    *"$runtime"*|*"$bootstrap"*) fail "logged a database password" ;;
+  esac
+)
 
 # TILE_SIGNING_SECRET and SESSION_SECRET_KEY: generated, distinct and 32+ long
 # only for a .env this run created; an existing .env stays byte-identical.

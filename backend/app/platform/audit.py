@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import structlog
+from prometheus_client import Counter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.read_snapshot import (
@@ -23,6 +24,15 @@ if TYPE_CHECKING:
     from app.platform.extensions.protocols import AuditSink
 
 logger = structlog.stdlib.get_logger(__name__)
+
+_sink_failures = Counter(
+    "geolens_audit_sink_failures_total",
+    "Audit delivery failures by sink role",
+    ["sink_role"],
+)
+# Export a zero baseline before the first failure so increase() can see it.
+_sink_failures.labels("primary")
+_sink_failures.labels("secondary")
 
 
 @dataclass(frozen=True)
@@ -43,18 +53,10 @@ class AuditEvent:
 
 
 def _event_fields(event: AuditEvent) -> dict:
-    """Every field of a dropped event, so the log IS the fallback audit record.
+    """Preserve evidence without exposing credentials nested in event details.
 
-    NIST AU-5 requires alerting on an audit-logging failure; logging the
-    full event here is the "alternate audit logging capability" AU-5(4)
-    waives fail-closed for.
-
-    ``details`` goes through ``redact_nested()``, not straight to the
-    logger: the structlog redactor is shallow and ``details`` isn't itself
-    denylisted, so a ``persistent_config`` ``old_value``/``new_value`` or a
-    basemap ``api_key`` would otherwise be emitted verbatim into the
-    application log. The deep walk is affordable here — it runs only when a
-    row is dropped.
+    The standard log redactor only checks top-level keys. Settings changes
+    can carry API keys several levels inside the old and new values.
     """
     return {
         "action": event.action,
@@ -64,6 +66,24 @@ def _event_fields(event: AuditEvent) -> dict:
         "ip_address": event.ip_address,
         "details": redact_nested(event.details),
     }
+
+
+def report_audit_failure(
+    event: AuditEvent, error: Exception, *, sink: AuditSink | None = None
+) -> None:
+    """Report a failed sink, or a required audit insert when no sink is passed."""
+    role = (
+        "primary" if sink is None or isinstance(sink, DefaultAuditSink) else "secondary"
+    )
+    _sink_failures.labels(role).inc()
+    # SQL exceptions and extension error messages may contain unredacted values.
+    logger.error(
+        "Audit sink raised" if sink is not None else "Required audit insert failed",
+        sink=type(sink).__name__ if sink is not None else "audit_logs",
+        sink_role=role,
+        error_type=type(error).__name__,
+        **_event_fields(event),
+    )
 
 
 def extension_audit_sinks() -> list["AuditSink"]:
@@ -109,8 +129,15 @@ async def audit_emit(
     # the caller (the OAuth generic-error path still needs its clean 302).
     # Logged at error because it should never happen in a wired-up app.
     if session is None:
+        role = (
+            "primary"
+            if any(isinstance(s, DefaultAuditSink) for s in sinks)
+            else "secondary"
+        )
+        _sink_failures.labels(role).inc()
         logger.error(
             "audit_emit called without a session; event dropped",
+            sink_role=role,
             **_event_fields(event),
         )
         return
@@ -162,9 +189,5 @@ async def _emit_isolated(
             )
             if staged:
                 await session.flush(staged)
-    except Exception:  # broad: audit sinks must not break callers
-        logger.exception(
-            "Audit sink raised; suppressed per AUDIT-03",
-            sink=type(sink).__name__,
-            **_event_fields(event),
-        )
+    except Exception as exc:  # broad: audit sinks must not break callers
+        report_audit_failure(event, exc, sink=sink)

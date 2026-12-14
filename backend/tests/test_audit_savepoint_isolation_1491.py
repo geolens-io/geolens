@@ -27,6 +27,7 @@ from datetime import date
 
 import pytest
 import structlog
+from prometheus_client import REGISTRY
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -87,6 +88,18 @@ def _swallowed(captured: list[dict]) -> list[dict]:
     return [r for r in captured if _SWALLOWED in str(r.get("event", ""))]
 
 
+def _failure_counts() -> tuple[float, float]:
+    def count(role):
+        return (
+            REGISTRY.get_sample_value(
+                "geolens_audit_sink_failures_total", {"sink_role": role}
+            )
+            or 0
+        )
+
+    return count("primary"), count("secondary")
+
+
 async def _count_rows(session, action: str) -> int:
     return int(
         (
@@ -115,6 +128,7 @@ async def test_rejected_audit_row_rolls_back_only_itself(test_db_session) -> Non
     poison_action = f"savepoint.poison_{marker}"
     collection_name = f"savepoint-caller-{marker}"
 
+    primary, secondary = _failure_counts()
     with audit_sinks(DefaultAuditSink(), PoisonSink(poison_action)):
         session.add(Collection(name=collection_name, created_by=admin_id))
         assert session.new, (
@@ -153,6 +167,8 @@ async def test_rejected_audit_row_rolls_back_only_itself(test_db_session) -> Non
         assert len(records) == 1, f"expected one suppressed-sink log; got {captured}"
         assert records[0]["log_level"] == "error"
         assert records[0]["sink"] == "PoisonSink"
+        assert _failure_counts() == (primary, secondary + 1)
+        assert records[0]["sink_role"] == "secondary"
         assert records[0]["action"] == good_action
     finally:
         await session.execute(
@@ -506,5 +522,49 @@ async def test_details_none_stays_null(test_db_session) -> None:
     finally:
         await session.execute(
             AuditLog.__table__.delete().where(AuditLog.action == action)
+        )
+        await session.commit()
+
+
+async def test_primary_failure_commits_the_change_and_logs_only_redacted_evidence(
+    test_db_session,
+):
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    marker = uuid.uuid4().hex[:8]
+    name = f"missing-audit-{marker}"
+    action = f"savepoint.primary_{marker}"
+    secret = uuid.uuid4().hex
+    # A missing actor makes the database reject the default sink's INSERT.
+    event = AuditEvent(
+        user_id=uuid.uuid4(),
+        action=action,
+        resource_type="setting",
+        details={"new_value": [{"api_key": secret, "name": name}]},
+    )
+    primary, secondary = _failure_counts()
+    session.add(Collection(name=name, created_by=admin_id))
+    with structlog.testing.capture_logs() as captured:
+        await audit_emit(session, event, sinks=[DefaultAuditSink()])
+    await session.commit()
+    try:
+        assert await session.scalar(
+            select(Collection.id).where(Collection.name == name)
+        )
+        assert await _count_rows(session, action) == 0
+        [record] = _swallowed(captured)
+        assert _failure_counts() == (primary + 1, secondary)
+        assert record["sink_role"] == "primary"
+        assert record["action"] == action
+        assert record["details"]["new_value"] == [
+            {"name": name, "api_key": "[REDACTED]"}
+        ]
+        assert secret not in repr(record)
+        # Exceptions can contain the complete unredacted SQL bind parameters.
+        assert not record.get("exc_info")
+        assert record["error_type"] == "IntegrityError"
+    finally:
+        await session.execute(
+            Collection.__table__.delete().where(Collection.name == name)
         )
         await session.commit()

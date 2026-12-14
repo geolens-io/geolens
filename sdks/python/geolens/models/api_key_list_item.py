@@ -25,10 +25,15 @@ class ApiKeyListItem:
         name (str):
         fingerprint (None | str): Non-secret key identifier; null for keys created before fingerprint support
         is_active (bool):
-        scope (str): Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata
-            edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads,
-            creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in
-            dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+        scope (str): 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with
+            refresh=true, plus POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate
+            with X-Api-Key. 'publish' allows non-admin reads, uploads, dataset metadata edits and new maps. It can update
+            keyed maps via manifest version 2 (POST /ingest/manifest/apply), but cannot use PUT /maps/{map_id}, delete, edit
+            features, make content public or access admin or key routes. 'map_author' reads without admin rights, creates
+            private maps and configures the camera, basemap, styles and popups on maps it created. See the [route
+            rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py).
+            'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that
+            dataset.
         created_at (datetime.datetime):
         last_used_at (datetime.datetime | None):
         expires_at (datetime.datetime | None | Unset): Expiry timestamp; null means the key does not expire

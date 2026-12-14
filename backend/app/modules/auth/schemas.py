@@ -249,6 +249,19 @@ def validate_future_expiry(value: AwareDatetime | None) -> AwareDatetime | None:
     return value
 
 
+API_KEY_SCOPE_DESCRIPTION = (
+    "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS "
+    "except validation with refresh=true, plus POST /query, POST /stac/search, "
+    "POST /jobs/status and POST /datasets/{dataset_id}/aggregate with X-Api-Key. "
+    "'publish' allows non-admin reads, uploads, dataset metadata edits and new maps. "
+    "It can update keyed maps via manifest version 2 (POST /ingest/manifest/apply), "
+    "but cannot use PUT /maps/{map_id}, delete, edit features, make content public "
+    "or access admin or key routes. 'map_author' reads without admin rights, creates "
+    "private maps and configures the camera, basemap, styles and popups on maps it created. "
+    "See the [route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)."
+)
+
+
 class ApiKeyCreateRequest(BaseModel):
     name: str = Field(
         min_length=1, max_length=255, description="Human-readable label for the API key"
@@ -262,16 +275,7 @@ class ApiKeyCreateRequest(BaseModel):
     )
     scope: Literal["full", "read_only", "publish", "map_author"] = Field(
         default="full",
-        description=(
-            "Privilege scope. 'full' impersonates the owner completely. "
-            "'read_only' authenticates GET, HEAD and "
-            "OPTIONS requests only; any other method is refused with 403. "
-            "'publish' also allows uploads, manifest apply, dataset metadata "
-            "edits and new maps, but no map update, delete, feature write, "
-            "public visibility, admin or key route. 'map_author' reads, "
-            "creates private maps and sets the camera, basemap, layers' style "
-            "and popups on the maps it created."
-        ),
+        description=API_KEY_SCOPE_DESCRIPTION,
     )
 
     _expires_at_future = field_validator("expires_at")(validate_future_expiry)
@@ -310,14 +314,10 @@ class DatasetApiKeyCreateRequest(BaseModel):
         return value
 
 
-_SCOPE_DESCRIPTION = (
-    "Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest "
-    "apply, dataset metadata edits and new maps, but no map updates, deletes, "
-    "feature writes or public visibility), 'map_author' (reads, creates "
-    "maps and styles the maps it created), "
-    "'dataset_write' (reads and writes the features of the dataset in "
-    "dataset_id, and nothing else), or 'dataset_append' (only creates features "
-    "in that dataset)"
+ALL_API_KEY_SCOPE_DESCRIPTION = (
+    API_KEY_SCOPE_DESCRIPTION
+    + " 'dataset_write' reads and writes features only in dataset_id. "
+    "'dataset_append' only creates features in that dataset."
 )
 _DATASET_ID_DESCRIPTION = (
     "The dataset a 'dataset_write' or 'dataset_append' key is bound to; null "
@@ -336,7 +336,7 @@ class ApiKeyCreateResponse(BaseModel):
         default=None,
         description="Expiry timestamp; null means the key does not expire",
     )
-    scope: str = Field(description=_SCOPE_DESCRIPTION)
+    scope: str = Field(description=ALL_API_KEY_SCOPE_DESCRIPTION)
     dataset_id: uuid.UUID | None = Field(
         default=None, description=_DATASET_ID_DESCRIPTION
     )
@@ -354,7 +354,7 @@ class ApiKeyListItem(BaseModel):
         default=None,
         description="Expiry timestamp; null means the key does not expire",
     )
-    scope: str = Field(description=_SCOPE_DESCRIPTION)
+    scope: str = Field(description=ALL_API_KEY_SCOPE_DESCRIPTION)
     dataset_id: uuid.UUID | None = Field(
         default=None, description=_DATASET_ID_DESCRIPTION
     )

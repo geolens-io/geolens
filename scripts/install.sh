@@ -302,6 +302,54 @@ ensure_postgres_password() {
   fi
 }
 
+# A streamed installer may have checked out an older release. Only configure
+# the complete split on a stock, fresh bundled database with a compatible stack.
+ensure_bundled_runtime_role() {
+  [ "$ENV_CREATED" = true ] && [ "${GEOLENS_DEV_INSTALL:-0}" != 1 ] || return 0
+  [ -f scripts/lib/configure-runtime-db-role.sh ] && \
+    grep -q 'GEOLENS_RUNTIME_DB_ROLE' docker-compose.prod.yml || return 0
+
+  for setting in POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD GEOLENS_TENANCY_MODE \
+      DATABASE_URL_OVERRIDE MIGRATION_DATABASE_URL_OVERRIDE TILE_DATABASE_URL_OVERRIDE \
+      GEOLENS_RUNTIME_DB_ROLE GEOLENS_RUNTIME_DB_PASSWORD GEOLENS_RUNTIME_DB_ROLE_ADOPT_EXISTING \
+      GEOLENS_MIGRATION_DB_ROLE GEOLENS_MIGRATION_DB_LOCAL GEOLENS_API_RUN_MIGRATIONS; do
+    # Even an empty exported value takes precedence over the generated .env.
+    if printenv "$setting" >/dev/null; then
+      warn "Keeping custom database settings ($setting in the shell). See RUNBOOK.md section 2 for the runtime login."
+      return 0
+    fi
+    case "$setting" in
+      POSTGRES_USER|POSTGRES_DB|POSTGRES_PASSWORD) ;;
+      *) [ -z "$(get_env_value_decoded "$setting")" ] || return 0 ;;
+    esac
+  done
+
+  # A deleted .env doesn't mean init-db.sh will run again.
+  project="$(compose config 2>/dev/null | awk '/^name: / { print $2 }')"
+  if [ -z "$project" ] || ! volumes="$(docker volume ls -q)" || \
+      printf '%s\n' "$volumes" | grep -Fxq "${project}_pgdata"; then
+    warn "Could not confirm an empty database volume. Keeping the existing login. See RUNBOOK.md section 2 for adoption."
+    return 0
+  fi
+
+  db_user="$(get_env_value_decoded POSTGRES_USER)"
+  db_name="$(get_env_value_decoded POSTGRES_DB)"
+  bootstrap_pw="$(get_env_value_decoded POSTGRES_PASSWORD)"
+  [ "$db_user" = geolens ] && [ "$db_name" = geolens ] || return 0
+  case "$bootstrap_pw" in ''|*[!a-zA-Z0-9._~-]*) return 0 ;; esac
+  runtime_pw="$(generate_jwt_secret)"
+  [ "${#runtime_pw}" -ge 32 ] && [ "$runtime_pw" != "$bootstrap_pw" ] \
+    || fail "Could not generate a distinct runtime database password."
+
+  update_env_value GEOLENS_RUNTIME_DB_ROLE geolens_app
+  update_env_value GEOLENS_RUNTIME_DB_PASSWORD "$runtime_pw"
+  update_env_value DATABASE_URL_OVERRIDE "postgresql://geolens_app:$runtime_pw@db:5432/$db_name"
+  update_env_value GEOLENS_MIGRATION_DB_ROLE "$db_user"
+  update_env_value MIGRATION_DATABASE_URL_OVERRIDE "postgresql://$db_user:$bootstrap_pw@db:5432/$db_name"
+  update_env_value GEOLENS_API_RUN_MIGRATIONS false
+  say "Configured a dedicated database login for the API and worker."
+}
+
 # TILE_SIGNING_SECRET and SESSION_SECRET_KEY are written only into a .env this
 # run created: changing either on a live install breaks signed tile URLs and
 # sign-ins in progress.
@@ -933,6 +981,7 @@ main() {
       if [ "$EXISTING_INSTALL" = false ]; then
         update_env_value GEOLENS_VERSION "$RELEASE_VERSION"
         update_env_value COMPOSE_FILE "$COMPOSE_FILE"
+        ensure_bundled_runtime_role
       fi
       enable_bundled_cache
     elif [ "$EXISTING_INSTALL" = true ]; then

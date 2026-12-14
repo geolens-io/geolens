@@ -290,12 +290,20 @@ self-hosted Docker Compose deployment).
 
 ### Single-tenant least-privilege database runtime role
 
-The default remains backward-compatible: API and worker use `POSTGRES_USER`
-unless the operator explicitly sets `GEOLENS_RUNTIME_DB_ROLE`. New and existing
-single-tenant installs can opt into a dedicated non-superuser login without
-changing the multi-tenant role topology.
+For a fresh prebuilt install with the stock bundled database,
+`scripts/install.sh` generates a separate password for `geolens_app`. The API
+and worker use that login. The installer leaves the connection settings alone
+when it finds an existing `.env`, cannot confirm a new database volume, or
+detects custom database settings. Source builds and manual Compose installs
+can use the six settings in `.env.example` before first boot. On an existing
+volume, follow the adoption steps below.
 
-The credential order is load-bearing:
+If both `GEOLENS_RUNTIME_DB_ROLE` and `DATABASE_URL_OVERRIDE` are empty,
+the API and worker use the bootstrap login for compatibility. Look for
+`Single-tenant database runtime role guard is disabled` in their startup logs.
+That warning also appears for a custom URL without a configured role. Check
+`login_source` to distinguish `POSTGRES_USER` from `DATABASE_URL_OVERRIDE`
+and verify the live sessions below. The multi-tenant role checks are unchanged.
 
 1. `POSTGRES_USER` / `POSTGRES_PASSWORD` remain the bundled database bootstrap,
    reconciliation, backup, and restore identity. Do not put this credential in
@@ -359,11 +367,22 @@ reconciler installs a bounded `SECURITY DEFINER` function, revokes its default
 `PUBLIC` execute grant, and grants it only to the configured runtime role. The
 runtime login never receives catalog ownership or general DDL privileges.
 
+The single-tenant tile pool defaults to the application login. Each tile
+transaction tries `SET LOCAL ROLE geolens_reader`. A failed switch logs a
+warning and leaves the pool login in use. For a separate read-only pool,
+provision a nonprivileged login with explicit database `CONNECT` and membership
+in `geolens_reader`, then set `TILE_DATABASE_URL_OVERRIDE` to its URL. Verify
+the role can read a tile source, cannot write to it and can switch to
+`geolens_reader`. Repeat after a restore. The installer leaves this optional
+login to the operator because it needs its own grants and password rotation.
+
 #### Adopt the single-tenant runtime role on an existing install
 
 `init-db.sh` never reruns on a non-empty PostgreSQL volume. Adoption is therefore
 an explicit maintenance operation, not an Alembic migration or silent startup
-privilege rewrite. Take a verified backup first, then:
+privilege rewrite. Save a private copy of `.env` and verify a backup by
+restoring it to an isolated cluster. Rehearse the steps there first. Replace
+the sample database and migration names with the values for your deployment.
 
 ```bash
 # 1. Generate a credential distinct from POSTGRES_PASSWORD.
@@ -481,10 +500,16 @@ Expect the runtime role for API and worker. `POSTGRES_USER` should appear only
 for this `psql` session and any maintenance client that is running, such as a
 `pg_dump` from the `backup` service; a count above that, from a long-lived
 API or worker connection, means the adoption has not taken effect. Also confirm API and worker are
-healthy. To roll back the connection change, clear `GEOLENS_RUNTIME_DB_ROLE`,
-`GEOLENS_RUNTIME_DB_PASSWORD`, and `MIGRATION_DATABASE_URL_OVERRIDE`, restore
-the previous `DATABASE_URL_OVERRIDE`/migration-toggle values, then recreate API
-and worker. The legacy reconciler also revokes database `CONNECT` from `PUBLIC`
+healthy. Check for `Database runtime role verified` in both logs. Import a
+small file, wait for its job to finish, read the dataset and render a tile.
+Verify the next backup and test a restore before ending maintenance.
+
+To roll back the login change, stop the API and worker. Restore all six
+connection settings from the saved `.env` and recreate `db` with the same
+volume so future restores see the original settings. Start the API and
+worker and verify the live sessions again. If a migration failed, follow
+section 10 before restarting writers. The legacy reconciler also revokes
+database `CONNECT` from `PUBLIC`
 because `geolens_reader` is cluster-global. Before running it with a managed
 legacy app or tile login that differs from `POSTGRES_USER`, explicitly admit
 each required login, for example `GRANT CONNECT ON DATABASE geolens TO
@@ -2166,22 +2191,47 @@ their own remediation in the error message; neither is auto-coerced.
 
 ## 8. Audit log retention
 
-`catalog.audit_logs` keeps every row by default: every login, dataset mutation,
-share change, and export is a permanent row (see
-`backend/app/modules/audit/router.py`'s module docstring, which already flags
-that the table can reach millions of rows on a busy instance). Two things keep
-it bounded:
+GeoLens keeps committed rows in `catalog.audit_logs` indefinitely by default.
+Ordinary events use best-effort delivery. Each sink gets its own savepoint.
+A rejected primary insert can leave a successful operation without a row.
+A failed extension can leave the primary row intact. Required events, including
+`audit.prune`, share the operation's transaction. If their primary insert
+fails, the operation rolls back. Extension delivery remains best effort.
 
-- Repeat dataset views collapse. A signed-in user opening the same dataset again
-  within 15 minutes of their last `dataset.view` row writes no new row, and
-  emits no event to any other audit sink either.
-- Admin Settings > General has an **Audit log retention (days)** field
-  (`audit_retention_days`). Empty, the default, keeps rows forever. A value of
-  90 or more makes the worker delete rows older than that every six hours, in
-  batches, and record one `audit.prune` event with the count and cutoff. Some
-  compliance regimes require at least a year of audit records, so the field
-  warns below 365 days. The prune deletes rows of every action and does not
-  archive them first, so export the window you care about before you set it.
+The reference [Prometheus rules](infra/monitoring/alerts.yml) monitor
+`geolens_audit_sink_failures_total` on API and worker processes. Route
+`GeoLensPrimaryAuditFailed` to the on-call operator. Check logs with
+`sink_role=primary` and reconcile the action and resource against committed
+data. Route `GeoLensSecondaryAuditFailed` to the extension owner. Check
+`sink_role=secondary` and the sink name before repairing or replaying a
+delivery. A failure count alone cannot establish which operations committed.
+
+Restrict fallback logs and copies to audit responders. They include actor IDs
+and IP addresses even after nested credential fields are redacted. Production
+Compose rotates container logs at 50 MB and keeps three files per container.
+Collect them in protected storage before rotation if you need a longer record.
+Set an explicit retention period and delete expired copies there separately.
+The database retention setting has no effect on application logs.
+
+Repeat views by a signed-in user within 15 minutes of their last
+`dataset.view` for the same dataset produce no new row or extension event.
+In Admin Settings > General, leave **Audit log retention (days)** empty to
+keep rows or set `audit_retention_days` to at least 90. The worker runs every
+six hours. It deletes expired rows of every action without archiving them,
+so export what you need first. The field warns below 365 days.
+
+Each nonempty batch commits a required `audit.prune` row alongside the
+deletion. If a later batch fails, earlier batches stay committed. To reconcile
+a run, sum the recorded counts for the same tenant and cutoff before those
+events themselves age out.
+
+```sql
+SELECT tenant_id, details->>'cutoff' AS cutoff,
+       sum((details->>'deleted')::bigint) AS deleted
+FROM catalog.audit_logs
+WHERE action = 'audit.prune'
+GROUP BY tenant_id, details->>'cutoff';
+```
 
 Community also ships bounded CSV/JSON export
 (`GET /admin/audit-logs/export/{format}`, capped at 100,000 rows per request).

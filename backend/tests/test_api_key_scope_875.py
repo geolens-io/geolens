@@ -315,6 +315,26 @@ async def test_no_api_key_can_create_an_api_key(client: AsyncClient):
     assert after == before
 
 
+def test_key_scope_contract_covers_the_read_exceptions_and_map_republish():
+    from app.api.main import app
+
+    schemas = app.openapi()["components"]["schemas"]
+    for schema in (
+        "ApiKeyCreateRequest",
+        "AdminApiKeyCreateRequest",
+        "ApiKeyCreateResponse",
+        "ApiKeyListItem",
+        "AdminApiKeyListItem",
+    ):
+        description = schemas[schema]["properties"]["scope"]["description"]
+        for method, path in _READ_ONLY_KEY_EXEMPT_ROUTES:
+            assert f"{method} {path.rstrip('/')}" in description
+        assert "refresh=true" in description
+        assert "manifest version 2" in description
+        assert "PUT /maps/{map_id}" in description
+        assert "auth/dependencies.py" in description
+
+
 def test_key_creation_publishes_bearer_auth_only():
     """The contract for both key-creation routes offers no API-key scheme."""
     from app.api.main import app

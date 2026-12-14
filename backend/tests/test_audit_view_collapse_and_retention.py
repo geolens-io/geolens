@@ -277,3 +277,51 @@ async def test_a_failed_prune_event_keeps_the_rows(
     await test_db_session.rollback()
 
     assert await _surviving(test_db_session, old_ids) == 2
+
+
+@pytest.mark.anyio
+async def test_later_batch_failure_keeps_only_the_committed_deletion_count(
+    client: AsyncClient, test_db_session, monkeypatch
+):
+    from prometheus_client import REGISTRY
+
+    from app.modules.audit import service
+
+    def failures():
+        return (
+            REGISTRY.get_sample_value(
+                "geolens_audit_sink_failures_total", {"sink_role": "primary"}
+            )
+            or 0
+        )
+
+    previous = failures()
+    await _seed_rows(test_db_session, old=5, new=0)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=90)
+    expired = select(func.count()).where(AuditLog.created_at < cutoff)
+    before = await test_db_session.scalar(expired)
+    write_event = service.log_action
+    batches = 0
+
+    async def fail_second_batch(*args, **kwargs):
+        nonlocal batches
+        batches += 1
+        if batches == 2:
+            raise RuntimeError("second batch rejected")
+        await write_event(*args, **kwargs)
+
+    monkeypatch.setattr(service, "log_action", fail_second_batch)
+    with pytest.raises(RuntimeError, match="second batch rejected"):
+        await prune_audit_logs(
+            test_db_session, cutoff=cutoff, batch_size=2, retention_days=90
+        )
+    await test_db_session.rollback()
+    remaining = await test_db_session.scalar(expired)
+    events = await test_db_session.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "audit.prune",
+            AuditLog.details["cutoff"].astext == cutoff.isoformat(),
+        )
+    )
+    assert sum(e.details["deleted"] for e in events) == before - remaining == 2
+    assert failures() == previous + 1

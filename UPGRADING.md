@@ -15,6 +15,10 @@ full procedure, the manual and source-build flows, and the notes for each releas
 > instead. `scripts/upgrade.sh` compares the running server's major with the
 > target release's and stops before changing anything when they differ.
 
+Upgrades keep the existing database login. To switch the API and worker to
+the dedicated login used by new bundled prebuilt installs, schedule a separate
+maintenance window and follow the [runtime role adoption steps](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+
 ## Which install do you have?
 
 ```bash

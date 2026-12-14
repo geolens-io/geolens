@@ -29,12 +29,14 @@ class AdminApiKeyCreateRequest:
         name (str): Human-readable label for the API key (e.g. 'CI pipeline', 'QGIS desktop').
         expires_at (datetime.datetime | None | Unset): Optional expiry timestamp (RFC 3339, timezone-aware). Omit or
             null for a non-expiring key; expired keys stop authenticating.
-        scope (AdminApiKeyCreateRequestScope | Unset): Privilege scope. 'full' impersonates the owner completely.
-            'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. A service-
-            account key minted for an application is the usual case for 'read_only'. 'publish' also allows uploads, manifest
-            apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin
-            or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on
-            the maps it created. Default: 'full'.
+        scope (AdminApiKeyCreateRequestScope | Unset): 'full' acts as the owner. 'read_only' allows GET, HEAD and
+            OPTIONS except validation with refresh=true, plus POST /query, POST /stac/search, POST /jobs/status and POST
+            /datasets/{dataset_id}/aggregate with X-Api-Key. 'publish' allows non-admin reads, uploads, dataset metadata
+            edits and new maps. It can update keyed maps via manifest version 2 (POST /ingest/manifest/apply), but cannot
+            use PUT /maps/{map_id}, delete, edit features, make content public or access admin or key routes. 'map_author'
+            reads without admin rights, creates private maps and configures the camera, basemap, styles and popups on maps
+            it created. See the [route rules](https://github.com/geolens-
+            io/geolens/blob/main/backend/app/modules/auth/dependencies.py). Default: 'full'.
     """
 
     user_id: UUID
