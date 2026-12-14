@@ -420,6 +420,7 @@ async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finish
     from tests.test_ai_truncated_replies import _chat_chunks
 
     closing = asyncio.Event()
+    closed = asyncio.Event()
     billed = asyncio.Event()
     written = []
 
@@ -428,7 +429,7 @@ async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finish
         billed.set()
 
     class Stream:
-        close = AsyncMock()
+        close = AsyncMock(side_effect=closed.set)
 
         async def __aiter__(self):
             if style == "anthropic":
@@ -452,6 +453,9 @@ async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finish
             closing.set()
             await _close_transport(exit_mode, asyncio.Event())
 
+    if exit_mode == "cancel" and style == "chat_completions" and finished:
+        # No usage ever arrives. The original deadline must still close the stream.
+        monkeypatch.setattr(streaming, "MAX_STREAMING_WALL_CLOCK_SECONDS", 0.1)
     async with asyncio.timeout(2):
         task = asyncio.create_task(_collect_chat(monkeypatch, style, Stream(), account))
         if exit_mode == "cancel":
@@ -459,6 +463,7 @@ async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finish
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
+            await closed.wait()
         elif not finished:
             with pytest.raises(
                 (OSError, httpx2.TransportError, anthropic.APIConnectionError)
@@ -565,8 +570,11 @@ async def test_slow_usage_write_can_finish_after_the_chat_deadline(
         await reply.events.aclose()
 
 
-@pytest.mark.parametrize("disconnect", [False, True])
-async def test_chat_completion_visible_before_usage_and_close(monkeypatch, disconnect):
+@pytest.mark.parametrize("split_usage", [False, True])
+@pytest.mark.parametrize("disconnect", [None, "close", "before_usage", "cancel"])
+async def test_chat_completion_visible_before_usage_and_close(
+    monkeypatch, disconnect, split_usage
+):
     release_usage = asyncio.Event()
     release_close = asyncio.Event()
     closing = asyncio.Event()
@@ -576,6 +584,12 @@ async def test_chat_completion_visible_before_usage_and_close(monkeypatch, disco
     class Stream:
         async def __aiter__(self):
             answer, usage = _provider_events("chat_completions", False)
+            if split_usage:
+                yield SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(prompt_tokens=5, completion_tokens=0),
+                )
+                usage.usage.prompt_tokens = 0
             yield answer
             await release_usage.wait()
             yield usage
@@ -589,11 +603,18 @@ async def test_chat_completion_visible_before_usage_and_close(monkeypatch, disco
         async with asyncio.timeout(2):
             assert await anext(events) == {"type": "token", "text": "42 parks."}
             account.assert_not_awaited()
+            if disconnect == "before_usage":
+                await events.aclose()
+            elif disconnect == "cancel":
+                pending = asyncio.create_task(anext(events))
+                asyncio.get_running_loop().call_soon(pending.cancel)
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
             release_usage.set()
             await closing.wait()
-            if disconnect:
+            if disconnect == "close":
                 await events.aclose()
-            else:
+            elif disconnect is None:
                 release_close.set()
                 assert [e["type"] async for e in events] == ["actions", "done"]
             await billed.wait()

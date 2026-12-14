@@ -571,6 +571,9 @@ async def _read_openai_round(
                 reported = True
                 input_tokens += delta.usage[0]
                 output_tokens += delta.usage[1]
+                # Trailing usage is final, but SDK cleanup can still stall.
+                if answer.done() and timing.write is None:
+                    timing.account(user, model, (input_tokens, output_tokens))
             elif delta.text:
                 timing.delta()
             elif delta.tool_name:
@@ -591,7 +594,7 @@ async def _read_openai_round(
             raise
     finally:
         # A failed or interrupted response may already have reported usage.
-        if reported:
+        if reported and timing.write is None:
             timing.account(user, model, (input_tokens, output_tokens))
     return result or Round(), starts, input_tokens, output_tokens
 
@@ -699,15 +702,19 @@ async def _stream_openai_chat(
                     parsed_calls = []
                 if explanation_text and not parsed_calls:
                     yield timing.visible({"type": "token", "text": explanation_text})
-            round_, pending_tool_starts, inputs, outputs = await read
+            round_, pending_tool_starts, inputs, outputs = await asyncio.shield(read)
         except TimeoutError:
             yield _TIMEOUT_EVENT
             return
         finally:
-            # Closing the generator at the token must still account for usage
-            # already reported, even if the provider is stuck in cleanup.
-            read.cancel()
-            await asyncio.gather(read, return_exceptions=True)
+            # Only a finished answer can leave a trailing usage read behind.
+            # Its original deadline still bounds the provider, and gathering
+            # consumes any late error without resuming the tool loop.
+            if answer.done() and timing.write is None and not read.done():
+                start_usage_write(asyncio.gather(read, return_exceptions=True))
+            else:
+                read.cancel()
+                await asyncio.gather(read, return_exceptions=True)
 
         total_input += inputs
         total_output += outputs
