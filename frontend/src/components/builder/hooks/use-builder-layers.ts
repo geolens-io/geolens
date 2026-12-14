@@ -126,6 +126,8 @@ function trackMapReads(cache: QueryCache) {
   });
 }
 
+const EMPTY_BOOKMARKS: MapBookmark[] = [];
+
 const detailDataVersion = (queryClient: QueryClient, id: string | undefined): number =>
   queryClient.getQueryState(queryKeys.maps.detail(id))?.dataUpdateCount ?? 0;
 
@@ -290,7 +292,6 @@ export function useBuilderLayers(
     () => toast.warning(t('toasts.dashboardChangedElsewhere'), { id: 'dashboard-changed-elsewhere' }),
     [t],
   );
-  const savedBookmarks = useMemo(() => mapData?.bookmarks ?? [], [mapData?.bookmarks]);
   const [freshLayerId, setFreshLayerId] = useState<string | null>(null);
   const freshLayerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedLayerBaselineRef = useRef<MapLayerResponse[]>([]);
@@ -315,17 +316,21 @@ export function useBuilderLayers(
     },
   );
   const countReads = useCallback(() => detailDataVersion(queryClient, mapId), [queryClient, mapId]);
-  const readDashboard = useCallback(() => {
-    const state = queryClient.getQueryState<MapResponse>(queryKeys.maps.detail(mapId));
-    return { readAt: state?.dataUpdateCount ?? 0, cached: state?.data?.dashboard_config };
-  }, [queryClient, mapId]);
+  const cachedDetail = useCallback(
+    () => queryClient.getQueryData<MapResponse>(queryKeys.maps.detail(mapId)),
+    [queryClient, mapId],
+  );
+  const readDashboard = useCallback(() => cachedDetail()?.dashboard_config, [cachedDetail]);
+  const readBookmarks = useCallback(() => cachedDetail()?.bookmarks ?? EMPTY_BOOKMARKS, [cachedDetail]);
   const { dashboard, savedDashboard, setDashboard, beginSave: beginDashboardSave, dashboardEdited } =
-    useDashboardDraft(mapData?.dashboard_config, mapId, mapData?.layers, localLayers, warnDashboardChanged, detailVersion, readDashboard);
+    useDashboardDraft(mapData?.dashboard_config, mapId, mapData?.layers, localLayers, warnDashboardChanged,
+      detailVersion, countReads, readDashboard);
   const { bookmarks, bookmarksEdited, setBookmarks, beginSave: beginBookmarksSave } = useBookmarksDraft(
-    savedBookmarks,
+    mapData?.bookmarks ?? EMPTY_BOOKMARKS,
     mapId,
     detailVersion,
     countReads,
+    readBookmarks,
   );
   const saveFenced = useCallback((): boolean => {
     const settled = mapId ? saveFenceRef.current.get(mapId) : undefined;

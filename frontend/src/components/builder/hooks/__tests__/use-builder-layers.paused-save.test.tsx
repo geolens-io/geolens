@@ -7,7 +7,7 @@ import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers'
 import { useBuilderSave, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
 import { useAddLayer, useRemoveLayer } from '@/hooks/use-maps';
 import { resetMapWriteVersions } from '@/lib/builder/map-write-version';
-import type { MapLayerDiffRequest, MapResponse, MapUpdateRequest } from '@/types/api';
+import type { MapBookmark, MapLayerDiffRequest, MapResponse, MapUpdateRequest } from '@/types/api';
 
 vi.mock('@/hooks/use-settings', () => ({
   useEnabledPlugins: () => ({ data: [] }),
@@ -35,6 +35,7 @@ function useEditor(data: MapResponse) {
     dockNotes: '',
     hasThumbnail: true,
     onDashboardSave: state.beginDashboardSave,
+    onBookmarksSave: state.beginBookmarksSave,
   });
   return { state, actions };
 }
@@ -105,17 +106,18 @@ it.each(['single', 'bulk', 'partial', 'renamed', 'newly created', 'refreshed'])(
   },
 );
 
+const arrivals = ['before the PUT', 'after the PUT', 'after resuming'];
 it.each([
-  ['before the PUT', 'Remote', 'same'],
-  ['after the PUT', 'Remote', 'same'],
-  ['after resuming', 'Remote', 'same'],
-  ['before the PUT', 'A', 'same'],
-  ['after the PUT', 'Original', 'same'],
-  ['after resuming', 'Original', 'same'],
-  ['before the PUT', 'A', 'changed'],
+  ...arrivals.flatMap((arrival) => [
+    ['rename', arrival, 'A', 'same'],
+    ['bookmark', arrival, 'A', 'same'],
+    ['dashboard', arrival, 'Remote', 'same'],
+    ['dashboard', arrival, arrival === 'before the PUT' ? 'A' : 'Original', 'same'],
+  ]),
+  ['dashboard', 'before the PUT', 'A', 'changed'],
 ])(
-  'keeps the dashboard through an old read %s and adopts a hidden refresh to %s (%s map name)',
-  async (arrival, refreshedTitle, mapName) => {
+  'keeps the confirmed %s through an old read %s (dashboard %s, %s map name)',
+  async (edit, arrival, refreshedTitle, mapName) => {
     const layer = makeBuilderLayer({
       id: '0b7d2f4e-3c1a-4e8b-9f6d-5a2c7e1b9d34',
       dataset_record_type: 'vector_dataset',
@@ -130,11 +132,15 @@ it.each([
     } as const;
     const entry = (title: string, version: number, panel: 'right' | 'bottom' = 'right') => makeBuilderMap([layer], {
       updated_at: `2026-01-01T00:00:0${version}Z`,
+      bookmarks: [],
       dashboard_config: { version: 1, panel, theme: 'follow', map_hidden: false, widgets: [{ ...widget, title }] },
     });
     const initial = entry('Original', 0);
     const a = entry('A', 1);
-    const b = entry('B', 2);
+    const b = entry(edit === 'dashboard' ? 'B' : 'A', 2);
+    const bookmark: MapBookmark = { name: 'B', extent: [0, 0, 1, 1] };
+    if (edit === 'bookmark') b.bookmarks = [bookmark];
+    if (edit === 'rename') b.name = 'Renamed';
     const bottom = entry('B', 3, 'bottom');
     let finishRead!: (map: MapResponse) => void;
     let finishPut!: (response: Response) => void;
@@ -176,7 +182,12 @@ it.each([
     rename('A');
     await act(() => save.handleSave());
     expect(read).toHaveBeenCalledOnce();
-    rename('B');
+    if (edit === 'dashboard') rename('B');
+    else if (edit === 'bookmark') act(() => layers.handleBookmarksChange([bookmark]));
+    else act(() => {
+      layers.setLocalName(b.name);
+      layers.setHasUnsavedChanges(true);
+    });
     let saving!: Promise<void>;
     await act(async () => { saving = save.handleSave(); });
     expect(puts).toHaveLength(2);
@@ -189,11 +200,24 @@ it.each([
     if (arrival === 'after the PUT') await act(async () => finishRead(a));
     rerender(gate('visible'));
     if (arrival === 'after resuming') await act(async () => finishRead(a));
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('status')).toHaveTextContent('B');
+    expect(screen.getByRole('status')).toHaveTextContent(edit === 'dashboard' ? 'B' : 'A');
     expect(layers.dashboardEdited).toBe(false);
+    expect(layers.bookmarksEdited).toBe(false);
     expect(layers.hasUnsavedChanges).toBe(false);
 
+    if (edit !== 'dashboard') {
+      expect(puts[1]).not.toHaveProperty('dashboard_config');
+      expect(puts[1]).toMatchObject(edit === 'bookmark' ? { bookmarks: [bookmark] } : { name: b.name });
+      const next: MapBookmark = { name: 'C', extent: [2, 2, 3, 3] };
+      act(() => layers.handleBookmarksChange([...layers.bookmarks, next]));
+      await act(() => save.handleSave());
+      expect(puts[2]).toMatchObject({
+        expected_updated_at: b.updated_at,
+        bookmarks: edit === 'bookmark' ? [bookmark, next] : [next],
+      });
+      return;
+    }
+    expect(read).toHaveBeenCalledTimes(2);
     act(() => layers.handleDashboardChange({ ...layers.dashboard, panel: 'bottom' }));
     await act(() => save.handleSave());
     expect(puts[2]).toMatchObject({

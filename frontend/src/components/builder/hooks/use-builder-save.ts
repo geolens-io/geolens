@@ -1396,9 +1396,9 @@ export function useBuilderSave(state: SaveState) {
     // pre-save updated_at as a read made after the save.
     const commitSaved = () => {
       const key = queryKeys.maps.detail(id);
-      // Invalidation only replaces active refetches. An older read left
-      // running while the editor is hidden could overwrite this dashboard.
-      if (sendDashboard) void queryClient.cancelQueries({ queryKey: key, exact: true, type: 'inactive' });
+      // Invalidation only replaces active refetches. A read left running
+      // while hidden could roll back the map version after any save.
+      void queryClient.cancelQueries({ queryKey: key, exact: true, type: 'inactive' });
       queryClient.setQueryData<MapResponse>(
         key,
         (prev) => (prev ? { ...prev, ...camera } : prev),
