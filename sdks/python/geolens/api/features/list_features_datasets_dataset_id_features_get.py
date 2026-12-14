@@ -143,10 +143,8 @@ def sync_detailed(
 
      Get paginated GeoJSON features for a dataset.
 
-    Offset pagination can skip or duplicate rows during concurrent writes,
-    though feature ids remain stable because rows are ordered by the primary
-    key. Clients that need stable
-    cursoring should use the OGC API Features endpoint, which supports keyset
+    Offset pagination can skip or duplicate rows during concurrent writes.
+    For tables with unique feature ids, OGC API Features also supports keyset
     pagination via ``after_gid``.
 
     Args:
@@ -197,10 +195,8 @@ def sync(
 
      Get paginated GeoJSON features for a dataset.
 
-    Offset pagination can skip or duplicate rows during concurrent writes,
-    though feature ids remain stable because rows are ordered by the primary
-    key. Clients that need stable
-    cursoring should use the OGC API Features endpoint, which supports keyset
+    Offset pagination can skip or duplicate rows during concurrent writes.
+    For tables with unique feature ids, OGC API Features also supports keyset
     pagination via ``after_gid``.
 
     Args:
@@ -244,10 +240,8 @@ async def asyncio_detailed(
 
      Get paginated GeoJSON features for a dataset.
 
-    Offset pagination can skip or duplicate rows during concurrent writes,
-    though feature ids remain stable because rows are ordered by the primary
-    key. Clients that need stable
-    cursoring should use the OGC API Features endpoint, which supports keyset
+    Offset pagination can skip or duplicate rows during concurrent writes.
+    For tables with unique feature ids, OGC API Features also supports keyset
     pagination via ``after_gid``.
 
     Args:
@@ -296,10 +290,8 @@ async def asyncio(
 
      Get paginated GeoJSON features for a dataset.
 
-    Offset pagination can skip or duplicate rows during concurrent writes,
-    though feature ids remain stable because rows are ordered by the primary
-    key. Clients that need stable
-    cursoring should use the OGC API Features endpoint, which supports keyset
+    Offset pagination can skip or duplicate rows during concurrent writes.
+    For tables with unique feature ids, OGC API Features also supports keyset
     pagination via ``after_gid``.
 
     Args:

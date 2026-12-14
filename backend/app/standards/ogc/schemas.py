@@ -87,7 +87,7 @@ class OGCFeatureItemsResponse(BaseModel):
         description="ISO 8601 timestamp the response was generated.",
     )
     numberMatched: int = Field(
-        description="Total number of features matching the query (across all pages)."
+        description="Exact number of features matching the query across all pages."
     )
     numberReturned: int = Field(description="Number of features in this response page.")
     features: list[dict] = Field(description="GeoJSON features returned by the query.")

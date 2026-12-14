@@ -81,6 +81,17 @@ and releases use semantic versioning.
 - GeoLens waits for the deployment mode before requesting or showing detailed
   AI status. If the lookup fails, editors with chat access can still check
   whether chat is available.
+- OGC API Features reports an exact `numberMatched`, even for filters that
+  match more than 20,000 rows. The MCP `get_features` tool labels estimates
+  from older servers as `numberMatchedEstimate`. REST and OGC feature totals
+  reflect changes made directly to registered tables and views.
+- REST and OGC feature pages skip rows with null IDs and respect `limit`
+  when several rows share an ID. Sources without a unique ID use offsets.
+  OGC reads each page from a view once, even when it streams large rows
+  in separate batches.
+- REST feature links keep the page size, filters and `include_geometry=false`.
+  STAC search links preserve invalid IDs. A POST search keeps its request
+  body when an ID is empty or contains a comma.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
