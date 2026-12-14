@@ -70,7 +70,7 @@ async def read_page(
     with_geometry: bool,
     stream: bool,
 ) -> FeaturePage:
-    """Count and order one evaluation of a view, including volatile expressions.
+    """Count and order matching rows, evaluating volatile views only once.
 
     The first row carries the byte sizes needed to batch the remaining rows.
     PostgreSQL holds the cursor until the request transaction ends, including
@@ -81,28 +81,45 @@ async def read_page(
     if after_gid is None:
         skipped = "CAST(:offset AS bigint)"
         params = {"offset": offset}
+        seek = ""
     else:
         skipped = "count(*) FILTER (WHERE gid <= :after_gid)"
         params = {"after_gid": after_gid}
+        seek = "WHERE gid > :after_gid"
+
+    # Rejoining a page's IDs restores all siblings of its first gid. Its
+    # rank is the one-based position where that group started.
+    rank = id_offset = sibling_offset = ""
+    if after_gid is None and offset:
+        rank = ", rank() OVER (ORDER BY gid) AS first_position"
+        id_offset = "OFFSET :offset"
+        sibling_offset = (
+            "OFFSET (SELECT :offset - min(first_position) + 1 FROM page_ids)"
+        )
 
     # Pooled connections reuse each FETCH statement's binary decoders across
     # views. Keep gid numeric on the wire even for IDs beyond bigint range.
     result_gid = "gid::numeric" if stream else "gid"
 
-    # Only the requested projection participates in tie breaking. Identical
-    # projected rows are interchangeable, including when geometry is omitted.
+    # PostgreSQL ignores NOT MATERIALIZED for volatile queries. Otherwise
+    # the count and ID window can omit geometry and property expressions.
     sql = f"""
-        WITH matches AS MATERIALIZED {projection},
+        WITH matches AS NOT MATERIALIZED {projection},
         totals AS (
             SELECT count(*) AS total, {skipped} AS skipped FROM matches
+        ),
+        page_ids AS (
+            SELECT gid{rank} FROM matches {seek}
+            ORDER BY gid LIMIT :limit {id_offset}
         ),
         page AS MATERIALIZED (
             SELECT row_number() OVER () AS position, gid, {geometry} AS geometry,
                    (to_jsonb(t.*) - 'gid'{drop_geom})::text AS properties
             FROM (
                 SELECT * FROM matches t
+                WHERE gid IN (SELECT gid FROM page_ids)
                 ORDER BY gid, (t.*)::text COLLATE "C"
-                LIMIT :limit OFFSET (SELECT skipped FROM totals)
+                LIMIT :limit {sibling_offset}
             ) t
         )
         SELECT 0 AS position, NULL AS gid, NULL AS geometry, NULL AS properties,

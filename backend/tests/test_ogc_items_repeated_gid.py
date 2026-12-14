@@ -457,3 +457,37 @@ async def test_rest_view_links_match_ogc_for_repeated_and_null_ids(
         response = await client.get(links["next"], headers=admin_auth_header)
     assert _next(page) is None
     assert sorted(seen) == sorted(_names(ogc)) == ["Alpha", "Beta"]
+
+
+@pytest.mark.parametrize("paging", [{"offset": 3}, {"after_gid": 1}])
+async def test_only_page_gids_evaluate_view_properties(test_db_session, paging):
+    """An unrelated gid's invalid expression must not run to break page ties."""
+    view = f"test_gid_{uuid.uuid4().hex[:8]}"
+    await test_db_session.execute(
+        text(
+            f"CREATE VIEW data.{view} AS "  # noqa: S608
+            "SELECT (i + 1) / 2 AS gid, i AS sibling, "
+            "10 / (((i + 1) / 2) - 3) AS ratio FROM generate_series(1, 1000) i"
+        )
+    )
+    page = await get_features(
+        test_db_session, view, limit=1, has_geometry=False, unique_ids=False, **paging
+    )
+    assert page.total == 1000
+    assert page.rows[0]["gid"] == 2
+    assert page.rows[0]["properties"]["sibling"] == (4 if "offset" in paging else 3)
+
+
+async def test_count_and_page_share_one_volatile_view_scan(test_db_session):
+    async for dataset in _shared_gid_view(
+        test_db_session, "VIEW", _ROWS, volatile=True
+    ):
+        await test_db_session.execute(text("SET LOCAL geolens.view_call = '0'"))
+        page = await get_features(
+            test_db_session, dataset.table_name, limit=1, offset=1, unique_ids=False
+        )
+        calls = await test_db_session.scalar(
+            text("SELECT current_setting('geolens.view_call')::int")
+        )
+        assert calls == page.total == len(_ROWS)
+        assert len(page.rows) == 1
