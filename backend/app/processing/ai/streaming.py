@@ -368,10 +368,10 @@ async def _stream_anthropic_chat(
         pending_tool_starts: list[dict] = []
         await release_connection(session)
         timing = _ChatRound("anthropic", round_num + 1)
-        final_message = None
+        snapshot = None
 
         async def read() -> None:
-            nonlocal final_message, total_input, total_output
+            nonlocal snapshot
             # Claude 4.6+ rejects a non-default temperature.
             async with client.messages.stream(
                 model=model,
@@ -381,12 +381,14 @@ async def _stream_anthropic_chat(
                 messages=messages,
             ) as stream:
                 async for event in stream:
-                    if event.type == "message_stop":
-                        # The SDK already assembled the message. Waiting for
-                        # transport EOF here can lose both answer and usage.
-                        reply = event.message
+                    if event.type in ("message_start", "message_delta"):
+                        # The SDK merges cumulative usage and the stop reason
+                        # before yielding. Its iterator can fail closing at EOF.
+                        snapshot = stream.current_message_snapshot
+                    elif event.type == "message_stop":
+                        snapshot = event.message
                         break
-                    if (
+                    elif (
                         event.type == "content_block_start"
                         and getattr(event.content_block, "type", None) == "tool_use"
                     ):
@@ -404,33 +406,33 @@ async def _stream_anthropic_chat(
                         and getattr(event.delta, "type", None) == "text_delta"
                     ):
                         timing.delta()
-                else:
-                    reply = await stream.get_final_message()
-                if reply.usage:
-                    usage = reply.usage
-                    total_input += usage.input_tokens
-                    total_output += usage.output_tokens
-                    timing.account(
-                        user, model, (usage.input_tokens, usage.output_tokens)
-                    )
+                if snapshot is None:
+                    snapshot = await stream.get_final_message()
 
-                # The SDK can return a partial snapshot on EOF without message_stop.
-                if not reply.stop_reason:
-                    raise RuntimeError(
-                        "Anthropic chat stream ended without a stop reason"
-                    )
-                final_message = reply
-
+        timed_out = False
         try:
             await _wait_for_provider(read(), deadline)
         except (OSError, httpx2.TransportError) as exc:
-            # Once the message is complete, only transport cleanup remains.
-            if final_message is None:
+            if snapshot is None or not snapshot.stop_reason:
                 if not isinstance(exc, TimeoutError):
                     raise
-                yield _TIMEOUT_EVENT
-                return
+                timed_out = True
+        finally:
+            if snapshot is not None and snapshot.usage:
+                usage = snapshot.usage
+                total_input += usage.input_tokens
+                total_output += usage.output_tokens
+                timing.account(user, model, (usage.input_tokens, usage.output_tokens))
 
+        if timed_out:
+            yield _TIMEOUT_EVENT
+            return
+
+        # The SDK can return a partial snapshot on EOF without message_stop.
+        if not snapshot.stop_reason:
+            raise RuntimeError("Anthropic chat stream ended without a stop reason")
+
+        final_message = snapshot
         # A tool may follow the last text delta. Only the final message
         # identifies a text-only round. The SDK already assembled its text.
         explanation = ""
@@ -568,7 +570,7 @@ async def _read_openai_round(
     try:
         await _wait_for_provider(read(), deadline)
     except (OSError, httpx2.TransportError):
-        # Both APIs yield the final round immediately before closing the stream.
+        # Only optional usage and transport cleanup follow the final round.
         if result is None or not result.finish_reason:
             raise
     finally:

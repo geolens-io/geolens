@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 
-from app.processing.ai import streaming
+from app.processing.ai import openai_conversation, streaming
 from app.processing.ai.openai_conversation import Round, StreamDelta
 
 pytestmark = pytest.mark.anyio
@@ -251,6 +251,50 @@ def _provider_events(style, incomplete):
     return events
 
 
+async def _collect_chat(monkeypatch, style, stream, account):
+    @asynccontextmanager
+    async def anthropic_stream(**kwargs):
+        try:
+            yield stream
+        finally:
+            await stream.close()
+
+    monkeypatch.setattr(
+        streaming, "_daily_token_budget", AsyncMock(return_value=(0, 0))
+    )
+    monkeypatch.setattr(streaming, "release_connection", AsyncMock())
+    monkeypatch.setattr(streaming, "record_token_usage", account)
+    adapter = streaming._stream_anthropic_chat
+    if style != "anthropic":
+        adapter = streaming._stream_openai_chat
+        monkeypatch.setattr(openai_conversation.settings, "openai_api_style", style)
+        factory = (
+            "create_response" if style == "responses" else "create_chat_completion"
+        )
+        monkeypatch.setattr(
+            openai_conversation, factory, AsyncMock(return_value=stream)
+        )
+
+    return [
+        e
+        async for e in adapter(
+            "question",
+            "system",
+            AsyncMock(),
+            SimpleNamespace(id=uuid.uuid4()),
+            set(),
+            [],
+            model="offline",
+            client=SimpleNamespace(
+                messages=SimpleNamespace(stream=anthropic_stream),
+                responses=AsyncMock(),
+                chat=AsyncMock(),
+            ),
+            port=SimpleNamespace(),
+        )
+    ]
+
+
 async def _close_transport(stall, release):
     if stall == "close_os_error":
         raise OSError("connection reset")
@@ -274,7 +318,6 @@ async def _close_transport(stall, release):
     ],
 )
 async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall):
-    from app.processing.ai import openai_conversation
 
     reading = asyncio.Event()
     closing = asyncio.Event()
@@ -307,61 +350,17 @@ async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall
             finally:
                 closed.set()
 
-    @asynccontextmanager
-    async def anthropic_stream(**kwargs):
-        stream = Stream()
-        try:
-            yield stream
-        finally:
-            await stream.close()
-
     async def account(**kwargs):
         recorded.append((kwargs["input_tokens"], kwargs["output_tokens"]))
         billed.set()
 
     monkeypatch.setattr(
-        streaming, "_daily_token_budget", AsyncMock(return_value=(0, 0))
-    )
-    monkeypatch.setattr(streaming, "release_connection", AsyncMock())
-    monkeypatch.setattr(streaming, "record_token_usage", account)
-    monkeypatch.setattr(
         streaming,
         "MAX_STREAMING_WALL_CLOCK_SECONDS",
         30 if stall == "cancel_read_and_close" else 0.1,
     )
-    adapter = streaming._stream_anthropic_chat
-    if style != "anthropic":
-        adapter = streaming._stream_openai_chat
-        monkeypatch.setattr(openai_conversation.settings, "openai_api_style", style)
-        factory = (
-            "create_response" if style == "responses" else "create_chat_completion"
-        )
-        monkeypatch.setattr(
-            openai_conversation, factory, AsyncMock(return_value=Stream())
-        )
-
-    async def collect():
-        return [
-            e
-            async for e in adapter(
-                "question",
-                "system",
-                AsyncMock(),
-                SimpleNamespace(id=uuid.uuid4()),
-                set(),
-                [],
-                model="offline",
-                client=SimpleNamespace(
-                    messages=SimpleNamespace(stream=anthropic_stream),
-                    responses=AsyncMock(),
-                    chat=AsyncMock(),
-                ),
-                port=SimpleNamespace(),
-            )
-        ]
-
     async with asyncio.timeout(2):
-        task = asyncio.create_task(collect())
+        task = asyncio.create_task(_collect_chat(monkeypatch, style, Stream(), account))
         try:
             if incomplete:
                 await reading.wait()
@@ -398,3 +397,64 @@ async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall
             release.set()
             task.cancel()
             await asyncio.gather(task, *providers, return_exceptions=True)
+
+
+@pytest.mark.parametrize("style", ["anthropic", "chat_completions"])
+@pytest.mark.parametrize("exit_mode", ["close_os_error", "close_http_error", "cancel"])
+@pytest.mark.parametrize("finished", [True, False])
+async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finished):
+    """The SDK may close the body before its iterator returns control at EOF."""
+    from tests.test_ai_truncated_replies import _chat_chunks
+
+    closing = asyncio.Event()
+    billed = asyncio.Event()
+    written = []
+
+    async def account(**kwargs):
+        written.append((kwargs["input_tokens"], kwargs["output_tokens"]))
+        billed.set()
+
+    class Stream:
+        close = AsyncMock()
+
+        async def __aiter__(self):
+            if style == "anthropic":
+                self.current_message_snapshot = SimpleNamespace(
+                    content=[SimpleNamespace(type="text", text="42 parks.")],
+                    usage=SimpleNamespace(input_tokens=16, output_tokens=0),
+                    stop_reason=None,
+                )
+                yield SimpleNamespace(
+                    type="message_start", message=self.current_message_snapshot
+                )
+                self.current_message_snapshot.usage.output_tokens = 5
+                self.current_message_snapshot.stop_reason = (
+                    "end_turn" if finished else None
+                )
+                yield SimpleNamespace(type="message_delta")
+            else:
+                yield _chat_chunks("42 parks.", None)[0]
+                if finished:
+                    yield _chat_chunks("", "stop")[0]
+            closing.set()
+            await _close_transport(exit_mode, asyncio.Event())
+
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(_collect_chat(monkeypatch, style, Stream(), account))
+        if exit_mode == "cancel":
+            await closing.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif not finished:
+            with pytest.raises((OSError, httpx2.TransportError)):
+                await task
+        else:
+            out = await task
+            assert out[-1] == {"type": "done", "explanation": "42 parks."}
+
+        if style == "anthropic":
+            await billed.wait()
+            assert written == [(16, 5)]
+        else:
+            assert not written

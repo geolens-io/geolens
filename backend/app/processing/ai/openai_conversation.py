@@ -260,7 +260,7 @@ class ChatCompletionsConversation:
         )
 
     async def stream(self) -> AsyncIterator[StreamDelta | Round]:
-        """Yield the round's deltas, then the finished :class:`Round`."""
+        """Yield the finished choice before waiting for optional trailing usage."""
         response_stream = await create_chat_completion(
             self._client.chat.completions.create,
             base_url=self._base_url,
@@ -283,11 +283,11 @@ class ChatCompletionsConversation:
                     result.input_tokens += round_in
                     result.output_tokens += round_out
                     yield StreamDelta(usage=(round_in, round_out))
-                choice = chunk.choices[0] if chunk.choices else None
-                if not choice:
-                    if result.finish_reason and usage is not None:
+                    if result.finish_reason:
                         break
+                if not chunk.choices or result.finish_reason:
                     continue
+                choice = chunk.choices[0]
                 delta = choice.delta
                 text = (
                     (delta.content or getattr(delta, "refusal", None))
@@ -314,31 +314,33 @@ class ChatCompletionsConversation:
                         entry["args"] += tc.function.arguments
                     if entry["name"] and not announced:
                         yield StreamDelta(tool_name=entry["name"])
-                if choice.finish_reason:
-                    result.finish_reason = choice.finish_reason
-                    # Some servers attach usage here, others send a final
-                    # usage-only chunk after the last choice.
-                    if usage is not None:
-                        break
-            result.text = "".join(text_parts)
-            result.tool_calls = [
-                ToolCall(c["id"], c["name"], c["args"])
-                for _, c in sorted(calls.items())
-            ]
-            self._assistant_message = {
-                "role": "assistant",
-                "content": result.text or None,
-                "tool_calls": [
-                    {
-                        "id": call.id,
-                        "type": "function",
-                        "function": {"name": call.name, "arguments": call.arguments},
-                    }
-                    for call in result.tool_calls
-                ],
-                **{key: "".join(parts) for key, parts in reasoning.items()},
-            }
-            yield result
+                if not choice.finish_reason:
+                    continue
+                result.finish_reason = choice.finish_reason
+                result.text = "".join(text_parts)
+                result.tool_calls = [
+                    ToolCall(c["id"], c["name"], c["args"])
+                    for _, c in sorted(calls.items())
+                ]
+                self._assistant_message = {
+                    "role": "assistant",
+                    "content": result.text or None,
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": call.arguments,
+                            },
+                        }
+                        for call in result.tool_calls
+                    ],
+                    **{key: "".join(parts) for key, parts in reasoning.items()},
+                }
+                yield result
+                if usage is not None:
+                    break
         finally:
             await _close_stream(response_stream)
 
