@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Response, getAuthToken } from './helpers/session';
+import { authHeaders, createMap, deleteMap } from './helpers/maps';
 import path from 'path';
 
 // ---------------------------------------------------------------------------
@@ -59,7 +60,6 @@ function assertConsoleClean({ errors, warnings }: ConsoleGate) {
 // ---------------------------------------------------------------------------
 
 let mapId: string;
-let legacyMapId: string;
 let emptyMapId: string;
 let hasDemLayer = false;
 
@@ -141,33 +141,6 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     expect(emptyMapRes.ok, `Create empty map: ${emptyMapRes.status}`).toBe(true);
     const emptyMapData = await emptyMapRes.json() as { id: string };
     emptyMapId = emptyMapData.id;
-
-    // -- 5. Create a legacy six-section map (test 8) --
-    // Uses the style_json shape from the v1008 compatibility layer: six top-level section keys
-    const legacyStyleJson = {
-      version: 8,
-      name: 'Legacy six-section',
-      _geolens_sections: {
-        vector: [],
-        raster: [],
-        dem: [],
-        basemap: [],
-        labels: [],
-        terrain: null,
-      },
-    };
-    const legacyMapRes = await fetch(`${BASE_URL}/api/maps/`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        name: 'E2E Unified Stack UAT — Legacy Map',
-        description: 'Phase 1038 legacy normalizer UAT',
-        style_json: legacyStyleJson,
-      }),
-    });
-    expect(legacyMapRes.ok, `Create legacy map: ${legacyMapRes.status}`).toBe(true);
-    const legacyMapData = await legacyMapRes.json() as { id: string };
-    legacyMapId = legacyMapData.id;
   });
 
   // -------------------------------------------------------------------------
@@ -176,7 +149,7 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
 
   test.afterAll(async () => {
     const authHeader = { Authorization: `Bearer ${getAuthToken()}` };
-    for (const id of [mapId, emptyMapId, legacyMapId]) {
+    for (const id of [mapId, emptyMapId]) {
       if (id) {
         await fetch(`${BASE_URL}/api/maps/${id}`, { method: 'DELETE', headers: authHeader });
       }
@@ -451,6 +424,8 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     await page.goto(`/maps/${emptyMapId}`);
     await waitForBuilder(page);
 
+    await expect(page.getByTestId('basemap-dock').getByText('Basemap · Positron', { exact: true })).toBeVisible();
+
     // The EmptyStackState region should be visible
     const emptyRegion = page.getByRole('region', { name: /no layers/i });
     await expect(emptyRegion).toBeVisible({ timeout: 10_000 });
@@ -517,24 +492,33 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
   });
 
   // =========================================================================
-  // Test 8: Legacy six-section saved map opens under unified stack
+  // Test 8: Saved legacy basemap keys resolve to the current preset
   // =========================================================================
 
-  test('8. legacy six-section saved map opens under unified stack', async ({ page }) => {
+  test('8. saved dark-matter basemap opens as the Dark preset', async ({ page, request }) => {
     const gate = attachConsoleGate(page);
+    const legacyMapId = await createMap(request, 'E2E Unified Stack UAT — Legacy basemap');
+    try {
+      const saved = await request.put(`/api/maps/${legacyMapId}`, {
+        headers: authHeaders(),
+        data: { basemap_style: 'dark-matter' },
+      });
+      expect(saved.ok(), `Save legacy basemap: ${saved.status()}`).toBe(true);
+      const persisted = await request.get(`/api/maps/${legacyMapId}`, { headers: authHeaders() });
+      expect(persisted.ok()).toBe(true);
+      expect(await persisted.json()).toMatchObject({ basemap_style: 'dark-matter', layers: [] });
 
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/maps/${legacyMapId}`);
-    await waitForBuilder(page);
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`/maps/${legacyMapId}`);
+      await waitForBuilder(page);
 
-    // No error toasts — the normalizer should handle the legacy format gracefully
-    await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0, { timeout: 5_000 });
-
-    // The builder should render without crashing
-    // (Legacy map has no vector layers — so no stack-row — but the basemap dock should be present)
-    await expect(page.getByTestId('basemap-dock')).toBeVisible({ timeout: 5_000 });
-
-    assertConsoleClean(gate);
+      const dock = page.getByTestId('basemap-dock');
+      await expect(dock.getByText('Basemap · Dark', { exact: true })).toBeVisible();
+      await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
+      assertConsoleClean(gate);
+    } finally {
+      await deleteMap(request, legacyMapId);
+    }
   });
 
   // =========================================================================

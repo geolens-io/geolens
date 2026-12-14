@@ -109,13 +109,17 @@ describe('narrow stepper', () => {
       { ...CHAPTERS[0], blocks: [markdown('00000000-0000-4000-8000-000000000005', '```\nhttps://example.com/a/very/long/address\n```')] },
       CHAPTERS[1],
     ];
-    const { container } = render(<StoryReader storyId="s1" title="Hurricanes" summary="Where they go" chapters={chapters} />);
-    const code = container.querySelector('pre')!;
-    await waitFor(() => expect(code).toHaveAttribute('tabindex', '0'));
-    code.focus();
-    await user.keyboard('{ArrowRight}');
-    expect(screen.getByRole('heading', { level: 2, name: 'The tracks' })).toBeInTheDocument();
-    spies.forEach((spy) => spy.mockRestore());
+    try {
+      render(<StoryReader storyId="s1" title="Hurricanes" summary="Where they go" chapters={chapters} />);
+      const code = (await screen.findByText('https://example.com/a/very/long/address')).closest('pre')!;
+      await waitFor(() => expect(code).toHaveAttribute('tabindex', '0'));
+      code.focus();
+      expect(code).toHaveFocus();
+      await user.keyboard('{ArrowRight}');
+      expect(screen.getByRole('heading', { level: 2, name: 'The tracks' })).toBeInTheDocument();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 
   it('keeps the previous scene on a text-only chapter and shows its text', async () => {
