@@ -80,6 +80,8 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
+- After a group regains access to a dataset, newly signed vector, cluster and
+  raster tile requests no longer return 403 while cached permissions expire.
 - Vector and cluster tiles, cache seeding and the infrastructure panel honor
   the tile lifetime in Storage settings. A dataset override takes precedence.
   Zero bypasses the tile byte cache and sends `Cache-Control: no-store`.

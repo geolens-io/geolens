@@ -37,6 +37,7 @@ from app.core.raster_bands import is_palette_raster
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.core.tile_scope import (
     TILE_PUBLICATION_VERSION_PARAM,
+    tile_scope_publication_hint,
     tile_template_params,
     vector_tile_template,
 )
@@ -933,21 +934,15 @@ async def _resolve_raster_meta(
     dataset_id: uuid.UUID,
     requested_version: str | None = None,
     *,
+    scope: str | None = None,
     reread: bool = False,
 ) -> _RasterMeta:
     """Look up raster dataset/asset metadata with a short in-memory cache.
 
-    The cached snapshot includes the access-control fields, so a visibility
-    or status change takes effect only after the entry expires, at most
-    ``_RASTER_META_CACHE_TTL`` seconds. Multi-tenant cache keys carry the
-    resolved tenant UUID and filter ``tenant_id`` explicitly; an unresolved
-    tenant fails before either.
-
-    Each dataset has one snapshot. A ``requested_version`` newer than it
-    re-reads the row as ``_cached_snapshot`` describes, so a replace is picked
-    up by the first request that names its version; an equal, older or
-    unreadable one is served the snapshot. ``reread`` asks for a snapshot read
-    after the call, under the same once-per-interval bound.
+    Tenant resolution precedes cache and catalog access. A newer content
+    version or publication scope refreshes all fields, including access
+    controls. Otherwise the snapshot can remain stale for up to its TTL.
+    ``reread`` forces a read under the same per-key rate limit.
 
     Raises HTTPException(404) when the dataset is missing, is not a raster,
     or has no raster asset.
@@ -957,12 +952,15 @@ async def _resolve_raster_meta(
         f"{tenant_id}:{dataset_id}" if tenant_id is not None else str(dataset_id)
     )
     version = _meta_cache_version_segment(requested_version)
+    publication = tile_scope_publication_hint(str(dataset_id), scope)
     return await _cached_snapshot(
         _RASTER_SNAPSHOTS,
         cache_key,
         db,
         names_newer=lambda meta: (
-            reread or (version is not None and int(version) > meta.tile_cache_version)
+            reread
+            or publication > meta.publication_version
+            or (version is not None and int(version) > meta.tile_cache_version)
         ),
         read=lambda: _read_raster_meta(db, dataset_id, tenant_id),
     )
@@ -1144,7 +1142,9 @@ async def _resolve_raster_access(
     # precedes any capability evaluation, so the credential rule applies to the
     # answer.
     try:
-        meta = await _resolve_raster_meta(db, dataset_id, requested_version)
+        meta = await _resolve_raster_meta(
+            db, dataset_id, requested_version, scope=request.query_params.get("scope")
+        )
     except HTTPException as exc:
         if exc.status_code == status.HTTP_404_NOT_FOUND:
             await _refuse_unseen_raster_lookup(request, dataset_id, db, user, exc)
@@ -2400,21 +2400,18 @@ async def _cached_snapshot(
 
 
 async def _resolve_dataset_meta(
-    table_name: str, db: AsyncSession, client_state: str | None = None
+    table_name: str,
+    db: AsyncSession,
+    client_state: str | None = None,
+    *,
+    scope: str | None = None,
 ) -> _DatasetMeta:
     """Look up dataset metadata with a short in-memory cache.
 
-    In ``multi_tenant`` the cache key is ``{tid}:{table_name}`` and the
-    query adds a ``tenant_id`` filter, closing the cross-dataset authz leak
-    on the data plane. In ``single_tenant`` the key is the bare
-    ``table_name``.
-
-    The tile cache key is derived from THIS snapshot, the same one that
-    decides visibility and record_status, so it can never be staler than the
-    authorization that admitted the request. Re-reading the counter alone
-    would leave that decision on the stale row and fix nothing, so a
-    ``client_state`` newer than the cached snapshot re-reads the whole row,
-    as ``_cached_snapshot`` describes.
+    Multi-tenant requests bind both the cache key and the query to the tenant.
+    Authorization and the tile cache key must use the same snapshot. A newer
+    content version, timestamp or publication scope refreshes the whole row
+    under the rate limit in ``_cached_snapshot``.
 
     So does a tile cache purge of the table since the snapshot was read. Every
     edit to the tile column list or the columns purges after it commits, and a
@@ -2431,6 +2428,7 @@ async def _resolve_dataset_meta(
     tid = _require_tile_tenant_context()
     cache_key = f"{tid}:{table_name}" if tid is not None else table_name
     generation = await _read_purge_generation(get_tile_cache(), table_name)
+    publication = tile_scope_publication_hint(table_name, scope)
 
     async def read() -> _DatasetMeta:
         # The generation this request read is older than the row read below,
@@ -2443,7 +2441,8 @@ async def _resolve_dataset_meta(
         cache_key,
         db,
         names_newer=lambda meta: (
-            _client_saw_newer_state(client_state, meta)
+            publication > meta.publication_version
+            or _client_saw_newer_state(client_state, meta)
             or _purged_since(generation, meta)
         ),
         read=read,
@@ -2501,6 +2500,7 @@ async def _resolve_dataset_meta_for_serving(
             table_name,
             db,
             seen_version or request.query_params.get(_CLIENT_STATE_PARAM),
+            scope=request.query_params.get("scope"),
         )
     except HTTPException as exc:
         if exc.status_code != status.HTTP_404_NOT_FOUND:
