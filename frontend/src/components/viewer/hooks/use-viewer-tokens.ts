@@ -29,6 +29,18 @@ function refreshIntervalMs(data: TileTokenBatchResponse | undefined): number | f
   return Math.max(minTtl * 800, 30_000);
 }
 
+export function viewerTokenQuery(layers: readonly { dataset_id: string }[], embedToken?: string) {
+  const datasetIds = [...new Set(layers.map((layer) => layer.dataset_id).filter(Boolean))];
+  return {
+    // Sorting only the key lets a layer reorder reuse the same batch.
+    queryKey: queryKeys.tileTokens.viewerBatch([...datasetIds].sort().join(','), embedToken ?? ''),
+    queryFn: () => getTileTokensBatch(datasetIds, embedToken),
+    enabled: datasetIds.length > 0,
+    staleTime: 60_000,
+    retry: 3,
+  };
+}
+
 /**
  * Manages tile token fetching and auto-refresh for the viewer map.
  * Returns the current token map and whether a fetch error occurred.
@@ -53,24 +65,14 @@ export function useViewerTokens({
 }) {
   const { t } = useTranslation('common');
 
-  const layerDatasetIds = useMemo(
-    () => [...new Set(layers.map((l) => l.dataset_id).filter(Boolean))],
-    [layers],
-  );
-  // Sorted so a layer reorder reuses the cached batch instead of re-minting.
-  const sortedIds = useMemo(() => [...layerDatasetIds].sort().join(','), [layerDatasetIds]);
+  const options = useMemo(() => viewerTokenQuery(layers, embedToken), [layers, embedToken]);
 
   // Embed mode does not skip token fetching: the batch endpoint accepts
   // X-Embed-Token, so embeds get the same raster/DEM tile descriptors (bounds,
   // resolution-derived maxzoom) as normal viewers instead of building the
   // terrain source from empty defaults.
   const query = useQuery({
-    queryKey: queryKeys.tileTokens.viewerBatch(sortedIds, embedToken ?? ''),
-    queryFn: () => getTileTokensBatch(layerDatasetIds, embedToken),
-    enabled: layerDatasetIds.length > 0,
-    staleTime: 60_000,
-    // Bounded backoff for a transient hiccup (parity with useTileTokens).
-    retry: 3,
+    ...options,
     refetchInterval: (q) =>
       q.state.status === 'error' ? TOKEN_RETRY_INTERVAL_MS : refreshIntervalMs(q.state.data),
     // Explicit because it is the whole policy — a hidden tab must not

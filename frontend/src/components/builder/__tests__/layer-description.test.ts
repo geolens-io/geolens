@@ -285,3 +285,19 @@ describe('raster source minzoom', () => {
     expect(sourceMinzoom(SAVED_LAYERS.hillshadeDem, 8)).toBe(6);
   });
 });
+
+it('keeps the work of reading layer metadata linear when every source is distinct', () => {
+  function countReads(size: number) {
+    let reads = 0;
+    const layers = Array.from({ length: size }, (_, i) => ({
+      ...toSyncInput(savedLayer({ id: String(i) })),
+      get dataset_table_name() {
+        reads++;
+        return `places_${i}`;
+      },
+    }));
+    expect(describeLayers(layers, RENDER_CONTEXTS.builder).sources.size).toBe(size);
+    return reads;
+  }
+  expect(countReads(200)).toBeLessThan(3 * countReads(100));
+});

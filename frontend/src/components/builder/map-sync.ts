@@ -56,7 +56,6 @@ export {
 } from './layer-adapters/shared';
 export {
   getDataDrivenColumnsForLayer,
-  getDataDrivenColumnsForSource,
   getSourceIdForLayer,
   isDemTerrainVisualSuppressed,
 } from './layer-description';
@@ -639,7 +638,7 @@ function tileUrlSignatureStore(map: MaplibreMap) {
 /**
  * Refresh a vector source's tiles ONLY when the signed URL actually changed,
  * honoring the per-source tile-url signature. Both the in-pass sync
- * (`syncVectorTiles`) and the BuilderMap token-refresh effect call this, so a
+ * (`syncVectorTiles`) and the deferred BuilderMap sync call this, so a
  * paint/visibility edit that doesn't change the cols=/sig URL doesn't re-issue
  * setTiles (the flicker/refetch guard). Returns true when it actually re-tiled.
  */
@@ -886,8 +885,7 @@ function ensureVectorSource(
     map.addSource(sourceId, source);
     if (canUseServerCluster && desiredClusterSignature) clusterStore.set(sourceId, desiredClusterSignature);
     else clusterStore.delete(sourceId);
-    // Seed the tile-url signature so the first post-create sync (and the
-    // token-refresh effect) do not redundantly re-fire setTiles.
+    // Seed the signature so the first sync after creation can skip setTiles.
     tileStore.set(sourceId, adapterInput.tileUrl);
     adapter.addLayers(map, adapterInput);
   } else {

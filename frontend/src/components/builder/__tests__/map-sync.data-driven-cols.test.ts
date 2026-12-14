@@ -1,7 +1,8 @@
+import { RENDER_CONTEXTS } from '@/test/fixtures/render-contexts';
+import { describeLayers } from '../layer-description';
 import { describe, it, expect } from 'vitest';
 import {
   getDataDrivenColumnsForLayer,
-  getDataDrivenColumnsForSource,
   toSyncInput,
   type SyncLayerInput,
 } from '@/components/builder/map-sync';
@@ -273,7 +274,11 @@ describe('getDataDrivenColumnsForLayer', () => {
   });
 });
 
-describe('getDataDrivenColumnsForSource', () => {
+describe('data-driven columns per source', () => {
+  function sourceColumns(sourceId: string, layers: SyncLayerInput[]) {
+    return [...(describeLayers(layers, RENDER_CONTEXTS.builder).tileColumns.get(sourceId) ?? [])];
+  }
+
   function makeLayer(
     id: string,
     dataset_table_name: string,
@@ -304,7 +309,7 @@ describe('getDataDrivenColumnsForSource', () => {
       makeLayer('l2', 'countries', { mode: 'graduated', column: 'pop_est', ramp: 'YlOrRd', breaks: [] }),
       makeLayer('l3', 'reefs', { mode: 'categorical', column: 'type', ramp: 'YlOrRd', categories: [] }),
     ];
-    const cols = getDataDrivenColumnsForSource('source-data-countries', layers);
+    const cols = sourceColumns('source-data-countries', layers);
     expect(cols.sort()).toEqual(['economy', 'pop_est']);
   });
 
@@ -319,7 +324,7 @@ describe('getDataDrivenColumnsForSource', () => {
       ),
       makeLayer('l2', 'counties', null, {}, null),
     ];
-    const cols = getDataDrivenColumnsForSource('source-data-counties', layers);
+    const cols = sourceColumns('source-data-counties', layers);
     expect(cols.sort()).toEqual(['NAME', 'median_income']);
   });
 
@@ -327,7 +332,7 @@ describe('getDataDrivenColumnsForSource', () => {
     const layers: SyncLayerInput[] = [
       makeLayer('l1', 'countries', { mode: 'categorical', column: 'economy', ramp: 'YlOrRd', categories: [] }),
     ];
-    const cols = getDataDrivenColumnsForSource('source-data-other_table', layers);
+    const cols = sourceColumns('source-data-other_table', layers);
     expect(cols).toEqual([]);
   });
 
@@ -345,7 +350,7 @@ describe('getDataDrivenColumnsForSource', () => {
       ),
       makeLayer('l2', 'cities', null, {}, null, null),
     ];
-    const cols = getDataDrivenColumnsForSource('source-data-cities', layers);
+    const cols = sourceColumns('source-data-cities', layers);
     expect(cols.sort()).toEqual(['city', 'label', 'pop2025', 'state']);
   });
 
@@ -358,7 +363,7 @@ describe('getDataDrivenColumnsForSource', () => {
         visible_fields: ['pop2025', 'label'],
       }),
     ];
-    const cols = getDataDrivenColumnsForSource('source-data-cities', layers);
+    const cols = sourceColumns('source-data-cities', layers);
     expect(cols.sort()).toEqual(['label', 'pop2025']);
   });
 
@@ -373,7 +378,7 @@ describe('getDataDrivenColumnsForSource', () => {
         style_config: { render_mode: 'cluster' } as SyncLayerInput['style_config'],
       },
     ];
-    const cols = getDataDrivenColumnsForSource('source-data-countries', layers);
+    const cols = sourceColumns('source-data-countries', layers);
     expect(cols).toEqual(['economy']);
   });
 });

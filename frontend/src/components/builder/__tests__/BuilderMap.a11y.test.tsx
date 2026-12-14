@@ -292,7 +292,7 @@ describe('BuilderMap basemap connection toast (SF-08)', () => {
 
     // Loads a basemap style with one source, then moves the clock past the
     // post-load suppression window so every error reaches the banner decision.
-    async function renderLoaded(layers: MapLayerResponse[] = []) {
+    async function renderLoaded(layers: MapLayerResponse[] = [], basemapStyle = 'openfreemap-positron') {
       const style = {
         version: 8,
         sources: { openmaptiles: { type: 'vector', url: 'https://tiles.example.test/planet' } },
@@ -301,7 +301,7 @@ describe('BuilderMap basemap connection toast (SF-08)', () => {
       globalThis.fetch = vi.fn(() =>
         Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(style) } as Response),
       ) as typeof fetch;
-      render(<BuilderMap layers={layers} basemapStyle="openfreemap-positron" />);
+      render(<BuilderMap layers={layers} basemapStyle={basemapStyle} />);
       await waitFor(() => {
         expect(mapState.fakeMap.on).toHaveBeenCalledWith('error', expect.any(Function));
       });
@@ -369,11 +369,8 @@ describe('BuilderMap basemap connection toast (SF-08)', () => {
       expect(screen.getByTestId('mapgl')).toBeInTheDocument();
     });
 
-    it('keeps the banner off for terrain on a style URL that MapLibre loads itself', async () => {
-      render(<BuilderMap layers={[]} basemapStyle="direct-json" />);
-      await waitFor(() => {
-        expect(mapState.fakeMap.on).toHaveBeenCalledWith('error', expect.any(Function));
-      });
+    it('keeps the banner off for terrain on a custom JSON style', async () => {
+      await renderLoaded([], 'direct-json');
 
       mapState.fakeMap.emit('error', {
         error: { message: 'Failed to fetch' },

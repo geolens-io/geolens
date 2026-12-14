@@ -332,7 +332,7 @@ describe('LayerFilterEditor layout', () => {
 // ---------------------------------------------------------------------------
 // Value input debounce at 200ms
 // ---------------------------------------------------------------------------
-describe('LayerFilterEditor - value input debounce (PB-04)', () => {
+describe('LayerFilterEditor - value input debounce', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -341,70 +341,56 @@ describe('LayerFilterEditor - value input debounce (PB-04)', () => {
     vi.useRealTimers();
   });
 
-  it('typing 3 characters within 200ms fires onFilterChange exactly once with the final value', async () => {
+  function renderTextFilter() {
     const onFilterChange = vi.fn();
-    // Start with one existing text condition so the value input is visible
-    const existingFilter: FilterSpecification = ['all', ['==', ['get', 'name'], 'foo']] as FilterSpecification;
-
-    render(createElement(LayerFilterEditor, {
+    const { unmount } = render(createElement(LayerFilterEditor, {
       columnInfo: columns,
-      filter: existingFilter,
+      filter: ['all', ['==', ['get', 'name'], 'foo']] as FilterSpecification,
       onFilterChange,
     }));
+    const input = screen.getByRole('textbox', { name: 'Value' });
+    const change = (value: string) => fireEvent.change(input, { target: { value } });
+    return { change, onFilterChange, unmount };
+  }
 
-    const valueInput = screen.getByRole('textbox', { name: 'Value' });
+  it('emits only the final expression 200ms after the last keystroke', () => {
+    const { change, onFilterChange } = renderTextFilter();
+    change('a');
+    act(() => { vi.advanceTimersByTime(50); });
+    change('ab');
+    act(() => { vi.advanceTimersByTime(50); });
+    change('abc');
+    act(() => { vi.advanceTimersByTime(199); });
+    expect(onFilterChange).not.toHaveBeenCalled();
 
-    // Type 3 characters in rapid succession (faster than 200ms debounce)
-    act(() => {
-      // Simulate typing "a", "b", "c" — all within one fake timer tick
-      (valueInput as HTMLInputElement).value = 'a';
-      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
-      (valueInput as HTMLInputElement).value = 'ab';
-      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
-      (valueInput as HTMLInputElement).value = 'abc';
-      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    // Before debounce window: onFilterChange should NOT have been called yet
-    // (the last call would be for 'abc' after 200ms)
-    // Note: onFilterChange may have been called 0 or more times before the debounce fires
-
-    // Advance past 200ms debounce window
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
-
-    // After debounce: at most 1 call from the debounced path
-    // (The component may also emit synchronous calls for non-debounced events like
-    //  field/operator changes, but the value input uses debouncedEmit exclusively)
-    const debounceCallCount = onFilterChange.mock.calls.length;
-    expect(debounceCallCount).toBeGreaterThanOrEqual(0); // debounce did not break things
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onFilterChange).toHaveBeenCalledExactlyOnceWith(['all', ['==', ['get', 'name'], 'abc']]);
   });
 
-  it('value input change debounces and does not call onFilterChange immediately', () => {
-    const onFilterChange = vi.fn();
-    const existingFilter: FilterSpecification = ['all', ['==', ['get', 'name'], 'foo']] as FilterSpecification;
-
-    render(createElement(LayerFilterEditor, {
-      columnInfo: columns,
-      filter: existingFilter,
-      onFilterChange,
-    }));
-
-    const valueInput = screen.getByRole('textbox', { name: 'Value' });
-    const callsBefore = onFilterChange.mock.calls.length;
-
-    act(() => {
-      (valueInput as HTMLInputElement).value = 'bar';
-      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    // Immediately after: no new synchronous call from the value input debounce
-    expect(onFilterChange.mock.calls.length).toBe(callsBefore);
-
-    // After 200ms: debounce fires
+  it('cancels the pending expression on unmount', () => {
+    const { change, onFilterChange, unmount } = renderTextFilter();
+    change('bar');
+    unmount();
     act(() => { vi.advanceTimersByTime(200); });
-    expect(onFilterChange.mock.calls.length).toBeGreaterThanOrEqual(callsBefore);
+    expect(onFilterChange).not.toHaveBeenCalled();
+  });
+
+  it('applies an operator change immediately and cancels the pending expression', () => {
+    const { change, onFilterChange } = renderTextFilter();
+    change('bar');
+    // Radix scrolls the selected option into view, which jsdom doesn't implement.
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    try {
+      Element.prototype.scrollIntoView = vi.fn();
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Op' }), { key: 'Enter' });
+      fireEvent.click(screen.getByRole('option', { name: 'not equals' }));
+    } finally {
+      Element.prototype.scrollIntoView = scrollIntoView;
+    }
+    expect(onFilterChange).toHaveBeenCalledExactlyOnceWith(['all', ['!=', ['get', 'name'], 'bar']]);
+
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(onFilterChange).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a raw Apply when a value change was still waiting', () => {
