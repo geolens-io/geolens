@@ -160,9 +160,10 @@ def get_features(
 ) -> Any:
     """Get GeoJSON features for a dataset (bounded).
 
-    Returns an OGC-API FeatureCollection. Raster datasets have no features and
-    will error. Results are capped by `limit`; page with `offset`. Only the arguments
-    listed below are supported; anything else is rejected.
+    Returns an OGC API FeatureCollection. `numberMatched` is exact. When an
+    older server estimates the count, it appears as `numberMatchedEstimate`.
+    Raster datasets have no features and will error. Page with `offset` and
+    `limit`. Only the listed arguments are supported.
 
     Args:
         dataset_id: Dataset id.

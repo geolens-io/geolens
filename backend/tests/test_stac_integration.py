@@ -305,12 +305,23 @@ class TestSTACSearch:
     async def test_search_all_invalid_ids_is_geojson_with_link_header(
         self, client: AsyncClient
     ):
-        resp = await client.get("/stac/search", params={"ids": "not-a-uuid"})
+        resp = await client.get(
+            "/stac/search", params={"ids": "not-a-uuid", "limit": 7}
+        )
 
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("application/geo+json")
         assert 'rel="self"' in resp.headers["link"]
         assert resp.json()["features"] == []
+        href = _find_link(resp.json()["links"], "self")["href"]
+        assert parse_qs(urlparse(href).query) == {
+            "ids": ["not-a-uuid"],
+            "limit": ["7"],
+            "offset": ["0"],
+        }
+        replay = await client.get(href.replace("http://test/api", ""))
+        assert replay.status_code == 200
+        assert replay.json()["features"] == []
 
     async def test_search_post(self, client: AsyncClient):
         """POST /stac/search returns a FeatureCollection."""

@@ -188,6 +188,29 @@ def link_header_value(links: Iterable[object]) -> str | None:
 _ITEMS_ETAG_EXCLUDED_PARAMS = frozenset({"api_key", "limit", "offset", "startindex"})
 
 
+def _items_revision(dataset) -> list:
+    return [
+        str(dataset.id),
+        dataset.current_version,
+        dataset.tile_cache_version,
+        dataset.data_revision,
+        dataset.table_name,
+        dataset.geometry_type,
+        dataset.feature_count,
+    ]
+
+
+def items_count_key(request: Request, dataset, tenant_id) -> bytes:
+    """Key a managed dataset's filtered total independently of the page."""
+    params = [
+        (k, v)
+        for k, v in request.query_params.items()
+        if k not in _ITEMS_ETAG_EXCLUDED_PARAMS and k != "after_gid"
+    ]
+    material = json.dumps([str(tenant_id), *_items_revision(dataset), sorted(params)])
+    return hashlib.sha256(material.encode()).digest()
+
+
 def items_validator_headers(
     request: Request,
     dataset,
@@ -206,9 +229,8 @@ def items_validator_headers(
     page window, every other query parameter and the base URL of the links. The
     body does not vary by caller once access is granted, so no identity enters
     the tag; ``Vary`` keeps a shared cache from replaying one credential's
-    response to another. A ``sorted_page`` adds a marker, because before
-    ``sortby`` was honoured the same parameters named a page in id order;
-    unsorted tags stay as they were.
+    response to another. Sort and count markers prevent revalidation of a
+    page in id order or with an estimated total under the same parameters.
     """
     # Original order, so repeated parameters whose last value wins never
     # collide two different pages.
@@ -219,13 +241,7 @@ def items_validator_headers(
     ]
     material = json.dumps(
         [
-            str(dataset.id),
-            dataset.current_version,
-            dataset.tile_cache_version,
-            dataset.data_revision,
-            dataset.table_name,
-            dataset.geometry_type,
-            dataset.feature_count,
+            *_items_revision(dataset),
             # The links' own base, which carries the desktop entry's path there.
             build_url("/", base_url=base_url),
             limit,
@@ -233,6 +249,7 @@ def items_validator_headers(
             after_gid,
             params,
             *(["sorted"] if sorted_page else []),
+            *(["exact"] if params or dataset.feature_count is None else []),
         ],
         separators=(",", ":"),
     )

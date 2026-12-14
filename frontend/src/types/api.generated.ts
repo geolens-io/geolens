@@ -2555,10 +2555,8 @@ export interface paths {
          * List features
          * @description Get paginated GeoJSON features for a dataset.
          *
-         *     Offset pagination can skip or duplicate rows during concurrent writes,
-         *     though feature ids remain stable because rows are ordered by the primary
-         *     key. Clients that need stable
-         *     cursoring should use the OGC API Features endpoint, which supports keyset
+         *     Offset pagination can skip or duplicate rows during concurrent writes.
+         *     For tables with unique feature ids, OGC API Features also supports keyset
          *     pagination via ``after_gid``.
          */
         get: operations["list_features_datasets__dataset_id__features__get"];
@@ -27743,13 +27741,13 @@ export interface operations {
     get_collection_items_collections__dataset_id__items_get: {
         parameters: {
             query?: {
-                /** @description Page size for bulk GeoJSON export. The maximum is an admin-configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`) rather than the 200 used by offset-paged list endpoints, because this route pages via the constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-response-1(C) a value above the ceiling is clamped to it, not rejected. */
+                /** @description Maximum features per page. Values above the admin-configured ceiling (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning skipped rows on indexed unique ids. Sorting and counting matches can still require a full scan. */
                 limit?: number;
-                /** @description Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) — offset is retained for backward compatibility but is O(N) at high values. */
+                /** @description Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available. */
                 offset?: number;
                 /** @description Alias of `offset`, the name ArcGIS clients send. When both are given, a non-zero `offset` must equal it. */
                 startindex?: number | null;
-                /** @description Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`. */
+                /** @description Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`. */
                 after_gid?: number | null;
                 /** @description Comma-separated properties to order the features by, each ascending or prefixed with `-` for descending. A leading `+` or space reads as ascending, so an unencoded `+` works. The sortable properties are `id`, the feature id, and the collection's queryables other than geometry; a queryable named `id` takes its place, while an `id` property that isn't queryable, such as a JSON column, leaves `id` sorting by the feature id. Any other name is refused with 400. Features with equal keys are ordered by id, NULLs sort last in both directions, and pages link by `offset`. A collection whose source isn't a table with a unique feature id, such as a registered view or materialized view, refuses `sortby` with 400. Deprecated: until 2027-03-05, on a collection whose table has a column named `sortby` this parameter still filters that column for equality and doesn't sort. Filter it with CQL2 instead: `filter=sortby = 'value'` for text, `filter=sortby = 42` for a number. */
                 sortby?: string | null;
@@ -27800,7 +27798,7 @@ export interface operations {
                         timeStamp?: string;
                         /**
                          * Numbermatched
-                         * @description Total number of features matching the query (across all pages).
+                         * @description Exact number of features matching the query across all pages.
                          */
                         numberMatched: number;
                         /**
@@ -31986,6 +31984,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description Present when numberMatched is a planner estimate. */
+                    "X-GeoLens-Number-Matched"?: "estimated";
                     [name: string]: unknown;
                 };
                 content: {
@@ -31996,7 +31996,10 @@ export interface operations {
                          * @constant
                          */
                         type: "FeatureCollection";
-                        /** Numbermatched */
+                        /**
+                         * Numbermatched
+                         * @description Total matches across all pages. Approximate when the X-GeoLens-Number-Matched response header is estimated.
+                         */
                         numberMatched: number;
                         /** Numberreturned */
                         numberReturned: number;
