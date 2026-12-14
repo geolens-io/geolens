@@ -56,8 +56,9 @@ class AuditEvent:
 def _event_fields(event: AuditEvent) -> dict:
     """Preserve evidence without exposing credentials nested in event details.
 
-    The standard log redactor only checks top-level keys. Settings changes
-    can carry API keys several levels inside the old and new values.
+    Settings changes can carry API keys inside the old and new values.
+    Redact them before passing the event to the logger so protection
+    holds even when the standard log processors are disabled.
     """
     return {
         "action": event.action,

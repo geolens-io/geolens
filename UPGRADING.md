@@ -32,6 +32,30 @@ grep -E '^(COMPOSE_FILE|GEOLENS_VERSION)=' .env
   checkout and rebuild, following the guide's
   [source-build steps](https://docs.getgeolens.com/guides/quickstart/upgrade/#source-build-upgrade-alternative).
 
+### Unreadable bind mounts
+
+If the database logs show `Permission denied` for `/etc/postgresql/custom.conf`
+or `/docker-entrypoint-initdb.d/10-init.sh`, check the host files. A checkout
+made under `umask 077` can leave them readable only by the host user. The
+installer leaves existing checkouts alone.
+
+For a private checkout, verify that the paths below are unmodified release
+files, contain no local secrets and have no symlinks in their paths. Set
+`db/postgresql.conf` to mode `0644` and both `scripts/init-db.sh` and
+`scripts/lib/configure-runtime-db-role.sh` (if present) to `0755`. Keep
+`.env` at `0600`. For a source build, the container users also need read
+access to the tracked files in `backend/app`, `backend/alembic` and
+`frontend`, plus directory traversal and execute access to
+`scripts/backup-entrypoint.sh`. Avoid recursive permission changes.
+
+Check the [startup lock and migration status](RUNBOOK.md#if-the-script-itself-dies-mid-way)
+before retrying. PostgreSQL skips initialization scripts when the data
+directory already contains a cluster. If the first startup failed during
+initialization, preserve the volume. For a disposable first install, start
+again in a fresh directory with a distinct Compose project name and new
+volumes. If the volume may contain data, have the database operator verify
+the schemas, extensions and roles before restarting the application.
+
 ## Upgrade
 
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has

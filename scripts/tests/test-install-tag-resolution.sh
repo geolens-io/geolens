@@ -43,6 +43,10 @@ chmod +x "$SHIM/docker"
 seed_common() {
   printf 'JWT_SECRET_KEY=\nDB_PORT=5434\nAPI_PORT=8001\nFRONTEND_PORT=8080\n' > .env.example
   printf 'services: {}\n' > docker-compose.yml
+  mkdir -p db scripts/lib backend/app/api backend/alembic frontend/src
+  touch db/postgresql.conf scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh \
+    scripts/backup-entrypoint.sh backend/app/api/main.py backend/alembic/env.py frontend/src/main.ts
+  chmod 755 scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh scripts/backup-entrypoint.sh
 }
 
 # --- Remote A: annotated release tag v9.9.9 (the real-world tag shape) shadowed
@@ -65,6 +69,11 @@ g init -q "$SRC"
   g checkout -q -b feature-x main
   printf 'FEATURE_X\n' > marker.txt
   g add -A && g commit -qm c4
+  g checkout -q -b linked
+  mkdir "$WORK/external"
+  (umask 077 && touch "$WORK/external/postgresql.conf")
+  g mv db saved-db && ln -s "$WORK/external" db
+  g add db && g commit -qm linked
   g checkout -q main
 )
 REMOTE="$WORK/remote.git"
@@ -111,6 +120,7 @@ run_installer() {
   mkdir -p "$_dir"
   if [ -n "$_ref" ]; then _refenv="GEOLENS_REF=$_ref"; else _refenv="GEOLENS_REF="; fi
   ( cd "$_dir" \
+    && umask "${INSTALL_UMASK:-077}" \
     && env "PATH=$SHIM:$PATH" "$_refenv" \
          GEOLENS_REPO_URL="$_url" \
          GEOLENS_INSTALL_DIR="$_dir/install" \
@@ -312,6 +322,47 @@ expect_exit0 main
 if [ ! -e "$WORK/run-main/requests" ] && grep -qx 'source compose -f docker-compose.yml up -d' "$WORK/run-main/install/docker.log"; then
   ok "an explicit branch remains a source build even at a tagged commit"
 else bad "branch install used a release tag"; fi
+
+has_mode() { [ -n "$(find "$1" -prune -perm "$2" -print)" ]; }
+for scenario in official unavailable branch notags; do
+  root="$WORK/run-$scenario/install"
+  if has_mode "$root" 700 && has_mode "$root/.env" 600 &&
+     has_mode "$root/marker.txt" 600 &&
+     has_mode "$root/db/postgresql.conf" 644 &&
+     has_mode "$root/scripts/init-db.sh" 755 &&
+     has_mode "$root/scripts/lib/configure-runtime-db-role.sh" 755; then
+    ok "$scenario gives Postgres access while keeping the checkout private under umask 077"
+  else bad "$scenario has unsafe or unreadable checkout modes"; fi
+  [ "$scenario" != official ] || continue
+  if has_mode "$root/backend/app" 755 && has_mode "$root/backend/app/api" 755 &&
+     has_mode "$root/backend/app/api/main.py" 644 &&
+     has_mode "$root/backend/alembic/env.py" 644 &&
+     has_mode "$root/frontend" 755 &&
+     has_mode "$root/frontend/src/main.ts" 644 &&
+     has_mode "$root/scripts" 755 && has_mode "$root/scripts/backup-entrypoint.sh" 755; then
+    ok "$scenario makes source service mounts readable under umask 077"
+  else bad "$scenario broke source mounts"; fi
+done
+
+run_installer linked "file://$REMOTE" linked
+if [ "$(cat "$WORK/run-linked/code.txt")" != 0 ] && [ ! -e "$WORK/run-linked/install" ] &&
+   has_mode "$WORK/external/postgresql.conf" 600; then
+  ok "a symlinked mount parent stops the install without touching its target"
+else bad "installer trusted a symlinked mount"; fi
+
+chmod 600 "$WORK/run-branch/install/db/postgresql.conf"
+run_installer branch "file://$REMOTE" feature-x
+expect_exit0 branch
+if has_mode "$WORK/run-branch/install/db/postgresql.conf" 600; then
+  ok "restarting an existing checkout leaves its file permissions alone"
+else bad "installer widened existing permissions"; fi
+
+( INSTALL_UMASK=022 UP_RC=1 run_installer interrupted "$OFFICIAL" )
+if has_mode "$WORK/run-interrupted/install" 700 &&
+   has_mode "$WORK/run-interrupted/install/.env" 600 &&
+   has_mode "$WORK/run-interrupted/install/backups/pre-upgrade/in-progress" 700; then
+  ok "an interrupted startup keeps the checkout, credentials and lock private even under umask 022"
+else bad "missing or exposed recovery lock"; fi
 
 # Exercise the actual upgrade entry point through the pull. Its failure must
 # stop the upgrade with the previous pin intact.

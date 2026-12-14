@@ -79,6 +79,38 @@ need_command() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required but was not found"
 }
 
+# Populate only a new, private staging directory. A failed fetch must never
+# leave a partial checkout that a retry treats as an installed project.
+fresh_checkout() (
+  if [ "$ref_is_tag" = true ]; then
+    # clone --branch prefers a same-named branch over the release tag.
+    git init -q "$1" &&
+      git -C "$1" remote add origin "$REPO_URL" &&
+      git -C "$1" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref" &&
+      git -C "$1" update-ref --no-deref HEAD "refs/tags/$ref^{commit}" || exit 1
+  elif [ -n "$ref" ]; then
+    git clone --no-checkout --depth 1 --branch "$ref" "$REPO_URL" "$1" || exit 1
+  else
+    git clone --no-checkout --depth 1 "$REPO_URL" "$1" || exit 1
+  fi
+  cd "$1" || exit 1
+  git read-tree HEAD || exit 1
+
+  # Containers run as different UIDs. Let Git create just the tracked
+  # runtime mounts with normal read/execute bits, including the source
+  # fallback if an image pull fails. Keep the caller's mask elsewhere.
+  set -- db/postgresql.conf scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh \
+    scripts/minio-setup.sh scripts/backup-entrypoint.sh backend/app backend/alembic frontend
+  git ls-files -z -- "$@" ':(exclude)**/.env*' > .git/mounts || exit 1
+  (umask 022 && git checkout-index -u -z --stdin < .git/mounts) || exit 1
+  rm .git/mounts || exit 1
+  git checkout-index -u -a || exit 1
+
+  for path in db scripts scripts/lib backend "$@" scripts/lib/common.sh .env .env.example backups; do
+    [ ! -L "$path" ] || fail "Refusing a symlink at $path."
+  done
+)
+
 release_install_lock() {
   trap - EXIT
   # An interrupted up can leave a migration running after Compose exits.
@@ -744,6 +776,8 @@ main() {
   IN_PLACE=true
   if [ -f docker-compose.yml ] && [ -f .env.example ]; then
     say "Using current directory: $(pwd)"
+  elif [ -L "$INSTALL_DIR" ]; then
+    fail "Refusing a symlink at $INSTALL_DIR."
   elif [ -d "$INSTALL_DIR/.git" ]; then
     say "Using existing checkout: $INSTALL_DIR"
     cd "$INSTALL_DIR"
@@ -771,40 +805,21 @@ main() {
         ref_is_tag=true
       fi
     fi
-    if [ "$ref_is_tag" = "true" ]; then
+    if [ "$ref_is_tag" = true ]; then
       say "Installing release $ref"
-      # Strip the leading v: published image tags are bare semver (1.2.3), matching
-      # publish.yml's type=semver,pattern={{version}}.
       RELEASE_VERSION="${ref#v}"
-      # Check out the tag via an explicit refs/tags/ fetch into a detached HEAD,
-      # NOT `git clone --branch "$ref"`. Git resolves `--branch <name>` as a branch
-      # first and only falls back to a tag, so a malicious refs/heads/<tag> pushed
-      # to the remote would shadow the real refs/tags/<tag> and get built in place
-      # of the release. A fully-qualified refs/tags/ fetch cannot be shadowed.
-      #
-      # Build into a temp dir and move into place only after checkout succeeds, so a
-      # failed or interrupted fetch never leaves a half-initialized INSTALL_DIR that
-      # the next run would mistake for a valid checkout (git clone is atomic this
-      # way). The earlier `[ -e "$INSTALL_DIR" ]` guard guarantees INSTALL_DIR does
-      # not exist yet, so building a sibling temp dir and moving it in is safe.
-      tmp="${INSTALL_DIR}.tmp.$$"
-      rm -rf "$tmp"
-      if ! { git init -q "$tmp" \
-          && git -C "$tmp" remote add origin "$REPO_URL" \
-          && git -C "$tmp" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref" \
-          && git -C "$tmp" checkout -q --detach "refs/tags/$ref"; }; then
-        rm -rf "$tmp"
-        fail "Could not fetch release $ref from $REPO_URL"
-      fi
-      mv "$tmp" "$INSTALL_DIR"
     elif [ -n "$ref" ]; then
-      # A GEOLENS_REF that is not a release tag (e.g. a branch like main) — track it.
       say "Installing ref $ref"
-      git clone --depth 1 --branch "$ref" "$REPO_URL" "$INSTALL_DIR"
     else
       warn "Mirror has no stable tags. Cloning its default branch for a source build."
-      git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
     fi
+    tmp="$(mktemp -d "${INSTALL_DIR}.tmp.XXXXXXXX")" || fail "Cannot stage $INSTALL_DIR."
+    if ! fresh_checkout "$tmp"; then
+      rm -rf "$tmp"
+      fail "Could not check out ${ref:-the default branch} from $REPO_URL"
+    fi
+    [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] || fail "$INSTALL_DIR appeared during checkout."
+    mv "$tmp" "$INSTALL_DIR"
     cd "$INSTALL_DIR"
     PROJECT_HINT="$INSTALL_DIR"
   fi
