@@ -677,8 +677,11 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
       fi
     done
     SOURCE_REF="refs/tags/v$ROLLBACK_VERSION"
-    if ! valid_release "$ROLLBACK_VERSION" || ! fetch_release_ref "$SOURCE_REF"; then
+    if ! valid_release "$ROLLBACK_VERSION"; then
       SOURCE_REF=""
+    elif ! fetch_release_ref "$SOURCE_REF"; then
+      # A mirror may prune older tags. Use the exact local tag only for comparisons.
+      SOURCE_REF="$(git show-ref --verify --hash "$SOURCE_REF" 2>/dev/null)" || SOURCE_REF=""
     fi
     # Sites can customize first-boot SQL. Only replace a known release copy.
     if git cat-file -e "$TARGET_REF:scripts/init-db.sh" 2>/dev/null &&

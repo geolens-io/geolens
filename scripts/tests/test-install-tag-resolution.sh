@@ -479,8 +479,12 @@ if sync_release 1.41.0 && grep -qx customized "$official/scripts/init-db.sh" &&
   ok "a local initialization script keeps its contents and mode"
 else bad "upgrade replaced a local initialization script"; fi
 
-# The running release differs from HEAD and is absent from the local tags.
-for pin in missing latest customized unknown; do
+# The first upgrade fetches the installed tag. A mirror can later prune it.
+for pin in missing latest cached customized unknown; do
+  if [ "$pin" = cached ]; then
+    g -C "$official" show-ref --verify --quiet refs/tags/v1.42.0 || exit 1
+    g -C "$SRC2" update-ref -d refs/tags/v1.42.0 || exit 1
+  fi
   echo COMPOSE_FILE=docker-compose.prod.yml > "$official/.env"
   [ "$pin" = missing ] || echo GEOLENS_VERSION=latest >> "$official/.env"
   source_version=1.42.0

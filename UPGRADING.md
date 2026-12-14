@@ -47,8 +47,9 @@ files, contain no local secrets and have no symlinks in their paths. Set
 `scripts/lib/configure-runtime-db-role.sh` (if present) to `0755`. Keep
 `.env` at `0600`. For a source build, the container users also need read
 access to the tracked files in `backend/app`, `backend/alembic` and
-`frontend`, plus directory traversal and execute access to
-`scripts/backup-entrypoint.sh`. Avoid recursive permission changes.
+`frontend`. They need to traverse the mounted directories, including
+`scripts`. Give the backup container read and execute access to
+`scripts/backup-entrypoint.sh` (mode `0755`). Avoid recursive permission changes.
 
 Check the [startup lock and migration status](RUNBOOK.md#if-the-script-itself-dies-mid-way)
 before retrying. PostgreSQL skips initialization scripts when the data
