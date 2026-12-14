@@ -30,8 +30,9 @@ elif args[:3] == ["compose", "ps", "-q"]:
         print(args[-1])
 elif args[:2] == ["compose", "exec"]:
     open(os.path.join(os.environ["FIXTURE"], "launched"), "w").close()
-    assert args[2:6] == ["--user", "appuser", "api", "env"]
-    env = args[6:args.index("uv")]
+    assert args[2:8] == ["--user", "appuser", "--workdir", "/app/backend", "api", "env"]
+    env = args[8:args.index("uv")]
+    assert "PYTHONPATH=/app/backend" in env
     assert "TMPDIR=/app/staging/geolens-api-test-venv" in env
     assert "PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache" in env
 elif args[0] == "inspect":
@@ -50,6 +51,8 @@ elif args[0] == "inspect":
     mounts = [{"Type":"bind","Source":f"{root}/{path}","Destination":dest}]
     if service == "api":
         mounts.append({"Type":"bind","Source":f"{root}/backend/tests","Destination":"/app/tests"})
+        backend = os.path.join(root, "other" if os.getenv("WRONG") == "backend" else "backend")
+        mounts.append({"Type":"bind","Source":backend,"Destination":"/app/backend"})
     ports = {f"{port}/tcp":[{"HostIp":"127.0.0.1","HostPort":str(host)}]} if port else {}
     print(json.dumps([mounts, ports]))
 else:
@@ -133,6 +136,7 @@ refuse() {
     exit 1
   fi
 }
+refuse '/app/backend' WRONG=backend make test
 for target in test test-sequential test-cov; do
   run make "$target"
   [ "$rc" = 0 ] && [ -f "$tmp/launched" ] || { echo "wrong backend test layout for $target"; exit 1; }

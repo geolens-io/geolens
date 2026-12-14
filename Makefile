@@ -90,19 +90,19 @@ overlay-migration-check:
 
 # Fixture scripts need an executable directory. The API mounts /tmp with noexec.
 API_TEST_VENV := /app/staging/geolens-api-test-venv
-API_TEST_ENV := PYTHONPYCACHEPREFIX=$(API_TEST_VENV)/pycache \
+API_TEST_ENV := PYTHONPATH=/app/backend PYTHONPYCACHEPREFIX=$(API_TEST_VENV)/pycache \
 	UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=$(API_TEST_VENV) TMPDIR=$(API_TEST_VENV)
 
 # Defaults to parallel execution.
 # Use `make test-sequential` to opt into sequential debugging mode.
 test: check-api
-	docker compose exec --user appuser api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -n 4 -v --tb=short
+	docker compose exec --user appuser --workdir /app/backend api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -n 4 -v --tb=short
 
 test-sequential: check-api
-	docker compose exec --user appuser api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short
+	docker compose exec --user appuser --workdir /app/backend api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short
 
 test-cov: check-api
-	docker compose exec --user appuser api env $(API_TEST_ENV) COVERAGE_FILE=/app/staging/.coverage uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short --cov=app --cov-report=term-missing
+	docker compose exec --user appuser --workdir /app/backend api env $(API_TEST_ENV) COVERAGE_FILE=/app/staging/.coverage uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short --cov=app --cov-report=term-missing
 
 # Host tests use the dev stack's credentials and published database port.
 env-test:

@@ -39,9 +39,9 @@ def test_test_cov_uses_writable_staging_data_file_and_cleanup(tmp_path):
     recipe = target_match.group("recipe")
     env_prefix, separator, _pytest_args = recipe.partition(" uv run pytest ")
 
-    assert env_prefix.startswith("\tdocker compose exec --user appuser api env "), (
-        recipe
-    )
+    assert env_prefix.startswith(
+        "\tdocker compose exec --user appuser --workdir /app/backend api env "
+    ), recipe
     assert separator, recipe
     coverage_match = re.search(r"\bCOVERAGE_FILE=(\S+)", env_prefix)
     assert coverage_match is not None, recipe

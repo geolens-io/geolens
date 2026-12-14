@@ -28,13 +28,27 @@ from typing import Any
 
 import yaml
 
+from tests.repo_paths import repo_root
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-REPO_ROOT = pathlib.Path(__file__).parent.parent.parent
+REPO_ROOT = repo_root(__file__)
 CI_YML_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+
+
+def _filter_root(path: str) -> pathlib.Path:
+    # In the dev API, /app/scripts also contains files from backend/scripts.
+    source = REPO_ROOT / "repo-files"
+    if path.startswith("scripts/") and (source / "scripts").is_dir():
+        return source
+    return REPO_ROOT
+
+
+def _matches(pattern: str) -> list[str]:
+    return glob.glob(pattern, root_dir=_filter_root(pattern), recursive=True)
 
 
 def _parse_filter_globs(filter_name: str) -> list[str]:
@@ -103,7 +117,7 @@ def _referenced_by_backend_tests(pattern: re.Pattern[str]) -> dict[str, list[str
         }
         refs = set(pattern.findall(text)) | {j for j in joined if pattern.fullmatch(j)}
         for ref in refs:
-            if (REPO_ROOT / ref).is_file():
+            if (_filter_root(ref) / ref).is_file():
                 found.setdefault(ref, []).append(path.name)
     return found
 
@@ -180,16 +194,7 @@ class TestAlembicFilterGlobs:
         the alembic drift check — a silent CI gap.
         """
         globs = _parse_alembic_filter_globs()
-        missing: list[str] = []
-
-        for pattern in globs:
-            # Resolve relative to the repo root using glob.glob with recursive=True
-            # (GitHub paths-filter uses pathlib-style ** wildcards).
-            matches = glob.glob(str(REPO_ROOT / pattern), recursive=True)
-            # Also try without the REPO_ROOT prefix for patterns that look like
-            # shell globs with ** (glob.glob handles those with recursive=True).
-            if not matches:
-                missing.append(pattern)
+        missing = [pattern for pattern in globs if not _matches(pattern)]
 
         assert not missing, (
             "The following alembic filter globs match NO real files in the repo "
@@ -206,16 +211,8 @@ class TestAlembicFilterGlobs:
         """
         globs = _parse_alembic_filter_globs()
 
-        # Check that at least one glob would match the canonical model path.
-        canonical = pathlib.Path("backend/app/core/db/models.py")
-        matched_by: list[str] = []
-        for pattern in globs:
-            if glob.glob(str(REPO_ROOT / pattern), recursive=True):
-                # Check if this pattern's match-set includes the canonical path.
-                full_matches = glob.glob(str(REPO_ROOT / pattern), recursive=True)
-                canonical_abs = str(REPO_ROOT / canonical)
-                if canonical_abs in full_matches:
-                    matched_by.append(pattern)
+        canonical = "backend/app/core/db/models.py"
+        matched_by = [pattern for pattern in globs if canonical in _matches(pattern)]
 
         assert matched_by, (
             f"No alembic filter glob covers '{canonical}' — a model-only PR "
@@ -321,6 +318,26 @@ class TestPullRequestDiffBase:
 class TestBackendFilterCoversReferencedScripts:
     """Guard the backend filter against the skipped-suite trap."""
 
+    def test_script_discovery_distinguishes_image_and_repository_files(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+        tests = tmp_path / "backend/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_probe.py").write_text(
+            'paths = ["backend/scripts/image.sh", "scripts/source.sh"]'
+        )
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts/image.sh").touch()
+        source = tmp_path / "repo-files/scripts"
+        source.mkdir(parents=True)
+        (source / "source.sh").touch()
+
+        assert _scripts_referenced_by_backend_tests() == {
+            "scripts/source.sh": ["test_probe.py"]
+        }
+        assert _matches("scripts/*.sh") == ["scripts/source.sh"]
+
     def test_every_backend_glob_matches_at_least_one_real_file(self):
         """No dead globs in the backend filter.
 
@@ -330,9 +347,7 @@ class TestBackendFilterCoversReferencedScripts:
         triggers the job nor reports an error.
         """
         globs = _parse_filter_globs("backend")
-        missing = [
-            g for g in globs if not glob.glob(str(REPO_ROOT / g), recursive=True)
-        ]
+        missing = [g for g in globs if not _matches(g)]
         assert not missing, (
             "These globs in the 'backend' paths-filter match NO real files:\n"
             + "\n".join(f"  - {g}" for g in missing)
@@ -357,8 +372,7 @@ class TestBackendFilterCoversReferencedScripts:
         globs = _parse_filter_globs("backend")
         covered: set[str] = set()
         for pattern in globs:
-            for match in glob.glob(str(REPO_ROOT / pattern), recursive=True):
-                covered.add(str(pathlib.Path(match).relative_to(REPO_ROOT)))
+            covered.update(_matches(pattern))
 
         uncovered = {
             ref: tests for ref, tests in referenced.items() if ref not in covered
@@ -400,8 +414,7 @@ class TestBackendFilterCoversReferencedScripts:
         globs = _parse_filter_globs("backend")
         covered: set[str] = set()
         for pattern in globs:
-            for match in glob.glob(str(REPO_ROOT / pattern), recursive=True):
-                covered.add(str(pathlib.Path(match).relative_to(REPO_ROOT)))
+            covered.update(_matches(pattern))
 
         uncovered = {
             ref: unexempt

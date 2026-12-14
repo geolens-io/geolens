@@ -363,7 +363,11 @@ def main(mode):
     check_service(
         stack,
         "api",
-        {"/app/app": "backend/app", "/app/tests": "backend/tests"},
+        {
+            "/app/app": "backend/app",
+            "/app/backend": "backend",
+            "/app/tests": "backend/tests",
+        },
         (8000, "API_PORT", api_port),
     )
     if mode == "check-api":
