@@ -41,6 +41,16 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A missing or emptied staging volume can no longer displace the last backup
+  with files. Backups also fail if the archive lacks a local file the catalog
+  references. They keep the remaining files in a partial archive for
+  [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
+- Prometheus alerts when all worker targets disappear from discovery for two
+  minutes, even if the API stays up.
+
+- Tenant ownership adoption now accepts a reader with table access and no
+  sequence privileges. Applying adoption removes old reader grants on sequences,
+  so a reader cannot advance a table's next ID.
 - Maps wait for the site's basemap settings before contacting a provider.
   When a provider is missing or its style fails to load, data layers still
   appear against a blank background. Readers can retry the basemap.
@@ -49,9 +59,6 @@ and releases use semantic versioning.
   If the token request fails, readers can retry the preview.
 - Signed-in readers start loading the map viewer during the access check.
   Maps with many distinct sources spend less time preparing tile requests.
-- Tenant ownership adoption now accepts a reader with table access and no
-  sequence privileges. Applying adoption removes old reader grants on sequences,
-  so a reader cannot advance a table's next ID.
 - The `email_not_verified` sign-in error now asks you to verify your email with
   your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.
