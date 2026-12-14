@@ -8,6 +8,8 @@ import {
   commitUploadEntry,
   commitUploadEntries,
   commitUploadFanOut,
+  canRetryFanOut,
+  type FanOutLayerOutcome,
   dismissUploadFanOutResults,
   subscribeUploadBatch,
   peekUploadBatch,
@@ -33,7 +35,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { FileDropzone, effectiveBatchLimit } from './FileDropzone';
 import { BulkUploadProgress } from './BulkUploadProgress';
 import { allowedTilesetExtensions } from './utils';
@@ -104,10 +106,7 @@ function deriveSessionEntryError(
     return buildErrorDisplay(se.error, fallbackKey, t);
   }
   if (se.status === 'commit-failed' && se.fanOut) {
-    const succeeded = se.fanOut.filter((r) => r.status === 'fulfilled').length;
-    return succeeded === 0
-      ? t('upload.multiLayerAllFailed')
-      : t('upload.multiLayerPartialFailed', { succeeded, failed: se.fanOut.length - succeeded });
+    return fanOutSummary(se.fanOut, t, true);
   }
   if (se.status === 'preview' && se.error != null) {
     return se.error instanceof ApiError ? se.error.message : t('upload.uploadFailed');
@@ -133,16 +132,28 @@ function toFileEntry(
     submittedTitle: se.submitted?.title ?? null,
     submittedVisibility: se.submitted?.visibility ?? null,
     submittedKind: se.submitted?.kind ?? null,
+    dispatchUnconfirmed: se.submitted?.dispatchUnconfirmed,
+    canRetryFanOut: se.fanOut ? canRetryFanOut(se.fanOut) : undefined,
     commitRequest: se.request,
   };
 }
 
-// Per-layer result shape for the fan-out results modal.
-type FanOutResult = {
-  layerName: string;
-  status: 'fulfilled' | 'rejected';
-  error?: string;
-};
+function fanOutSummary(results: FanOutLayerOutcome[], t: TFunction<'import'>, failedEntry = false) {
+  const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+  const failed = results.filter((r) => r.status === 'rejected').length;
+  const pending = results.length - succeeded - failed;
+  if (pending) return t('upload.multiLayerPendingSummary', { succeeded, pending, failed });
+  if (!failedEntry) return t('upload.multiLayerResultsSummary', { succeeded, failed });
+  return succeeded === 0
+    ? t('upload.multiLayerAllFailed')
+    : t('upload.multiLayerPartialFailed', { succeeded, failed });
+}
+
+function layerFailure(error: string | null, t: TFunction<'import'>) {
+  if (error === 'queue_unavailable') return t('upload.queueUnavailable');
+  if (error === 'dispatch_failed') return t('upload.dispatchFailed');
+  return error ?? t('upload.commitFailed');
+}
 
 function isUploadInFlight(e: { status: string }): boolean {
   return e.status === 'uploading' || e.status === 'previewing';
@@ -169,10 +180,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
   // Batch-level quota notice (the "X of Y datasets used" detail), shown once.
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
   // Results modal state for the multi-layer fan-out
-  const [fanOutResults, setFanOutResults] = useState<{
-    entryId: string;
-    results: FanOutResult[];
-  } | null>(null);
+  const [fanOutResults, setFanOutResults] = useState<UploadBatchSnapshot['fanOutResults']>(null);
   // Files dropped while the quota query is still fetching (initial load OR the
   // refetch-on-mount refresh) are held here and processed once it settles.
   // Disabling the dropzone instead made react-dropzone silently swallow drops
@@ -228,16 +236,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
 
   const showBatch = useCallback((batch: UploadBatchSnapshot) => {
     setEntries(batch.entries.map((se) => toFileEntry(se, t, setQuotaNotice)));
-    setFanOutResults(
-      batch.fanOutResults && {
-        entryId: batch.fanOutResults.entryId,
-        results: batch.fanOutResults.results.map((r) => ({
-          layerName: r.layerName,
-          status: r.status,
-          error: r.error ?? (r.status === 'rejected' ? t('upload.commitFailed') : undefined),
-        })),
-      },
-    );
+    setFanOutResults(batch.fanOutResults);
     if (batch.autoOpenVrt) setAutoOpenVrt(true);
     setCanTrack(batch.canTrack);
   }, [t]);
@@ -488,10 +487,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
               <DialogHeader>
                 <DialogTitle>{t('upload.multiLayerResultsTitle')}</DialogTitle>
                 <DialogDescription>
-                  {t('upload.multiLayerResultsSummary', {
-                    succeeded: fanOutResults.results.filter((r) => r.status === 'fulfilled').length,
-                    failed: fanOutResults.results.filter((r) => r.status === 'rejected').length,
-                  })}
+                  {fanOutSummary(fanOutResults.results, t)}
                 </DialogDescription>
               </DialogHeader>
               <ul className="space-y-1 text-sm">
@@ -499,16 +495,23 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
                   <li key={r.layerName} className="flex items-center gap-2">
                     {r.status === 'fulfilled' ? (
                       <CheckCircle2 className="size-4 text-success shrink-0" />
+                    ) : r.status === 'unconfirmed' ? (
+                      <Clock className="size-4 text-muted-foreground shrink-0" />
                     ) : (
                       <AlertCircle className="size-4 text-destructive shrink-0" />
                     )}
                     <span className="font-mono text-xs">{r.layerName}</span>
-                    {r.error && <span role="alert" className="text-xs text-destructive">{r.error}</span>}
+                    {r.status === 'unconfirmed' && (
+                      <span className="text-xs">{t('upload.dispatchUnconfirmed')}</span>
+                    )}
+                    {r.status === 'rejected' && (
+                      <span role="alert" className="text-xs text-destructive">{layerFailure(r.error, t)}</span>
+                    )}
                   </li>
                 ))}
               </ul>
               <DialogFooter>
-                {fanOutResults.results.some((r) => r.status === 'rejected') && (
+                {canRetryFanOut(fanOutResults.results) && (
                   <Button
                     variant="outline"
                     onClick={closeFanOutResults}

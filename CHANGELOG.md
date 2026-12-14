@@ -46,6 +46,8 @@ and releases use semantic versioning.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
   worker starts before the queue acknowledges dispatch. Repeating the same
   request returns the existing IDs without importing the layers twice.
+  The import dialog shows which layers are awaiting confirmation and
+  tracks their jobs separately from layers that failed to queue.
 - Import workers send failure notices only after recording the failure.
   A late error after cancellation no longer triggers a false alarm.
 - Tenant ownership adoption now accepts a reader with table access and no
