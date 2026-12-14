@@ -641,3 +641,18 @@ def test_no_alert_or_panel_reads_a_job_series_without_aggregating():
         "job metrics read without an aggregator, so each worker replica draws "
         f"its own series: {offenders}"
     )
+
+
+def test_dashboard_ratios_use_the_promtool_tested_queries():
+    dashboard = json.loads(DASHBOARD_PATH.read_text())
+    tested = {
+        case["expr"]
+        for group in yaml.safe_load(ALERTS_TEST_PATH.read_text())["tests"]
+        for case in group.get("promql_expr_test", [])
+    }
+    panels = {panel["id"]: panel for panel in dashboard["panels"]}
+    for panel_id in (3, 10):
+        target = panels[panel_id]["targets"][0]
+        assert target["expr"] in tested
+        # A range query's lastNotNull would show an old ratio after traffic stops.
+        assert target["instant"]

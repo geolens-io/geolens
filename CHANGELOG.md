@@ -65,6 +65,13 @@ and releases use semantic versioning.
   Each inventory scan stops at 1,000 objects or eight storage pages.
   A small, full cache can trigger cleanup and another scan. Larger caches
   use a limited allowance from the last full cleanup.
+- Tile cache hit and miss counters now group lookups by `provider` instead of
+  `table_name`. [Update custom queries](UPGRADING.md#upgrade) before rollout.
+  Grafana shows the actual error and hit ratios even below one request per
+  second. An idle API process can no longer hide another process's database
+  pool overflow.
+- Two indexes let the refresh metrics collector read the last hour of claims
+  and completions without scanning months of history.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission

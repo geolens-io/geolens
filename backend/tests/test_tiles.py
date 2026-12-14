@@ -365,7 +365,7 @@ class TestTileEndpoint:
         # v4 (hash-sampled candidates, sampled mark) so deploys drop stale tiles.
         # The dataset id sits between the table and the cluster
         # segments, so a reused table name cannot read the previous dataset's
-        # cluster tiles, and `label` carries the bare table name for the metric.
+        # cluster tiles. Debug logs use only the bare table name.
         # The publication version follows the dataset id.
         mock_cache.get.assert_awaited_once_with(
             f"{table_name}:ds{dataset.id.hex}:p{dataset.publication_version}"

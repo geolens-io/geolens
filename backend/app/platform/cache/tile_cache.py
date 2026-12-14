@@ -9,21 +9,19 @@ When ``REDIS_URL`` is unset, ``InMemoryTileCacheProvider`` gives an
 LRU fallback bounded by bytes with matching TTL semantics (default 300s,
 per-call override).
 
-Hit/miss counters carry a ``table_name`` label; ``_safe_label``
-bounds cardinality by collapsing anything not matching the documented
-``data.*`` shape to ``"_other"``.
+Counters group lookups by provider. Only sampled debug logs use the bare
+table name passed as ``label``. The router's composite ``table`` key includes
+tenant and dataset identifiers and must stay out of lookup diagnostics.
 
-The ``table`` argument is the tile router's composite segment
-(tenant id, dataset id, cluster params) and never matches ``_safe_label``'s
-shape, so readers pass the bare table name separately as ``label``.
-Inside the deployment namespace the dataset id follows the table segment,
-so a table purge reaches every dataset version and leaves other deployments
-alone.
+The deployment prefix isolates restores. A table purge within the prefix
+reaches every dataset version.
 """
 
 import re
 import time
 import uuid
+from random import random
+from typing import Literal
 
 import redis.asyncio as redis_async
 import structlog
@@ -37,12 +35,12 @@ logger = structlog.stdlib.get_logger(__name__)
 tile_cache_hits = Counter(
     "geolens_tile_cache_hits_total",
     "Total tile cache hits",
-    labelnames=["table_name"],
+    labelnames=["provider"],
 )
 tile_cache_misses = Counter(
     "geolens_tile_cache_misses_total",
     "Total tile cache misses",
-    labelnames=["table_name"],
+    labelnames=["provider"],
 )
 
 
@@ -51,17 +49,18 @@ tile_cache_misses = Counter(
 _SAFE_TABLE_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
 
-def _safe_label(table: str) -> str:
-    """Bound Prometheus label cardinality: ``table`` if it matches
-    the documented dataset-table shape, else ``"_other"`` so an unsanitized
-    identifier can't pollute the Prometheus label index.
-    """
-    return table if _SAFE_TABLE_RE.match(table) else "_other"
-
-
-def _record_lookup(label: str, data: bytes | None) -> None:
+def _record_lookup(
+    provider: Literal["redis", "in_memory"], label: str | None, data: bytes | None
+) -> None:
     counter = tile_cache_misses if data is None else tile_cache_hits
-    counter.labels(table_name=_safe_label(label)).inc()
+    counter.labels(provider=provider).inc()
+    if label and random() < 0.01 and _SAFE_TABLE_RE.fullmatch(label):
+        logger.debug(
+            "tile_cache_lookup",
+            provider=provider,
+            table_name=label,
+            hit=data is not None,
+        )
 
 
 def _invalidation_table_segment(table: str) -> str:
@@ -118,8 +117,8 @@ class TileCacheProvider:
         """Return cached tile bytes or None on miss/error.
 
         `cols_key` differentiates tiles for the same table/z/x/y with
-        different column projections. `label` is the bare table name for the
-        metric. Set `record_metrics=False` for a recheck on the same request.
+        different column projections. Set `record_metrics=False` for a
+        recheck on the same request.
         """
         suffix = f":{cols_key}" if cols_key else ""
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
@@ -129,7 +128,7 @@ class TileCacheProvider:
             logger.warning("tile_cache_get_failed", key=key, exc_info=True)
             data = None
         if record_metrics:
-            _record_lookup(table if label is None else label, data)
+            _record_lookup("redis", label, data)
         return data
 
     async def set(
@@ -142,10 +141,7 @@ class TileCacheProvider:
         ttl: int = 300,
         cols_key: str = "",
     ) -> None:
-        """Store tile bytes with TTL. Silent on failure.
-
-        Takes no ``label``: writes emit no Prometheus metric, only reads do.
-        """
+        """Store tile bytes with TTL. Silent on failure."""
         suffix = f":{cols_key}" if cols_key else ""
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
         try:
@@ -262,7 +258,7 @@ class InMemoryTileCacheProvider:
                 self._cache.pop(key, None)
                 data = None
         if record_metrics:
-            _record_lookup(table if label is None else label, data)
+            _record_lookup("in_memory", label, data)
         return data
 
     async def set(

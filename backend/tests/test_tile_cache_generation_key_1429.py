@@ -33,7 +33,6 @@ import pytest
 from app.platform.cache.tile_cache import (
     InMemoryTileCacheProvider,
     TileCacheProvider,
-    _safe_label,
     tile_cache_hits,
 )
 from app.processing.tiles.router import (
@@ -195,50 +194,33 @@ async def test_invalidate_table_does_not_purge_a_prefix_sibling(kind):
         assert await provider.get(sibling, *TILE) == b"x"
 
 
-# ---------------------------------------------------------------------------
-# table_name label (fix #1429 restores it for composite keys)
-# ---------------------------------------------------------------------------
-
-
-def _hits(label: str) -> float:
-    return tile_cache_hits.labels(table_name=label)._value.get()
+def _hits(kind: str) -> float:
+    return tile_cache_hits.labels(provider=kind)._value.get()
 
 
 @pytest.mark.parametrize("kind", PROVIDER_KINDS)
-async def test_explicit_label_survives_a_composite_key(kind):
-    """A generation/tenant/cluster key must still report its bare table name.
+@pytest.mark.parametrize("label", ["roads", None, "bad/name"])
+async def test_composite_key_never_enters_lookup_metrics_or_debug_logs(
+    kind, label, monkeypatch
+):
+    from unittest.mock import Mock
+    from app.platform.cache import tile_cache
 
-    Derived from the key string it collapses to `_other`, which is what the
-    multi-tenant and clustered paths already did before this change.
-    """
+    debug = Mock()
+    monkeypatch.setattr(tile_cache, "random", lambda: 0)
+    monkeypatch.setattr(tile_cache.logger, "debug", debug)
     async with _provider(kind) as provider:
-        label = "label_probe"
-        tile_cache_hits.labels(table_name=label)._value.set(0)
-        other_before = _hits("_other")
-
-        composite = f"{uuid.uuid4()}:{_cluster_key(label, uuid.uuid4())}"
-        assert _safe_label(composite) == "_other", (
-            "precondition: the router's key is not label-shaped"
-        )
-
-        await provider.set(composite, *TILE, b"tile", ttl=300)
+        before = _hits(kind)
+        composite = f"{uuid.uuid4()}:{_cluster_key(TABLE, uuid.uuid4())}"
+        await provider.set(composite, *TILE, b"tile")
         assert await provider.get(composite, *TILE, label=label) == b"tile"
-
-        assert _hits(label) == 1
-        assert _hits("_other") == other_before
-
-
-@pytest.mark.parametrize("kind", PROVIDER_KINDS)
-async def test_explicit_label_is_still_cardinality_bounded(kind):
-    """An unexpected explicit label collapses to `_other` like a derived one."""
-    async with _provider(kind) as provider:
-        other_before = _hits("_other")
-
-        key = _generation_table_key(TABLE, uuid.uuid4(), 0, 1)
-        await provider.set(key, *TILE, b"tile", ttl=300)
-        await provider.get(key, *TILE, label="Robert'); DROP TABLE--")
-
-        assert _hits("_other") == other_before + 1
+        assert _hits(kind) == before + 1
+        if label == TABLE:
+            debug.assert_called_once_with(
+                "tile_cache_lookup", provider=kind, table_name=TABLE, hit=True
+            )
+        else:
+            debug.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

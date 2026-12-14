@@ -1333,3 +1333,81 @@ def test_shutdown_worker_metrics_noop_without_multiprocess_dir():
     ):
         shutdown_worker_metrics()
     mock_mark.assert_not_called()
+
+
+def test_pool_overflow_counts_only_connections_above_each_workers_base(tmp_path):
+    from prometheus_client import CollectorRegistry, multiprocess
+
+    writer = """
+import asyncio
+import sqlite3
+import sys
+from unittest.mock import patch
+from sqlalchemy.pool import QueuePool
+from app.observability.metrics.pool import _refresh_pool_metrics
+
+pool = QueuePool(lambda: sqlite3.connect(":memory:"), pool_size=10)
+connections = [pool.connect() for _ in range(int(sys.argv[1]))]
+with patch("app.core.db.engine") as engine, patch("app.core.config.settings") as settings:
+    engine.pool = pool
+    settings.db_use_external_pooler = False
+    asyncio.run(_refresh_pool_metrics())
+for connection in connections:
+    connection.close()
+pool.dispose()
+"""
+    for checked_out in ("12", "1"):
+        _run_multiprocess_writer(str(tmp_path), writer, checked_out)
+    registry = CollectorRegistry()
+    multiprocess.MultiProcessCollector(registry, path=str(tmp_path))
+    assert registry.get_sample_value("geolens_db_pool_checkedout") == 13
+    assert registry.get_sample_value("geolens_db_pool_overflow") == 2
+
+
+def test_tile_counters_stay_bounded_across_table_churn_and_worker_recycling(
+    tmp_path, monkeypatch
+):
+    from prometheus_client import CollectorRegistry, multiprocess
+
+    writer = """
+import asyncio
+import sys
+from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+
+async def cycle():
+    cache = InMemoryTileCacheProvider()
+    for i in range(int(sys.argv[1]), int(sys.argv[1]) + 5000):
+        table = f"roads_{i}"
+        assert await cache.get(table, 0, 0, 0) is None
+        await cache.set(table, 0, 0, 0, b"tile")
+        assert await cache.get(table, 0, 0, 0) == b"tile"
+        assert await cache.invalidate_table(table)
+        assert await cache.get(table, 0, 0, 0, record_metrics=False) is None
+
+asyncio.run(cycle())
+"""
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+
+    def scrape():
+        registry = CollectorRegistry()
+        multiprocess.MultiProcessCollector(registry, path=str(tmp_path))
+        samples = [
+            sample
+            for family in registry.collect()
+            for sample in family.samples
+            if sample.name.startswith("geolens_tile_cache_")
+        ]
+        assert len(samples) == 2
+        assert all(s.labels == {"provider": "in_memory"} for s in samples)
+        return {sample.name: sample.value for sample in samples}
+
+    for start in (0, 5000):
+        _run_multiprocess_writer(str(tmp_path), writer, str(start))
+        expected = {
+            "geolens_tile_cache_hits_total": start + 5000,
+            "geolens_tile_cache_misses_total": start + 5000,
+        }
+        assert scrape() == expected
+        assert scrape() == expected
+        _consolidate_dead_cumulative_metric_files()
+        assert scrape() == expected

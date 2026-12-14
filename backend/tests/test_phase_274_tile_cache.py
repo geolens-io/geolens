@@ -1,51 +1,28 @@
-"""Regression tests.
-
-InMemoryTileCacheProvider LRU fallback when REDIS_URL is unset.
-Tile pool DSN parsed via sqlalchemy.engine.url.make_url, not str.replace.
-tile_cache_hits / tile_cache_misses counters carry a `table_name`
-          label, with cardinality bounded by the `_safe_label` regex guard.
-"""
+"""Tile cache fallback, lookup metrics and tile pool DSN parsing."""
 
 import pytest
 
 from app.platform.cache.tile_cache import (
     _TILE_ENTRY_OVERHEAD_BYTES,
     InMemoryTileCacheProvider,
-    _SAFE_TABLE_RE,
-    _safe_label,
     tile_cache_hits,
     tile_cache_misses,
 )
 
 
-# --- Prometheus label cardinality protection ---------------------
+@pytest.mark.asyncio
+async def test_table_names_never_create_new_counter_series():
+    cache = InMemoryTileCacheProvider()
+    for name in ("valid_table_99", "another_table", "UPPER", "has spaces", "a" * 100):
+        assert await cache.get(name, 0, 0, 0) is None
+        await cache.set(name, 0, 0, 0, b"")
+        assert await cache.get(name, 0, 0, 0) == b""
 
-
-def test_safe_label_passes_data_table_names():
-    assert _safe_label("ne_countries_v1") == "ne_countries_v1"
-    assert _safe_label("data_layer_42") == "data_layer_42"
-
-
-def test_safe_label_falls_back_for_unsafe_input():
-    assert _safe_label("Drop;") == "_other"
-    assert _safe_label("UPPER") == "_other"
-    assert _safe_label("") == "_other"
-    assert _safe_label("a" * 100) == "_other"  # too long
-
-
-def test_counters_have_table_name_label():
-    # Counter._labelnames is a tuple under prometheus_client.
-    assert "table_name" in tile_cache_hits._labelnames
-    assert "table_name" in tile_cache_misses._labelnames
-
-
-def test_safe_table_re_anchors_pattern():
-    """_SAFE_TABLE_RE must anchor to start AND end (cardinality)."""
-    assert _SAFE_TABLE_RE.match("valid_table_99") is not None
-    assert _SAFE_TABLE_RE.match("Invalid") is None  # uppercase rejected
-    assert _SAFE_TABLE_RE.match("9_starts_digit") is None  # must start with letter
-    assert _SAFE_TABLE_RE.match("has spaces") is None
-    assert _SAFE_TABLE_RE.match("has;semicolon") is None
+    for counter in (tile_cache_hits, tile_cache_misses):
+        samples = counter.collect()[0].samples
+        assert samples
+        for sample in samples:
+            assert sample.labels in ({"provider": "in_memory"}, {"provider": "redis"})
 
 
 # --- InMemoryTileCacheProvider behavior --------------------------

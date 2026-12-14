@@ -168,6 +168,16 @@ To remove only a layer, you can also list its ID in `removed` on
 `PATCH /api/maps/{map_id}/layers`. To clear terrain, send the source dataset
 ID from the latest read in `expected_terrain_dataset_id`.
 
+If you monitor tile cache hits or misses, remove `table_name` filters and
+groupings from custom dashboards and alerts before rollout. The counter names
+stay the same. A query like `sum(rate(geolens_tile_cache_hits_total[30m]))`
+includes both versions during the upgrade. Once all API processes have
+restarted, you can group by `provider` (`redis` or `in_memory`). For a table
+name, check the API's `tile_cache_lookup` debug logs, which sample 1% of
+lookups. Reimport the [Grafana dashboard](infra/monitoring/grafana-dashboard.json)
+for the new lookup rate panel. The ratio panels show no data when traffic
+stops.
+
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
 dataset's size per dataset. Set **Previous versions kept per dataset** to 1
