@@ -89,6 +89,9 @@ case "$1 $2" in
         exit "${AWS_STUB_RM_EXIT:-0}"
         ;;
     "s3 cp")
+        if [ "$4" = "-" ] && [ -n "${AWS_STUB_GET_DIR:-}" ]; then
+            exec tar czf - -C "$AWS_STUB_GET_DIR" object.bin
+        fi
         # Test support: records every upload
         # destination so a test can prove a DAILY artifact reached
         # upload_to_s3 even when the WEEKLY copy step that runs before it
@@ -207,7 +210,10 @@ exit 0
 """
 
 # Answers the catalog records check with an empty catalog: no marker moves.
-_PSQL_EMPTY_CATALOG_STUB = "#!/bin/sh\necho '0|0|'\n"
+_PSQL_EMPTY_CATALOG_STUB = """#!/bin/sh
+if [ -n "${PGDUMP_TARGET:-}" ]; then exec pg_dump -f "$PGDUMP_TARGET"; fi
+echo '0|0|'
+"""
 
 # The same portable shim that scripts/tests/test-backup-restore-roundtrip.sh
 # uses to force a
@@ -985,7 +991,10 @@ class TestPruneS3Prefix:
 
 
 def _run_full_cycle(
-    tmp_path: Path, rm_exit: int = 0, local_marker: str = ""
+    tmp_path: Path,
+    rm_exit: int = 0,
+    local_marker: str = "",
+    missing_staging: bool = False,
 ) -> tuple[subprocess.CompletedProcess, Path]:
     """Runs the REAL run_backup() end to end (extracted from
     scripts/backup-entrypoint.sh, same technique as _run above), stubbing
@@ -997,7 +1006,12 @@ def _run_full_cycle(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     backup_dir = tmp_path / "backups"
-    staging_dir = tmp_path / "no-such-staging-mount"  # never created: skips cleanly
+    staging_dir = tmp_path / "staging"
+    if missing_staging:
+        (tmp_path / "object.bin").write_bytes(b"offsite payload")
+    else:
+        staging_dir.mkdir()
+        (staging_dir / "object.bin").write_bytes(b"payload")
     if local_marker:
         backup_dir.mkdir()
         (backup_dir / ".last-good-dump").write_text(
@@ -1005,7 +1019,10 @@ def _run_full_cycle(
         )
 
     ls_file = tmp_path / "ls_output.txt"
-    ls_file.write_text(_ls_json(_LS_LISTING))
+    listing = _LS_LISTING
+    if not missing_staging:
+        listing += "\nstaging-20260804_020000.tar.gz"
+    ls_file.write_text(_ls_json(listing))
     deleted_file = tmp_path / "deleted.txt"
     deleted_file.write_text("")
 
@@ -1041,6 +1058,7 @@ def _run_full_cycle(
             "S3_BUCKET": "test-bucket",
             "S3_ACCESS_KEY_ID": "test-key",
             "S3_SECRET_ACCESS_KEY": "test-secret",
+            "AWS_STUB_GET_DIR": str(tmp_path),
             "AWS_STUB_LS_FILE": str(ls_file),
             "AWS_STUB_DELETED_FILE": str(deleted_file),
             "AWS_STUB_LS_EXIT": "0",
@@ -1080,6 +1098,16 @@ class TestRunBackupS3PruneFailureMarksCycleFailed:
         assert result.returncode == 0, result.stderr
         deleted = (tmp_path / "deleted.txt").read_bytes().split(b"\0")
         assert bool([d for d in deleted if b"20260801_020000" in d]) is not kept
+
+    def test_missing_local_volumes_preserve_the_last_offsite_archive(
+        self, tmp_path: Path
+    ):
+        result, marker = _run_full_cycle(tmp_path, missing_staging=True)
+        assert result.returncode != 0
+        assert not marker.exists()
+        deleted = (tmp_path / "deleted.txt").read_bytes()
+        assert b"20260801_020000" not in deleted
+        assert b"20260802_020000" in deleted
 
     def test_successful_cycle_still_touches_last_success(self, tmp_path: Path):
         """Positive control: the fix must not make an otherwise-healthy

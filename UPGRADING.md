@@ -30,6 +30,12 @@ grep -E '^(COMPOSE_FILE|GEOLENS_VERSION)=' .env
 
 ## Upgrade
 
+If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
+`s3:GetObject` on `backups/daily/staging-*.tar.gz` and
+`backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
+reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
+An unreadable archive fails that check.
+
 From your install directory:
 
 ```bash
