@@ -35,6 +35,7 @@ import type { ShareExpirationInput } from '@/api/maps';
 import type { MapGroupsConfirm, MapResponse, MapUpdateRequest, MapLayerDiffRequest, MapLayerInput, MapBrowseParams, MapVisibility, VisibilityCheckResponse } from '@/types/api';
 import { toast } from 'sonner';
 import i18n from '@/i18n/i18n';
+import { useAuthStore } from '@/stores/auth-store';
 import { useAnalysisAddedStore } from '@/stores/analysis-job-store';
 import { ApiError } from '@/api/client';
 import { isStaleWriteError, toastMapWriteConflict, type MapWriteBasis } from '@/lib/builder/map-write-version';
@@ -137,8 +138,10 @@ export function prefetchMap(qc: QueryClient, id: string) {
 }
 
 export function useMapAccess(id: string | undefined, opts?: { enabled?: boolean }) {
+  const sessionEpoch = useAuthStore((s) => s.sessionEpoch);
+  const userId = useAuthStore((s) => s.user?.id);
   return useQuery({
-    queryKey: queryKeys.maps.access(id),
+    queryKey: queryKeys.maps.access(id, userId, sessionEpoch),
     queryFn: () => getMapAccess(id!),
     enabled: !!id && (opts?.enabled ?? true),
     staleTime: 30_000,
@@ -264,7 +267,7 @@ export function useDeleteMap() {
 
 export function useAddLayer() {
   const qc = useQueryClient();
-  return useMutation({
+  const { mutateAsync, variables, isPending, isError } = useMutation({
     mutationFn: ({ mapId, data }: { mapId: string; data: MapLayerInput }) =>
       addLayerToMapApi(mapId, data),
     // The analysis add-to-map guard settles HERE, not in per-call mutate()
@@ -287,6 +290,15 @@ export function useAddLayer() {
       toastMapWriteFailed(err, 'builder:toasts.layerAddFailed', variables.mapId);
     },
   });
+  // Per-call observer callbacks disappear on hide or a second add. Each
+  // request's promise still settles, and the mutation reports failures above.
+  function mutate(
+    input: Parameters<typeof mutateAsync>[0],
+    callbacks: { onSuccess: (layer: Awaited<ReturnType<typeof mutateAsync>>) => void },
+  ) {
+    void mutateAsync(input).then(callbacks.onSuccess, () => {});
+  }
+  return { mutate, variables, isPending, isError };
 }
 
 export function useExportMapStyleJson() {

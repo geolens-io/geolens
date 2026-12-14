@@ -23,6 +23,7 @@ from app.modules.catalog.maps._router_helpers import (
     _visible_map_response,
 )
 from app.modules.catalog.maps.arcgis_webmap.translate import translate_webmap
+from app.modules.catalog.maps import service_layer_reads
 from app.modules.catalog.maps.schemas_import_arcgis import (
     ArcgisLossReport,
     ArcgisTranslatedView,
@@ -200,8 +201,6 @@ async def import_arcgis_webmap_endpoint(
         summary=f"Imported ArcGIS web map with {len(translation.layers)} layer(s)",
         details=details,
     )
-    await db.commit()
-
     map_obj, layer_tuples, forked_name, owner_username = await get_map_with_layers(
         db, map_obj.id
     )
@@ -219,6 +218,8 @@ async def import_arcgis_webmap_endpoint(
         owner_username,
         include_notes=True,
     )
+    await service_layer_reads.remember_map_write(db, response_map, user.id)
+    await db.commit()
     # Layers keep the translation index as sort_order, and the response may
     # omit rows the caller can no longer read, so pair by sort_order.
     sources = translation.layer_sources

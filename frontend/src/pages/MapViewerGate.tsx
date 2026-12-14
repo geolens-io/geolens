@@ -1,15 +1,16 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { Activity, lazy, Suspense, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useAuthStore } from '@/stores/auth-store';
 import { LoadingState } from '@/components/layout/LoadingState';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { AppErrorBoundary } from '@/components/error';
-import { ApiError } from '@/api/client';
+import { ApiError, isCredentialRejected } from '@/api/client';
 import {
   loadBuilderCanvas, loadBuilderPage, loadMapVendor, loadViewerCanvas, loadViewerPage, preloadViewer,
 } from '@/lib/map-route-assets';
 import { completeAssetStartup } from '@/lib/stale-asset-reload';
 import { MapUnavailableState } from '@/components/map/MapUnavailableState';
+import { PausedLeaveGuard } from '@/components/builder/PausedLeaveGuard';
 import { useQueryClient } from '@tanstack/react-query';
 import { mapDetailQuery, useMapAccess } from '@/hooks/use-maps';
 import { viewerTokenQuery } from '@/components/viewer/hooks/use-viewer-tokens';
@@ -50,6 +51,18 @@ function MapStartupReady({ warmup, canvas }: { warmup?: AssetLoader; canvas?: As
   return null;
 }
 
+function BuilderVisit({ paused }: { paused: boolean }) {
+  const [dirty, setDirty] = useState(false);
+  return (
+    <>
+      {paused && dirty && <PausedLeaveGuard />}
+      <Activity mode={paused ? 'hidden' : 'visible'}>
+        <MapBuilderPage onDirtyChange={setDirty} />
+      </Activity>
+    </>
+  );
+}
+
 /**
  * Route-level gate for /maps/:id.
  * Editor/admin users see the full MapBuilderPage (server enforces RBAC).
@@ -71,6 +84,7 @@ export function MapViewerGate() {
   const [searchParams] = useSearchParams();
   const hasToken = useAuthStore((s) => !!s.token);
   const user = useAuthStore((s) => s.user);
+  const sessionEpoch = useAuthStore((s) => s.sessionEpoch);
   const editorFallback = useAuthStore((s) => s.isEditor());
   const shouldCheckAccess = !!id && hasToken && !!user;
   const accessQuery = useMapAccess(id, { enabled: shouldCheckAccess });
@@ -136,29 +150,29 @@ export function MapViewerGate() {
     );
   }
 
-  if (shouldCheckAccess && accessQuery.isError) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <MapStartupReady warmup={warmup} />
-        <ErrorState
-          message={t('mapViewerGate.accessCheckFailed')}
-          onRetry={() => accessQuery.refetch()}
-        />
-      </div>
-    );
-  }
-
-  const canEdit = shouldCheckAccess
-    ? accessQuery.data?.can_edit === true
-    : editorFallback;
-  const showBuilder = canEdit && !preview;
+  const accessFailed = shouldCheckAccess && accessQuery.isError;
+  const canEdit = shouldCheckAccess ? accessQuery.data?.can_edit === true : hasToken && editorFallback;
+  const showEditor = canEdit && !preview;
+  // A hidden Activity disconnects the editor's shortcuts and hides portals
+  // while keeping its local edits. A denial or a new session ends the draft.
+  const retainEditor = showEditor && !isCredentialRejected(accessQuery.error);
 
   return (
-    <AppErrorBoundary>
-      <Suspense fallback={<MapLoadingFallback title={t('pageTitle.map')} />}>
-        {showBuilder ? <MapBuilderPage /> : <PublicMapViewerPage />}
-        <MapStartupReady warmup={warmup} canvas={showBuilder ? loadBuilderCanvas : loadViewerCanvas} />
-      </Suspense>
-    </AppErrorBoundary>
+    <>
+      {accessFailed && (
+        <div className="flex flex-1 items-center justify-center p-6">
+          {!retainEditor && <MapStartupReady warmup={warmup} />}
+          <ErrorState message={t('mapViewerGate.accessCheckFailed')} onRetry={() => accessQuery.refetch()} />
+        </div>
+      )}
+      {(!accessFailed || retainEditor) && (
+        <AppErrorBoundary key={`${sessionEpoch}:${user?.id}:${id}`}>
+          <Suspense fallback={<MapLoadingFallback title={t('pageTitle.map')} />}>
+            {showEditor ? <BuilderVisit paused={accessFailed} /> : <PublicMapViewerPage />}
+            <MapStartupReady warmup={warmup} canvas={showEditor ? loadBuilderCanvas : loadViewerCanvas} />
+          </Suspense>
+        </AppErrorBoundary>
+      )}
+    </>
   );
 }

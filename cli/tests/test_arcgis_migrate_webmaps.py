@@ -1180,6 +1180,8 @@ def test_a_rerun_keeps_a_map_layer_no_run_made(runner, plan_file, geolens, porta
     assert kept["opacity"] == theirs["opacity"]
     assert sent["layers"][-1]["id"] == theirs["id"]
     assert theirs["id"] not in _state(plan_file)["items"][B1]["layer_ids"].values()
+    # The layers the run read, so a layer shared with it since refuses the save.
+    assert sent["expected_layer_ids"] == [theirs["id"]]
 
 
 @pytest.mark.parametrize("stale", [False, True], ids=["dropped", "stale-id-kept"])

@@ -125,6 +125,33 @@ and releases use semantic versioning.
   images passed the production smoke test. A retry can no longer replace
   numbered image tags after an interrupted release or move stable aliases
   backward.
+- `PUT /api/maps/{id}` accepts `expected_layer_ids` from the last map read.
+  Resending a layer whose dataset you can no longer read returns 403. If
+  access checks pass and the readable layers have changed, a layer or
+  dashboard replacement with these IDs returns 409 `stale_write`. The builder
+  sends the IDs for dashboard edits and ArcGIS migration sends them on updates.
+- Older clients can still remove visible layers and widgets with only
+  `expected_updated_at`. GeoLens remembers which layers and terrain source
+  it showed each editor at that map timestamp. Send `expected_updated_at`
+  when adding or removing layers or setting sharing groups to carry that
+  information forward. Without it, only a newly added layer counts as seen,
+  even if the group list stays the same or a bulk delete finds no matches.
+  If a later save could remove something the draft never showed, it returns
+  409. Review the map detail response and send all its layer IDs in
+  `expected_layer_ids`. A map list shows when a map changed but cannot
+  tell you which layers a draft contains.
+  To confirm a terrain removal, send its `source_dataset_id` in
+  `expected_terrain_dataset_id`, as the builder does. A layer list alone
+  cannot confirm a standalone terrain source. Hidden layers keep their
+  widgets and terrain binding. Unconditional saves still work.
+- MapLibre style imports now insert layers in one batch. Shared maps read
+  map settings once and leave private builder notes out of the query.
+- After a temporary access check failure, the map builder keeps unsaved edits
+  hidden until it confirms you can still edit the map.
+- Saving a dashboard twice in quick succession now stores a panel moved back
+  to its original position, even if the first refresh is still pending.
+- If a story publishes but its draft fails to refresh, the editor confirms
+  publication and lets you retry the refresh without publishing again.
 
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,

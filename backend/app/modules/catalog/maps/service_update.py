@@ -310,9 +310,8 @@ async def _check_map_update(
     # is on. None (untouched) passes through.
     await check_public_visibility_allowed(db, user, body.visibility)
 
-    # RBAC: when replacing layers, verify access to every dataset, or an owner
-    # could insert MapLayer rows at restricted datasets (render-time RBAC hides
-    # them, but the rows would be a leakage hazard).
+    # Filtering restricted layers at render time cannot prevent a map owner
+    # from inserting them. Check every target before changing the map.
     if body.layers:
         user_roles = await get_user_roles(db, user)
         requested_ids = [layer.dataset_id for layer in body.layers]
@@ -333,11 +332,7 @@ async def _check_map_update(
 def _update_kwargs(
     body: MapUpdate, layer_keys: Sequence[str | None] | None = None
 ) -> dict:
-    """``update_map`` keyword arguments for the fields the client sent.
-
-    Explicit ``plugins=null`` survives, which restores client-default plugin
-    behavior.
-    """
+    """Fields the client sent (including explicit nulls) and save preconditions."""
     kwargs = body.model_dump(exclude_unset=True)
     if "terrain_config" in kwargs and body.terrain_config is not None:
         kwargs["terrain_config"] = body.terrain_config.model_dump(mode="json")
@@ -354,8 +349,12 @@ def _update_kwargs(
             }
             for index, layer in enumerate(body.layers)
         ]
-    kwargs["expected_updated_at"] = body.expected_updated_at
-    return kwargs
+    return {
+        **kwargs,
+        "expected_updated_at": body.expected_updated_at,
+        "expected_layer_ids": body.expected_layer_ids,
+        "expected_terrain_dataset_id": body.expected_terrain_dataset_id,
+    }
 
 
 async def _save_map_update(

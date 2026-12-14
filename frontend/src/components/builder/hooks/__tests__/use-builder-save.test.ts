@@ -1,6 +1,6 @@
 import type { FilterSpecification } from 'maplibre-gl';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createElement, type ReactNode } from 'react';
+import { Activity, createElement, useEffect, useState, type ReactNode } from 'react';
 import { dashboardReadableTypes } from '@/components/widgets/registry';
 import { MAP_COLORS } from '@/lib/map-colors';
 import {
@@ -13,7 +13,7 @@ import { renderHook as baseRenderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { renderHook } from '@/test/test-utils';
+import { render, renderHook } from '@/test/test-utils';
 import { buildLayerDiff, reconcileLayerDiffWithServer, useBuilderSave, shouldAutoCapture, __resetThumbnailDebounceForTests, type SavedMapFields } from '@/components/builder/hooks/use-builder-save';
 import { readMapCamera } from '@/components/builder/builder-camera';
 import { stampPersistedFolderGroupExpanded } from '@/components/builder/folder-groups';
@@ -837,6 +837,40 @@ describe('useBuilderSave', () => {
     expect(sent).toEqual(['2026-12-03T10:00:00Z', '2026-12-03T10:00:05Z']);
   });
 
+  it('does not add an already created layer again when saving after recovery', async () => {
+    const existing = makeLayer();
+    const created = makeLayer({ id: 'created', dataset_id: 'ds-new' });
+    const initial = makeSaveState({ localLayers: [existing] });
+    let ready = false;
+    let save!: ReturnType<typeof useBuilderSave>;
+    function Builder() {
+      const [added, setAdded] = useState(false);
+      // The layer hook registers completions on resume before the save hook runs.
+      useEffect(() => {
+        if (!ready) return;
+        initial.saveBaselineSyncRef.current.add(created);
+        setAdded(true);
+      }, []);
+      const result = useBuilderSave(added ? {
+        ...initial,
+        localLayers: [created, { ...existing, sort_order: 1 }],
+        hasUnsavedChanges: true,
+      } : initial);
+      useEffect(() => { save = result; });
+      return null;
+    }
+    const gate = (mode: 'visible' | 'hidden') => createElement(Activity, { mode, children: createElement(Builder) });
+    const { rerender } = render(gate('visible'));
+    rerender(gate('hidden'));
+    ready = true;
+    rerender(gate('visible'));
+    await act(async () => { await save.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync).toHaveBeenCalledOnce();
+    const { diff } = mockPatchMapLayersMutateAsync.mock.calls[0][0];
+    expect(diff.added ?? []).toEqual([]);
+    expect(diff.updated).toContainEqual({ id: existing.id, sort_order: 1 });
+  });
+
   it('uses layer PATCH for meaningful layer changes and saves metadata separately', async () => {
     const baseline = makeLayer({ paint: { 'fill-color': '#000000' } });
     let state = makeSaveState({ localLayers: [baseline] });
@@ -949,6 +983,21 @@ describe('useBuilderSave', () => {
     });
 
     expect(setHasUnsavedChanges).toHaveBeenCalledWith(false);
+  });
+
+  it('confirms the terrain source this visit showed when clearing a standalone DEM', async () => {
+    const state = makeSaveState({
+      terrainConfig: null,
+      savedFieldsRef: { current: { terrain_config: { enabled: true, source_dataset_id: 'dem-1', exaggeration: 1 } } },
+    });
+    const { result } = renderHook(() => useBuilderSave(state));
+
+    await act(async () => { await result.current.handleSave(); });
+
+    expect(mockUpdateMapMutateAsync.mock.calls[0][0].data).toMatchObject({
+      terrain_config: null,
+      expected_terrain_dataset_id: 'dem-1',
+    });
   });
 
   it('persists terrain config in metadata saves without forcing layer replacement', async () => {

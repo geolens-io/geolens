@@ -154,6 +154,12 @@ before resuming replacements on the new version. An old worker can delete
 an original file that a newer worker has just archived. The standard
 `scripts/upgrade.sh` procedure already stops the worker.
 
+**Open map drafts.** Before the upgrade, ask editors to finish any open map edits. For drafts
+that span the upgrade, reopen the map after all API instances have upgraded
+and check the layers before saving. Older API instances cannot record which
+layers an editor saw. A client that sends only `expected_updated_at` can get
+409 when the server cannot tell whether a missing layer was visible.
+
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
 dataset's size per dataset. Set **Previous versions kept per dataset** to 1

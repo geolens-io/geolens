@@ -1,14 +1,15 @@
 /** The builder bases map writes on the version it shows and offers a reload when one is refused as stale. */
 
 import { createBuilderBasemapState } from '@/components/builder/basemap-state-controller';
-import { createElement } from 'react';
+import { Activity, createElement, useEffect } from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, cleanup, renderHook as renderBareHook } from '@testing-library/react';
 import { toast } from 'sonner';
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
-import { renderHook } from '@/test/test-utils';
+import { fireEvent, render as renderComponent, renderHook } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
 import { bulkDeleteLayersApi } from '@/api/maps';
+import { buildLayerDiff } from '@/components/builder/hooks/use-builder-save';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
 import {
   makeBuilderLayer,
@@ -135,6 +136,105 @@ describe('useBuilderLayers map write version', () => {
     act(() => result.current.handleDisplayNameChange('a', 'Renamed here'));
     await act(async () => show(mapAt('2026-12-03T10:00:09Z', ['a', 'b', 'c'])));
     expect(mapWriteVersion('map-1')).toBe('2026-12-03T10:00:01Z');
+  });
+
+  it.each(['none', 'hidden', 'restored', 'hidden without version'])('tracks the draft write version across a retry (save finishes: %s)', async (when) => {
+    const initial = mapAt('2026-12-03T10:00:00Z', ['a']);
+    const changed = mapAt('2026-12-03T10:00:09Z', ['a', 'b']);
+    const mapRef = { current: null };
+    const sync = { current: { add: vi.fn(), remove: vi.fn() } };
+    function Builder({ data }: { data: MapResponse }) {
+      const layers = useBuilderLayers(data, mapRef, data.id, {} as never, {} as never, sync);
+      return createElement(
+        'button',
+        { onClick: () => layers.handleDisplayNameChange('a', 'Renamed here') },
+        layers.localLayers[0]?.display_name,
+      );
+    }
+    const gate = (mode: 'visible' | 'hidden', data: MapResponse) =>
+      createElement(Activity, { mode, children: createElement(Builder, { data }) });
+    const { rerender, getByRole } = renderComponent(gate('visible', initial));
+    const ownVersion = '2026-12-03T10:00:05Z';
+    let finish!: () => void;
+    const request = new Promise<void>((resolve) => { finish = resolve; });
+    const saving = when === 'none' ? null : runMapWrite('map-1', () => request, () => when === 'hidden without version' ? undefined : ownVersion);
+    fireEvent.click(getByRole('button'));
+    rerender(gate('hidden', initial));
+    if (when.startsWith('hidden')) {
+      finish();
+      await saving;
+    }
+    rerender(gate('visible', changed));
+    if (when === 'restored') {
+      finish();
+      await saving;
+    }
+    expect(getByRole('button')).toHaveTextContent('Renamed here');
+    // Another editor's newer read must still conflict with this draft.
+    const write = vi.fn(async (expected) => {
+      if (expected !== changed.updated_at) throw STALE();
+    });
+    await expect(runMapWrite('map-1', write, () => undefined)).rejects.toMatchObject({ status: 409 });
+    expect(write).toHaveBeenCalledWith(when === 'none' || when === 'hidden without version' ? initial.updated_at : ownVersion);
+  });
+
+  describe.each(['single', 'bulk'])('a refused %s removal', (kind) => {
+    function pendingRemoval() {
+      const initial = mapAt('2026-12-03T10:00:00Z', ['a', 'b']);
+      const replacement = mapAt('2026-12-03T10:05:00Z', ['a']);
+      const removals = deferredRemovals();
+      const remove = { mutateAsync: removals.mutateAsync } as unknown as Parameters<typeof useBuilderLayers>[4];
+      if (kind === 'bulk') vi.mocked(bulkDeleteLayersApi).mockImplementationOnce(removals.mutateAsync as never);
+      const sync = { current: { add: vi.fn(), remove: vi.fn() } };
+      const mapRef = { current: null };
+      let layers!: ReturnType<typeof useBuilderLayers>;
+      function Editor({ data }: { data: MapResponse }) {
+        const state = useBuilderLayers(data, mapRef, data.id, {} as never, remove, sync);
+        useEffect(() => { layers = state; });
+        return null;
+      }
+      const gate = (mode: 'visible' | 'hidden', data = initial) =>
+        createElement(Activity, { key: data === initial ? 'editor' : 'replacement', mode, children: createElement(Editor, { data }) });
+      const { rerender } = renderComponent(gate('visible'));
+      act(() => layers.handleDisplayNameChange('a', 'Local rename'));
+      act(() => {
+        if (kind === 'bulk') void layers.handleBulkDelete(new Set(['b']));
+        else layers.handleRemove('b');
+      });
+      expect(layers.localLayers.map((l) => l.id)).toEqual(['a']);
+      rerender(gate('hidden'));
+      return {
+        get rows() { return layers.localLayers; },
+        initial,
+        sync,
+        reject: () => removals.settle(0, new ApiError('Service Unavailable', 503)),
+        resume: () => rerender(gate('visible')),
+        replace: () => rerender(gate('visible', replacement)),
+      };
+    }
+
+    it('rolls back the deletion before saving the rename on recovery', async () => {
+      const editor = pendingRemoval();
+      await editor.reject();
+      expect(toast.error).not.toHaveBeenCalled();
+      editor.resume();
+      expect(toast.error).toHaveBeenCalledOnce();
+      const { diff } = buildLayerDiff(editor.initial.layers, editor.rows);
+      expect(diff.removed ?? []).toEqual([]);
+      expect(editor.rows.map((l) => l.id)).toEqual(['a', 'b']);
+      expect(editor.rows[0].display_name).toBe('Local rename');
+      expect(editor.sync.current.remove).not.toHaveBeenCalled();
+    });
+
+    it.each(['before', 'after'])('ignores a rejection %s a replacement editor opens', async (timing) => {
+      const editor = pendingRemoval();
+      if (timing === 'before') await editor.reject();
+      editor.replace();
+      if (timing === 'after') await editor.reject();
+      expect(editor.rows.map((l) => l.id)).toEqual(['a']);
+      expect(editor.rows[0].display_name).toBeNull();
+      expect(toast.error).not.toHaveBeenCalled();
+    });
   });
 
   it('after its own save, follows a later layer change from another session', async () => {

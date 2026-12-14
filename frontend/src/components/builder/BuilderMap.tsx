@@ -233,12 +233,10 @@ export const BuilderMap = memo(function BuilderMap({
   // cycle.
   const sawTileErrorSinceLoadingRef = useRef(false);
   const lastOrderKeyRef = useRef('');
-  const [mapReady, setMapReady] = useState(false);
-  // The selection belongs to this map; the next one starts with none.
-  useEffect(() => () => useMapSelectionStore.getState().clear(), []);
   // State mirror of mapRef.current so MapCoordReadout consumes the map via
   // state rather than reading a ref during render.
   const [mapInstance, setMapInstance] = useState<MaplibreMap | null>(null);
+  const mapReady = mapInstance !== null;
   useCollapsedAttribution(mapInstance);
   useAttributionClearance(mapInstance);
   const [tilesLoading, setTilesLoading] = useState(false);
@@ -561,7 +559,8 @@ export const BuilderMap = memo(function BuilderMap({
       // Keep the state mirror in sync with the ref so consumers (e.g.
       // MapCoordReadout) re-render when the map binds.
       setMapInstance(map);
-      setMapReady(true);
+      managedSourcesRef.current = new Set();
+      lastOrderKeyRef.current = '';
 
       // `idle` fires when no tiles are loading, no transitions are in progress
       // and no animations are running. Flip the container's data-tiles-loaded
@@ -1121,9 +1120,21 @@ export const BuilderMap = memo(function BuilderMap({
     [layers],
   );
 
-  // Clear the popup when the invalidation key changes.
+  // Keep a hidden builder's selection local until the same layers return.
+  // Restoring its nonce prevents the table from treating it as a new click.
+  const selection = useRef<ReturnType<typeof useMapSelectionStore.getState>['selection']>(null);
+  const previousKey = useRef(popupInvalidationKey);
   useEffect(() => {
-    setPopupInfo(null);
+    if (previousKey.current !== popupInvalidationKey) {
+      previousKey.current = popupInvalidationKey;
+      setPopupInfo(null);
+    } else if (selection.current) {
+      useMapSelectionStore.setState({ selection: selection.current });
+    }
+    return () => {
+      selection.current = useMapSelectionStore.getState().selection;
+      useMapSelectionStore.getState().clear();
+    };
   }, [popupInvalidationKey]);
 
   // Sync layers to map: runs on structural changes (add/remove/visibility) and
@@ -1316,6 +1327,7 @@ export const BuilderMap = memo(function BuilderMap({
       if (mapRef.current && tilesIdleIdleHandlerRef.current) {
         mapRef.current.off('idle', tilesIdleIdleHandlerRef.current);
       }
+      mapRef.current = null;
       setMapInstance(null);
       onMapRefLatest.current?.(null);
     };

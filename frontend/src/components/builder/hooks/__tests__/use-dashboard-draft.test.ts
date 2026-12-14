@@ -160,3 +160,14 @@ describe('useDashboardDraft', () => {
     expect(result.current.dashboardEdited).toBe(false);
   });
 });
+
+it('keeps a new dashboard edit made after save but before readback', () => {
+  const { result } = renderDraft(saved('right', [first]));
+  act(() => result.current.setDashboard({ ...result.current.dashboard, panel: 'bottom' }));
+  expect(result.current.dashboardEdited).toBe(true);
+  const settle = result.current.beginSave(result.current.dashboard);
+  act(() => settle(true));
+  act(() => result.current.setDashboard({ ...result.current.dashboard, panel: 'right' }));
+  expect(result.current.dashboard.panel).toBe('right');
+  expect(result.current.dashboardEdited).toBe(true);
+});

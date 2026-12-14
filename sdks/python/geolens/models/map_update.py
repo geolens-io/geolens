@@ -12,6 +12,7 @@ from ..models.map_visibility import check_map_visibility
 from ..models.map_visibility import MapVisibility
 from dateutil.parser import isoparse
 from typing import cast
+from uuid import UUID
 import datetime
 
 if TYPE_CHECKING:
@@ -51,16 +52,19 @@ class MapUpdate:
         visibility (MapVisibility | None | Unset): private, internal, public or restricted. A map shared with groups is
             restricted when it would otherwise be private, so private keeps it restricted; restricted needs at least one
             group.
-        layers (list[MapLayerInput] | None | Unset): Full replacement layer list (max 200 layers, counting the hidden
-            layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted,
-            including one that became readable after the caller last read the map; layers hidden from the caller are kept.
-            PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
+        layers (list[MapLayerInput] | None | Unset): Replace layers (max 200, including hidden layers). Omitted readable
+            layers are deleted. Naming an unreadable dataset returns 403. An ambiguous omission returns 409. Review a fresh
+            read and send all its IDs in `expected_layer_ids` or use `removed` in PATCH /maps/{map_id}/layers.
         plugins (list[str] | None | Unset): Enabled plugin IDs, e.g. ['measurement']
         legend_title (None | str | Unset): Custom map-level legend title. Null or empty leaves the legend without a
             heading override. At most 120 characters.
         expected_updated_at (datetime.datetime | None | Unset): The map's `updated_at` the caller read. When set and the
             map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to
             write unconditionally.
+        expected_layer_ids (list[UUID] | None | Unset): All layer IDs from the last read, in any order. After access
+            checks, changes to the readable set return 409 `stale_write` with `layers` or `dashboard_config`.
+        expected_terrain_dataset_id (None | Unset | UUID): Confirm the DEM to clear. A different visible DEM returns
+            409.
     """
 
     name: None | str | Unset = UNSET
@@ -83,6 +87,8 @@ class MapUpdate:
     plugins: list[str] | None | Unset = UNSET
     legend_title: None | str | Unset = UNSET
     expected_updated_at: datetime.datetime | None | Unset = UNSET
+    expected_layer_ids: list[UUID] | None | Unset = UNSET
+    expected_terrain_dataset_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -235,6 +241,28 @@ class MapUpdate:
         else:
             expected_updated_at = self.expected_updated_at
 
+        expected_layer_ids: list[str] | None | Unset
+        if isinstance(self.expected_layer_ids, Unset):
+            expected_layer_ids = UNSET
+        elif isinstance(self.expected_layer_ids, list):
+            expected_layer_ids = []
+            for expected_layer_ids_type_0_item_data in self.expected_layer_ids:
+                expected_layer_ids_type_0_item = str(
+                    expected_layer_ids_type_0_item_data
+                )
+                expected_layer_ids.append(expected_layer_ids_type_0_item)
+
+        else:
+            expected_layer_ids = self.expected_layer_ids
+
+        expected_terrain_dataset_id: None | str | Unset
+        if isinstance(self.expected_terrain_dataset_id, Unset):
+            expected_terrain_dataset_id = UNSET
+        elif isinstance(self.expected_terrain_dataset_id, UUID):
+            expected_terrain_dataset_id = str(self.expected_terrain_dataset_id)
+        else:
+            expected_terrain_dataset_id = self.expected_terrain_dataset_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -278,6 +306,10 @@ class MapUpdate:
             field_dict["legend_title"] = legend_title
         if expected_updated_at is not UNSET:
             field_dict["expected_updated_at"] = expected_updated_at
+        if expected_layer_ids is not UNSET:
+            field_dict["expected_layer_ids"] = expected_layer_ids
+        if expected_terrain_dataset_id is not UNSET:
+            field_dict["expected_terrain_dataset_id"] = expected_terrain_dataset_id
 
         return field_dict
 
@@ -559,6 +591,51 @@ class MapUpdate:
             d.pop("expected_updated_at", UNSET)
         )
 
+        def _parse_expected_layer_ids(data: object) -> list[UUID] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                expected_layer_ids_type_0 = []
+                _expected_layer_ids_type_0 = data
+                for expected_layer_ids_type_0_item_data in _expected_layer_ids_type_0:
+                    expected_layer_ids_type_0_item = UUID(
+                        expected_layer_ids_type_0_item_data
+                    )
+
+                    expected_layer_ids_type_0.append(expected_layer_ids_type_0_item)
+
+                return expected_layer_ids_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[UUID] | None | Unset, data)
+
+        expected_layer_ids = _parse_expected_layer_ids(
+            d.pop("expected_layer_ids", UNSET)
+        )
+
+        def _parse_expected_terrain_dataset_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                expected_terrain_dataset_id_type_0 = UUID(data)
+
+                return expected_terrain_dataset_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        expected_terrain_dataset_id = _parse_expected_terrain_dataset_id(
+            d.pop("expected_terrain_dataset_id", UNSET)
+        )
+
         map_update = cls(
             name=name,
             description=description,
@@ -580,6 +657,8 @@ class MapUpdate:
             plugins=plugins,
             legend_title=legend_title,
             expected_updated_at=expected_updated_at,
+            expected_layer_ids=expected_layer_ids,
+            expected_terrain_dataset_id=expected_terrain_dataset_id,
         )
 
         map_update.additional_properties = d

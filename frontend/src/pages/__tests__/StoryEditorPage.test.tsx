@@ -179,7 +179,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  vi.mocked(getStoryDraft).mockResolvedValue(draft());
+  vi.mocked(getStoryDraft).mockReset().mockResolvedValue(draft());
   vi.mocked(getStory).mockResolvedValue(published());
   vi.mocked(saveStoryDraft).mockImplementation(async (_id, revision, chapters, settings) =>
     draft({ revision: revision + 1, document: { version: 1, chapters, settings } }),
@@ -357,6 +357,43 @@ it('saves unsaved edits before publishing, then publishes that revision', async 
   await waitFor(() => expect(publishStory).toHaveBeenCalledWith('s1', 5, undefined));
   expect(saveStoryDraft).toHaveBeenCalledWith('s1', 4, expect.any(Array), undefined);
   expect(toast.success).toHaveBeenCalledWith('Story published');
+});
+
+it.each([5, 6])('retries only the draft read after publication and checks revision %s against local edits', async (revision) => {
+  vi.mocked(publishStory).mockResolvedValue(published());
+  vi.mocked(getStoryDraft)
+    .mockResolvedValueOnce(draft())
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(draft({ revision }));
+  const user = userEvent.setup();
+  renderEditor();
+  await ready();
+  await user.type(screen.getByLabelText('Chapter title'), '!');
+  await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Story published');
+  expect(screen.getByText('Published. Readers see this version.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+  expect(toast.success).toHaveBeenCalledWith('Story published');
+  expect(toast.error).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText('Chapter title'), '?');
+  saveNow();
+  expect(saveStoryDraft).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(getStoryDraft).toHaveBeenCalledTimes(3);
+  expect(publishStory).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText('Chapter title')).toHaveValue('Opening!?');
+  expect(saveStoryDraft).toHaveBeenCalledTimes(1);
+  if (revision > 5) {
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed somewhere else');
+    saveNow();
+    expect(saveStoryDraft).toHaveBeenCalledTimes(1);
+  } else {
+    expect(screen.queryByRole('alert')).toBeNull();
+    saveNow();
+    await waitFor(() => expect(saveStoryDraft).toHaveBeenLastCalledWith('s1', 5, expect.any(Array), undefined));
+  }
 });
 
 it('pauses saving when another tab saved while a publish ran and edits were typed meanwhile', async () => {

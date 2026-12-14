@@ -237,7 +237,7 @@ function StoryEditor({ initial }: { initial: StoryDraftResponse }) {
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-base font-semibold">{story.title}</h1>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <p role="status">{t(statusKey(saveState, everPublished, hasUnpublished))}</p>
+            <p role="status">{t(statusKey(saveState, everPublished, hasUnpublished && !editor.readFailed))}</p>
             {failed && !stale && (
               <Button
                 variant="link"
@@ -260,19 +260,27 @@ function StoryEditor({ initial }: { initial: StoryDraftResponse }) {
           {t('readerSettings.heading')}
         </Button>
         {(dirty || hasUnpublished) && everPublished && (
-          <Button variant="outline" size="sm" onClick={() => setDiscardOpen(true)} disabled={busy !== null}>
+          <Button variant="outline" size="sm" onClick={() => setDiscardOpen(true)} disabled={busy !== null || editor.readFailed}>
             {t('editor.discard')}
           </Button>
         )}
         <Button
           size="sm"
           onClick={() => void editor.publish()}
-          disabled={chapters.length === 0 || busy !== null || unsaveable || uploads.uploading || (!dirty && !hasUnpublished)}
+          disabled={editor.readFailed || chapters.length === 0 || busy !== null || unsaveable || uploads.uploading || (!dirty && !hasUnpublished)}
         >
           {busy === 'publish' ? t('editor.publishing') : t('editor.publish')}
         </Button>
       </div>
 
+      {editor.readFailed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-warning/10 px-4 py-2 text-sm">
+          <span className="flex-1">{t('editor.publishedReadFailed')}</span>
+          <Button size="sm" variant="outline" onClick={() => void editor.retryRead()} disabled={busy !== null}>
+            {t('editor.status.retry')}
+          </Button>
+        </div>
+      )}
       {stale && (
         <div role="alert" className="flex flex-wrap items-center gap-3 border-b bg-warning/10 px-4 py-2 text-sm">
           <span className="flex-1">{t('editor.stale')}</span>

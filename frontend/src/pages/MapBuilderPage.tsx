@@ -124,7 +124,7 @@ import { registerAnalysisAddToMap, useAnalysisJobStore } from '@/stores/analysis
 import { takeChatResult } from '@/lib/chat-result-handoff';
 import { useBuilderEntryIntent } from '@/hooks/use-builder-entry-intent';
 
-export function MapBuilderPage() {
+export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
   const { id } = useParams<{ id: string }>();
   // The intent is read once at mount, so useBuilderSave can defer the first
   // auto-capture until the layer-add effect has synced, whichever of the API
@@ -268,6 +268,9 @@ export function MapBuilderPage() {
     mapInstance,
     entryIntent.addDatasetId,
   );
+  useEffect(() => {
+    onDirtyChange?.(layers.hasUnsavedEdits || addLayer.isPending);
+  }, [onDirtyChange, layers.hasUnsavedEdits, addLayer.isPending]);
   const {
     handleBulkVisibility: applyBulkVisibility,
     handleBulkOpacity: applyBulkOpacity,
@@ -306,17 +309,13 @@ export function MapBuilderPage() {
     () => setBasemapVisible((v) => !v),
     [],
   );
-  // String keys give the restore effect value-equality deps. mapData refetches
-  // produce shape-equivalent but identity-different plugin arrays, so raw
-  // `[mapData?.plugins, enabledPluginIds]` deps would reset the user's local
-  // plugin toggles on every background refetch.
-  const savedPluginKey = mapData ? `${mapData.id}:${JSON.stringify(mapData.plugins ?? null)}` : '';
-  const enabledPluginKey = enabledPluginIds == null ? '__all__' : enabledPluginIds.join('\0');
-
-  // Restore active plugins from the saved map payload. `null` means client defaults,
-  // `[]` means no plugins, and unknown or admin-disabled IDs are ignored.
+  // The access gate restarts effects on retry, and refetches can return
+  // identical plugin lists in new arrays. Neither should reset local toggles.
+  const pluginKey = JSON.stringify([mapData?.id, mapData?.plugins, enabledPluginIds]);
+  const restoredPlugins = useRef<string | null>(null);
   useEffect(() => {
-    if (!mapData) return;
+    if (!mapData || pluginKey === restoredPlugins.current) return;
+    restoredPlugins.current = pluginKey;
     const nextPlugins = mapData.plugins == null
       ? getDefaultPluginIds(enabledPluginIds)
       : resolveAvailablePluginIds(mapData.plugins, enabledPluginIds);
@@ -324,8 +323,8 @@ export function MapBuilderPage() {
     // The plugins follow every refetch, so a save compares them with the
     // stored value they were last restored from.
     savedFieldsRef.current.plugins = mapData.plugins ?? null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see the block comment above
-  }, [savedPluginKey, enabledPluginKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- compare saved and allowed plugins by value across refetches
+  }, [pluginKey]);
 
   const save = useBuilderSave({
     mapId: id,
@@ -351,6 +350,7 @@ export function MapBuilderPage() {
     onDashboardSave: layers.beginDashboardSave,
     onBookmarksSave: layers.beginBookmarksSave,
     mapInstanceRef,
+    readCamera: layers.readCamera,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
@@ -549,7 +549,10 @@ export function MapBuilderPage() {
   // Keyed on the saved value so background refetches don't clobber an unsaved
   // local projection change.
   const savedProjection = mapData?.basemap_config?.projection ?? 'mercator';
+  const restoredProjection = useRef<typeof savedProjection | null>(null);
   useEffect(() => {
+    if (restoredProjection.current === savedProjection) return;
+    restoredProjection.current = savedProjection;
     setLocalProjection(savedProjection);
   }, [savedProjection]);
 

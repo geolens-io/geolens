@@ -124,6 +124,7 @@
     "published": "Récit publié",
     "discarded": "Brouillon abandonné",
     "saveFailed": "Impossible d'enregistrer le brouillon",
+    "publishedReadFailed": "Récit publié. Impossible d’actualiser le brouillon. Réessayez pour reprendre l’enregistrement automatique.",
     "publishFailed": "Impossible de publier le récit",
     "discardFailed": "Impossible d'abandonner le brouillon",
     "reloadFailed": "Impossible de charger le dernier brouillon",

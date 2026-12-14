@@ -17,6 +17,7 @@ from app.modules.catalog.maps._router_helpers import (
     _readable_layers,
     _stored_images_readable,
 )
+from app.modules.catalog.maps import service_layer_reads
 from app.modules.catalog.maps.schemas import MapResponse
 from app.modules.catalog.maps.service import (
     check_map_ownership,
@@ -87,12 +88,10 @@ async def patch_map_endpoint(
         actor=user,
         ip_address=request.client.host if request.client else None,
     )
-    await db.commit()
-
     map_obj, layer_tuples, forked_name, owner_username = await get_map_with_layers(
         db, map_id
     )
-    return _build_map_response(
+    response = _build_map_response(
         map_obj,
         await _readable_layers(db, layer_tuples, user),
         forked_from_name=forked_name,
@@ -100,3 +99,6 @@ async def patch_map_endpoint(
         include_notes=True,
         stored_images_readable=await _stored_images_readable(db, map_obj, user),
     )
+    await service_layer_reads.remember_map_write(db, response, user.id)
+    await db.commit()
+    return response
