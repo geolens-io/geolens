@@ -299,6 +299,15 @@ async def test_zero_lifetime_bypasses_warm_and_cold_tiles(
     client, admin_auth_header, test_db_session, monkeypatch, prefix
 ):
     from app.core.persistent_config import TILE_CACHE_TTL
+    from app.platform.cache.memory import InMemoryCacheProvider
+
+    tile_worker = InMemoryCacheProvider()
+
+    async def get_from_other_worker(url):
+        with patch(
+            "app.core.persistent_config._get_cache_safe", return_value=tile_worker
+        ):
+            return await client.get(url)
 
     dataset = await _public_point_dataset(test_db_session)
     table = dataset.table_name
@@ -318,13 +327,13 @@ async def test_zero_lifetime_bypasses_warm_and_cold_tiles(
 
     try:
         await set_ttl(17)
-        assert (await client.get(path)).status_code == 200
+        assert (await get_from_other_worker(path)).status_code == 200
         assert cache.set.await_args.kwargs["ttl"] == 17
         await set_ttl(0)
         cache.get.reset_mock()
         cache.set.reset_mock()
         for url in [path, f"/tiles/{prefix}data.{table}/12/0/0.pbf"]:
-            response = await client.get(url)
+            response = await get_from_other_worker(url)
             assert response.status_code in (200, 204)
             assert response.headers["cache-control"] == "no-store"
         if not prefix:

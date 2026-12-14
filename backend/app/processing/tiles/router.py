@@ -319,15 +319,15 @@ register_table_invalidation_listener(_evict_dataset_meta)
 
 
 def _evict_outdated_dataset_meta(
-    table_name: str, version: int, column_fingerprint: str | None
+    table_name: str,
+    version: int,
+    publication_version: int,
+    column_fingerprint: str | None,
 ) -> None:
     """Drop the table's cached meta entries the catalog row has moved past.
 
-    That is an entry read below tile cache ``version`` or holding other column
-    facts than ``column_fingerprint``; some writers change the columns without
-    rolling the version. An entry a concurrent request already re-read to
-    match the row stays, so misses racing on one outdated snapshot don't evict
-    each other's re-read.
+    Publication and column changes can leave the tile cache version alone.
+    Keep matching entries so concurrent misses can share a fresh read.
     """
     suffix = f":{table_name}"
     with _dataset_cache_lock:
@@ -337,6 +337,7 @@ def _evict_outdated_dataset_meta(
             if (key == table_name or key.endswith(suffix))
             and (
                 meta.tile_cache_version < version
+                or meta.publication_version < publication_version
                 or meta.column_fingerprint != column_fingerprint
             )
         ]
@@ -2513,7 +2514,7 @@ async def _resolve_dataset_meta_for_serving(
 
 
 class _SnapshotOutdated(Exception):
-    """The catalog row's columns or tile column list differ from the request's snapshot."""
+    """The catalog row has different publication or column information."""
 
     def __init__(self, tile_cache_version: int) -> None:
         super().__init__(tile_cache_version)
@@ -2528,43 +2529,24 @@ async def _assert_dataset_still_registered(
     tid: Any,
     snapshot: _DatasetMeta,
 ) -> None:
-    """Refuse a cached authorization the catalog no longer backs.
+    """Recheck a vector or cluster miss after waiting for a slot or shared bytes.
 
-    ``_resolve_dataset_meta`` answers a cache hit without touching the
-    database, so for up to ``_DATASET_CACHE_TTL`` seconds a worker keeps
-    authorizing against a row that may already be deleted — and the
-    schema's default privileges make a same-named ``CREATE TABLE
-    data.roads`` readable by the tile role, so a deleted dataset's cached
-    ``public`` visibility could carry a stranger's rows to anonymous
-    callers. ``_evict_dataset_meta`` cannot close this alone: it is
-    process-local, and every uvicorn worker holds a private LRU.
+    Bind the table name to the dataset id. A deleted dataset's cached public
+    visibility must never authorize a read of a new relation with that name.
+    Each process has its own metadata cache, so local eviction cannot ensure
+    this across workers.
 
-    Position is exact: the first statement past the tile-byte-cache
-    short-circuit, so a cache hit still costs zero round-trips, and before
-    anything below acts on the cached authorization.
-    ``test_both_tile_endpoints_ask_before_they_act`` pins it.
-
-    Pins id and table_name together: a liveness check, not an existence
-    check, so a surviving row repointed at a different relation can't
-    authorize a read of the old name. Runs unconditionally, including on a
-    cache miss, since threading cache-hit state through would let a caller
-    skip the check by getting that flag wrong.
-
-    The same read returns the row's ``_column_fingerprint``. One that differs
-    from ``snapshot``'s raises ``_SnapshotOutdated`` with the row's tile cache
-    version: the snapshot's column list decides what the tile may carry, and
-    the purge generation that otherwise retires it can be unreadable, lost,
-    or confined to the editing worker's memory. A version rolled by feature
-    writes alone leaves the fingerprint, and the tile, unchanged.
-
-    Scope: every caller reading a ``data``-schema relation off cached
-    authorization (vector and cluster, via ``_serve_authorized_tile``). The
-    raster proxy is not covered: it resolves to an object-storage asset, with
-    no relation to substitute.
+    A publication change requires fresh authorization. A column change can
+    restrict which data the tile may carry even if cache invalidation failed.
+    A feature write alone does not require reading the metadata again.
     """
     from app.modules.catalog.datasets.domain.models import Dataset as DatasetORM
 
-    stmt = select(DatasetORM.tile_cache_version, _column_fingerprint(DatasetORM)).where(
+    stmt = select(
+        DatasetORM.tile_cache_version,
+        DatasetORM.publication_version,
+        _column_fingerprint(DatasetORM),
+    ).where(
         DatasetORM.id == dataset_id,
         DatasetORM.table_name == table_name,
     )
@@ -2581,11 +2563,17 @@ async def _assert_dataset_still_registered(
     await db.rollback()
 
     if registered is not None:
-        version, column_fingerprint = registered
-        if column_fingerprint == snapshot.column_fingerprint:
+        version, publication_version, column_fingerprint = registered
+        publication_version = publication_version or 0
+        if (
+            publication_version == snapshot.publication_version
+            and column_fingerprint == snapshot.column_fingerprint
+        ):
             return
         version = _row_tile_cache_version(version)
-        _evict_outdated_dataset_meta(table_name, version, column_fingerprint)
+        _evict_outdated_dataset_meta(
+            table_name, version, publication_version, column_fingerprint
+        )
         raise _SnapshotOutdated(version)
 
     # Drop the entry that got us here so the next request re-resolves and 404s
@@ -2606,11 +2594,8 @@ async def _serve_on_current_snapshot(
 ) -> Response:
     """Run ``serve``, and once more on a re-read snapshot if its own was outdated.
 
-    The probe has evicted every snapshot older than the row or holding other
-    column facts, including one whose columns changed without a version roll,
-    so the retry reads the row again. It also passes ``serve`` the version the
-    catalog reported, so a snapshot cached since must be at least that new. A
-    snapshot outdated again during the retry answers the retryable 429.
+    The retry repeats authorization and the catalog probe, even if a concurrent
+    reader repopulated the metadata cache. A second mismatch answers 429.
     """
     try:
         return await serve(None)
@@ -2873,6 +2858,7 @@ async def _serve_authorized_tile(
     x: int,
     y: int,
     *,
+    retry: bool,
     cache_key: str,
     cols_cache_key: str,
     cache_scope: str,
@@ -2889,11 +2875,17 @@ async def _serve_authorized_tile(
     ttl = await effective_tile_ttl(db, meta.tile_cache_ttl)
     cache = get_tile_cache() if ttl > 0 else None
 
-    async def lookup() -> bytes | None:
+    async def lookup(*, record_metrics: bool) -> bytes | None:
         if cache is None:
             return None
         return await cache.get(
-            cache_key, z, x, y, cols_key=cols_cache_key, label=table_name
+            cache_key,
+            z,
+            x,
+            y,
+            cols_key=cols_cache_key,
+            label=table_name,
+            record_metrics=record_metrics,
         )
 
     def respond(entry: bytes) -> Response:
@@ -2902,7 +2894,9 @@ async def _serve_authorized_tile(
             return Response(status_code=status.HTTP_204_NO_CONTENT, headers=headers)
         return _cached_tile_response(request, entry, headers)
 
-    entry = await lookup()
+    # A concurrent metadata fill can publish an old snapshot after eviction.
+    # On retry the probe must run even if the old key now holds bytes.
+    entry = None if retry else await lookup(record_metrics=True)
     if entry is not None:
         return respond(entry)
 
@@ -2937,7 +2931,7 @@ async def _serve_authorized_tile(
             return respond(entry)
 
         # A different process or a seeder may have populated the cache.
-        entry = await lookup()
+        entry = await lookup(record_metrics=False)
         if entry is None:
             cold = await _check_cold_rehydrate(
                 table_name, meta.record_status, str(tid) if tid is not None else ""
@@ -3186,6 +3180,7 @@ async def _serve_cluster_tile(
         z,
         x,
         y,
+        retry=seen_version is not None,
         cache_key=cluster_cache_key,
         cols_cache_key=cols_cache_key,
         cache_scope=cache_scope,
@@ -3351,6 +3346,7 @@ async def _serve_vector_tile(
         z,
         x,
         y,
+        retry=seen_version is not None,
         cache_key=_tile_cache_key,
         cols_cache_key=cols_cache_key,
         cache_scope=cache_scope,

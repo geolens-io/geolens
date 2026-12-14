@@ -47,7 +47,8 @@ and releases use semantic versioning.
   raster slots, down from ten each. Set `TILE_POOL_MAX_SIZE` to override both.
   [Check the database budget](RUNBOOK.md#sizing-a-deployment) before scaling.
   Concurrent requests for the same vector or cluster tile share a render
-  within each API process. Excess requests receive 429 with `Retry-After`.
+  within each API process. Waiting requests recheck access if the dataset
+  changes visibility. Excess requests receive 429 with `Retry-After`.
   Dense low-zoom tiles sort fewer rows and keep the same sample.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row

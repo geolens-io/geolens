@@ -1,30 +1,13 @@
-"""Cached tile authorization must not outlive the catalog row it came from (#1451).
+"""A cached authorization must still match the catalog before a render.
 
-``_resolve_dataset_meta`` answers a cache hit without touching the database, so
-for up to ``_DATASET_CACHE_TTL`` seconds a worker keeps authorizing against a
-dataset row that may already be gone. GH-1443 retired freed table names, which
-closed the half a caller could reach through the API. Direct DDL on the ``data``
-schema is not that half: ``CREATE TABLE data.roads`` needs no registration, and
-``ALTER DEFAULT PRIVILEGES IN SCHEMA data GRANT SELECT ON TABLES TO
-geolens_reader`` (scripts/lib/configure-runtime-db-role.sh) hands the tile role
-read access to it without ``grant_reader_access`` ever running. Inside the TTL an
-anonymous tile request would be authorized against the deleted dataset's
-``public`` visibility and answered from a relation nobody registered.
+Metadata eviction is process-local. A different worker can still hold a
+public snapshot for a deleted dataset. A relation created under the same
+name by direct DDL can inherit SELECT for geolens_reader, even though the
+catalog never registered it.
 
-The #1441 eviction listener is process-local and REDIS_URL is unset by default,
-so a delete only ever evicts in the worker that served it — which is why these
-tests warm the cache and then delete WITHOUT evicting: that is not a contrived
-state, it is what every other uvicorn worker holds.
-
-The fix asks the catalog once per tile the pool actually has to build, and half
-these tests are about WHERE it asks, which took four review rounds to settle. It
-cannot be earlier: a tile answered from the byte cache must still reach the
-database zero times, which is what `_dataset_cache` is for. It cannot be later:
-everything past that point acts on the cached authorization, starting with the
-seam that would wake storage for a deleted dataset, and a tile request
-then takes an API-pool connection, a permit and a tile-pool connection in
-that order — so the check must finish and hand its connection back before the
-first of them, or two paths hold a pair in opposite orders and stall.
+The registration probe follows admission and precedes cold storage work.
+Release the API connection before waiting for admission and again before
+asking the tile pool for a connection.
 """
 
 import gzip
@@ -315,14 +298,8 @@ async def test_a_live_dataset_still_serves_its_own_tiles(
 
 
 @pytest.mark.parametrize("tile_kind", ["vector", "cluster"])
-async def test_a_cached_tile_still_reaches_the_database_zero_times(tile_kind: str):
-    """A byte-cache hit must cost no round-trip.
-
-    ``_dataset_cache`` exists to keep the hot path off the database, so a
-    liveness check placed in ``_resolve_dataset_meta`` would be paid on every
-    tile ever served. This is the lower bound on how early the check may sit;
-    the ordering test below is the upper bound.
-    """
+async def test_a_cached_tile_with_a_dataset_ttl_skips_the_database(tile_kind: str):
+    """A byte hit skips the registration probe. Only an inherited TTL needs settings."""
     from fastapi import FastAPI
 
     from app.core.dependencies import get_db
@@ -370,8 +347,7 @@ class _RecordingSession:
 
     async def execute(self, _stmt):
         self._events.append("db.execute")
-        # The probe answers the row's version and column fingerprint, as _fake_meta holds them.
-        row = (1, None) if self._registered else None
+        row = (1, 0, None) if self._registered else None
         return SimpleNamespace(one_or_none=lambda: row)
 
     async def rollback(self) -> None:
@@ -407,23 +383,7 @@ async def _null_async_context(events: list[str], label: str, value=None):
 async def test_the_catalog_is_asked_before_anything_acts_on_the_cached_meta(
     tile_kind: str,
 ):
-    """Order is the fix, so order is what this pins (codex).
-
-    Past the byte-cache short-circuit a tile request touches four things in
-    sequence: the seam, an API-pool connection, a permit, and a
-    tile-pool connection. Each review round found the check sitting after one
-    more of them.
-
-    The seam is a correctness problem — it enqueues a restore for the dataset the
-    cached metadata names, so a deleted one buys storage work and a 202. The
-    other three are a lock-order problem: `get_db` holds its connection until the
-    response is written, so a metadata-cache MISS carries it into both later
-    waits, and any position that takes one of those while asking for the API pool
-    inverts a pair against it. Two bounded resources acquired in opposite orders
-    stall under ordinary mixed load, no attacker involved.
-
-    A 404 assertion sees none of this, so this asserts the sequence.
-    """
+    """Release the probe connection before any restore or tile query."""
     from fastapi import FastAPI
 
     from app.core.dependencies import get_db
@@ -513,14 +473,8 @@ async def test_both_tile_endpoints_ask_before_they_act():
 
 
 @pytest.mark.parametrize("tile_kind", ["vector", "cluster"])
-async def test_a_refusal_costs_no_capacity_and_no_storage_work(tile_kind: str):
-    """A refused tile takes no permit, no pool slot, and wakes no cold storage.
-
-    All three follow from the check sitting above them. The seam is the
-    one that bites hardest: it acts on the same cached ``record_status``, so a
-    deleted dataset left cold in the map would have bought a restore job and a
-    202 for a row the catalog no longer has.
-    """
+async def test_a_refusal_skips_the_tile_pool_and_storage(tile_kind: str):
+    """A deleted dataset must never enqueue a cold storage restore."""
     from fastapi import FastAPI
 
     from app.core.dependencies import get_db

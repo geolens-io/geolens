@@ -1174,7 +1174,7 @@ TILE_CACHE_TTL = PersistentConfig[int](
     env_default_factory=lambda: settings.tile_cache_ttl,
     tab="storage",
     label="Tile Cache TTL (s)",
-    fenced=False,
+    fenced=True,
 )
 
 # Defined inline to avoid a circular import of the router constants.

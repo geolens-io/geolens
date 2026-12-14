@@ -10,8 +10,10 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.platform.cache.tile_cache import tile_cache_misses
 from app.processing.tiles import admission
 from app.processing.tiles import router as tiles
+from tests.test_tile_cache_generation_key_1429 import PROVIDER_KINDS, _hits, _provider
 
 # Time bounds here are hang guards: CI load can stretch any wait severalfold.
 _HANG_GUARD = 30  # seconds
@@ -562,3 +564,42 @@ async def test_distinct_misses_render_independently(
         responses = await asyncio.gather(leader, second)
     assert [r.status_code for r in responses] == [200, 200]
     assert render.await_count == 2
+
+
+@pytest.mark.parametrize("kind", PROVIDER_KINDS)
+@pytest.mark.parametrize("fill", [True, False])
+async def test_internal_recheck_does_not_count_as_a_second_lookup(
+    serving, monkeypatch, kind, fill
+):
+    client, probe, _ = serving
+    path = "/tiles/data.roads/0/0/0.pbf"
+    misses = tile_cache_misses.labels(table_name="roads")
+    before = misses._value.get()
+    hits = _hits("roads")
+    async with _provider(kind) as cache:
+        monkeypatch.setattr(tiles, "get_tile_cache", lambda: cache)
+        monkeypatch.setattr(tiles, "_render_tile", AsyncMock(return_value=b""))
+
+        async def populate_during_admission(*args, **kwargs):
+            meta = kwargs["snapshot"]
+            key = tiles.tile_cache_key("roads", meta.dataset_id, 1, 1, None)
+            await cache.set(key, 0, 0, 0, b"", ttl=60)
+
+        if fill:
+            probe.side_effect = populate_during_admission
+        assert (await client.get(path)).status_code == 204
+        assert misses._value.get() == before + 1
+        assert _hits("roads") == hits
+        assert (await client.get(path)).status_code == 204
+        assert misses._value.get() == before + 1
+        assert _hits("roads") == hits + 1
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_retry_rechecks_a_snapshot_repopulated_with_old_bytes(serving, prefix):
+    client, probe, cache = serving
+    probe.side_effect = tiles._SnapshotOutdated(1)
+    cache.get.side_effect = [None, b""]
+    response = await client.get(f"/tiles/{prefix}data.roads/0/0/0.pbf")
+    assert response.status_code == 429
+    assert probe.await_count == 2

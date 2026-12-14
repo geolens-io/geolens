@@ -475,15 +475,15 @@ async def test_an_outdated_miss_keeps_a_snapshot_already_re_read_past_it():
 
     with tile_router._dataset_cache_lock:
         tile_router._dataset_cache[table] = (0.0, meta(5))
-    tile_router._evict_outdated_dataset_meta(table, 5, None)
+    tile_router._evict_outdated_dataset_meta(table, 5, 0, None)
     assert _cached_snapshot(table) is not None
 
-    tile_router._evict_outdated_dataset_meta(table, 5, "other-columns")
+    tile_router._evict_outdated_dataset_meta(table, 5, 0, "other-columns")
     assert _cached_snapshot(table) is None
 
     with tile_router._dataset_cache_lock:
         tile_router._dataset_cache[table] = (0.0, meta(5))
-    tile_router._evict_outdated_dataset_meta(table, 6, None)
+    tile_router._evict_outdated_dataset_meta(table, 6, 0, None)
     assert _cached_snapshot(table) is None
 
 

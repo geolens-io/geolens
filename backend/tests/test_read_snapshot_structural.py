@@ -294,7 +294,7 @@ def test_catalog_cache_keys_carry_the_cache_generation():
     )
 
 
-def test_the_settings_that_decide_access_or_egress_are_fenced():
+def test_the_settings_that_decide_access_egress_or_cacheability_are_fenced():
     from app.core.persistent_config import _registry
 
     fenced = {config.key for config in _registry if config.fenced}
@@ -304,6 +304,7 @@ def test_the_settings_that_decide_access_or_egress_are_fenced():
         "enable_dataset_editing",
         "ai_enabled",
         "semantic_search_enabled",
+        "tile_cache_ttl",
     }
 
 
