@@ -385,12 +385,9 @@ jobs:
             echo "- $1" >> "$GITHUB_STEP_SUMMARY"
           }
 
-          # prod-smoke.yml runs tag smokes in parallel and this workflow has
-          # no concurrency group, so an older tag's smoke can finish after a
-          # newer one's (or a re-run replays an old tag's smoke) and reach
-          # this step after a newer release already published. Dispatching
-          # then would tell the downstream repos to sync backwards. Only the
-          # actual latest release may dispatch.
+          # Release runs are serialized, but tag builds can finish out of
+          # version order and reruns can replay an older tag. Dispatch only
+          # for GitHub's latest release so downstream repos stay current.
           if ! LATEST="$(GH_TOKEN="$DEFAULT_TOKEN" gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"; then
             echo "::warning title=Release dispatch failed::Could not read the latest release for ${TAG}, so no release dispatch ran."
             summary "FAILED for ${TAG} (could not read the latest release)"

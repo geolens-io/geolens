@@ -87,9 +87,11 @@ commit:
    warning and marks that step failed. Either way the release still publishes.
 4. SDK, CLI and MCP server publishes (including the MCP Registry entry) pause
    for one-click approval before they ship; image and release builds do not.
-5. Check each publisher's verification summary. To check the whole bundle
+5. Check each publisher's verification summary. To check the public bundle
    after all approvals, run `gh workflow run verify-published.yml -f version=vX.Y.Z`.
    With no version, the workflow resolves GitHub's latest stable release once.
+   The workflow pulls the API, frontend and backup images without GHCR
+   credentials. The standalone worker image has its own platform scans and SBOMs.
    A missing `image-digests.json` fails this check except for versions through
    `v1.37.0` published before December 13, 2026 UTC. For those releases the
    summary reports which images pulled and marks their digests unverified.
@@ -106,6 +108,10 @@ Release. Before writing any tags, the workflow checks for newer releases and
 compares all existing numbered tags with the original smoke results. It stops
 on a mismatch or a lookup error. Otherwise it publishes only missing numbered
 tags without rebuilding the images.
+
+If a draft for the tag lacks `image-digests.json`, promotion stops again on
+retry. Inspect the draft and check the Release logs to see where publishing
+stopped. The original Publish Images run holds the smoke evidence.
 
 To smoke the images currently served for a published version, run
 `gh workflow run prod-smoke.yml --ref main -f version=vX.Y.Z`. The log lists
