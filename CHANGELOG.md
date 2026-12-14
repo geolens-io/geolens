@@ -41,6 +41,22 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A missing or emptied staging volume can no longer displace the last backup
+  with files. Backups also fail if the archive lacks a local file the catalog
+  references. They keep the remaining files in a partial archive for
+  [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
+- Prometheus alerts when all worker targets disappear from discovery for two
+  minutes, even if the API stays up.
+
+- Tenant ownership adoption now accepts a reader with table access and no
+  sequence privileges. Applying adoption removes old reader grants on sequences,
+  so a reader cannot advance a table's next ID.
+- The `email_not_verified` sign-in error now asks you to verify your email with
+  your provider. It no longer assumes you have a GeoLens account.
+- `/sitemap.xml` answers 404 instead of the app's page.
+- GeoLens waits for the deployment mode before requesting or showing detailed
+  AI status. If the lookup fails, editors with chat access can still check
+  whether chat is available.
 - OGC API Features reports an exact `numberMatched`, even for filters that
   match more than 20,000 rows. The MCP `get_features` tool labels estimates
   from older servers as `numberMatchedEstimate`. REST and OGC feature totals
@@ -52,16 +68,6 @@ and releases use semantic versioning.
 - REST feature links keep the page size, filters and `include_geometry=false`.
   STAC search links preserve invalid IDs. A POST search keeps its request
   body when an ID is empty or contains a comma.
-
-- Tenant ownership adoption now accepts a reader with table access and no
-  sequence privileges. Applying adoption removes old reader grants on sequences,
-  so a reader cannot advance a table's next ID.
-- The `email_not_verified` sign-in error now asks you to verify your email with
-  your provider. It no longer assumes you have a GeoLens account.
-- `/sitemap.xml` answers 404 instead of the app's page.
-- GeoLens waits for the deployment mode before requesting or showing detailed
-  AI status. If the lookup fails, editors with chat access can still check
-  whether chat is available.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
