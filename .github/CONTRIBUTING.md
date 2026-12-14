@@ -188,9 +188,10 @@ commit still in the PR, review the intervening changes and name that commit.
 Only Dependabot PRs with a confirmed author exclusion may use
 `coderabbit=dependabot-skip`. A new head needs a new approval.
 
-The check must identify this PR alone, with its current base and the checked
-commit. If GitHub omits the PR link, as it can for forks, the replay fails.
-A base change can also require a fresh check.
+The check run's `head_sha` must match the checked commit. GitHub must link
+the check to this PR alone and report its current base. The linked PR's head
+can be the checked commit or the current head. Replay fails if GitHub omits
+the PR link, as it can for forks. A base change can require a fresh check.
 
 Admins can set `REVIEWER_IDS` to comma-separated numeric GitHub user IDs of
 independent reviewers and `CODERABBIT_APP_ID` to the verified app ID. The

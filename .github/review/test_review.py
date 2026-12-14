@@ -63,7 +63,15 @@ RESULT = report([FINDING])
 
 
 @patch.dict(
-    os.environ, GH_TOKEN="synthetic-gh-value", OAUTH_TOKEN="synthetic-review-value"
+    os.environ,
+    GH_TOKEN="synthetic-gh-value",
+    OAUTH_TOKEN="synthetic-review-value",
+    GITHUB_SERVER_URL="https://example.invalid",
+    GITHUB_REPOSITORY="org/repo",
+    GITHUB_RUN_ID="8",
+    GITHUB_OUTPUT="output",
+    RUNNER_TEMP="temp",
+    MODEL_OVERRIDE="",
 )
 class Advisory(unittest.TestCase):
     def test_models(self):
@@ -125,15 +133,99 @@ class Advisory(unittest.TestCase):
             )
         )
 
-    @patch.dict(
-        os.environ,
-        GITHUB_SERVER_URL="https://example.invalid",
-        GITHUB_REPOSITORY="org/repo",
-        GITHUB_RUN_ID="8",
-        GITHUB_OUTPUT="output",
-        RUNNER_TEMP="temp",
-        MODEL_OVERRIDE="",
-    )
+    @patch("advisory.Path")
+    @patch("advisory.api")
+    def test_label_retry_waiting_on_draft_can_review_same_ready_head(self, api, path):
+        draft = {**PR, "draft": True}
+        reason = {
+            "id": 5,
+            "user": USER,
+            "html_url": "https://example.invalid/#issuecomment-5",
+            "body": f"/claude-review {HEAD} retry after budget exhaustion",
+        }
+        api.side_effect = [
+            {"permission": "write"},
+            [COMMENT, reason],
+            {"files": [FILE]},
+            PR,
+            PR,
+            COMMENT,
+        ]
+        advisory.prepare({**EVENT, "pull_request": draft}, True)
+        self.assertIn(reason["html_url"], api.call_args.kwargs["data"]["body"])
+        api.side_effect = [PR, {}]
+        advisory.publish(draft, report([]), [FILE], COMMENT)
+        self.assertIn(f"Clean at {HEAD}", api.call_args.kwargs["data"]["body"])
+        api.side_effect = [draft]
+        with self.assertRaises(advisory.Skip):
+            advisory.publish(PR, report([]), [FILE], COMMENT)
+
+    @patch("advisory.Path")
+    @patch("advisory.api")
+    def test_rename_requires_identical_merge_base_blob_and_has_no_lines(
+        self, api, path
+    ):
+        rename = {
+            "status": "renamed",
+            "filename": "src/new",
+            "previous_filename": "src/old",
+            "sha": FIRST,
+            "changes": 0,
+            "additions": 0,
+            "deletions": 0,
+        }
+        comparison = {
+            "merge_base_commit": {"sha": EARLIER, "commit": {"tree": {"sha": GROUP}}},
+            "files": [FILE, rename],
+        }
+        live = {**PR, "changed_files": 2}
+        old = {"path": "src/old", "type": "blob", "sha": FIRST}
+        tree = {"truncated": False, "tree": [old]}
+        for bad in (
+            {"tree": [dict(old, sha=OTHER)]},
+            {"tree": [dict(old, path="src/new")]},
+            {"tree": []},
+            {"truncated": True},
+        ):
+            api.side_effect = [[], deepcopy(comparison), live, {**tree, **bad}]
+            with self.assertRaises(advisory.Skip):
+                advisory.prepare(EVENT, False)
+        verified = dict(rename, previous_blob_sha=FIRST)
+        for bad in (
+            rename,
+            dict(verified, changes=1),
+            dict(verified, additions=1),
+            dict(verified, status="modified"),
+        ):
+            with self.assertRaises(advisory.Skip):
+                advisory.changed_lines(bad)
+        api.side_effect = [[], {"files": [FILE, rename]}, live]
+        with self.assertRaises(advisory.Skip):
+            advisory.prepare(EVENT, False)
+        self.assertTrue(all("data" not in c.kwargs for c in api.call_args_list))
+        api.side_effect = [[], comparison, live, tree, live, COMMENT]
+        advisory.prepare(EVENT, False)
+        api.assert_any_call(f"git/trees/{GROUP}?recursive=1")
+        diff, _, saved = [
+            c.args[0] for c in path.return_value.write_text.call_args_list
+        ]
+        self.assertIn("src/old", diff)
+        self.assertIn("src/new", diff)
+        self.assertIn("+new", diff)
+        files = json.loads(saved)
+        result = {"pages_read": [diff.splitlines()[-1].split()[-1]]}
+        for side in ("LEFT", "RIGHT"):
+            finding = dict(FINDING, side=side, path="src/new", line=1)
+            with self.assertRaisesRegex(ValueError, "invalid review finding"):
+                advisory.publish(
+                    PR, json.dumps(dict(result, findings=[finding])), files, COMMENT
+                )
+        api.side_effect = [live, {}, live, {}]
+        advisory.publish(
+            PR, json.dumps(dict(result, findings=[FINDING])), files, COMMENT
+        )
+        self.assertIn("P2=1", api.call_args.kwargs["data"]["body"])
+
     @patch("advisory.Path")
     @patch("advisory.api")
     def test_push_then_label_starts_one_review_and_patches_only_its_comment(
@@ -161,14 +253,6 @@ class Advisory(unittest.TestCase):
             sum(c.args[0] == "issues/1/comments" for c in api.call_args_list), 1
         )
 
-    @patch.dict(
-        os.environ,
-        GITHUB_SERVER_URL="https://example.invalid",
-        GITHUB_REPOSITORY="org/repo",
-        GITHUB_RUN_ID="8",
-        GITHUB_OUTPUT="output",
-        RUNNER_TEMP="temp",
-    )
     @patch("advisory.Path")
     @patch("advisory.api")
     def test_pinned_context_rejects_moved_and_partial_diffs(self, api, path):
@@ -200,14 +284,6 @@ class Advisory(unittest.TestCase):
             any(c.kwargs.get("method") == "PATCH" for c in api.call_args_list)
         )
 
-    @patch.dict(
-        os.environ,
-        RUNNER_TEMP="temp",
-        GITHUB_SERVER_URL="https://example.invalid",
-        GITHUB_REPOSITORY="org/repo",
-        GITHUB_RUN_ID="8",
-        GITHUB_OUTPUT="output",
-    )
     @patch("advisory.Path")
     @patch("advisory.api")
     def test_large_hunk_has_readable_pages_and_incomplete_review_is_skipped(
@@ -371,7 +447,15 @@ COMMITS = [{"author": None, "committer": None, "sha": sha} for sha in (EARLIER, 
 class Evidence(unittest.TestCase):
     @patch("evidence.api")
     def test_replay_requires_current_independent_approval_and_trusted_check(self, api):
-        api.side_effect = [PR, COMPARE, [approval()], COMMITS, checks(), PR]
+        api.side_effect = [
+            PR,
+            COMPARE,
+            [approval()],
+            COMMITS,
+            checks(),
+            PR,
+            [approval()],
+        ]
         self.assertEqual(evidence.replay(EVENT, {7}, 8)[0]["reviewer_id"], 7)
         for review in (
             approval(EARLIER),
@@ -403,6 +487,19 @@ class Evidence(unittest.TestCase):
         api.side_effect = [PR, COMPARE, [approval()], COMMITS, checks(), MOVED]
         with self.assertRaises(ValueError):
             evidence.replay(EVENT, {7}, 8)
+
+    @patch("evidence.api")
+    def test_replay_rejects_withdrawn_edited_or_superseded_approval(self, api):
+        for final in (
+            [],
+            [dict(approval(), state="DISMISSED")],
+            [approval(HEAD, EARLIER)],
+            [approval(), dict(approval(), id=10, state="CHANGES_REQUESTED")],
+            [approval(), dict(approval(), id=10)],
+        ):
+            api.side_effect = [PR, COMPARE, [approval()], COMMITS, checks(), PR, final]
+            with self.subTest(final=final), self.assertRaises(ValueError):
+                evidence.replay(EVENT, {7}, 8)
 
     @patch("evidence.api")
     def test_check_requires_one_matching_pr_and_base(self, api):
@@ -437,13 +534,20 @@ class Evidence(unittest.TestCase):
     @patch("evidence.api")
     def test_prior_success_requires_covered_ancestor_on_this_pr(self, api):
         start = [PR, COMPARE, [approval(HEAD, EARLIER)]]
-        api.side_effect = start + [
-            COMMITS,
-            {"status": "ahead"},
-            checks(EARLIER),
-            PR,
-        ]
-        self.assertEqual(evidence.replay(EVENT, {7}, 8)[0]["coderabbit"], EARLIER)
+        for linked_head in (EARLIER, HEAD):
+            prior = checks(EARLIER)
+            prior["check_runs"][0]["pull_requests"][0]["head"]["sha"] = linked_head
+            api.side_effect = start + [
+                COMMITS,
+                {"status": "ahead"},
+                prior,
+                PR,
+                [approval(HEAD, EARLIER)],
+            ]
+            self.assertEqual(evidence.replay(EVENT, {7}, 8)[0]["coderabbit"], EARLIER)
+        api.side_effect = start + [COMMITS, {"status": "ahead"}, checks(HEAD)]
+        with self.assertRaisesRegex(ValueError, "identity"):
+            evidence.replay(EVENT, {7}, 8)
         api.side_effect = start + [[{**COMMITS[0], "sha": OTHER}, COMMITS[1]]]
         with self.assertRaises(ValueError):
             evidence.replay(EVENT, {7}, 8)
@@ -462,6 +566,7 @@ class Evidence(unittest.TestCase):
                     output={"title": "author ignored by configuration"},
                 ),
                 pr,
+                [approval(HEAD, "dependabot-skip")],
             ]
             if pr == bot:
                 self.assertEqual(
@@ -506,12 +611,14 @@ class Evidence(unittest.TestCase):
             COMMITS,
             checks(),
             PR,
+            [approval()],
             second,
             COMPARE,
             [approval(OTHER, OTHER)],
             [COMMITS[0], {**COMMITS[1], "sha": OTHER}],
             checks(OTHER, number=2),
             second,
+            [approval(OTHER, OTHER)],
         ]
         api.side_effect = reads + [queue]
         self.assertEqual([r["pr"] for r in evidence.replay(event, {7}, 8)], [1, 2])
@@ -522,7 +629,7 @@ class Evidence(unittest.TestCase):
         api.side_effect = reads + [stale]
         with self.assertRaises(ValueError):
             evidence.replay(event, {7}, 8)
-        api.side_effect = reads[:9] + [[approval()]]
+        api.side_effect = reads[:10] + [[approval()]]
         with self.assertRaises(ValueError):
             evidence.replay(event, {7}, 8)
 

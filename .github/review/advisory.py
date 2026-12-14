@@ -57,7 +57,8 @@ def current(pr):
         live["state"] != "open"
         or any(live[side]["sha"] != pr[side]["sha"] for side in ("base", "head"))
         or live["base"]["ref"] != pr["base"]["ref"]
-        or live["draft"] != pr["draft"]
+        # A queued label request can outlast the draft it was authorized for.
+        or (live["draft"] and not pr["draft"])
     ):
         raise Skip("PR changed or closed")
     return live
@@ -114,10 +115,42 @@ def request(event, labelled):
     return "Requested by label." if labelled else "Requested automatically."
 
 
+def load_previous_blobs(comparison):
+    # A changed binary can also have zero line counts and no patch.
+    renames = [
+        file
+        for file in comparison["files"]
+        if file.get("status") == "renamed" and not file.get("patch")
+    ]
+    if not renames:
+        return
+    try:
+        tree_sha = sha(comparison["merge_base_commit"]["commit"]["tree"]["sha"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Skip("missing merge base tree") from exc
+    tree = api(f"git/trees/{tree_sha}?recursive=1")
+    if tree.get("truncated") is not False:
+        raise Skip("incomplete merge base tree")
+    blobs = {
+        entry["path"]: entry["sha"] for entry in tree["tree"] if entry["type"] == "blob"
+    }
+    for file in renames:
+        file["previous_blob_sha"] = blobs.get(file.get("previous_filename"))
+
+
 def changed_lines(file):
     old = new = None
     lines = {"LEFT": set(), "RIGHT": set()}
-    for part in file.get("patch", "").split("\n"):
+    if not file.get("patch"):
+        if (
+            file.get("status") == "renamed"
+            and file.get("changes") == file["additions"] == file["deletions"] == 0
+            and file.get("previous_blob_sha")
+            and sha(file["previous_blob_sha"]) == file.get("sha")
+        ):
+            return lines
+        raise Skip("missing patch for an unverified change")
+    for part in file["patch"].split("\n"):
         hunk = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", part)
         if hunk:
             old, new = int(hunk[1]), int(hunk[2])
@@ -164,7 +197,7 @@ def review_pages(files):
             },
             ensure_ascii=False,
         )
-        for part in (header, *file["patch"].split("\n")):
+        for part in (header, *(file.get("patch") or "").split("\n")):
             length = len(part.encode())
             if length > 1800:
                 raise Skip("diff line too long for review")
@@ -196,6 +229,7 @@ def prepare(event, labelled):
         )
     ):
         raise Skip("diff empty or incomplete")
+    load_previous_blobs(comparison)
     pages = review_pages(files)
     context = {
         "base": base,

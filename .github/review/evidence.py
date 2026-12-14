@@ -41,7 +41,7 @@ def verify_check(pr, commits, head, covered, app_id):
     base = link.get("base") or {}
     require(
         link.get("number") == pr["number"]
-        and (link.get("head") or {}).get("sha") == checked
+        and (link.get("head") or {}).get("sha") in (checked, head)
         and base.get("ref") == pr["base"]["ref"]
         and base.get("sha") == pr["base"]["sha"]
         and (base.get("repo") or {}).get("id") == pr["base"]["repo"]["id"],
@@ -60,20 +60,7 @@ def verify_check(pr, commits, head, covered, app_id):
     return run["id"]
 
 
-def validate(number, base, head, reviewers, app_id):
-    endpoint = f"pulls/{int(number)}"
-    pr = api(endpoint)
-    require(
-        pr["state"] == "open"
-        and not pr["draft"]
-        and pr["base"]["ref"] == "main"
-        and pr["head"]["sha"] == sha(head)
-        and pr["base"]["sha"] == sha(base),
-        "PR is closed, a draft or has moved",
-    )
-    merge_base = sha(
-        api(f"compare/{base}...{head}?per_page=1")["merge_base_commit"]["sha"]
-    )
+def select_approval(endpoint, pr, reviewers, merge_base, head):
     reviews = api(f"{endpoint}/reviews?per_page=100", pages=True)
     decisions = [
         review
@@ -92,7 +79,25 @@ def validate(number, base, head, reviewers, app_id):
     prefix = f"GeoLens review v1 base={merge_base} head={head} coderabbit="
     record = (approval["body"] or "").partition("\n")[0].strip()
     require(record.startswith(prefix), "expected review record for this base and head")
-    covered = record[len(prefix) :]
+    return approval["id"], approval["user"]["id"], record[len(prefix) :]
+
+
+def validate(number, base, head, reviewers, app_id):
+    endpoint = f"pulls/{int(number)}"
+    pr = api(endpoint)
+    require(
+        pr["state"] == "open"
+        and not pr["draft"]
+        and pr["base"]["ref"] == "main"
+        and pr["head"]["sha"] == sha(head)
+        and pr["base"]["sha"] == sha(base),
+        "PR is closed, a draft or has moved",
+    )
+    merge_base = sha(
+        api(f"compare/{base}...{head}?per_page=1")["merge_base_commit"]["sha"]
+    )
+    selected = select_approval(endpoint, pr, reviewers, merge_base, head)
+    review_id, reviewer_id, covered = selected
     commits = api(f"{endpoint}/commits?per_page=100", pages=True)
     require(
         len(commits) == pr["commits"] and commits[-1]["sha"] == head,
@@ -100,7 +105,7 @@ def validate(number, base, head, reviewers, app_id):
     )
     require(
         all(
-            (commit[role] or {}).get("id") != approval["user"]["id"]
+            (commit[role] or {}).get("id") != reviewer_id
             for commit in commits
             for role in ("author", "committer")
         ),
@@ -116,12 +121,16 @@ def validate(number, base, head, reviewers, app_id):
         and current["base"]["ref"] == "main",
         "PR moved during review validation",
     )
+    require(
+        select_approval(endpoint, current, reviewers, merge_base, head) == selected,
+        "approval changed during review validation",
+    )
     return {
         "pr": number,
         "base": merge_base,
         "head": head,
-        "review": approval["id"],
-        "reviewer_id": approval["user"]["id"],
+        "review": review_id,
+        "reviewer_id": reviewer_id,
         "coderabbit": covered,
         "check": check,
     }

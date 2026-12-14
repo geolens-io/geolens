@@ -28,6 +28,7 @@ jobs:
     concurrency:
       group: claude-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Check out trusted review policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
