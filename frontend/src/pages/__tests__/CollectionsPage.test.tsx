@@ -211,6 +211,54 @@ describe('CollectionsPage', () => {
     }
   });
 
+  it.each([
+    { source: 'Previous', leavePager: false },
+    { source: 'Previous', leavePager: true },
+    { source: 'background refresh', leavePager: false },
+    { source: 'background refresh', leavePager: true },
+  ])('preserves focus when $source removes the pager (left pager: $leavePager)', async ({ source, leavePager }) => {
+    const user = userEvent.setup();
+    const collection = mockUseCollections().data!.collections[0];
+    const { useCollections: actualUseCollections } =
+      await vi.importActual<typeof import('@/components/collections/hooks/use-collections')>(
+        '@/components/collections/hooks/use-collections',
+      );
+    mockUseCollections.mockImplementation(actualUseCollections);
+
+    let resolveRefresh!: (value: CollectionListResponse) => void;
+    const refresh = new Promise<CollectionListResponse>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.mocked(listCollections).mockResolvedValueOnce({ collections: [collection], total: 21 });
+    if (source === 'Previous') {
+      vi.mocked(listCollections).mockResolvedValueOnce({ collections: [{ ...collection, name: 'Rivers' }], total: 21 });
+    }
+    vi.mocked(listCollections).mockReturnValueOnce(refresh);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><CollectionsPage /></QueryClientProvider>);
+
+    const next = await screen.findByRole('button', { name: 'pagination.next' });
+    const search = screen.getByRole('textbox', { name: 'search.placeholder' });
+    if (source === 'Previous') {
+      await user.click(next);
+      await screen.findByText('Rivers');
+      await client.invalidateQueries({ refetchType: 'none' });
+      act(() => screen.getByRole('button', { name: 'pagination.previous' }).focus());
+      await user.keyboard('{Enter}');
+      expect(screen.getByText(collection.name)).toBeInTheDocument();
+      expect(screen.getByText('pagination.pageOf')).toHaveFocus();
+    } else {
+      act(() => next.focus());
+      void client.invalidateQueries();
+    }
+    if (leavePager) await user.click(search);
+
+    await act(async () => resolveRefresh({ collections: [collection], total: 20 }));
+    await screen.findByText('20');
+    expect(screen.queryByRole('navigation', { name: 'pagination.label' })).not.toBeInTheDocument();
+    expect(leavePager ? search : screen.getByRole('group', { name: 'title' })).toHaveFocus();
+  });
+
   it.each([21, 41])('recovers to a fresh cached page after the total drops from %i', async (initialTotal) => {
     const user = userEvent.setup();
     const collection = mockUseCollections().data!.collections[0];

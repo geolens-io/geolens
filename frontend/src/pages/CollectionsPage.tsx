@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FolderOpen, Plus, Search } from 'lucide-react';
@@ -38,6 +38,14 @@ export function CollectionsPage() {
   const queryClient = useQueryClient();
   const pagerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
+  // A refresh can remove the pager without changing the offset. Check focus before DOM removal.
+  const attachPager = useCallback((pager: HTMLDivElement) => {
+    pagerRef.current = pager;
+    return () => {
+      if (pager.contains(document.activeElement)) headerRef.current?.focus();
+      pagerRef.current = null;
+    };
+  }, []);
   const pageScrollPending = useRef(false);
   const search = useDebouncedValue(searchQuery, 300);
   const filters = useMemo<CollectionFilters>(() => ({
@@ -185,7 +193,7 @@ export function CollectionsPage() {
       )}
 
       {!searchPending && pagerTotal > PAGE_SIZE && (
-        <div ref={pagerRef}>
+        <div ref={attachPager}>
           <Pagination total={pagerTotal} offset={skip} limit={PAGE_SIZE} onPageChange={handlePageChange} />
         </div>
       )}

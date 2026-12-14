@@ -12,7 +12,7 @@ Requirements:
 import uuid
 
 import pytest
-from datetime import date
+from datetime import UTC, date, datetime
 
 from httpx import AsyncClient
 
@@ -1018,7 +1018,15 @@ async def test_collection_search_orders_and_pages_visible_members(
     )
     undated = await create_dataset(test_db_session, created_by=admin)
     prefix = uuid.uuid4().hex
-    rows = [Collection(id=uuid.uuid4(), name=f"{prefix}%_{i:03}") for i in range(201)]
+    rows = [
+        Collection(
+            id=uuid.uuid4(),
+            name=f"{prefix}%_{i:03}",
+            created_at=datetime(2020, 1, 1 + i % 3, tzinfo=UTC),
+            updated_at=datetime(2020, 1, 6 - i % 3, tzinfo=UTC),
+        )
+        for i in range(201)
+    ]
     test_db_session.add_all([*rows, Collection(name=f"{prefix}ab000")])
     await test_db_session.flush()
     for row, members in [
@@ -1046,11 +1054,12 @@ async def test_collection_search_orders_and_pages_visible_members(
     needle = f"{prefix.upper()}%_"
     for order in ("asc", "desc"):
         for sort_by in ("name", "created_at", "updated_at"):
-            expected = [str(row.id) for row in rows]
-            if sort_by != "name":
-                expected.sort()
-            if order == "desc":
-                expected.reverse()
+            ordered = sorted(
+                rows,
+                key=lambda row: (getattr(row, sort_by), row.id),
+                reverse=order == "desc",
+            )
+            expected = [str(row.id) for row in ordered]
             ids = []
             for offset in (0, 100, 200):
                 result = await page(
