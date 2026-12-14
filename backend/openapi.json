@@ -9093,6 +9093,18 @@
               }
             ]
           },
+          "binding_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Token"
+          },
           "rows_past_cutoff": {
             "anyOf": [
               {
@@ -9127,7 +9139,7 @@
         "type": "object"
       },
       "DatasetRetentionUpdate": {
-        "description": "The retention setting to store; null turns retention off.",
+        "description": "Send a dry run's optional binding_token to save only the previewed column and window.",
         "properties": {
           "retention": {
             "anyOf": [
@@ -9138,6 +9150,18 @@
                 "type": "null"
               }
             ]
+          },
+          "binding_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Token"
           }
         },
         "required": [
@@ -53082,7 +53106,7 @@
     },
     "/datasets/{dataset_id}/retention/": {
       "put": {
-        "description": "Set or clear how many days of rows a feature dataset keeps.\n\nHourly worker runs delete rows whose retention column is older than the\ncutoff, in batches, so a large backlog can take several runs; rows where\nit is null are kept. A dry run counts the rows past the cutoff now in\n`rows_past_cutoff`; a save skips that scan and returns null. The\ninstance's dataset editing switch does not apply: this is the owner's\nsetting, not an edit.",
+        "description": "Set or clear how many days of rows a feature dataset keeps.\n\nHourly worker runs delete rows whose retention column is older than the\ncutoff, in batches, so a large backlog can take several runs; rows where\nit is null are kept. A dry run counts the rows past the cutoff now in\n`rows_past_cutoff`; a save skips that scan and returns null. The\ndry run also returns a `binding_token` for a non-null setting. Pass\nit back on save to reject a changed column or setting with 409.\nA save without the token binds the current column. Dataset editing\ncan be off when the owner sets retention.",
         "operationId": "set_dataset_retention_datasets__dataset_id__retention__put",
         "parameters": [
           {

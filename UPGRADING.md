@@ -495,10 +495,12 @@ column and days in **Retention**, then choose **Save** to resume or **Turn
 off** to discard the setting. Review the count of expired rows before
 confirming a save. Rows can accumulate while retention is paused.
 
-A managed replacement or previous-version restore carries an active policy
-forward when the new table keeps the column name and base type. A table or
-column replaced outside GeoLens requires a new save. For logical database
-restores, see [the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
+A managed re-upload or refresh carries an active policy forward when the
+new table keeps the column name and base type. Restoring a previous version
+pauses retention because someone could have changed the archived table.
+Check the date column and save again after a restore or a table or column
+replacement outside GeoLens. For logical database restores, see
+[the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
 
 ## Accounts whose names differ only in case
 

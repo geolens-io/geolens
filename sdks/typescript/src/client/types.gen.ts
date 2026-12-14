@@ -5317,6 +5317,10 @@ export type DatasetRetention = {
 export type DatasetRetentionResponse = {
     retention: DatasetRetention | null;
     /**
+     * Binding Token
+     */
+    binding_token?: string | null;
+    /**
      * Rows Past Cutoff
      *
      * On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -5333,10 +5337,14 @@ export type DatasetRetentionResponse = {
 /**
  * DatasetRetentionUpdate
  *
- * The retention setting to store; null turns retention off.
+ * Send a dry run's optional binding_token to save only the previewed column and window.
  */
 export type DatasetRetentionUpdate = {
     retention: DatasetRetention | null;
+    /**
+     * Binding Token
+     */
+    binding_token?: string | null;
 };
 
 /**

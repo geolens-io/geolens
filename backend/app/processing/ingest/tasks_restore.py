@@ -254,9 +254,10 @@ class _RestorePreviousVersion:
         }
         for col in self.measurement.metadata.get("column_info") or []:
             col["source_name"] = source_names.get(col["name"])
-        # Restore keeps the current attribute metadata, titles and code labels alike.
+        # A kept table can change while archived. Its version records no
+        # retention column identity, so it cannot inherit the current binding.
         schema_diff = await catalog_projection.project(
-            session, dataset, self.measurement, field_labels=None, table_replaced=True
+            session, dataset, self.measurement, field_labels=None
         )
         # A replacement keeps a plain view as it keeps a table, so the
         # relation restored can be a view whose gid repeats.

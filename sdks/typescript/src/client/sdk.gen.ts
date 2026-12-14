@@ -3362,8 +3362,10 @@ export const createDatasetRelationshipDatasetsDatasetIdRelationshipsPost = <Thro
  * cutoff, in batches, so a large backlog can take several runs; rows where
  * it is null are kept. A dry run counts the rows past the cutoff now in
  * `rows_past_cutoff`; a save skips that scan and returns null. The
- * instance's dataset editing switch does not apply: this is the owner's
- * setting, not an edit.
+ * dry run also returns a `binding_token` for a non-null setting. Pass
+ * it back on save to reject a changed column or setting with 409.
+ * A save without the token binds the current column. Dataset editing
+ * can be off when the owner sets retention.
  */
 export const setDatasetRetentionDatasetsDatasetIdRetentionPut = <ThrowOnError extends boolean = false>(options: Options<SetDatasetRetentionDatasetsDatasetIdRetentionPutData, ThrowOnError>): RequestResult<SetDatasetRetentionDatasetsDatasetIdRetentionPutResponses, SetDatasetRetentionDatasetsDatasetIdRetentionPutErrors, ThrowOnError> => (options.client ?? client).put<SetDatasetRetentionDatasetsDatasetIdRetentionPutResponses, SetDatasetRetentionDatasetsDatasetIdRetentionPutErrors, ThrowOnError>({
     security: [

@@ -392,13 +392,13 @@ class DatasetRetention(BaseModel):
 
 
 class DatasetRetentionUpdate(BaseModel):
-    """The retention setting to store; null turns retention off."""
+    """Send a dry run's optional binding_token to save only the previewed column and window."""
 
     retention: DatasetRetention | None
+    binding_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
-class DatasetRetentionResponse(BaseModel):
-    retention: DatasetRetention | None
+class DatasetRetentionResponse(DatasetRetentionUpdate):
     rows_past_cutoff: int | None = Field(
         description=(
             "On a dry run, rows currently older than the cutoff, 0 when off. "

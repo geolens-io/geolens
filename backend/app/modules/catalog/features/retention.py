@@ -357,8 +357,6 @@ async def _window(
     )
     loss = retention_identity_loss(stored_identity(dataset), identity)
     if loss is not None or identity is None:
-        if await relation_kind_refusal(session, dataset.table_name) is not None:
-            raise _BatchStale("table_or_column_changed")
         logger.warning(
             "dataset_retention_column_unusable",
             dataset_id=str(dataset_id),
@@ -379,7 +377,7 @@ async def _window(
 async def _hold_live_window(session: AsyncSession, window: _Window) -> None:
     """Recheck the identity and delete restrictions under a lock that blocks DDL."""
     if await relation_kind_refusal(session, window.table_name) is not None:
-        raise _BatchStale("table_or_column_changed")
+        raise _ColumnUnusable
     quoted = get_catalog_port().quote_table(window.table_name)
     try:
         async with worker_lock_budget(session):
@@ -388,12 +386,12 @@ async def _hold_live_window(session: AsyncSession, window: _Window) -> None:
     except DBAPIError as exc:
         if sqlstate(exc) != WRONG_OBJECT_TYPE:
             raise
-        raise _BatchStale("table_or_column_changed") from exc
+        raise _ColumnUnusable from exc
     identity = await live_identity(session, window.table_name, window.column)
-    if await unsupported_table(session, window.table_name) is not None:
-        raise _BatchStale("table_or_column_changed")
     if identity != window.identity:
         raise _ColumnUnusable
+    if await unsupported_table(session, window.table_name) is not None:
+        raise _BatchStale("table_or_column_changed")
 
 
 async def _delete_batch(
@@ -543,7 +541,7 @@ async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
     """Pause a lost setting and audit it in the same transaction.
 
     Hold the data table before the catalog rows and judge the setting again
-    in case someone saved a new one. Skip absent and non-table relations.
+    in case someone saved a new one. Leave a missing relation for a later run.
     """
     from app.core.db import async_session
 
@@ -552,11 +550,13 @@ async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
         if dataset is None or dataset.retention_column is None:
             return None
         table_name = dataset.table_name
-        # Before the hold, which raises on a missing table.
-        if await relation_kind_refusal(session, table_name) is not None:
+        facts = await _relation_facts(session, table_name)
+        if facts is None:
             return None
-        async with worker_lock_budget(session):
-            await held_table_oid(session, table_name)
+        # Never read through a replacement view or a foreign table to pause a rule.
+        if facts.kind == "r":
+            async with worker_lock_budget(session):
+                await held_table_oid(session, table_name)
         await lock_catalog_rows(
             session,
             dataset_cls=Dataset,
@@ -571,13 +571,21 @@ async def _turn_off_lost_retention(dataset_id: uuid.UUID) -> str | None:
             or stored.table_name != table_name
             or stored.retention_column is None
             or not _has_features(stored.record_type, stored.geometry_type)
-            or await relation_kind_refusal(session, table_name) is not None
         ):
             return None
-        reason = retention_identity_loss(
-            stored_identity(stored),
-            await live_identity(session, table_name, stored.retention_column),
-        )
+        current = await _relation_facts(session, table_name)
+        if current is None:
+            return None
+        if current.kind != "r":
+            reason = "retention_table_replaced"
+        elif facts.kind != "r":
+            # A table returned while we waited. Retry with its lock next run.
+            return None
+        else:
+            reason = retention_identity_loss(
+                stored_identity(stored),
+                await live_identity(session, table_name, stored.retention_column),
+            )
         if reason is None:
             return None
         await session.execute(

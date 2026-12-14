@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import date, datetime, time, timezone
 
@@ -40,6 +41,19 @@ from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 router = APIRouter(
     prefix="/datasets", tags=["Datasets"], responses=ERROR_RESPONSES_WRITE
 )
+
+
+def _binding_token(
+    dataset_id: uuid.UUID,
+    retention: DatasetRetention,
+    identity: RetentionColumnIdentity,
+) -> str:
+    """Fingerprint the previewed setting and its physical column, independent of the cutoff."""
+    binding = (
+        f"{dataset_id}:{retention.column}:{retention.days}:"
+        f"{identity.table_oid}:{identity.attnum}:{identity.type_name}"
+    )
+    return hashlib.sha256(binding.encode()).hexdigest()
 
 
 def _as_instant(cutoff: datetime | date) -> datetime:
@@ -110,8 +124,10 @@ async def set_dataset_retention(
     cutoff, in batches, so a large backlog can take several runs; rows where
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
-    instance's dataset editing switch does not apply: this is the owner's
-    setting, not an edit.
+    dry run also returns a `binding_token` for a non-null setting. Pass
+    it back on save to reject a changed column or setting with 409.
+    A save without the token binds the current column. Dataset editing
+    can be off when the owner sets retention.
     """
     dataset = await get_dataset(db, dataset_id)
     if dataset is None:
@@ -124,12 +140,14 @@ async def set_dataset_retention(
     rows_past_cutoff = 0 if dry_run else None
     cutoff = None
     identity = None
+    binding_token = None
     if retention is not None:
         await _hold_qualifying_table(db, dataset)
 
     if dry_run:
         if retention is not None:
-            cutoff, _ = await _locked_cutoff(db, dataset, retention)
+            cutoff, identity = await _locked_cutoff(db, dataset, retention)
+            binding_token = _binding_token(dataset_id, retention, identity)
             rows_past_cutoff = await count_rows_past(
                 db, dataset.table_name, retention.column, cutoff
             )
@@ -137,10 +155,19 @@ async def set_dataset_retention(
         await lock_dataset_rows_for_write(db, dataset)
         if retention is not None:
             cutoff, identity = await _locked_cutoff(db, dataset, retention)
-        # Every column, from the request and the held table: the instance
-        # predates the lock, so assigning to it would write only what
-        # differs from a stale value. The stamp ties the setting to the
-        # column it was saved on; clearing removes it with the setting.
+            if body.binding_token is not None and body.binding_token != _binding_token(
+                dataset_id, retention, identity
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=refusal_detail(
+                        RetentionRefused(
+                            "The retention column or setting changed. Preview it again before saving.",
+                            code="retention_preview_changed",
+                        )
+                    ),
+                )
+        # Assign every field explicitly because the loaded instance predates the lock.
         stored = await db.execute(
             update(Dataset)
             .where(Dataset.id == dataset_id)
@@ -175,7 +202,7 @@ async def set_dataset_retention(
                 action="metadata.edit",
                 resource_type="dataset",
                 resource_id=dataset_id,
-                details=body.model_dump(mode="json"),
+                details=body.model_dump(mode="json", exclude={"binding_token"}),
                 ip_address=request.client.host if request.client else None,
             ),
         )
@@ -184,6 +211,7 @@ async def set_dataset_retention(
 
     return DatasetRetentionResponse(
         retention=retention,
+        binding_token=binding_token,
         rows_past_cutoff=rows_past_cutoff,
         cutoff=_as_instant(cutoff) if cutoff is not None else None,
     )

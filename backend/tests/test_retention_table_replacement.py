@@ -1,21 +1,17 @@
-"""Retention survives a publication that installs a new table.
-
-A re-upload and a restore both install a table whose columns are numbered
-afresh, so the retention stamp from the old table cannot be compared with
-the new table's attnum: the setting is judged on the measurement and
-restamped on the installed column. Each test puts ``seen_at`` at a
-different attnum in the installed table, so judging the old stamp against
-it would turn retention off.
-"""
+"""A managed re-upload can transfer a policy. A kept version lacks a saved column identity."""
 
 import contextlib
 import json
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import text
 
+from app.modules.catalog.features.retention import prune_expired_rows
 from tests.test_previous_version_2590 import (
+    _kept,
+    _names,
     _cleanup,
     _job_status,
     _queue,
@@ -206,29 +202,33 @@ async def test_a_reupload_keeps_retention_and_restamps_it(test_db_session):
         await _cleanup(session, dataset)
 
 
-async def test_a_restore_keeps_retention_and_restamps_it(
-    client, admin_auth_header, test_db_session
+@pytest.mark.parametrize("replace_column", [False, True])
+async def test_a_restore_pauses_retention_until_the_restored_column_is_confirmed(
+    client, admin_auth_header, test_db_session, replace_column
 ):
-    """Restoring the kept version installs its table again, where
-    ``seen_at`` carries the attnum it had before the re-upload; retention
-    stays on and is restamped with that attnum, not the re-upload's."""
     session = test_db_session
-    admin_id, dataset, stamped = await _seed_with_retention(session)
+    admin_id, dataset, _ = await _seed_with_retention(session)
     try:
         await _reupload(session, dataset, admin_id)
-        reuploaded = await _attnum(session, dataset.table_name)
-        assert reuploaded != stamped
-        assert (await _retention(session, dataset.id))[2] == reuploaded
+        kept = (await _kept(session, dataset.id))[1]
+        if replace_column:
+            await session.execute(
+                text(f'ALTER TABLE data."{kept}" DROP COLUMN seen_at')
+            )
+            await session.execute(
+                text(
+                    f'ALTER TABLE data."{kept}" ADD COLUMN seen_at timestamptz '
+                    "DEFAULT '2000-01-01 00:00:00+00'"
+                )
+            )
         await session.commit()
-
         await _restore(client, admin_auth_header, session, dataset, 1)
 
-        assert await _attnum(session, dataset.table_name) == stamped
-        assert await _retention(session, dataset.id) == (
-            "seen_at",
-            30,
-            stamped,
-            "timestamp with time zone",
-        )
+        now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        assert dataset.id not in await prune_expired_rows(now=now)
+        assert await _names(session, dataset.table_name) == ["New York"]
+        detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+        assert detail.json()["retention"] is None
+        assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
     finally:
         await _cleanup(session, dataset)

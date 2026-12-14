@@ -1179,7 +1179,8 @@ class TestRace:
                 assert await retention.prune_expired_rows(now=NOW) == {}
             events = [entry["event"] for entry in logs]
             assert "dataset_retention_failed" not in events
-            assert "dataset_retention_batch_rolled_back" in events
+            assert "dataset_retention_turned_off" in events
+            assert await _stored_setting(test_db_session, dataset.id) == (None, None)
             await self._assert_untouched(test_db_session, dataset, dataset.id)
         finally:
             await _drop_view(test_db_session, view)
@@ -1817,10 +1818,10 @@ class TestLostColumn:
 
         assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
 
-    async def test_a_view_without_the_column_leaves_retention_on(
+    async def test_a_view_without_the_column_pauses_retention(
         self, seed, test_db_session
     ):
-        """Only a plain table is judged; a dataset reading a view keeps its setting."""
+        """A view is a replacement even when it does not expose the old column."""
         session = test_db_session
         dataset = await self._registered_layer(seed, session)
         view = await _point_dataset_at_a_view(
@@ -1828,16 +1829,17 @@ class TestLostColumn:
         )
         try:
             assert dataset.id not in await retention.prune_expired_rows(now=NOW)
-            assert await retention._turn_off_lost_retention(dataset.id) is None
-            assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
-            assert await _retention_clears(session, dataset.id) == []
+            assert await _stored_setting(session, dataset.id) == (None, None)
+            assert await _retention_clears(session, dataset.id) == [
+                _cleared("retention_table_replaced")
+            ]
         finally:
             await _drop_view(session, view)
 
-    async def test_a_table_turned_into_a_view_before_the_hold_is_not_judged(
+    async def test_a_table_turned_into_a_view_before_the_hold_pauses_retention(
         self, seed, test_db_session, monkeypatch
     ):
-        """The relation is judged as held: a view that took the table's name after the first look keeps the setting."""
+        """Check the replacement again after waiting for the table."""
         session = test_db_session
         dataset = await self._registered_layer(seed, session)
         table = dataset.table_name
@@ -1857,9 +1859,14 @@ class TestLostColumn:
         )
 
         try:
-            assert await retention._turn_off_lost_retention(dataset.id) is None
-            assert await _stored_setting(session, dataset.id) == ("seen_at", 30)
-            assert await _retention_clears(session, dataset.id) == []
+            assert (
+                await retention._turn_off_lost_retention(dataset.id)
+                == "retention_table_replaced"
+            )
+            assert await _stored_setting(session, dataset.id) == (None, None)
+            assert await _retention_clears(session, dataset.id) == [
+                _cleared("retention_table_replaced")
+            ]
         finally:
             await session.rollback()
             await _commit_elsewhere(f"DROP VIEW data.{table}", {})
@@ -1940,6 +1947,53 @@ class TestColumnIdentity:
         assert await _retention_clears(session, dataset.id) == [
             _cleared("retention_column_replaced")
         ]
+
+    async def test_a_recreated_column_invalidates_a_preview_before_resume(
+        self, client, admin_auth_header, seed, test_db_session
+    ):
+        session = test_db_session
+        dataset = await seed(
+            created_by=await get_user_id(session, "admin"),
+            rows=[{"name": "old", "seen_at": self._OLD}],
+        )
+        await self._save(client, admin_auth_header, dataset.id)
+        await self._recreate_seen_at(session, dataset)
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+        setting = {"column": "seen_at", "days": 30}
+        url = f"/datasets/{dataset.id}/retention/"
+        preview = await client.put(
+            url + "?dry_run=true",
+            json={"retention": setting},
+            headers=admin_auth_header,
+        )
+        assert preview.status_code == 200
+        await self._recreate_seen_at(session, dataset)
+        response = await client.put(
+            url,
+            json={
+                "retention": setting,
+                "binding_token": preview.json()["binding_token"],
+            },
+            headers=admin_auth_header,
+        )
+        assert response.status_code == 409
+        assert _refusal_code(response) == "retention_preview_changed"
+        assert dataset.id not in await retention.prune_expired_rows(now=NOW)
+        assert await _names(session, dataset) == {"old"}
+        detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+        assert detail.json()["paused_retention"] == setting
+        fresh = await client.put(
+            url + "?dry_run=true",
+            json={"retention": setting},
+            headers=admin_auth_header,
+        )
+        response = await client.put(
+            url,
+            json={"retention": setting, "binding_token": fresh.json()["binding_token"]},
+            headers=admin_auth_header,
+        )
+        assert response.status_code == 200
+        assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
 
     async def test_a_column_retyped_to_another_temporal_type_turns_retention_off(
         self, client: AsyncClient, admin_auth_header, seed, test_db_session
@@ -2308,7 +2362,8 @@ class TestRelationShape:
                 assert await retention.prune_expired_rows(now=NOW) == {}
             events = [entry["event"] for entry in logs]
             assert "dataset_retention_failed" not in events
-            assert "dataset_retention_batch_rolled_back" in events
+            assert "dataset_retention_turned_off" in events
+            assert await _stored_setting(test_db_session, dataset.id) == (None, None)
             assert await _names(test_db_session, dataset) == {"old", "recent"}
         finally:
             if kind == "foreign-table":
