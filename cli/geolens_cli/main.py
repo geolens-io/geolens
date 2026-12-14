@@ -448,12 +448,19 @@ def _fail_manifest_apply(
 
 
 def _cancel_manifest_uploads(
-    state: "AppState", client: Any, job_ids: list[Any]
+    state: "AppState",
+    client: Any,
+    job_ids: list[Any],
+    *,
+    cancelled: list[Any] | None = None,
 ) -> tuple[list[Any], list[Any]]:
-    """Cancel uploads nothing will use, and say which. Returns (cancelled, failed)."""
-    if not job_ids:
-        return [], []
-    cancelled, failed = _manifest_upload.cancel_uploads(client, job_ids)
+    """Record each confirmed cancellation, even if a later request is interrupted."""
+    if cancelled is None:
+        cancelled = []
+    failed = []
+    for job_id in job_ids:
+        ok = _manifest_upload.cancel_upload(client=client, job_id=job_id)
+        (cancelled if ok else failed).append(job_id)
     if failed and not state.json_mode:
         state.output.warn(
             "Could not cancel unused upload(s): "
@@ -694,9 +701,7 @@ def apply_manifest_command(
                     )
         except typer.Exit as exc:
             followup_failure = int(exc.exit_code or EXIT_GENERIC)
-        except (ValueError, KeyError):
-            # The SDK can fail to decode the job response before returning
-            # its HTTP status. The manifest is already accepted.
+        except Exception:  # broad: an SDK decode failure must not discard an accepted share link
             followup_failure = EXIT_SERVER
         except KeyboardInterrupt:
             followup_failure = 130
@@ -707,7 +712,18 @@ def apply_manifest_command(
         unused, kept = _manifest_upload.sort_uploads(
             response, created_uploads, upload_owners, dry_run=dry_run
         )
-        cancelled, uncancelled = _cancel_manifest_uploads(state, active_client, unused)
+        try:
+            _, uncancelled = _cancel_manifest_uploads(
+                state, active_client, unused, cancelled=cancelled
+            )
+        except KeyboardInterrupt:
+            stage, followup_failure = "cleanup", 130
+            uncancelled = [job_id for job_id in unused if job_id not in cancelled]
+            if not state.json_mode:
+                state.output.warn(
+                    "Unconfirmed upload cancellations: "
+                    + ", ".join(str(job_id) for job_id in uncancelled)
+                )
         if kept and not state.json_mode:
             state.output.warn(
                 "Kept upload(s) the server may still be using; check their "
@@ -727,7 +743,11 @@ def apply_manifest_command(
             ok=False, failed_stage=stage, exit_code=followup_failure, error=reason
         )
         if not state.json_mode:
-            step = "job wait" if stage == "wait" else "deferred map retry"
+            step = {
+                "wait": "job wait",
+                "deferred_maps": "deferred map retry",
+                "cleanup": "upload cleanup",
+            }[stage]
             state.output.info(
                 f"Manifest accepted. {reason} during {step}. "
                 "Save the share links and check these jobs before running apply again."

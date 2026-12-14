@@ -1116,20 +1116,15 @@ def test_apply_json_output_survives_a_network_failure_in_the_status_check(
             # ReadTimeout specifically -- see
             # _timing_out_client's comment above.
             raise httpx.ReadTimeout("stalled")
-        raise httpx.NetworkError("connection refused")
+        raise httpx.NetworkError("connection refused for https://geo.example/s/abc")
 
     sdk.client.httpx_client.post = flaky_then_refusing_post
 
     result = runner.invoke(app, ["--json", "apply", str(_remote_manifest_path())])
 
     assert result.exit_code == EXIT_NETWORK, result.output
-    # The absorbed NetworkError's own call_sdk() diagnostic
-    # ("Network error: ...") goes to STDERR regardless of --json (that
-    # side effect is unrelated to this fix and pre-dates it); CliRunner
-    # merges stdout+stderr into .output, so filter for the JSON-shaped
-    # line specifically rather than asserting the merged stream has
-    # exactly one line -- a real --json consumer only reads stdout,
-    # where there IS exactly one line.
+    assert "https://geo.example/s/abc" not in result.stderr
+    # The runner combines both streams, while a script reads stdout alone.
     json_lines = [
         line
         for line in result.output.strip().splitlines()

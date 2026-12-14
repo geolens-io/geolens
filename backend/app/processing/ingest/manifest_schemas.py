@@ -840,10 +840,6 @@ class ManifestApplyEntryResult(BaseModel):
             "running (`A099`, `dataset_busy`)."
         ),
     )
-    unused_upload_id: uuid.UUID | None = Field(
-        default=None,
-        description="Staged upload this entry did not use and the caller can cancel.",
-    )
     dataset_id: uuid.UUID | None = None
     run_id: uuid.UUID | None = Field(
         default=None,
@@ -895,6 +891,10 @@ class ManifestApplyEntryResult(BaseModel):
             "job has ended, so accept its `run_id` instead. Left out in "
             "manifest version 1."
         ),
+    )
+    unused_upload_id: uuid.UUID | None = Field(
+        default=None,
+        description="Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-upload, which checks it is still unclaimed.",
     )
 
     # Set when the entry matched a job still queued or running, or a held

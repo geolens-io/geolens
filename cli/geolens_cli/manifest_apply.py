@@ -585,17 +585,21 @@ def retry_deferred_maps(
             again = post_manifest_apply(client, request, timeout=timeout)
             final = {
                 str(m.get("map_key")): m
-                for m in again.get("maps") or []
-                if isinstance(m, Mapping)
+                for m in _map_results(again)
+                if str(m.get("map_key")) in keys
             }
-        except (ManifestApplyRequestError, ManifestApplyTimeout) as exc:
-            failure = exc.exit_code
-            reason = f"retry failed: {exc}"
-        except typer.Exit as exc:
+            if any(m["key"] not in final for m in to_send):
+                failure = EXIT_SERVER
+        except (ManifestApplyRequestError, ManifestApplyTimeout, typer.Exit) as exc:
             failure = int(exc.exit_code or EXIT_GENERIC)
-            reason = "retry failed: the request did not complete"
         if failure:
-            reasons.update({str(m["key"]): reason for m in to_send})
+            # Server error text can echo a link from the accepted report.
+            reasons.update(
+                {
+                    str(m["key"]): "retry failed: the request did not complete"
+                    for m in to_send
+                }
+            )
     merged["maps"] = [
         _with_retry_outcome(m, final, reasons) for m in response.get("maps") or []
     ]

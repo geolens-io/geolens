@@ -29,7 +29,10 @@ from app.processing.ingest.manifest_reservation import (
     bind_reservation_to_staged_source,
     claim_upload,
 )
-from app.processing.ingest.manifest_schemas import ManifestApplyRequest
+from app.processing.ingest.manifest_schemas import (
+    ManifestApplyEntryResult,
+    ManifestApplyRequest,
+)
 from app.processing.ingest.manifest_service import apply_manifest
 from app.processing.ingest.manifest_sources import (
     UPLOAD_SOURCE_UNAVAILABLE,
@@ -337,6 +340,64 @@ class TestApply:
         assert result["queued"] == 0
         job = await _row(test_db_session, again)
         assert (job.status, job.user_metadata) == ("pending", untouched)
+
+        # A second apply can claim the upload before the first caller cleans up.
+        claimed = await _apply(
+            client,
+            editor_auth_header,
+            _manifest(_entry("other-key", again, _checksum(_ORIGINAL))),
+        )
+        assert claimed["queued"] == 1
+        cleanup = await client.post(
+            f"/jobs/{again}/cancel-upload", headers=editor_auth_header
+        )
+        assert cleanup.status_code == 409
+        job = await _row(test_db_session, again)
+        assert job.status == "pending"
+        assert job.user_metadata["manifest_key"] == "other-key"
+        assert Path(job.file_path).exists()
+
+    async def test_cleanup_refuses_a_dispatch_after_authorization(
+        self, client, admin_auth_header, test_db_session, monkeypatch
+    ):
+        from app.platform.jobs import router
+        from app.platform.jobs.models import commit_attempted_marker
+
+        job_id = await _upload(client, admin_auth_header)
+        authorize = router._may_cancel_job
+
+        async def dispatch(request, db, user, job):
+            result = await authorize(request, db, user, job)
+            await test_db_session.execute(
+                update(IngestJob)
+                .where(IngestJob.id == job_id)
+                .values(user_metadata=commit_attempted_marker())
+            )
+            await test_db_session.commit()
+            return result
+
+        monkeypatch.setattr(router, "_may_cancel_job", dispatch)
+        response = await client.post(
+            f"/jobs/{job_id}/cancel-upload", headers=admin_auth_header
+        )
+        assert response.status_code == 409
+        job = await _row(test_db_session, job_id)
+        assert job.status == "pending"
+        assert job.user_metadata[COMMIT_ATTEMPTED_METADATA_KEY]
+        assert Path(job.file_path).exists()
+
+    async def test_cleanup_is_limited_to_the_upload_owner(
+        self, client, admin_auth_header, editor_auth_header, test_db_session
+    ):
+        job_id = await _upload(client, editor_auth_header)
+        route = f"/jobs/{job_id}/cancel-upload"
+        denied = await client.post(route, headers=admin_auth_header)
+        assert denied.status_code == 404
+        assert (await _row(test_db_session, job_id)).status == "pending"
+        cleaned = await client.post(route, headers=editor_auth_header)
+        assert cleaned.status_code == 200
+        assert cleaned.json()["status"] == "cancelled"
+        assert (await _row(test_db_session, job_id)).status == "cancelled"
 
     async def test_replaying_an_applied_upload_says_so_without_cancel_advice(
         self, client: AsyncClient, editor_auth_header, test_db_session, clean_tables
@@ -766,6 +827,22 @@ _A_JOB_ID = "5abc97a9-55d1-4ff1-add7-71bf5f8cec14"
 
 
 class TestSchema:
+    def test_optional_result_fields_keep_python_sdk_positional_order(self):
+        schema = ManifestApplyEntryResult.model_json_schema(mode="serialization")
+        fields = [key for key in schema["properties"] if key not in schema["required"]]
+        assert fields[:10] == [
+            "job_id",
+            "dataset_id",
+            "run_id",
+            "review_reasons",
+            "errors",
+            "messages",
+            "visibility",
+            "links",
+            "groups",
+            "job_pending",
+        ]
+
     def _payload(self, **changes) -> dict:
         payload = _manifest(_entry("schema", uuid.uuid4(), _checksum(_ORIGINAL)))
         payload.update(changes)

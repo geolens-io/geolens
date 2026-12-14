@@ -162,6 +162,7 @@ _PUBLISH_KEY_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/ingest/commit-fan-out/{job_id}"),
         ("POST", "/ingest/manifest/apply"),
         ("POST", "/jobs/{job_id}/cancel"),
+        ("POST", "/jobs/{job_id}/cancel-upload"),
         ("POST", "/jobs/{job_id}/retry"),
         ("PATCH", "/datasets/{dataset_id}"),
         ("PATCH", "/datasets/{dataset_id}/attributes/{attribute_id}/"),

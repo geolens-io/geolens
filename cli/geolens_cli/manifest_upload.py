@@ -247,20 +247,15 @@ def sort_uploads(
     return cancel, keep
 
 
-def cancel_uploads(client: Any, job_ids: list[UUID]) -> tuple[list[UUID], list[UUID]]:
-    """Cancel unused uploads. Returns (cancelled, failed); never raises."""
-
-    from geolens.api.admin import cancel_job_jobs_job_id_cancel_post as _cancel
-
-    cancelled: list[UUID] = []
-    failed: list[UUID] = []
-    for job_id in job_ids:
-        try:
-            response = call_sdk(_cancel.sync_detailed, client=client, job_id=job_id)
-            ok = int(response.status_code) == 200
-        except (
-            Exception
-        ):  # broad: cleanup is best-effort and must not change the apply outcome
-            ok = False
-        (cancelled if ok else failed).append(job_id)
-    return cancelled, failed
+def cancel_upload(*, client: Any, job_id: UUID) -> bool:
+    """Cancel only an upload that the server confirms is still unclaimed."""
+    # An older server ignores unknown query parameters on /cancel. A separate
+    # route lets it refuse cleanup without risking a job another apply claimed.
+    try:
+        response = client.get_httpx_client().post(f"/jobs/{job_id}/cancel-upload")
+        if response.status_code != 200:
+            return False
+        body = response.json()
+        return body.get("status") == "cancelled" and body.get("id") == str(job_id)
+    except Exception:  # broad: cleanup is best-effort and errors may contain links
+        return False

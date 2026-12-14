@@ -78,7 +78,9 @@ and releases use semantic versioning.
   them once. JSON reports include `failed_stage` and `exit_code`.
 - `POST /api/ingest/manifest/apply` identifies a spare upload by
   `unused_upload_id` when a dataset is unchanged or only its sharing changes.
-  The CLI cancels that upload and lists uncertain ones under `kept_uploads`.
+  The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
+  while it remains unclaimed. Older servers leave the upload in place.
+  Check `uncancelled_uploads` if cleanup fails or you interrupt it.
 - MCP can now estimate up to nine Jenks classes from column quantiles.
   `add_layer` and `update_layer_style` report the requested and effective
   counts and explain any reduction. The column stats endpoint accepts an

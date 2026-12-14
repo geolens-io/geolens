@@ -1113,6 +1113,18 @@ def _is_lock_conflict(exc: DBAPIError) -> bool:
     return is_lock_conflict(exc)
 
 
+async def _job_for_cancel(
+    db: AsyncSession, job_id: uuid.UUID, user: Identity
+) -> IngestJob:
+    job = await db.scalar(select(IngestJob).where(IngestJob.id == job_id))
+    # An admin may have committed the upload for the user who previewed it.
+    if job is None or (publication_owner(job) != user.id and is_publish_key(db)):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Job not found"
+        )
+    return job
+
+
 async def _may_cancel_job(
     request: Request,
     db: AsyncSession,
@@ -1185,31 +1197,49 @@ async def cancel_job(
     The job creator, a user with cross-user job permission, or anyone with
     write access to the job's dataset may cancel it.
     """
-    # Deferred by design to preserve the platform -> modules layer boundary.
-    from app.modules.audit.service import AuditEvent, audit_emit
-
-    result = await db.execute(select(IngestJob).where(IngestJob.id == job_id))
-    job = result.scalar_one_or_none()
-
-    if job is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Job not found",
-        )
-
-    # A job publishes for the account that committed it, which an admin may
-    # have done for the user who previewed it.
-    owner = publication_owner(job)
-    if owner != user.id and is_publish_key(db):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Job not found",
-        )
+    job = await _job_for_cancel(db, job_id, user)
     if not await _may_cancel_job(request, db, user, job):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Job not found",
+            status_code=status.HTTP_404_NOT_FOUND, detail="Job not found"
         )
+    return await _cancel_job(job, request, user, db, upload_only=False)
+
+
+@router.post(
+    "/{job_id}/cancel-upload",
+    response_model=JobCancelResponse,
+    responses={409: CONFLICT_RESPONSE},
+    summary="Cancel an unclaimed upload",
+)
+async def cancel_upload(
+    job_id: uuid.UUID,
+    request: Request,
+    user: Identity = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> JobCancelResponse:
+    """Cancel the caller's pending upload only if it is still unclaimed.
+
+    Returns 409 if an import has taken the upload. Use this route for
+    automated cleanup after applying a manifest.
+    """
+    job = await _job_for_cancel(db, job_id, user)
+    if job.created_by != user.id or not await _may_cancel_job(request, db, user, job):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Job not found"
+        )
+    return await _cancel_job(job, request, user, db, upload_only=True)
+
+
+async def _cancel_job(
+    job: IngestJob,
+    request: Request,
+    user: Identity,
+    db: AsyncSession,
+    *,
+    upload_only: bool,
+) -> JobCancelResponse:
+    # Deferred by design to preserve the platform -> modules layer boundary.
+    from app.modules.audit.service import AuditEvent, audit_emit
 
     if job.status == "cancelled":
         return JobCancelResponse(
@@ -1229,7 +1259,21 @@ async def cancel_job(
     previous_attempt_id = job.attempt_id
     was_pending = job.status == "pending"
     try:
-        ended = await cancel(db, job, actor=user.id)
+        # A commit can dispatch the upload without changing the pending
+        # status or attempt id read during authorization.
+        if upload_only:
+            ended = await cancel(
+                db,
+                job,
+                actor=user.id,
+                require=(
+                    IngestJob.created_by == user.id,
+                    IngestJob.status == "pending",
+                    unclaimed_upload(),
+                ),
+            )
+        else:
+            ended = await cancel(db, job, actor=user.id)
         if ended.outcome is not Outcome.LANDED:
             # Another actor moved the row between the read and the CAS.
             # Report what it became; nothing was written.

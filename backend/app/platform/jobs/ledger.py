@@ -514,9 +514,16 @@ async def abort(
     return ended.outcome
 
 
-async def cancel(session: AsyncSession, job: IngestJob, *, actor: uuid.UUID) -> Ended:
+async def cancel(
+    session: AsyncSession,
+    job: IngestJob,
+    *,
+    actor: uuid.UUID,
+    require: Sequence[Any] = (),
+) -> Ended:
     """End a pending or running job at ``actor``'s request, fenced on its attempt.
 
+    The write checks any extra conditions in ``require`` under the job lock.
     Needs no proof that the work stopped. A worker's finalize fences on the
     same row, so once the cancel commits, a late swap matches nothing and
     rolls back. ``Ended.linked["run"]`` is the refresh run the cancel ended.
@@ -536,6 +543,7 @@ async def cancel(session: AsyncSession, job: IngestJob, *, actor: uuid.UUID) -> 
         expect=ACTIVE_STATUSES,
         transition="cancel",
         status="cancelled",
+        recheck=require,
         code=USER_CANCELLED_ERROR_CODE,
         reason=_CANCEL_REASON,
         actor=actor,

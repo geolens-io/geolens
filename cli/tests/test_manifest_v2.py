@@ -490,11 +490,9 @@ def cancels(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
 
     def fake_cancel(*, client: Any, job_id: UUID) -> Any:
         seen.append(job_id)
-        return SimpleNamespace(status_code=200)
+        return True
 
-    from geolens.api.admin import cancel_job_jobs_job_id_cancel_post as mod
-
-    monkeypatch.setattr(mod, "sync_detailed", fake_cancel)
+    monkeypatch.setattr("geolens_cli.manifest_upload.cancel_upload", fake_cancel)
     return seen
 
 
@@ -683,6 +681,135 @@ def test_failed_wait_preserves_the_accepted_job_and_public_link(
     else:
         assert "wait" in result.stdout.lower()
         assert str(JOB_ID) in result.stdout
+
+
+@pytest.mark.parametrize("json_mode", [True, False])
+@pytest.mark.parametrize(
+    ("failure", "exit_code"),
+    [
+        ("proxy", 4),
+        ("null", 5),
+        ("invalid_id", 5),
+        ("cleanup_interrupt", 130),
+        ("cleanup_network", 0),
+        ("cleanup_old_server", 0),
+        ("cleanup_claimed", 0),
+        ("cleanup_success", 0),
+    ],
+)
+def test_sdk_followup_preserves_one_accepted_report(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, failure, exit_code, json_mode
+):
+    import httpx
+    from geolens_cli._sdk_helpers import make_client
+
+    sdk = make_client("https://geo.example/api")
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    monkeypatch.setattr(
+        AppState, "active_instance", lambda _self: "https://geo.example"
+    )
+    cleanup = failure.startswith("cleanup_")
+    entry = (
+        _entry(action="update", job_id=str(UUID(int=5)), unused_upload_id=str(JOB_ID))
+        if cleanup
+        else _entry()
+    )
+    published = {**MAP_RESULT, "action": "create", "visibility": "public"}
+    share = published["links"]["share"]
+    requests = []
+
+    def serve(request):
+        requests.append((request.method, request.url.path))
+        if request.url.path.endswith("/manifest/apply"):
+            return httpx.Response(
+                200, json=_response(results=[entry], maps=[published])
+            )
+        if failure == "proxy":
+            raise httpx.ProxyError(share)
+        if failure == "invalid_id":
+            return httpx.Response(200, json={"id": 3})
+        if failure == "null":
+            return httpx.Response(503, content=b"null")
+        if failure == "cleanup_interrupt":
+            raise KeyboardInterrupt
+        if failure == "cleanup_network":
+            raise httpx.ConnectError(share)
+        if failure == "cleanup_success":
+            return httpx.Response(200, json={"id": str(JOB_ID), "status": "cancelled"})
+        return httpx.Response(409 if failure == "cleanup_claimed" else 404)
+
+    path = _write_manifest(tmp_path, _document_with_map())
+    args = ["--json"] if json_mode else []
+    args += ["apply"] if cleanup else ["apply", "--wait"]
+    with httpx.Client(
+        base_url="https://geo.example/api", transport=httpx.MockTransport(serve)
+    ) as transport:
+        sdk.client.set_httpx_client(transport)
+        result = runner.invoke(app, [*args, str(path)])
+
+    assert result.exit_code == exit_code
+    assert result.stdout.count(share) == 1
+    assert share not in result.stderr
+    assert requests == [
+        ("POST", "/api/ingest/manifest/apply"),
+        ("POST", f"/api/jobs/{JOB_ID}/cancel-upload")
+        if cleanup
+        else ("GET", f"/api/jobs/{JOB_ID}"),
+    ]
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["accepted"] and report["maps"] == [published]
+        if exit_code:
+            assert not report["ok"]
+            assert report["failed_stage"] == ("cleanup" if cleanup else "wait")
+        if cleanup:
+            key = (
+                "cancelled_uploads"
+                if failure == "cleanup_success"
+                else "uncancelled_uploads"
+            )
+            assert report[key] == [str(JOB_ID)]
+    elif cleanup:
+        assert str(JOB_ID) in result.output
+
+
+def test_interrupt_keeps_confirmed_cancellations_separate_from_unknown_ones(
+    runner, tmp_xdg_home, tmp_path, monkeypatch
+):
+    second = UUID(int=2)
+    ids = iter([JOB_ID, second])
+
+    def upload(client, path):
+        return SimpleNamespace(
+            status_code=201, parsed=SimpleNamespace(job_id=next(ids))
+        )
+
+    def cancel(*, client, job_id):
+        if job_id == second:
+            raise KeyboardInterrupt
+        return True
+
+    monkeypatch.setattr(publish_module, "upload_file", upload)
+    monkeypatch.setattr("geolens_cli.manifest_upload.cancel_upload", cancel)
+    results = [
+        _entry(
+            action="skip",
+            dataset_key=key,
+            job_id=str(UUID(int=7)),
+            unused_upload_id=str(job_id),
+        )
+        for key, job_id in [("roads", JOB_ID), ("rivers", second)]
+    ]
+    _install_sdk(monkeypatch, _response(results=results, maps=[MAP_RESULT]))
+    result = runner.invoke(
+        app, ["--json", "apply", str(_two_dataset_document(tmp_path))]
+    )
+
+    assert result.exit_code == 130
+    report = json.loads(result.stdout)
+    assert report["maps"] == [MAP_RESULT]
+    assert report["cancelled_uploads"] == [str(JOB_ID)]
+    assert report["uncancelled_uploads"] == [str(second)]
 
 
 def test_wait_resubmits_only_deferred_maps_and_reports_their_final_result(
@@ -905,11 +1032,9 @@ def test_the_refreshed_client_is_used_for_the_retry_and_the_cleanup(
 
     def fake_cancel(*, client: Any, job_id: UUID) -> Any:
         used.append(("cancel", client))
-        return SimpleNamespace(status_code=200)
+        return True
 
-    from geolens.api.admin import cancel_job_jobs_job_id_cancel_post as mod
-
-    monkeypatch.setattr(mod, "sync_detailed", fake_cancel)
+    monkeypatch.setattr("geolens_cli.manifest_upload.cancel_upload", fake_cancel)
     body = _response(
         maps=[A052_MAP],
         results=[
@@ -961,6 +1086,42 @@ def test_wait_for_apply_jobs_reports_a_refreshed_client(monkeypatch) -> None:
     )
 
     assert seen == [replacement]
+
+
+@pytest.mark.parametrize("failure", ["server", "extra_map"])
+def test_deferred_retry_neither_replaces_nor_echoes_an_existing_share(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, failure
+):
+    published = {**MAP_RESULT, "map_key": "already-published", "visibility": "public"}
+    share = published["links"]["share"]
+    first = _response(maps=[published, A052_MAP])
+
+    def post(posted):
+        def respond(**kwargs):
+            posted.append(kwargs["json"])
+            if len(posted) == 1:
+                return FakeResponse(200, first)
+            if failure == "server":
+                return FakeResponse(503, {"detail": share})
+            return FakeResponse(
+                200,
+                _response(
+                    results=[],
+                    maps=[{**published, "links": None}, {**FINAL_MAP, "links": None}],
+                ),
+            )
+
+        return respond
+
+    _, posted = _wait_setup(monkeypatch, [first], post=post)
+    path = _write_manifest(tmp_path, _document_with_map())
+    result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
+
+    assert result.exit_code == (5 if failure == "server" else 0)
+    assert len(posted) == 2
+    assert result.stdout.count(share) == 1
+    assert share not in result.stderr
+    assert json.loads(result.stdout)["maps"][0] == published
 
 
 def test_a_failed_retry_keeps_the_first_results_cleans_up_and_exits_with_its_code(
@@ -1287,10 +1448,8 @@ def test_json_reports_a_422_refusal_with_the_cancelled_uploads(
 def test_an_upload_that_could_not_be_cancelled_is_reported_apart(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
 ) -> None:
-    from geolens.api.admin import cancel_job_jobs_job_id_cancel_post as mod
-
     monkeypatch.setattr(
-        mod, "sync_detailed", lambda *, client, job_id: SimpleNamespace(status_code=500)
+        "geolens_cli.manifest_upload.cancel_upload", lambda **kwargs: False
     )
     _install_sdk(monkeypatch, _response(dry_run=True))
     path = _write_manifest(tmp_path, _v2_document())

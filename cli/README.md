@@ -24,7 +24,9 @@ The CLI wraps the [`geolens`](https://pypi.org/project/geolens/) Python SDK pack
 
 If `geolens apply --wait` stops after the server accepts a manifest, save the share links from stdout. The server returns each new link only once. Check the job IDs before retrying. Jobs can keep running after you interrupt the CLI.
 
-With `--json`, the partial report has `accepted: true`, `ok: false`, `failed_stage` and `exit_code`. The CLI cancels unused uploads after a sharing change or an unchanged import. If the server cannot confirm whether it used an upload, check `kept_uploads` before cancelling it yourself.
+With `--json`, the partial report has `accepted: true`, `ok: false`, `failed_stage` and `exit_code`. Interrupting upload cleanup sets `failed_stage` to `cleanup`.
+
+After a sharing change or an unchanged import, the CLI asks the server to cancel spare uploads. The server checks that each upload is still unclaimed. The report lists uploads the server may still need under `kept_uploads`. Check `uncancelled_uploads` for cleanup requests an older server could not handle or whose outcome is unknown. Check each job before cancelling it yourself.
 
 ## Migrate from ArcGIS
 

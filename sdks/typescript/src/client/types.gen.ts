@@ -7476,7 +7476,7 @@ export type InfrastructureResponse = {
 /**
  * JobCancelResponse
  *
- * Outcome of ``POST /jobs/{id}/cancel``.
+ * Outcome of cancelling a job or an unclaimed upload.
  *
  * ``run_id`` is the ``dataset_refresh_runs`` row this cancel finalized, when
  * the job had one bound (refreshes and reuploads do; plain imports don't).
@@ -8037,12 +8037,6 @@ export type ManifestApplyEntryResult = {
      */
     job_id?: string | null;
     /**
-     * Unused Upload Id
-     *
-     * Staged upload this entry did not use and the caller can cancel.
-     */
-    unused_upload_id?: string | null;
-    /**
      * Dataset Id
      */
     dataset_id?: string | null;
@@ -8094,6 +8088,12 @@ export type ManifestApplyEntryResult = {
      * True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.
      */
     job_pending?: boolean | null;
+    /**
+     * Unused Upload Id
+     *
+     * Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-upload, which checks it is still unclaimed.
+     */
+    unused_upload_id?: string | null;
 };
 
 /**
@@ -29415,6 +29415,68 @@ export type CancelJobJobsJobIdCancelPostResponses = {
 };
 
 export type CancelJobJobsJobIdCancelPostResponse = CancelJobJobsJobIdCancelPostResponses[keyof CancelJobJobsJobIdCancelPostResponses];
+
+export type CancelUploadJobsJobIdCancelUploadPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/jobs/{job_id}/cancel-upload';
+};
+
+export type CancelUploadJobsJobIdCancelUploadPostErrors = {
+    /**
+     * Bad request — invalid query parameters or payload
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Conflict — resource state prevents the operation
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type CancelUploadJobsJobIdCancelUploadPostError = CancelUploadJobsJobIdCancelUploadPostErrors[keyof CancelUploadJobsJobIdCancelUploadPostErrors];
+
+export type CancelUploadJobsJobIdCancelUploadPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobCancelResponse;
+};
+
+export type CancelUploadJobsJobIdCancelUploadPostResponse = CancelUploadJobsJobIdCancelUploadPostResponses[keyof CancelUploadJobsJobIdCancelUploadPostResponses];
 
 export type RetryJobJobsJobIdRetryPostData = {
     body?: never;
