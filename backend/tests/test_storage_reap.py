@@ -1,8 +1,10 @@
 """A prefix is deleted a page at a time with bounded deletes, and a dataset's reap outlives its request."""
 
 import asyncio
+import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -95,6 +97,91 @@ async def test_a_prefix_over_several_pages_is_emptied(tmp_path, monkeypatch):
 
     assert await storage.list(prefix) == []
     assert await storage.exists(neighbour)
+
+
+@pytest.mark.parametrize("operation", ["scan", "stat"])
+async def test_incomplete_local_walk_raises_and_can_be_retried(
+    tmp_path, monkeypatch, operation
+):
+    storage = _install(LocalStorageProvider(str(tmp_path)), monkeypatch)
+    prefix = "tiles3d/target/"
+    first, last = prefix + "a.glb", prefix + "b/tile.glb"
+    sibling = "tiles3d/other/tile.glb"
+    for key in (first, last, sibling):
+        await storage.put(key, b"tile")
+    (tmp_path / prefix / "link").symlink_to((tmp_path / sibling).parent)
+    monkeypatch.setattr(local_storage, "_OBJECT_PAGE_SIZE", 1)
+
+    with monkeypatch.context() as patch:
+        owner, name, blocked = (
+            (os, "scandir", (tmp_path / last).parent)
+            if operation == "scan"
+            else (Path, "stat", tmp_path / last)
+        )
+        original = getattr(owner, name)
+
+        def fail(path, *args, **kwargs):
+            if path == blocked:
+                raise PermissionError("unreadable")
+            return original(path, *args, **kwargs)
+
+        patch.setattr(owner, name, fail)
+        with pytest.raises(PermissionError, match="unreadable"):
+            await delete_prefix(prefix, tenant_id=None)
+
+    assert not await storage.exists(first)
+    assert await storage.exists(last)
+    assert await delete_prefix(prefix, tenant_id=None) == 1
+    assert not await storage.exists(last)
+    assert await storage.get(sibling) == b"tile"
+
+
+async def test_local_walk_continues_after_a_file_disappears(tmp_path, monkeypatch):
+    storage = _install(LocalStorageProvider(str(tmp_path)), monkeypatch)
+    await storage.put("target/a", b"a")
+    await storage.put("target/b", b"b")
+    original = Path.stat
+
+    def vanish(path, *args, **kwargs):
+        if path == tmp_path / "target/a":
+            path.unlink()
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", vanish)
+    assert await delete_prefix("target/", tenant_id=None) == 1
+    assert await storage.list("target/") == []
+
+
+async def test_local_prefix_cannot_alias_a_sibling(tmp_path, monkeypatch):
+    storage = _install(LocalStorageProvider(str(tmp_path)), monkeypatch)
+    await storage.put("tiles3d/other/tile.glb", b"tile")
+    (tmp_path / "tiles3d/target").symlink_to(tmp_path / "tiles3d/other")
+
+    with pytest.raises(ValueError):
+        await delete_prefix("tiles3d/target/", tenant_id=None)
+
+    assert await storage.get("tiles3d/other/tile.glb") == b"tile"
+
+
+async def test_local_delete_cannot_follow_a_replaced_directory(tmp_path, monkeypatch):
+    storage = _install(LocalStorageProvider(str(tmp_path)), monkeypatch)
+    await storage.put("tiles3d/target/tile.glb", b"old")
+    await storage.put("tiles3d/other/tile.glb", b"live")
+    target = tmp_path / "tiles3d/target"
+    resolve = storage._resolve_contained
+
+    def replace_after_resolution(key, **kwargs):
+        path = resolve(key, **kwargs)
+        if key == "tiles3d/target/tile.glb":
+            target.rename(tmp_path / "moved")
+            target.symlink_to(tmp_path / "tiles3d/other")
+        return path
+
+    monkeypatch.setattr(storage, "_resolve_contained", replace_after_resolution)
+    with pytest.raises(PrefixDeleteError):
+        await delete_prefix("tiles3d/target/", tenant_id=None)
+
+    assert await storage.get("tiles3d/other/tile.glb") == b"live"
 
 
 async def test_deletes_stay_bounded_and_finish_a_page_before_the_next(monkeypatch):

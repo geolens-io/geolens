@@ -1,13 +1,14 @@
 """Committed dataset deletes survive loss of the request and transient store failures."""
 
+import os
 import uuid
 
 import pytest
 from sqlalchemy import text
 
-from app.core.tiles3d import tileset_attempt_prefix
+from app.core.tiles3d import tileset_attempt_prefix, tileset_prefix
 from app.modules.catalog.datasets.domain.service import delete_dataset
-from app.platform.storage import provider
+from app.platform.storage import local, provider
 from app.platform.storage.local import LocalStorageProvider
 from app.processing.raster.models import DatasetAsset
 from tests.factories import create_dataset, get_user_id
@@ -89,6 +90,56 @@ async def test_worker_retries_only_committed_unreferenced_tilesets(
     assert not await storage.exists(target)
     assert await storage.exists(sibling)
     assert await db.scalar(pending, {"id": deleted}) is None
+
+
+async def test_incomplete_walk_keeps_the_intent_until_retry(
+    test_db_session, pair, monkeypatch
+):
+    from app.platform.jobs.deleted_storage import sweep_deleted_storage
+
+    db = test_db_session
+    storage, (deleted, target), (_, sibling) = pair
+    first = tileset_prefix(deleted) + "0.glb"
+    await storage.put(first, b"tile")
+    await delete_dataset(db, deleted, "Test Dataset")
+    await db.commit()
+
+    blocked = (storage.base_dir / target).parent
+    scandir = os.scandir
+
+    def unreadable(path):
+        if path == blocked:
+            raise PermissionError("unreadable")
+        return scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(local, "_OBJECT_PAGE_SIZE", 1)
+        patch.setattr(os, "scandir", unreadable)
+        await sweep_deleted_storage()
+
+    assert not await storage.exists(first)
+    assert await storage.exists(target)
+    due = await db.scalar(
+        text(
+            "UPDATE catalog.dataset_storage_cleanup SET retry_at = now() "
+            "WHERE dataset_id = :id RETURNING dataset_id"
+        ),
+        {"id": deleted},
+    )
+    assert due == deleted
+    await db.commit()
+    await sweep_deleted_storage()
+    assert not await storage.exists(target)
+    assert await storage.exists(sibling)
+    assert (
+        await db.scalar(
+            text(
+                "SELECT count(*) FROM catalog.dataset_storage_cleanup WHERE dataset_id = :id"
+            ),
+            {"id": deleted},
+        )
+        == 0
+    )
 
 
 async def test_referenced_prefix_is_retained_until_its_last_pointer_goes(
