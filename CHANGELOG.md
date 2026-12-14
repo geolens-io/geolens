@@ -71,6 +71,13 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
+
+- Tenant ownership adoption now accepts a reader with table access and no
+  sequence privileges. Applying adoption removes old reader grants on sequences,
+  so a reader cannot advance a table's next ID.
+- The `email_not_verified` sign-in error now asks you to verify your email with
+  your provider. It no longer assumes you have a GeoLens account.
+- `/sitemap.xml` answers 404 instead of the app's page.
 - Map and dataset chat now send a completed answer in one event while token
   accounting finishes. If the provider disconnects before reporting how the
   reply ended, chat shows an error. The 90-second deadline also stops a stalled
@@ -78,12 +85,6 @@ and releases use semantic versioning.
 - Embedding backfills load up to 128 records at a time with the built-in
   catalog and read raster metadata in batches. Progress includes records
   skipped because they have no text.
-- Tenant ownership adoption now accepts a reader with table access and no
-  sequence privileges. Applying adoption removes old reader grants on sequences,
-  so a reader cannot advance a table's next ID.
-- The `email_not_verified` sign-in error now asks you to verify your email with
-  your provider. It no longer assumes you have a GeoLens account.
-- `/sitemap.xml` answers 404 instead of the app's page.
 - GeoLens waits for the deployment mode before requesting or showing detailed
   AI status. If the lookup fails, editors with chat access can still check
   whether chat is available.
