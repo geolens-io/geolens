@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils';
 import { listCollections } from '@/api/collections';
@@ -86,7 +87,7 @@ describe('CollectionsPage', () => {
   });
 
   afterEach(() => {
-    useAuthStore.getState().logout();
+    act(() => useAuthStore.getState().logout());
   });
 
   it('shows a page-local create action for editors and opens the dialog from the header', async () => {
@@ -146,20 +147,63 @@ describe('CollectionsPage', () => {
     render(<CollectionsPage />, { route: '/collections' });
     await screen.findByText('Transit');
     const next = screen.getByRole('button', { name: 'pagination.next' });
+    const scrollIntoView = vi.fn();
+    next.scrollIntoView = scrollIntoView;
     act(() => next.focus());
     await user.keyboard('{Enter}');
 
     expect(await screen.findAllByText('loading')).toHaveLength(4);
     expect(screen.queryByText('Transit')).not.toBeInTheDocument();
     expect(next).toHaveFocus();
+    expect(scrollIntoView).not.toHaveBeenCalled();
 
     await act(async () => resolveSecondPage(page('Rivers')));
     await screen.findByText('Rivers');
     expect(next).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
     await user.keyboard('{Enter}');
 
     expect(await screen.findByText('Trails')).toBeInTheDocument();
     expect(next).toBeDisabled();
+  });
+
+  it.each([21, 41])('recovers to a fresh cached page after the total drops from %i', async (initialTotal) => {
+    const user = userEvent.setup();
+    const collection = mockUseCollections().data!.collections[0];
+    const { useCollections: actualUseCollections } =
+      await vi.importActual<typeof import('@/components/collections/hooks/use-collections')>(
+        '@/components/collections/hooks/use-collections',
+      );
+    mockUseCollections.mockImplementation(actualUseCollections);
+
+    const lastOffset = initialTotal - 1;
+    const recoveryOffset = lastOffset - 20;
+    let total = initialTotal;
+    vi.mocked(listCollections).mockImplementation(async ({ skip = 0 } = {}) => ({
+      collections: skip < total ? [{ ...collection, name: `Page at ${skip}, total ${total}` }] : [],
+      total,
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><CollectionsPage /></QueryClientProvider>);
+
+    for (let offset = 0; offset < recoveryOffset; offset += 20) {
+      await screen.findByText(`Page at ${offset}, total ${initialTotal}`);
+      await user.click(screen.getByRole('button', { name: 'pagination.next' }));
+    }
+    await screen.findByText(`Page at ${recoveryOffset}, total ${initialTotal}`);
+    const next = screen.getByRole('button', { name: 'pagination.next' });
+    act(() => next.focus());
+    total -= 1;
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText(`Page at ${recoveryOffset}, total ${total}`)).toBeInTheDocument();
+    expect(screen.getByText(String(total))).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'title' })).toHaveFocus();
+    if (total === 20) {
+      expect(screen.queryByRole('navigation', { name: 'pagination.label' })).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('button', { name: 'pagination.next' })).toBeDisabled();
+    }
   });
 
   it('re-announces when a second search also matches nothing', async () => {

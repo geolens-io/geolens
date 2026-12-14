@@ -1,4 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FolderOpen, Plus, Search } from 'lucide-react';
 import { PageShell } from '@/components/layout/PageShell';
@@ -21,6 +22,8 @@ import { CollectionCreateDialog } from '@/components/collections/CollectionCreat
 import { Pagination } from '@/components/layout/Pagination';
 import { useCollections } from '@/components/collections/hooks/use-collections';
 import { useAuthStore } from '@/stores/auth-store';
+import { queryKeys } from '@/lib/query-keys';
+import type { CollectionFilters } from '@/api/collections';
 import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
@@ -32,35 +35,77 @@ export function CollectionsPage() {
   const [sortBy, setSortBy] = useState<'updated_at' | 'created_at' | 'name'>('updated_at');
   const [createOpen, setCreateOpen] = useState(false);
   const { t } = useTranslation('collections');
+  const queryClient = useQueryClient();
+  const pagerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const pageScrollPending = useRef(false);
   const search = useDebouncedValue(searchQuery, 300);
-  const { data, isLoading, isPlaceholderData, error, refetch } = useCollections(skip, PAGE_SIZE, {
+  const filters = useMemo<CollectionFilters>(() => ({
     search,
     sort_by: sortBy,
     sort_dir: sortBy === 'name' ? 'asc' : 'desc',
-  });
+  }), [search, sortBy]);
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useCollections(skip, PAGE_SIZE, filters);
   const searchPending = searchQuery !== search;
   const loading = isLoading || isPlaceholderData || searchPending;
   const empty = data?.total === 0 && !search && !loading;
   const isEditor = useAuthStore((s) => s.isEditor());
-  const handlePageChange = useCallback((newOffset: number) => setSkip(newOffset), []);
+  const recoveryOffset = !loading && !isFetching && !error && data && skip > 0 && skip >= data.total
+    ? Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1) * PAGE_SIZE
+    : null;
+  // Leave the current controls mounted through the layout effect's focus handoff.
+  const pagerTotal = recoveryOffset === null ? (data?.total ?? 0) : skip + PAGE_SIZE + 1;
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const pagerHasFocus = active instanceof HTMLElement && pagerRef.current?.contains(active);
+    if (recoveryOffset !== null) {
+      pageScrollPending.current = false;
+      if (pagerHasFocus) headerRef.current?.focus();
+      void queryClient.resetQueries({
+        queryKey: queryKeys.collections.list(recoveryOffset, PAGE_SIZE, filters),
+        exact: true,
+      });
+      setSkip(recoveryOffset);
+    } else if (!loading && !isFetching && pageScrollPending.current) {
+      pageScrollPending.current = false;
+      if (pagerHasFocus && active.matches(':focus-visible')) {
+        active.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+  }, [filters, isFetching, loading, queryClient, recoveryOffset, skip]);
+
+  function handlePageChange(newOffset: number) {
+    pageScrollPending.current = true;
+    setSkip(newOffset);
+  }
+
   useDocumentTitle(t('common:pageTitle.collections'));
   return (
     <PageShell maxWidth="narrow">
-      <PageHeader
-        title={t('title')}
-        actions={data || isEditor ? (
-          <>
-            {data && !loading ? <Badge variant="secondary">{data.total}</Badge> : undefined}
-            {/* Hidden when empty: the empty state provides the primary CTA. */}
-            {isEditor && !empty && (
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4 me-1" />
-                {t('newCollection')}
-              </Button>
-            )}
-          </>
-        ) : undefined}
-      />
+      <div
+        ref={headerRef}
+        role="group"
+        aria-label={t('title')}
+        tabIndex={-1}
+        className="scroll-mt-20 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
+        <PageHeader
+          title={t('title')}
+          actions={data || isEditor ? (
+            <>
+              {data && !loading ? <Badge variant="secondary">{data.total}</Badge> : undefined}
+              {/* Hidden when empty: the empty state provides the primary CTA. */}
+              {isEditor && !empty && (
+                <Button onClick={() => setCreateOpen(true)}>
+                  <Plus className="h-4 w-4 me-1" />
+                  {t('newCollection')}
+                </Button>
+              )}
+            </>
+          ) : undefined}
+        />
+      </div>
 
       {/* Browse toolbar */}
       {!empty && (
@@ -72,11 +117,11 @@ export function CollectionsPage() {
               placeholder={t('search.placeholder')}
               maxLength={255}
               value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setSkip(0); }}
+              onChange={(e) => { pageScrollPending.current = false; setSearchQuery(e.target.value); setSkip(0); }}
               className="ps-9"
             />
           </div>
-          <Select value={sortBy} onValueChange={(v) => { setSortBy(v as typeof sortBy); setSkip(0); }}>
+          <Select value={sortBy} onValueChange={(v) => { pageScrollPending.current = false; setSortBy(v as typeof sortBy); setSkip(0); }}>
             <SelectTrigger className="w-[160px]" aria-label={t('sort.label', { defaultValue: 'Sort by' })}>
               <SelectValue />
             </SelectTrigger>
@@ -139,13 +184,10 @@ export function CollectionsPage() {
         </div>
       )}
 
-      {!searchPending && data && data.total > PAGE_SIZE && (
-        <Pagination
-          total={data.total}
-          offset={skip}
-          limit={PAGE_SIZE}
-          onPageChange={handlePageChange}
-        />
+      {!searchPending && pagerTotal > PAGE_SIZE && (
+        <div ref={pagerRef}>
+          <Pagination total={pagerTotal} offset={skip} limit={PAGE_SIZE} onPageChange={handlePageChange} />
+        </div>
       )}
 
       {/* Create collection dialog */}
