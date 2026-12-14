@@ -208,7 +208,17 @@ async def test_a_streamed_xml_call_in_a_truncated_round_never_runs(
     executed, out = await _stream(monkeypatch, style, events(f"Querying. {spelling}"))
 
     assert executed == []
-    assert out[-1]["type"] == "done"
+    assert out[-1] == {"type": "done", "explanation": "Querying."}
+    assert all(e.get("text", "") in ("", "Querying.") for e in out)
+
+
+async def test_xml_cut_off_inside_a_parameter_stays_out_of_chat(monkeypatch):
+    chunks = _chat_chunks("Querying. <tool_call><fun", None)
+    chunks += _chat_chunks("ction=query_data><parameter=question>how many", "length")
+    executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+    assert executed == []
+    assert [e["text"] for e in out if e["type"] == "token"] == ["Querying."]
+    assert out[-1] == {"type": "done", "explanation": "Querying."}
 
 
 @pytest.mark.parametrize(

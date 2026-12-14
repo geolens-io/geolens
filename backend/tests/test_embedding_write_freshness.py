@@ -396,3 +396,184 @@ async def test_embed_record_sees_a_raster_publish_that_held_the_record_during_it
 
     assert waited, "the worker's check never waited on the publish in flight"
     assert await _stored(session, record_id) == ["before the worker"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("size", "cancel"), [(128, False), (1024, False), (1024, True)]
+)
+async def test_backfill_bounds_record_loads_and_raster_reads(
+    test_db_session, embedding_config, monkeypatch, size, cancel
+):
+    from sqlalchemy import event, insert
+    from sqlalchemy.orm import with_loader_criteria
+
+    from app.modules.catalog.datasets.domain.models import Dataset
+    from app.processing.raster.models import RasterAsset
+
+    marker = uuid.uuid4().hex
+    ids = [uuid.uuid4() for _ in range(size)]
+    dataset_ids = [uuid.uuid4() for _ in ids]
+    # A savepoint lets the worker commit each page without leaving a large
+    # catalog for the next test on this worker.
+    async with AsyncSession(
+        bind=await test_db_session.connection(),
+        join_transaction_mode="create_savepoint",
+    ) as session:
+        await session.execute(
+            insert(Record),
+            [
+                {"id": rid, "title": f"{marker}{idx}", "record_type": "raster_dataset"}
+                for idx, rid in enumerate(ids)
+            ],
+        )
+        await session.execute(
+            insert(Dataset),
+            [
+                {"id": did, "record_id": rid, "table_name": f"r_{did.hex}"}
+                for rid, did in zip(ids, dataset_ids, strict=True)
+            ],
+        )
+        await session.execute(
+            insert(RasterAsset),
+            [
+                {"dataset_id": did, "asset_uri": f"{did.hex}.tif", "band_count": 2}
+                for did in dataset_ids
+            ],
+        )
+        await session.commit()
+        reads, loaded, batches = [], [], []
+
+        @event.listens_for(session.sync_session, "do_orm_execute")
+        def observe(state):
+            if state.is_select:
+                state.statement = state.statement.options(
+                    with_loader_criteria(Record, Record.title.startswith(marker))
+                )
+                if "catalog.raster_assets" in str(state.statement):
+                    reads.append(len(batches))
+
+        @event.listens_for(session.sync_session, "loaded_as_persistent")
+        def count_records(_session, record):
+            if isinstance(record, Record):
+                loaded.append(record.id)
+
+        async def embed(texts, _session, **kwargs):
+            batches.append((len(loaded), texts))
+            if len(batches) == 1:
+                # A later insert is outside the initial candidate set.
+                await session.execute(insert(Record), [{"title": f"{marker}late"}])
+            return [_FRESH_VECTOR] * len(texts)
+
+        async def running():
+            return not cancel or not batches
+
+        monkeypatch.setattr(backfill_module, "generate_embeddings_batch", embed)
+        result = await backfill_module.backfill_embeddings(
+            session, should_continue=running
+        )
+        expected = 128 if cancel else size
+        texts = [text for _, batch in batches for text in batch]
+        assert result["created"] == expected
+        assert len(set(texts)) == expected
+        assert all("GeoTIFF, 2 band(s)" in t for t in texts)
+        assert len(batches) == expected // 128
+        assert len(reads) == 2 * len(batches)
+        assert batches[0][0] == 128
+        if cancel:
+            assert len(set(loaded)) == 128
+
+
+@pytest.mark.anyio
+async def test_backfill_rereads_raster_after_waiting_for_publish(
+    test_db_session, embedding_config, other_sessions, monkeypatch
+):
+    session = test_db_session
+    record_id = await _seed_raster(session, "Backfill during raster publish")
+    record = await DefaultProcessingPort().get_record(session, record_id)
+    _pin_backfill(monkeypatch, [record])
+    holding = asyncio.Event()
+    edits = []
+
+    async def embed(texts, _session, **kwargs):
+        edits.append(
+            asyncio.create_task(
+                _hold_until_waited_on(
+                    other_sessions, _RASTER_PUBLISH, record_id, holding
+                )
+            )
+        )
+        await asyncio.wait_for(holding.wait(), timeout=5)
+        return [_STALE_VECTOR for _ in texts]
+
+    monkeypatch.setattr(backfill_module, "generate_embeddings_batch", embed)
+    result = await backfill_module.backfill_embeddings(session)
+    assert await asyncio.wait_for(edits[0], timeout=30)
+    assert result["skipped"] == 1
+    assert await _stored(session, record_id) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_force_cleanup_only_reclaims_unchanged_rows_after_a_complete_run(
+    test_db_session, embedding_config, monkeypatch, cancel
+):
+    from sqlalchemy import event, insert, update
+    from sqlalchemy.orm import with_loader_criteria
+
+    # Both inserts share a timestamp. The lower ID must be the still-stale
+    # row so cancellation actually tests an already observed empty record.
+    ids = sorted([uuid.uuid4() for _ in range(2)], reverse=True)
+    async with AsyncSession(
+        bind=await test_db_session.connection(),
+        join_transaction_mode="create_savepoint",
+    ) as session:
+        await session.execute(insert(Record), [{"id": rid, "title": ""} for rid in ids])
+        await session.execute(
+            insert(RecordEmbedding),
+            [
+                {
+                    "record_id": rid,
+                    "model_name": _MODEL,
+                    "embedding": _STALE_VECTOR,
+                    "content_hash": "old",
+                }
+                for rid in ids
+            ],
+        )
+        await session.commit()
+
+        @event.listens_for(session.sync_session, "do_orm_execute")
+        def scope(state):
+            if state.is_select:
+                state.statement = state.statement.options(
+                    with_loader_criteria(Record, Record.id.in_(ids))
+                )
+
+        progress = []
+
+        async def report(processed, total):
+            progress.append((processed, total))
+            if processed == 0:
+                # A newer write to a still-empty record must survive cleanup.
+                await session.execute(
+                    update(RecordEmbedding)
+                    .where(RecordEmbedding.record_id == ids[0])
+                    .values(content_hash="new", updated_at=text("clock_timestamp()"))
+                )
+                await session.commit()
+
+        async def running():
+            return not cancel or len(progress) == 1
+
+        provider = AsyncMock(return_value=[_FRESH_VECTOR])
+        monkeypatch.setattr(backfill_module, "generate_embeddings_batch", provider)
+        monkeypatch.setattr(backfill_module, "_BATCH_SIZE", 1)
+        result = await backfill_module.backfill_embeddings(
+            session, force=True, on_progress=report, should_continue=running
+        )
+        assert provider.await_count == 1
+        assert result["skipped"] == (1 if cancel else 2)
+        assert progress == ([(0, 2), (1, 2)] if cancel else [(0, 2), (1, 2), (2, 2)])
+        assert await _stored(session, ids[0]) == ["new"]
+        assert await _stored(session, ids[1]) == (["old"] if cancel else [])

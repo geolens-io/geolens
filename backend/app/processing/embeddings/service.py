@@ -539,27 +539,36 @@ def content_fields(record) -> dict[str, Any]:  # type: ignore[no-untyped-def]
 
 async def raster_summary_of(session: AsyncSession, record) -> str | None:  # type: ignore[no-untyped-def]
     """The raster facts a raster dataset's embedded text carries, if any."""
+    return (await raster_summaries(session, [record])).get(record.id)
+
+
+async def raster_summaries(
+    session: AsyncSession, records: list
+) -> dict[uuid.UUID, str]:
+    """Read all raster facts for one page in the same statement snapshot."""
     from app.processing.raster.models import RasterAsset
 
-    if record.record_type != "raster_dataset":
-        return None
+    ids = [r.id for r in records if r.record_type == "raster_dataset"]
+    if not ids:
+        return {}
     dataset_orm = get_processing_port().get_dataset_orm_class()
-    ra = (
-        await session.execute(
-            select(
-                RasterAsset.size_bytes,
-                RasterAsset.res_x,
-                RasterAsset.band_count,
-                RasterAsset.dtype,
-                RasterAsset.epsg,
-                RasterAsset.compression,
-            )
-            .join(dataset_orm, RasterAsset.dataset_id == dataset_orm.id)
-            .where(dataset_orm.record_id == record.id)
+    rows = await session.execute(
+        select(
+            dataset_orm.record_id,
+            RasterAsset.size_bytes,
+            RasterAsset.res_x,
+            RasterAsset.band_count,
+            RasterAsset.dtype,
+            RasterAsset.epsg,
+            RasterAsset.compression,
         )
-    ).first()
-    if ra is None:
-        return None
+        .join(dataset_orm, RasterAsset.dataset_id == dataset_orm.id)
+        .where(dataset_orm.record_id.in_(ids))
+    )
+    return {row.record_id: _raster_summary(row) for row in rows}
+
+
+def _raster_summary(ra: Any) -> str:
     size_str = (
         f"{ra.size_bytes / (1024 * 1024):.1f}MB" if ra.size_bytes else "unknown size"
     )
@@ -575,6 +584,19 @@ async def raster_summary_of(session: AsyncSession, record) -> str | None:  # typ
 def _comparable(fields: dict[str, Any]) -> dict[str, Any]:
     # Keywords have no load order, so two reads of the same set may differ.
     return {**fields, "keywords": sorted(fields["keywords"])}
+
+
+async def load_embedding_records(
+    session: AsyncSession, record_orm: Any, ids: list[uuid.UUID]
+) -> list:
+    """Refresh one page including the relationships that contribute to the text."""
+    result = await session.execute(
+        select(record_orm)
+        .options(joinedload(record_orm.keywords), selectinload(record_orm.translations))
+        .where(record_orm.id.in_(ids))
+        .execution_options(populate_existing=True)
+    )
+    return list(result.unique().scalars().all())
 
 
 async def records_still_current(
@@ -597,18 +619,15 @@ async def records_still_current(
         .order_by(record_orm.id)
         .with_for_update(read=True)
     )
-    result = await session.execute(
-        select(record_orm)
-        .options(joinedload(record_orm.keywords), selectinload(record_orm.translations))
-        .where(record_orm.id.in_(ids))
-        # The caller's identity map may still hold these records as first read.
-        .execution_options(populate_existing=True)
+    records = await load_embedding_records(session, record_orm, ids)
+    summaries = await raster_summaries(
+        session, [r for r in records if "raster_summary" in observed.get(r.id, {})]
     )
     current = {}
-    for record in result.unique().scalars().all():
+    for record in records:
         fields = content_fields(record)
         if "raster_summary" in observed.get(record.id, {}):
-            fields["raster_summary"] = await raster_summary_of(session, record)
+            fields["raster_summary"] = summaries.get(record.id)
         current[record.id] = _comparable(fields)
     return {
         record_id

@@ -31,6 +31,7 @@ import structlog
 from sqlalchemy.exc import DBAPIError
 
 from tests._logging_state import configured_logging
+from tests.test_embedding_backfill import _backfill_session
 
 # A vector wide enough to be recognisable in a rendered SQL parameter list, and
 # narrow enough to keep the fixture readable. The real one is 1536 floats.
@@ -73,12 +74,6 @@ def _make_record(title="Test Dataset"):
     return record
 
 
-def _make_query_result(records):
-    result = MagicMock()
-    result.unique.return_value.scalars.return_value.all.return_value = records
-    return result
-
-
 def _patch_backfill_gates(stack: ExitStack) -> None:
     """Patch the run-level PersistentConfig gates, as the sibling suite does."""
     from app.core.persistent_config import EMBEDDING_MODEL
@@ -114,8 +109,7 @@ async def _run_with_failing_commit(n_records: int, commit_error_factory):
         # every commit succeed and every assertion below pass vacuously.
         raise commit_error_factory()
 
-    session = AsyncMock()
-    session.execute = AsyncMock(return_value=_make_query_result(records))
+    session = _backfill_session(records)
     session.commit = AsyncMock(side_effect=_fail)
 
     with ExitStack() as stack:

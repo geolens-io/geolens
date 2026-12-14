@@ -71,7 +71,11 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
-
+- Map and dataset chat now send a completed answer in one event while token
+  accounting finishes. The 90-second deadline also stops a stalled provider.
+- Embedding backfills load up to 128 records at a time with the built-in
+  catalog and read raster metadata in batches. Progress includes records
+  skipped because they have no text.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

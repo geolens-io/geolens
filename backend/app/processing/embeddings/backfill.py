@@ -10,13 +10,14 @@ Can be run as a module: python -m app.processing.embeddings.backfill
 from typing import Any
 
 import structlog
-from sqlalchemy import delete, func, or_, select, tuple_
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.persistent_config import AI_ENABLED, EMBEDDING_DIMS
 from app.core.url_redaction import redact_url_credentials
 from app.platform.extensions import get_processing_port
+from app.processing.embeddings.candidates import Candidates, snapshot_candidates
 from app.processing.embeddings.helpers import embedding_config_fingerprint
 from app.processing.embeddings.models import RecordEmbedding
 from app.processing.embeddings.service import (
@@ -25,7 +26,7 @@ from app.processing.embeddings.service import (
     content_fields,
     generate_embeddings_batch,
     live_embedding_column_width,
-    raster_summary_of,
+    raster_summaries,
     records_still_current,
     resolve_embedding_base_url,
 )
@@ -199,42 +200,28 @@ def _upsert_embeddings(rows: list[dict[str, Any]]):  # type: ignore[no-untyped-d
     )
 
 
-async def _records_still_empty(session, port, record_orm, record_ids) -> set[Any]:  # type: ignore[no-untyped-def]
-    """Which of these records have no embeddable content RIGHT NOW, and hold them.
-
-    ``expire_all`` first, because this session's identity map still holds the
-    instances the run loaded at its start. Records are locked ``FOR UPDATE``
-    and the caller keeps the transaction open through its DELETE, so an
-    editor's restore lands on one side or the other. A record that no longer
-    exists counts as empty.
-    """
-    session.expire_all()
-    await session.execute(
-        select(record_orm.id)
-        .where(record_orm.id.in_(list(record_ids)))
-        .with_for_update()
-    )
-    still_empty: set[Any] = set()
-    for record_id in record_ids:
-        current = await port.get_record(session, record_id)
-        if current is None or not build_content_text(**content_fields(current)):
-            still_empty.add(record_id)
-    return still_empty
-
-
-async def _reclaim_observed_rows(session, port, record_orm, reclaimable) -> int:  # type: ignore[no-untyped-def]
-    """Delete the observed rows of records that are still empty; return how many.
-
-    One chunk per transaction: lock the chunk's records, re-check them, delete
-    the rows of those still empty, commit. See ``_records_still_empty`` for why
-    the lock, and the caller for why the chunking.
-    """
+async def _reclaim_observed_rows(
+    session: AsyncSession, record_orm: Any, pages: Candidates
+) -> int:
+    """Recheck empty records under ordered locks before deleting observed versions."""
     removed = 0
-    for offset in range(0, len(reclaimable), _BATCH_SIZE):
-        chunk = reclaimable[offset : offset + _BATCH_SIZE]
-        still_empty = await _records_still_empty(
-            session, port, record_orm, {record_id for record_id, _ in chunk}
+    for chunk in pages.reclaimable(_BATCH_SIZE):
+        ids = list({rid for rid, _ in chunk})
+        await session.execute(
+            select(record_orm.id)
+            .where(record_orm.id.in_(ids))
+            .order_by(record_orm.id)
+            .with_for_update()
         )
+        records = await pages.reload(session, ids)
+        summaries = await raster_summaries(session, records)
+        still_empty = {
+            r.id
+            for r in records
+            if not build_content_text(
+                **content_fields(r), raster_summary=summaries.get(r.id)
+            )
+        }
         chunk = [pair for pair in chunk if pair[0] in still_empty]
         if chunk:
             await session.execute(
@@ -712,50 +699,37 @@ async def backfill_embeddings(
         # replacements (`_replace_embeddings`), so an aborted run leaves a MIX
         # that the fingerprint stamp keeps readable.
 
-    # `force` passes through; the port's non-force branch answers a different
-    # question. The reclamation snapshot is taken BEFORE the fetch that decides
-    # emptiness, as row versions, titleless only.
-    observed_rows: list[tuple[Any, Any]] = []
-    if record_orm is not None:
-        observed_rows = [
-            (record_id, updated_at)
-            for record_id, updated_at in (
-                await session.execute(
-                    select(RecordEmbedding.record_id, RecordEmbedding.updated_at).where(
-                        RecordEmbedding.record_id.in_(
-                            select(record_orm.id).where(
-                                or_(
-                                    record_orm.title.is_(None),
-                                    record_orm.title == "",
-                                )
-                            )
-                        )
-                    )
-                )
-            ).all()
-        ]
+    async with snapshot_candidates(
+        session, port, force=force, size=_BATCH_SIZE
+    ) as pages:
+        return await _process_pages(
+            session,
+            pages,
+            record_orm,
+            pinned,
+            pinned_column_dims,
+            should_continue,
+            report_progress,
+        )
 
-    records = await port.get_records_without_embeddings(session, force=force)
 
-    # Extracted upfront: rollback expires all ORM instances, and touching their
-    # attributes afterwards raises MissingGreenlet.
-    observed = {
-        r.id: {
-            **content_fields(r),
-            "raster_summary": await raster_summary_of(session, r),
-        }
-        for r in records
-    }
-
-    total = len(observed)
-
+async def _process_pages(
+    session: AsyncSession,
+    pages: Candidates,
+    record_orm: type | None,
+    pinned: tuple[str, int | None, str | None] | None,
+    pinned_column_dims: int | None,
+    should_continue: Any,
+    report_progress: Any,
+) -> dict:
+    total = pages.total
     if total == 0:
         logger.info("Backfill: no records without embeddings found")
         return {"processed": 0, "created": 0, "skipped": 0, "errors": 0}
 
     # Gate once for the whole run. Force is gated above, before the pre-flight
     # spends a provider call.
-    if not force and not await AI_ENABLED.get(session):
+    if record_orm is None and not await AI_ENABLED.get(session):
         logger.info("Backfill: AI disabled, skipping", total_records=total)
         return {"processed": 0, "created": 0, "skipped": total, "errors": 0}
 
@@ -769,28 +743,18 @@ async def backfill_embeddings(
     # Every row is stamped with the PINNED configuration, never a fresh read.
     config_fingerprint = embedding_config_fingerprint(*pinned)
 
-    # Records with empty content are skipped.
-    skipped_ids: list[Any] = []
-    items: list[tuple[object, str]] = []
-    for record_id, fields in observed.items():
-        content_text = build_content_text(**fields)
-        if not content_text:
-            skipped_ids.append(record_id)
-            continue
-        items.append((record_id, content_text))
-    skipped = len(skipped_ids)
-
+    skipped = 0
     logger.info("Backfill: starting", total_records=total, batch_size=_BATCH_SIZE)
 
     # Before the first batch, so a slow provider still shows the size of the job.
-    await report_progress(0, len(items))
+    await report_progress(0, total)
 
     created = 0
     errors = 0
     # The run's traceback budget, one per distinct exception type.
     traced_errors: set[str] = set()
 
-    for start in range(0, len(items), _BATCH_SIZE):
+    for start in range(0, total, _BATCH_SIZE):
         # Cooperative stop for a run whose job was settled under it: the cancel
         # endpoint's queue abort is best-effort and the DB CAS is the mechanism.
         # Before the drift check so a stopped run pays nothing.
@@ -799,9 +763,23 @@ async def backfill_embeddings(
                 "backfill_stopped_job_no_longer_running",
                 created=created,
                 errors=errors,
-                remaining=len(items) - start,
+                remaining=total - start,
             )
             break
+
+        observed = await pages.page(session, _BATCH_SIZE)
+        processed_so_far = min(start + _BATCH_SIZE, total)
+        batch = []
+        for record_id, fields in observed.items():
+            if content := build_content_text(**fields):
+                batch.append((record_id, content))
+            else:
+                pages.skip_empty(record_id)
+        # Include records deleted since the candidate snapshot.
+        skipped += processed_so_far - start - len(batch)
+        if not batch:
+            await report_progress(processed_so_far, total)
+            continue
 
         # Stop when the pin is no longer active: a catalog written into a stale
         # vector space reports success and matches nothing. Outside the try so
@@ -813,7 +791,6 @@ async def backfill_embeddings(
         # Not repeated after the call: a batch already paid for is committed.
         await _raise_if_ai_disabled(session, created)
 
-        batch = items[start : start + _BATCH_SIZE]
         try:
             vectors = await generate_embeddings_batch(
                 [content for _, content in batch],
@@ -886,31 +863,24 @@ async def backfill_embeddings(
             errors += failed
             skipped += len(batch) - made - failed
 
-        processed_so_far = min(start + _BATCH_SIZE, len(items))
         logger.info(
             "Backfill progress",
             processed=processed_so_far,
-            total=len(items),
+            total=total,
             created=created,
             errors=errors,
         )
-        await report_progress(processed_so_far, len(items))
+        await report_progress(processed_so_far, total)
 
-    # Records with no embeddable text have a stale vector and no replacement to
-    # pair a delete with, so they are reclaimed LAST, bounded to the row
-    # versions the run observed at its start.
-    if record_orm is not None and skipped_ids:
-        # Not `skipped`, which holds the run's skipped COUNT.
-        skipped_set = set(skipped_ids)
-        reclaimable = [pair for pair in observed_rows if pair[0] in skipped_set]
-        # An unchanged ROW is not an unchanged RECORD (the ingest writer skips
-        # on an unchanged hash), so each record is re-read and deleted under
-        # one FOR UPDATE lock, one chunk per transaction.
-        removed = await _reclaim_observed_rows(session, port, record_orm, reclaimable)
-        logger.info(
-            "Backfill: dropped vectors for records with no embeddable content",
-            count=removed,
-        )
+    else:
+        # Only a finished force run reclaims stale rows. A cancelled run
+        # leaves the remainder, including records without text, untouched.
+        if record_orm is not None and skipped:
+            removed = await _reclaim_observed_rows(session, record_orm, pages)
+            logger.info(
+                "Backfill: dropped vectors for records with no embeddable content",
+                count=removed,
+            )
 
     processed = created + errors
     result_dict = {

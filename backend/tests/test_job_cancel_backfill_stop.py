@@ -31,7 +31,7 @@ from sqlalchemy import update
 from app.modules.admin.backfill_jobs import run_embedding_backfill
 from app.platform.jobs.models import IngestJob
 from tests.test_embedding_backfill import (
-    _make_query_result,
+    _backfill_session,
     _make_record,
     _patch_backfill_gates,
 )
@@ -50,8 +50,7 @@ async def test_backfill_stops_at_the_batch_boundary():
     r1 = _make_record(title="Embedded before the stop")
     r2 = _make_record(title="Never reaches the provider")
 
-    session = AsyncMock()
-    session.execute = AsyncMock(return_value=_make_query_result([r1, r2]))
+    session = _backfill_session([r1, r2])
 
     answers = iter([True, False])
 

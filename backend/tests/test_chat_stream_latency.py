@@ -1,0 +1,178 @@
+"""Offline chat streams with a slow tail or a blocked usage write."""
+
+import asyncio
+import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.processing.ai import streaming
+from app.processing.ai.openai_conversation import Round, StreamDelta
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(params=["anthropic", "openai"])
+def reply(monkeypatch, request):
+    tail = asyncio.Event()
+    first = asyncio.Event()
+    billed = asyncio.Event()
+    released = asyncio.Event()
+
+    async def account(**kwargs):
+        await released.wait()
+        billed.set()
+
+    write = AsyncMock(side_effect=account)
+    monkeypatch.setattr(streaming, "record_token_usage", write)
+    monkeypatch.setattr(
+        streaming, "_daily_token_budget", AsyncMock(return_value=(0, 0))
+    )
+    monkeypatch.setattr(streaming, "release_connection", AsyncMock())
+
+    tool = SimpleNamespace(type="tool_use", name="query_data", input={}, id="first")
+    options = SimpleNamespace(tool=False)
+
+    async def parts():
+        yield "There are "
+        first.set()
+        await tail.wait()
+        yield "42 parks."
+
+    class Anthropic:
+        async def __aiter__(self):
+            async for part in parts():
+                yield SimpleNamespace(
+                    type="content_block_delta",
+                    delta=SimpleNamespace(type="text_delta", text=part),
+                )
+
+            if options.tool:
+                yield SimpleNamespace(type="content_block_start", content_block=tool)
+
+        async def get_final_message(self):
+            blocks = [SimpleNamespace(type="text", text="There are 42 parks.")]
+            if options.tool:
+                blocks.append(tool)
+            return SimpleNamespace(
+                content=blocks,
+                usage=SimpleNamespace(input_tokens=20, output_tokens=4),
+                stop_reason="tool_use" if options.tool else "end_turn",
+            )
+
+    @asynccontextmanager
+    async def stream(**kwargs):
+        yield Anthropic()
+
+    async def openai():
+        async for part in parts():
+            yield StreamDelta(text=part)
+        if options.tool:
+            yield StreamDelta(tool_name=tool.name)
+            yield StreamDelta(usage=(20, 4))
+            yield Round(text="There are 42 parks.", finish_reason="tool_calls")
+            return
+        yield StreamDelta(usage=(20, 4))
+        yield Round(text="There are 42 parks.", finish_reason="stop")
+
+    monkeypatch.setattr(
+        streaming,
+        "open_conversation",
+        lambda *a, **kw: SimpleNamespace(
+            stream=openai, add_tool_results=lambda *_: None
+        ),
+    )
+    adapter = (
+        streaming._stream_anthropic_chat
+        if request.param == "anthropic"
+        else streaming._stream_openai_chat
+    )
+    events = adapter(
+        "hello",
+        "system",
+        AsyncMock(),
+        SimpleNamespace(id=uuid.uuid4()),
+        set(),
+        [],
+        model="offline",
+        client=SimpleNamespace(messages=SimpleNamespace(stream=stream)),
+        port=SimpleNamespace(),
+    )
+    return SimpleNamespace(
+        first=first,
+        tail=tail,
+        released=released,
+        billed=billed,
+        write=write,
+        events=events,
+        options=options,
+    )
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_answer_is_coalesced_and_billing_survives_disconnect(reply, disconnect):
+    task = asyncio.create_task(anext(reply.events))
+    try:
+        await asyncio.wait_for(reply.first.wait(), timeout=2)
+        assert not task.done(), "a later tool call could still suppress this prefix"
+        reply.tail.set()
+        assert await asyncio.wait_for(task, timeout=2) == {
+            "type": "token",
+            "text": "There are 42 parks.",
+        }
+        assert not reply.billed.is_set()
+        if disconnect:
+            await reply.events.aclose()
+        reply.released.set()
+        if not disconnect:
+            assert [e["type"] async for e in reply.events] == ["actions", "done"]
+        await asyncio.wait_for(reply.billed.wait(), timeout=2)
+        reply.write.assert_awaited_once()
+        assert reply.write.await_args.kwargs["input_tokens"] == 20
+        assert reply.write.await_args.kwargs["output_tokens"] == 4
+    finally:
+        reply.released.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await reply.events.aclose()
+
+
+async def test_deadline_stops_a_stalled_provider_without_releasing_partial_text(
+    reply, monkeypatch
+):
+    monkeypatch.setattr(streaming, "MAX_STREAMING_WALL_CLOCK_SECONDS", 0.05)
+    async with asyncio.timeout(2):
+        events = [event async for event in reply.events]
+    assert reply.first.is_set()
+    assert [e["type"] for e in events] == ["error"]
+    assert "too long" in events[0]["message"]
+    reply.write.assert_not_awaited()
+
+
+async def test_cancellation_during_the_provider_read_propagates(reply):
+    task = asyncio.create_task(anext(reply.events))
+    await asyncio.wait_for(reply.first.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    reply.write.assert_not_awaited()
+
+
+async def test_late_native_tool_never_exposes_text_at_the_round_limit(
+    reply, monkeypatch
+):
+    async def noop(*args, **kwargs):
+        yield {"type": "tool_result", "tool": "query_data"}
+
+    monkeypatch.setattr(streaming, "MAX_TOOL_ROUNDS", 1)
+    monkeypatch.setattr(streaming, "_execute_and_yield_tools", noop)
+    reply.options.tool = True
+    reply.tail.set()
+    reply.released.set()
+    events = [e async for e in reply.events]
+    assert events[0]["type"] == "tool_start"
+    assert not any(e["type"] == "token" for e in events)
+    assert events[-1] == {"type": "done", "explanation": ""}
+    reply.write.assert_awaited_once()

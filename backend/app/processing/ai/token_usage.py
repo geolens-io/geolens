@@ -174,15 +174,21 @@ async def _await_write_even_if_cancelled(coro) -> None:  # type: ignore[no-untyp
     this coroutine stops waiting when cancelled, the task doesn't, and
     ``record_token_usage`` commits on an independent session.
     """
-    task = asyncio.ensure_future(coro)
-    _PENDING_USAGE_WRITES.add(task)
-    task.add_done_callback(_PENDING_USAGE_WRITES.discard)
-    pending = len(_PENDING_USAGE_WRITES)
-    if pending % _PENDING_USAGE_WRITES_WARN_AT == 0:
-        logger.warning("AI token usage writes are piling up", pending=pending)
+    task = start_usage_write(coro)
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
         # We are being cancelled, not the write. Let the caller re-raise the
         # original; the shielded task carries on to its own commit.
         pass
+
+
+def start_usage_write(coro) -> asyncio.Task:  # type: ignore[no-untyped-def]
+    """Keep a self-committing usage write alive even if the caller disconnects."""
+    task = asyncio.ensure_future(coro)
+    _PENDING_USAGE_WRITES.add(task)
+    task.add_done_callback(_PENDING_USAGE_WRITES.discard)
+    pending = len(_PENDING_USAGE_WRITES)
+    if pending % _PENDING_USAGE_WRITES_WARN_AT == 0:
+        logger.warning("AI token usage writes are piling up", pending=pending)
+    return task
