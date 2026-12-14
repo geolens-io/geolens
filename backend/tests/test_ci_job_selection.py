@@ -449,9 +449,104 @@ def test_shard_outcomes_include_setup_errors_and_intentional_skips(tmp_path, err
 
 def test_test_infrastructure_changes_run_their_gates():
     assert _BACKEND <= _select("pull_request", ["scripts/ci_backend_timings.json"])
-    for path in ["action.yml", "install-browsers.sh"]:
+    for path in ["action.yml", "configure-stack.sh", "install-browsers.sh"]:
         selected = _select("pull_request", [f".github/actions/setup-browser/{path}"])
         assert _BACKEND | {"e2e-smoke"} <= selected
+
+
+@pytest.mark.parametrize("target", ["browser", "stac-validate"])
+def test_compose_test_stack_uses_fresh_masked_credentials(tmp_path, target):
+    root = CI.parents[2]
+    action_path = root / ".github" / "actions" / "setup-browser"
+    if target == "browser":
+        steps = yaml.safe_load((action_path / "action.yml").read_text())["runs"][
+            "steps"
+        ]
+    else:
+        steps = _workflow()["jobs"][target]["steps"]
+    configure = next(s for s in steps if s.get("name") == "Configure the test stack")
+    start = next(s for s in steps if s.get("name") == "Start services")
+    assert steps.index(configure) < steps.index(start)
+    assert configure["shell"] == "bash"
+
+    keys_and_lengths = {
+        "POSTGRES_PASSWORD": 32,
+        "JWT_SECRET_KEY": 64,
+        "GEOLENS_ADMIN_PASSWORD": 32,
+    }
+    (tmp_path / ".env.example").write_text(
+        "GEOLENS_ADMIN_USERNAME=\n" + "".join(f"{key}=\n" for key in keys_and_lengths)
+    )
+    exported_path = tmp_path / "github env"
+    env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_ENV": str(exported_path),
+        "GITHUB_ACTION_PATH": str(action_path),
+        "GITHUB_WORKSPACE": str(root),
+    }
+    previous = {}
+    for _ in range(2):
+        exported_path.write_text("")
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", configure["run"]],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0
+        stack = dict(
+            line.split("=", 1) for line in (tmp_path / ".env").read_text().splitlines()
+        )
+        exported = dict(
+            line.split("=", 1) for line in exported_path.read_text().splitlines()
+        )
+        assert stack["DATABASE_SSL_MODE"] == "disable"
+        assert exported["GEOLENS_ADMIN_USERNAME"] == "admin"
+        if exported["GEOLENS_ADMIN_PASSWORD"] != stack["GEOLENS_ADMIN_PASSWORD"]:
+            pytest.fail("Compose and the client received different admin passwords")
+        masks = set(result.stdout.splitlines())
+        for key, length in keys_and_lengths.items():
+            secret = stack[key]
+            if not re.fullmatch(rf"[0-9a-f]{{{length}}}", secret):
+                pytest.fail(f"Invalid generated value for {key}")
+            if f"::add-mask::{secret}" not in masks:
+                pytest.fail(f"Missing mask for {key}")
+            if previous.get(key) == secret:
+                pytest.fail(f"Reused generated value for {key}")
+        previous = stack
+
+    if target == "stac-validate":
+        assert not any("setup-node" in s.get("uses", "") for s in steps)
+        login = next(
+            s for s in steps if s.get("name", "").startswith("Raise the global")
+        )
+        curl = tmp_path / "curl"
+        curl.write_text(
+            "#!/bin/bash\n"
+            'if [[ "$*" == *"/api/auth/login"* ]]; then\n'
+            '  [[ "$*" == *"username=$GEOLENS_ADMIN_USERNAME"* ]] || exit 42\n'
+            '  [[ "$*" == *"password=$GEOLENS_ADMIN_PASSWORD"* ]] || exit 42\n'
+            '  printf \'{"access_token":"%s"}\' "$GEOLENS_ADMIN_PASSWORD"\n'
+            'elif [[ "$*" == *"/api/settings/"* ]]; then\n'
+            '  [[ "$*" == *"Bearer $GEOLENS_ADMIN_PASSWORD"* ]] || exit 42\n'
+            "else\n"
+            "  exit 42\n"
+            "fi\n"
+        )
+        curl.chmod(0o755)
+        sleep = tmp_path / "sleep"
+        sleep.write_text("#!/bin/sh\nexit 0\n")
+        sleep.chmod(0o755)
+        login_env = env | exported | {"PATH": f"{tmp_path}:{env['PATH']}"}
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", login["run"]],
+            cwd=tmp_path,
+            env=login_env,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0
 
 
 def test_browser_start_failure_keeps_logs_and_teardown(tmp_path):
@@ -477,6 +572,7 @@ def test_browser_start_failure_keeps_logs_and_teardown(tmp_path):
         **os.environ,
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "GITHUB_ENV": str(exported),
+        "GITHUB_ACTION_PATH": str(root / action),
     }
 
     def run(step):
@@ -499,19 +595,6 @@ def test_browser_start_failure_keeps_logs_and_teardown(tmp_path):
         "compose logs --tail=200",
         "compose down",
     ]
-    stack = dict(
-        line.split("=", 1)
-        for line in (tmp_path / ".env").read_text().splitlines()
-        if "=" in line and not line.startswith("#")
-    )
-    assert stack["DATABASE_SSL_MODE"] == "disable"
-    assert len(stack["JWT_SECRET_KEY"]) >= 32
-    assert stack["POSTGRES_PASSWORD"]
-    assert stack["GEOLENS_ADMIN_PASSWORD"]
-    assert dict(line.split("=", 1) for line in exported.read_text().splitlines()) == {
-        "GEOLENS_ADMIN_USERNAME": "admin",
-        "GEOLENS_ADMIN_PASSWORD": stack["GEOLENS_ADMIN_PASSWORD"],
-    }
 
 
 def test_shard_weights_use_median_file_totals_across_runs(tmp_path):

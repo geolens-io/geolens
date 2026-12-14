@@ -1936,13 +1936,16 @@ jobs:
 
       - name: Every test runs in exactly one shard
         run: |
-          [ "$(ls collected-shard-*.txt | wc -l)" -eq "$SHARD_COUNT" ] \
+          shopt -s nullglob
+          collections=(collected-shard-*.txt)
+          coverage=(coverage.shard-*)
+          [ "${#collections[@]}" -eq "$SHARD_COUNT" ] \
             || { echo "::error::expected $SHARD_COUNT shard collections"; ls; exit 1; }
-          [ "$(ls coverage.shard-* | wc -l)" -eq "$SHARD_COUNT" ] \
+          [ "${#coverage[@]}" -eq "$SHARD_COUNT" ] \
             || { echo "::error::expected $SHARD_COUNT coverage data files"; ls; exit 1; }
           uv run pytest --collect-only -q -m 'not perf' \
             | grep -E '^tests/[^ ]+\.py::' | sort > collected-full.txt
-          cat collected-shard-*.txt | sort > collected-union.txt
+          cat "${collections[@]}" | sort > collected-union.txt
           DUPES=$(uniq -d collected-union.txt)
           if [ -n "$DUPES" ]; then
             echo "::error::tests collected by more than one shard"
@@ -2358,12 +2361,11 @@ jobs:
 
       - name: Create the test database and its read-only login
         timeout-minutes: 5
-        env:
-          SQLCMD: /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b
         run: |
           set -euo pipefail
+          sqlcmd=(/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b)
           for i in $(seq 1 60); do
-            docker exec -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" mssql $SQLCMD -Q "SELECT 1" >/dev/null 2>&1 && break
+            docker exec -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" mssql "${sqlcmd[@]}" -Q "SELECT 1" >/dev/null 2>&1 && break
             [ "$i" = 60 ] && { docker logs mssql | tail -20; exit 1; }
             sleep 3
           done
@@ -2375,7 +2377,7 @@ jobs:
           # The reader's password reaches sqlcmd as a scripting variable read
           # from the environment, never on a command line.
           docker exec -i -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" \
-            -e READER_PASSWORD="$GEOLENS_TEST_MSSQL_PASSWORD" mssql $SQLCMD <<'SQL'
+            -e READER_PASSWORD="$GEOLENS_TEST_MSSQL_PASSWORD" mssql "${sqlcmd[@]}" <<'SQL'
           CREATE DATABASE GeoLensTest;
           GO
           CREATE LOGIN geolens_reader WITH PASSWORD = '$(READER_PASSWORD)';
@@ -2946,23 +2948,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create .env file
-        run: |
-          cp .env.example .env
-          sed -i -E 's|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=geolens_dev|' .env
-          sed -i -E 's|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=e2e-test-secret-key-padding-32chars-min|' .env
-          sed -i -E 's|^GEOLENS_ADMIN_PASSWORD=.*|GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password|' .env
-          echo "DATABASE_SSL_MODE=disable" >> .env
-
-      # MUST run before Start services, exactly as in the e2e/a11y jobs:
-      # .env.example ships GEOLENS_ADMIN_USERNAME= EMPTY, OS env beats .env in
-      # compose interpolation, and Settings accepts "" — without this export a
-      # fresh stack seeds an admin whose username is the empty string and every
-      # admin login 401s.
-      - name: Export admin credentials
-        run: |
-          echo "GEOLENS_ADMIN_USERNAME=admin" >> $GITHUB_ENV
-          echo "GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password" >> $GITHUB_ENV
+      - name: Configure the test stack
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/.github/actions/setup-browser/configure-stack.sh"
 
       - name: Start services
         run: docker compose up -d --wait --wait-timeout 120
@@ -2992,7 +2980,8 @@ jobs:
           for i in 1 2 3; do
             resp=$(curl -X POST http://localhost:8080/api/auth/login \
               -H 'Content-Type: application/x-www-form-urlencoded' \
-              --data 'username=admin&password=geolens-ci-admin-password') && \
+              --data-urlencode "username=$GEOLENS_ADMIN_USERNAME" \
+              --data-urlencode "password=$GEOLENS_ADMIN_PASSWORD") && \
               token=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["access_token"])' "$resp") && break
             echo "login attempt $i failed; response was: $resp"
             sleep 5
