@@ -193,8 +193,9 @@ async def test_a_miss_that_outwaits_the_queue_sheds_before_catalog_probe(
     assert (await client.get(f"/tiles/{second}data.roads/0/0/0.pbf")).status_code == 204
 
 
+@pytest.mark.parametrize("tile", ["1/0/0", "0/0/0"], ids=["distinct", "follower"])
 async def test_misses_beyond_the_waiter_cap_shed_at_once(
-    serving, held_slot, monkeypatch
+    serving, held_slot, monkeypatch, tile
 ):
     client, _, _ = serving
     start, entered, release = held_slot
@@ -206,7 +207,7 @@ async def test_misses_beyond_the_waiter_cap_shed_at_once(
     try:
         assert not waiter.done()
         response = await asyncio.wait_for(
-            client.get("/tiles/data.roads/0/0/0.pbf"), _HANG_GUARD
+            client.get(f"/tiles/data.roads/{tile}.pbf"), _HANG_GUARD
         )
         assert response.status_code == 429
         assert response.headers["Retry-After"] == "2"
@@ -241,9 +242,10 @@ async def test_a_cancelled_waiter_returns_only_what_it_took(
         assert not quota.locked()
         monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", _SHORT_WAIT)
         began = time.monotonic()
-        response = await asyncio.wait_for(
-            client.get("/tiles/data.roads/0/0/0.pbf"), _HANG_GUARD
-        )
+        replacement = await _queued(start, "/tiles/data.roads/1/0/0.pbf")
+        assert not replacement.done()
+        assert quota.locked()
+        response = await asyncio.wait_for(replacement, _HANG_GUARD)
         assert time.monotonic() - began >= _SHORT_WAIT * 0.9
         assert response.status_code == 429
     finally:
