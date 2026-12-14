@@ -6,7 +6,8 @@ interface Acknowledged {
   mapId?: string;
   draft: DashboardDraft;
   readAt: number;
-  lastRead: DashboardDraft;
+  cached: DashboardConfig | null | undefined;
+  rendered: DashboardConfig | null | undefined;
 }
 
 /**
@@ -30,20 +31,21 @@ export function useDashboardDraft(
   editorLayers: readonly MapLayerResponse[],
   onConflict: () => void,
   reads = 0,
-  countReads: () => number = () => reads,
+  readDashboard: () => Pick<Acknowledged, 'readAt' | 'cached'> = () => ({ readAt: reads, cached: saved }),
 ) {
   const lastRead = useMemo(() => toDashboardDraft(saved), [saved]);
   const [ack, setAck] = useState<Acknowledged | null>(null);
-  // The PUT can land well before its refetch, which can also fail. A later
-  // read supersedes it even if the dashboard has gone back to its old value.
-  const stored = ack && ack.mapId === mapId && reads <= ack.readAt && ack.lastRead === lastRead ? ack.draft : null;
+  // While hidden, the editor misses fetch notifications. Both the last
+  // render and the cache at PUT completion can predate the saved dashboard.
+  const stored = ack && ack.mapId === mapId && reads <= ack.readAt &&
+    (saved === ack.rendered || saved === ack.cached) ? ack.draft : null;
   const savedDraft = stored ?? lastRead;
   const [edit, setEdit] = useState<{ mapId?: string; draft: DashboardDraft } | null>(null);
   const edited = edit && edit.mapId === mapId ? edit.draft : null;
 
   const inFlightRef = useRef<DashboardDraft | null>(null);
-  const lastReadRef = useRef(lastRead);
-  lastReadRef.current = lastRead;
+  const rendered = useRef(saved);
+  rendered.current = saved;
   /** Records what the save sent until the server either rejects it or returns its stored form. */
   const beginSave = useCallback((draft: DashboardDraft) => {
     inFlightRef.current = draft;
@@ -54,13 +56,13 @@ export function useDashboardDraft(
       setAck({
         mapId,
         draft: config === undefined ? draft : toDashboardDraft(config),
-        readAt: countReads(),
-        lastRead: lastReadRef.current,
+        ...readDashboard(),
+        rendered: rendered.current,
       });
       // Accept server normalization only for the edit the request carried.
       setEdit((current) => current === edit ? null : current);
     };
-  }, [mapId, countReads, edit]);
+  }, [mapId, readDashboard, edit]);
 
   const previous = useRef({ mapId, savedDraft });
   const latestEdited = useRef(edited);

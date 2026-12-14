@@ -301,8 +301,12 @@ export function useBuilderLayers(
     () => (mapId ? fetchedVersionRef.current.get(mapId) ?? 0 : 0),
   );
   const countReads = useCallback(() => detailDataVersion(queryClient, mapId), [queryClient, mapId]);
+  const readDashboard = useCallback(() => {
+    const state = queryClient.getQueryState<MapResponse>(queryKeys.maps.detail(mapId));
+    return { readAt: state?.dataUpdateCount ?? 0, cached: state?.data?.dashboard_config };
+  }, [queryClient, mapId]);
   const { dashboard, savedDashboard, setDashboard, beginSave: beginDashboardSave, dashboardEdited } =
-    useDashboardDraft(mapData?.dashboard_config, mapId, mapData?.layers, localLayers, warnDashboardChanged, detailVersion, countReads);
+    useDashboardDraft(mapData?.dashboard_config, mapId, mapData?.layers, localLayers, warnDashboardChanged, detailVersion, readDashboard);
   const { bookmarks, bookmarksEdited, setBookmarks, beginSave: beginBookmarksSave } = useBookmarksDraft(
     savedBookmarks,
     mapId,

@@ -1,11 +1,13 @@
 import { Activity, useEffect, useRef } from 'react';
-import { act, render } from '@/test/test-utils';
+import { useQuery } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/query-keys';
+import { act, render, screen, waitFor } from '@/test/test-utils';
 import { makeBuilderLayer, makeBuilderMap } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
 import { useBuilderSave, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
 import { useAddLayer, useRemoveLayer } from '@/hooks/use-maps';
 import { resetMapWriteVersions } from '@/lib/builder/map-write-version';
-import type { MapLayerDiffRequest, MapResponse } from '@/types/api';
+import type { MapLayerDiffRequest, MapResponse, MapUpdateRequest } from '@/types/api';
 
 vi.mock('@/hooks/use-settings', () => ({
   useEnabledPlugins: () => ({ data: [] }),
@@ -18,6 +20,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetMapWriteVersions();
 });
+
+function useEditor(data: MapResponse) {
+  const mapInstanceRef = useRef(null);
+  const saveBaselineSyncRef = useRef<SaveBaselineSync>({ add: vi.fn(), remove: vi.fn() });
+  const state = useBuilderLayers(data, mapInstanceRef, data.id, useAddLayer(), useRemoveLayer(), saveBaselineSyncRef);
+  const actions = useBuilderSave({
+    ...state,
+    mapId: data.id,
+    mapInstanceRef,
+    saveBaselineSyncRef,
+    terrainConfig: state.localTerrainConfig,
+    legendTitle: state.localLegendTitle,
+    dockNotes: '',
+    hasThumbnail: true,
+    onDashboardSave: state.beginDashboardSave,
+  });
+  return { state, actions };
+}
 
 it.each(['single', 'bulk', 'partial', 'renamed', 'newly created', 'refreshed'])(
   'saves an overlapping add and failed removal without duplicating restored rows (%s)',
@@ -50,19 +70,7 @@ it.each(['single', 'bulk', 'partial', 'renamed', 'newly created', 'refreshed'])(
     let layers!: ReturnType<typeof useBuilderLayers>;
     let save!: ReturnType<typeof useBuilderSave>;
     function Editor({ data }: { data: MapResponse }) {
-      const mapInstanceRef = useRef(null);
-      const saveBaselineSyncRef = useRef<SaveBaselineSync>({ add: vi.fn(), remove: vi.fn() });
-      const state = useBuilderLayers(data, mapInstanceRef, data.id, useAddLayer(), useRemoveLayer(), saveBaselineSyncRef);
-      const actions = useBuilderSave({
-        ...state,
-        mapId: data.id,
-        mapInstanceRef,
-        saveBaselineSyncRef,
-        terrainConfig: state.localTerrainConfig,
-        legendTitle: state.localLegendTitle,
-        dockNotes: '',
-        hasThumbnail: true,
-      });
+      const { state, actions } = useEditor(data);
       useEffect(() => { layers = state; save = actions; });
       return null;
     }
@@ -94,5 +102,97 @@ it.each(['single', 'bulk', 'partial', 'renamed', 'newly created', 'refreshed'])(
     if (kind === 'renamed') {
       expect(patches[0].updated).toContainEqual(expect.objectContaining({ id: 'b', display_name: 'Local edit' }));
     }
+  },
+);
+
+it.each(['before the PUT', 'after the PUT', 'after resuming'])(
+  'keeps the acknowledged dashboard when the hidden editor receives an old read %s',
+  async (arrival) => {
+    const layer = makeBuilderLayer({
+      id: '0b7d2f4e-3c1a-4e8b-9f6d-5a2c7e1b9d34',
+      dataset_record_type: 'vector_dataset',
+    });
+    const widget = {
+      id: '6f1c3a52-8d1e-4a57-9b1f-2c4e7a9d0b11',
+      type: 'indicator',
+      v: 1,
+      layer_id: layer.id,
+      scope: 'layer',
+      config: { stat: 'count', column: null },
+    } as const;
+    const entry = (title: string, version: number, panel: 'right' | 'bottom' = 'right') => makeBuilderMap([layer], {
+      updated_at: `2026-01-01T00:00:0${version}Z`,
+      dashboard_config: { version: 1, panel, theme: 'follow', map_hidden: false, widgets: [{ ...widget, title }] },
+    });
+    const initial = entry('Original', 0);
+    const a = entry('A', 1);
+    const b = entry('B', 2);
+    let finishRead!: (map: MapResponse) => void;
+    let finishPut!: (response: Response) => void;
+    let finishRefresh!: (map: MapResponse) => void;
+    const readA = new Promise<MapResponse>((done) => { finishRead = done; });
+    const putB = new Promise<Response>((done) => { finishPut = done; });
+    const refresh = new Promise<MapResponse>((done) => { finishRefresh = done; });
+    const read = vi.fn().mockReturnValueOnce(readA).mockReturnValue(refresh);
+    const puts: MapUpdateRequest[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method !== 'PUT') throw new Error('Unexpected request');
+      puts.push(JSON.parse(String(init.body)));
+      if (puts.length === 2) return putB;
+      return Response.json(puts.length === 1 ? a : entry('B', 3, 'bottom'));
+    }));
+
+    let layers!: ReturnType<typeof useBuilderLayers>;
+    let save!: ReturnType<typeof useBuilderSave>;
+    function Editor() {
+      const { data } = useQuery({
+        queryKey: queryKeys.maps.detail(initial.id),
+        queryFn: read,
+        initialData: initial,
+        staleTime: Infinity,
+        gcTime: Infinity,
+      });
+      const { state, actions } = useEditor(data);
+      useEffect(() => { layers = state; save = actions; });
+      return <output>{state.dashboard.widgets[0]?.title}</output>;
+    }
+    const gate = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Editor /></Activity>;
+    const { rerender } = render(gate('visible'));
+    const rename = (title: string) => act(() => layers.handleDashboardChange({
+      ...layers.dashboard,
+      widgets: [{ ...layers.dashboard.widgets[0], title }],
+    }));
+    rename('A');
+    await act(() => save.handleSave());
+    expect(read).toHaveBeenCalledOnce();
+    rename('B');
+    let saving!: Promise<void>;
+    await act(async () => { saving = save.handleSave(); });
+    expect(puts).toHaveLength(2);
+    rerender(gate('hidden'));
+    if (arrival === 'before the PUT') await act(async () => finishRead(a));
+    await act(async () => {
+      finishPut(Response.json(b));
+      await saving;
+    });
+    if (arrival === 'after the PUT') await act(async () => finishRead(a));
+    rerender(gate('visible'));
+    if (arrival === 'after resuming') await act(async () => finishRead(a));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status')).toHaveTextContent('B');
+    expect(layers.dashboardEdited).toBe(false);
+    expect(layers.hasUnsavedChanges).toBe(false);
+
+    act(() => layers.handleDashboardChange({ ...layers.dashboard, panel: 'bottom' }));
+    await act(() => save.handleSave());
+    expect(puts[2]).toMatchObject({
+      expected_updated_at: b.updated_at,
+      dashboard_config: { panel: 'bottom', widgets: [{ title: 'B' }] },
+    });
+    // A fetch started after the save can contain another editor's changes.
+    rerender(gate('hidden'));
+    await act(async () => finishRefresh(entry('Remote', 4)));
+    rerender(gate('visible'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Remote'));
   },
 );
