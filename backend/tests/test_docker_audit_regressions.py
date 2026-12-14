@@ -131,6 +131,61 @@ def test_db_upgrades_packages_and_checks_privilege_drop():
     assert "rm /usr/local/bin/gosu" in db
 
 
+@pytest.mark.parametrize("mismatch", ["", "native", "scripts"])
+def test_db_upgrade_keeps_postgis_pair_at_base_version(tmp_path, mismatch):
+    dockerfile = (REPO_ROOT / "db/Dockerfile").read_text().replace("\\\n", "")
+    layer = next(
+        line[4:]
+        for line in dockerfile.splitlines()
+        if line.startswith("RUN ") and "apt-get upgrade" in line
+    )
+    # Run the actual layer with PATH restricted to the package manager
+    # fixtures and a no-op in place of its cleanup command.
+    for tool in ("apt-get", "apt-mark", "dpkg-query", "rm"):
+        command = tmp_path / tool
+        command.write_text("""#!/bin/sh
+set -eu
+case "${0##*/}" in
+  apt-mark)
+    echo "$*" >held ;;
+  apt-get)
+    if [ "$1" = upgrade ] || [ "$1" = install ]; then
+      read -r held <held || exit 1
+      case "$held" in "hold "*) ;; *) exit 1 ;; esac
+      case " $held " in *" postgresql-18-postgis-3 "*) ;; *) exit 1 ;; esac
+      case " $held " in *" postgresql-18-postgis-3-scripts "*) ;; *) exit 1 ;; esac
+      if [ "$1" = install ]; then echo "$*" >installed; fi
+    fi ;;
+  dpkg-query)
+    read -r installed <installed || exit 1
+    case "$installed" in *postgresql-18-pgvector*) ;; *) exit 1 ;; esac
+    case "$MISMATCH:$*" in
+      native:*postgis-3|scripts:*postgis-3-scripts) echo 3.7.0 ;;
+      *) echo "$POSTGIS_VERSION" ;;
+    esac ;;
+esac
+""")
+        command.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/sh", "-c", layer],
+        cwd=tmp_path,
+        env={
+            "PATH": str(tmp_path),
+            "PG_MAJOR": "18",
+            "POSTGIS_MAJOR": "3",
+            "POSTGIS_VERSION": "3.6.4+dfsg-2.pgdg13+1",
+            "MISMATCH": mismatch,
+        },
+        text=True,
+        capture_output=True,
+    )
+    if mismatch:
+        assert result.returncode != 0
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "held").read_text().startswith("unhold ")
+
+
 def test_docker_audit_matrix_is_derived_not_a_second_literal_copy():
     # dep-audit.yml derives node/python/nginx from the Dockerfile
     # at run time instead of a second literal matrix copy that can drift —
