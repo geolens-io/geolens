@@ -1,11 +1,11 @@
 """A vector import's archive of its original against a delete of its dataset.
 
 The import commits the completed job and its dataset before it writes the
-original under ``originals/<dataset id>/``, and a delete reaps that prefix
-after its own commit. An import that can't take its job row leaves the
-archive to the follow-ups, which write it under the same rule. All of it runs
-for real here: the import on a fake ogr2ogr, the delete through its route, the
-follow-ups, and the archive and the reap on one local store.
+original under ``originals/<dataset id>/``. A delete queues that prefix for
+cleanup once no job references it. An import that can't take its job row
+leaves the archive to the follow-ups, which write it under the same rule.
+The import runs with a fake ogr2ogr. The delete goes through its route and
+shares a local store with the import and follow-ups.
 """
 
 from __future__ import annotations
@@ -15,14 +15,16 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.catalog.datasets.domain.models import Record
+from app.platform.jobs.deleted_storage import sweep_deleted_storage
 from app.platform.jobs.models import (
     ARCHIVE_PENDING_METADATA_KEY,
     PUBLISH_FOLLOWUPS_FIELD,
+    DatasetStorageCleanup,
     IngestJob,
 )
 from app.platform.jobs.originals_reconcile import reconcile_orphaned_originals
@@ -232,7 +234,7 @@ async def test_an_import_archives_and_confirms_its_original(
 async def test_a_delete_committed_before_the_archive_leaves_no_original(
     client, admin_auth_header, test_db_session, tmp_path, store
 ) -> None:
-    """The delete commits and reaps between the publish commit and the archive write."""
+    """The delete commits between the publish commit and the archive write."""
     ingest = _Import(test_db_session, tmp_path)
     deletes: list[int] = []
 
@@ -254,7 +256,7 @@ async def test_a_delete_committed_before_the_archive_leaves_no_original(
 async def test_a_delete_during_the_archive_write_conflicts_until_it_lands(
     client, admin_auth_header, test_db_session, tmp_path, store, monkeypatch
 ) -> None:
-    """The write holds the job row, so the delete answers 409 and its retry reaps the archive."""
+    """The delete conflicts during the write, then waits for the job to release the archive."""
     ingest = _Import(test_db_session, tmp_path)
     deletes: list[int] = []
     put = store.put
@@ -272,10 +274,32 @@ async def test_a_delete_during_the_archive_write_conflicts_until_it_lands(
         job = await ingest.job()
         assert job.dataset_id == ingest.dataset_id
         assert ARCHIVE_PENDING_METADATA_KEY not in job.user_metadata
-        assert await store.list(f"originals/{ingest.dataset_id}/") != []
+        prefix = f"originals/{ingest.dataset_id}/"
+        key = prefix + "points.geojson"
+        assert await store.list(prefix) == [key]
 
         assert await ingest.delete_dataset(client, admin_auth_header) == 204
-        assert await store.list(f"originals/{ingest.dataset_id}/") == []
+        job = await ingest.job()
+        assert job.dataset_id is None
+        assert job.user_metadata[PUBLISH_FOLLOWUPS_FIELD]["archive_key"] == key
+        assert await store.get(key) == _GEOJSON
+
+        await ingest.settle()
+        assert not _ARCHIVE_OWED_KEYS & (await ingest.job()).user_metadata.keys()
+        assert await store.list(prefix) == []
+
+        due = await test_db_session.scalar(
+            update(DatasetStorageCleanup)
+            .where(DatasetStorageCleanup.dataset_id == ingest.dataset_id)
+            .values(retry_at=func.now())
+            .returning(DatasetStorageCleanup.dataset_id)
+        )
+        assert due == ingest.dataset_id
+        await test_db_session.commit()
+        await sweep_deleted_storage()
+        assert await test_db_session.get(DatasetStorageCleanup, due) is None
+        assert await store.list(prefix) == []
+        assert await store.list(f"vectors/{ingest.dataset_id}/") == []
     finally:
         await ingest.clean_up(client, admin_auth_header)
 
