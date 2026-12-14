@@ -34,7 +34,7 @@ RUN rm -rf /usr/local/lib/python3*/site-packages/pip \
 # Build-time artifacts (uv cache and intermediate sync state) remain confined
 # to this stage. The runtime later copies only the resolved /app environment.
 # A shared FROM pin lets Dependabot update both copies of uv together.
-FROM ghcr.io/astral-sh/uv:0.11.32@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c AS uv
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 
 FROM backend-system AS backend-builder
 COPY --from=uv /uv /uvx /bin/
@@ -269,7 +269,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends jq && \
     rm -rf /var/lib/apt/lists/*
 USER appuser
 
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-build
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS frontend-build
 
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
