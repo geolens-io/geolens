@@ -6,6 +6,7 @@ import { uploadChunks } from './_presignedUpload';
 import { runPreview } from './preview-gate';
 import { rethrowAsUploadRefusal, SERVICE_PREVIEW_TIMEOUT_MS } from './ingest';
 import { triggerDownload } from '@/lib/download';
+import { useAuthStore } from '@/stores/auth-store';
 import { pushReportEntry, reportNetworkError } from '@/lib/report';
 import { captureReportSession } from '@/lib/report/session';
 import type {
@@ -156,7 +157,25 @@ export async function downloadExport(
   filename: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const url = getExportUrl(id, format);
+  signal?.throwIfAborted();
+  // The picker can outlive a sign-in, and the response body can outlive
+  // the request's session check. Token rotation keeps the same epoch.
+  const epoch = useAuthStore.getState().sessionEpoch;
+  const transfer = new AbortController();
+  const cancel = () => transfer.abort(signal?.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  const unsubscribe = useAuthStore.subscribe((state) => {
+    if (state.sessionEpoch !== epoch) transfer.abort();
+  });
+  try {
+    await saveExport(getExportUrl(id, format), filename, transfer.signal);
+  } finally {
+    unsubscribe();
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+async function saveExport(url: string, filename: string, signal: AbortSignal): Promise<void> {
   const browser = window as Window & { showSaveFilePicker?: SavePicker };
   if (!browser.showSaveFilePicker) return authenticatedDownload(url, filename, signal);
 
@@ -167,17 +186,17 @@ export async function downloadExport(
     file = await browser.showSaveFilePicker({ suggestedName: filename });
   } catch (error) {
     if (error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotSupportedError')) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       return authenticatedDownload(url, filename, signal);
     }
     throw error;
   }
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
   const response = await downloadResponse(url, signal);
   if (!response.body) throw new Error(i18n.t('dataset:export.failed'));
   let writable: FileSystemWritableFileStream;
   try {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     writable = await file.createWritable();
   } catch (error) {
     // Until pipeTo starts, a failed file open leaves the fetch running.

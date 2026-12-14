@@ -178,7 +178,7 @@ describe('streamed file exports', () => {
       expect(mockFetch).toHaveBeenCalledOnce();
       const request = mockFetch.mock.calls[0][1];
       expect(request.headers.get('Authorization')).toBe('Bearer tok');
-      expect(request.signal).toBe(transfer.signal);
+      expect(request.signal.aborted).toBe(false);
       expect(URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
       expect(click.mock.contexts[0]).toMatchObject({ download: 'parks.csv', href: 'blob:url' });
     } finally {
@@ -192,6 +192,92 @@ describe('streamed file exports', () => {
     await expect(downloadExport('ds-1', 'csv', 'parks.csv')).rejects.toBe(dismissed);
     expect(mockFetch).not.toHaveBeenCalled();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it.each(['selected', 'blocked'])('never starts a transfer in a replacement session after the picker is %s', async (result) => {
+    const createWritable = vi.fn();
+    const picker = result === 'selected'
+      ? vi.fn().mockResolvedValue({ createWritable })
+      : vi.fn().mockRejectedValue(new DOMException('', 'SecurityError'));
+    vi.stubGlobal('showSaveFilePicker', picker);
+    mockFetch.mockRejectedValueOnce(new Error('Unexpected request'));
+
+    const done = downloadExport('ds-1', 'csv', 'parks.csv');
+    expect(picker).toHaveBeenCalledOnce();
+    useAuthStore.getState().setAuth('replacement', 'r2', 900, null);
+    await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(createWritable).not.toHaveBeenCalled();
+  });
+
+  it('uses the refreshed token after the picker and stops tracking the session once saved', async () => {
+    const close = vi.fn();
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable: async () => new WritableStream({ close }) }));
+    mockFetch.mockResolvedValueOnce(streamingResponse(['parks']));
+    const transfer = new AbortController();
+    const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal);
+    useAuthStore.getState().setTokens('rotated', 'r2', 900);
+    await done;
+    const request = mockFetch.mock.calls[0][1];
+    expect(request.headers.get('Authorization')).toBe('Bearer rotated');
+    expect(close).toHaveBeenCalledOnce();
+    useAuthStore.getState().logout();
+    expect(request.signal.aborted).toBe(false);
+  });
+
+  it.each(['logout', 'cancel'])('discards a Blob that finishes after %s', async (action) => {
+    const transfer = new AbortController();
+    if (action === 'cancel') {
+      vi.stubGlobal('showSaveFilePicker', vi.fn().mockRejectedValue(new DOMException('', 'SecurityError')));
+    }
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => {
+        if (action === 'cancel') transfer.abort();
+        else useAuthStore.getState().logout();
+        return new Blob(['parks']);
+      },
+    });
+    try {
+      const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal);
+      await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      expect(click).not.toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it.each(['fetch', 'open'])('discards the response when the session ends during %s', async (step) => {
+    const abort = vi.fn();
+    const write = vi.fn();
+    const close = vi.fn();
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1]));
+        controller.close();
+      },
+      cancel,
+    });
+    mockFetch.mockImplementationOnce(async () => {
+      if (step === 'fetch') useAuthStore.getState().logout();
+      return { ok: true, status: 200, body };
+    });
+    const createWritable = vi.fn(async () => {
+      if (step === 'open') useAuthStore.getState().logout();
+      return new WritableStream({ write, close, abort });
+    });
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable }));
+    await expect(downloadExport('ds-1', 'csv', 'parks.csv')).rejects.toMatchObject({ name: 'AbortError' });
+    if (step === 'fetch') expect(createWritable).not.toHaveBeenCalled();
+    else expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('stops the response before a retry when opening the selected file fails', async () => {
@@ -226,7 +312,7 @@ describe('streamed file exports', () => {
     }
   });
 
-  it.each([true, false])('writes chunks before the response ends, cancel=%s', async (cancel) => {
+  it.each(['cancel', 'logout', 'finish'])('writes chunks before the response ends, then handles %s', async (action) => {
     const chunks: number[] = [];
     const abort = vi.fn();
     const close = vi.fn();
@@ -248,10 +334,13 @@ describe('streamed file exports', () => {
     controller.enqueue(new Uint8Array([1, 2]));
     await vi.waitFor(() => expect(chunks).toEqual([1, 2]));
     expect(picker).toHaveBeenCalledWith({ suggestedName: 'parks.csv' });
-    expect(mockFetch.mock.calls[0][1].signal).toBe(transfer.signal);
+    const request = mockFetch.mock.calls[0][1];
+    expect(request.signal.aborted).toBe(false);
     expect(close).not.toHaveBeenCalled();
-    if (cancel) {
-      transfer.abort();
+    if (action !== 'finish') {
+      if (action === 'cancel') transfer.abort();
+      else useAuthStore.getState().logout();
+      expect(request.signal.aborted).toBe(true);
       await expect(done).rejects.toMatchObject({ name: 'AbortError' });
       expect(abort).toHaveBeenCalled();
       expect(close).not.toHaveBeenCalled();
