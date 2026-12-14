@@ -1,3 +1,4 @@
+import { useRef, type MouseEvent } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -11,6 +12,7 @@ interface PaginationProps {
 
 export function Pagination({ total, offset, limit, onPageChange }: PaginationProps) {
   const { t } = useTranslation();
+  const pageStatusRef = useRef<HTMLSpanElement>(null);
   if (total <= 0) return null;
 
   const start = offset + 1;
@@ -19,6 +21,15 @@ export function Pagination({ total, offset, limit, onPageChange }: PaginationPro
   const totalPages = Math.ceil(total / limit);
   const hasPrev = offset > 0;
   const hasNext = offset + limit < total;
+
+  function changePage(event: MouseEvent<HTMLButtonElement>, newOffset: number) {
+    onPageChange(newOffset);
+    const reachesBoundary = newOffset === 0 || newOffset + limit >= total;
+    // Keep focus in the pager before React disables the activated button.
+    if (reachesBoundary && event.currentTarget === document.activeElement) {
+      pageStatusRef.current?.focus({ preventScroll: true });
+    }
+  }
 
   return (
     <nav aria-label={t('pagination.label')} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -31,14 +42,19 @@ export function Pagination({ total, offset, limit, onPageChange }: PaginationPro
           variant="outline"
           size="sm"
           disabled={!hasPrev}
-          onClick={() => onPageChange(Math.max(0, offset - limit))}
+          onClick={(event) => changePage(event, Math.max(0, offset - limit))}
           className="whitespace-nowrap"
         >
           <ChevronLeft className="size-4 rtl-mirror" />
           {t('pagination.previous')}
         </Button>
 
-        <span className="px-2 text-sm tabular-nums text-muted-foreground whitespace-nowrap">
+        <span
+          ref={pageStatusRef}
+          tabIndex={-1}
+          aria-live="polite"
+          className="rounded-sm px-2 text-sm tabular-nums text-muted-foreground whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
           {t('pagination.pageOf', { currentPage, totalPages })}
         </span>
 
@@ -46,7 +62,7 @@ export function Pagination({ total, offset, limit, onPageChange }: PaginationPro
           variant="outline"
           size="sm"
           disabled={!hasNext}
-          onClick={() => onPageChange(offset + limit)}
+          onClick={(event) => changePage(event, offset + limit)}
           className="whitespace-nowrap"
         >
           {t('pagination.next')}
