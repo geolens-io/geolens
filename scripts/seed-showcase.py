@@ -752,6 +752,9 @@ QUAKE_HEATMAP_WEIGHT = [
 PINNED_DATASET_TITLES = (
     "NYC Subway Lines (MTA)",
     "NYC Subway Stations (MTA)",
+    # The Manhattan map's building layer; the examples draw it from the
+    # saved style as data.manhattan_building_heights.
+    SKYLINE_BUILDINGS_TITLE,
     "swissALTI3D Matterhorn DEM (2m mosaic)",
     "Meteorite Landings (Meteoritical Society)",
     f"Sentinel-2 TCI {PINNED_HARBOR_SCENE_ID}",
