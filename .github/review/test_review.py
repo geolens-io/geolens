@@ -299,6 +299,13 @@ class Advisory(unittest.TestCase):
                 )
 
     @patch("advisory.api")
+    def test_non_list_findings_cannot_publish_clean_review(self, api):
+        api.side_effect = [PR, {}]
+        with self.assertRaises(TypeError):
+            advisory.publish(PR, report({}), [FILE], COMMENT)
+        api.assert_not_called()
+
+    @patch("advisory.api")
     def test_validation_and_commit_scoped_publication(self, api):
         for finding in (
             {**FINDING, "line": 8},

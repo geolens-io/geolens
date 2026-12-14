@@ -234,7 +234,7 @@ def publish(pr, result, files, comment):
         )
     output = json.loads(result)
     if not isinstance(output["findings"], list):
-        raise ValueError("expected a list of findings")
+        raise TypeError("expected a list of findings")
     for key in ("GH_TOKEN", "OAUTH_TOKEN"):
         if os.environ[key] in json.dumps(output, ensure_ascii=False):
             raise ValueError("workflow token in output")
