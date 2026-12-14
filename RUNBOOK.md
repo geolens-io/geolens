@@ -1727,11 +1727,14 @@ investigation is tracked in #643.
 ### Repeated export conversions
 
 If logs show `export_cache_budget_exhausted`, downloads still work but repeat
-requests can rebuild the file. The cache has an 8 GiB soft limit. A budget
-check stops after 1,000 objects or eight storage pages. At that point each
-API process can use the last complete cleanup pass to reserve up to 16 MiB
-and 1,000 new files for up to 15 minutes. Concurrent processes can overshoot
-the byte limit.
+requests can rebuild the file. The cache has an 8 GiB soft limit. Each
+inventory scan stops at 1,000 objects or eight storage pages. If a complete
+scan finds expired files and too little space, the same request can run
+cleanup and scan again.
+
+When a scan reaches either limit, each API process can use the last complete
+cleanup pass to reserve up to 16 MiB and 1,000 new files for up to 15 minutes.
+Concurrent processes can overshoot the byte limit.
 
 Check for `export_cache_sweep_list_failed` if caching stops despite free space.
 New builds trigger periodic cleanup. A cached file stays fresh for 60 seconds.
