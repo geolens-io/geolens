@@ -153,7 +153,8 @@ mv "$work/common.sh" scripts/lib/common.sh
     GEOLENS_RUNTIME_DB_PASSWORD DATABASE_URL_OVERRIDE MIGRATION_DATABASE_URL_OVERRIDE \
     TILE_DATABASE_URL_OVERRIDE GEOLENS_MIGRATION_DB_ROLE GEOLENS_API_RUN_MIGRATIONS \
     GEOLENS_TENANCY_MODE GEOLENS_MIGRATION_DB_LOCAL GEOLENS_RUNTIME_DB_ROLE_ADOPT_EXISTING
-  compose() { echo 'name: fixture'; }
+  compose() { printf 'name: %s\n' "$project_name"; return "${config_rc:-0}"; }
+  project_name=fixture
   docker() { [ "$volume" = unknown ] && return 1; echo "$volume"; }
   ENV_CREATED=true
   volume=other_pgdata
@@ -167,7 +168,35 @@ mv "$work/common.sh" scripts/lib/common.sh
     ensure_bundled_runtime_role
     unchanged || fail "changed login on existing or unknown volume"
   done
+  volume=123_pgdata
+  for project_name in '"123"' "'123'"; do
+    ensure_bundled_runtime_role
+    unchanged || fail "changed login on an existing numeric project's volume"
+  done
   volume=other_pgdata
+  project_name='"123'
+  ensure_bundled_runtime_role
+  unchanged || fail "changed login with an invalid Compose project name"
+  project_name=fixture
+  (config_rc=1; ensure_bundled_runtime_role)
+  unchanged || fail "trusted partial output from failed Compose config"
+
+  # The same numeric project without a volume should reach the write.
+  # Fail the rename that would publish the runtime password.
+  project_name='"123"'
+  if (
+    # shellcheck disable=SC2329 # The sourced installer calls mv.
+    mv() {
+      if grep -q '^GEOLENS_RUNTIME_DB_PASSWORD=.' "$1"; then return 1; fi
+      command mv "$@"
+    }
+    ensure_bundled_runtime_role
+  ); then
+    fail "ignored a database settings write failure"
+  fi
+  unchanged || fail "published partial database settings"
+  [ -z "$(find . -name '.env.tmp.*')" ] || fail "left staged credentials behind"
+
   ENV_CREATED=false
   ensure_bundled_runtime_role
   unchanged || fail "changed login on an existing install"

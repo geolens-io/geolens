@@ -357,9 +357,21 @@ ensure_bundled_runtime_role() {
   done
 
   # A deleted .env doesn't mean init-db.sh will run again.
-  project="$(compose config 2>/dev/null | awk '/^name: / { print $2 }')"
-  if [ -z "$project" ] || ! volumes="$(docker volume ls -q)" || \
-      printf '%s\n' "$volumes" | grep -Fxq "${project}_pgdata"; then
+  # Compose quotes numeric names in YAML. Trust only one valid project
+  # name from a successful render, even if a failed render prints a name.
+  if ! project="$(
+    config="$(compose config 2>/dev/null)" || exit 1
+    printf '%s\n' "$config" | LC_ALL=C awk '
+      /^name:/ {
+        if (seen++ || NF != 2) exit 1
+        name = $2
+        if (name ~ /^".*"$/ || name ~ /^\047.*\047$/) name = substr(name, 2, length(name) - 2)
+        if (name !~ /^[a-z0-9][a-z0-9_-]*$/) exit 1
+        print name
+      }
+    '
+  )" || [ -z "$project" ] || ! volumes="$(docker volume ls -q)" || \
+      ! printf '%s\n' "$volumes" | awk -v db="${project}_pgdata" '$0 == db { exit 1 }'; then
     warn "Could not confirm an empty database volume. Keeping the existing login. See RUNBOOK.md section 2 for adoption."
     return 0
   fi
@@ -373,12 +385,25 @@ ensure_bundled_runtime_role() {
   [ "${#runtime_pw}" -ge 32 ] && [ "$runtime_pw" != "$bootstrap_pw" ] \
     || fail "Could not generate a distinct runtime database password."
 
-  update_env_value GEOLENS_RUNTIME_DB_ROLE geolens_app
-  update_env_value GEOLENS_RUNTIME_DB_PASSWORD "$runtime_pw"
-  update_env_value DATABASE_URL_OVERRIDE "postgresql://geolens_app:$runtime_pw@db:5432/$db_name"
-  update_env_value GEOLENS_MIGRATION_DB_ROLE "$db_user"
-  update_env_value MIGRATION_DATABASE_URL_OVERRIDE "postgresql://$db_user:$bootstrap_pw@db:5432/$db_name"
-  update_env_value GEOLENS_API_RUN_MIGRATIONS false
+  # A retry treats .env as an existing install. Publish the two logins
+  # together so it can never inherit a role without its credentials.
+  (
+    umask 077
+    stage="$(mktemp -d ./.env.tmp.XXXXXX)" || exit 1
+    trap 'rm -rf "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp .env "$stage/.env" || exit 1
+    (
+      cd "$stage" || exit 1
+      update_env_value GEOLENS_RUNTIME_DB_ROLE geolens_app || exit 1
+      update_env_value GEOLENS_RUNTIME_DB_PASSWORD "$runtime_pw" || exit 1
+      update_env_value DATABASE_URL_OVERRIDE "postgresql://geolens_app:$runtime_pw@db:5432/$db_name" || exit 1
+      update_env_value GEOLENS_MIGRATION_DB_ROLE "$db_user" || exit 1
+      update_env_value MIGRATION_DATABASE_URL_OVERRIDE "postgresql://$db_user:$bootstrap_pw@db:5432/$db_name" || exit 1
+      update_env_value GEOLENS_API_RUN_MIGRATIONS false || exit 1
+    ) || exit 1
+    mv "$stage/.env" .env
+  ) || fail "Could not save the database settings."
   say "Configured a dedicated database login for the API and worker."
 }
 
