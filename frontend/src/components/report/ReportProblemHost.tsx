@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { LifeBuoy } from 'lucide-react';
 import { countDistinctFailures, useReportDialog, useReportEntries } from '@/lib/report';
 import { useAuthStore } from '@/stores/auth-store';
+import { LiveAnnouncement } from '@/components/ui/live-announcement';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ReportProblemWizard } from './ReportProblemWizard';
 
@@ -12,7 +13,7 @@ import { ReportProblemWizard } from './ReportProblemWizard';
  * anonymous visitors, who can also prepare a report.
  */
 export function ReportProblemHost() {
-  const statusId = useId();
+  const descriptionId = useId();
   const entries = useReportEntries();
   const { t } = useTranslation('report');
   const open = useReportDialog((s) => s.open);
@@ -37,11 +38,14 @@ export function ReportProblemHost() {
   const errorCount = countDistinctFailures(entries);
   const hasErrors = errorCount > 0;
   const badge = errorCount > 9 ? '9+' : String(errorCount);
+  const description = hasErrors ? t('button.errors', { count: errorCount }) : '';
 
   return (
     <>
-      <span id={statusId} role="status" aria-atomic="true" className="sr-only">
-        {hasErrors && t('button.errors', { count: errorCount })}
+      {/* Simultaneous live updates can drown out the specific error on the page. */}
+      <LiveAnnouncement text={description} trigger={description} delayMs={1000} />
+      <span id={descriptionId} hidden>
+        {description}
       </span>
       {/* Floating button: only present when something is captured, so the idle
           UI footprint is zero and a real problem still surfaces proactively. */}
@@ -55,7 +59,7 @@ export function ReportProblemHost() {
               <button
                 type="button"
                 aria-label={t('button.aria')}
-                aria-describedby={statusId}
+                aria-describedby={descriptionId}
                 onClick={(event) => {
                   floatingOpener.current = { button: event.currentTarget, sessionEpoch };
                   setOpen(true, 'floating');

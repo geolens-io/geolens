@@ -38,22 +38,20 @@ function clearChatSessionStorage(): void {
 }
 
 /**
- * User-scoped queries (dataset search, map search, map lists) key their caches
- * by request parameters only, so after a logout or a lower-privilege login in
- * the same tab the previous identity's cached rows could render before any
- * refetch. Rather than threading identity into every query key, clear the whole
- * cache at the one identity choke point. A token refresh keeps the same user id
- * and does not clear.
+ * Clear identity-scoped state when the account changes. Before the profile
+ * loads, the session ID distinguishes a new sign-in from a token refresh.
+ * Loading the profile for that session keeps the data it already owns.
  *
- * Returns the store unsubscribe (used by tests; the app subscription lives for
- * the page lifetime).
+ * Returns the store unsubscribe for callers with a shorter lifetime than the app.
  */
 export function wireAuthCacheReset(queryClient: QueryClient): () => void {
-  let lastUserId = useAuthStore.getState().user?.id ?? null;
-  return useAuthStore.subscribe((state) => {
-    const userId = state.user?.id ?? null;
-    if (userId === lastUserId) return;
-    lastUserId = userId;
+  return useAuthStore.subscribe((state, previous) => {
+    const sameSession = state.sessionId === previous.sessionId;
+    const profileLoaded = sameSession && state.sessionId !== null && !previous.user && !!state.user;
+    const userChanged = state.user?.id !== previous.user?.id && !profileLoaded;
+    const sessionChangedBeforeProfile = !sameSession && !previous.user && !state.user;
+    if (!userChanged && !sessionChangedBeforeProfile) return;
+
     // A full clear() is refetch-bursty but kept whole: scoping which keys to drop
     // per identity is error-prone, and a missed key leaks the prior user's data.
     queryClient.clear();
