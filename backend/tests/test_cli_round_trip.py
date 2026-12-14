@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import socket
 import sys as _sys
 from pathlib import Path
@@ -321,6 +322,11 @@ class TestPublishRoundTrip:
         from procrastinate.jobs import JobDeferrer
 
         from app.processing.ingest.tasks import ingest_file
+
+        if shutil.which("ogrinfo") is None:
+            pytest.fail(
+                "Install the GDAL command-line tools (ogrinfo) to test publishing."
+            )
 
         base_url, token = uvicorn_url
         login = await _invoke(runner, ["login", base_url, "--token", token])
