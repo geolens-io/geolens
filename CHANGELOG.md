@@ -49,7 +49,8 @@ and releases use semantic versioning.
   Concurrent requests for the same vector or cluster tile share a render
   within each API process. Waiting requests recheck access if the dataset
   changes visibility. Excess requests receive 429 with `Retry-After`.
-  Dense low-zoom tiles sort fewer rows and keep the same sample.
+  At low zooms, the renderer estimates how many features fall in each tile
+  so it can sort fewer rows in dense areas and keep the same sample.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission

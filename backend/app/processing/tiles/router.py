@@ -272,17 +272,15 @@ class _DatasetMeta(NamedTuple):
     tile_cache_ttl: int | None
     # Tile column allowlist (None / [] / list[str]).
     tile_columns: list[str] | None
-    # The signed scope binds this, so it is as stale as the `record_status`
-    # beside it and no staler.
+    # Signed scope and record status share one snapshot.
     publication_version: int
     tile_cache_version: int
     updated_at: datetime
-    # The tile cache's purge generation for the table, read before the row;
-    # None when it could not be read.
+    # Read before the row, or None if unavailable.
     purge_generation: str | None = None
-    # `_column_fingerprint` of the row, which the miss probe compares.
     column_fingerprint: str | None = None
     feature_count: int | None = None
+    bounds: list[float] | None = None
 
 
 # Bounded LRU so a long-lived tile worker cannot grow one entry per distinct
@@ -2287,6 +2285,7 @@ async def _read_dataset_meta(
         column_info=dataset.column_info or [],
         tile_cache_ttl=dataset.tile_cache_ttl,
         feature_count=dataset.feature_count,
+        bounds=extent_to_span_bbox(dataset.record.spatial_extent),
         tile_columns=dataset.tile_columns,
         publication_version=dataset.publication_version or 0,
         tile_cache_version=_row_tile_cache_version(dataset.tile_cache_version),
@@ -2873,6 +2872,8 @@ async def _serve_authorized_tile(
     table_name = meta.table_name
     limiter, policy = _get_tile_serving_controls(str(tid or "anon"))
     ttl = await effective_tile_ttl(db, meta.tile_cache_ttl)
+    # Even a warm byte hit can wait on Redis or a slow response consumer.
+    await db.rollback()
     cache = get_tile_cache() if ttl > 0 else None
 
     async def lookup(*, record_metrics: bool) -> bytes | None:
@@ -2900,8 +2901,6 @@ async def _serve_authorized_tile(
     if entry is not None:
         return respond(entry)
 
-    # Admission and followers must not park an API connection.
-    await db.rollback()
     key = (
         tid,
         cache_key,
@@ -2964,6 +2963,7 @@ async def _serve_authorized_tile(
                     y,
                     meta.column_info,
                     feature_count=meta.feature_count,
+                    bounds=meta.bounds,
                     tile_columns=meta.tile_columns,
                     additional_columns=additional_columns,
                     cols_only=cols_only,

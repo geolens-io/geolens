@@ -660,6 +660,58 @@ async def test_a_forced_re_read_checks_out_no_connection_of_its_own(
         tile_router._evict_dataset_meta(table)
 
 
+@pytest.mark.parametrize("route", TILE_ROUTES)
+async def test_an_inherited_ttl_releases_the_connection_before_a_warm_hit(
+    client, test_db_session, monkeypatch, route
+):
+    """Another request can read the settings generation while the first waits for bytes."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.api.main import app
+    from app.core.config import settings
+    from app.core.dependencies import get_db
+
+    dataset = await _registered_dataset(test_db_session)
+    assert dataset.tile_cache_ttl is None
+    url = route.format(table=dataset.table_name)
+    engine = create_async_engine(
+        settings.test_database_url, pool_size=1, max_overflow=0, pool_timeout=2
+    )
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def get_db_on_one_connection():
+        async with sessions() as session:
+            yield session
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    cache = InMemoryTileCacheProvider()
+
+    async def warm_hit(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return b""
+
+    monkeypatch.setattr(cache, "get", warm_hit)
+    monkeypatch.setattr(tile_router, "get_tile_cache", lambda: cache)
+    monkeypatch.setitem(app.dependency_overrides, get_db, get_db_on_one_connection)
+    try:
+        await tile_router._resolve_dataset_meta(dataset.table_name, test_db_session)
+        first = asyncio.create_task(client.get(url))
+        try:
+            await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+            second = await asyncio.wait_for(client.get(url), _HANG_GUARD)
+            assert second.status_code == 204
+        finally:
+            release.set()
+            result = await asyncio.wait_for(first, _HANG_GUARD)
+        assert result.status_code == 204
+    finally:
+        await engine.dispose()
+        sessions = None
+        tile_router._evict_dataset_meta(dataset.table_name)
+
+
 @pytest.mark.usefixtures("_init_tile_pool_for_tests")
 async def test_an_authenticated_forced_re_read_completes_on_a_one_connection_pool(
     client: AsyncClient, admin_auth_header: dict, test_db_session, tmp_path, monkeypatch

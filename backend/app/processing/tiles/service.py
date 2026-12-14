@@ -1,5 +1,6 @@
 """Tile query builder and executor using PostGIS ST_AsMVT."""
 
+import math
 import re
 from collections.abc import Sequence
 from typing import Any, NamedTuple
@@ -355,6 +356,44 @@ def _build_attr_columns(
     if attr_cols:
         return ", " + ", ".join(attr_cols)
     return ""
+
+
+def _should_split_sample(
+    z: int,
+    x: int,
+    y: int,
+    limit: int,
+    count: int | None,
+    bounds: Sequence[float] | None,
+    padding: float = 0,
+) -> bool:
+    """Estimate whether negative hashes alone will fill the sample.
+
+    A second scan costs more on sparse tiles. Estimate local density from
+    the share of the layer's extent covered by the scan, including any
+    cluster padding in tile units. Skew or stale statistics only affect cost.
+    """
+    if z >= _NO_SIMPLIFY_AT_OR_ABOVE_ZOOM or not count or count <= 2 * limit:
+        return False
+    if z == 0:
+        return True
+    if bounds is None:
+        return False
+    west, south, east, north = bounds
+    if not (west < east and south < north):
+        return False
+    n = 1 << z
+
+    def latitude(row: float) -> float:
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * row / n))))
+
+    left = 360 * (x - padding) / n - 180
+    right = 360 * (x + 1 + padding) / n - 180
+    width = min(east, right) - max(west, left)
+    height = min(north, latitude(y - padding)) - max(south, latitude(y + 1 + padding))
+    if width <= 0 or height <= 0:
+        return False
+    return count * width * height > 2 * limit * (east - west) * (north - south)
 
 
 def _sample_rows(limit: int, split_hash: bool) -> str:
@@ -824,38 +863,20 @@ async def get_tile(
     columns: list[dict],
     *,
     feature_count: int | None = None,
+    bounds: Sequence[float] | None = None,
     tile_columns: list[str] | None = None,
     additional_columns: list[str] | None = None,
     cols_only: bool = False,
     conn: asyncpg.Connection | None = None,
     schema: str = "data",
 ) -> RenderedTile | None:
-    """Execute a tile query and return the rendered tile, or None if empty.
+    """Return MVT bytes with the sampling flag, or None for an empty tile.
 
-    Args:
-        pool: asyncpg connection pool (used only when ``conn`` is None).
-        table_name: PostGIS table name (without schema prefix).
-        z: Zoom level
-        x: Tile column
-        y: Tile row
-        columns: Column info list from dataset (dicts with 'name' key).
-        feature_count: Dataset size hint for choosing the sort strategy.
-        tile_columns: Allowlist override (None / [] / list).
-        additional_columns: Runtime opt-in columns the caller needs at all
-            zooms (e.g. data-driven styling columns). Unioned with the
-            base selection; validated against ``columns``.
-        cols_only: Project exactly ``additional_columns``, none of the defaults.
-        conn: Already-acquired asyncpg connection to reuse. Pass one that
-            already had ``set_tenant_role_for_tile_request`` called inside an
-            open transaction, so the query runs as the tile reader role.
-            None queries the pool directly as its login, with no reader role.
-        schema: Data schema name; defaults to ``"data"`` (single_tenant). In
-            multi_tenant, pass ``tenant_data_schema(tid)`` so the FROM
-            clause is explicitly schema-qualified.
-
-    Returns:
-        The MVT bytes and whether the feature cap sampled them, or None if
-        the tile contains no features.
+    Pass a connection with the tenant reader role set inside its transaction
+    and the corresponding data schema. Without a connection the pool's login
+    runs the query. ``feature_count`` and WGS84 ``bounds`` only guide sampling
+    cost. Column selection applies the allowlist at every zoom, including
+    explicit requests through ``additional_columns`` and ``cols_only``.
     """
     _validate_tile_table_name(table_name)
 
@@ -870,8 +891,9 @@ async def get_tile(
         table_name,
         selected_columns,
         schema=schema,
-        split_hash=z < _NO_SIMPLIFY_AT_OR_ABOVE_ZOOM
-        and (feature_count or 0) > 2 * _TILE_FEATURE_LIMIT,
+        split_hash=_should_split_sample(
+            z, x, y, _TILE_FEATURE_LIMIT, feature_count, bounds
+        ),
         guarded_columns=_guarded_columns(
             columns,
             z,
@@ -901,6 +923,7 @@ async def get_cluster_tile(
     columns: list[dict] | None = None,
     *,
     feature_count: int | None = None,
+    bounds: Sequence[float] | None = None,
     tile_columns: list[str] | None = None,
     additional_columns: list[str] | None = None,
     cols_only: bool = False,
@@ -911,34 +934,12 @@ async def get_cluster_tile(
     filter_sql: str | None = None,
     filter_params: Sequence[Any] = (),
 ) -> RenderedTile | None:
-    """Execute a server-side point-cluster MVT query.
+    """Render a cluster tile with the reader role and column rules of ``get_tile``.
 
-    Emits MapLibre-compatible cluster properties while keeping the source
-    as an authenticated vector tile, avoiding a full-table GeoJSON load in
-    the browser.
-
-    Args:
-        pool: asyncpg connection pool (used only when ``conn`` is None).
-        table_name: PostGIS table name (without schema prefix).
-        z, x, y: Tile coordinates.
-        columns: Column info list from the dataset. Resolved
-            through ``_select_tile_columns`` (identical rules to ``get_tile``:
-            per-zoom defaults, ``tile_columns`` allowlist, ``cols=`` opt-in)
-            and projected onto UNCLUSTERED features so data-driven styling
-            and popups work past cluster max zoom.
-        feature_count: Dataset size hint for choosing the sort strategy.
-        tile_columns: Allowlist override (None / [] / list).
-        additional_columns: Runtime opt-in columns (the ``cols=`` param).
-        cols_only: Project exactly ``additional_columns``, none of the defaults.
-        cluster_radius: Cluster radius in CSS/screen pixels (MapLibre
-            ``clusterRadius`` semantics; converted to MVT extent units
-            inside the query).
-        cluster_max_zoom: Maximum zoom level at which clustering is active.
-        conn: Optional already-acquired asyncpg connection (see ``get_tile``
-            docstring for details).
-        schema: Data schema name; defaults to ``"data"`` (single_tenant).
-        filter_sql: Compiled layer filter, see ``_build_cluster_tile_query``. A query the database refuses for the filter's types raises HTTP 400.
-        filter_params: Values for the filter's ``$7`` and up.
+    ``cluster_radius`` is in CSS pixels. Past ``cluster_max_zoom`` all points
+    remain unclustered. Only unclustered features carry selected attributes.
+    Use a compiled layer filter with parameters numbered from $7. The database
+    rejecting the filter's types yields HTTP 400.
     """
     _validate_tile_table_name(table_name)
 
@@ -954,8 +955,18 @@ async def get_cluster_tile(
         schema=schema,
         attr_columns=attr_columns,
         filter_sql=filter_sql,
-        split_hash=z < _NO_SIMPLIFY_AT_OR_ABOVE_ZOOM
-        and (feature_count or 0) > 2 * _CLUSTER_INPUT_LIMIT,
+        split_hash=not filter_sql
+        and _should_split_sample(
+            z,
+            x,
+            y,
+            _CLUSTER_INPUT_LIMIT,
+            feature_count,
+            bounds,
+            padding=cluster_radius / _TILE_DISPLAY_SIZE_PX
+            if z <= cluster_max_zoom
+            else 0,
+        ),
         guarded_columns=_guarded_columns(
             columns or [],
             z,

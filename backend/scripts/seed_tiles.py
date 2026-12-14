@@ -173,6 +173,7 @@ async def _seed_dataset(
     concurrency: int,
     dry_run: bool,
     feature_count: int | None = None,
+    bounds: list[float] | None = None,
 ) -> tuple[int, int]:
     """Seed all tiles for a single dataset.
 
@@ -239,6 +240,7 @@ async def _seed_dataset(
                         y,
                         columns,
                         feature_count=feature_count,
+                        bounds=bounds,
                         tile_columns=tile_columns,
                         additional_columns=additional_columns,
                         conn=conn,
@@ -449,6 +451,7 @@ async def main() -> None:
             tile_cache_version=row["tile_cache_version"] or 1,
             columns=columns,
             feature_count=row["feature_count"],
+            bounds=bbox,
             tile_columns=row["tile_columns"],
             cache_ttl=cache_ttl,
             all_tiles=all_tiles,
