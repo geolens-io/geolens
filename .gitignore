@@ -1,8 +1,9 @@
 # Environment
-.env
-.env.*
-!.env.example
-!.env.test.example
+.[eE][nN][vV]
+.[eE][nN][vV].*
+*.[eE][nN][vV]
+!/.env.example
+!/.env.test.example
 
 # Python
 __pycache__/

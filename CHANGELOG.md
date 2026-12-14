@@ -59,6 +59,7 @@ and releases use semantic versioning.
   with files. Backups also fail if the archive lacks a local file the catalog
   references. They keep the remaining files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
+- Dev stack checks start faster with long `.env` files, especially on macOS.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision

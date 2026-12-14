@@ -10,7 +10,7 @@ Keep README images under `.github/assets/`, release notes in `CHANGELOG.md`, sup
 
 ## Development Setup
 
-GeoLens runs entirely in Docker -- you don't need Python, Node.js, or PostgreSQL installed locally.
+The stack runs in Docker. Install Git, Make, Bash and Docker with Compose v2. The local verification commands also need Python 3.9 or newer. For browser tests install Node.js 22 with npm on the host. Host backend tests use uv.
 
 ### 1. Fork and clone
 
@@ -27,7 +27,7 @@ make dev-init
 
 This runs the installer, `scripts/install.sh`, which copies `.env.example` to `.env`, generates a strong `JWT_SECRET_KEY`, sets up the admin credentials, and runs `docker compose up -d`. (A bare `docker compose up -d` requires a populated `.env` first -- run `make dev`, which runs the preflight check.)
 
-The app will be available at [http://localhost:8080](http://localhost:8080). The admin username defaults to `admin` and the installer auto-generates a strong admin password -- retrieve it with `grep "^GEOLENS_ADMIN_PASSWORD=" .env`.
+The default app URL is [http://localhost:8080](http://localhost:8080). The installer stores the generated admin password in `.env`. The local test launcher reads it directly.
 
 ### 3. Verify services are running
 
@@ -55,9 +55,12 @@ A non-zero exit there (a failed migration, schema drift) is what blocks the rest
 
 ### Running tests
 
+Use the [verification matrix](../AGENTS.md#commands-and-verification) for every change, including configuration and docs. Record the commands and results in the PR and explain each relevant skip.
+
 **Backend:**
 
 ```bash
+make check-api   # Check API and database mounts and ports before a filtered run
 make test   # Full test suite (wraps the writable uv environment below)
 
 # Filtered runs need the same writable uv environment the Makefile uses — a bare
@@ -71,6 +74,10 @@ docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRO
 
 For any change under `backend/`, also run `make backend-gates` on the host. It runs the structural tests for access control, URL fetching, locking and module layering, which need uv but no database.
 
+In a linked worktree without a local `.env`, `make env-test`, `make check-test-db` and `make cli-test` use the primary checkout’s `.env` if available. Set `DEV_STACK_ROOT` to select a stack explicitly. The generated `.env.test` stays in the worktree. Move it aside before switching stacks.
+
+If you edit `.env.test`, use shell assignments. The database check resolves `$NAME` and `${NAME}` from earlier assignments or the exported environment. Single quotes keep dollar signs literal. The check rejects commands and complex shell expansions.
+
 Backend tests live under `backend/tests/` as a flat directory of `test_*.py` files (no `unit/` or `api/` subdirectories). Coverage thresholds are configured in `backend/pyproject.toml`.
 
 **Frontend:**
@@ -82,21 +89,63 @@ docker compose exec frontend npm run test -- --watch  # Watch mode
 
 **End-to-end (Playwright):**
 
-CI runs the core smoke group (`npm run e2e:smoke:core`) on PRs that touch the stack — `backend/**`, `frontend/**`, `e2e/**`, the compose files, or the Playwright toolchain. The full browser matrix still runs nightly only, and a red nightly opens or refreshes a `nightly-e2e`-labelled tracking issue.
-
-The remaining smoke groups stay a local responsibility. Reviewers and contributors run the relevant suite before requesting review on changes that touch user flows:
+Run these commands in the repository root after `make dev-init`. On Linux, use `npx playwright install --with-deps chromium` if the host lacks Chromium’s system libraries.
 
 ```bash
-# Make sure docker compose is up first.
-npm run e2e:smoke           # All smoke groups (core + builder + fixtures)
-npm run e2e:smoke:core      # admin / auth / search / dataset-detail / collections / permissions
-npm run e2e:smoke:builder   # builder + builder-styling
-npm run e2e:smoke:fixtures  # upload + non-spatial
-npm run e2e:smoke:audit     # accessibility / post-impl-validation / record-detail-ux-audit / showcase-smoke (showcase specs skip unless run as `E2E_SHOWCASE_SEEDED=1 npm run e2e:smoke:audit` on a stack seeded with `scripts/seed-showcase.py`)
-npm run e2e                 # Catch-all (everything in e2e/)
+npm ci
+npx playwright install chromium
+make check-stack
+make smoke
 ```
 
-If a change touches accessibility, the public viewer, the demo seed, or record detail, run `e2e:smoke:audit` in addition to the per-area smoke. PR descriptions should note which smoke groups passed locally.
+`make check-stack` prints the checkout and Git commit, then checks the live bind mounts and published ports. `make smoke` repeats the check and runs `npm run e2e:smoke:core` with the selected stack’s credentials. It reads `.env` without executing it. Exported values take precedence. Keep the generated credentials out of shell history and logs.
+
+In a linked worktree, verify the checkout first, then run `E2E_ALLOW_WORKTREE=1 make smoke`. To share a stack or run Vite separately, follow the [worktree instructions](../AGENTS.md#worktrees). A version number alone cannot distinguish checkouts.
+
+CI runs the core group for PRs that touch the stack and the full browser suite nightly. Run the relevant extra groups locally before requesting review. Changes to accessibility, the public viewer, the demo seed or record detail also require the audit group.
+
+```bash
+make smoke SMOKE=builder   # Builder and styling
+make smoke SMOKE=fixtures  # Upload and non-spatial data
+make smoke SMOKE=audit     # Accessibility, public viewer, demo seed and record detail
+make e2e                   # Full suite
+```
+
+Record-detail cases in `make smoke SMOKE=audit` and `make e2e` need targets from the selected site. Set `E2E_QA_TARGETS_PATH` to a local JSON file or use `e2e/fixtures/qa-targets.json`. Without targets, Playwright reports the record-detail audit as skipped. Use the actual ID and title of a visible record. The other supported keys are `raster_dataset`, `vrt_dataset` and `collection`. Omit `baseUrl` to use the browser target printed by the launcher. A conflicting origin stops the run.
+
+```json
+{"targets":{"vector_dataset":{"id":"<dataset ID>","title":"<dataset title>"}}}
+```
+
+The showcase specs in the audit group need a stack seeded with `scripts/seed-showcase.py`. Run them with `E2E_SHOWCASE_SEEDED=1 make smoke SMOKE=audit`.
+
+### Isolated worktree setup
+
+Start in a fresh worktree. Pick an unused Compose project name and free ports. The installer preserves an existing database password and refuses a blank one in an existing `.env`. Generate it when you prepare the file. This command refuses to overwrite an existing file.
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+import os, re, secrets
+
+os.umask(0o077)
+text = Path(".env.example").read_text()
+for key, value in {
+    "POSTGRES_PASSWORD": secrets.token_hex(32),
+    "DB_PORT": "35431",
+    "API_PORT": "35432",
+    "FRONTEND_PORT": "35433",
+}.items():
+    text, count = re.subn(f"(?m)^{key}=.*$", f"{key}={value}", text)
+    assert count == 1
+with Path(".env").open("x") as file:
+    file.write(text + "\nCOMPOSE_PROJECT_NAME=geolens_worktree_a\n")
+PY
+make dev-init
+make check-stack check-test-db
+```
+
+Install the [browser test dependencies](#running-tests) in this checkout, then run `E2E_ALLOW_WORKTREE=1 make smoke`. The database check compares the mount and connection settings. [Run a database-backed test](../AGENTS.md#commands-and-verification) to verify login.
 
 ## Code Style
 
@@ -164,7 +213,7 @@ Code written with AI tools is welcome from anyone, and it gets the same review a
 Whoever opens a pull request is responsible for it, however it was written:
 
 - You have read the change and can explain what it does and why.
-- You ran the checks it needs ([Running tests](#running-tests), the Testing list in the [PR template](PULL_REQUEST_TEMPLATE.md)) and read the results yourself.
+- You ran the checks it needs ([Running tests](#running-tests), the [verification matrix](../AGENTS.md#commands-and-verification)) and read the results yourself.
 - Your description and review replies are accurate about what the change does.
 
 ## Project Structure
