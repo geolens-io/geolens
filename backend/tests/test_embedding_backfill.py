@@ -30,11 +30,19 @@ def _make_record(
     return record
 
 
-def _make_query_result(records):
-    """Create a mock query result that returns records via unique().scalars().all()."""
+def _backfill_session(records):
+    """Stream the ID snapshot in pages, then answer the metadata reads."""
+
+    async def partitions(size):
+        for start in range(0, len(records), size):
+            yield [(record.id,) for record in records[start : start + size]]
+
+    session = AsyncMock()
+    session.stream.return_value.partitions = partitions
     result = MagicMock()
     result.unique.return_value.scalars.return_value.all.return_value = records
-    return result
+    session.execute.return_value = result
+    return session
 
 
 def _written_rows(session) -> list[dict]:
@@ -95,8 +103,7 @@ class TestBackfillEmbeddings:
         r1 = _make_record(title="Dataset A")
         r2 = _make_record(title="Dataset B")
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([r1, r2]))
+        session = _backfill_session([r1, r2])
 
         with ExitStack() as stack:
             _patch_backfill_gates(stack)
@@ -136,8 +143,7 @@ class TestBackfillEmbeddings:
         r1 = _make_record(title="Fails")
         r2 = _make_record(title="Succeeds")
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([r1, r2]))
+        session = _backfill_session([r1, r2])
 
         with ExitStack() as stack:
             _patch_backfill_gates(stack)
@@ -173,8 +179,7 @@ class TestBackfillEmbeddings:
         r1 = _make_record(title="Good")
         r2 = _make_record(title="Too long for the model")
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([r1, r2]))
+        session = _backfill_session([r1, r2])
 
         with ExitStack() as stack:
             _patch_backfill_gates(stack)
@@ -203,8 +208,7 @@ class TestBackfillEmbeddings:
         """Progress dict has processed, created, skipped, errors keys."""
         from app.processing.embeddings.backfill import backfill_embeddings
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([]))
+        session = _backfill_session([])
 
         result = await backfill_embeddings(session)
 
@@ -217,8 +221,7 @@ class TestBackfillEmbeddings:
 
         r1 = _make_record(title=None)
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([r1]))
+        session = _backfill_session([r1])
 
         with ExitStack() as stack:
             _patch_backfill_gates(stack)
@@ -241,8 +244,7 @@ class TestBackfillEmbeddings:
 
         r1 = _make_record(title="Dataset A")
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([r1]))
+        session = _backfill_session([r1])
 
         with ExitStack() as stack:
             _patch_backfill_gates(stack, ai_enabled=False)
@@ -264,8 +266,7 @@ class TestBackfillEmbeddings:
 
         r1 = _make_record(title="With Keywords", keywords=["water", "hydrology"])
 
-        session = AsyncMock()
-        session.execute = AsyncMock(return_value=_make_query_result([r1]))
+        session = _backfill_session([r1])
 
         with ExitStack() as stack:
             _patch_backfill_gates(stack)

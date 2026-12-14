@@ -1459,9 +1459,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
     "backend/app/core/persistent_config.py": 1326,
-    # Backfill batches share vector/model validation and progress/cancellation
-    # semantics.
-    "backend/app/processing/embeddings/backfill.py": 937,
+    # Backfill pages share model pinning, cancellation and guarded replacement.
+    "backend/app/processing/embeddings/backfill.py": 907,
     # Reupload preview, compatibility (a registered table's refusal included),
     # the file and service review, and staged commit share an endpoint
     # lifecycle and the capability its jobs record.

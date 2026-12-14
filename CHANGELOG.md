@@ -130,6 +130,13 @@ and releases use semantic versioning.
 - The `email_not_verified` sign-in error now asks you to verify your email with
   your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.
+- Map and dataset chat now send a completed answer in one event while token
+  accounting finishes. If the provider disconnects before reporting how the
+  reply ended, chat shows an error. The 90-second deadline also stops a stalled
+  provider.
+- Embedding backfills load up to 128 records at a time with the built-in
+  catalog and read raster metadata in batches. Progress includes records
+  skipped because they have no text.
 - GeoLens waits for the deployment mode before requesting or showing detailed
   AI status. If the lookup fails, editors with chat access can still check
   whether chat is available.

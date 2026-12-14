@@ -1,10 +1,12 @@
 """Streaming chat service: SSE event generators for Anthropic and OpenAI providers."""
 
+import asyncio
 import json
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from datetime import datetime, timedelta, timezone
 
+import httpx2
 import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,16 +27,28 @@ from app.processing.ai.constants import (
     MAX_TOOL_ROUNDS,
     tool_label,
 )
-from app.processing.ai.tool_call_parser import parse_xml_tool_calls
+from app.processing.ai.tool_call_parser import (
+    parse_xml_tool_calls,
+    strip_clipped_tool_marker,
+)
 from app.processing.ai.llm_loop import (
     add_tool_cache_control,
     build_history_messages,
     resolve_provider,
     stream_error_event,
 )
-from app.processing.ai.openai_conversation import Round, ToolCall, open_conversation
+from app.processing.ai.openai_conversation import (
+    Round,
+    StreamDelta,
+    ToolCall,
+    open_conversation,
+)
 from app.processing.ai.schemas import ChatHistoryMessage, history_to_dicts
-from app.processing.ai.token_usage import AITokenUsage, record_token_usage
+from app.processing.ai.token_usage import (
+    AITokenUsage,
+    record_token_usage,
+    start_usage_write,
+)
 from app.processing.ai.tools import CHAT_TOOLS_ANTHROPIC, select_chat_tools
 from typing import TYPE_CHECKING
 
@@ -46,6 +60,120 @@ if TYPE_CHECKING:
     from app.core.processing_port import ProcessingPort
 
 logger = structlog.stdlib.get_logger(__name__)
+
+
+_TIMEOUT_EVENT = {
+    "type": "error",
+    "message": "Response took too long. Please try a simpler request.",
+}
+
+
+async def _wait_for_provider(read: Coroutine, deadline: float) -> None:
+    """Bound the caller's wait independently of SDK cancellation and teardown."""
+    task = asyncio.create_task(read)
+    try:
+        async with asyncio.timeout(deadline - time.monotonic()):
+            await asyncio.shield(task)
+    finally:
+        if not task.done():
+            _stop_provider(task)
+
+
+def _stop_provider(task: asyncio.Task) -> None:
+    # Cancelling the read can enter another await in an SDK's finally block.
+    # The timer retains the task and interrupts each stalled cleanup layer.
+    loop = asyncio.get_running_loop()
+    timer: asyncio.TimerHandle
+
+    def interrupt() -> None:
+        nonlocal timer
+        task.cancel()
+        timer = loop.call_later(0.1, interrupt)
+
+    def finished(done: asyncio.Task) -> None:
+        timer.cancel()
+        if not done.cancelled():
+            # Consume late SDK errors without logging provider details.
+            done.exception()
+
+    interrupt()
+    task.add_done_callback(finished)
+
+
+class _ChatRound:
+    """Measure the provider, first downstream event and independent usage commit."""
+
+    def __init__(self, provider: str, number: int):
+        self.started = time.monotonic()
+        self.log = logger.bind(provider=provider, round=number)
+        self.first_delta = False
+        self.first_visible = False
+        self.write: asyncio.Task | None = None
+
+    def elapsed_ms(self) -> float:
+        return round((time.monotonic() - self.started) * 1000, 1)
+
+    def delta(self) -> None:
+        if not self.first_delta:
+            self.first_delta = True
+            self.log.info("Chat provider delta", first_delta_ms=self.elapsed_ms())
+
+    def visible(self, event: dict) -> dict:
+        if not self.first_visible:
+            self.first_visible = True
+            self.log.info(
+                "Chat first event",
+                first_visible_ms=self.elapsed_ms(),
+                event_type=event["type"],
+            )
+        return event
+
+    def account(self, user: Identity, model: str, usage: tuple[int, int]) -> None:
+        user_id = user.id
+
+        async def persist() -> None:
+            try:
+                await record_token_usage(
+                    user_id=user_id,
+                    subsystem="chat_stream",
+                    model=model,
+                    input_tokens=usage[0],
+                    output_tokens=usage[1],
+                )
+            except Exception as exc:  # broad: report detached write failures
+                self.log.warning(
+                    "Chat accounting failed", error_type=type(exc).__name__
+                )
+                return
+            self.log.info(
+                "Chat accounting attempt finished",
+                accounting_complete_ms=self.elapsed_ms(),
+            )
+
+        # The SSE consumer can disconnect before the commit finishes.
+        self.write = start_usage_write(persist())
+
+    async def settle(self, deadline: float) -> None:
+        if self.write is None:
+            return
+        # asyncio.wait leaves the independent commit alive on timeout or disconnect.
+        _, pending = await asyncio.wait(
+            {self.write}, timeout=max(0, deadline - time.monotonic())
+        )
+        if pending:
+            self.log.warning("Chat accounting still pending at deadline")
+
+
+def _chat_text(text: str, *, truncated: bool) -> tuple[list[tuple[str, dict]], str]:
+    if "<" not in text:
+        return [], text
+    calls, cleaned = parse_xml_tool_calls(text, hide_wrapped_content=True)
+    # A token limit can cut the last function short, before its closing
+    # tag. Its arguments still belong to the tool, never the explanation.
+    cleaned = cleaned.partition("<function=")[0].rstrip()
+    if truncated:
+        cleaned = strip_clipped_tool_marker(cleaned)
+    return calls, cleaned
 
 
 async def _daily_token_budget(session: AsyncSession, user: Identity) -> tuple[int, int]:
@@ -185,6 +313,8 @@ async def _stream_anthropic_chat(
     tools: list | None = None,
     restrict_tables: frozenset[str] | None = None,
 ) -> AsyncGenerator[dict, None]:
+    from anthropic import APIConnectionError
+
     messages = build_history_messages(history)
     messages.append({"role": "user", "content": message})
 
@@ -204,11 +334,8 @@ async def _stream_anthropic_chat(
 
     for round_num in range(MAX_TOOL_ROUNDS):
         if time.monotonic() > deadline:
-            yield {
-                "type": "error",
-                "message": "Response took too long. Please try a simpler request.",
-            }
-            break
+            yield _TIMEOUT_EVENT
+            return
 
         # Stop gracefully once the request's cumulative input+output token
         # budget is exceeded. Usage accumulates at the end of each round, so
@@ -242,73 +369,92 @@ async def _stream_anthropic_chat(
             # nothing post-loop is skipped.
             return
 
-        buffered_tokens: list[str] = []
-        has_tool_use = False
-        # tool_start is buffered, not yielded mid-stream: usage is only
-        # available from get_final_message() below, and a yield before that
-        # would let a disconnect skip this round's accounting. It is flushed
-        # AFTER record_token_usage. (A disconnect DURING the provider stream
-        # itself is inherently unaccountable.)
         pending_tool_starts: list[dict] = []
-
         await release_connection(session)
-        # Claude 4.6+ models reject a non-default `temperature` with a 400, so
-        # it is omitted on the Anthropic path.
-        async with client.messages.stream(
-            model=model,
-            max_tokens=4096,
-            system=cached_system,
-            tools=cached_tools,
-            messages=messages,
-        ) as stream:
-            async for event in stream:
-                if event.type == "content_block_start":
-                    if (
-                        hasattr(event.content_block, "type")
-                        and event.content_block.type == "tool_use"
+        timing = _ChatRound("anthropic", round_num + 1)
+        snapshot = None
+
+        async def read() -> None:
+            nonlocal snapshot
+            # Claude 4.6+ rejects a non-default temperature.
+            async with client.messages.stream(
+                model=model,
+                max_tokens=4096,
+                system=cached_system,
+                tools=cached_tools,
+                messages=messages,
+            ) as stream:
+                async for event in stream:
+                    if event.type in ("message_start", "message_delta"):
+                        # The SDK merges cumulative usage and the stop reason
+                        # before yielding. Its iterator can fail closing at EOF.
+                        snapshot = stream.current_message_snapshot
+                    elif event.type == "message_stop":
+                        snapshot = event.message
+                        break
+                    elif (
+                        event.type == "content_block_start"
+                        and getattr(event.content_block, "type", None) == "tool_use"
                     ):
-                        has_tool_use = True
+                        timing.delta()
+                        name = event.content_block.name
                         pending_tool_starts.append(
                             {
                                 "type": "tool_start",
-                                "tool": event.content_block.name,
-                                "label": tool_label(event.content_block.name),
+                                "tool": name,
+                                "label": tool_label(name),
                             }
                         )
-                elif event.type == "content_block_delta":
-                    if (
-                        hasattr(event.delta, "type")
-                        and event.delta.type == "text_delta"
+                    elif (
+                        event.type == "content_block_delta"
+                        and getattr(event.delta, "type", None) == "text_delta"
                     ):
-                        buffered_tokens.append(event.delta.text)
+                        timing.delta()
+                if snapshot is None:
+                    snapshot = await stream.get_final_message()
 
-            final_message = await stream.get_final_message()
+        timed_out = False
+        try:
+            await _wait_for_provider(read(), deadline)
+        except (OSError, httpx2.TransportError, APIConnectionError) as exc:
+            if snapshot is None or not snapshot.stop_reason:
+                if not isinstance(exc, TimeoutError):
+                    raise
+                timed_out = True
+        finally:
+            if snapshot is not None and snapshot.usage:
+                usage = snapshot.usage
+                total_input += usage.input_tokens
+                total_output += usage.output_tokens
+                timing.account(user, model, (usage.input_tokens, usage.output_tokens))
 
-        if hasattr(final_message, "usage") and final_message.usage:
-            total_input += final_message.usage.input_tokens
-            total_output += final_message.usage.output_tokens
-            # Record THIS round's usage before the token/tool-event yields
-            # below: a client disconnect raises GeneratorExit at a yield,
-            # skipping end-of-function accounting, so the daily cap would be
-            # bypassable by aborting streaming chats. record_token_usage
-            # self-commits, so completed rounds always count.
-            await record_token_usage(
-                user_id=user.id,
-                subsystem="chat_stream",
-                model=model,
-                input_tokens=final_message.usage.input_tokens,
-                output_tokens=final_message.usage.output_tokens,
+        if timed_out:
+            yield _TIMEOUT_EVENT
+            return
+
+        # The SDK can return a partial snapshot on EOF without message_stop.
+        if not snapshot.stop_reason:
+            raise RuntimeError("Anthropic chat stream ended without a stop reason")
+
+        final_message = snapshot
+        # A tool may follow the last text delta. Only the final message
+        # identifies a text-only round. The SDK already assembled its text.
+        explanation = ""
+        if final_message.stop_reason != "tool_use" and not pending_tool_starts:
+            _, explanation = _chat_text(
+                "".join(
+                    block.text
+                    for block in final_message.content
+                    if block.type == "text"
+                ),
+                truncated=final_message.stop_reason
+                not in ("end_turn", "stop_sequence"),
             )
-
-        # Flushed after accounting, so the per-round record precedes every
-        # yield in the round (disconnect-safe).
-        for _tool_start in pending_tool_starts:
-            yield _tool_start
-
-        # Only emit buffered text tokens if the round did NOT end with tool use.
-        if not has_tool_use:
-            for token in buffered_tokens:
-                yield {"type": "token", "text": token}
+            if explanation:
+                yield timing.visible({"type": "token", "text": explanation})
+        await timing.settle(deadline)
+        for tool_start in pending_tool_starts:
+            yield timing.visible(tool_start)
 
         logger.info(
             "Chat stream round",
@@ -375,10 +521,6 @@ async def _stream_anthropic_chat(
         yield {"type": "error", "message": "No response generated. Please try again."}
         return
 
-    explanation = "".join(
-        block.text for block in final_message.content if block.type == "text"
-    )
-
     # Per-item build: one invalid action drops with a note instead of raising
     # through the broad except and discarding the whole turn.
     actions, invalid = _build_chat_actions(collected_actions)
@@ -394,6 +536,67 @@ async def _stream_anthropic_chat(
         "actions": [a.model_dump(exclude_none=True) for a in actions],
     }
     yield {"type": "done", "explanation": explanation}
+
+
+async def _read_openai_round(
+    stream: AsyncIterator[StreamDelta | Round],
+    timing: _ChatRound,
+    user: Identity,
+    model: str,
+    deadline: float,
+    answer: asyncio.Future[Round],
+) -> tuple[Round, list[dict], int, int]:
+    from openai import APIConnectionError
+
+    starts = []
+    result = None
+    reported = False
+    input_tokens = output_tokens = 0
+
+    async def read() -> None:
+        nonlocal result, reported, input_tokens, output_tokens
+        async for delta in stream:
+            if isinstance(delta, Round):
+                result = delta
+                # The choice is final before optional usage and cleanup.
+                # Even interrupted native calls can have an XML preamble.
+                if (
+                    delta.finish_reason
+                    and delta.finish_reason != "tool_calls"
+                    and not starts
+                    and not delta.tool_calls
+                ):
+                    answer.set_result(delta)
+            elif delta.usage is not None:
+                reported = True
+                input_tokens += delta.usage[0]
+                output_tokens += delta.usage[1]
+                # Trailing usage is final, but SDK cleanup can still stall.
+                if answer.done() and timing.write is None:
+                    timing.account(user, model, (input_tokens, output_tokens))
+            elif delta.text:
+                timing.delta()
+            elif delta.tool_name:
+                timing.delta()
+                starts.append(
+                    {
+                        "type": "tool_start",
+                        "tool": delta.tool_name,
+                        "label": tool_label(delta.tool_name),
+                    }
+                )
+
+    try:
+        await _wait_for_provider(read(), deadline)
+    except (OSError, httpx2.TransportError, APIConnectionError):
+        # Only optional usage and transport cleanup follow the final round.
+        if result is None or not result.finish_reason:
+            raise
+    finally:
+        # A failed or interrupted response may already have reported usage.
+        if reported and timing.write is None:
+            timing.account(user, model, (input_tokens, output_tokens))
+    return result or Round(), starts, input_tokens, output_tokens
 
 
 async def _stream_openai_chat(
@@ -438,13 +641,11 @@ async def _stream_openai_chat(
     # XML-emitting model.
     allowed_tool_names = {t["name"] for t in selected_tools}
 
+    explanation_text = ""
     for round_num in range(MAX_TOOL_ROUNDS):
         if time.monotonic() > deadline:
-            yield {
-                "type": "error",
-                "message": "Response took too long. Please try a simpler request.",
-            }
-            break
+            yield _TIMEOUT_EVENT
+            return
 
         # Stop gracefully once the request's cumulative input+output token
         # budget is exceeded. Usage accumulates per round, so this check
@@ -480,51 +681,49 @@ async def _stream_openai_chat(
 
         await release_connection(session)
 
-        content_parts: list[str] = []
-        has_tool_use = False
-        buffered_tokens: list[str] = []
-        # Buffered and flushed after the per-round record, so a mid-stream
-        # tool_start yield can't let a disconnect skip this round's accounting.
-        pending_tool_starts: list[dict] = []
-        round_ = None
-
-        async for delta in conversation.stream():
-            if isinstance(delta, Round):
-                round_ = delta
-            elif delta.usage is not None:
-                _round_in, _round_out = delta.usage
-                total_input += _round_in
-                total_output += _round_out
-                # Recorded as learned, before the post-round token/tool yields:
-                # a client disconnect raises GeneratorExit at a yield and
-                # skips end-of-function accounting, so aborted streaming chats
-                # would otherwise bypass the daily cap.
-                await record_token_usage(
-                    user_id=user.id,
-                    subsystem="chat_stream",
-                    model=model,
-                    input_tokens=_round_in,
-                    output_tokens=_round_out,
+        timing = _ChatRound("openai", round_num + 1)
+        parsed_calls = []
+        explanation_text = ""
+        answer = asyncio.get_running_loop().create_future()
+        read = asyncio.create_task(
+            _read_openai_round(
+                conversation.stream(), timing, user, model, deadline, answer
+            )
+        )
+        try:
+            await asyncio.wait((read, answer), return_when=asyncio.FIRST_COMPLETED)
+            if answer.done():
+                choice = answer.result()
+                truncated = choice.finish_reason != "stop"
+                parsed_calls, explanation_text = _chat_text(
+                    choice.text, truncated=truncated
                 )
-            elif delta.text:
-                content_parts.append(delta.text)
-                # Emitted after the stream if no tool calls follow.
-                if not has_tool_use:
-                    buffered_tokens.append(delta.text)
-            elif delta.tool_name:
-                has_tool_use = True
-                pending_tool_starts.append(
-                    {
-                        "type": "tool_start",
-                        "tool": delta.tool_name,
-                        "label": tool_label(delta.tool_name),
-                    }
-                )
-        finish_reason = round_.finish_reason if round_ else None
+                if truncated:
+                    parsed_calls = []
+                if explanation_text and not parsed_calls:
+                    yield timing.visible({"type": "token", "text": explanation_text})
+            round_, pending_tool_starts, inputs, outputs = await asyncio.shield(read)
+        except TimeoutError:
+            yield _TIMEOUT_EVENT
+            return
+        finally:
+            # Only a finished answer can leave a trailing usage read behind.
+            # Its original deadline still bounds the provider, and gathering
+            # consumes any late error without resuming the tool loop.
+            if answer.done() and timing.write is None and not read.done():
+                start_usage_write(asyncio.gather(read, return_exceptions=True))
+            else:
+                read.cancel()
+                await asyncio.gather(read, return_exceptions=True)
 
-        # Flushed after the per-round record above (disconnect-safe).
-        for _tool_start in pending_tool_starts:
-            yield _tool_start
+        total_input += inputs
+        total_output += outputs
+        finish_reason = round_.finish_reason
+        if not finish_reason:
+            raise RuntimeError("OpenAI chat stream ended without a finish reason")
+        await timing.settle(deadline)
+        for tool_start in pending_tool_starts:
+            yield timing.visible(tool_start)
 
         logger.info(
             "Chat stream round",
@@ -534,9 +733,6 @@ async def _stream_openai_chat(
         )
 
         if finish_reason == "tool_calls":
-            # Pre-tool "thinking" text stays out of the done event.
-            content_parts.clear()
-
             parsed_native: list[tuple[str, dict]] = []
             parsed_native_calls: list[ToolCall] = []
             for call in round_.tool_calls:
@@ -551,7 +747,6 @@ async def _stream_openai_chat(
                         logger.warning(
                             "Unparseable tool arguments",
                             tool=fn_name,
-                            args=call.arguments,
                         )
                         continue
                 parsed_native.append((fn_name, fn_args))
@@ -578,23 +773,15 @@ async def _stream_openai_chat(
             )
             continue
 
-        # A round that stopped early can still hold a complete-looking XML
-        # call; only a finished round runs one.
-        full_text = "".join(content_parts)
-        parsed_calls, cleaned_text = (
-            parse_xml_tool_calls(full_text)
-            if finish_reason == "stop"
-            else ([], full_text)
-        )
-
         if parsed_calls:
-            for fn_name, fn_args in parsed_calls:
-                logger.info("Parsed XML tool call", tool=fn_name, input=fn_args)
-                yield {
-                    "type": "tool_start",
-                    "tool": fn_name,
-                    "label": tool_label(fn_name),
-                }
+            for fn_name, _ in parsed_calls:
+                yield timing.visible(
+                    {
+                        "type": "tool_start",
+                        "tool": fn_name,
+                        "label": tool_label(fn_name),
+                    }
+                )
             async for evt in _execute_and_yield_tools(
                 parsed_calls,
                 session,
@@ -609,17 +796,9 @@ async def _stream_openai_chat(
             ):
                 yield evt
 
-            if cleaned_text:
-                yield {"type": "token", "text": cleaned_text}
-            content_parts.clear()
-            content_parts.append(cleaned_text)
-        else:
-            for token in buffered_tokens:
-                yield {"type": "token", "text": token}
+            if explanation_text:
+                yield timing.visible({"type": "token", "text": explanation_text})
         break
-
-    # Usage is recorded per usage chunk above; an end-of-stream record would
-    # double-count and be skipped on disconnect.
 
     # Per-item build: one invalid action drops with a note instead of raising
     # through the broad except and discarding the whole turn.
@@ -628,7 +807,6 @@ async def _stream_openai_chat(
         actions, layers, session=session, user=user, port=port
     )
     dropped = invalid + dropped
-    explanation_text = "".join(content_parts)
     if dropped:
         explanation_text += "\n\nNote: some actions were skipped: " + "; ".join(dropped)
 

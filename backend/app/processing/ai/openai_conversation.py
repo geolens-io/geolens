@@ -21,6 +21,13 @@ from app.processing.ai.openai_request import (
 )
 
 
+async def _close_stream(stream: Any) -> None:
+    # Finishing on the terminal event leaves the SDK iterator undrained.
+    close = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+    if close is not None:
+        await close()
+
+
 @dataclass(frozen=True)
 class ToolCall:
     id: str
@@ -253,7 +260,7 @@ class ChatCompletionsConversation:
         )
 
     async def stream(self) -> AsyncIterator[StreamDelta | Round]:
-        """Yield the round's deltas, then the finished :class:`Round`."""
+        """Yield the finished choice before waiting for optional trailing usage."""
         response_stream = await create_chat_completion(
             self._client.chat.completions.create,
             base_url=self._base_url,
@@ -267,57 +274,75 @@ class ChatCompletionsConversation:
         text_parts: list[str] = []
         reasoning: dict[str, list[str]] = {}
         calls: dict[int, dict[str, str]] = {}
-        async for chunk in response_stream:
-            usage = getattr(chunk, "usage", None)
-            if usage is not None:
-                round_in = getattr(usage, "prompt_tokens", 0) or 0
-                round_out = getattr(usage, "completion_tokens", 0) or 0
-                result.input_tokens += round_in
-                result.output_tokens += round_out
-                yield StreamDelta(usage=(round_in, round_out))
-            choice = chunk.choices[0] if chunk.choices else None
-            if not choice:
-                continue
-            delta = choice.delta
-            text = (delta.content or getattr(delta, "refusal", None)) if delta else None
-            if text:
-                text_parts.append(text)
-                yield StreamDelta(text=text)
-            for key in _STREAMED_REASONING_FIELDS:
-                value = getattr(delta, key, None) if delta else None
-                if isinstance(value, str) and value:
-                    reasoning.setdefault(key, []).append(value)
-            for tc in (delta.tool_calls if delta else None) or []:
-                entry = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
-                announced = bool(entry["name"])
-                if tc.id:
-                    entry["id"] = tc.id
-                if tc.function and tc.function.name:
-                    entry["name"] = tc.function.name
-                if tc.function and tc.function.arguments:
-                    entry["args"] += tc.function.arguments
-                if entry["name"] and not announced:
-                    yield StreamDelta(tool_name=entry["name"])
-            if choice.finish_reason:
+        try:
+            async for chunk in response_stream:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    round_in = getattr(usage, "prompt_tokens", 0) or 0
+                    round_out = getattr(usage, "completion_tokens", 0) or 0
+                    result.input_tokens += round_in
+                    result.output_tokens += round_out
+                    yield StreamDelta(usage=(round_in, round_out))
+                    if result.finish_reason:
+                        break
+                if not chunk.choices or result.finish_reason:
+                    continue
+                choice = chunk.choices[0]
+                delta = choice.delta
+                text = (
+                    (delta.content or getattr(delta, "refusal", None))
+                    if delta
+                    else None
+                )
+                if text:
+                    text_parts.append(text)
+                    yield StreamDelta(text=text)
+                for key in _STREAMED_REASONING_FIELDS:
+                    value = getattr(delta, key, None) if delta else None
+                    if isinstance(value, str) and value:
+                        reasoning.setdefault(key, []).append(value)
+                for tc in (delta.tool_calls if delta else None) or []:
+                    entry = calls.setdefault(
+                        tc.index, {"id": "", "name": "", "args": ""}
+                    )
+                    announced = bool(entry["name"])
+                    if tc.id:
+                        entry["id"] = tc.id
+                    if tc.function and tc.function.name:
+                        entry["name"] = tc.function.name
+                    if tc.function and tc.function.arguments:
+                        entry["args"] += tc.function.arguments
+                    if entry["name"] and not announced:
+                        yield StreamDelta(tool_name=entry["name"])
+                if not choice.finish_reason:
+                    continue
                 result.finish_reason = choice.finish_reason
-        result.text = "".join(text_parts)
-        result.tool_calls = [
-            ToolCall(c["id"], c["name"], c["args"]) for _, c in sorted(calls.items())
-        ]
-        self._assistant_message = {
-            "role": "assistant",
-            "content": result.text or None,
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "type": "function",
-                    "function": {"name": call.name, "arguments": call.arguments},
+                result.text = "".join(text_parts)
+                result.tool_calls = [
+                    ToolCall(c["id"], c["name"], c["args"])
+                    for _, c in sorted(calls.items())
+                ]
+                self._assistant_message = {
+                    "role": "assistant",
+                    "content": result.text or None,
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": call.arguments,
+                            },
+                        }
+                        for call in result.tool_calls
+                    ],
+                    **{key: "".join(parts) for key, parts in reasoning.items()},
                 }
-                for call in result.tool_calls
-            ],
-            **{key: "".join(parts) for key, parts in reasoning.items()},
-        }
-        yield result
+                yield result
+                if usage is not None:
+                    break
+        finally:
+            await _close_stream(response_stream)
 
     def add_tool_results(
         self, round_: Round, results: list[tuple[ToolCall, dict]]
@@ -453,30 +478,39 @@ class ResponsesConversation:
             **self._request,
         )
         final = None
-        async for event in events:
-            if event.type in ("response.output_text.delta", "response.refusal.delta"):
-                yield StreamDelta(text=event.delta)
-            elif (
-                event.type == "response.output_item.added"
-                and event.item.type == "function_call"
-            ):
-                yield StreamDelta(tool_name=event.item.name)
-            elif event.type in (
-                "response.completed",
-                "response.incomplete",
-                "response.failed",
-            ):
-                final = event.response
-                usage = final.usage
-                if usage is not None:
-                    yield StreamDelta(usage=(usage.input_tokens, usage.output_tokens))
-                if event.type == "response.failed":
+        try:
+            async for event in events:
+                if event.type in (
+                    "response.output_text.delta",
+                    "response.refusal.delta",
+                ):
+                    yield StreamDelta(text=event.delta)
+                elif (
+                    event.type == "response.output_item.added"
+                    and event.item.type == "function_call"
+                ):
+                    yield StreamDelta(tool_name=event.item.name)
+                elif event.type in (
+                    "response.completed",
+                    "response.incomplete",
+                    "response.failed",
+                ):
+                    final = event.response
+                    usage = final.usage
+                    if usage is not None:
+                        yield StreamDelta(
+                            usage=(usage.input_tokens, usage.output_tokens)
+                        )
+                    if event.type == "response.failed":
+                        raise ResponsesError("OpenAI Responses stream failed")
+                    break
+                elif event.type == "error":
                     raise ResponsesError("OpenAI Responses stream failed")
-            elif event.type == "error":
-                raise ResponsesError("OpenAI Responses stream failed")
-        if final is None:
-            raise ResponsesError("OpenAI Responses stream ended early")
-        yield self._round(final)
+            if final is None:
+                raise ResponsesError("OpenAI Responses stream ended early")
+            yield self._round(final)
+        finally:
+            await _close_stream(events)
 
     def add_tool_results(
         self, round_: Round, results: list[tuple[ToolCall, dict]]
