@@ -68,6 +68,7 @@ set -eu
 case "$PWD" in
   */cli) touch "$FIXTURE/launched" ;;
   */backend)
+    [ "$POSTGRES_HOST" = localhost ]
     [ "$POSTGRES_USER" = shared_role ]
     [ "$POSTGRES_PASSWORD" = "$SHARED_PW" ]
     [ "$POSTGRES_PORT" = 15435 ]
@@ -86,10 +87,10 @@ FRONTEND_PORT=18180
 IGNORED=$(touch sourced)
 ENV
 cp .env "$tmp/other/"
-shared_pw=$(python3 -c 'import secrets; print(secrets.token_hex())')
-printf 'POSTGRES_USER=shared_role\nPOSTGRES_PASSWORD=%s\nDB_PORT=15435\n' "$shared_pw" > "$tmp/main/.env"
+shared_pw=$(python3 -c 'import secrets; print(secrets.token_hex()); print(secrets.token_hex())')
+printf 'POSTGRES_USER=shared_role\nPOSTGRES_PASSWORD="%s"\nDB_PORT=15435\n' "$shared_pw" > "$tmp/main/.env"
 run() {
-  rm -f "$tmp/launched"
+  rm -f "$tmp/launched" "$tmp/round-trip"
   rc=0
   env -i PATH="$tmp/bin:$PATH" FIXTURE="$tmp" EXPECTED="$pw" SHARED_PW="$shared_pw" "$@" > "$tmp/log" 2>&1 || rc=$?
   if grep -Fq -e "$pw" -e "$shared_pw" -e "test user" "$tmp/log" || [ -f sourced ]; then echo "unsafe credential handling"; exit 1; fi
@@ -155,6 +156,8 @@ grep -qx 'POSTGRES_PORT=15435' .env.test
 run make check-test-db
 [ "$rc" = 0 ] || { echo "shared worktree DB check failed"; exit 1; }
 grep -Fq "Selected stack $tmp/main at " "$tmp/log"
+run make cli-test
+[ "$rc" = 0 ] && [ -f "$tmp/round-trip" ] || { echo "CLI lost multiline password"; exit 1; }
 # Check file-local and inherited references against the actual shell used
 # by the CLI. Single quotes and escaped dollars stay literal.
 cat >> .env.test <<'HOST'
@@ -162,6 +165,8 @@ export PW=$SHARED_PW
 POSTGRES_PASSWORD="${PW}" # a reference, not the literal variable name
 ROLE=shared
 POSTGRES_USER=${ROLE}_role
+DB=local
+POSTGRES_HOST="${DB}host"
 PORT=15435
 POSTGRES_PORT=$PORT
 HOST
@@ -184,6 +189,22 @@ IGNORED=$(touch sourced)
 X=`touch sourced`
 touch sourced
 COMMANDS
+# Each of these can look local to the checker while Bash passes a different host.
+cat > "$tmp/scoped" <<'HOST'
+POSTGRES_HOST=remote
+POSTGRES_HOST=localhost export ROLE=local
+HOST
+cat > "$tmp/continued" <<'HOST'
+DB=local
+DBhost=remote
+POSTGRES_HOST=$DB\
+host
+HOST
+printf 'POSTGRES_HOST=localhost\r\n' > "$tmp/crlf"
+for case_name in scoped continued crlf; do
+  cat "$tmp/references" "$tmp/$case_name" > .env.test
+  refuse 'Use only assignments' make cli-test
+done
 mv "$tmp/stale" .env.test
 refuse 'POSTGRES_PORT' make cli-test
 refuse 'running db container' E2E_ALLOW_WORKTREE=1 make smoke

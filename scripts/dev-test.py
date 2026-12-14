@@ -140,18 +140,19 @@ def check_db(stack, env):
     return db_port
 
 
-_ASSIGNMENT = re.compile(r"(?:export[ \t]+)?([a-zA-Z_][a-zA-Z0-9_]*)=")
+_ASSIGNMENT = re.compile(r"[ \t]*(?:export[ \t]+)?([a-zA-Z_][a-zA-Z0-9_]*)=")
 _REFERENCE = re.compile(r"\$(?:\{([a-zA-Z_][a-zA-Z0-9_]*)\}|([a-zA-Z_][a-zA-Z0-9_]*))")
-_GAP = re.compile(r"[ \t\n]+|#[^\n]*")
+_END_LINE = re.compile(r"[ \t]*(?:#[^\n]*)?(?:\n|\Z)")
 
 
 def host_escape(text, pos, double):
-    if pos == len(text):
+    # Bash joins continued lines before identifying variable names.
+    if pos == len(text) or text[pos] in "\r\n":
         raise ValueError
     char = text[pos]
-    if double and char not in '`"$\\\n':
+    if double and char not in '`"$\\':
         return "\\" + char
-    return "" if char == "\n" else char
+    return char
 
 
 def host_value(text, pos, values):
@@ -180,7 +181,7 @@ def host_value(text, pos, values):
             parts.append(values.get(name, os.getenv(name, "")))
             pos = ref.end()
             continue
-        elif char == "`" or (not double and char in ";&|()<>{}~"):
+        elif char == "`" or (not double and char in ";&|()<>{}~\r"):
             raise ValueError
         else:
             parts.append(char)
@@ -192,18 +193,21 @@ def host_value(text, pos, values):
 
 def host_settings():
     """Resolve .env.test assignments in order without executing the file."""
-    text = Path(".env.test").read_text()
+    # Bash preserves carriage returns, including those in CRLF line endings.
+    text = Path(".env.test").read_bytes().decode()
     values = {}
     pos = 0
     try:
+        if "\0" in text:
+            raise ValueError
         while pos < len(text):
-            if gap := _GAP.match(text, pos):
-                pos = gap.end()
-                continue
-            assignment = _ASSIGNMENT.match(text, pos)
-            if not assignment:
+            if assignment := _ASSIGNMENT.match(text, pos):
+                values[assignment[1]], pos = host_value(text, assignment.end(), values)
+            # An assignment before a command may only apply to that command.
+            end = _END_LINE.match(text, pos)
+            if not end:
                 raise ValueError
-            values[assignment[1]], pos = host_value(text, assignment.end(), values)
+            pos = end.end()
     except ValueError:
         sys.exit("Use only assignments and simple variable references in .env.test.")
     return values
