@@ -91,6 +91,7 @@ set -eu
 case "$PWD" in
   */cli) touch "$FIXTURE/launched" ;;
   */backend)
+    [ "${GEOLENS_REQUIRE_TEST_DB:-}" = 1 ]
     [ "$POSTGRES_HOST" = localhost ]
     [ "$POSTGRES_USER" = shared_role ]
     [ "$POSTGRES_PASSWORD" = "$SHARED_PW" ]
@@ -190,7 +191,7 @@ run make check-test-db
 [ "$rc" = 0 ] || { echo "shared worktree DB check failed"; exit 1; }
 grep -Fq "Selected stack $tmp/main at " "$tmp/log"
 run make cli-test
-[ "$rc" = 0 ] && [ -f "$tmp/round-trip" ] || { echo "CLI lost multiline password"; exit 1; }
+[ "$rc" = 0 ] && [ -f "$tmp/round-trip" ] || { echo "CLI did not require the shared DB with its multiline password"; exit 1; }
 # Check file-local and inherited references against the actual shell used
 # by the CLI. Single quotes and escaped dollars stay literal.
 cat >> .env.test <<'HOST'
