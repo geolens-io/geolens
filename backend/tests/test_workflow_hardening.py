@@ -387,7 +387,7 @@ def test_release_retry_must_recheck_for_newer_releases(tmp_path, promoted, creat
         GITHUB_OUTPUT=str(tmp_path / "output"),
         GITHUB_RUN_ATTEMPT="2",
         PROMOTED_ATTEMPT=promoted,
-        PUBLISHED="false",
+        RELEASE_STATE="new",
     )
     assert (proc.returncode == 0) == created
     assert (tmp_path / "calls").exists() == created

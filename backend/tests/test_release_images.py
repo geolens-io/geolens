@@ -227,6 +227,177 @@ def test_never_overwrite_an_existing_release(release, monkeypatch):
         release.check_release(TAG, SHA, current)
 
 
+@pytest.mark.parametrize("version", ["1", "1.37", "latest", "1.37.0-rc.1"])
+def test_manual_smoke_pins_published_aliases(release, monkeypatch, version):
+    looked_up = []
+    for key, value in {
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF_NAME": "main",
+        "GITHUB_SHA": SHA,
+        "GITHUB_RUN_ID": "12",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "CANDIDATE": "false",
+        "VERSION": version,
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def inspect(image, ref):
+        looked_up.append((image, ref))
+        return release.read_index(_index())
+
+    monkeypatch.setattr(release, "inspect", inspect)
+    release.main("smoke")
+    assert looked_up == [(image, ":" + version) for image in release.IMAGES]
+    assert "@sha256:" in Path("pinned.json").read_text()
+    if version in ("1", "1.37"):
+        with pytest.raises(ValueError):
+            release.validate_tag("v" + version)
+
+
+def _retry(release, monkeypatch, *, draft, newer, conflict=False):
+    images = dict.fromkeys(release.IMAGES, release.read_index(_index()))
+    record = {"tag": TAG, "sha": SHA, "images": images, "run": "12", "attempt": "1"}
+    Path("image-digests.json").write_text(json.dumps(record))
+    for key, value in {
+        "TAG": TAG,
+        "SMOKED_SHA": SHA,
+        "SMOKE_RUN": "12",
+        "SMOKE_ATTEMPT": "1",
+        "GITHUB_OUTPUT": "output",
+        "GITHUB_RUN_ATTEMPT": "2",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def fake_gh(*args):
+        if args[:2] == ("release", "download"):
+            return json.dumps({**record, "sha": "b" * 40} if conflict else record)
+        if args[1] == "--paginate":
+            pages = [[{"tag_name": TAG, "draft": draft, "prerelease": False}]]
+            if newer:
+                pages.insert(
+                    0, [{"tag_name": "v1.38.0", "draft": False, "prerelease": False}]
+                )
+            return json.dumps(pages)
+        if "/commits/" in args[1]:
+            return SHA
+        if "/contents/" in args[1]:
+            return '[project]\nversion = "1.37.0"'
+        raise AssertionError(args)
+
+    monkeypatch.setattr(release, "gh", fake_gh)
+    monkeypatch.setattr(release, "inspect", lambda image, ref, **kw: images[image])
+    monkeypatch.setattr(
+        release.subprocess, "run", lambda *a, **kw: pytest.fail("tag write")
+    )
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_retry_rejects_conflicting_evidence_before_tag_writes(
+    release, monkeypatch, draft
+):
+    _retry(release, monkeypatch, draft=draft, newer=not draft, conflict=True)
+    with pytest.raises(ValueError, match="replace"):
+        release.main("version")
+    assert not Path("output").exists()
+
+
+def test_retry_never_publishes_a_superseded_draft(release, monkeypatch):
+    _retry(release, monkeypatch, draft=True, newer=True)
+    with pytest.raises(ValueError, match="newer"):
+        release.main("version")
+
+
+def test_older_release_repair_never_recreates_a_missing_tag(release, monkeypatch):
+    _retry(release, monkeypatch, draft=False, newer=True)
+
+    def inspect(image, ref, *, missing_ok=False):
+        if ref == ":" + TAG[1:]:
+            if missing_ok:
+                return None
+            raise subprocess.CalledProcessError(1, ["docker", "inspect", ref])
+        return release.read_index(_index())
+
+    monkeypatch.setattr(release, "inspect", inspect)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.main("version")
+    assert not Path("output").exists()
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_release_retry_finishes_a_draft_or_repairs_missing_assets(
+    release, monkeypatch, tmp_path, draft
+):
+    import os
+
+    with monkeypatch.context() as patch:
+        _retry(release, patch, draft=draft, newer=not draft)
+        release.main("version")
+    output = dict(
+        line.split("=", 1) for line in Path("output").read_text().splitlines()
+    )
+    jobs = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
+    steps = {step.get("name"): step for step in jobs["release"]["steps"]}
+    _stub(tmp_path, "sha256sum", 'echo "checksum  install.sh"')
+    _stub(
+        tmp_path,
+        "gh",
+        """echo "$@" >> calls
+case "$1 $2" in
+  "release view") printf '%s\\n' image-digests.json SHA256SUMS install.sh.intoto.jsonl ;;
+  "release download") cat SHA256SUMS ;;
+esac""",
+    )
+    Path("scripts").mkdir()
+    Path("scripts/install.sh").write_text("installer")
+    env = {
+        "TAG": TAG,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RELEASE_STATE": output["state"],
+        "PROMOTED_ATTEMPT": output["attempt"],
+        "GITHUB_RUN_ATTEMPT": "2",
+        "GITHUB_OUTPUT": "created",
+    }
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", steps["Create release"]["run"]],
+        env=env,
+        check=True,
+    )
+    calls = Path("calls").read_text()
+    assert "release create" not in calls
+    assert f"tag={TAG}" in Path("created").read_text()
+    if draft:
+        assert f"release edit {TAG}" in calls and "--draft=false" in calls
+        assert "image-digests.json" not in calls
+        return
+
+    assert "release edit" not in calls
+    assert "has_SHA256SUMS=true" in Path("created").read_text()
+    assert "has_install_sh_intoto_jsonl=true" in Path("created").read_text()
+    assert "has_install_sh=true" not in Path("created").read_text()
+    assert "has_SHA256SUMS" in steps["Generate + upload SHA256SUMS"]["if"]
+    assert (
+        "has_install_sh_intoto_jsonl"
+        in steps["Attach the install script's provenance"]["if"]
+    )
+    assert "needs.promote.outputs.state != 'repair'" in jobs["aliases"]["if"]
+    assert (
+        "needs.promote.outputs.state != 'repair'" in jobs["release"]["env"]["CLOBBER"]
+    )
+    assert (
+        "needs.promote.outputs.state != 'repair'"
+        in steps["Notify downstream targets of the release"]["if"]
+    )
+    subprocess.run(
+        ["bash", "-e", "-c", steps["Upload install script"]["run"]],
+        env={**env, "CLOBBER": "false"},
+        check=True,
+    )
+    assert (
+        Path("calls").read_text().splitlines()[-1]
+        == f"release upload {TAG} scripts/install.sh --clobber=false"
+    )
+
+
 def test_interrupted_version_publish_never_replaces_an_existing_tag(
     release, monkeypatch
 ):

@@ -103,18 +103,23 @@ Publish Images. This reuses the staged digests. A rebuild requires fresh
 checks and smoke. Once published, a version can't take different digests.
 Ship changed images under a new version.
 
-If promotion or GitHub Release creation fails, choose **Re-run all jobs** in
-Release. Before writing any tags, the workflow checks for newer releases and
-compares all existing numbered tags with the original smoke results. It stops
-on a mismatch or a lookup error. Otherwise it publishes only missing numbered
-tags without rebuilding the images.
+If promotion, release creation or an asset upload fails, choose **Re-run all
+jobs** in Release. The workflow compares existing numbered tags with the
+original smoke results and stops on a mismatch or a lookup error. It publishes
+only missing numbered tags and finishes a matching draft in place.
+
+Once a newer stable release exists, the retry can only fill in missing assets
+on an already published release. Its digest record and numbered tags must
+still match. The retry leaves image tags and GitHub's latest release alone
+and skips downstream notifications. An older draft stays unpublished.
 
 If a draft for the tag lacks `image-digests.json`, promotion stops again on
 retry. Inspect the draft and check the Release logs to see where publishing
 stopped. The original Publish Images run holds the smoke evidence.
 
 To smoke the images currently served for a published version, run
-`gh workflow run prod-smoke.yml --ref main -f version=vX.Y.Z`. The log lists
+`gh workflow run prod-smoke.yml --ref main -f version=vX.Y.Z`. You can also
+pass a major or minor alias such as `1` or `1.37`, or `latest`. The log lists
 the indexes and both platform digests. A manual smoke never publishes.
 
 ## Release notes and credits

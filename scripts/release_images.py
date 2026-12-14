@@ -150,7 +150,7 @@ def gh(*args):
 
 
 def check_release(tag, sha, images):
-    """Reject moved tags, older retries and attempts to replace released bytes."""
+    """Classify a retry only after checking the tag and any existing evidence."""
     repo = os.environ["GITHUB_REPOSITORY"]
     validate_tag(tag)
     if gh("api", f"repos/{repo}/commits/tags/{tag}", "--jq", ".sha") != sha:
@@ -167,11 +167,14 @@ def check_release(tag, sha, images):
     )
     if not pages or not all(isinstance(page, list) for page in pages):
         raise ValueError("Cannot determine published releases")
-    published = False
+    state = "new"
+    newer = False
     for page in pages:
         for release in page:
             previous = release["tag_name"]
             if previous == tag:
+                if state != "new" or release["prerelease"] != ("-" in tag):
+                    raise ValueError("Ambiguous or inconsistent release for this tag")
                 record = json.loads(
                     gh(
                         "release",
@@ -189,7 +192,7 @@ def check_release(tag, sha, images):
                     or record["tag"] != tag
                 ):
                     raise ValueError("Refusing to replace an existing release")
-                published = not release["draft"]
+                state = "draft" if release["draft"] else "published"
             if (
                 "-" not in tag
                 and not release["draft"]
@@ -197,8 +200,12 @@ def check_release(tag, sha, images):
                 and tuple(map(int, validate_tag(previous).split(".")))
                 > tuple(map(int, tag[1:].split(".")))
             ):
-                raise ValueError("A newer stable release is already published")
-    return published
+                newer = True
+    if newer:
+        if state != "published":
+            raise ValueError("A newer stable release is already published")
+        return "repair"
+    return state
 
 
 def main(command):
@@ -212,13 +219,16 @@ def main(command):
         Path(f"{image}.json").write_text(json.dumps(entry))
     elif command == "smoke":
         if env["CANDIDATE"] == "true":
+            validate_tag(env["GITHUB_REF_NAME"])
             images = candidates()
         elif (
             env["CANDIDATE"] == "false"
             and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
         ):
             version = env["VERSION"]
-            if version != "latest":
+            if version != "latest" and not re.fullmatch(
+                r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?", version
+            ):
                 validate_tag("v" + version)
             images = {image: inspect(image, ":" + version) for image in IMAGES}
         else:
@@ -239,12 +249,18 @@ def main(command):
         images = smoked(
             record, tag, env["SMOKED_SHA"], env["SMOKE_RUN"], env["SMOKE_ATTEMPT"]
         )
-        published = check_release(tag, env["SMOKED_SHA"], images)
+        state = check_release(tag, env["SMOKED_SHA"], images)
         if command == "version":
-            promote(images, [tag[1:]])
+            if state == "repair":
+                for image in IMAGES:
+                    check_index(image, images[image])
+                    if inspect(image, ":" + tag[1:]) != images[image]:
+                        raise ValueError(f"Numbered tag mismatch for {image}")
+            else:
+                promote(images, [tag[1:]])
             with Path(env["GITHUB_OUTPUT"]).open("a") as output:
                 print("manifest=" + json.dumps(record), file=output)
-                print("published=" + json.dumps(published), file=output)
+                print("state=" + state, file=output)
                 print("attempt=" + env["GITHUB_RUN_ATTEMPT"], file=output)
         else:
             latest = gh(
@@ -254,7 +270,7 @@ def main(command):
                 ".tag_name",
             )
             tags = aliases(tag, latest)
-            if not published or not tags:
+            if state != "published" or not tags:
                 raise ValueError(
                     "Cannot confirm this release is the latest stable release"
                 )

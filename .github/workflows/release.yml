@@ -37,7 +37,7 @@ jobs:
       packages: write
     outputs:
       manifest: ${{ steps.promote.outputs.manifest }}
-      published: ${{ steps.promote.outputs.published }}
+      state: ${{ steps.promote.outputs.state }}
       attempt: ${{ steps.promote.outputs.attempt }}
     steps:
       # Run the default branch's code. The artifact is data only.
@@ -77,6 +77,8 @@ jobs:
     permissions:
       contents: write
       attestations: read
+    env:
+      CLOBBER: ${{ needs.promote.outputs.state != 'repair' }}
     outputs:
       tag: ${{ steps.created.outputs.tag }}
     steps:
@@ -105,6 +107,7 @@ jobs:
             'select(.tag == $tag and .sha == $sha)' > image-digests.json
 
       - name: Get previous tag
+        if: needs.promote.outputs.state != 'repair'
         id: prev
         run: |
           # Filter to strict semver (vMAJOR.MINOR.PATCH) before selection so that
@@ -114,6 +117,7 @@ jobs:
           echo "tag=${PREV}" >> "$GITHUB_OUTPUT"
 
       - name: Generate release notes
+        if: needs.promote.outputs.state != 'repair'
         id: notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -186,55 +190,62 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PROMOTED_ATTEMPT: ${{ needs.promote.outputs.attempt }}
-          PUBLISHED: ${{ needs.promote.outputs.published }}
+          RELEASE_STATE: ${{ needs.promote.outputs.state }}
         run: |
           # A partial retry can reuse a promotion from before a newer release.
           if [ "$PROMOTED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
             echo "::error::Re-run all jobs in Release to recheck the smoked digests under the release lock."
             exit 1
           fi
-          [[ $PUBLISHED = true || $PUBLISHED = false ]] || exit 1
-          # Semver pre-release tags carry a hyphenated suffix (e.g. v1.4.0-rc.1).
-          # Mark those as a GitHub pre-release so they are NEVER promoted to the
-          # "latest" pointer that the website archive link + install script follow.
-          # GA tags (vX.Y.Z, no suffix) stay full releases and become latest.
           case "${TAG}" in
             *-*) IS_PRERELEASE=true ;;
             *)   IS_PRERELEASE=false ;;
           esac
-          if [ "$PUBLISHED" = true ]; then
-            gh release edit "${TAG}" \
-              --title "${TAG}" \
-              --notes-file release-notes.md \
-              --prerelease="${IS_PRERELEASE}"
-          elif [ "${IS_PRERELEASE}" = true ]; then
-            gh release create "${TAG}" image-digests.json \
-              --title "${TAG}" \
-              --notes-file release-notes.md \
-              --verify-tag \
-              --prerelease
-          else
-            gh release create "${TAG}" image-digests.json \
-              --title "${TAG}" \
-              --notes-file release-notes.md \
-              --verify-tag
-          fi
+          case "$RELEASE_STATE" in
+            new)
+              gh release create "$TAG" image-digests.json --verify-tag \
+                --title "$TAG" --notes-file release-notes.md --prerelease="$IS_PRERELEASE"
+              ;;
+            draft|published)
+              gh release edit "$TAG" --verify-tag --draft=false \
+                --title "$TAG" --notes-file release-notes.md --prerelease="$IS_PRERELEASE"
+              ;;
+            repair)
+              # Never edit an older release or overwrite an asset on a retry.
+              set -o pipefail
+              assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+              grep -Fqx image-digests.json <<< "$assets" || exit 1
+              ( cd scripts && sha256sum install.sh ) > SHA256SUMS
+              for asset in install.sh SHA256SUMS install.sh.intoto.jsonl; do
+                if grep -Fqx "$asset" <<< "$assets"; then
+                  case "$asset" in
+                    install.sh) gh release download "$TAG" -p "$asset" -O - | cmp - scripts/install.sh ;;
+                    SHA256SUMS) gh release download "$TAG" -p "$asset" -O - | cmp - SHA256SUMS ;;
+                  esac
+                  echo "has_${asset//./_}=true" >> "$GITHUB_OUTPUT"
+                fi
+              done
+              ;;
+            *) exit 1 ;;
+          esac
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload install script
+        if: steps.created.outputs.has_install_sh != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${TAG}" scripts/install.sh --clobber
+        run: gh release upload "${TAG}" scripts/install.sh --clobber="$CLOBBER"
 
       - name: Generate + upload SHA256SUMS
+        if: steps.created.outputs.has_SHA256SUMS != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Compute checksums by basename so `sha256sum -c SHA256SUMS` works when
           # install.sh and SHA256SUMS are downloaded into the same directory.
           ( cd scripts && sha256sum install.sh ) > SHA256SUMS
-          gh release upload "${TAG}" SHA256SUMS --clobber
+          gh release upload "${TAG}" SHA256SUMS --clobber="$CLOBBER"
 
       # publish.yml's attest-installer job attests install.sh on the tag push.
       # This step looks that attestation up by the digest of the script it
@@ -251,6 +262,7 @@ jobs:
       # the job's conclusion, which verify-published.yml reads, on the release
       # itself.
       - name: Attach the install script's provenance
+        if: steps.created.outputs.has_install_sh_intoto_jsonl != 'true'
         continue-on-error: true
         timeout-minutes: 8
         env:
@@ -287,7 +299,7 @@ jobs:
           done
           jq -ce 'select(type == "object")' bundle.json > install.sh.intoto.jsonl \
             || missing "The verified attestation had no bundle."
-          gh release upload "${TAG}" install.sh.intoto.jsonl --clobber \
+          gh release upload "${TAG}" install.sh.intoto.jsonl --clobber="$CLOBBER" \
             || missing "Uploading the bundle failed."
           report "attached install.sh.intoto.jsonl for ${TAG}"
 
@@ -299,7 +311,7 @@ jobs:
       # reports that.
       - name: Token for the marketplace image rebuild
         id: deploy-token
-        if: ${{ !contains(env.TAG, '-') && vars.DEPLOY_DISPATCH_APP_CLIENT_ID != '' }}
+        if: ${{ needs.promote.outputs.state != 'repair' && !contains(env.TAG, '-') && vars.DEPLOY_DISPATCH_APP_CLIENT_ID != '' }}
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
@@ -339,7 +351,7 @@ jobs:
         # Running the step and having it log a ::notice::/::warning:: and a
         # step-summary line keeps the same "never fail the release over
         # this" behavior visible instead of silent.
-        if: ${{ !contains(env.TAG, '-') }}
+        if: ${{ needs.promote.outputs.state != 'repair' && !contains(env.TAG, '-') }}
         env:
           # Reading THIS repo's latest release needs only the default
           # GITHUB_TOKEN, and each dispatch target needs a token scoped to that
@@ -666,7 +678,7 @@ jobs:
   aliases:
     name: Update stable image aliases
     needs: [promote, release]
-    if: "!contains(github.event.workflow_run.head_branch, '-')"
+    if: needs.promote.outputs.state != 'repair' && !contains(github.event.workflow_run.head_branch, '-')
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
