@@ -36,14 +36,14 @@ from tests.repo_paths import repo_root
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = repo_root(__file__)
+_DEV_API_ROOT = pathlib.Path("/app")
 CI_YML_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def _filter_root(path: str) -> pathlib.Path:
     # In the dev API, /app/scripts also contains files from backend/scripts.
-    source = REPO_ROOT / "repo-files"
-    if path.startswith("scripts/") and (source / "scripts").is_dir():
-        return source
+    if REPO_ROOT == _DEV_API_ROOT and path.startswith("scripts/"):
+        return REPO_ROOT / "repo-files"
     return REPO_ROOT
 
 
@@ -333,6 +333,13 @@ class TestBackendFilterCoversReferencedScripts:
         source.mkdir(parents=True)
         (source / "source.sh").touch()
 
+        # A lookalike directory in a checkout cannot redirect the host scan.
+        assert _scripts_referenced_by_backend_tests() == {
+            "scripts/image.sh": ["test_probe.py"]
+        }
+        assert _matches("scripts/*.sh") == ["scripts/image.sh"]
+
+        monkeypatch.setitem(globals(), "_DEV_API_ROOT", tmp_path)
         assert _scripts_referenced_by_backend_tests() == {
             "scripts/source.sh": ["test_probe.py"]
         }
