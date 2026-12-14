@@ -394,6 +394,7 @@ def blocked_query(serving, monkeypatch):
     monkeypatch.setattr(tiles, "get_tile_pool", lambda: pool)
     monkeypatch.setattr(tiles, "set_tenant_role_for_tile_request", AsyncMock())
     monkeypatch.setattr(admission, "_vector_renders", admission._RenderBudget(4))
+    monkeypatch.setattr(admission, "_MAX_FOLLOWERS", 24)
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def query(*args, **kwargs):

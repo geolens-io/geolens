@@ -240,9 +240,6 @@ async def get_infrastructure(
     """Return infrastructure configuration, live health status, and OIDC provider connectivity."""
     from app.observability.health.service import check_health, check_oidc_health
 
-    health, oidc_health = await asyncio.gather(
-        check_health(include_errors=True), check_oidc_health(db)
-    )
     config = InfrastructureConfig(
         storage_provider=app_settings.storage_provider,
         cache_provider="redis" if app_settings.redis_url else "memory",
@@ -255,6 +252,9 @@ async def get_infrastructure(
         tile_cache="cdn",
         tile_cache_ttl=await TILE_CACHE_TTL.get(db),
         cdn_configured=bool(app_settings.cdn_base_url),
+    )
+    health, oidc_health = await asyncio.gather(
+        check_health(include_errors=True), check_oidc_health(db)
     )
     return InfrastructureResponse(
         config=config, health=health["providers"], oidc_providers=oidc_health

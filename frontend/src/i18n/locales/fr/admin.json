@@ -683,7 +683,7 @@
       "allowedExtensions": "Extensions autorisées",
       "allowedExtensionsDescription": "Liste d'extensions autorisées séparées par des virgules.",
       "tileCacheTtl": "TTL du cache de tuiles (secondes)",
-      "tileCacheTtlDescription": "Temps en secondes avant l'expiration des entrées du cache de tuiles (0 = pas de cache).",
+      "tileCacheTtlDescription": "Durée de mise en cache par défaut en secondes pour les tuiles vectorielles et de groupes. La valeur 0 désactive le cache, sauf si le jeu de données définit sa propre durée.",
       "previousVersionsKept": "Versions précédentes conservées par jeu de données",
       "previousVersionsKeptDescription": "Nombre de versions remplacées de chaque jeu de données qui restent restaurables, de 1 à 50. Une valeur plus basse libère l'espace au prochain remplacement ou à la prochaine restauration de chaque jeu de données.",
       "invalidPreviousVersionsKept": "Saisissez un nombre entier de 1 à 50.",

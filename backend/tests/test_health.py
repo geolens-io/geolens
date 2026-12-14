@@ -249,6 +249,42 @@ def test_health_endpoint_is_rate_limited():
     )
 
 
+@pytest.mark.anyio
+async def test_infrastructure_reports_uncached_ttl_after_oidc_query_failure(
+    client, admin_auth_header, test_db_session
+):
+    from sqlalchemy import text
+
+    from app.core.persistent_config import TILE_CACHE_TTL
+    from app.platform.cache.memory import InMemoryCacheProvider
+
+    async def fail_enumeration(db, enabled_only):
+        # A Python exception alone would leave the request transaction usable.
+        await db.execute(text("SELECT 1 / 0"))
+
+    await TILE_CACHE_TTL.set(test_db_session, 17)
+    try:
+        with (
+            patch(
+                "app.core.persistent_config._get_cache_safe",
+                return_value=InMemoryCacheProvider(),
+            ),
+            patch(
+                "app.modules.auth.oauth.service.list_providers",
+                side_effect=fail_enumeration,
+            ) as providers,
+        ):
+            response = await client.get(
+                "/admin/infrastructure/", headers=admin_auth_header
+            )
+        providers.assert_awaited_once()
+        assert response.status_code == 200
+        assert response.json()["oidc_providers"] == {}
+        assert response.json()["config"]["tile_cache_ttl"] == 17
+    finally:
+        await TILE_CACHE_TTL.reset(test_db_session)
+
+
 def test_infrastructure_response_schema():
     """InfrastructureResponse validates correctly."""
     resp = InfrastructureResponse(
