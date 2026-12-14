@@ -1949,11 +1949,6 @@ def _temporary_test_database(base_name: str, *, allow_offline: bool = False):
                         ),
                         {"db_name": db_name},
                     )
-                    # 50ms is empirically sufficient for asyncpg-driven
-                    # connection kills on a local PG instance; remote/CI
-                    # deployments may need more, but the next run's
-                    # `DROP DATABASE IF EXISTS` is idempotent so a stale
-                    # connection only delays cleanup, never breaks it.
                     # test-wait: lets killed asyncpg backends exit before the DROP DATABASE below
                     time.sleep(0.05)
                     conn.execute(
