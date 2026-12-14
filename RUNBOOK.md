@@ -71,11 +71,56 @@ caveats below.
 ### What each backup cycle captures
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
-a `staging-*.tar.gz` when the `upload_staging` volume has files. A fresh install
-with no uploads yet has no staging archive, and its backup is still complete. The
-guide's
+a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
+Empty directories, temporary exports and known scratch files alone do not
+require an archive. On S3 and Azure installations, backups still include local
+manifest sources such as `seeds/parcels.geojson`. Keep these in a dedicated
+subdirectory so their names cannot collide with temporary uploads or probes
+in the staging root. Those temporary files can disappear between backups
+without triggering a failure. A fresh install can take a complete backup
+before its first upload.
+The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
+
+If staging previously held files to keep and now has none, the cycle fails.
+The backup service checks older archives for files, including offsite archives
+when uploads are enabled. The backup role needs `s3:GetObject` for those
+archives. If a read fails or an archive is corrupt, the cycle fails and stops
+pruning both local and offsite backups. New dumps can still accumulate. Check
+free space while you restore access or recover the damaged archive. Pruning
+resumes automatically once the service can verify the history.
+
+Retention keeps the latest dump with both globals and a staging archive in
+each local and offsite tier. A newer dump without its files can still appear
+in the listing. Check the timestamps of all three files before choosing a
+restore point.
+
+With `STORAGE_PROVIDER=local`, the dump and the list of expected files share a
+PostgreSQL snapshot. The backup checks the archive for each key the catalog
+stores for datasets, rasters, map images and icons, and story assets. If a
+replacement removes an old key before the archive captures it, the cycle
+fails. Retry after writes settle. The check covers only the paths recorded
+directly in the catalog. For example, it checks the entry JSON for a 3D Tiles
+dataset. You still need to verify the tiles it links to, the contents of
+files replaced in place and any temporary ingest files.
+
+If a readable archive lacks a catalog key, the failed cycle keeps it as
+`partial-staging-<timestamp>.tar.gz` and uploads it when offsite backup is
+enabled. It expires with its dump. Budget space and transfer for the entire
+archive even on failed cycles. Retention still protects the last complete
+set. Use that set for a full restore. To recover newer files, copy the partial
+archive before the next rotation, list it with `tar tzf`, then extract the
+needed paths into an empty directory and verify them before copying them
+back. The restore script skips partial archives.
+
+First check the volume mount and restore any missing files. If you deliberately
+removed the last file or moved all objects to external storage, verify the new
+storage and its backups before running
+`docker compose exec backup touch /backups/.allow-empty-staging`.
+This allows empty staging until the next archive with files to keep.
+Temporary exports leave the acknowledgment in place. A missing file that
+the local catalog references still fails the cycle.
 
 The globals dump is the piece a database-only `pg_dump` can never give back, and
 it is what makes the fresh-cluster role reconstruction in [§ 2](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -1418,6 +1463,11 @@ targets just need network reach to `api:8000` and `worker:8001`.
 The alert rules and their thresholds, which are tunable defaults, are in
 [`infra/monitoring/alerts.yml`](infra/monitoring/alerts.yml).
 
+`GeoLensTargetDown` reports a failed scrape per target. If DNS discovery drops
+every worker for two minutes, `GeoLensWorkersMissing` fires even when the API
+is healthy. Check `docker compose ps worker` and the `geolens-worker` job on
+Prometheus's Targets page.
+
 > Under an external pooler (`DB_USE_EXTERNAL_POOLER=true` → SQLAlchemy `NullPool`),
 > the `geolens_db_pool_*` gauges are not emitted and `GeoLensDbPoolSaturated`
 > never fires — pool health is the provider's responsibility there.
@@ -1585,8 +1635,8 @@ docker inspect --format '{{.State.Health.Status}}' $(docker compose ps -q backup
 `healthy` means a backup cycle **fully succeeded recently** — it is not a
 liveness probe. The entrypoint touches `/backups/.last-success` only after
 `pg_dump`, end-to-end verification (`pg_restore -f /dev/null`), the
-object-storage staging archive (when the staging volume is mounted and
-non-empty), and the S3 upload (when `BACKUP_S3_ENABLED=true`) all succeed. The healthcheck fails when
+object-storage staging archive (when staging holds files to keep), and the
+S3 upload (when `BACKUP_S3_ENABLED=true`) all succeed. The healthcheck fails when
 that marker is missing or older than `BACKUP_MAX_AGE_MINUTES` (default `1560`
 minutes = 26 hours, the default daily schedule plus slack). A container whose
 backups quietly stop succeeding therefore turns `unhealthy` roughly one missed
@@ -1639,7 +1689,8 @@ docker compose logs -f backup
 | Log message | Meaning |
 |---|---|
 | `Backup complete: <filename> (<size>)` | `pg_dump` succeeded; dump is in `/backups/daily/` |
-| `Object-storage archive complete: staging-<ts>.tar.gz (<size>)` | `upload_staging` archived alongside the dump |
+| `Verified staging archive: staging-<ts>.tar.gz` | The archive passed verification and can accompany the dump. |
+| `Keeping /backups/daily/partial-staging-<ts>.tar.gz for individual file recovery` | The archive failed the catalog check. Use it for [individual file recovery](#what-each-backup-cycle-captures). |
 | `Backup cycle complete` | Full cycle (dump + staging + S3 if enabled) finished |
 | `ERROR: S3 upload failed for <key>` | Offsite upload failed; cycle returns non-zero |
 | `ERROR: object-storage archive failed — this cycle will be reported as failed` | Staging tar failed; the cycle fails and the service turns `unhealthy` at the next freshness probe |

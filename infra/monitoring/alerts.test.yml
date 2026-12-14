@@ -585,6 +585,73 @@ tests:
                 than 2 minutes — the API or worker process may be down."
 
   - interval: 1m
+    name: "failed worker scrapes still page per instance"
+    input_series:
+      - series: 'up{job="geolens-worker", instance="worker:8001"}'
+        values: "1 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: GeoLensTargetDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: GeoLensTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: geolens-worker
+              instance: "worker:8001"
+            exp_annotations:
+              summary: "geolens-worker scrape target is down"
+              description: >-
+                Prometheus has failed to scrape geolens-worker (worker:8001) for more
+                than 2 minutes — the API or worker process may be down.
+      - eval_time: 3m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+
+  - interval: 1m
+    name: "worker replacement and scale down leave one healthy replica"
+    input_series:
+      - series: 'up{job="geolens-worker", instance="old:8001"}'
+        values: "1 stale"
+      - series: 'up{job="geolens-worker", instance="new:8001"}'
+        values: "_ _ 1 1 1 1 1 1 1"
+      - series: 'up{job="geolens-worker", instance="extra:8001"}'
+        values: "_ _ 1 stale"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+
+  - interval: 1m
+    name: "all worker targets disappear while the API stays up"
+    input_series:
+      - series: 'up{job="geolens-api", instance="api:8000"}'
+        values: "1+0x10"
+      - series: 'up{job="geolens-worker", instance="first:8001"}'
+        values: "1 stale"
+      - series: 'up{job="geolens-worker", instance="last:8001"}'
+        values: "1 1 stale"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GeoLensWorkersMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: geolens-worker
+            exp_annotations:
+              summary: "No GeoLens workers discovered"
+              description: >-
+                Prometheus has seen no worker targets for 2 minutes. Check worker
+                replicas and DNS discovery. Queued jobs may be waiting.
+
+  - interval: 1m
     name: "5xx ratio over 5%"
     input_series:
       - series: 'http_requests_total{status="200", handler="/datasets/{dataset_id}", method="GET"}'
