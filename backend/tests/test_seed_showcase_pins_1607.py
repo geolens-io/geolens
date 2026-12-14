@@ -60,6 +60,9 @@ def test_pinned_dataset_titles_name_every_externally_referenced_dataset():
     assert seeder.PINNED_DATASET_TITLES == (
         "NYC Subway Lines (MTA)",
         "NYC Subway Stations (MTA)",
+        # The Manhattan map's building layer, drawn by the examples from
+        # its saved style (data.manhattan_building_heights).
+        "Manhattan Building Heights",
         "swissALTI3D Matterhorn DEM (2m mosaic)",
         # geolens-examples ci/fixtures.json -> fixtures.meteorites
         "Meteorite Landings (Meteoritical Society)",
@@ -423,6 +426,38 @@ def test_prune_userdata_keeps_the_meteorites_dataset():
     assert [d["id"] for d in buckets["foreign_datasets"]] == ["d2"]
 
 
+def test_prune_userdata_keeps_the_manhattan_buildings_dataset():
+    """The buildings layer is pinned like the subway layers beside it.
+
+    Whoever owns the row: the seeder's copy lands in the pinned bucket, a
+    copy under a different account is kept too and reported apart, and
+    neither reaches the foreign delete set.
+    """
+    buckets = _classify(
+        [],
+        [
+            {
+                "id": "d-buildings",
+                "title": seeder.SKYLINE_BUILDINGS_TITLE,
+                "created_by": "u-admin",
+            },
+            {
+                "id": "d-buildings-other",
+                "title": seeder.SKYLINE_BUILDINGS_TITLE,
+                "created_by": "u-other",
+            },
+            {
+                "id": "d-visitor",
+                "title": "A visitor's upload",
+                "created_by": "u-visitor",
+            },
+        ],
+    )
+    assert [d["id"] for d in buckets["pinned"]] == ["d-buildings"]
+    assert [d["id"] for d in buckets["pinned_impostors"]] == ["d-buildings-other"]
+    assert [d["id"] for d in buckets["foreign_datasets"]] == ["d-visitor"]
+
+
 def test_the_prune_report_labels_pinned_maps_as_pinned(capsys):
     seeder._report_pinned_maps(
         [{"name": PINNED}],
@@ -540,6 +575,32 @@ def test_prune_keeps_a_pinned_name_that_also_appears_in_a_retired_list(monkeypat
     seeder.prune(api)
 
     assert api.deleted_maps == ["m-retired"]
+    assert api.deleted_datasets == [retired_dataset]
+
+
+def test_prune_keeps_the_manhattan_buildings_dataset(monkeypatch):
+    """--prune must not delete the buildings layer, even if a future edit
+    adds its title to RETIRED_DATASETS by mistake."""
+    retired_dataset = "World Rivers - Casing"
+    assert retired_dataset in seeder.RETIRED_DATASETS
+
+    monkeypatch.setattr(
+        seeder,
+        "RETIRED_DATASETS",
+        [retired_dataset, seeder.SKYLINE_BUILDINGS_TITLE],
+    )
+    monkeypatch.setattr(seeder, "RETIRED_MAPS", [])
+    monkeypatch.setattr(seeder, "RETIRED_COLLECTIONS", [])
+
+    api = _PruneApi(
+        {},
+        [
+            {"id": "d-retired", "title": retired_dataset},
+            {"id": "d-buildings", "title": seeder.SKYLINE_BUILDINGS_TITLE},
+        ],
+    )
+    seeder.prune(api)
+
     assert api.deleted_datasets == [retired_dataset]
 
 
