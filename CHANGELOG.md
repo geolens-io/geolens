@@ -84,6 +84,10 @@ and releases use semantic versioning.
   Duplicate errors now name all four matching fields, including the URL.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
+- Restoring a database with `scripts/restore.sh` isolates its cached tiles and
+  downloads from earlier edits, even when the same version numbers recur.
+- The worker retries storage cleanup if a dataset deletion commits and the
+  API exits or the object store fails.
 - A missing or emptied staging volume can no longer displace the last backup
   with files. Backups also fail if the archive lacks a local file the catalog
   references. They keep the remaining files in a partial archive for

@@ -659,6 +659,10 @@ a different table that inherited the saved table identifier.
    and `ALTER DATABASE` and `ALTER ROLE ... IN DATABASE` settings. Then it
    creates the required extensions and schemas there.
 5. Runs `pg_restore --clean --if-exists --no-owner` into that new database.
+   It assigns the restored database a fresh cache namespace. Redis and Valkey
+   keep unrelated keys, and old entries expire normally. If rotation fails,
+   the script stops before the swap. Dumps without the cache table get a
+   namespace when you migrate them.
    For dumps that include migration 0114, it pauses row retention there
    before the swap. A logical restore can assign a table's old identifier
    to another table and renumber columns. Earlier dumps get the same
@@ -944,9 +948,30 @@ container. **Do not run `restore.sh` when the database is external** — there i
 bundled `db` container to exec into. Restore the database using the provider's
 native tooling.
 
+### Rotate the cache namespace after a manual restore
+
+For a provider restore, clone or manual `pg_restore`, stop every API and worker
+replica and tile seeder. After migrations, run this on the recovered database
+before starting any of them. The bundled `restore.sh` does this automatically.
+
+```sql
+INSERT INTO catalog.cache_generations (name, generation)
+VALUES ('deployment', (floor(random() * 4611686018427387904))::bigint)
+ON CONFLICT (name) DO UPDATE SET generation = EXCLUDED.generation
+RETURNING generation;
+```
+
+Wait for one returned row and a successful commit. A restored counter can
+repeat an earlier version, so skipping rotation can serve another edit's
+tiles or cached downloads. Purge affected public URLs from any external CDN
+separately. Give a test restore its own object storage before running workers.
+
 ### Step-by-step: full restore (managed DB mode)
 
 **Step 1: Restore the database from a provider snapshot or PITR.**
+
+Stop the API, workers and tile seeders first. Once the database is back,
+[rotate its cache namespace](#rotate-the-cache-namespace-after-a-manual-restore).
 
 | Provider | Documentation entry point |
 |---|---|
@@ -1443,6 +1468,21 @@ Behind the bundled Nginx all three live under `/api/`. A bare `/health` or
 it with HTML `200`, which an uptime monitor will happily (and wrongly) accept.
 The bundled Compose healthchecks already probe `/health/live` inside the
 container.
+
+### Pending dataset storage cleanup
+
+A dataset deletion records its cleanup in the same transaction. The API tries
+to remove managed objects after commit. At startup and once a minute the
+worker checks up to 50 due deletions per tenant. A failed or interrupted
+attempt becomes eligible again five minutes after it started. A live reference
+keeps the objects and the pending row.
+
+The worker logs `dataset_storage_cleanup_pending` with the count, oldest age
+in seconds and estimated bytes. The estimate sums known asset sizes at
+deletion. It can omit unmeasured files and include files already removed
+during a partial attempt. If the backlog grows, check worker health and
+storage permissions. A `dataset_storage_cleanup_still_referenced` warning
+means a catalog entry or job still refers to the dataset or its files.
 
 ### Metrics & alerting (Prometheus / Grafana)
 

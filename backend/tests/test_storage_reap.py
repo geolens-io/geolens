@@ -127,16 +127,26 @@ async def test_a_failed_delete_does_not_stop_the_walk(monkeypatch):
     assert isinstance(raised.value.__cause__, OSError)
 
 
-async def test_a_reap_outlives_its_cancelled_request(tmp_path, monkeypatch):
+async def test_a_reap_outlives_its_cancelled_request(
+    tmp_path, monkeypatch, test_db_session
+):
     """Cancelling the request after its commit does not stop the reap."""
     inner = LocalStorageProvider(base_dir=str(tmp_path))
-    prefix = f"tiles3d/{uuid.uuid4()}/"
+    dataset_id = uuid.uuid4()
+    prefix = f"tiles3d/{dataset_id}/"
     keys = [f"{prefix}a1/tiles/{index}.glb" for index in range(20)]
     for key in keys:
         await inner.put(key, b"{}")
     storage = _install(_HeldStorage(inner, expected=len(keys)), monkeypatch)
+    from app.platform.jobs.deleted_storage import queue_storage_cleanup
+
+    await queue_storage_cleanup(test_db_session, dataset_id, "tiles3d_dataset")
+    await test_db_session.commit()
     deletion = DatasetDeletion(
-        table_name="tileset", storage_prefixes=(prefix,), tenant_id=None
+        dataset_id=dataset_id,
+        table_name="tileset",
+        storage_prefixes=(prefix,),
+        tenant_id=None,
     )
 
     request = asyncio.create_task(datasets_router._reap_after_commit(deletion))

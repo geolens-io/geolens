@@ -36,7 +36,7 @@ from app.platform.extensions import (
     load_extensions,
 )
 from app.platform.cache import init_cache
-from app.platform.cache.provider import init_tile_cache
+from app.platform.cache.provider import init_tile_cache, shared_cache_prefix
 from app.platform.storage import init_storage
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -348,12 +348,15 @@ async def bootstrap(*, app: "FastAPI | None" = None) -> EditionInfo:
 
         warn_if_credential_store_unconfigured()
 
-    init_cache()
+    prefix = (
+        await shared_cache_prefix() if app is not None or settings.redis_url else ""
+    )
+    init_cache(prefix=prefix)
 
     # The worker purges tiles after a swap, so it needs the tile cache too,
     # but no in-memory fallback: it never reads tiles, so a process-local LRU
     # there would be a purge that evicts nothing and says it worked.
-    init_tile_cache(in_memory_fallback=app is not None)
+    init_tile_cache(in_memory_fallback=app is not None, prefix=prefix)
 
     # Mode-gated idempotent RLS enablement. In single_tenant: no-op. In
     # multi_tenant: enables + FORCEs RLS on the tenant-shared tables so the

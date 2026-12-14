@@ -13,6 +13,8 @@ Covers:
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 
@@ -119,8 +121,21 @@ def test_register_builtin_notification_sinks_is_idempotent() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def stub_bootstrap_cache(monkeypatch):
+    monkeypatch.setattr(
+        "app.platform.extensions.bootstrap.shared_cache_prefix",
+        AsyncMock(return_value="geolens:42:"),
+    )
+    monkeypatch.setattr(
+        "app.platform.extensions.bootstrap.init_cache", lambda **_: None
+    )
+
+
 @pytest.mark.anyio
-async def test_bootstrap_worker_path_registers_env_sink(monkeypatch) -> None:
+async def test_bootstrap_worker_path_registers_env_sink(
+    monkeypatch, stub_bootstrap_cache
+) -> None:
     """bootstrap(app=None) (worker path) must result in EnvConfiguredNotificationSink in get_notification_sinks().
 
     This is the split-brain proof: the worker entrypoint calls bootstrap(app=None),
@@ -154,7 +169,6 @@ async def test_bootstrap_worker_path_registers_env_sink(monkeypatch) -> None:
         lambda: EditionInfo(edition="community", features=frozenset()),
     )
     monkeypatch.setattr("app.platform.extensions.bootstrap.init_storage", lambda: None)
-    monkeypatch.setattr("app.platform.extensions.bootstrap.init_cache", lambda: None)
     # Stub RLS application (requires live DB)
     monkeypatch.setattr(
         "app.core.db.rls.apply_tenancy_rls_from_engine",
@@ -175,7 +189,9 @@ async def test_bootstrap_worker_path_registers_env_sink(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_bootstrap_api_path_registers_env_sink(monkeypatch) -> None:
+async def test_bootstrap_api_path_registers_env_sink(
+    monkeypatch, stub_bootstrap_cache
+) -> None:
     """bootstrap(app=<FastAPI>) (API path) must also register EnvConfiguredNotificationSink."""
     from fastapi import FastAPI
 
@@ -209,7 +225,6 @@ async def test_bootstrap_api_path_registers_env_sink(monkeypatch) -> None:
         lambda: EditionInfo(edition="community", features=frozenset()),
     )
     monkeypatch.setattr("app.platform.extensions.bootstrap.init_storage", lambda: None)
-    monkeypatch.setattr("app.platform.extensions.bootstrap.init_cache", lambda: None)
     monkeypatch.setattr(
         "app.platform.extensions.bootstrap.get_billing_extensions", lambda: []
     )

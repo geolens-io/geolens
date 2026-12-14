@@ -20,6 +20,7 @@ import structlog
 
 from app.core.db.tenant_session import current_tenant_var
 from app.core.runtime.staging import EXPORTS_PERIODIC_SWEEP_AGE_SECONDS
+from app.platform.cache.provider import cache_namespace
 from app.platform.storage import get_storage
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -115,28 +116,27 @@ def selection_key(
     xy: bool = False,
     xy_requested: bool = False,
 ) -> str:
-    """Identity of the requested bytes, as a storage path segment.
+    """Hash the URL separately from the version of the bytes it returns.
 
-    ``xy_requested`` (a CSV request for coordinate columns) joins the URL
-    identity and ``xy`` (whether they were added) the version, each only when
-    it changes something, so every key written without them stays as it was.
-    A replace that adds a longitude or latitude column turns ``xy`` off under
-    the same URL, and the splice guard reads only that URL's prefix.
-
-    Includes ``table_name`` (a replace swaps the physical table) and
-    ``dataset_title`` (names the file ogr2ogr writes). ``tile_cache_version`` is
-    keyed here rather than checked at freshness time: a missed bump then only
-    costs bounded staleness, not a wrong download. ``exporter_version`` is
-    the running app's version: an upgrade can write different bytes for the
-    same selection, and nothing built before it may vouch for them.
-    ``None``/``""`` stay distinct through the JSON encoding.
+    A CSV request keeps its URL when a replacement prevents adding coordinate
+    columns. The version changes when the actual columns change. The title
+    names the file ogr2ogr writes, and an upgrade can change the export format.
+    The dataset counter limits stale reuse after an edit. The TTL still
+    bounds freshness if a write misses the counter.
+    JSON distinguishes an absent filter from an empty one.
     """
-    # Two segments (URL identity, then version) so every artifact of one URL
-    # shares a prefix for `url_answered_other_bytes_recently`.
     url_fields = [str(dataset_id), str(format_key), target_crs, bbox, where]
     if xy or xy_requested:
         url_fields.append("xy")
-    version_fields = [table_name, dataset_title, tile_cache_version, exporter_version]
+    # Keep the URL history across restores so an in-flight range request
+    # cannot splice pre-restore and post-restore bytes.
+    version_fields = [
+        cache_namespace(),
+        table_name,
+        dataset_title,
+        tile_cache_version,
+        exporter_version,
+    ]
     if xy_requested and not xy:
         version_fields.append("xy-not-added")
     url_payload = json.dumps(url_fields, separators=(",", ":"))

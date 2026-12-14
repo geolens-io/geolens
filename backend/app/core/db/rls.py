@@ -59,6 +59,7 @@ RLS_TABLES: tuple[str, ...] = (
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
 )
 
 #: Policy names for the complete current tenant boundary.

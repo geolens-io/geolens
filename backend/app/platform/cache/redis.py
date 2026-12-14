@@ -105,12 +105,17 @@ class RedisCacheProvider:
     capability.
     """
 
+    _prefix = ""
+
     def __init__(
         self,
         url: str,
         max_failures: int = 5,
         cooldown_seconds: int = 30,
+        *,
+        prefix: str = "",
     ) -> None:
+        self._prefix = prefix
         self._client = redis_async.from_url(
             url, decode_responses=True, protocol=REDIS_PROTOCOL
         )
@@ -209,7 +214,9 @@ class RedisCacheProvider:
                     self._pending_authoritative.pop(key, None)
                     continue
                 try:
-                    await self._client.set(key, _encode_value(value), ex=remaining)
+                    await self._client.set(
+                        self._prefix + key, _encode_value(value), ex=remaining
+                    )
                 except (
                     Exception
                 ):  # broad: redis unreachable; leave entries queued for next drain
@@ -253,7 +260,7 @@ class RedisCacheProvider:
                 return None
             return await self._fallback.get(key)
         try:
-            raw = await self._client.get(key)
+            raw = await self._client.get(self._prefix + key)
             self._record_success()
             if raw is None:
                 return None
@@ -276,7 +283,7 @@ class RedisCacheProvider:
                 await self._fallback.set(key, value, ttl)
             return
         try:
-            await self._client.set(key, _encode_value(value), ex=ttl)
+            await self._client.set(self._prefix + key, _encode_value(value), ex=ttl)
             self._record_success()
         except Exception:  # broad: redis circuit breaker — any Redis error falls back to in-memory cache
             logger.warning("redis_cache_set_failed", key=key, exc_info=True)
@@ -302,7 +309,7 @@ class RedisCacheProvider:
             self._queue_authoritative_replay(key, value, ttl)
             return
         try:
-            await self._client.set(key, _encode_value(value), ex=ttl)
+            await self._client.set(self._prefix + key, _encode_value(value), ex=ttl)
             self._record_success()
         except Exception:  # broad: redis circuit breaker — any Redis error falls back to in-memory cache
             logger.warning(
@@ -341,7 +348,9 @@ class RedisCacheProvider:
                 return False
             return await self._fallback.set_if_absent(key, value, ttl)
         try:
-            stored = await self._client.set(key, _encode_value(value), ex=ttl, nx=True)
+            stored = await self._client.set(
+                self._prefix + key, _encode_value(value), ex=ttl, nx=True
+            )
             self._record_success()
             return bool(stored)
         except Exception:  # broad: redis circuit breaker — any Redis error falls back to in-memory cache
@@ -359,7 +368,7 @@ class RedisCacheProvider:
             stored = await self._client.eval(
                 _COMPARE_AND_SET,
                 1,
-                key,
+                self._prefix + key,
                 _encode_value(expected),
                 _encode_value(value),
                 ttl,
@@ -377,7 +386,7 @@ class RedisCacheProvider:
             return await self._fallback.compare_and_delete(key, expected)
         try:
             deleted = await self._client.eval(
-                _COMPARE_AND_DELETE, 1, key, _encode_value(expected)
+                _COMPARE_AND_DELETE, 1, self._prefix + key, _encode_value(expected)
             )
             self._record_success()
             return bool(deleted)
@@ -402,7 +411,7 @@ class RedisCacheProvider:
         if await self._circuit_open():
             return
         try:
-            await self._client.delete(key)
+            await self._client.delete(self._prefix + key)
             self._record_success()
         except Exception:  # broad: redis circuit breaker — any Redis error falls back to in-memory cache
             logger.warning("redis_cache_delete_failed", key=key, exc_info=True)
@@ -419,7 +428,7 @@ class RedisCacheProvider:
         if await self._circuit_open():
             return
         try:
-            await self._client.delete(*keys)
+            await self._client.delete(*(self._prefix + key for key in keys))
             self._record_success()
         except Exception:  # broad: redis circuit breaker — any Redis error falls back to in-memory cache
             logger.warning(
@@ -436,7 +445,7 @@ class RedisCacheProvider:
         if await self._circuit_open():
             return False
         try:
-            async for key in self._client.scan_iter(match=pattern):
+            async for key in self._client.scan_iter(match=self._prefix + pattern):
                 await self._client.delete(key)
             self._record_success()
         except Exception:  # broad: redis circuit breaker — any Redis error falls back to in-memory cache

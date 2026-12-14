@@ -46,6 +46,25 @@ RECONCILE_EXIT="${RECONCILE_EXIT:-0}"
 STOP_EXIT="${STOP_EXIT:-0}"
 RUNNING="${RUNNING_FILE:?}"
 
+if [ "$1" = "inspect" ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      cid-db) echo 'db|running|False' ;;
+      cid-stopped)
+        case "${WRITER_PROBE:-}" in
+          partial) continue ;;
+          unknown) echo 'worker||False' ;;
+          restarting) echo 'worker|restarting|False' ;;
+          *) echo 'worker|exited|False' ;;
+        esac ;;
+      cid-run-*) echo "${arg#cid-run-}|running|true" ;;
+      cid-*) echo "${arg#cid-}|running|False" ;;
+    esac
+  done
+  [ "${WRITER_PROBE:-}" != inspect-error ]
+  exit $?
+fi
+
 if [ "$1" = "compose" ]; then
   shift
   # compose() now also
@@ -88,16 +107,20 @@ if [ "$1" = "compose" ]; then
       [ -z "${LOG_FILE_TEXT:-}" ] || printf '%s' "$LOG_FILE_TEXT" > "$3/postgresql-Sat.log"
       exit 0 ;;
     ps)
-      # $RUNNING holds "service" for a regular container and "service oneoff"
-      # for a `compose run` one-off; `--format` asks for the oneoff label.
       [ "${PS_FAIL:-0}" = "1" ] && exit 1
       [ "${PS_FAIL_AFTER_START:-0}" = "1" ] && grep -qx restart_app "$LOG" && exit 1
       if [ "${PS_FAIL_FIRST:-0}" = "1" ] && [ ! -e "$RUNNING.ps-failed" ]; then
         : > "$RUNNING.ps-failed"; exit 1
       fi
       case "$*" in
-        *--format*) awk '{ print $1, ($2 == "oneoff" ? "True" : "False") }' "$RUNNING" ;;
-        *) awk '{ print $1 }' "$RUNNING" ;;
+        # Compose 2.20.3 rejects custom ps templates.
+        *--format*) exit 1 ;;
+        *--services*) awk '{ print $1 }' "$RUNNING" ;;
+        'ps -aq')
+          [ "${WRITER_PROBE:-}" != empty ] || exit 0
+          printf '%s\n' cid-db cid-stopped
+          awk '{ print ($2 == "oneoff" ? "cid-run-" : "cid-") $1 }' "$RUNNING" ;;
+        *) exit 1 ;;
       esac
       exit 0 ;;
     exec)
@@ -152,6 +175,9 @@ if [ "$1" = "compose" ]; then
               [ "${CREATE_EXIT:-0}" = "0" ] || exit "$CREATE_EXIT"
               echo 16385 ;;
             *restore_oid*) echo 16384 ;;
+            *catalog.cache_generations*)
+              echo "rotate" >> "$LOG"
+              exit "${ROTATE_EXIT:-0}" ;;
             *swap_wrong*)
               : > "$LOG.swapped"
               exit "${SWAP_EXIT:-0}" ;;
@@ -201,6 +227,17 @@ run_restore() {
 pos_of() { grep -n "^$1\$" "$WORK/calls.log" 2>/dev/null | head -n1 | cut -d: -f1; }
 
 # ============================================================================
+# A failed cache rotation must abort before the rename and leave writers down.
+export ROTATE_EXIT=1
+run_restore
+unset ROTATE_EXIT
+if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -n "$(pos_of rotate)" ] \
+   && [ ! -e "$CALLLOG.swapped" ] && [ ! -s "$CALLLOG.start" ]; then
+  ok "cache namespace failure stops before swap and restart"
+else
+  bad "cache namespace rotation was skipped or its failure ignored"
+fi
+
 # CASE 1 — hard pg_restore failure (stderr carries "ERROR:"): the trap must
 # leave api/worker STOPPED, not restart them onto a half-restored database.
 # ============================================================================
@@ -373,6 +410,18 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ]; then
 else
   bad "restore ran although Compose could not say what is running"
 fi
+
+for WRITER_PROBE in empty inspect-error partial unknown restarting; do
+  export WRITER_PROBE
+  run_restore
+  if [ "$(cat "$WORK/code.txt")" != "0" ] && [ -z "$(pos_of restore)" ] \
+     && grep -q 'Nothing was dropped or restored' "$WORK/out.txt"; then
+    ok "restore refuses an unsafe writer status ($WRITER_PROBE)"
+  else
+    bad "restore ignored an unsafe writer status ($WRITER_PROBE)"
+  fi
+done
+unset WRITER_PROBE
 
 # A one-off `compose run -d worker` keeps running through the stop. The refusal
 # must not start the regular worker service the operator had stopped.

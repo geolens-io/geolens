@@ -211,23 +211,32 @@ cluster_psql() {
         -v "orig_oid=${ORIG_OID}" -v "new_oid=${NEW_OID}" "$@"
 }
 
-# The api/worker services with a running container, one per line, including
-# `compose run` one-offs, which `ps` lists only with -a; nonzero when Compose
-# cannot answer.
+# Compose 2.20.3 rejects custom ps templates. Get all IDs (including
+# `compose run` one-offs) and check the state of each container directly.
+# The db container must exist even on a stack without api or worker.
 running_writers() {
-    local _services
-    _services="$(compose ps -a --services --filter status=running 2>/dev/null)" || return 1
-    printf '%s\n' "$_services" | grep -xE 'api|worker' | sort -u || true
+    local _output
+    local -a _ids
+    _output="$(compose ps -aq 2>/dev/null)" || return 1
+    [ -n "$_output" ] || return 1
+    read -r -a _ids <<< "${_output//$'\n'/ }"
+    docker inspect --type container --format \
+        '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|{{index .Config.Labels "com.docker.compose.oneoff"}}' \
+        -- "${_ids[@]}" 2>/dev/null |
+        awk -F'|' -v expected="${#_ids[@]}" -v scope="${1:-all}" '
+            NF != 3 || $1 == "" { exit 1 }
+            $1 == "api" || $1 == "worker" {
+                if ($2 ~ /^(created|exited|dead)$/) next
+                if ($2 != "running" || tolower($3) !~ /^(true|false)$/) exit 1
+                if (scope == "all" || tolower($3) == "false") print $1
+            }
+            END { if (NR != expected) exit 1 }
+        ' | sort -u
 }
 
-# The same for regular service containers only: a `compose run` one-off was
-# not started as the service, so restarting the service would start something
-# the operator had stopped.
+# A one-off must block the restore but never cause a stopped service to start.
 running_writer_services() {
-    local _rows
-    _rows="$(compose ps -a --filter status=running \
-        --format '{{.Service}} {{.Label "com.docker.compose.oneoff"}}' 2>/dev/null)" || return 1
-    printf '%s\n' "$_rows" | awk '$2 != "True" && ($1 == "api" || $1 == "worker") { print $1 }' | sort -u
+    running_writers services
 }
 
 # The restored copy is built next to the original, which keeps its space until
@@ -980,6 +989,17 @@ fi
 # bindings before the swap, including those that happen to compare equal.
 db_exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$NEW_DB" <<'EOSQL'
 SET search_path = pg_catalog;
+-- Redis outlives the database. Reusing a catalog counter must never reuse
+-- the answers from another timeline. Older dumps acquire a seed on upgrade.
+DO $cache$
+BEGIN
+    IF to_regclass('catalog.cache_generations') IS NOT NULL THEN
+        INSERT INTO catalog.cache_generations (name, generation)
+        VALUES ('deployment', (floor(random() * 4611686018427387904))::bigint)
+        ON CONFLICT (name) DO UPDATE SET generation = EXCLUDED.generation;
+    END IF;
+END
+$cache$;
 DO $retention$
 BEGIN
     IF EXISTS (

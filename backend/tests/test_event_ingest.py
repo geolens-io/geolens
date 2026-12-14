@@ -626,7 +626,7 @@ class TestWorkerDeliveryProof:
             "app.platform.extensions.bootstrap.init_storage", lambda: None
         )
         monkeypatch.setattr(
-            "app.platform.extensions.bootstrap.init_cache", lambda: None
+            "app.platform.extensions.bootstrap.init_cache", lambda **_: None
         )
         monkeypatch.setattr(
             "app.core.db.rls.apply_tenancy_rls_from_engine",
@@ -727,7 +727,7 @@ class TestWorkerDeliveryProof:
             "app.platform.extensions.bootstrap.init_storage", lambda: None
         )
         monkeypatch.setattr(
-            "app.platform.extensions.bootstrap.init_cache", lambda: None
+            "app.platform.extensions.bootstrap.init_cache", lambda **_: None
         )
         monkeypatch.setattr(
             "app.core.db.rls.apply_tenancy_rls_from_engine",
