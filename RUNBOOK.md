@@ -1628,7 +1628,7 @@ WITH proposed(api, workers, imports, api_orm, worker_orm, tiles, extra) AS (
          + workers * (worker_orm + 3 + 1 + 1 + imports) + 2 + extra AS needed,
            current_setting('max_connections')::int
          - current_setting('superuser_reserved_connections')::int
-         - current_setting('reserved_connections')::int AS ordinary
+         - COALESCE(current_setting('reserved_connections', true)::int, 0) AS ordinary
     FROM proposed
 )
 SELECT needed, ordinary, ordinary - needed AS spare FROM budget;
