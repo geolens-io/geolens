@@ -1752,14 +1752,7 @@ def _cluster_init_lock(
 
 @pytest.fixture(autouse=True, scope="session")
 def _test_db_lifecycle():
-    """Create, migrate, and tear down the test database once per session.
-
-    Uses sync SQLAlchemy because CREATE/DROP DATABASE require AUTOCOMMIT
-    isolation which is simpler with the synchronous driver.
-
-    Integration workers require a working database. Offline runs can still
-    execute pure tests when the host is unreachable.
-    """
+    """Share one worker database and yield its base name when setup succeeded."""
     # geolens_admin_username has no default (app/core/config.py) and this
     # fixture seeds the ONE fixture admin user under whatever it resolves to
     # (see _ensure_roles_and_admin below). Roughly 1,160 call sites across the
@@ -1775,15 +1768,37 @@ def _test_db_lifecycle():
         "the fixture-seeded admin user. Check GEOLENS_ADMIN_USERNAME in the "
         "test environment."
     )
+    base_name = settings.postgres_db_test
+    if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
+        _prune_orphaned_test_databases_best_effort(base_name)
+    with _temporary_test_database(base_name, allow_offline=True) as ready:
+        yield base_name if ready else None
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _migration_module_database(request, _test_db_lifecycle):
+    """Keep repeated downgrades from exhausting PostgreSQL's column slots."""
+    from tests.alembic_helpers import run_alembic
+
+    # Dropped columns still count toward the table limit. Match the shared
+    # runner by identity because some modules import it under an alias.
+    if _test_db_lifecycle is None or not any(
+        value is run_alembic for value in vars(request.module).values()
+    ):
+        yield
+        return
+    with _temporary_test_database(_test_db_lifecycle):
+        yield
+
+
+@contextmanager
+def _temporary_test_database(base_name: str, *, allow_offline: bool = False):
+    """Point settings and subprocesses at a fresh, fully migrated database."""
     global _db_unavailable_reason
     original_test_db_name = settings.postgres_db_test
-    db_name = _worker_test_database_name(original_test_db_name)
+    db_name = _worker_test_database_name(base_name)
     settings.postgres_db_test = db_name
-    # Also export the per-worker name via the env var so that ANY in-test
-    # ``Settings()`` rebuild (the tenancy tests call ``_reload_settings()`` to flip
-    # GEOLENS_TENANCY_MODE) re-reads the per-worker suffix instead of reverting to
-    # the bare ``geolens_test`` default. Without this, ``settings.test_database_url``
-    # after a reload points at a non-existent DB -> InvalidCatalogNameError.
+    # Tenancy tests rebuild Settings from the environment during a test.
     _original_pg_db_test_env = os.environ.get("POSTGRES_DB_TEST")
     os.environ["POSTGRES_DB_TEST"] = db_name
     should_drop_db = False
@@ -1792,10 +1807,6 @@ def _test_db_lifecycle():
     try:
         # --- Setup: create test database ---
         quoted_db_name = _quote_database_identifier(db_name)
-
-        # One worker is enough, and spares the server a burst of identical scans.
-        if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
-            _prune_orphaned_test_databases_best_effort(original_test_db_name)
 
         def _open_dev_engine():
             return sqlalchemy.create_engine(
@@ -1806,6 +1817,8 @@ def _test_db_lifecycle():
             _create_test_db_with_retry(_open_dev_engine, quoted_db_name)
             should_drop_db = True
         except OperationalError as e:
+            if not allow_offline:
+                raise
             _check_setup_error(e)
             _db_unavailable_reason = str(e)
             yield
@@ -1877,6 +1890,8 @@ def _test_db_lifecycle():
                 conn.commit()
         except SQLAlchemyError as e:
             test_engine_sync.dispose()
+            if not allow_offline:
+                raise
             _check_setup_error(e)
             # DB is reachable but missing required extensions (for example pgvector).
             # Let DB-light tests run; DB-backed tests will fail when they request DB fixtures.
@@ -1938,9 +1953,14 @@ def _test_db_lifecycle():
         # migration-built schema.) 0008 is idempotent, so enterprise's
         # e002_add_saml_columns remains a no-op-compatible overlap.
 
-        yield
+        yield True
 
     finally:
+        settings.postgres_db_test = original_test_db_name
+        if _original_pg_db_test_env is None:
+            os.environ.pop("POSTGRES_DB_TEST", None)
+        else:
+            os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
         init_lock.close()
         if should_drop_db:
             # --- Teardown: drop the test database ---
@@ -1984,11 +2004,6 @@ def _test_db_lifecycle():
                     )
             finally:
                 teardown_engine.dispose()
-        settings.postgres_db_test = original_test_db_name
-        if _original_pg_db_test_env is None:
-            os.environ.pop("POSTGRES_DB_TEST", None)
-        else:
-            os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
 
 
 _TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
