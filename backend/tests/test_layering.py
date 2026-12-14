@@ -2611,26 +2611,26 @@ def test_no_unjustified_broad_except_sites() -> None:
 def test_every_parse_qsl_call_bounds_its_field_count() -> None:
     """Runtime query-string parsing must bound field count.
 
-    Service-advertised URLs use bounded_parse_qsl or max_num_fields. Explicit # parse_qs: unbounded sites are limited to redaction of already-bounded input and operator-supplied boot configuration, where raising during cleanup or startup is the wrong contract. Both parse_qs and parse_qsl are scanned."""
-    result = subprocess.run(
-        ["git", "grep", "-n", "-P", r"parse_qsl?\(", "--", "backend/app/"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    Service-advertised URLs use bounded_parse_qsl or max_num_fields. Only
+    redaction of already-bounded input and operator-supplied startup
+    configuration may opt out with an explicit # parse_qs: unbounded marker.
+    """
+    # The container runs this guard against a source tree without a Git index.
+    pattern = re.compile(r"parse_qsl?\(")
+    lines: list[str] = []
+    for path in sorted(_backend_path("app").rglob("*")):
+        if not path.is_file(follow_symlinks=False):
+            continue
+        data = path.read_bytes()
+        if b"\0" in data or b"parse_qs" not in data:
+            continue
+        for number, line in enumerate(data.decode("utf-8").splitlines(), 1):
+            if pattern.search(line):
+                lines.append(f"{_repo_style_rel(path)}:{number}:{line}")
 
-    if result.returncode not in (0, 1):
-        pytest.fail(
-            f"git grep failed unexpectedly: rc={result.returncode}\n"
-            f"stderr: {result.stderr}"
-        )
-
-    lines = [line for line in result.stdout.splitlines() if line]
     assert lines, (
         "positive control failed: no `parse_qsl(`/`parse_qs(` call sites "
-        "found at all -- the grep pattern is broken, not that the class is "
-        "closed"
+        "found under backend/app"
     )
 
     violations: list[str] = []
