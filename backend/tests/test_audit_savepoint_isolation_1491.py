@@ -568,3 +568,85 @@ async def test_primary_failure_commits_the_change_and_logs_only_redacted_evidenc
             Collection.__table__.delete().where(Collection.name == name)
         )
         await session.commit()
+
+
+@pytest.mark.parametrize("path", ["snapshot", "deferred", "durable"])
+@pytest.mark.parametrize("primary", ["accepted", "absent", "rejected"])
+async def test_audit_only_commit_failure(test_db_session, monkeypatch, path, primary):
+    from unittest.mock import AsyncMock
+
+    import app.core.db as db
+    from app.core.db.read_snapshot import snapshot_session
+    from app.modules.audit.service import audit_emit_durable
+
+    admin = await get_user_id(test_db_session, "admin")
+    marker = uuid.uuid4().hex
+    secret = uuid.uuid4().hex
+    event = AuditEvent(
+        user_id=admin,
+        action=f"commit.{marker}",
+        resource_type="setting",
+        details={"new_value": [{"api_key": secret, "label": marker}]},
+    )
+
+    class Extension:
+        async def emit(self, session, event):
+            session.add(Collection(name=marker, created_by=admin))
+
+    class RejectedPrimary(DefaultAuditSink):
+        async def emit(self, session, event):
+            raise RuntimeError(secret)
+
+    sinks = [Extension()]
+    if primary == "accepted":
+        sinks.append(DefaultAuditSink())
+    elif primary == "rejected":
+        sinks.append(RejectedPrimary())
+    before = _failure_counts()
+    side = db.async_session()
+    failure = RuntimeError(secret)
+    extension_row = select(Collection.id).where(Collection.name == marker)
+
+    async def failed_commit():
+        assert not side.new
+        assert await side.scalar(extension_row)
+        assert await _count_rows(side, event.action) == int(primary == "accepted")
+        raise failure
+
+    commit = AsyncMock(side_effect=failed_commit)
+    monkeypatch.setattr(side, "commit", commit)
+    with audit_sinks(*sinks), structlog.testing.capture_logs() as records:
+        if path == "durable":
+            monkeypatch.setattr(db, "async_session", lambda: side)
+            with pytest.raises(RuntimeError) as caught:
+                await audit_emit_durable(event)
+            assert caught.value is failure
+        else:
+            async with snapshot_session() as snapshot:
+                monkeypatch.setattr(db, "async_session", lambda: side)
+                if path == "deferred":
+                    await snapshot.execute(select(1))
+                    await audit_emit(snapshot, event)
+                    commit.assert_not_awaited()
+                else:
+                    with pytest.raises(RuntimeError) as caught:
+                        await audit_emit(snapshot, event)
+                    assert caught.value is failure
+
+    commit.assert_awaited_once()
+    assert not side.in_transaction()
+    assert not await test_db_session.scalar(extension_row)
+    assert await _count_rows(test_db_session, event.action) == 0
+    assert _failure_counts() == (
+        before[0] + int(primary != "absent"),
+        before[1] + int(primary != "accepted"),
+    )
+    [record] = [r for r in records if r.get("event") == "Audit commit outcome unknown"]
+    assert record["action"] == event.action
+    assert record["sink_role"] == ("primary" if primary == "accepted" else "secondary")
+    assert record["details"]["new_value"] == [
+        {"api_key": "[REDACTED]", "label": marker}
+    ]
+    assert record["error_type"] == "RuntimeError"
+    assert secret not in repr(records)
+    assert not any(r.get("exc_info") for r in records)

@@ -438,7 +438,7 @@ async def test_durable_audit_survives_actor_deletion(monkeypatch):
         emitted.append(event)
 
     monkeypatch.setattr(db_module, "async_session", lambda: SessionContext())
-    monkeypatch.setattr(audit_service, "audit_emit", record_event)
+    monkeypatch.setattr(audit_service, "commit_audit_event", record_event)
 
     await audit_service.audit_emit_durable(
         AuditEvent(

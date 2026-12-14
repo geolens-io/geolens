@@ -16,11 +16,11 @@ settings load, when the saved provider is missing or disabled, or when its
 style fails to load. A popup image whose URL is in the data is
 fetched by the viewer's browser; see the Feature popup images row.
 
-Reading an uploaded file makes no outbound connection. Files are read from
-local staging, and GDAL's HTTP client is sent to a proxy address that refuses
-every connection, so a URL written inside a file, such as a GeoJSON CRS link or
-a GML schema include, is never fetched. Proxy variables in the API or worker
-environment don't apply to these reads.
+When GDAL reads an upload from local staging, its HTTP client uses a proxy
+that refuses every connection. GDAL cannot fetch a GeoJSON CRS link or a GML
+schema include embedded in the file. The API and worker proxy settings do
+not change this. Transfers to object storage and browser requests for images
+have separate destinations listed below.
 
 ## Egress matrix
 
@@ -32,12 +32,12 @@ environment don't apply to these reads.
 | SSO login | OAuth/OIDC client credentials (Google / Microsoft / GitHub / generic, configured in admin settings) | Identity provider (`github.com` and `api.github.com` for public GitHub) | Optional | Use an in-network IdP, or use built-in password auth. |
 | Basemaps | Admin Settings > Map basemap list (add provider keys for Mapbox / Stadia / MapTiler, or replace the defaults) | Tile CDN and basemap label glyphs (`tiles.openfreemap.org` by default) | Default-on | Ship offline / self-hosted basemap tiles and remove the OpenFreeMap/OpenStreetMap presets; a self-hosted vector style must also serve its own glyphs. Blank and raster basemaps label with the bundled fonts. Raster rendered from your own COGs needs no external basemap tiles. |
 | CDN tile delivery | `CDN_BASE_URL` | CDN origin | Optional | Leave unset to serve tiles directly from the app. |
-| Remote datasets / COGs / STAC | Per-dataset source URL (set when you register a remote source) | Wherever you register | User-driven | Only fetched if you register remote sources. Uploaded data stays local. The API and worker make these requests; Titiler reads remote rasters through the API and needs egress only to your object storage. The import page's STAC search also has the editor's browser load each result's thumbnail from the host the catalog names, only after the editor connects to that catalog and searches; the request carries no referrer and no GeoLens credentials, but the host sees the editor's IP address. If Titiler's traffic goes through a forward proxy, put the `REMOTE_RASTER_RELAY_BASE_URL` host in its `NO_PROXY`: the API refuses relay reads a proxy forwarded. |
+| Remote datasets / COGs / STAC | Per-dataset source URL (set when you register a remote source) | Wherever you register | User-driven | The API and worker fetch registered remote sources. Clients following STAC assets published by reference reach the original host directly. Uploads use the configured storage provider. Titiler reads remote rasters through the API and needs egress only to your object storage. The import page's STAC search also has the editor's browser load each result's thumbnail from the host the catalog names, only after the editor connects to that catalog and searches; the request carries no referrer and no GeoLens credentials, but the host sees the editor's IP address. If Titiler's traffic goes through a forward proxy, put the `REMOTE_RASTER_RELAY_BASE_URL` host in its `NO_PROXY`: the API refuses relay reads a proxy forwarded. |
 | ArcGIS sign-in | None; a user signs in while adding an ArcGIS source | The portal the user names: `GET <portal>/sharing/rest/info` to find its token service, then one `generateToken` POST to that service (the portal host, a subdomain of it, or `*.arcgis.com`) | User-driven | Sent only when someone uses the ArcGIS sign-in form. The API makes both requests and refuses portals on private addresses, so the form can't reach an in-network portal. The password and token are not stored. |
 | ArcGIS CLI browser sign-in | `--client-id` or `GEOLENS_ARCGIS_CLIENT_ID` on `geolens arcgis inventory` and `migrate` | The operator's browser opens `<portal>/sharing/rest/oauth2/authorize`, and the portal may send it on to the organization's identity provider (SAML or OpenID Connect); the CLI POSTs to `<portal>/sharing/rest/oauth2/token` to exchange the code and to renew the token. The browser returns to a listener on `127.0.0.1` | User-driven | Runs only on the operator's machine, and only when a client ID is given. The portal is the one `--portal-url` or the plan names, the same host the CLI already reads. Without a client ID the CLI signs in with a token or `generateToken` and opens no browser. |
 | Database import | `DATABASE_SOURCES` | Each SQL Server the operator lists there, over TDS on the port given (1433 by default) | Optional | Empty by default, so GeoLens connects to no database but its own. The API and worker connect only to the servers listed; users pick a connection by name and never type a server. TDS isn't HTTP, so these connections bypass the service egress proxy and the SSRF address checks: the operator's list is the boundary. |
 | Object storage (local) | `STORAGE_PROVIDER=local` | Server reads local files. Browser uses the GeoLens origin. | Default | Use this to avoid a separate storage host. |
-| Object storage (S3 or MinIO) | `STORAGE_PROVIDER=s3`, `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Server uses `S3_ENDPOINT` or the AWS endpoint for the region. Browser uses the host signed into upload URLs and, with `S3_PRESIGNED_DOWNLOADS=true`, COG download redirects. Signing uses `S3_PUBLIC_ENDPOINT` when set and otherwise the storage endpoint. | Optional | Set both endpoints to internal addresses. Include the bucket subdomain for virtual-hosted access, or use `S3_ADDRESSING_STYLE=path` with MinIO. |
+| Object storage (S3 or MinIO) | `STORAGE_PROVIDER=s3`, `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Server uses `S3_ENDPOINT` or the AWS endpoint for the region. Browser uploads and clients following published STAC thumbnails or authorized data links can reach the signing host even with `S3_PRESIGNED_DOWNLOADS=false`. Enabling that setting also redirects COG downloads. Signing uses `S3_PUBLIC_ENDPOINT` when set and otherwise the storage endpoint. | Optional | Set both endpoints to internal addresses. Include the bucket subdomain for virtual-hosted access, or use `S3_ADDRESSING_STYLE=path` with MinIO. |
 | Object storage (Azure Blob) | `STORAGE_PROVIDER=azure`, `AZURE_STORAGE_CONNECTION_STRING` or `AZURE_STORAGE_ACCOUNT_URL` and account key | Server uses the Blob endpoint in the connection string or the account URL. Browser transfers go through GeoLens. The Azure provider supplies no presigned upload or download URLs. | Optional | Use an internal Blob endpoint and verify private DNS from the services that read storage, including raster readers. |
 | EC2 instance profile (instance metadata) | `AWS_USE_INSTANCE_PROFILE=true` (when `STORAGE_PROVIDER=s3` or `BACKUP_S3_ENABLED=true`) | The instance metadata service at `169.254.169.254` | Optional | Off by default, and it does not enable or require IMDSv2 by itself: a failed token request can fall back to IMDSv1, whose plain GET returns the role's credentials, unless the instance sets `--http-tokens required`. The address is link-local, so the request never leaves the instance's link and needs no internet route: it works inside an air-gapped VPC, where only that instance's own metadata service answers. A container on EC2 also needs an IMDS hop limit of 2 and `--http-tokens required` (`aws ec2 modify-instance-metadata-options --instance-id <id> --http-put-response-hop-limit 2 --http-tokens required`). If `HTTP_PROXY` is set, add `169.254.169.254` to `NO_PROXY` so the SDK does not route the metadata request through the proxy. |
 | Backup offsite upload | `BACKUP_S3_ENABLED` plus the shared `S3_ENDPOINT` / `S3_BUCKET` and either `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` or the optional `AWS_USE_INSTANCE_PROFILE=true` | S3-compatible endpoint | Optional | Default `false`; backups stay on the local `backup_data` volume with no egress. When staging has no files to keep, the service reads offsite staging archives to distinguish previous uploads from temporary files. With `AWS_USE_INSTANCE_PROFILE=true` and both S3_ keys unset, uploads and retention read the same instance role as object storage, through the metadata row above. For an offsite copy without internet, point `S3_ENDPOINT` at an in-network MinIO. |
@@ -55,9 +55,10 @@ environment don't apply to these reads.
 - Keep `BACKUP_S3_ENABLED=false` (the default); backups then never leave the local `backup_data` volume.
 - Prefer `STORAGE_PROVIDER=local`. For MinIO, set `S3_ENDPOINT` to the internal
   service and `S3_PUBLIC_ENDPOINT` to an internal origin reachable by browsers.
-  Keep `S3_PRESIGNED_DOWNLOADS=false` to stream COG downloads through GeoLens.
-  This switch leaves direct uploads enabled. For Azure, verify the configured
-  Blob endpoint resolves privately from the server network.
+  With `S3_PRESIGNED_DOWNLOADS=false`, the COG download route streams through
+  GeoLens. Direct uploads, published STAC thumbnails and authorized data links
+  still use the signing host. Check it from each client network. For Azure,
+  verify the configured Blob endpoint resolves privately from the services.
 - Register only local datasets (uploaded files); skip remote COG/STAC sources.
 - Leave the story embed and video host list (Admin Settings > Network) empty, or list only hosts on your network.
 - Keep image URLs in dataset attribute values on your network, or restrict what viewers' browsers can reach; a popup loads them in the browser, even for an uploaded file.
@@ -70,5 +71,6 @@ environment don't apply to these reads.
 
 Enforce the network boundary on both servers and clients. Record destination
 hosts at both boundaries while uploading, downloading and opening a map with
-a popup. Check for unexpected public addresses, including redirects. Keep
-signed URL queries and credentials out of these records.
+a popup. Follow a published STAC thumbnail and an authorized data link too.
+Check for unexpected public addresses, including redirects. Keep signed URL
+queries and credentials out of these records.

@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased, joinedload
 from app.platform.audit import (
     AuditEvent,
     audit_emit,
+    commit_audit_event,
     extension_audit_sinks,
     report_audit_failure,
 )  # re-exported for ergonomic single-import
@@ -61,8 +62,7 @@ async def audit_emit_durable(event: AuditEvent) -> None:
                 )
                 if actor_id is None:
                     durable_event = replace(event, user_id=None)
-            await audit_emit(session, durable_event)
-            await session.commit()
+            await commit_audit_event(session, durable_event)
         except BaseException:  # includes stream-task cancellation during shutdown
             await session.rollback()
             raise

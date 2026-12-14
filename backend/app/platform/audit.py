@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from asyncio import CancelledError
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -148,9 +149,7 @@ async def audit_emit(
         # request has released its connection, otherwise after it closes.
         async def emit_on_side_session() -> None:
             async with side_session() as side:
-                for sink in sinks:
-                    await _emit_isolated(side, sink, event)
-                await side.commit()
+                await commit_audit_event(side, event, sinks=sinks)
 
         await run_when_released(session, emit_on_side_session)
         return
@@ -166,10 +165,45 @@ async def audit_emit(
         await _emit_isolated(session, sink, event)
 
 
+async def commit_audit_event(
+    session: AsyncSession,
+    event: AuditEvent,
+    *,
+    sinks: Sequence[AuditSink] | None = None,
+) -> None:
+    """Dispatch and commit one event on a session owned solely by the audit writer."""
+    if sinks is None:
+        sinks = get_audit_sinks()
+    participants = []
+    for sink in sinks:
+        if await _emit_isolated(session, sink, event):
+            participants.append(sink)
+    try:
+        await session.commit()
+    except (Exception, CancelledError) as exc:  # broad: commit may have landed
+        # A rejected savepoint has already been counted. Count this transaction
+        # once, against the primary only if its write reached commit.
+        if participants:
+            role = (
+                "primary"
+                if any(isinstance(s, DefaultAuditSink) for s in participants)
+                else "secondary"
+            )
+            _sink_failures.labels(role).inc()
+            logger.error(
+                "Audit commit outcome unknown",
+                sinks=[type(sink).__name__ for sink in participants],
+                sink_role=role,
+                error_type=type(exc).__name__,
+                **_event_fields(event),
+            )
+        raise
+
+
 async def _emit_isolated(
     session: AsyncSession, sink: AuditSink, event: AuditEvent
-) -> None:
-    """Run one sink inside a SAVEPOINT and flush only what that sink staged."""
+) -> bool:
+    """Return whether the sink's savepoint reached the enclosing transaction."""
     try:
         async with session.begin_nested():
             # ``session.new`` and friends are IdentitySets built fresh on each
@@ -191,3 +225,5 @@ async def _emit_isolated(
                 await session.flush(staged)
     except Exception as exc:  # broad: audit sinks must not break callers
         report_audit_failure(event, exc, sink=sink)
+        return False
+    return True

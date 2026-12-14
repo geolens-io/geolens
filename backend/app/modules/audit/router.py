@@ -121,9 +121,10 @@ class _AuditExportStream:
                             ip_address=self.ip_address,
                         )
                     )
-                except Exception:  # broad: response bytes may already have been sent
-                    logger.exception(
+                except Exception as exc:  # broad: stream may have sent bytes
+                    logger.error(
                         "Failed to persist audit export stream outcome",
+                        error_type=type(exc).__name__,
                         operation_id=str(self.export_id),
                         outcome=outcome,
                     )

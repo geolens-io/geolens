@@ -2204,7 +2204,9 @@ The reference [Prometheus rules](infra/monitoring/alerts.yml) monitor
 `sink_role=primary` and reconcile the action and resource against committed
 data. Route `GeoLensSecondaryAuditFailed` to the extension owner. Check
 `sink_role=secondary` and the sink name before repairing or replaying a
-delivery. A failure count alone cannot establish which operations committed.
+delivery. An audit-only commit can fail after the database accepted the
+write. For `Audit commit outcome unknown`, check for an existing row or
+extension delivery before retrying. GeoLens does not replay these events.
 
 Restrict fallback logs and copies to audit responders. They include actor IDs
 and IP addresses even after nested credential fields are redacted. Production
