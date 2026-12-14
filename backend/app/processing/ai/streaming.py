@@ -27,7 +27,10 @@ from app.processing.ai.constants import (
     MAX_TOOL_ROUNDS,
     tool_label,
 )
-from app.processing.ai.tool_call_parser import parse_xml_tool_calls
+from app.processing.ai.tool_call_parser import (
+    parse_xml_tool_calls,
+    strip_clipped_tool_marker,
+)
 from app.processing.ai.llm_loop import (
     add_tool_cache_control,
     build_history_messages,
@@ -129,24 +132,35 @@ class _ChatRound:
         user_id = user.id
 
         async def persist() -> None:
-            await record_token_usage(
-                user_id=user_id,
-                subsystem="chat_stream",
-                model=model,
-                input_tokens=usage[0],
-                output_tokens=usage[1],
-            )
+            try:
+                await record_token_usage(
+                    user_id=user_id,
+                    subsystem="chat_stream",
+                    model=model,
+                    input_tokens=usage[0],
+                    output_tokens=usage[1],
+                )
+            except Exception as exc:  # broad: report detached write failures
+                self.log.warning(
+                    "Chat accounting failed", error_type=type(exc).__name__
+                )
+                return
             self.log.info(
                 "Chat accounting complete", accounting_complete_ms=self.elapsed_ms()
             )
 
-        # Schedule before any yield. An SSE disconnect may close the generator
-        # there, skipping every subsequent await.
+        # The SSE consumer can disconnect before the commit finishes.
         self.write = start_usage_write(persist())
 
-    async def settle(self) -> None:
-        if self.write is not None:
-            await asyncio.shield(self.write)
+    async def settle(self, deadline: float) -> None:
+        if self.write is None:
+            return
+        # asyncio.wait leaves the independent commit alive on timeout or disconnect.
+        _, pending = await asyncio.wait(
+            {self.write}, timeout=max(0, deadline - time.monotonic())
+        )
+        if pending:
+            self.log.warning("Chat accounting still pending at deadline")
 
 
 def _chat_text(text: str, *, truncated: bool) -> tuple[list[tuple[str, dict]], str]:
@@ -157,20 +171,7 @@ def _chat_text(text: str, *, truncated: bool) -> tuple[list[tuple[str, dict]], s
     # tag. Its arguments still belong to the tool, never the explanation.
     cleaned = cleaned.partition("<function=")[0].rstrip()
     if truncated:
-        # A token limit can split even the opening tag. Keep ordinary
-        # comparisons intact and match only a suffix of the visible text.
-        prefix, bracket, tail = cleaned.rpartition("<")
-        if bracket and any(
-            marker.startswith(tail.lower())
-            for marker in (
-                "function=",
-                "tool_call>",
-                "tool-call>",
-                "|tool_call|>",
-                "|tool-call|>",
-            )
-        ):
-            cleaned = prefix.rstrip()
+        cleaned = strip_clipped_tool_marker(cleaned)
     return calls, cleaned
 
 
@@ -311,6 +312,8 @@ async def _stream_anthropic_chat(
     tools: list | None = None,
     restrict_tables: frozenset[str] | None = None,
 ) -> AsyncGenerator[dict, None]:
+    from anthropic import APIConnectionError
+
     messages = build_history_messages(history)
     messages.append({"role": "user", "content": message})
 
@@ -412,7 +415,7 @@ async def _stream_anthropic_chat(
         timed_out = False
         try:
             await _wait_for_provider(read(), deadline)
-        except (OSError, httpx2.TransportError) as exc:
+        except (OSError, httpx2.TransportError, APIConnectionError) as exc:
             if snapshot is None or not snapshot.stop_reason:
                 if not isinstance(exc, TimeoutError):
                     raise
@@ -448,7 +451,7 @@ async def _stream_anthropic_chat(
             )
             if explanation:
                 yield timing.visible({"type": "token", "text": explanation})
-        await timing.settle()
+        await timing.settle(deadline)
         for tool_start in pending_tool_starts:
             yield timing.visible(tool_start)
 
@@ -540,6 +543,7 @@ async def _read_openai_round(
     user: Identity,
     model: str,
     deadline: float,
+    answer: asyncio.Future[Round],
 ) -> tuple[Round, list[dict], int, int]:
     from openai import APIConnectionError
 
@@ -553,6 +557,15 @@ async def _read_openai_round(
         async for delta in stream:
             if isinstance(delta, Round):
                 result = delta
+                # The choice is final before optional usage and cleanup.
+                # Even interrupted native calls can have an XML preamble.
+                if (
+                    delta.finish_reason
+                    and delta.finish_reason != "tool_calls"
+                    and not starts
+                    and not delta.tool_calls
+                ):
+                    answer.set_result(delta)
             elif delta.usage is not None:
                 reported = True
                 input_tokens += delta.usage[0]
@@ -665,23 +678,44 @@ async def _stream_openai_chat(
         await release_connection(session)
 
         timing = _ChatRound("openai", round_num + 1)
-        try:
-            round_, pending_tool_starts, inputs, outputs = await _read_openai_round(
-                conversation.stream(), timing, user, model, deadline
+        parsed_calls = []
+        explanation_text = ""
+        answer = asyncio.get_running_loop().create_future()
+        read = asyncio.create_task(
+            _read_openai_round(
+                conversation.stream(), timing, user, model, deadline, answer
             )
+        )
+        try:
+            await asyncio.wait((read, answer), return_when=asyncio.FIRST_COMPLETED)
+            if answer.done():
+                choice = answer.result()
+                truncated = choice.finish_reason != "stop"
+                parsed_calls, explanation_text = _chat_text(
+                    choice.text, truncated=truncated
+                )
+                if truncated:
+                    parsed_calls = []
+                if explanation_text and not parsed_calls:
+                    yield timing.visible({"type": "token", "text": explanation_text})
+            round_, pending_tool_starts, inputs, outputs = await read
         except TimeoutError:
             yield _TIMEOUT_EVENT
             return
+        finally:
+            # Closing the generator at the token must still account for usage
+            # already reported, even if the provider is stuck in cleanup.
+            read.cancel()
+            await asyncio.gather(read, return_exceptions=True)
 
         total_input += inputs
         total_output += outputs
         finish_reason = round_.finish_reason
         if not finish_reason:
             raise RuntimeError("OpenAI chat stream ended without a finish reason")
-        if pending_tool_starts or round_.tool_calls or finish_reason == "tool_calls":
-            await timing.settle()
-            for tool_start in pending_tool_starts:
-                yield timing.visible(tool_start)
+        await timing.settle(deadline)
+        for tool_start in pending_tool_starts:
+            yield timing.visible(tool_start)
 
         logger.info(
             "Chat stream round",
@@ -731,16 +765,7 @@ async def _stream_openai_chat(
             )
             continue
 
-        # An interrupted native call's preamble can itself contain XML.
-        # Suppress it before parsing fallback calls or building the done event.
-        if pending_tool_starts or round_.tool_calls:
-            explanation_text = ""
-            break
-        parsed_calls, explanation_text = _chat_text(
-            round_.text, truncated=finish_reason != "stop"
-        )
-        if parsed_calls and finish_reason == "stop":
-            await timing.settle()
+        if parsed_calls:
             for fn_name, _ in parsed_calls:
                 yield timing.visible(
                     {
@@ -763,9 +788,8 @@ async def _stream_openai_chat(
             ):
                 yield evt
 
-        if explanation_text:
-            yield timing.visible({"type": "token", "text": explanation_text})
-        await timing.settle()
+            if explanation_text:
+                yield timing.visible({"type": "token", "text": explanation_text})
         break
 
     # Per-item build: one invalid action drops with a note instead of raising

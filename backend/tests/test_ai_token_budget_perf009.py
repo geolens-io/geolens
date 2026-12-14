@@ -28,9 +28,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.processing.ai.streaming as streaming
 from app.processing.ai.constants import MAX_REQUEST_TOKEN_BUDGET, MAX_TOOL_ROUNDS
+
+
+@pytest.fixture
+async def chat_session(monkeypatch):
+    """Use an unbound session and isolate the request budget from the daily cap."""
+    monkeypatch.setattr(
+        streaming, "_daily_token_budget", AsyncMock(return_value=(0, 0))
+    )
+    async with AsyncSession() as session:
+        yield session
 
 
 class _FakeStream:
@@ -99,7 +110,9 @@ async def _noop_tools(*args, **kwargs):
 
 
 @pytest.mark.anyio
-async def test_anthropic_loop_stops_when_token_budget_exceeded(monkeypatch):
+async def test_anthropic_loop_stops_when_token_budget_exceeded(
+    monkeypatch, chat_session
+):
     """The Anthropic tool loop must break early once cumulative tokens exceed budget."""
     # Per-round usage large enough that cumulative crosses the budget after the
     # FIRST round's accounting — so the loop should stop on round 2's top check,
@@ -119,7 +132,7 @@ async def test_anthropic_loop_stops_when_token_budget_exceeded(monkeypatch):
     gen = streaming._stream_anthropic_chat(
         message="hello",
         system_prompt="sys",
-        session=AsyncMock(),
+        session=chat_session,
         user=SimpleNamespace(id=_uuid.uuid4()),
         user_roles=set(),
         layers=[],
@@ -146,7 +159,7 @@ async def test_anthropic_loop_stops_when_token_budget_exceeded(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_anthropic_loop_does_not_stop_below_budget(monkeypatch):
+async def test_anthropic_loop_does_not_stop_below_budget(monkeypatch, chat_session):
     """Sanity: small per-round usage must NOT trip the budget — loop ends on its own.
 
     Guards against an over-aggressive budget that would break legitimate
@@ -177,7 +190,7 @@ async def test_anthropic_loop_does_not_stop_below_budget(monkeypatch):
     gen = streaming._stream_anthropic_chat(
         message="hello",
         system_prompt="sys",
-        session=AsyncMock(),
+        session=chat_session,
         user=SimpleNamespace(id=_uuid.uuid4()),
         user_roles=set(),
         layers=[],
@@ -195,7 +208,7 @@ async def test_anthropic_loop_does_not_stop_below_budget(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_chat_stream_records_usage_per_round(monkeypatch):
+async def test_chat_stream_records_usage_per_round(monkeypatch, chat_session):
     """Streaming chat records usage PER ROUND, not
     once at the end.
 
@@ -219,7 +232,7 @@ async def test_chat_stream_records_usage_per_round(monkeypatch):
     gen = streaming._stream_anthropic_chat(
         message="hello",
         system_prompt="sys",
-        session=AsyncMock(),
+        session=chat_session,
         user=SimpleNamespace(id=_uuid.uuid4()),
         user_roles=set(),
         layers=[],

@@ -213,7 +213,17 @@ async def test_a_streamed_xml_call_in_a_truncated_round_never_runs(
 
 
 @pytest.mark.parametrize(
-    "marker", ["<function=", "<tool_call>", "<tool-call>", "<|TOOL_CALL|>"]
+    "marker",
+    [
+        "<function=",
+        "<tool_call>",
+        "<tool-call>",
+        "<|TOOL_CALL|>",
+        "<tool_call|>",
+        "<tool-call|>",
+        "<|tool_call>",
+        "<|tool-call>",
+    ],
 )
 async def test_truncated_tool_marker_stays_out_of_both_text_events(monkeypatch, marker):
     prose = "Area < 2 and height <limit."
@@ -541,3 +551,19 @@ async def test_wrapped_tool_content_is_never_visible(monkeypatch, payload, expec
     assert executed == []
     assert [e["text"] for e in out if e["type"] == "token"] == [expected]
     assert out[-1] == {"type": "done", "explanation": expected}
+
+
+@pytest.mark.parametrize(
+    ("opening", "literal", "closing"),
+    [("", "<tool_call>", ""), ("<tool_call>", "</tool_call>", "private</tool_call>")],
+)
+async def test_tool_arguments_do_not_change_visible_wrappers(
+    monkeypatch, opening, literal, closing
+):
+    question = f"What does {literal} mean?"
+    function = _FUNCTION.replace("how many parks", question)
+    chunks = _chat_chunks(f"Before. {opening}{function}{closing}Done.", "stop")
+    executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+    assert executed == [("query_data", {"question": question})]
+    assert [e["text"] for e in out if e["type"] == "token"] == ["Before. Done."]
+    assert out[-1] == {"type": "done", "explanation": "Before. Done."}

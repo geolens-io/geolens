@@ -12,6 +12,7 @@ Requirements:
 
 import asyncio
 import uuid
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -398,6 +399,18 @@ async def test_embed_record_sees_a_raster_publish_that_held_the_record_during_it
     assert await _stored(session, record_id) == ["before the worker"]
 
 
+@asynccontextmanager
+async def _backfill_session(parent: AsyncSession):
+    """Discard page commits before the config fixture commits the parent session."""
+    try:
+        async with AsyncSession(
+            bind=await parent.connection(), join_transaction_mode="create_savepoint"
+        ) as session:
+            yield session
+    finally:
+        await parent.rollback()
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("size", "cancel"), [(128, False), (1024, False), (1024, True)]
@@ -414,12 +427,7 @@ async def test_backfill_bounds_record_loads_and_raster_reads(
     marker = uuid.uuid4().hex
     ids = [uuid.uuid4() for _ in range(size)]
     dataset_ids = [uuid.uuid4() for _ in ids]
-    # A savepoint lets the worker commit each page without leaving a large
-    # catalog for the next test on this worker.
-    async with AsyncSession(
-        bind=await test_db_session.connection(),
-        join_transaction_mode="create_savepoint",
-    ) as session:
+    async with _backfill_session(test_db_session) as session:
         await session.execute(
             insert(Record),
             [
@@ -483,6 +491,8 @@ async def test_backfill_bounds_record_loads_and_raster_reads(
         if cancel:
             assert len(set(loaded)) == 128
 
+    assert await test_db_session.get(Record, ids[0]) is None
+
 
 @pytest.mark.anyio
 async def test_backfill_rereads_raster_after_waiting_for_publish(
@@ -524,10 +534,7 @@ async def test_force_cleanup_only_reclaims_unchanged_rows_after_a_complete_run(
     # All inserts share a timestamp. The two stale rows sort first so a
     # cancellation between cleanup commits leaves the second row untouched.
     ids = sorted([uuid.uuid4() for _ in range(3)], reverse=True)
-    async with AsyncSession(
-        bind=await test_db_session.connection(),
-        join_transaction_mode="create_savepoint",
-    ) as session:
+    async with _backfill_session(test_db_session) as session:
         await session.execute(insert(Record), [{"id": rid, "title": ""} for rid in ids])
         await session.execute(
             insert(RecordEmbedding),
@@ -592,3 +599,5 @@ async def test_force_cleanup_only_reclaims_unchanged_rows_after_a_complete_run(
         assert await _stored(session, ids[2]) == (
             [] if cancel in ("never", "cleanup") else ["old"]
         )
+
+    assert await test_db_session.get(Record, ids[0]) is None

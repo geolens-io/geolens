@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import anthropic
 import httpx2
 import pytest
 
@@ -251,7 +252,7 @@ def _provider_events(style, incomplete):
     return events
 
 
-async def _collect_chat(monkeypatch, style, stream, account):
+def _chat_events(monkeypatch, style, stream, account):
     @asynccontextmanager
     async def anthropic_stream(**kwargs):
         try:
@@ -275,27 +276,32 @@ async def _collect_chat(monkeypatch, style, stream, account):
             openai_conversation, factory, AsyncMock(return_value=stream)
         )
 
-    return [
-        e
-        async for e in adapter(
-            "question",
-            "system",
-            AsyncMock(),
-            SimpleNamespace(id=uuid.uuid4()),
-            set(),
-            [],
-            model="offline",
-            client=SimpleNamespace(
-                messages=SimpleNamespace(stream=anthropic_stream),
-                responses=AsyncMock(),
-                chat=AsyncMock(),
-            ),
-            port=SimpleNamespace(),
-        )
-    ]
+    return adapter(
+        "question",
+        "system",
+        AsyncMock(),
+        SimpleNamespace(id=uuid.uuid4()),
+        set(),
+        [],
+        model="offline",
+        client=SimpleNamespace(
+            messages=SimpleNamespace(stream=anthropic_stream),
+            responses=AsyncMock(),
+            chat=AsyncMock(),
+        ),
+        port=SimpleNamespace(),
+    )
+
+
+async def _collect_chat(monkeypatch, style, stream, account):
+    return [e async for e in _chat_events(monkeypatch, style, stream, account)]
 
 
 async def _close_transport(stall, release):
+    if stall == "anthropic_reset":
+        raise anthropic.APIConnectionError(
+            request=httpx2.Request("POST", "https://offline.invalid")
+        )
     if stall == "close_os_error":
         raise OSError("connection reset")
     if stall == "close_http_error":
@@ -399,8 +405,15 @@ async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall
             await asyncio.gather(task, *providers, return_exceptions=True)
 
 
-@pytest.mark.parametrize("style", ["anthropic", "chat_completions"])
-@pytest.mark.parametrize("exit_mode", ["close_os_error", "close_http_error", "cancel"])
+@pytest.mark.parametrize(
+    ("style", "exit_mode"),
+    [
+        (style, mode)
+        for style in ("anthropic", "chat_completions")
+        for mode in ("close_os_error", "close_http_error", "cancel")
+    ]
+    + [("anthropic", "anthropic_reset")],
+)
 @pytest.mark.parametrize("finished", [True, False])
 async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finished):
     """The SDK may close the body before its iterator returns control at EOF."""
@@ -447,7 +460,9 @@ async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finish
             with pytest.raises(asyncio.CancelledError):
                 await task
         elif not finished:
-            with pytest.raises((OSError, httpx2.TransportError)):
+            with pytest.raises(
+                (OSError, httpx2.TransportError, anthropic.APIConnectionError)
+            ):
                 await task
         else:
             out = await task
@@ -519,3 +534,73 @@ async def test_openai_sdk_transport_failure(monkeypatch, failure, finished):
             assert account.await_args.kwargs["input_tokens"] == 16
             assert account.await_args.kwargs["output_tokens"] == 5
         execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tool", [False, True])
+async def test_slow_usage_write_can_finish_after_the_chat_deadline(
+    reply, monkeypatch, tool
+):
+    reply.options.tool = tool
+    now = 0
+    monkeypatch.setattr(streaming, "time", SimpleNamespace(monotonic=lambda: now))
+    first = asyncio.create_task(anext(reply.events))
+    try:
+        async with asyncio.timeout(2):
+            await reply.first.wait()
+            now = streaming.MAX_STREAMING_WALL_CLOCK_SECONDS
+            reply.tail.set()
+            if tool:
+                assert (await first)["type"] == "tool_start"
+            else:
+                assert (await first)["type"] == "token"
+                assert [e["type"] async for e in reply.events] == ["actions", "done"]
+            assert not reply.billed.is_set()
+            reply.released.set()
+            await reply.billed.wait()
+            reply.write.assert_awaited_once()
+    finally:
+        reply.released.set()
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        await reply.events.aclose()
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_chat_completion_visible_before_usage_and_close(monkeypatch, disconnect):
+    release_usage = asyncio.Event()
+    release_close = asyncio.Event()
+    closing = asyncio.Event()
+    billed = asyncio.Event()
+    account = AsyncMock(side_effect=lambda **kwargs: billed.set())
+
+    class Stream:
+        async def __aiter__(self):
+            answer, usage = _provider_events("chat_completions", False)
+            yield answer
+            await release_usage.wait()
+            yield usage
+
+        async def close(self):
+            closing.set()
+            await release_close.wait()
+
+    events = _chat_events(monkeypatch, "chat_completions", Stream(), account)
+    try:
+        async with asyncio.timeout(2):
+            assert await anext(events) == {"type": "token", "text": "42 parks."}
+            account.assert_not_awaited()
+            release_usage.set()
+            await closing.wait()
+            if disconnect:
+                await events.aclose()
+            else:
+                release_close.set()
+                assert [e["type"] async for e in events] == ["actions", "done"]
+            await billed.wait()
+            account.assert_awaited_once()
+            assert account.await_args.kwargs["input_tokens"] == 5
+            assert account.await_args.kwargs["output_tokens"] == 5
+    finally:
+        release_usage.set()
+        release_close.set()
+        await events.aclose()
