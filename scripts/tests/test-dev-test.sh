@@ -21,7 +21,7 @@ case "$PWD" in */other) echo abc111 ;; *) echo abc222 ;; esac
 GIT
 cat > "$tmp/bin/docker" <<'DOCKER'
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 args = sys.argv[1:]
 if args[:2] == ["context", "inspect"]:
     print(os.getenv("ENDPOINT", "unix:///var/run/docker.sock"))
@@ -35,6 +35,9 @@ elif args[:2] == ["compose", "exec"]:
     assert "PYTHONPATH=/app/backend" in env
     assert "TMPDIR=/app/staging/geolens-api-test-venv" in env
     assert "PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache" in env
+    inherited = {"PROMETHEUS_MULTIPROC_DIR": "/api/metrics", "prometheus_multiproc_dir": "/api/metrics"}
+    effective = subprocess.check_output(["env", *env], env=inherited, text=True)
+    assert not any(line.partition("=")[0] in inherited for line in effective.splitlines())
 elif args[0] == "inspect":
     service = args[-1]
     path, dest, port, host = {

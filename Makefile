@@ -90,7 +90,9 @@ overlay-migration-check:
 
 # Fixture scripts need an executable directory. The API mounts /tmp with noexec.
 API_TEST_VENV := /app/staging/geolens-api-test-venv
-API_TEST_ENV := PYTHONPATH=/app/backend PYTHONPYCACHEPREFIX=$(API_TEST_VENV)/pycache \
+# Either variable makes pytest share the running API's Prometheus counters.
+API_TEST_ENV := -u PROMETHEUS_MULTIPROC_DIR -u prometheus_multiproc_dir \
+	PYTHONPATH=/app/backend PYTHONPYCACHEPREFIX=$(API_TEST_VENV)/pycache \
 	UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=$(API_TEST_VENV) TMPDIR=$(API_TEST_VENV)
 
 # Defaults to parallel execution.

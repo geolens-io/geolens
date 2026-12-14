@@ -67,11 +67,13 @@ make test   # Full test suite (wraps the writable uv environment below)
 # fixtures in the writable test environment. Run from the read-only backend
 # mount so the tests can find sibling directories in the checkout.
 docker compose exec --user appuser --workdir /app/backend api env \
+  -u PROMETHEUS_MULTIPROC_DIR -u prometheus_multiproc_dir \
   PYTHONPATH=/app/backend PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache \
   UV_CACHE_DIR=/app/staging/uv-cache \
   UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv TMPDIR=/app/staging/geolens-api-test-venv \
   uv run pytest -o cache_dir=/app/staging/.pytest_cache -v -k "<pattern>"
 docker compose exec --user appuser --workdir /app/backend api env \
+  -u PROMETHEUS_MULTIPROC_DIR -u prometheus_multiproc_dir \
   PYTHONPATH=/app/backend PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache \
   UV_CACHE_DIR=/app/staging/uv-cache \
   UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv TMPDIR=/app/staging/geolens-api-test-venv \
