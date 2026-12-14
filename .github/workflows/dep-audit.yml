@@ -1,7 +1,6 @@
 name: Dependency audit
 
-# Fails PRs on high/critical CVEs and strong copyleft; runs Trivy OS-CVE
-# scans (trivy is not on dev machines). Weekly cron catches newly-disclosed CVEs in unchanged deps.
+# The weekly run also checks unchanged dependencies for new advisories.
 on:
   pull_request:
     branches: [main]
@@ -17,50 +16,40 @@ permissions:
 
 jobs:
   python-audit:
-    name: Python audit (uv)
+    name: Python audit (${{ matrix.project }})
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [backend, mcp, cli, sdks/python]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.11.11"
+          version: "0.11.32"
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
-      - name: Verify lockfile in sync
-        run: uv lock --check
-      # mcp/ is the other project with its own uv.lock and needs its own
-      # full-lock gate, or its lock can lag silently. `make version-check`
-      # asserts only the version FIELDS in both locks; this catches
-      # dependency-tree drift.
-      - name: Verify lockfile in sync — MCP server
-        working-directory: mcp
-        run: uv lock --check
-      - name: Export locked prod requirements
-        run: uv export --locked --no-dev --format requirements-txt -o /tmp/reqs.txt
-      - name: pip-audit (OSV + PyPI advisory DB)
-        run: uv run --with pip-audit pip-audit -r /tmp/reqs.txt --strict
-      - name: License gate (block strong/network copyleft)
-        run: uv run --with pip-licenses pip-licenses --fail-on="GPL-3.0-only;GPL-3.0;GPL-2.0;AGPL-3.0;SSPL-1.0;BSL-1.1"
-
-      # Extend the BLOCKING license gate to the CLI + Python SDK (same allowlist).
-      # Unlike the backend and MCP gates above, these two run against
-      # an UNLOCKED resolution — cli/ and sdks/python/ deliberately gitignore
-      # uv.lock (cli/.gitignore, sdks/python/.gitignore) and don't
-      # commit one, so each run audits whatever resolves that day. That is
-      # acceptable for a copyleft block, but it is not a pinned-tree audit.
-      - name: License gate — CLI (block strong/network copyleft)
-        working-directory: cli
-        run: uv run --with pip-licenses pip-licenses --fail-on="GPL-3.0-only;GPL-3.0;GPL-2.0;AGPL-3.0;SSPL-1.0;BSL-1.1"
-
-      - name: License gate — Python SDK (block strong/network copyleft)
-        working-directory: sdks/python
-        run: uv run --with pip-licenses pip-licenses --fail-on="GPL-3.0-only;GPL-3.0;GPL-2.0;AGPL-3.0;SSPL-1.0;BSL-1.1"
+          cache-dependency-glob: "**/uv.lock"
+      - name: Install locked audit tools
+        run: uv sync --directory backend --python 3.14 --locked --only-group audit
+      - name: Check production advisories and licenses
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          export PATH="$PWD/backend/.venv/bin:$PATH"
+          python scripts/audit_python.py "$PROJECT"
+      - name: Retain exact production resolution, including unlocked clients
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: python-production-${{ strategy.job-index }}
+          path: |
+            ${{ matrix.project }}/uv.lock
+            ${{ matrix.project }}/production.txt
+          if-no-files-found: error
+          retention-days: 30
 
   js-audit:
     name: JS audit (${{ matrix.directory }})
@@ -88,14 +77,12 @@ jobs:
       - name: npm audit (block high+, scoped allowlist)
         working-directory: ${{ matrix.directory }}
         run: node "$GITHUB_WORKSPACE/scripts/js-audit-gate.mjs"
-      - name: License report (advisory — tune allowlist before enforcing)
+      - name: Install locked license tool
+        if: matrix.directory != '.'
+        run: npm ci --ignore-scripts
+      - name: License report
         working-directory: ${{ matrix.directory }}
-        continue-on-error: true
-        run: |
-          npx --yes license-checker --production --summary || true
-          # Hard-gate candidate once the compound-SPDX allowlist is validated:
-          # npx license-checker --production --onlyAllow \
-          #   'MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;CC0-1.0;Unlicense;Python-2.0;PSF-2.0;BlueOak-1.0.0;0BSD;OFL-1.1;MPL-2.0;CUSTOM'
+        run: '"$GITHUB_WORKSPACE/node_modules/.bin/license-checker" --production --summary'
 
   resolve-docker-audit-matrix:
     name: Resolve docker-audit image pins
@@ -117,14 +104,15 @@ jobs:
           node_image=$(grep -m1 '^FROM node:' Dockerfile | awk '{print $2}')
           python_image=$(grep -m1 '^FROM python:' Dockerfile | awk '{print $2}')
           nginx_image=$(grep -m1 '^FROM nginxinc/nginx-unprivileged:' Dockerfile | awk '{print $2}')
-          for name in node_image python_image nginx_image; do
+          postgis_image=$(awk '/^FROM .*postgis\/postgis:/ {print $3}' db/Dockerfile)
+          for name in node_image python_image nginx_image postgis_image; do
             if [ -z "${!name}" ]; then
               echo "::error::no Dockerfile FROM line matched for $name" >&2
               exit 1
             fi
           done
-          include=$(printf '[{"image":"%s","enforce":"1"},{"image":"%s","enforce":"0"},{"image":"%s","enforce":"1"},{"image":"postgis/postgis:18-3.6","enforce":"0"}]' \
-            "$node_image" "$python_image" "$nginx_image")
+          include=$(printf '[{"image":"%s","enforce":"1"},{"image":"%s","enforce":"0"},{"image":"%s","enforce":"1"},{"image":"%s","enforce":"0"}]' \
+            "$node_image" "$python_image" "$nginx_image" "$postgis_image")
           echo "include=$include" >> "$GITHUB_OUTPUT"
 
   docker-audit:
@@ -135,32 +123,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `enforce: "1"` fails the job on a fixable CRITICAL CVE; `enforce: "0"`
-        # is report-only. Node/nginx enforce their upstream base scans. Python
-        # reports upstream findings here and ENFORCES the upgraded backend-system
-        # stage in python-system-audit: even the newest Python patch tag can lag
-        # Debian security packages, which our shared OS stage installs.
-        # Tags come from Dockerfile FROM lines so the matrix cannot drift.
-        # postgis/postgis:18-3.6 is an uncontrollable third-party fat
-        # Debian-13 image whose CRITICAL set is dominated by CVEs in baked-in Go
-        # binaries that only the upstream maintainer can rebuild — and that set
-        # shifts with every Trivy DB update. Gating on it would make CI red on
-        # upstream timing, not on our code, so it is scanned + REPORTED but not
-        # gated (tracked via Dependabot + this report; revisit at each postgis
-        # base bump).
+        # Python and PostGIS base images report upstream findings. The patched
+        # stages have separate blocking checks below.
         include: ${{ fromJson(needs.resolve-docker-audit-matrix.outputs.include) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      # Scope is CRITICAL (not HIGH): these scan UPSTREAM base images, whose HIGH
-      # OS-CVE count churns with every Debian/Alpine disclosure independent of our
-      # code — gating on HIGH would red the build on upstream timing. The built
-      # images also run `apt-get upgrade`/`apk upgrade`, lowering real exposure,
-      # and HIGH base CVEs are tracked via Dependabot. ignore-unfixed:true keeps
-      # the gate quiet for CVEs with no upstream fix. Per-image `enforce` above
-      # decides gate-vs-report. Transient Docker Hub i/o timeouts are not CVEs —
-      # rerun the job.
       - name: Trivy scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -193,29 +162,124 @@ jobs:
           ignore-unfixed: true
           trivyignores: ".trivyignore.yaml"
 
+  production-images:
+    name: Production image (${{ matrix.service }}, ${{ matrix.arch }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [db, titiler, valkey]
+        arch: [amd64, arm64]
+        exclude:
+          - service: db
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the database or resolve the pinned production service
+        id: image
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          if [ "$SERVICE" = db ]; then
+            ref=geolens-db:audit
+            docker build --pull --no-cache --tag "$ref" ./db
+          else
+            ref=$(docker compose --env-file .env.example -f docker-compose.prod.yml --profile cache config --format json |
+              jq -er --arg svc "$SERVICE" '.services[$svc].image | select(test("@sha256:[0-9a-f]{64}$"))')
+          fi
+          echo "ref=$ref" | tee -a "$GITHUB_OUTPUT"
+      - name: Enforce fixable Critical findings and High findings in the database and Valkey
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.image.outputs.ref }}
+          severity: ${{ matrix.service == 'titiler' && 'CRITICAL' || 'HIGH,CRITICAL' }}
+          exit-code: "1"
+          ignore-unfixed: true
+          trivyignores: ".trivyignore.yaml"
+      - name: Report TiTiler High findings for release review
+        if: ${{ !cancelled() && matrix.service == 'titiler' && steps.image.outcome == 'success' }}
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
+        run: trivy image --ignorefile .trivyignore.yaml --severity HIGH --ignore-unfixed "$REF"
+
   iac-scan:
-    name: IaC config scan (Trivy)
+    name: Dockerfile coverage and Trivy configuration scan
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      # Enforcing gate: Trivy config mode auto-detects Dockerfiles,
-      # docker-compose*.yml, and nginx config at the repo root; fails the job on
-      # any CRITICAL or HIGH misconfiguration finding. ignore-unfixed is inert for
-      # config/misconfiguration scans (no fixed-version concept) — severity scope
-      # alone bounds noise. The Helm chart lives in the sibling geolens-deployments
-      # repo (geolens-helm is archived) — out of scope here.
-      - name: Trivy config scan (enforcing)
+      - name: Enforce High and Critical configuration findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
-          scan-type: "config"
+          version: v0.77.0
+          scan-type: config
           scan-ref: "."
+          format: json
+          output: config.json
           severity: "CRITICAL,HIGH"
           exit-code: "1"
-          # Path-scoped, justified suppressions only (db/Dockerfile postgres root
-          # user — see .trivyignore.yaml). Trivy <0.71 does not auto-detect the
-          # YAML ignore file, so point at it explicitly. DS-0002 stays enforced
-          # on every other Dockerfile.
           trivyignores: ".trivyignore.yaml"
+      - name: Verify scanned Dockerfiles and print findings
+        id: coverage
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          required = {"Dockerfile", "db/Dockerfile", "frontend/Dockerfile.dev"}
+          for result in json.loads(Path("config.json").read_text())["Results"]:
+              if result.get("Misconfigurations"):
+                  print(json.dumps(result, indent=2))
+              if result["Type"] == "dockerfile":
+                  print("Scanned", result["Target"])
+                  required.discard(result["Target"])
+          if required:
+              raise SystemExit(f"Missing Dockerfile coverage: {sorted(required)}")
+          PY
+
+  runtime-config:
+    name: Production Compose profiles and rendered nginx configuration
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check effective docker-compose.prod.yml hardening
+        run: |
+          set -euo pipefail
+          for profile in default cache cloud-dev; do
+            args=(--env-file .env.example -f docker-compose.prod.yml)
+            if [ "$profile" != default ]; then args+=(--profile "$profile"); fi
+            docker compose "${args[@]}" config --format json |
+              python3 scripts/check_prod_compose.py "$profile"
+          done
+      - name: Check frontend/nginx.conf in the built image
+        run: |
+          set -euo pipefail
+          docker build --target frontend --tag geolens-frontend:audit .
+          # A volume inherits nginx's cache directory ownership, as in production.
+          run=(docker run --rm --read-only --tmpfs /tmp -v /var/cache/nginx)
+          for trusted in '' '192.0.2.0/24'; do
+            "${run[@]}" -e TRUSTED_PROXY_CIDRS="$trusted" geolens-frontend:audit -T |
+              grep -Fx '# configuration file /tmp/geolens-nginx/default.conf:'
+          done
+          bad="$RUNNER_TEMP/invalid-nginx.conf"
+          cp frontend/nginx.conf "$bad"
+          echo 'invalid_test_directive;' >> "$bad"
+          if "${run[@]}" -v "$bad:/opt/geolens/default.conf.template:ro" geolens-frontend:audit -T 2>error.log; then
+            echo "frontend/nginx.conf invalid directive was ignored" >&2
+            exit 1
+          fi
+          grep -F 'invalid_test_directive' error.log | grep -F '/tmp/geolens-nginx/default.conf'

@@ -216,6 +216,13 @@ jobs:
               # test asserts audit-archives/ stays gitignored, so a
               # .gitignore-only PR must run Backend Tests too.
               - 'scripts/audit_retention.sh'
+              # Dependency policy tests read both scripts, the root tooling
+              # lock and every external action reference.
+              - 'scripts/audit_python.py'
+              - 'scripts/check_prod_compose.py'
+              - 'package.json'
+              - 'package-lock.json'
+              - '.github/workflows/*.y*ml'
               # test_check_suppressed_alerts.py imports this script.
               - 'scripts/check_suppressed_alerts.py'
               # test_frontend_dev_entrypoint.py runs this script against a stub npm.
@@ -2157,14 +2164,7 @@ jobs:
     runs-on: ubuntu-26.04
     if: always()  # run even if other jobs fail
     timeout-minutes: 5
-    # job-scoped, not step-scoped: a step-level env: on "Install frontend dependencies" only
-    # covers `npm ci` — the next step's two `npx --yes license-checker`
-    # calls fetch that package over the network too (it's in neither
-    # package.json nor package-lock.json, unlike `npx playwright` elsewhere
-    # in this file, which resolves to the lockfile-installed binary and
-    # never hits the registry). A step-scoped var left those npx fetches on
-    # npm's 300000ms default, so a stall there could still eat the whole
-    # 5-minute job cap silently. Job-level env covers both steps.
+    # Keep a stalled registry fetch within the job timeout for both installs.
     env:
       NPM_CONFIG_FETCH_TIMEOUT: "30000"
       NPM_CONFIG_FETCH_RETRIES: "2"
@@ -2178,23 +2178,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install locked license tool
+        run: npm ci --ignore-scripts
 
       - name: Install frontend dependencies (locked)
         working-directory: frontend
-        # PR runs of the License Check job have printed nothing for five
-        # minutes after the npm cache restored, then hit the job's
-        # timeout-minutes cap with the run marked "cancelled" rather
-        # than failed. npm's own defaults (`npm config list -l`:
-        # fetch-timeout=300000, fetch-retries=2) let one stalled
-        # registry connection sit for up to five minutes per attempt,
-        # which is the whole job budget here on its own. Lowering
-        # fetch-timeout makes a stalled fetch fail (and retry) fast
-        # instead of silently eating the job cap; NPM_CONFIG_LOGLEVEL=http
-        # prints the request line for each fetch, so a future stall names
-        # the package/URL instead of five minutes of silence. (Settings are
-        # job-scoped above so they also cover the npx license-checker
-        # fetches in the next step.)
         run: npm ci
 
       - name: Run license-checker (blocking — curated allowlist)
@@ -2210,8 +2202,8 @@ jobs:
         # purpose — extend the allowlist or the exclusion deliberately.
         run: |
           mkdir -p ../artifacts
-          npx --yes license-checker --production --json --out ../artifacts/license-report.json
-          npx --yes license-checker --production \
+          ../node_modules/.bin/license-checker --production --json --out ../artifacts/license-report.json
+          ../node_modules/.bin/license-checker --production \
             --onlyAllow 'MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;MPL-2.0;OFL-1.1;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;(MIT OR Apache-2.0);(BSD-3-Clause AND Apache-2.0)' \
             --excludePrivatePackages \
             --excludePackages '@mapbox/jsonlint-lines-primitives@2.0.2' \

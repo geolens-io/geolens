@@ -84,6 +84,12 @@ and releases use semantic versioning.
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
 
+### Security
+
+- Database builds now install Debian security updates and use `setpriv` to
+  start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
+  digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
+
 ## [1.37.0] - 2026-12-12
 
 1.37.0 adds two migrations, and neither changes an existing row. 0112 adds the

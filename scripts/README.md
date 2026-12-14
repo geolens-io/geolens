@@ -146,6 +146,8 @@ Wired into the `Makefile` / `package.json`, not run by operators directly:
 | `ci_backend_shards.py` | Print the backend test files for one CI shard from `ci_backend_timings.json`; `--timings` refreshes that file from JUnit reports |
 | `fix_sdk_anonymous_client.py` | Widen the generated Python SDK's client type for operations that allow anonymous access (`make sdks`) |
 | `fix_sdk_optional_body.py` | Fix the generated Python SDK's handling of an omitted optional request body (`make sdks`) |
+| `audit_python.py` | Check licenses and advisories against the same Python production export in the dependency workflow |
+| `check_prod_compose.py` | Check the active services and security settings in each rendered production Compose profile |
 | `js-audit-gate.mjs` | `npm audit` gate that fails on high or critical advisories outside a dated allowlist (dep-audit workflow) |
 
 Allowlist entries in `public_surface_gate.json` must name an exact path, pattern ID, match, and rationale. Wildcard allowlist paths and stale entries fail the gate.
