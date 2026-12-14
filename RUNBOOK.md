@@ -73,9 +73,12 @@ caveats below.
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
 a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
 Empty directories, temporary exports and known scratch files alone do not
-require an archive. On S3 and Azure installations, in-flight uploads and
-temporary probes can also disappear between backups without triggering a
-failure. A fresh install can take a complete backup before its first upload.
+require an archive. On S3 and Azure installations, backups still include local
+manifest sources such as `seeds/parcels.geojson`. Keep these in a dedicated
+subdirectory so their names cannot collide with temporary uploads or probes
+in the staging root. Those temporary files can disappear between backups
+without triggering a failure. A fresh install can take a complete backup
+before its first upload.
 The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
@@ -1686,7 +1689,8 @@ docker compose logs -f backup
 | Log message | Meaning |
 |---|---|
 | `Backup complete: <filename> (<size>)` | `pg_dump` succeeded; dump is in `/backups/daily/` |
-| `Object-storage archive complete: staging-<ts>.tar.gz (<size>)` | `upload_staging` archived alongside the dump |
+| `Verified staging archive: staging-<ts>.tar.gz` | The archive passed verification and can accompany the dump. |
+| `Keeping /backups/daily/partial-staging-<ts>.tar.gz for individual file recovery` | The archive failed the catalog check. Use it for [individual file recovery](#what-each-backup-cycle-captures). |
 | `Backup cycle complete` | Full cycle (dump + staging + S3 if enabled) finished |
 | `ERROR: S3 upload failed for <key>` | Offsite upload failed; cycle returns non-zero |
 | `ERROR: object-storage archive failed — this cycle will be reported as failed` | Staging tar failed; the cycle fails and the service turns `unhealthy` at the next freshness probe |

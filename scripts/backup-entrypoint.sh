@@ -540,12 +540,12 @@ import gzip, os, re, sqlite3, sys, tarfile
 external = os.environ.get("STORAGE_PROVIDER") in ("s3", "azure")
 
 def scratch(path):
-    # External providers use staging for temporary ingest work. Historical
-    # archives may predate a provider change, so preserve unknown paths.
+    # Operators can keep local manifest sources on any provider. Only
+    # exclude generated names, even when the catalog has no local keys.
     if external:
-        if inventory or path.startswith("tmp"):
+        if re.fullmatch(r"tmp[a-z0-9_]{8}(?:\.[^./]+)?", path):
             return True
-        if re.fullmatch(r"pointcloud-probe-[^/]*\.laz|tileset-probe-[^/]*\.zip", path):
+        if re.fullmatch(r"pointcloud-probe-[a-z0-9_]{8}\.laz|tileset-probe-[a-z0-9_]{8}\.zip", path):
             return True
         # Upload names from local_staging_reconcile.py.
         if re.fullmatch(r"(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"

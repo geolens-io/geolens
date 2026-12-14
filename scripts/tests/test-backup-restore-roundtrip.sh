@@ -2222,7 +2222,8 @@ DATE
     NOW=20261206_150000
     STORAGE_PROVIDER=s3 cycle --run-backup || fail "finished upload treated as data loss"
     touch "$BACKUP_DIR/.allow-empty-staging"
-    touch "$STAGING_DIR/tmp8e6h9mh1" "$STAGING_DIR/pointcloud-probe-a8k4pqb1.laz" "$STAGING_DIR/tileset-probe-yym8g1k2.zip"
+    touch "$STAGING_DIR/tmp8e6h9mh1" "$STAGING_DIR/tmp_qc1yh2e.probe" \
+        "$STAGING_DIR/pointcloud-probe-a8k4pqb1.laz" "$STAGING_DIR/tileset-probe-yym8g1k2.zip"
     NOW=20261206_160000
     STORAGE_PROVIDER=azure cycle --run-backup || fail "external storage probes blocked a backup"
     [ -e "$BACKUP_DIR/.allow-empty-staging" ] || fail "temporary files cleared the acknowledgment"
@@ -2231,6 +2232,32 @@ DATE
     rm -f "$BACKUP_DIR/.allow-empty-staging"
     NOW=20261206_170000
     STORAGE_PROVIDER=azure cycle --run-backup || fail "expired probes treated as data loss"
+
+    # Operators can keep local manifest sources even with external storage.
+    external_seed_case() {
+        local -x STORAGE_PROVIDER="$1" BACKUP_DIR="$BACKUP_DIR/$1" REMOTE="$REMOTE/$1"
+        local -x STAGING_DIR="$WORKDIR/manifest-$BACKUP_S3_ENABLED-$1" NOW=20261206_170000
+        local seed="$2" probe="tileset-probe-yym8g1k2.zip" tier="$BACKUP_DIR/daily"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        mkdir -p "$BACKUP_DIR" "$tier" "$STAGING_DIR"
+        printf 'operator seed' > "$STAGING_DIR/$seed"
+        tar czf "$tier/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+        touch "$STAGING_DIR/$probe"
+        NOW=20261206_180000
+        cycle --run-backup || fail "$1 upgrade rejected a local manifest seed"
+        [ -s "$tier/staging-$NOW.tar.gz" ] || fail "$1 upgrade dropped a local seed alongside a probe"
+        rm "$STAGING_DIR/$probe"
+        NOW=20261206_190000
+        cycle --run-backup || fail "$1 probe expiry blocked a backup"
+        [ "$(tar xOzf "$tier/staging-$NOW.tar.gz" "./$seed")" = 'operator seed' ] \
+            || fail "$1 backup discarded a persistent local seed"
+        rm "$STAGING_DIR/$seed"
+        NOW=20261206_200000
+        if cycle --run-backup; then fail "$1 ignored the loss of a local seed"; fi
+    }
+    external_seed_case s3 tmp-parcels.geojson
+    external_seed_case azure pointcloud-probe-city.laz
+
     NOW=20261213_020000
     mkdir -p "$STAGING_DIR/assets"
     printf 'durable' > "$STAGING_DIR/assets/photo"
