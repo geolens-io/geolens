@@ -37,7 +37,6 @@ from app.platform.analysis_sql import (
     MAX_SOURCE_FEATURES,
     MEASURE_OUTPUT_COLUMNS,
     NON_GROUPABLE_COLUMN_TYPES,
-    NOT_EMPTY_PREDICATE,
     binds_referenced_by,
     render_clip_layer_join,
     render_geometry_expr,
@@ -48,10 +47,12 @@ from app.platform.analysis_sql import (
     spatial_join_output_columns,
 )
 from app.processing.analysis.layer_filter import narrow_analysis_inputs
+from app.processing.analysis.output import create_bounded_output, output_size_error
 from app.processing.analysis.provenance import apply_analysis_provenance
 from app.core.failure_reason import FixedReason
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.jobs import ledger
+from app.platform.relation_columns import relation_column_types
 from app.platform.sql_text import quote_ident_for_text
 from app.platform.jobs.heartbeat import (
     StaleIngestAttempt,
@@ -77,18 +78,20 @@ _POLYGONAL = {"POLYGON", "MULTIPOLYGON"}
 # mirroring MASK_OPERATIONS in catalog/datasets/domain/schemas.py: processing/
 # must not import app.modules.catalog. intersect takes a layer only.
 _DRAWN_MASK_OPERATIONS = ("clip", "select_by_location")
+_UNREADABLE_INPUT = FixedReason(
+    "An input layer is no longer readable.", code="analysis_input_unreadable"
+)
 
 
-# The CTAS is the only unbounded statement a user can queue; its budget is an
-# operator setting, read through a function so no import-time snapshot freezes it.
+# Read the operator budget at execution time.
 def materialize_timeout() -> str:
-    """The CTAS statement_timeout, as a PostgreSQL interval literal."""
+    """The output build statement_timeout, as a PostgreSQL interval literal."""
     from app.core.config import settings
 
     return f"{settings.analysis_materialize_timeout_seconds}s"
 
 
-# The mid-task commit ends the transaction carrying the CTAS budget, so
+# The mid-task commit ends the transaction carrying the output build budget, so
 # registration's full-scan metadata extraction needs its own. Larger by
 # default, but never unbounded.
 def registration_timeout() -> str:
@@ -98,13 +101,13 @@ def registration_timeout() -> str:
     return f"{settings.analysis_registration_timeout_seconds}s"
 
 
-# Per-statement work_mem for the materialize CTAS is an operator setting: the
+# Per-statement work_mem for materialization is an operator setting: the
 # database's memory ceiling and worker replica count are invisible here. 0
 # skips the SET LOCAL; config.py carries the arithmetic.
 
 
 async def _apply_materialize_work_mem(session: AsyncSession) -> None:
-    """Raise work_mem for the CTAS transaction, unless the operator opted out.
+    """Raise work_mem for the output build transaction, unless the operator opted out.
 
     SET LOCAL, so it reverts with the transaction and every other connection
     keeps the cluster default.
@@ -126,7 +129,7 @@ async def _apply_materialize_work_mem(session: AsyncSession) -> None:
 
 
 def _materialize_work_mem() -> str | None:
-    """Per-slot work_mem for the CTAS, or None to leave the cluster's alone."""
+    """Per-slot work_mem for the output build, or None to leave the cluster's alone."""
     from app.core.config import settings
 
     budget_kb = settings.analysis_materialize_work_mem_mb * 1024
@@ -140,9 +143,8 @@ def _materialize_work_mem() -> str | None:
     return f"{per_slot_kb}kB"
 
 
-# Post-CTAS backstop on the built output's on-disk size. The enqueue gates read
-# a cached feature_count snapshot that can be stale; this cannot be. Buffer
-# motivates it: the one amplifying operation, and vectors have no quota.
+# On-disk bytes, including TOAST. The same ceiling applies while inserting
+# and after adding the second geometry column and indexes.
 MAX_OUTPUT_BYTES = 2 * 1024**3
 
 # Served by the worker's :8001 /metrics; analysis-only for now.
@@ -179,7 +181,7 @@ def _user_error_message(exc: Exception, *, registered: bool = False) -> str | Ex
     if isinstance(exc, SQLAlchemyError):
         exc_text = str(exc).lower()
         if "querycancelederror" in exc_text or "statement timeout" in exc_text:
-            # Name the budget that fired: the CTAS transaction carries the
+            # Name the budget that fired: the output build transaction carries the
             # materialize one, and the commit that ends it re-arms registration
             # with its own.
             budget = registration_timeout() if registered else materialize_timeout()
@@ -295,7 +297,7 @@ def _reject_output_column_collision(
 
     The router validates against ``column_info``, a catalog snapshot, and the
     queue wait sits between that and the live column list held here — so the
-    check runs again against the real columns. Without it the CTAS fails on an
+    check runs again against the real columns. Without it the output build fails on an
     opaque "column specified more than once" after the whole wait.
     """
     clashes = sorted(set(carry_cols) & set(generated))
@@ -322,7 +324,7 @@ async def _resolve_and_validate_columns(
     Each guard has an enqueue-time twin in the router that reads
     ``column_info``, a catalog snapshot; a re-upload can replace either layer
     during the queue wait, so each runs again against the real columns.
-    Returns the carried column lists the CTAS is built from.
+    Returns the live source and mask columns to carry into the output.
     """
     carry_cols = (
         await _list_carry_columns(session, schema, src_table_name)
@@ -371,24 +373,13 @@ async def _reject_missing_join_fields(
     The router validated them against ``column_info`` at enqueue. A re-upload
     that drops or renames a requested field would otherwise leave
     ``render_spatial_join`` referencing a column that is no longer there, so
-    the CTAS fails after the whole queue wait, naming a column the user
+    the output build fails after the whole queue wait, naming a column the user
     legitimately selected when they asked.
     """
     if not join_fields:
         return
-    live = set(
-        (
-            await session.execute(
-                text(
-                    "SELECT column_name FROM information_schema.columns "
-                    "WHERE table_schema = :schema AND table_name = :table_name"
-                ).bindparams(schema=schema, table_name=table_name)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    missing = sorted(set(join_fields) - live)
+    live = await relation_column_types(session, schema, table_name)
+    missing = sorted(set(join_fields) - live.keys())
     if missing:
         raise ValueError(
             f"The join layer no longer has a column named {missing[0]!r}. It "
@@ -425,15 +416,7 @@ async def _reject_ungroupable_by_field(
     Dissolve is the only caller — intersect joins its overlay attributes back
     outside the aggregate.
     """
-    row = (
-        await session.execute(
-            text(
-                "SELECT data_type, udt_name FROM information_schema.columns "
-                "WHERE table_schema = :schema AND table_name = :table_name "
-                "AND column_name = :column_name"
-            ).bindparams(schema=schema, table_name=table_name, column_name=by_field)
-        )
-    ).first()
+    row = (await relation_column_types(session, schema, table_name)).get(by_field)
     if row is None:
         raise ValueError(
             f"Column {by_field!r} no longer exists on the source layer. It "
@@ -460,8 +443,7 @@ async def _resolve_layer_table_ref(
 
     Access was checked at enqueue by the router; the table name is re-matched
     against ``_SAFE_TABLE`` here because the queue wait sits between the two.
-    The bare name is returned beside the quoted ref for the
-    ``information_schema`` lookups.
+    Column lookups take the bare name alongside the quoted reference.
 
     ``dataset_cls`` comes from ``ProcessingPort.get_dataset_orm_class()``
     because ``processing/`` must not import from ``app.modules.catalog.*``.
@@ -502,7 +484,7 @@ async def _recheck_size_caps(
     """Re-validate the enqueue-time size gates against the live tables.
 
     The queue wait can be long enough for a source or mask dataset to be
-    re-uploaded past its cap, and the post-CTAS output check is too late to
+    re-uploaded past its cap, and the post-insert output check is too late to
     protect the dissolve/mask union itself from OOM — so the bounded counts run
     again here, immediately before the SQL is built. Both refs carry their
     layer filters, so only the features those keep are counted.
@@ -552,16 +534,7 @@ async def _enforce_output_size(
     )
     size_bytes = result.scalar_one_or_none()
     if size_bytes is not None and size_bytes > MAX_OUTPUT_BYTES:
-        # Only buffer has a distance to reduce.
-        advice = (
-            "Reduce the buffer distance or run it on a smaller dataset."
-            if operation == "buffer"
-            else "Run it on a smaller dataset or area."
-        )
-        raise ValueError(
-            f"The analysis output exceeded the "
-            f"{MAX_OUTPUT_BYTES // 1024**3} GB size limit. {advice}"
-        )
+        raise output_size_error(operation, MAX_OUTPUT_BYTES)
 
 
 async def _complete_job_for_attempt(
@@ -957,6 +930,22 @@ async def _mark_job_failed(
         ANALYSIS_JOBS.labels(operation=operation, status="failed").inc()
 
 
+async def _pin_inputs(session: AsyncSession, *refs: str | None) -> None:
+    """Lock input schemas against replacement before reading their attributes."""
+    for ref in refs:
+        if ref is None:
+            continue
+        # A partial column grant would silently hide attributes from the
+        # privilege-filtered column list. Check the whole projection first.
+        try:
+            await session.execute(text(f"SELECT * FROM {ref} LIMIT 0"))  # noqa: S608
+        except SQLAlchemyError as exc:
+            sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+            if sqlstate in {"42P01", "42501", "55000"}:
+                raise ValueError(_UNREADABLE_INPUT) from exc
+            raise
+
+
 async def _list_carry_columns(
     session: AsyncSession, schema: str, table_name: str
 ) -> list[str]:
@@ -967,22 +956,17 @@ async def _list_carry_columns(
     quotes via ``quote_ident_for_text``, so ``text()`` reads a Socrata-style
     ``:id`` or a ``%(name)s`` column as written.
     """
-    rows = await session.execute(
-        text(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = :schema AND table_name = :table_name "
-            "AND column_name NOT IN ('gid', 'geom', 'geom_4326') "
-            "ORDER BY ordinal_position"
-        ).bindparams(schema=schema, table_name=table_name)
-    )
-    return [row[0] for row in rows]
+    columns = await relation_column_types(session, schema, table_name)
+    if not columns:
+        raise ValueError(_UNREADABLE_INPUT)
+    return [name for name in columns if name not in {"gid", "geom", "geom_4326"}]
 
 
 def _wrap_not_empty(select_sql: str) -> str:
-    """Exclude NULL/EMPTY-geometry rows inside the CTAS itself.
+    """Discard missing and empty geometries before writing any rows.
 
     ``_enforce_output_size`` probes ``pg_total_relation_size`` right after the
-    CTAS, and the post-CTAS DELETE cannot shrink what it measures — dead tuples
+    insert, and the post-insert DELETE cannot shrink what it measures — dead tuples
     keep their pages until a rewrite — so rows the cleanup removes would count
     toward the output ceiling. ``OFFSET 0`` fences subquery pull-up so the
     geometry expression (``ST_Buffer`` at worst) is evaluated once per row
@@ -1028,8 +1012,7 @@ def _build_materialize_select(
         )
     if operation == "spatial_join" and join_table_ref is not None:
         # The preview's laterals, so the saved dataset and the approved preview
-        # agree row for row, including the tie-break, without which the CTAS
-        # dies on ADD PRIMARY KEY below.
+        # agree row for row. The tie-break also keeps the primary key unique.
         join_cols, joins = render_spatial_join(
             join_table_ref, src="_src", join_fields=join_fields
         )
@@ -1066,16 +1049,10 @@ def _build_materialize_select(
             f" FROM {src_ref} AS _src{where}"
         )
     if operation == "clip" and mask_table_ref is not None:
-        # The preview's subdivided-mask join. The empty-result filter applies
-        # here so _enforce_output_size doesn't measure bounding-box overlaps
-        # that yield NULL.
-        cte, lateral, where = render_clip_layer_join(mask_table_ref, src="_src")
-        cols = "".join(f"_src.{quote_ident_for_text(c)}, " for c in carry_cols)
-        return (
-            f"{cte} SELECT _src.gid, {cols}_op.geom_out AS geom"
-            f" FROM {src_ref} AS _src"
-            f" CROSS JOIN LATERAL {lateral} AS _op"
-            f"{where} AND {NOT_EMPTY_PREDICATE}"
+        return render_clip_layer_join(
+            src_ref,
+            mask_table_ref,
+            src_columns=[quote_ident_for_text(c) for c in carry_cols],
         )
     expr, where = render_geometry_expr(
         operation,
@@ -1129,7 +1106,7 @@ async def _materialize(
             await session.rollback()
             logger.warning("analysis.attempt_not_claimed", job_id=job_id)
             return
-        # No numeric progress: one CTAS has no intra-statement telemetry, and
+        # No numeric progress: one insert has no intra-statement telemetry, and
         # a parked bar reads as "stuck".
         job.current_step = "analyzing"
         await session.commit()
@@ -1158,7 +1135,7 @@ async def _materialize(
             # Armed before the first probe: a source held by a replace or an
             # ALTER would otherwise park this job at its first read with the
             # heartbeat keeping the lease, and its slot, alive. It lasts until
-            # the commit after ANALYZE, CTAS included.
+            # the commit after ANALYZE, insert included.
             await session.execute(
                 text(f"SET LOCAL statement_timeout = '{materialize_timeout()}'")
             )
@@ -1172,12 +1149,7 @@ async def _materialize(
                 raise ValueError("Source dataset not found")
             if not _SAFE_TABLE.match(src.table_name):
                 raise ValueError("Invalid source table name")
-            if by_field is not None:
-                if not _SAFE_IDENT.match(by_field):
-                    raise ValueError("Invalid dissolve column name")
-                await _reject_ungroupable_by_field(
-                    session, _schema, src.table_name, by_field
-                )
+
             src_ref = f'"{_schema}"."{src.table_name}"'
 
             # Layer-sourced clip mask: re-resolved at run time, same trust
@@ -1194,8 +1166,6 @@ async def _materialize(
                     require_geometry="polygonal",
                 )
             join_table_ref: str | None = None
-            # The plain name is kept for the live-column recheck, which
-            # information_schema takes rather than a quoted ref.
             join_table_name: str | None = None
             if join_dataset_id is not None:
                 join_table_ref, join_table_name = await _resolve_layer_table_ref(
@@ -1205,6 +1175,13 @@ async def _materialize(
                     _schema,
                     label="join",
                     require_geometry="any",
+                )
+            await _pin_inputs(session, src_ref, mask_table_ref, join_table_ref)
+            if by_field is not None:
+                if not _SAFE_IDENT.match(by_field):
+                    raise ValueError("Invalid dissolve column name")
+                await _reject_ungroupable_by_field(
+                    session, _schema, src.table_name, by_field
                 )
             (
                 src_ref,
@@ -1253,7 +1230,7 @@ async def _materialize(
                 }
             # INVARIANT: every statement from the assignments above to the
             # commit after ANALYZE stays text(). One ORM select() would autoflush
-            # the dirty job row, taking its lock across the whole CTAS.
+            # the dirty job row, taking its lock across the whole build.
             out_ref = f'"{_schema}"."{out_table}"'
 
             carry_cols, mask_carry_cols = await _resolve_and_validate_columns(
@@ -1283,18 +1260,21 @@ async def _materialize(
                 # and can OOM-kill the shared db container; sorted aggregation
                 # holds one group at a time.
                 await session.execute(text("SET LOCAL enable_hashagg = off"))
-            await session.execute(
-                text(f"CREATE TABLE {out_ref} AS {select_sql}").bindparams(
-                    *binds_referenced_by(select_sql, filter_binds)
-                )
+            await create_bounded_output(
+                session,
+                out_ref,
+                select_sql,
+                filter_binds,
+                schema=_schema,
+                operation=operation,
+                limit=MAX_OUTPUT_BYTES,
             )
             out_table_created = True
             # Early exit only — a table already over the ceiling must not hold
             # the single worker slot through the rewrite phases. The
             # authoritative check runs after add_4326_column below.
             await _enforce_output_size(session, _schema, out_table, operation=operation)
-            # _wrap_not_empty already excludes these inside the CTAS; this
-            # DELETE is the backstop for a query shape that misses it.
+            # Catch any rows missed by the query's empty-geometry filter.
             await session.execute(
                 text(f"DELETE FROM {out_ref} WHERE geom IS NULL OR ST_IsEmpty(geom)")
             )
@@ -1305,7 +1285,7 @@ async def _materialize(
                 # e.g. a clip matching nothing, or dissolving an empty dataset
                 # (whose no-GROUP-BY aggregate yields one NULL-geometry row).
                 raise ValueError("Analysis produced no features to save")
-            # CTAS yields an untyped geometry column (typmod srid=0), which
+            # The output query yields an untyped geometry column (typmod srid=0), which
             # metadata extraction reports as SRID 0 — stamp the 4326 typmod.
             await session.execute(
                 text(
@@ -1316,7 +1296,7 @@ async def _materialize(
             await session.execute(text(f"ALTER TABLE {out_ref} ADD PRIMARY KEY (gid)"))
             await add_4326_column(session, out_table, 4326, schema=_schema)
             # The 4326 rewrite roughly doubles the geometry payload and adds the
-            # GIST index, so the post-CTAS probe undercounts the final footprint.
+            # GIST index, so the post-insert probe undercounts the final footprint.
             await _enforce_output_size(session, _schema, out_table, operation=operation)
             # The table becomes visible to autovacuum only at the commit below,
             # and the first tile queries land before its pass with no `&&`
@@ -1339,9 +1319,7 @@ async def _materialize(
                     table_name=out_table, title=title, visibility="private"
                 ),
                 requester,
-                # The CTAS created this table, so it is GeoLens's to drop when
-                # the dataset is deleted; otherwise the detach that protects an
-                # operator-registered table leaks one per delete.
+                # Deleting an analysis dataset should also delete its table.
                 managed=True,
             )
             # Before the completing commit, so a registered output is never
@@ -1415,8 +1393,7 @@ async def _materialize(
                 schema=_schema,
                 out_table=out_table if out_table_created else None,
                 operation=operation,
-                # True only once the CTAS transaction has committed, which is
-                # exactly when the registration budget is the one in force.
+                # Registration has its own budget after the commit.
                 registered=registration_started,
             )
         finally:

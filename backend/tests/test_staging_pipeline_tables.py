@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import text
@@ -156,3 +156,81 @@ async def test_the_staged_table_is_granted_to_the_tenant_reader(session) -> None
         )
 
     grant.assert_awaited_once_with(session, table, schema="data", role="geolens_reader")
+
+
+@pytest.mark.parametrize("schema, table", [("data\n", "points"), ("data", "points\n")])
+async def test_staged_points_reject_invalid_names_before_sql(schema, table):
+    session = AsyncMock()
+    session.scalar.side_effect = AssertionError("Unexpected table probe")
+    with pytest.raises(ValueError, match="Invalid table name"):
+        await ingest_metadata.add_4326_column(
+            session, table, 4326, schema=schema, staging=True
+        )
+    assert not session.mock_calls
+
+
+@pytest.mark.parametrize("xy", [False, True], ids=["loaded", "constructed"])
+async def test_staged_points_need_no_full_table_update(session, xy):
+    cols = "x text, y text" if xy else "_geolens_geom geometry(Point,4326)"
+    values = (
+        "('one','2','3'), ('two','missing',NULL)"
+        if xy
+        else ("('one',ST_SetSRID(ST_Point(2,3),4326)), ('two',NULL)")
+    )
+    table = await _table(
+        session,
+        f"label text, {cols}",
+        [f"(label,{'x,y' if xy else '_geolens_geom'}) VALUES {values}"],
+    )
+    if xy:
+        assert (
+            await ingest_metadata.construct_point_geometry(session, table, "x", "y")
+            == 1
+        )
+    stage = await _run_staging_pipeline(
+        session, table_name=table, has_geometry=True, effective_srid=4326
+    )
+    assert stage.metadata["feature_count"] == 2
+    assert stage.geometry_type.lower() == "point"
+    assert (
+        await session.scalar(
+            text(
+                "SELECT n_tup_upd FROM pg_stat_xact_user_tables WHERE schemaname='data' AND relname=:table"
+            ),
+            {"table": table},
+        )
+        == 0
+    )
+    assert (
+        await session.execute(
+            text(
+                f"SELECT label, ST_AsEWKT(geom), ST_AsEWKT(geom_4326) FROM data.{table} ORDER BY ogc_fid"
+            )
+        )
+    ).all() == [
+        ("one", "SRID=4326;POINT(2 3)", "SRID=4326;POINT(2 3)"),
+        ("two", None, None),
+    ]
+    assert (
+        await session.scalar(
+            text(
+                f"UPDATE data.{table} SET geom=ST_Point(4,5), geom_4326=ST_Point(4,5) "
+                "WHERE ogc_fid=1 RETURNING ST_X(geom_4326)"
+            )
+        )
+        == 4
+    )
+
+
+async def test_render_point_reflects_the_mercator_clip(session):
+    table = await _table(session, "x float8, y float8", ["(x,y) VALUES (5,89), (2,3)"])
+    await ingest_metadata.construct_point_geometry(session, table, "x", "y")
+    stage = await _run_staging_pipeline(
+        session, table_name=table, has_geometry=True, effective_srid=4326
+    )
+    assert stage.mercator_clip["dropped_features"] == 1
+    assert await session.scalar(
+        text(
+            f"SELECT ST_IsEmpty(geom) AND ST_IsEmpty(geom_4326) FROM data.{table} WHERE y=89"
+        )
+    )

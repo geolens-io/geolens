@@ -12,7 +12,7 @@ _TABLE_NAME_RE = re.compile(r"^[a-z0-9_]+$")
 
 
 def _validate_table_name(table_name: str) -> None:
-    if not _TABLE_NAME_RE.match(table_name):
+    if not _TABLE_NAME_RE.fullmatch(table_name):
         raise ValueError(
             f"Invalid table name: {table_name!r}. "
             "Must contain only lowercase letters, digits, and underscores."

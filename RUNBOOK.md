@@ -1641,13 +1641,28 @@ only the offending session failed. Two responses:
   ceiling against available disk headroom divided by the peak number of
   spilling processes — concurrent spill-heavy sessions times (1 + parallel
   workers per gather) — not against one query in isolation. In practice the
-  per-user materialize cap keeps analysis at one CTAS per user at a time, so
+  per-user materialize cap allows one analysis job per user at a time, so
   the session count to budget for is the number of simultaneously active
   analysis users plus any ad-hoc sessions.
 
 `log_temp_files = 64MB` logs every spill above 64MB, so temp-file pressure is
 visible in the database logs before it reaches the ceiling — a rising number of
 `temporary file:` log lines is the early-warning signal.
+
+### Analysis output and free space
+
+The 2 GiB output limit applies to each saved analysis. PostgreSQL checks the
+size of the growing table, including TOAST, before each insert. One row can
+take it over the limit. The worker checks again after the last insert and
+after adding the second geometry column and indexes. If any check fails, the
+transaction rolls back. Narrow the input layers or reduce the buffer distance
+before retrying.
+
+Check free space on the database host before running large jobs. Allow room
+for concurrent outputs, table rewrites and index builds, plus WAL, temporary
+files and recovery. The worker may run on another host and cannot reserve
+that space. Use a separate volume or a storage quota if you need a hard
+boundary. PostgreSQL's `temp_file_limit` covers query spills only.
 
 ### Backup service healthcheck
 

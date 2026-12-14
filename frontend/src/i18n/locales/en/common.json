@@ -309,6 +309,7 @@
   "errors": {
     "unexpected": "An unexpected error occurred",
     "internalFailureReason": "The job failed for a reason the server could not report safely. Ask an operator to check the server log for this job.",
+    "jobFailureAnalysisInputUnreadable": "An input layer is no longer readable.",
     "jobFailureAnalysisWorkerShutdown": "The worker shut down before this analysis finished. Run it again.",
     "jobFailureBackfillFailed": "Embedding backfill failed. See server logs for details.",
     "jobFailureBackfillNotQueued": "Embedding backfill was cancelled before it could be queued. Nothing was deleted; start the backfill again.",

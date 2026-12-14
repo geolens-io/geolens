@@ -189,6 +189,37 @@ def original_archive_key(
     return f"originals/{dataset_id}/{archive_name or Path(file_path).name}"
 
 
+async def _copy_layer_upload(storage, job, file_path: str, archive_key: str) -> bool:
+    """Copy a fan-out parent's managed upload while the child holds its job row."""
+    from app.platform.storage.s3 import S3StorageProvider
+    from app.platform.storage.titiler_url import resolve_current_storage_key
+    from app.processing.ingest.presigned import frozen_staging_key
+
+    metadata = job.user_metadata or {}
+    parent = metadata.get("fan_out_parent_id")
+    if not parent or not isinstance(storage, S3StorageProvider):
+        return False
+    key = job.file_path
+    if not key or key == file_path:
+        return False
+    managed = f"staging/{parent}/{Path(key).name}"
+    # A presigned PUT can still replace its target. Only the server's
+    # snapshot of that key is immutable. Direct uploads have no client key.
+    if metadata.get("s3_key"):
+        managed = frozen_staging_key(managed)
+    if key != managed:
+        return False
+    try:
+        return await storage.copy_matching_upload(
+            resolve_current_storage_key(key), archive_key, Path(file_path)
+        )
+    except (
+        Exception
+    ):  # broad: incompatible stores and failed preconditions fall back to PUT
+        structlog.get_logger().warning("layer_archive_copy_unavailable")
+        return False
+
+
 async def _archive_original_file(
     session,
     *,
@@ -226,8 +257,9 @@ async def _archive_original_file(
         physical_archive_key = resolve_storage_key(
             archive_key, tenant_id=current_tenant_var.get()
         )
-        with open(file_path, "rb") as fobj:
-            await storage.put(physical_archive_key, fobj)
+        if not await _copy_layer_upload(storage, job, file_path, physical_archive_key):
+            with open(file_path, "rb") as fobj:
+                await storage.put(physical_archive_key, fobj)
     except Exception as archive_exc:  # broad: archive is best-effort; S3/local I/O can fail for any reason
         logger.warning(
             log_message,
@@ -388,7 +420,9 @@ async def _run_staging_pipeline(
         mercator_clip = await clip_to_mercator_bounds(
             session, table_name, schema=_schema
         )
-        await add_4326_column(session, table_name, effective_srid, schema=_schema)
+        await add_4326_column(
+            session, table_name, effective_srid, schema=_schema, staging=True
+        )
 
     await grant_reader_access(
         session,

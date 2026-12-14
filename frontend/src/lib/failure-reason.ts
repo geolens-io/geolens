@@ -14,6 +14,7 @@ export const INTERNAL_FAILURE_REASON = 'internal_error';
  */
 const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   abandoned: 'errors.jobFailureRefreshAbandoned',
+  analysis_input_unreadable: 'errors.jobFailureAnalysisInputUnreadable',
   analysis_worker_shutdown: 'errors.jobFailureAnalysisWorkerShutdown',
   arcgis_layer_too_large: 'errors.jobFailureArcgisLayerTooLarge',
   arcgis_wfs_count_unavailable: 'errors.jobFailureArcgisWfsCountUnavailable',

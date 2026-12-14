@@ -149,6 +149,7 @@
   "errors": {
     "unexpected": "Ein unerwarteter Fehler ist aufgetreten",
     "internalFailureReason": "Der Auftrag ist aus einem Grund fehlgeschlagen, den der Server nicht sicher melden konnte. Bitten Sie einen Betreiber, das Server-Protokoll für diesen Auftrag zu prüfen.",
+    "jobFailureAnalysisInputUnreadable": "Eine Eingabeebene kann nicht mehr gelesen werden.",
     "jobFailureAnalysisWorkerShutdown": "Der Worker wurde beendet, bevor diese Analyse abgeschlossen war. Führen Sie sie erneut aus.",
     "jobFailureBackfillFailed": "Der Einbettungs-Backfill ist fehlgeschlagen. Details finden Sie in den Serverprotokollen.",
     "jobFailureBackfillNotQueued": "Der Einbettungs-Backfill wurde abgebrochen, bevor er eingereiht werden konnte. Es wurde nichts gelöscht; starten Sie den Backfill erneut.",

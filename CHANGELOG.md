@@ -48,6 +48,9 @@ and releases use semantic versioning.
   that no longer matches the preview returns 409. The dataset page sends
   the token automatically.
   Direct saves without a token still use the current column.
+- Importing 2D WGS84 points uses less PostgreSQL storage and writes less to
+  the transaction log. Multi-layer S3 imports can now copy a verified upload
+  within the bucket for each dataset's original, saving a worker upload per layer.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -122,6 +125,13 @@ and releases use semantic versioning.
 - GeoLens waits for the deployment mode before requesting or showing detailed
   AI status. If the lookup fails, editors with chat access can still check
   whether chat is available.
+- Saved analyses preserve attributes from materialized views. Spatial joins
+  can transfer those fields, and dissolve can group by them.
+- A clip preview stops processing features once it has enough matches.
+  Saved clips can use the source's spatial index for each mask piece.
+  Overlapping masks still return one feature per matching source row.
+- Analysis jobs stop writing rows when the output exceeds 2 GiB. The worker
+  checks the size again after it builds the indexes.
 - OGC API Features reports an exact `numberMatched`, even for filters that
   match more than 20,000 rows. The MCP `get_features` tool labels estimates
   from older servers as `numberMatchedEstimate`. REST and OGC feature totals

@@ -13,7 +13,7 @@ table the ``gid`` readers identify its features by.
 
 from typing import NamedTuple
 
-from sqlalchemy import text
+from sqlalchemy import DDL, Column, MetaData, Table, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.feature_ids import GID_UNUSABLE_SQL
@@ -42,6 +42,57 @@ def _geom_4326_expr(source_srid: int) -> str:
     return "ST_Force2D(ST_Transform(ST_CurveToLine(geom), 4326))"
 
 
+async def _stage_wgs84_points(
+    session: AsyncSession, table_name: str, *, schema: str
+) -> bool:
+    """Fill editable render geometry for a typed 2D WGS84 point table."""
+    tref = _qtable(table_name, schema=schema)
+    has_render = await session.scalar(
+        text(
+            "SELECT EXISTS (SELECT FROM pg_attribute r WHERE r.attrelid = a.attrelid "
+            "AND r.attname = 'geom_4326' AND NOT r.attisdropped) "
+            "FROM pg_attribute a WHERE a.attrelid = to_regclass(:table) "
+            "AND a.attname = 'geom' AND NOT a.attisdropped "
+            "AND postgis_typmod_type(a.atttypmod) = 'Point' "
+            "AND postgis_typmod_srid(a.atttypmod) = 4326"
+        ),
+        {"table": tref},
+    )
+    if has_render is None:
+        return False
+    table = Table(
+        table_name,
+        MetaData(),
+        Column("geom"),
+        Column("geom_4326"),
+        schema=schema,
+        quote=True,
+        quote_schema=True,
+    )
+    if has_render:
+        # The x/y builder filled both columns before the Mercator clip.
+        await session.execute(
+            table.update()
+            .values(geom_4326=table.c.geom)
+            .where(
+                func.ST_AsEWKB(table.c.geom_4326).is_distinct_from(
+                    func.ST_AsEWKB(table.c.geom)
+                )
+            )
+        )
+    else:
+        await session.execute(
+            DDL("ALTER TABLE %(fullname)s ADD COLUMN geom_4326 geometry").against(table)
+        )
+        await session.execute(
+            DDL(
+                "ALTER TABLE %(fullname)s ALTER COLUMN geom_4326 "
+                "TYPE geometry(Geometry, 4326) USING geom"
+            ).against(table)
+        )
+    return True
+
+
 async def add_4326_column(
     session: AsyncSession,
     table_name: str,
@@ -50,6 +101,7 @@ async def add_4326_column(
     schema: str = "data",
     generated: bool = False,
     fill: bool = True,
+    staging: bool = False,
 ) -> None:
     """Add a geom_4326 column with WGS84 geometry and spatial index.
 
@@ -85,10 +137,18 @@ async def add_4326_column(
     this flag; ingest staging and analysis outputs keep the plain column
     their feature-edit writes expect to update directly. ``fill=False``
     makes the plain path add the column without the full-table UPDATE, for
-    a caller that fills it conditionally itself.
+    a caller that fills it conditionally itself. Staging permits a heap
+    rewrite on a privately loaded WGS84 point table before publication.
     """
-    tref = _qtable(table_name, schema=schema)
+    if (
+        staging
+        and source_srid == 4326
+        and await _stage_wgs84_points(session, table_name, schema=schema)
+    ):
+        await ensure_geom_4326_gist_index(session, table_name, schema=schema)
+        return
 
+    tref = _qtable(table_name, schema=schema)
     # The expression, and why it linearizes before it reprojects, live on
     # _geom_4326_expr: the repair path writes the same column and must write
     # it the same way.

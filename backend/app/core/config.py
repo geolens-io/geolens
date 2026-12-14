@@ -569,40 +569,20 @@ class Settings(
     # over plain http, for intranet services without TLS. Empty refuses them all.
     service_credentials_allow_http_hosts: str = ""
 
-    # The materialize CTAS budget, applied as SET LOCAL statement_timeout before
-    # the CREATE TABLE AS. 300 seconds covers roughly 150k-600k buffered polygon
-    # rows, so a one-million-parcel buffer fails.
-    #
-    # gt=0 is load-bearing: PostgreSQL reads statement_timeout='0' as no timeout,
-    # so 0 would silently produce the unbounded statement the budget exists to
-    # prevent. A longer budget just holds the job slot longer. One scalar for all
-    # operations (a centroid needs seconds, a dissolve far more) is a deliberate
-    # compromise.
+    # PostgreSQL treats zero as unlimited. Apply SET LOCAL before the first
+    # input read so a lock wait can't hold a worker slot indefinitely.
     analysis_materialize_timeout_seconds: int = Field(default=300, gt=0)
 
     # Registration needs its own budget: the commit that makes the output durable
     # ends the transaction and its SET LOCAL, and the full-scan metadata
-    # extraction follows. Raising the CTAS ceiling for a large dataset needs this
-    # raised too.
+    # extraction follows.
     analysis_registration_timeout_seconds: int = Field(default=600, gt=0)
 
-    # Per-slot work_mem budget for the materialize CTAS, in MB. The safe value
-    # depends on DB_MEM_LIMIT (never passed into the api/worker env; prod compose
-    # documents 1.5g, an external PostgreSQL may be smaller) and on how many worker
-    # replicas run against the `ingest` queue, each claiming the budget
-    # independently.
-    #
-    # The default is conservative: work_mem is per operation AND per backend, so
-    # one materialize can allocate this value times the memory-hungry plan nodes
-    # (at most 2 for these shapes) times the backends running it (2, since
-    # max_parallel_workers_per_gather is 1). At 64MB that is 256MB per replica, so
-    # two replicas stay inside the default 2GB alongside shared_buffers (512MB) and
-    # maintenance_work_mem (128MB). Raise it only with checked headroom; lower it
-    # for a smaller DB container or more replicas.
-    #
-    # 0 disables the override (no SET LOCAL), since this process cannot read the
-    # cluster's work_mem and so cannot know whether a floor would preserve it.
-    # Positive values are applied as given.
+    # Divide this MB budget among worker slots. PostgreSQL allocates work_mem
+    # per sort or hash operation and per process. A clip can sort candidates,
+    # sort the intersections and hash the resulting geometries in one plan.
+    # Each worker replica claims its own budget, so check database memory
+    # before increasing the replica count. Zero leaves the cluster setting alone.
     analysis_materialize_work_mem_mb: int = Field(default=64, ge=0)
 
     # Terminal jobs (complete/failed/cancelled/fanned_out) older

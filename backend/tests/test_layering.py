@@ -1461,7 +1461,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Central settings and boot-validation debt, including the service-credential
     # http allowlist and the upload size limits; split by configuration domain before
     # raising further.
-    "backend/app/core/config.py": 1561,
+    "backend/app/core/config.py": 1541,
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
@@ -1514,7 +1514,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
-    "backend/app/processing/analysis/tasks.py": 1465,
+    "backend/app/processing/analysis/tasks.py": 1442,
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
