@@ -261,32 +261,28 @@ class TestTheConflictMessage:
     exist.
     """
 
+    @staticmethod
+    def _failure(name):
+        class UniqueViolation(Exception):
+            sqlstate = "23505"
+            constraint_name = name
+
+        return IntegrityError("INSERT", {}, UniqueViolation())
+
     def test_the_primary_index_gets_its_own_wording(self) -> None:
-        detail = _distribution_conflict_detail(
-            IntegrityError(
-                "INSERT",
-                {},
-                Exception(
-                    "duplicate key value violates unique constraint "
-                    '"uq_record_distribution_primary"'
-                ),
-            )
-        )
+        detail = _distribution_conflict_detail(self._failure(_INDEX_NAME))
         assert "primary" in detail
         assert "retry" in detail
 
-    def test_the_four_column_constraint_keeps_the_old_wording(self) -> None:
-        detail = _distribution_conflict_detail(
-            IntegrityError(
-                "INSERT",
-                {},
-                Exception(
-                    "duplicate key value violates unique constraint "
-                    '"uq_record_distribution"'
-                ),
-            )
-        )
-        assert detail == "Duplicate distribution (same record, type, and format)"
+    def test_duplicate_message_names_all_four_fields(self) -> None:
+        detail = _distribution_conflict_detail(self._failure("uq_record_distribution"))
+        assert detail == "Duplicate distribution (same record, type, format, and URL)"
+
+    def test_unrelated_failure_is_not_a_duplicate(self) -> None:
+        error = self._failure("uq_record_distribution_other")
+        with pytest.raises(IntegrityError) as raised:
+            _distribution_conflict_detail(error)
+        assert raised.value is error
 
 
 class TestTheDatabaseInvariant:

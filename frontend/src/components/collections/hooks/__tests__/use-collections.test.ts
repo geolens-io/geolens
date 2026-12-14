@@ -24,6 +24,7 @@ import {
   getCollectionDatasets,
   createCollection,
   deleteCollection,
+  type CollectionFilters,
 } from '@/api/collections';
 
 const mockListCollections = vi.mocked(listCollections);
@@ -49,6 +50,22 @@ describe('useCollections', () => {
     expect(mockListCollections).toHaveBeenCalledWith({ skip: 0, limit: 50 });
   });
 
+  it('fetches a new page when the search or order changes', async () => {
+    mockListCollections.mockResolvedValue({ collections: [], total: 0 });
+    const { rerender } = renderHook(
+      ({ search, sort_dir }: { search: string; sort_dir: 'asc' | 'desc' }) =>
+        useCollections(0, 20, { search, sort_by: 'name', sort_dir }),
+      { initialProps: { search: 'Transit', sort_dir: 'asc' } },
+    );
+    await waitFor(() => expect(mockListCollections).toHaveBeenCalledTimes(1));
+    rerender({ search: 'Rivers', sort_dir: 'asc' });
+    await waitFor(() => expect(mockListCollections).toHaveBeenCalledTimes(2));
+    rerender({ search: 'Rivers', sort_dir: 'desc' });
+    await waitFor(() => expect(mockListCollections).toHaveBeenLastCalledWith({
+      skip: 0, limit: 20, search: 'Rivers', sort_by: 'name', sort_dir: 'desc',
+    }));
+  });
+
   it('passes skip and limit parameters', async () => {
     mockListCollections.mockResolvedValueOnce({ items: [], total: 0 } as never);
 
@@ -57,6 +74,26 @@ describe('useCollections', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockListCollections).toHaveBeenCalledWith({ skip: 10, limit: 25 });
   });
+
+  it.each<CollectionFilters>([{ search: 'Rivers' }, { sort_dir: 'desc' }])(
+    'does not reuse a previous total when filters change to %o',
+    async (change) => {
+      const initialFilters: CollectionFilters = { search: 'Transit', sort_by: 'name', sort_dir: 'asc' };
+      mockListCollections
+        .mockResolvedValueOnce({ collections: [], total: 41 })
+        .mockImplementationOnce(() => new Promise(() => {}));
+      const { result, rerender } = renderHook(
+        (filters: CollectionFilters) => useCollections(0, 20, filters),
+        { initialProps: initialFilters },
+      );
+      await waitFor(() => expect(result.current.data?.total).toBe(41));
+
+      rerender({ ...initialFilters, ...change });
+
+      expect(result.current.isLoading).toBe(true);
+      expect(result.current.data).toBeUndefined();
+    },
+  );
 });
 
 describe('useCollection', () => {

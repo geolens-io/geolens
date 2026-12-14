@@ -12,6 +12,7 @@ Requirements:
 import asyncio
 import uuid
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -732,6 +733,58 @@ class TestKeywords:
 
 
 class TestDistributions:
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "api",
+            "download",
+            "ogcService",
+            "webApp",
+            "offlineAccess",
+            "ogc_features",
+            "vector_tiles",
+            "ogc_wms",
+            "ogc_wfs",
+            "unknown",
+        ],
+    )
+    async def test_distribution_types(
+        self, client, admin_auth_header, test_db_session, kind
+    ):
+        admin = await get_user_id(test_db_session, "admin")
+        ds = await create_dataset(test_db_session, created_by=admin)
+        base = f"/records/{ds.record_id}/distributions/"
+        body = {
+            "format": "json",
+            "url": "https://example.org/a",
+            "distribution_type": kind,
+        }
+        created = await client.post(base, json=body, headers=admin_auth_header)
+        other = await client.post(
+            base,
+            json={**body, "url": "https://example.org/b", "distribution_type": "api"},
+            headers=admin_auth_header,
+        )
+        assert other.status_code == 201
+        changed = await client.patch(
+            f"{base}{other.json()['id']}/",
+            json={"distribution_type": kind},
+            headers=admin_auth_header,
+        )
+        if kind == "unknown":
+            for result in (created, changed):
+                assert result.status_code == 422
+                assert "body.distribution_type" in result.json()["detail"]
+        else:
+            expected = "ogcService" if kind in {"ogc_wms", "ogc_wfs"} else kind
+            assert created.status_code == 201
+            assert changed.status_code == 200
+            assert (
+                created.json()["distribution_type"]
+                == changed.json()["distribution_type"]
+                == expected
+            )
+
     async def test_list_distributions_auto_generated(
         self,
         client: AsyncClient,
@@ -992,7 +1045,7 @@ class TestDistributions:
         resp = await client.post(
             f"/records/{fake_id}/distributions/",
             json={
-                "distribution_type": "manual",
+                "distribution_type": "api",
                 "format": "json",
                 "url": "https://example.com",
             },
@@ -1026,6 +1079,21 @@ class TestDistributions:
             headers=admin_auth_header,
         )
         assert resp2.status_code == 409
+        assert "url" in resp2.json()["detail"].lower()
+        base = f"/records/{ds.record_id}/distributions/"
+        other = await client.post(
+            base,
+            headers=admin_auth_header,
+            json={**payload, "url": "https://example.com/b"},
+        )
+        assert other.status_code == 201
+        clash = await client.patch(
+            f"{base}{other.json()['id']}/",
+            headers=admin_auth_header,
+            json={"url": payload["url"]},
+        )
+        assert clash.status_code == 409
+        assert clash.json()["detail"] == resp2.json()["detail"]
 
     async def test_generate_distributions_idempotent(
         self,

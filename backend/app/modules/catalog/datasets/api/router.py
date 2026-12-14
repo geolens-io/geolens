@@ -613,9 +613,9 @@ async def update_dataset_metadata(
         if tile_cache is not None:
             await tile_cache.invalidate_table(dataset.table_name)
     await defer_metadata_embedding(meta, dataset.record_id, dataset_id)
+    await invalidate_catalog_cache()
     await db.refresh(dataset)
     await db.refresh(dataset.record)
-    await invalidate_catalog_cache()
 
     actors_by_id = await _load_actor_identities(
         db,

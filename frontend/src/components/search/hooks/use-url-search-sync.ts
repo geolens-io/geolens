@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchStore } from '@/stores/search-store';
 
 // The search workspace lives at the root path.
@@ -31,12 +31,14 @@ function writeAddress() {
  * Two-way sync between the search store and URL search params.
  * On mount: restores store state from URL params, then writes the address
  * from the store, so a search the store kept across a navigation shows in it.
- * On store change: pushes state to URL via replaceState.
+ * Returns true until the initial URL filters are available in the store.
  */
 export function useUrlSearchSync() {
   const isRestoringRef = useRef(false);
+  const [pending, setPending] = useState(() => !!window.location.search);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!pending) return;
     const params = new URLSearchParams(window.location.search);
     const parsed: Record<string, string> = {};
     const keywordsList: string[] = [];
@@ -60,10 +62,11 @@ export function useUrlSearchSync() {
         isRestoringRef.current = false;
       });
     }
-    writeAddress();
-  }, []);
+    setPending(false);
+  }, [pending]);
 
   useEffect(() => {
+    writeAddress();
     const unsub = useSearchStore.subscribe(() => {
       if (isRestoringRef.current) return;
       writeAddress();
@@ -71,4 +74,6 @@ export function useUrlSearchSync() {
 
     return unsub;
   }, []);
+
+  return pending;
 }

@@ -125,15 +125,8 @@ class Record(Base):
                 "lower(catalog.immutable_unaccent(coalesce(summary, '')))": "gin_trgm_ops"
             },
         ),
-        # Functional GIN on the simple-regconfig tsvector for non-English
-        # search; migration 0001_baseline is the DDL source of truth,
-        # declared here so alembic check doesn't propose dropping it.
-        #
-        # The text() must byte-match what SQLAlchemy *reflects* for this
-        # index (what autogenerate compares) -- NOT pg_get_indexdef output
-        # and NOT the migration's raw SQL; they differ in canonicalization.
-        # To regenerate: run `alembic check` and copy the expression from the
-        # diff error. No postgresql_ops -- this index has no operator class.
+        # Expression indexes must match SQLAlchemy's reflected form for
+        # Alembic's drift check. PostgreSQL prints different parentheses.
         Index(
             "ix_records_simple_search_vector",
             text(
@@ -632,6 +625,10 @@ class Dataset(Base):
 
 class RecordContact(Base):
     __tablename__ = "record_contacts"
+    _CONTACT = (
+        "(COALESCE(name, ''::text) || ' '::text) || COALESCE(organization, ''::text)"
+    )
+    _NORMALIZED = f"lower(catalog.immutable_unaccent({_CONTACT}))"
     __table_args__ = (
         CheckConstraint(
             "role IN ('resourceProvider', 'custodian', 'owner', 'user', 'distributor', "
@@ -640,16 +637,19 @@ class RecordContact(Base):
             "'mediator', 'rightsHolder', 'contributor', 'funder', 'stakeholder')",
             name="chk_contact_role",
         ),
-        # Functional GIN over (name, organization) tsvector for FTS; mirrors
-        # the literal CREATE INDEX in the baseline migration.
         Index(
-            "ix_record_contacts_fts",
+            "ix_record_contacts_search_vector",
             text(
-                "to_tsvector('english'::regconfig, "
-                "(COALESCE(name, ''::text) || ' '::text) || "
-                "COALESCE(organization, ''::text))"
+                f"(to_tsvector('english'::regconfig, {_CONTACT}) || "
+                f"to_tsvector('simple'::regconfig, {_CONTACT}))"
             ),
             postgresql_using="gin",
+        ),
+        Index(
+            "ix_record_contacts_trgm",
+            text(_NORMALIZED),
+            postgresql_using="gin",
+            postgresql_ops={_NORMALIZED: "gin_trgm_ops"},
         ),
         {"schema": "catalog"},
     )
@@ -682,14 +682,14 @@ class RecordKeyword(Base):
             "'product', 'project', 'service', 'subTopicCategory', 'taxon')",
             name="chk_keyword_type",
         ),
-        # Functional GIN for keyword full-text lookup
         Index(
-            "ix_record_keywords_fts",
-            text("to_tsvector('english'::regconfig, keyword)"),
+            "ix_record_keywords_search_vector",
+            text(
+                "(to_tsvector('english'::regconfig, keyword) || "
+                "to_tsvector('simple'::regconfig, keyword))"
+            ),
             postgresql_using="gin",
         ),
-        # Trigram GIN added in migration 0010 — declared on the model
-        # so alembic check sees it; the migration is the source of truth.
         Index(
             "ix_record_keywords_keyword_trgm",
             text("lower(catalog.immutable_unaccent(keyword))"),

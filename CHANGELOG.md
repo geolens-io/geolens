@@ -29,6 +29,11 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Catalog text search uses indexes for keyword and contact matches. Paging
+  and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
+  so the same keywords, organizations and SRIDs stay in the list.
+- Semantic search stops counting compatible embeddings at 5,001 to decide
+  when to use the approximate search window. The result totals are unchanged.
 - Row retention pauses when PostgreSQL replaces a dataset's table or date
   column outside GeoLens, even if the new column has the same name and type.
   Managed re-uploads verify the original column before transferring a rule.
@@ -55,6 +60,19 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The Collections page can find and sort collections beyond the first 200.
+  `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
+  and returns the matching total. The API still lists new collections first
+  by default.
+- Sending `"description": null` in a collection PATCH clears the description
+  and records the change in the audit log. Renaming a collection to an
+  existing name returns HTTP 409.
+- A collection's date range stays open when a visible dataset is ongoing.
+- Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
+  `ogcService` on create and update. Unsupported types return HTTP 422.
+  Duplicate errors now name all four matching fields, including the URL.
+- Collection and metadata edits can refresh the catalog cache with one
+  database connection.
 - A missing or emptied staging volume can no longer displace the last backup
   with files. Backups also fail if the archive lacks a local file the catalog
   references. They keep the remaining files in a partial archive for

@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.search.router import _COLLECTION_META_CACHE
 
+from tests.conftest import truncate_catalog_tables
 from tests.factories import create_dataset, get_user_id
 
 
@@ -144,7 +145,8 @@ async def test_collection_has_spatial_extent(client: AsyncClient, test_db_sessio
 
 @pytest.mark.anyio
 async def test_collection_has_temporal_extent(client: AsyncClient, test_db_session):
-    """Collection temporal extent spans min start to max end across datasets."""
+    """A closed collection spans the earliest start to the latest end."""
+    await truncate_catalog_tables(test_db_session)
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     await _create_dataset(
@@ -170,10 +172,7 @@ async def test_collection_has_temporal_extent(client: AsyncClient, test_db_sessi
     interval = data["extent"]["temporal"]["interval"]
     assert isinstance(interval, list)
     assert len(interval) >= 1
-    # Aggregated interval must encompass both datasets' ranges
-    # (other datasets in the DB may widen the range further)
-    assert interval[0][0] <= "2019-06-01T00:00:00Z"
-    assert interval[0][1] >= "2023-03-15T23:59:59Z"
+    assert interval == [["2019-06-01T00:00:00Z", "2023-03-15T23:59:59Z"]]
 
 
 # ---------------------------------------------------------------------------
@@ -351,22 +350,23 @@ async def test_collection_temporal_open_ended(client: AsyncClient, test_db_sessi
     await _create_dataset(
         session,
         created_by=admin_id,
-        name="Open Temporal DS",
+        name="Closed Temporal DS",
         data_vintage_start=date(2020, 1, 1),
+        data_vintage_end=date(2020, 12, 31),
+    )
+    await _create_dataset(
+        session,
+        created_by=admin_id,
+        name="Open Temporal DS",
+        data_vintage_start=date(2024, 1, 1),
         data_vintage_end=None,
     )
 
     resp = await client.get("/collections/datasets")
     assert resp.status_code == 200
-    data = resp.json()
-    if "extent" in data and "temporal" in data["extent"]:
-        interval = data["extent"]["temporal"]["interval"]
-        # The end bound is null or a date-time string
-        # Since other test datasets may contribute an end date,
-        # just verify the structure is valid
-        assert isinstance(interval, list)
-        assert len(interval) >= 1
-        assert len(interval[0]) == 2
+    interval = resp.json()["extent"]["temporal"]["interval"]
+    assert interval[0][0] <= "2020-01-01T00:00:00Z"
+    assert interval[0][1] is None
 
 
 # ---------------------------------------------------------------------------

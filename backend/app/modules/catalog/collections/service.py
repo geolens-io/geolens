@@ -19,6 +19,8 @@ from sqlalchemy.orm import joinedload
 
 from app.core.geo import rollup_bbox, rollup_bbox_columns
 from app.core.identity import Identity
+from app.core.temporal import rollup_temporal_columns
+from app.core.text import escape_ilike
 from app.modules.catalog.authorization import (
     apply_visibility_filter,
     get_user_roles,
@@ -36,6 +38,7 @@ from app.platform.catalog_locks import bounded_row_lock
 
 logger = structlog.stdlib.get_logger(__name__)
 
+_UNSET = object()
 _COLLECTION_BUSY = "Another change to this collection is in progress. Retry shortly."
 # How long all the stamps after one delete request may wait, together: the
 # request answers after them.
@@ -64,15 +67,17 @@ async def update_collection(
     collection_id: uuid.UUID,
     *,
     name: str | None = None,
-    description: str | None = None,
+    description: str | None | object = _UNSET,
 ) -> Collection:
-    """Update non-None fields. Raise ValueError if not found. Does NOT commit.
+    """Update supplied fields. An explicit null clears the description.
 
     Caller owns the commit boundary so the update batches with the audit-log
     write in the same transaction.
     """
     result = await session.execute(
-        select(Collection).where(Collection.id == collection_id)
+        select(Collection)
+        .where(Collection.id == collection_id)
+        .execution_options(populate_existing=True)
     )
     collection = result.scalar_one_or_none()
     if collection is None:
@@ -80,7 +85,7 @@ async def update_collection(
 
     if name is not None:
         collection.name = name
-    if description is not None:
+    if description is not _UNSET:
         collection.description = description
 
     await session.flush()
@@ -216,25 +221,30 @@ async def list_collections(
     session: AsyncSession,
     skip: int = 0,
     limit: int = 50,
+    *,
+    search: str | None = None,
+    sort_by: str = "created_at",
+    sort_dir: str = "desc",
 ) -> tuple[list[Collection], int]:
-    """Paginated list of all collections ordered by created_at desc.
-
-    Returns (collections, total_count).
-    """
-    count_stmt = select(func.count()).select_from(Collection)
-    total_result = await session.execute(count_stmt)
-    total_count = total_result.scalar_one()
-
-    stmt = (
-        select(Collection)
-        .order_by(Collection.created_at.desc(), Collection.id.desc())
-        .offset(skip)
-        .limit(limit)
+    """Return a stable page and the total number of matching collections."""
+    stmt = select(Collection)
+    if search:
+        stmt = stmt.where(
+            Collection.name.ilike(f"%{escape_ilike(search)}%", escape="\\")
+        )
+    total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+    column = {
+        "created_at": Collection.created_at,
+        "updated_at": Collection.updated_at,
+        "name": func.lower(Collection.name),
+    }[sort_by]
+    order = (
+        (column, Collection.id)
+        if sort_dir == "asc"
+        else (column.desc(), Collection.id.desc())
     )
-    result = await session.execute(stmt)
-    collections = list(result.scalars().all())
-
-    return collections, total_count
+    rows = await session.scalars(stmt.order_by(*order).offset(skip).limit(limit))
+    return list(rows), total
 
 
 async def add_datasets_to_collection(
@@ -447,8 +457,7 @@ async def batch_collection_extents(
         select(
             CollectionDataset.collection_id,
             *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-            func.min(Record.temporal_start).label("temporal_start"),
-            func.max(Record.temporal_end).label("temporal_end"),
+            *rollup_temporal_columns(Record.temporal_start, Record.temporal_end),
         )
         .select_from(Dataset)
         .join(CollectionDataset, CollectionDataset.dataset_id == Dataset.id)

@@ -3069,7 +3069,7 @@ export type CollectionUpdate = {
     /**
      * Description
      *
-     * Updated description
+     * Omit to keep the description or send null to clear it
      */
     description?: string | null;
 };
@@ -5622,9 +5622,9 @@ export type DistributionCreate = {
     /**
      * Distribution Type
      *
-     * e.g. download, api, ogc_wms, ogc_wfs
+     * ogc_wms and ogc_wfs are accepted as aliases for ogcService.
      */
-    distribution_type: string;
+    distribution_type: 'download' | 'api' | 'ogcService' | 'ogc_features' | 'webApp' | 'offlineAccess' | 'vector_tiles' | 'ogc_wms' | 'ogc_wfs';
     /**
      * Format
      *
@@ -5738,7 +5738,7 @@ export type DistributionUpdate = {
     /**
      * Distribution Type
      */
-    distribution_type?: string | null;
+    distribution_type?: 'download' | 'api' | 'ogcService' | 'ogc_features' | 'webApp' | 'offlineAccess' | 'vector_tiles' | 'ogc_wms' | 'ogc_wfs' | null;
     /**
      * Format
      */
@@ -20986,6 +20986,18 @@ export type ListCollectionsEndpointCatalogCollectionsGetData = {
          * Limit
          */
         limit?: number;
+        /**
+         * Search
+         */
+        search?: string | null;
+        /**
+         * Sort By
+         */
+        sort_by?: 'created_at' | 'updated_at' | 'name';
+        /**
+         * Sort Dir
+         */
+        sort_dir?: 'asc' | 'desc';
     };
     url: '/catalog/collections/';
 };

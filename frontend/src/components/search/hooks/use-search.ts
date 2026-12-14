@@ -1,4 +1,5 @@
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { queryKeys } from '@/lib/query-keys';
 import { useShallow } from 'zustand/react/shallow';
 import { useSearchStore } from '@/stores/search-store';
@@ -29,16 +30,15 @@ export function useMapSearchResults() {
 }
 
 export function useFacets() {
-  const params = useSearchStore(useShallow((s) => s.toParams()));
-  // Exclude record_type and collection_id from facet params -- facets show counts for all types/collections
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { record_type, collection_id, ...facetParams } = params;
+  const facetParams = useSearchStore(useShallow((s) => s.toParams('facets')));
+  const epoch = useSearchStore((s) => s.resetEpoch);
+  const { i18n } = useTranslation('search');
 
   return useQuery({
-    queryKey: queryKeys.search.facets(facetParams),
+    queryKey: [...queryKeys.search.facets(facetParams), i18n.language, epoch],
     queryFn: ({ signal }) => fetchFacets(facetParams, { signal }),
     staleTime: 5 * 60_000,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => query?.queryKey.at(-1) === epoch ? previous : undefined,
   });
 }
 

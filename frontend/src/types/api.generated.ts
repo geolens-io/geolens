@@ -1399,7 +1399,7 @@ export interface paths {
         };
         /**
          * List collections
-         * @description List all collections with dataset_count and extent computed per-user.
+         * @description Match names by case-insensitive substring and count only visible members.
          */
         get: operations["list_collections_endpoint_catalog_collections__get"];
         put?: never;
@@ -9023,7 +9023,7 @@ export interface components {
             name?: string | null;
             /**
              * Description
-             * @description Updated description
+             * @description Omit to keep the description or send null to clear it
              */
             description?: string | null;
         };
@@ -10955,9 +10955,10 @@ export interface components {
         DistributionCreate: {
             /**
              * Distribution Type
-             * @description e.g. download, api, ogc_wms, ogc_wfs
+             * @description ogc_wms and ogc_wfs are accepted as aliases for ogcService.
+             * @enum {string}
              */
-            distribution_type: string;
+            distribution_type: "download" | "api" | "ogcService" | "ogc_features" | "webApp" | "offlineAccess" | "vector_tiles" | "ogc_wms" | "ogc_wfs";
             /**
              * Format
              * @description File or service format, e.g. GeoJSON, SHP, WMS
@@ -11033,7 +11034,7 @@ export interface components {
         /** DistributionUpdate */
         DistributionUpdate: {
             /** Distribution Type */
-            distribution_type?: string | null;
+            distribution_type?: ("download" | "api" | "ogcService" | "ogc_features" | "webApp" | "offlineAccess" | "vector_tiles" | "ogc_wms" | "ogc_wfs") | null;
             /** Format */
             format?: string | null;
             /** Url */
@@ -26260,6 +26261,9 @@ export interface operations {
             query?: {
                 skip?: number;
                 limit?: number;
+                search?: string | null;
+                sort_by?: "created_at" | "updated_at" | "name";
+                sort_dir?: "asc" | "desc";
             };
             header?: never;
             path?: never;

@@ -103,6 +103,19 @@ def sqlstate(exc: DBAPIError) -> str | None:
     return str(code) if code else None
 
 
+def unique_constraint_name(exc: DBAPIError) -> str | None:
+    """Return the violated unique constraint from driver diagnostics."""
+    if sqlstate(exc) != "23505":
+        return None
+    # SQLAlchemy's asyncpg adapter keeps the original exception as its cause.
+    orig = exc.orig
+    return (
+        getattr(orig, "constraint_name", None)
+        or getattr(getattr(orig, "__cause__", None), "constraint_name", None)
+        or getattr(getattr(orig, "diag", None), "constraint_name", None)
+    )
+
+
 QUERY_CANCELED = "57014"
 
 

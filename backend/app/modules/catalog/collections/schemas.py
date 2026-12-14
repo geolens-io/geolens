@@ -31,7 +31,9 @@ class CollectionUpdate(BaseModel):
         default=None, min_length=1, max_length=255, description="Updated display name"
     )
     description: str | None = Field(
-        default=None, max_length=2000, description="Updated description"
+        default=None,
+        max_length=2000,
+        description="Omit to keep the description or send null to clear it",
     )
 
     @field_validator("name", "description", mode="before")

@@ -1,4 +1,7 @@
-import { renderHook, waitFor } from '@/test/test-utils';
+import i18n from 'i18next';
+import { fallbackLng, supportedLngs } from '@/i18n/config';
+import { changeTestLanguage } from '@/test/i18n';
+import { act, renderHook, waitFor } from '@/test/test-utils';
 import { vi } from 'vitest';
 
 vi.mock('@/api/search', async (importOriginal) => {
@@ -48,6 +51,53 @@ describe('useFacets', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useSearchStore.setState(initialState, true);
+  });
+
+  it('reuses fresh facets across result-only changes and refreshes for filters and identity', async () => {
+    mockFetchFacets.mockResolvedValue({} as never);
+    const state = useSearchStore.getState();
+    const filters = {
+      q: 'marsh', geometry: '{"type":"Point","coordinates":[0,0]}', spatial_predicate: 'within',
+      geometry_type: 'Point', keywords: 'coast,water', srid: '4326', source_organization: 'Agency',
+      datetime: '2024-01-01/..', exclude_synthetic: 'false',
+    };
+    state.restoreParams(filters);
+    const { result } = renderHook(() => useFacets());
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockFetchFacets.mock.calls[0][0]).toEqual(filters);
+
+    act(() => state.setPage(20));
+    act(() => state.setSortBy('title'));
+    act(() => useSearchStore.setState({
+      limit: 50, record_type: 'vector_dataset', collection_id: 'other',
+      date_from: '2024-01-01', date_to: '2024-03-01',
+      vintage_start: '2023-01-01', vintage_end: '2023-12-31',
+    }));
+    expect(mockFetchFacets).toHaveBeenCalledTimes(1);
+
+    act(() => state.setFilter('srid', '3857'));
+    await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(2));
+    expect(mockFetchFacets.mock.calls[1][0]).toEqual({ ...filters, srid: '3857' });
+    act(() => state.setFilter('exclude_synthetic', true));
+    await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(3));
+    act(() => state.resetFilters());
+    await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(4));
+    act(() => state.clearIdentityScopedFilters());
+    await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(5));
+  });
+
+  it('refreshes the same facet filters on a language change', async () => {
+    mockFetchFacets.mockResolvedValue({} as never);
+    const { result, unmount } = renderHook(() => useFacets());
+    const language = supportedLngs.find((lng) => lng === i18n.language) ?? fallbackLng;
+    try {
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      await act(() => changeTestLanguage(language === 'fr' ? 'en' : 'fr'));
+      await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(2));
+    } finally {
+      unmount();
+      await changeTestLanguage(language);
+    }
   });
 
   it('passes the query signal to the facet fetcher', async () => {

@@ -16,6 +16,7 @@
  */
 
 import type { AggregateRequest } from '@/api/aggregate';
+import type { CollectionFilters } from '@/api/collections';
 import type { DatasetRowsSort } from '@/api/datasets';
 import type { MapBrowseParams } from '@/types/api';
 
@@ -119,7 +120,8 @@ export const queryKeys = {
 
   collections: {
     all: ['collections'] as const,
-    list: (skip: number, limit: number) => ['collections', skip, limit] as const,
+    list: (skip: number, limit: number, filters?: CollectionFilters) =>
+      ['collections', skip, limit, filters] as const,
     detailAll: ['collection'] as const,
     detail: (id: string) => ['collection', id] as const,
     datasets: (collectionId: string, skip: number, limit: number) =>

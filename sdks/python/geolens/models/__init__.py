@@ -367,9 +367,13 @@ from .discover_response import DiscoverResponse
 from .discovered_table import DiscoveredTable
 from .discovered_table_kind import DiscoveredTableKind
 from .distribution_create import DistributionCreate
+from .distribution_create_distribution_type import DistributionCreateDistributionType
 from .distribution_list_response import DistributionListResponse
 from .distribution_response import DistributionResponse
 from .distribution_update import DistributionUpdate
+from .distribution_update_distribution_type_type_0 import (
+    DistributionUpdateDistributionTypeType0,
+)
 from .download_token_response import DownloadTokenResponse
 from .dry_run_configuration_config_ops_dry_run_post_mode import (
     DryRunConfigurationConfigOpsDryRunPostMode,
@@ -637,6 +641,12 @@ from .list_audit_logs_admin_audit_logs_get_order import (
 )
 from .list_audit_logs_admin_audit_logs_get_sort import (
     ListAuditLogsAdminAuditLogsGetSort,
+)
+from .list_collections_endpoint_catalog_collections_get_sort_by import (
+    ListCollectionsEndpointCatalogCollectionsGetSortBy,
+)
+from .list_collections_endpoint_catalog_collections_get_sort_dir import (
+    ListCollectionsEndpointCatalogCollectionsGetSortDir,
 )
 from .list_features_datasets_dataset_id_features_get_geo_json_feature_collection import (
     ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollection,
@@ -1492,9 +1502,11 @@ __all__ = (
     "DiscoveredTableKind",
     "DiscoverResponse",
     "DistributionCreate",
+    "DistributionCreateDistributionType",
     "DistributionListResponse",
     "DistributionResponse",
     "DistributionUpdate",
+    "DistributionUpdateDistributionTypeType0",
     "DownloadTokenResponse",
     "DryRunConfigurationConfigOpsDryRunPostMode",
     "DryRunCreateFeatureDatasetsDatasetIdFeaturesDryRunPostGeoJSONFeatureCollectionDryRun",
@@ -1659,6 +1671,8 @@ __all__ = (
     "ListAdminJobsAdminJobsGetSort",
     "ListAuditLogsAdminAuditLogsGetOrder",
     "ListAuditLogsAdminAuditLogsGetSort",
+    "ListCollectionsEndpointCatalogCollectionsGetSortBy",
+    "ListCollectionsEndpointCatalogCollectionsGetSortDir",
     "ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollection",
     "ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollectionGeoJSONFeature",
     "ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollectionGeoJSONFeatureGeoJSONGeometry",

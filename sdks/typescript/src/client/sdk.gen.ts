@@ -1477,7 +1477,7 @@ export const getCapabilitiesCapabilitiesGet = <ThrowOnError extends boolean = fa
 /**
  * List collections
  *
- * List all collections with dataset_count and extent computed per-user.
+ * Match names by case-insensitive substring and count only visible members.
  */
 export const listCollectionsEndpointCatalogCollectionsGet = <ThrowOnError extends boolean = false>(options?: Options<ListCollectionsEndpointCatalogCollectionsGetData, ThrowOnError>): RequestResult<ListCollectionsEndpointCatalogCollectionsGetResponses, ListCollectionsEndpointCatalogCollectionsGetErrors, ThrowOnError> => (options?.client ?? client).get<ListCollectionsEndpointCatalogCollectionsGetResponses, ListCollectionsEndpointCatalogCollectionsGetErrors, ThrowOnError>({
     security: [
