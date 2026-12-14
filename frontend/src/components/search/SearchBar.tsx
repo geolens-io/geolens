@@ -1,6 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useId, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
 import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { searchDatasets } from '@/api/search';
+import { queryKeys } from '@/lib/query-keys';
 import { Input } from '@/components/ui/input';
 import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useResetOnEpoch } from '@/hooks/use-reset-on-epoch';
@@ -26,10 +30,21 @@ export function SearchBar({ mode = 'hero', className }: SearchBarProps) {
   // live when `entry.value` was produced.
   const [entry, setEntry] = useState(() => ({ value: query, epoch: resetEpoch }));
   const [showTypeahead, setShowTypeahead] = useState(false);
-  const [activeDescendant, setActiveDescendant] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const debouncedEntry = useDebouncedValue(entry, 300);
-  const blurTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const typeaheadId = useId();
+  const showSuggestions = showTypeahead && entry.value.length >= 2;
+  const ready = showSuggestions && debouncedEntry.value === entry.value && debouncedEntry.epoch === resetEpoch;
+  const { data, error } = useQuery({
+    queryKey: queryKeys.typeahead.results(debouncedEntry.value),
+    queryFn: () => searchDatasets({ q: debouncedEntry.value, limit: '5' }),
+    enabled: ready,
+    staleTime: 10_000,
+  });
+  const results = ready && !error ? data?.features ?? [] : [];
+  const expanded = results.length > 0;
+  const active = results[activeIndex];
 
   useEffect(() => {
     // Rejects a result typed under a no-longer-current identity; the reset
@@ -53,22 +68,20 @@ export function SearchBar({ mode = 'hero', className }: SearchBarProps) {
     const state = useSearchStore.getState();
     setEntry({ value: state.q, epoch: state.resetEpoch });
     setShowTypeahead(false);
-    setActiveDescendant(null);
+    setActiveIndex(-1);
   }, []);
   useResetOnEpoch(resetEpoch, resetOnIdentityChange);
 
-  useEffect(() => {
-    return () => {
-      if (blurTimeoutRef.current) clearTimeout(blurTimeoutRef.current);
-    };
-  }, []);
-
-  const typeaheadId = 'search-typeahead-listbox';
   const isCompact = mode === 'compact';
   const closeTypeahead = () => {
     setShowTypeahead(false);
-    setActiveDescendant(null);
+    setActiveIndex(-1);
   };
+
+  function selectResult(id: string) {
+    closeTypeahead();
+    navigate(`/datasets/${id}`);
+  }
 
   return (
     <div
@@ -85,29 +98,35 @@ export function SearchBar({ mode = 'hero', className }: SearchBarProps) {
         )}
       />
       <Input
-        ref={inputRef}
         role="combobox"
-        aria-expanded={showTypeahead}
+        aria-expanded={expanded}
         aria-haspopup="listbox"
         aria-autocomplete="list"
         aria-label={t('placeholder')}
-        aria-controls={showTypeahead ? typeaheadId : undefined}
-        aria-activedescendant={showTypeahead ? activeDescendant ?? undefined : undefined}
+        aria-controls={expanded ? typeaheadId : undefined}
+        aria-activedescendant={active ? `${typeaheadId}-${activeIndex}` : undefined}
         value={entry.value}
         onChange={(e) => {
           setEntry({ value: e.target.value, epoch: useSearchStore.getState().resetEpoch });
-          if (e.target.value.length >= 2) {
-            setShowTypeahead(true);
-          } else {
-            setShowTypeahead(false);
+          setActiveIndex(-1);
+          setShowTypeahead(e.target.value.length >= 2);
+        }}
+        onFocus={() => setShowTypeahead(entry.value.length >= 2)}
+        onBlur={closeTypeahead}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && showTypeahead) {
+            e.preventDefault();
+            closeTypeahead();
+          } else if (expanded && e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActiveIndex(activeIndex < results.length - 1 ? activeIndex + 1 : 0);
+          } else if (expanded && e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActiveIndex(active && activeIndex > 0 ? activeIndex - 1 : results.length - 1);
+          } else if (active && e.key === 'Enter') {
+            e.preventDefault();
+            selectResult(active.id);
           }
-        }}
-        onFocus={() => {
-          if (entry.value.length >= 2) setShowTypeahead(true);
-        }}
-        onBlur={() => {
-          // The delay lets a click on a typeahead result fire first.
-          blurTimeoutRef.current = setTimeout(closeTypeahead, 200);
         }}
         placeholder={t('placeholder')}
         className={cn(
@@ -133,13 +152,15 @@ export function SearchBar({ mode = 'hero', className }: SearchBarProps) {
           <X className="size-4" />
         </button>
       )}
-      {showTypeahead && (
+      {showSuggestions && (
         <SearchTypeahead
-          query={entry.value}
-          inputRef={inputRef}
           listboxId={typeaheadId}
-          onActiveDescendantChange={setActiveDescendant}
-          onClose={closeTypeahead}
+          results={results}
+          activeIndex={activeIndex}
+          onActivate={setActiveIndex}
+          onSelect={selectResult}
+          failed={ready && !!error}
+          loading={!ready || (!data && !error)}
         />
       )}
     </div>

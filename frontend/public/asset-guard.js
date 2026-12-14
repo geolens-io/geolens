@@ -6,6 +6,29 @@
 // window in sync with src/lib/stale-asset-reload.ts (the same guard for
 // lazy route chunks).
 (function () {
+  // The entry module depends on the English bundle, so even i18next can be
+  // unavailable. These labels mirror common.errors.loadFailed and actions.retry.
+  function offerRetry() {
+    var placeholder = document.querySelector('#root > #no-script');
+    if (!placeholder) return;
+    var labels = {
+      en: ['Failed to load', 'Try again'],
+      de: ['Laden fehlgeschlagen', 'Erneut versuchen'],
+      es: ['Error al cargar', 'Reintentar'],
+      fr: ['Échec du chargement', 'Réessayer'],
+      zh: ['加载失败', '重试'],
+    };
+    var text = labels[document.documentElement.lang] || labels.en;
+    var message = document.createElement('p');
+    message.setAttribute('role', 'alert');
+    message.textContent = text[0];
+    var retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = text[1];
+    retry.addEventListener('click', function () { window.location.reload(); });
+    placeholder.replaceWith(message, retry);
+  }
+
   window.addEventListener(
     'error',
     function (e) {
@@ -15,6 +38,13 @@
       if (tag !== 'SCRIPT' && tag !== 'LINK') return;
       var url = el.src || el.href || '';
       if (url.indexOf('/assets/') === -1) return;
+      if (tag === 'SCRIPT') {
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', offerRetry, { once: true });
+        } else {
+          offerRetry();
+        }
+      }
       // The reload has to stay INSIDE the try. sessionStorage throws in a
       // storage-denied context (a sandboxed iframe without allow-same-origin has
       // an opaque origin, so reading the property raises SecurityError).

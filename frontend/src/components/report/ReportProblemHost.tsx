@@ -1,7 +1,7 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LifeBuoy } from 'lucide-react';
 import { countDistinctFailures, useReportDialog, useReportEntries } from '@/lib/report';
-import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ReportProblemWizard } from './ReportProblemWizard';
@@ -20,6 +20,7 @@ import { ReportProblemWizard } from './ReportProblemWizard';
  * someone.
  */
 export function ReportProblemHost() {
+  const statusId = useId();
   const entries = useReportEntries();
   const { t } = useTranslation('report');
   const open = useReportDialog((s) => s.open);
@@ -34,33 +35,34 @@ export function ReportProblemHost() {
 
   return (
     <>
+      <span id={statusId} role="status" aria-atomic="true" className="sr-only">
+        {hasErrors && t('button.errors', { count: errorCount })}
+      </span>
       {/* Floating button: only present when something is captured, so the idle
           UI footprint is zero and a real problem still surfaces proactively. */}
       {hasErrors && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={t('button.ariaWithCount', { count: errorCount })}
-              onClick={() => setOpen(true)}
-              className={cn(
-                // bottom-10 (not bottom-4) clears the MapLibre attribution bar
-                // that hugs the bottom-right corner of every map view.
-                // The map builder sets the variable to move the button onto its tool
-                // rail. A shorter window has no room there under the rail's own
-                // buttons, so the button keeps its corner.
-                'fixed bottom-10 right-4 [@media(min-height:32rem)]:right-[var(--report-button-right,1rem)] z-40 inline-flex size-10 items-center justify-center rounded-full border border-destructive/50 bg-background/90 text-destructive shadow-sm backdrop-blur transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              )}
+            <span
+              // Clear map attribution and move onto the builder rail only when it has room.
+              className="fixed bottom-10 right-4 [@media(min-height:32rem)]:right-[var(--report-button-right,1rem)] z-40 inline-flex"
             >
-              <LifeBuoy className="size-5" aria-hidden />
+              <button
+                type="button"
+                aria-label={t('button.aria')}
+                aria-describedby={statusId}
+                onClick={() => setOpen(true)}
+                className="inline-flex size-10 items-center justify-center rounded-full border border-destructive/50 bg-background/90 text-destructive shadow-sm backdrop-blur transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <LifeBuoy className="size-5" aria-hidden />
+              </button>
               <span
-                aria-live="polite"
-                aria-atomic="true"
-                className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-2xs font-semibold leading-none text-destructive-foreground"
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-2xs font-semibold leading-none text-destructive-foreground"
               >
                 {badge}
               </span>
-            </button>
+            </span>
           </TooltipTrigger>
           <TooltipContent side="left">{t('button.tooltip')}</TooltipContent>
         </Tooltip>

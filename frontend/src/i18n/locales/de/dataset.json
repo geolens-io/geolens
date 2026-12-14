@@ -105,7 +105,7 @@
   },
   "header": {
     "more": "Mehr",
-    "moreActions": "Weitere Aktionen",
+    "moreActions": "Mehr Aktionen",
     "subtitle": {
       "updated": "Aktualisiert: {{date}}",
       "type": "Typ: {{type}}"

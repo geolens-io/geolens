@@ -1,3 +1,5 @@
+import userEvent from '@testing-library/user-event';
+import { changeTestLanguage } from '@/test/i18n';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent } from '@/test/test-utils';
 import { ReportProblemHost } from '../ReportProblemHost';
@@ -68,15 +70,15 @@ describe('ReportProblemHost', () => {
     render(<ReportProblemHost />);
     pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
     const button = await screen.findByRole('button', { name: /report a problem/i });
-    expect(button).toHaveClass('[@media(min-height:32rem)]:right-[var(--report-button-right,1rem)]');
+    expect(button.parentElement).toHaveClass('[@media(min-height:32rem)]:right-[var(--report-button-right,1rem)]');
   });
 
   it('keeps its corner in a window too short for the builder rail to hold it', async () => {
     render(<ReportProblemHost />);
     pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
     const button = await screen.findByRole('button', { name: /report a problem/i });
-    expect(button).toHaveClass('right-4');
-    expect(button).not.toHaveClass('right-[var(--report-button-right,1rem)]');
+    expect(button.parentElement).toHaveClass('right-4');
+    expect(button.parentElement).not.toHaveClass('right-[var(--report-button-right,1rem)]');
   });
 
   it('opens the wizard from the floating button', async () => {
@@ -85,6 +87,18 @@ describe('ReportProblemHost', () => {
     pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
     fireEvent.click(await screen.findByRole('button', { name: /report a problem/i }));
     expect(await screen.findByText('What happened?')).toBeInTheDocument();
+  });
+
+  it('opens the report dialog from the keyboard after a map failure', async () => {
+    const user = userEvent.setup();
+    render(<ReportProblemHost />);
+    act(() => pushReportEntry({ severity: 'error', source: 'maplibre', message: 'Failed to load tiles' }));
+    await user.tab();
+    const button = screen.getByRole('button', { name: 'Report a problem' });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAccessibleDescription('1 error detected');
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog')).toBeVisible();
   });
 
   it('opens the wizard via the shared store (user-menu entry point) with no errors', async () => {
@@ -136,4 +150,27 @@ describe('ReportProblemHost', () => {
 
     expect(reopenedDraft()).toHaveValue('The map went blank');
   });
+});
+
+it.each([
+  ['en', 'Report a problem', '1 error detected', '2 errors detected', '10 errors detected'],
+  ['es', 'Informar de un problema', '1 error detectado', '2 errores detectados', '10 errores detectados'],
+  ['fr', 'Signaler un problème', '1 erreur détectée', '2 erreurs détectées', '10 erreurs détectées'],
+  ['de', 'Ein Problem melden', '1 Fehler erkannt', '2 Fehler erkannt', '10 Fehler erkannt'],
+  ['zh', '报告问题', '检测到 1 个错误', '检测到 2 个错误', '检测到 10 个错误'],
+] as const)('announces distinct failures in %s even past the badge cap', async (lng, action, one, two, ten) => {
+  await changeTestLanguage(lng);
+  render(<ReportProblemHost />);
+  const status = screen.getByRole('status');
+  let count = 0;
+  for (const [total, badge, description] of [[1, '1', one], [2, '2', two], [10, '9+', ten]] as const) {
+    act(() => {
+      while (count < total) {
+        pushReportEntry({ severity: 'error', source: 'maplibre', message: `Missing tile ${++count}` });
+      }
+    });
+    expect(screen.getByText(badge)).toBeVisible();
+    expect(status).toHaveTextContent(description);
+    expect(screen.getByRole('button', { name: action })).toHaveAccessibleDescription(description);
+  }
 });

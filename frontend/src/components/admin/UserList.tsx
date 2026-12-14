@@ -68,6 +68,7 @@ import { SortableColumnHeader, type SortDirection } from './SortableColumnHeader
 import { DataTableSearch } from './DataTableSearch';
 import { DataTableSkeleton } from './DataTableSkeleton';
 import { FilterSelect } from './FilterSelect';
+import { roleLabel } from './role-label';
 import { RoleSelect } from './RoleSelect';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { EmptyState } from '@/components/layout/EmptyState';
@@ -397,7 +398,7 @@ export function UserList() {
                       <div className="flex gap-1">
                         {user.roles.map((role) => (
                           <Badge key={role} variant="secondary" className="text-xs">
-                            {role}
+                            {roleLabel(t, role)}
                           </Badge>
                         ))}
                       </div>
@@ -419,7 +420,7 @@ export function UserList() {
                           {formatBytes(user.quota_usage.bytes_used)}
                           {' / '}
                           {user.quota_usage.storage_cap === 0
-                            ? 'unlimited'
+                            ? t('common:settings.storage.unlimited')
                             : formatBytes(user.quota_usage.storage_cap)}
                         </>
                       )}

@@ -86,7 +86,7 @@ describe('UserEditDialog lifecycle state', () => {
   });
 
   it('keeps self role and status read-only while allowing email updates', async () => {
-    const self = { ...user, roles: ['admin'] };
+    const self = { ...user, roles: ['admin', 'custom.role'] };
     useAuthStore.setState({ user: self });
     const mutateAsync = vi.fn().mockResolvedValue(undefined);
     vi.mocked(useUpdateUser).mockReturnValue({
@@ -99,7 +99,7 @@ describe('UserEditDialog lifecycle state', () => {
 
     expect(screen.queryByRole('combobox', { name: 'Role' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Status' })).not.toBeInTheDocument();
-    expect(screen.getByText('admin')).toBeInTheDocument();
+    expect(screen.getByText('Admin, custom.role')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Email' }), {

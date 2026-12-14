@@ -66,11 +66,16 @@ function detectInitialLanguage() {
 }
 
 async function buildInitialResources(translations: Resource) {
-  const initialLanguage = detectInitialLanguage();
+  let initialLanguage = detectInitialLanguage();
   // The bundled resources are frozen. Keep the store extensible for locale switches.
   const initialResources: Resource = { ...resources };
   if (initialLanguage !== fallbackLng) {
-    initialResources[initialLanguage] = await loadLocaleResources(initialLanguage);
+    try {
+      initialResources[initialLanguage] = await loadLocaleResources(initialLanguage);
+    } catch {
+      // Leave the preference intact so the next page load retries the requested language.
+      initialLanguage = fallbackLng;
+    }
   }
   for (const [lng, bundles] of Object.entries(translations)) {
     // The default namespace also marks a core locale as loaded on language change.

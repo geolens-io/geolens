@@ -1,3 +1,7 @@
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { supportedLngs } from '@/i18n/config';
+import { loadLocaleResources } from '@/i18n/resources';
 // public/asset-guard.js ships in the shell as a plain <script>, so
 // nothing imports it and no other test covers it. Under an opaque origin
 // `sessionStorage` THROWS, and reloading from the catch would bypass the latch
@@ -116,4 +120,22 @@ describe('asset-guard.js', () => {
       restore();
     }
   });
+});
+
+it.each(supportedLngs)('offers a keyboard retry in %s when the entry module cannot load', async (lng) => {
+  const user = userEvent.setup();
+  document.documentElement.lang = lng;
+  document.body.innerHTML = '<div id="root"><div id="no-script"></div></div>';
+  failAsset('/assets/i18n-en-abc.js');
+  failAsset();
+  expect(reload).toHaveBeenCalledTimes(1);
+  const { common } = await loadLocaleResources(lng);
+  const labels = common.actions as { retry: string };
+  const errors = common.errors as { loadFailed: string };
+  expect(screen.getByRole('alert')).toHaveTextContent(errors.loadFailed);
+  const retry = screen.getByRole('button', { name: labels.retry });
+  await user.tab();
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(reload).toHaveBeenCalledTimes(2);
 });

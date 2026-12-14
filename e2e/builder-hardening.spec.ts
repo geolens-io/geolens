@@ -201,6 +201,15 @@ test.describe('Builder residual-risk hardening', () => {
       await page.goto(`/maps/${mapId}`);
       await waitForBuilder(page);
       await expect(page.locator('text=Something went wrong')).toHaveCount(0);
+      const grip = page.getByTestId('basemap-drag-handle');
+      await expect(grip).toBeVisible();
+      const box = await grip.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(24);
+      expect(box?.height).toBeGreaterThanOrEqual(24);
+      // Check that neither neighboring control intercepts the edges of the grip.
+      for (const x of [1, 23]) {
+        await grip.click({ trial: true, position: { x, y: 12 } });
+      }
       assertConsoleClean(gate);
     } finally {
       await deleteMap(request, mapId);

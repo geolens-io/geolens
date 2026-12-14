@@ -41,6 +41,14 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- If a language download fails, GeoLens opens in English and remembers your
+  choice. If the app itself cannot load, a retry button appears.
+- The admin user list now translates roles and unlimited storage. The German
+  dataset menu includes “Mehr” in its accessible name, and the problem reporter
+  announces the full error count even when the badge shows “9+”.
+- Catalog search announces empty suggestions and keeps keyboard focus in the
+  search box while you browse matches. Layer and basemap drag handles now have
+  a 24 by 24 pixel target.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

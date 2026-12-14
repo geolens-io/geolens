@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 // Shared 6-cell grid template for every stack row (StackRow, FolderGroupRow,
 // BasemapGroupRow). SublayerRow keeps its own 7-column variant (an extra
 // indicator/opacity cell).
-export const STACK_ROW_GRID = 'grid-cols-[16px_14px_22px_22px_1fr_22px]';
+export const STACK_ROW_GRID = 'grid-cols-[16px_24px_22px_22px_1fr_22px]';
 
 // Right-click (and Shift+F10 / ContextMenu key) on a stack row opens
 // its existing kebab menu, so row actions are reachable without discovering the
@@ -104,7 +104,7 @@ export function DragGripButton({
       data-testid={testId}
       {...(touchReveal ? { 'data-touch-reveal': '' } : {})}
       className={cn(
-        'flex items-center justify-center cursor-grab opacity-35 group-hover/row:opacity-70 text-muted-foreground',
+        'flex size-6 items-center justify-center cursor-grab opacity-35 group-hover/row:opacity-70 text-muted-foreground',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm active:cursor-grabbing',
         listenersSuppressed && 'cursor-not-allowed opacity-20',
         className,
