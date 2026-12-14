@@ -83,7 +83,17 @@ release_install_lock() {
   trap - EXIT
   # An interrupted up can leave a migration running after Compose exits.
   if [ "$install_starting" = true ]; then
-    warn "Keep $install_lock until you confirm the migration outcome. See RUNBOOK.md section 10."
+    warn "A migration may still be running. Keep $install_lock until you confirm the outcome."
+    warn "From $PROJECT_ROOT, use the same Compose project and database settings to check status."
+    # Older installs may omit COMPOSE_FILE. Read custom file lists from .env.
+    case "$COMPOSE_FILE" in
+      docker-compose.yml|docker-compose.prod.yml) status_file=" -f $COMPOSE_FILE" ;;
+      *) status_file="" ;;
+    esac
+    warn "  (unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory .$status_file ps -a migrate api worker)"
+    warn "A missing container is inconclusive. Ask the database operator to verify the migration has stopped. See RUNBOOK.md section 10."
+    warn "Only after confirming no installer, upgrade or migration is running, run this from the install directory."
+    warn "  rmdir backups/pre-upgrade/in-progress"
   else
     rmdir "$install_lock" || fail "Could not release $install_lock. See RUNBOOK.md section 10."
   fi

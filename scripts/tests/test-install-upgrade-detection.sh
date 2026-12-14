@@ -269,9 +269,24 @@ else bad "failed pull left a stale lock"; fi
 
 ( UP_RC=1 run_install "$dir" )
 if [ "$(cat "$dir/code.txt")" != 0 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
+   grep -Fq 'unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory . -f docker-compose.prod.yml ps -a migrate' "$dir/out.txt" &&
    grep -q 'RUNBOOK.md section 10' "$dir/out.txt"; then
-  ok "an uncertain stack launch keeps the migration lock"
-else bad "an uncertain stack launch released the lock"; fi
+  ok "an uncertain stack launch keeps the lock and points to the installed release"
+else bad "missing migration lock or release recovery instructions"; fi
+
+dir="$WORK/fresh source"
+make_install_dir "$dir" ""
+rm "$dir/.env"
+( UP_RC=7 run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" = 7 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
+   grep -Fq 'compose -f docker-compose.yml up -d' "$dir/docker.log" &&
+   grep -Fq "$dir/backups/pre-upgrade/in-progress" "$dir/out.txt" &&
+   grep -Fq 'docker compose --project-directory . -f docker-compose.yml ps -a migrate' "$dir/out.txt" &&
+   grep -Fq 'missing container' "$dir/out.txt" &&
+   grep -Fq 'Only after' "$dir/out.txt" &&
+   grep -Fq 'rmdir backups/pre-upgrade/in-progress' "$dir/out.txt"; then
+  ok "failed fresh startup explains how to check migration status and clear the lock safely"
+else bad "failed fresh startup lost the lock or its recovery instructions"; fi
 
 dir="$WORK/project identity"
 make_install_dir "$dir" "1.37.0"
@@ -285,6 +300,11 @@ if [ "$(cat "$dir/code.txt")" = 0 ] && [ "$(sort -u "$dir/projects.log" 2>/dev/n
    [ "$(cat "$dir/files.log")" = "$(printf '%s\n%s' "$files" "$files")" ]; then
   ok "subdirectory-first overrides use the installation root"
 else bad "the first file changed the Compose project"; fi
+( UP_RC=1 run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" != 0 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
+   grep -Fq 'unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory . ps -a migrate' "$dir/out.txt"; then
+  ok "recovery uses the full Compose file list in .env"
+else bad "recovery dropped a Compose override"; fi
 
 for writer in api worker; do
   dir="$WORK/unready-$writer"
