@@ -1,5 +1,6 @@
 """Prepare a pinned advisory review and publish verified structured results."""
 
+import hashlib
 import json
 import os
 import re
@@ -114,23 +115,68 @@ def request(event, labelled):
 
 
 def changed_lines(file):
-    line = None
-    added = set()
-    removed = 0
+    old = new = None
+    lines = {"LEFT": set(), "RIGHT": set()}
     for part in file.get("patch", "").split("\n"):
-        hunk = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", part)
+        hunk = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", part)
         if hunk:
-            line = int(hunk[1])
-        elif line is not None:
-            if part.startswith("+"):
-                added.add(line)
+            old, new = int(hunk[1]), int(hunk[2])
+        elif old is not None:
+            if part.startswith("-"):
+                lines["LEFT"].add(old)
+            elif part.startswith("+"):
+                lines["RIGHT"].add(new)
+            if part.startswith((" ", "-")):
+                old += 1
             if part.startswith((" ", "+")):
-                line += 1
-            elif part.startswith("-"):
-                removed += 1
-    if len(added) != file["additions"] or removed != file["deletions"]:
-        raise Skip("diff unavailable or truncated")
-    return added
+                new += 1
+    if (
+        len(lines["RIGHT"]) != file["additions"]
+        or len(lines["LEFT"]) != file["deletions"]
+        or not any(lines.values())
+    ):
+        raise Skip("diff unavailable, empty or truncated")
+    return lines
+
+
+def review_pages(files):
+    """Split only at line boundaries and keep each read within the tool budget."""
+    pages = {}
+    lines = []
+    size = 0
+
+    def finish():
+        if len(pages) >= 32:
+            raise Skip("diff exceeds 32 review pages")
+        text = "".join(lines)
+        page_id = hashlib.sha256(f"{len(pages)}:{text}".encode()).hexdigest()[:12]
+        pages[page_id] = text + f"Page ID: {page_id}\n"
+
+    for file in files:
+        changed_lines(file)
+        if len(file["filename"]) > 512:
+            raise Skip("path too long for an inline finding")
+        header = "File " + json.dumps(
+            {
+                k: file[k]
+                for k in ("filename", "previous_filename", "status")
+                if k in file
+            },
+            ensure_ascii=False,
+        )
+        for part in (header, *file["patch"].split("\n")):
+            length = len(part.encode())
+            if length > 1800:
+                raise Skip("diff line too long for review")
+            if len(lines) >= 400 or size + length + 1 > 16_000:
+                finish()
+                lines = []
+                size = 0
+            lines.append(part + "\n")
+            size += length + 1
+    if lines:
+        finish()
+    return pages
 
 
 def prepare(event, labelled):
@@ -150,32 +196,22 @@ def prepare(event, labelled):
         )
     ):
         raise Skip("diff empty or incomplete")
-    for file in files:
-        changed_lines(file)
+    pages = review_pages(files)
     context = {
         "base": base,
         "head": head,
         "title": live["title"],
-        "body": live["body"] if labelled else None,
-        "files": [
-            {
-                key: f[key]
-                for key in (
-                    "filename",
-                    "previous_filename",
-                    "status",
-                    "patch",
-                    "additions",
-                    "deletions",
-                )
-                if key in f
-            }
-            for f in files
-        ],
+        "body_excerpt": (live["body"] or "")[:1000] if labelled else None,
+        "pages": len(pages),
     }
     selected = model(files, os.getenv("MODEL_OVERRIDE"))
     Path("pr-context").mkdir()
-    Path("pr-context/review.json").write_text(json.dumps(context, ensure_ascii=False))
+    for index, text in enumerate(pages.values(), 1):
+        Path(f"pr-context/{index:02}.diff").write_text(text)
+    Path("pr-context/metadata.json").write_text(
+        json.dumps(context, ensure_ascii=False, indent=2)
+    )
+    Path(os.environ["RUNNER_TEMP"], "review-files.json").write_text(json.dumps(files))
     run = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     banner = f"{marker(head)}\nAdvisory review of {head} with `{selected}`. {reason} [Run log]({run})"
     current(pr)
@@ -202,15 +238,22 @@ def publish(pr, result, files, comment):
     for key in ("GH_TOKEN", "OAUTH_TOKEN"):
         if os.environ[key] in json.dumps(output, ensure_ascii=False):
             raise ValueError("workflow token in output")
+    if output.get("pages_read") != list(review_pages(files)):
+        raise Skip("review did not account for every diff page")
     allowed = {file["filename"]: changed_lines(file) for file in files}
     counts = Counter()
     comments = []
     for item in output["findings"]:
-        path, line, severity = item["path"], item["line"], item["severity"]
+        path, line, side, severity = (
+            item["path"],
+            item["line"],
+            item["side"],
+            item["severity"],
+        )
         if (
             severity not in ("P1", "P2", "P3")
             or type(line) is not int
-            or line not in allowed.get(path, set())
+            or line not in allowed.get(path, {}).get(side, set())
             or not item["body"].strip()
         ):
             raise ValueError("invalid review finding")
@@ -219,7 +262,7 @@ def publish(pr, result, files, comment):
             {
                 "path": path,
                 "line": line,
-                "side": "RIGHT",
+                "side": side,
                 "body": f"{severity} {clean(item['body'])}",
             }
         )
@@ -262,7 +305,9 @@ def main():
     else:
         pr = event["pull_request"]
         comment = api(f"issues/comments/{int(os.environ['COMMENT_ID'])}")
-        files = json.loads(Path("pr-context/review.json").read_text())["files"]
+        files = json.loads(
+            Path(os.environ["RUNNER_TEMP"], "review-files.json").read_text()
+        )
         publish(pr, os.environ["RESULT"], files, comment)
 
 

@@ -17,7 +17,7 @@ PR = {
     "draft": False,
     "state": "open",
     "user": {"id": 5, "type": "User"},
-    "base": {"sha": BASE, "ref": "main"},
+    "base": {"sha": BASE, "ref": "main", "repo": {"id": 2}},
     "head": {"sha": HEAD, "repo": {"id": 2}},
     "title": "test",
     "body": "",
@@ -44,8 +44,22 @@ COMMENT = {
     "body": advisory.marker(HEAD),
     "user": {"login": "github-actions[bot]"},
 }
-FINDING = {"path": "src/a", "line": 9, "severity": "P2", "body": "test @user"}
-RESULT = json.dumps({"findings": [FINDING]})
+FINDING = {
+    "path": "src/a",
+    "side": "RIGHT",
+    "line": 9,
+    "severity": "P2",
+    "body": "test @user",
+}
+
+
+def report(findings, file=FILE):
+    return json.dumps(
+        {"findings": findings, "pages_read": list(advisory.review_pages([file]))}
+    )
+
+
+RESULT = report([FINDING])
 
 
 @patch.dict(
@@ -117,6 +131,7 @@ class Advisory(unittest.TestCase):
         GITHUB_REPOSITORY="org/repo",
         GITHUB_RUN_ID="8",
         GITHUB_OUTPUT="output",
+        RUNNER_TEMP="temp",
         MODEL_OVERRIDE="",
     )
     @patch("advisory.Path")
@@ -126,7 +141,8 @@ class Advisory(unittest.TestCase):
     ):
         api.side_effect = [[], {"files": [FILE]}, PR, PR, COMMENT]
         advisory.prepare(EVENT, False)
-        context = json.loads(path.return_value.write_text.call_args.args[0])
+        context = json.loads(path.return_value.write_text.call_args_list[-2].args[0])
+        files = json.loads(path.return_value.write_text.call_args.args[0])
         self.assertEqual((context["base"], context["head"]), (BASE, HEAD))
         reservation = {**COMMENT, **api.call_args.kwargs["data"]}
         self.assertIn(HEAD, reservation["body"])
@@ -137,7 +153,7 @@ class Advisory(unittest.TestCase):
             ].args[0],
         )
         api.side_effect = [PR, {}, {"permission": "write"}, [reservation]]
-        advisory.publish(PR, '{"findings":[]}', context["files"], reservation)
+        advisory.publish(PR, report([]), files, reservation)
         self.assertIn(f"Clean at {HEAD}", api.call_args.kwargs["data"]["body"])
         with self.assertRaises(advisory.Skip):
             advisory.prepare(EVENT, True)
@@ -151,6 +167,7 @@ class Advisory(unittest.TestCase):
         GITHUB_REPOSITORY="org/repo",
         GITHUB_RUN_ID="8",
         GITHUB_OUTPUT="output",
+        RUNNER_TEMP="temp",
     )
     @patch("advisory.Path")
     @patch("advisory.api")
@@ -171,7 +188,7 @@ class Advisory(unittest.TestCase):
 
     @patch("advisory.api")
     def test_stale_results_never_rewrite_a_summary(self, api):
-        for result in (RESULT, '{"findings":[]}'):
+        for result in (RESULT, report([])):
             api.side_effect = [MOVED]
             with self.assertRaises(advisory.Skip):
                 advisory.publish(PR, result, [FILE], COMMENT)
@@ -183,6 +200,104 @@ class Advisory(unittest.TestCase):
             any(c.kwargs.get("method") == "PATCH" for c in api.call_args_list)
         )
 
+    @patch.dict(
+        os.environ,
+        RUNNER_TEMP="temp",
+        GITHUB_SERVER_URL="https://example.invalid",
+        GITHUB_REPOSITORY="org/repo",
+        GITHUB_RUN_ID="8",
+        GITHUB_OUTPUT="output",
+    )
+    @patch("advisory.Path")
+    @patch("advisory.api")
+    def test_large_hunk_has_readable_pages_and_incomplete_review_is_skipped(
+        self, api, path
+    ):
+        patch_lines = [f"+{n:04} " + "x" * 158 for n in range(1900)]
+        large = {
+            **FILE,
+            "patch": "@@ -0,0 +1,1900 @@\n" + "\n".join(patch_lines),
+            "additions": 1900,
+            "deletions": 0,
+        }
+        live = {**PR, "additions": 1900, "deletions": 0}
+        api.side_effect = [[], {"files": [large]}, live, live, COMMENT]
+        advisory.prepare(EVENT, False)
+        *diffs, metadata, validation = [
+            c.args[0] for c in path.return_value.write_text.call_args_list
+        ]
+        self.assertGreater(len(diffs), 1)
+        self.assertEqual(json.loads(metadata)["pages"], len(diffs))
+        self.assertEqual(json.loads(validation), [large])
+        self.assertTrue(
+            all(
+                len(page.encode()) < 16384 and len(page.splitlines()) <= 401
+                for page in diffs
+            )
+        )
+        self.assertEqual(
+            [
+                line
+                for page in diffs
+                for line in page.splitlines()
+                if line.startswith("+")
+            ],
+            patch_lines,
+        )
+        ids = [page.splitlines()[-1].removeprefix("Page ID: ") for page in diffs]
+        api.reset_mock()
+        api.side_effect = [live, {}] * 4
+        for partial in ([], ids[:-1], ids[::-1]):
+            with self.assertRaisesRegex(advisory.Skip, "page"):
+                advisory.publish(
+                    PR,
+                    json.dumps({"findings": [], "pages_read": partial}),
+                    [large],
+                    COMMENT,
+                )
+        api.assert_not_called()
+        advisory.publish(
+            PR, json.dumps({"findings": [], "pages_read": ids}), [large], COMMENT
+        )
+        self.assertIn(f"Clean at {HEAD}", api.call_args.kwargs["data"]["body"])
+
+    @patch("advisory.api")
+    def test_oversized_or_unreviewable_diff_does_not_reserve_budget(self, api):
+        for body, count in (
+            ("+" + "x" * 2000, 1),
+            ("\n".join(["+a"] * 13000), 13000),
+            (" context", 0),
+        ):
+            file = {
+                **FILE,
+                "patch": f"@@ -0,0 +1,{count} @@\n{body}",
+                "additions": count,
+                "deletions": 0,
+            }
+            live = {**PR, "additions": count, "deletions": 0}
+            api.side_effect = [[], {"files": [file]}, live]
+            with self.assertRaises(advisory.Skip):
+                advisory.prepare(EVENT, False)
+        self.assertTrue(all("data" not in c.kwargs for c in api.call_args_list))
+
+    @patch("advisory.api")
+    def test_deletions_use_old_line_coordinates(self, api):
+        deletion = {**FILE, "patch": "@@ -42,2 +42 @@\n same\n-guard()", "additions": 0}
+        mixed = {
+            **FILE,
+            "patch": "@@ -2 +2,2 @@\n ctx\n+add\n@@ -42,2 +43 @@\n same\n-guard()",
+        }
+        for file in (deletion, mixed):
+            finding = {**FINDING, "side": "LEFT", "line": 43}
+            api.side_effect = [PR, {}, PR, {}]
+            advisory.publish(PR, report([finding], file), [file], COMMENT)
+            comment = api.call_args_list[-3].kwargs["data"]["comments"][0]
+            self.assertEqual((comment["side"], comment["line"]), ("LEFT", 43))
+            with self.assertRaises(ValueError):
+                advisory.publish(
+                    PR, report([dict(finding, side="RIGHT")], file), [file], COMMENT
+                )
+
     @patch("advisory.api")
     def test_validation_and_commit_scoped_publication(self, api):
         for finding in (
@@ -190,9 +305,7 @@ class Advisory(unittest.TestCase):
             {**FINDING, "body": os.environ["GH_TOKEN"]},
         ):
             with self.assertRaises(ValueError):
-                advisory.publish(
-                    PR, json.dumps({"findings": [finding]}), [FILE], COMMENT
-                )
+                advisory.publish(PR, report([finding]), [FILE], COMMENT)
         api.assert_not_called()
         api.side_effect = [PR, {}, PR, {}]
         advisory.publish(PR, RESULT, [FILE], COMMENT)
@@ -223,7 +336,7 @@ def approval(head=HEAD, covered=HEAD):
     }
 
 
-def checks(head=HEAD, **changes):
+def checks(head=HEAD, number=1, **changes):
     return {
         "total_count": 1,
         "check_runs": [
@@ -231,6 +344,9 @@ def checks(head=HEAD, **changes):
                 "app": {"id": 8},
                 "name": "CodeRabbit",
                 "head_sha": head,
+                "pull_requests": [
+                    {"number": number, "base": PR["base"], "head": {"sha": head}}
+                ],
                 "status": "completed",
                 "id": 3,
                 "conclusion": "success",
@@ -280,6 +396,36 @@ class Evidence(unittest.TestCase):
         api.side_effect = [PR, COMPARE, [approval()], COMMITS, checks(), MOVED]
         with self.assertRaises(ValueError):
             evidence.replay(EVENT, {7}, 8)
+
+    @patch("evidence.api")
+    def test_check_requires_one_matching_pr_and_base(self, api):
+        for checked in (HEAD, EARLIER):
+            valid = checks(checked)["check_runs"][0]["pull_requests"][0]
+            for links in (
+                [],
+                None,
+                [dict(valid, number=42)],
+                [valid, dict(valid, number=42)],
+                [dict(valid, base=dict(PR["base"], ref="other"))],
+                [dict(valid, base=dict(PR["base"], sha=OTHER))],
+                [dict(valid, base=dict(PR["base"], repo={"id": 9}))],
+                [dict(valid, head={"sha": OTHER})],
+            ):
+                check = checks(checked, pull_requests=links)
+                if links is None:
+                    del check["check_runs"][0]["pull_requests"]
+                api.side_effect = ([{"status": "ahead"}] if checked != HEAD else []) + [
+                    check
+                ]
+                with (
+                    self.subTest(checked=checked, links=links),
+                    self.assertRaisesRegex(ValueError, "association"),
+                ):
+                    evidence.verify_check(PR, COMMITS, HEAD, checked, 8)
+        api.return_value = {"total_count": 1}
+        api.side_effect = None
+        with self.assertRaisesRegex(ValueError, "missing"):
+            evidence.verify_check(PR, COMMITS, HEAD, HEAD, 8)
 
     @patch("evidence.api")
     def test_prior_success_requires_covered_ancestor_on_this_pr(self, api):
@@ -357,7 +503,7 @@ class Evidence(unittest.TestCase):
             COMPARE,
             [approval(OTHER, OTHER)],
             [COMMITS[0], {**COMMITS[1], "sha": OTHER}],
-            checks(OTHER),
+            checks(OTHER, number=2),
             second,
         ]
         api.side_effect = reads + [queue]

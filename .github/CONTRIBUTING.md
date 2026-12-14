@@ -163,8 +163,10 @@ When enabled, automatic and label reviews share one $5 attempt per PR head.
 To review a fork or draft, someone with write access can add the `claude-review`
 label. To retry the same head, including after budget exhaustion, post
 `/claude-review <full-head-sha> <reason>` in a new comment and add the label
-yourself. Check the run summary for skips. Advisory findings never count as
-independent approval.
+yourself. Check the run summary for skips. The workflow skips incomplete
+patches, paths over 512 characters, lines over 1,800 bytes and diffs over
+32 pages. A review must account for every page before it can publish findings
+or a clean verdict. Advisory reviews never count as independent approval.
 
 ### Independent review pilot
 
@@ -185,6 +187,10 @@ Approval covers the whole diff from the merge base. Use the head for
 commit still in the PR, review the intervening changes and name that commit.
 Only Dependabot PRs with a confirmed author exclusion may use
 `coderabbit=dependabot-skip`. A new head needs a new approval.
+
+The check must identify this PR alone, with its current base and the checked
+commit. If GitHub omits the PR link, as it can for forks, the replay fails.
+A base change can also require a fresh check.
 
 Admins can set `REVIEWER_IDS` to comma-separated numeric GitHub user IDs of
 independent reviewers and `CODERABBIT_APP_ID` to the verified app ID. The

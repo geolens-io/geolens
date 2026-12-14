@@ -24,7 +24,7 @@ def verify_check(pr, commits, head, covered, app_id):
         require(comparison["status"] == "ahead", "unrelated prior review")
     checks = api(f"commits/{checked}/check-runs?check_name=CodeRabbit&app_id={app_id}")
     require(
-        checks["total_count"] == len(checks["check_runs"]) == 1,
+        checks.get("total_count") == len(checks.get("check_runs") or []) == 1,
         "missing or ambiguous check",
     )
     run = checks["check_runs"][0]
@@ -34,6 +34,18 @@ def verify_check(pr, commits, head, covered, app_id):
         and run["head_sha"] == checked
         and run["status"] == "completed",
         "unexpected check identity",
+    )
+    links = run.get("pull_requests") or []
+    require(len(links) == 1, "missing or ambiguous PR association")
+    link = links[0]
+    base = link.get("base") or {}
+    require(
+        link.get("number") == pr["number"]
+        and (link.get("head") or {}).get("sha") == checked
+        and base.get("ref") == pr["base"]["ref"]
+        and base.get("sha") == pr["base"]["sha"]
+        and (base.get("repo") or {}).get("id") == pr["base"]["repo"]["id"],
+        "check association differs from this PR or base",
     )
     if skipped:
         require(
