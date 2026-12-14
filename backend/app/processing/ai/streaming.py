@@ -146,7 +146,8 @@ class _ChatRound:
                 )
                 return
             self.log.info(
-                "Chat accounting complete", accounting_complete_ms=self.elapsed_ms()
+                "Chat accounting attempt finished",
+                accounting_complete_ms=self.elapsed_ms(),
             )
 
         # The SSE consumer can disconnect before the commit finishes.
