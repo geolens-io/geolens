@@ -63,13 +63,14 @@ Use the [verification matrix](../AGENTS.md#commands-and-verification) for every 
 make check-api   # Check API and database mounts and ports before a filtered run
 make test   # Full test suite (wraps the writable uv environment below)
 
-# Filtered runs need the same writable uv environment the Makefile uses — a bare
-# `pytest` fails against the container's read-only default uv cache. Tests are
-# mounted at /app/tests inside the container, so paths are tests/..., not backend/tests/...
-docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv \
-  uv run pytest -o cache_dir=/app/staging/.pytest_cache -v -k "<pattern>"    # Filter by test name pattern
-docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv \
-  uv run pytest -o cache_dir=/app/staging/.pytest_cache tests/test_auth.py   # Run a single test file
+# The API runs as appuser and mounts /tmp with noexec. Keep executable test
+# fixtures in the writable test environment. Tests live under /app/tests.
+docker compose exec --user appuser api env UV_CACHE_DIR=/app/staging/uv-cache \
+  UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv TMPDIR=/app/staging/geolens-api-test-venv \
+  uv run pytest -o cache_dir=/app/staging/.pytest_cache -v -k "<pattern>"
+docker compose exec --user appuser api env UV_CACHE_DIR=/app/staging/uv-cache \
+  UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv TMPDIR=/app/staging/geolens-api-test-venv \
+  uv run pytest -o cache_dir=/app/staging/.pytest_cache tests/test_auth.py
 ```
 
 For any change under `backend/`, also run `make backend-gates` on the host. It runs the structural tests for access control, URL fetching, locking and module layering, which need uv but no database.
