@@ -36,18 +36,55 @@ If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
 An unreadable archive fails that check.
 
-From your install directory:
+### Stage the upgrade helpers
+
+Before the first attempt on an older install, including 1.35 and 1.36,
+get a trusted copy of the release containing these instructions in a
+separate directory. Check that its upgrade script records `rollback.txt`.
+The installed helper does not update itself. Run the staged helper directly
+so the installer cannot delegate to the older copy. The current installer
+refuses to restart or hand off an upgrade while the lock or rollback record
+exists. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+if a previous attempt left either one behind.
+
+From the install directory, set `release_dir` to the absolute path of that
+separate release. Copy all three files together. The private directory must
+sit beside `scripts/` so that the helpers find the installation's `.env` and
+the release sync can replace `scripts/lib` without changing the staged copy.
 
 ```bash
-./scripts/upgrade.sh            # newest published release
-./scripts/upgrade.sh 1.2.4      # or an explicit target version
+helpers="$(mktemp -d "$PWD/.upgrade.XXXXXX")" &&
+  mkdir "$helpers/lib" &&
+  cp "${release_dir:?}/scripts/upgrade.sh" "$release_dir/scripts/restore.sh" "$helpers/" &&
+  cp "$release_dir/scripts/lib/common.sh" "$helpers/lib/" &&
+  chmod 700 "$helpers/upgrade.sh" "$helpers/restore.sh" &&
+  printf 'Staged helpers in %s\n' "$helpers"
 ```
+
+Continue only if the command prints the directory. Keep that path through
+all retries and any rollback. Set `helpers` to it again in a new shell.
+Set `target` to the exact version you want, without the leading `v`. For a
+bundled database run the following command.
+
+```bash
+"$helpers/upgrade.sh" "${target:?}"
+```
+
+For an external database, first follow the backup procedure below and pass
+`--external-db-backup-taken` to the same helper. If the installed scripts
+already match this release, you can use `./scripts/upgrade.sh` instead and
+set `helpers="$PWD/scripts"` for the rollback commands.
+
+Without a version, the script uses `curl` to look up the latest stable
+GitHub Release. If the lookup fails, pass a version you have verified.
+For an internal mirror, set `GEOLENS_REPO_URL` to its Git URL. The script
+then uses the mirror's highest `vX.Y.Z` tag unless you pass a version.
 
 In a git checkout the script first fetches the target release tag so the
 compose files and mounted scripts match it. If that fetch fails, the script
 stops before changing anything; retry once the network is back. To upgrade with
 the compose files, scripts and `db/postgresql.conf` already on disk instead, add
-`--keep-current-files` (`./scripts/upgrade.sh --keep-current-files 1.2.4`) and
+`--keep-current-files` (`"$helpers/upgrade.sh" --keep-current-files "$target"`) and
 review those files against the release afterwards.
 
 The script pulls the images while the app keeps serving, stops `api` and
@@ -57,12 +94,20 @@ migrations, pins the new `GEOLENS_VERSION` in `.env`, and starts the stack. Thos
 last steps are an outage. [RUNBOOK.md § 10](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 covers how long it lasts and what to do if the script dies part-way.
 
+Keep `backups/pre-upgrade/rollback.txt` and the original dump through all
+retries. The record identifies the source release and database revision.
+If the migration fails or Docker loses its exit status, the script leaves
+both writers stopped. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before retrying. After you verify the upgrade or rollback,
+[archive the record](RUNBOOK.md#close-the-upgrade) to close the upgrade.
+
 That dump reads only `POSTGRES_DB` in the bundled `db` container. When
 `MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE`, from your shell or
 `.env`, points the migration at another server or database, the script takes no
 dump and stops before changing anything. Stop `api` and `worker`, back that
 database up (or rely on your provider's point-in-time recovery), then rerun with
-`--external-db-backup-taken`; a rollback restores from that backup. The API
+`"$helpers/upgrade.sh" --external-db-backup-taken "$target"`. A rollback
+restores from that original backup. The API
 also migrates `DATABASE_URL_OVERRIDE` when it starts, unless
 `GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set, so the
 script stops when that names a different database from the migration URL. When
@@ -415,9 +460,8 @@ previews run without the limit.
 From 1.36, `scripts/restore.sh` restores into a new database and swaps it in
 only once the restore succeeds, keeping the database it replaced as
 `<db>_before_restore_<timestamp>`. A restore with that script needs free disk
-for a second copy of the database. `scripts/upgrade.sh` doesn't replace
-`restore.sh`, so an install upgraded with it keeps the `restore.sh` it already
-had; see Rollback.
+for a second copy of the database. The release sync leaves the installed
+`restore.sh` in place. Use the [staged copy](#stage-the-upgrade-helpers) for rollback.
 
 From 1.36, overlay authors: `EXTENSION_API_VERSION` is 29. `ProcessingPort` gains the
 required `manifest_publication_refusal`, `apply_manifest_maps` takes
@@ -474,13 +518,13 @@ stays held by another change past the request's lock wait.
 
 From 1.37, user names and emails are unique regardless of letter case.
 Migration 0113 adds four unique indexes on `catalog.users` and changes no
-account. 1.36 already refuses every write they refuse, so instances still on
-1.36 keep serving while it runs. Before 1.36, two sign-ups at the same moment
-could store names or emails that differ only in case, such as `Alice` and
-`alice`; neither account can sign in. When the migration finds such accounts it
-stops, lists them and changes nothing, and `scripts/upgrade.sh` starts 1.36
-again. Fix them as below, then run the upgrade again. You can check before you
-upgrade with the query in the next section.
+account. The 1.36 API already enforces these rules. Before 1.36, simultaneous
+sign-ups could store names or emails that differ only in case, such as
+`Alice` and `alice`. Neither account can sign in. The migration lists these
+accounts and stops without changing them. Earlier migrations may already
+have committed. Keep the writers stopped, fix the duplicates as
+described below and retry the same target version. You can check for
+duplicates before upgrading with the query in the next section.
 
 If you ran `configure-runtime-db-role.sh` before 1.37 on Amazon RDS with
 PostgreSQL 16 or later, the master user may still be a member of the runtime
@@ -551,7 +595,8 @@ SQL
 
 No rows means the upgrade won't stop for this. For each set, decide which
 account keeps the name, usually the one its person signs in with, and change
-the others:
+the others. Use SQL if the upgrade has already stopped the API. The admin
+page is an option when you check before upgrading.
 
 - **Email.** With 1.36 running, open the account on the admin Users page and
   give it a different email, or clear it. Or use SQL:
@@ -572,8 +617,8 @@ Run the query again until it returns no rows, then run the upgrade again.
 
 While the upgrade checks for these sets and builds the new indexes it locks
 the accounts table, so sign-ups and changes to accounts wait until it
-finishes. If it can't take the lock within five seconds it stops without
-changing anything; run it again when the deployment is quieter.
+finishes. If it can't take the lock within five seconds, this revision stops
+before it creates the indexes. Retry when the deployment is quieter.
 
 ## Check reader privileges on tenant sequences
 
@@ -648,6 +693,13 @@ rollback. An upgrade of an external database took no dump, and the script said
 so: in place of step 3, stop anything else that writes to that database and
 restore the backup you took before the upgrade, then carry on with step 4.
 
+Confirm the migration has stopped before removing containers or restoring
+data. Use the same [staged helpers](#stage-the-upgrade-helpers) as the upgrade.
+An older installed `scripts/restore.sh` can overwrite your live database.
+For the bundled database, use the original `dump=` filename from
+`backups/pre-upgrade/rollback.txt`. A newer `_retry_` snapshot may contain
+revisions the old release cannot read.
+
 Run these from the install directory with the Compose files the install uses
 (`-f` flags, or `COMPOSE_FILE` in `.env`). `--project-directory .` keeps Compose
 on the install's project when `COMPOSE_FILE` lists a file in another directory,
@@ -660,6 +712,7 @@ all of this.
 # 1. Set GEOLENS_VERSION in .env back to the version you upgraded from. Compose
 #    reads an exported value ahead of .env, so clear it in this shell.
 unset GEOLENS_VERSION
+unset COMPOSE_FILE  # use the complete file list in .env
 
 # 2. Remove the new release's migrate, api, worker and backup containers.
 #    restore.sh restarts api and worker, which starts any of them it finds
@@ -667,13 +720,19 @@ unset GEOLENS_VERSION
 #    forward. A scheduled backup during the restore would dump the upgraded
 #    database as the newest backup.
 docker compose --project-directory . rm -sf migrate api worker backup
+```
 
-# 3. Restore the dump the upgrade took. restore.sh validates it and restores it.
-#    The 1.36 script does that into a new database it swaps in, keeping the
-#    upgraded database; older ones restore over it (see below).
-./scripts/restore.sh backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump
+For step 3 on a bundled database, set `dump` to the original filename after
+`dump=` in `rollback.txt` and run the staged restore helper.
 
-# 4. Bring the previous version up.
+```bash
+"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"
+```
+
+For an external database, restore your own backup instead. Only after the
+restore succeeds, bring the previous version up in step 4.
+
+```bash
 docker compose --project-directory . up -d
 ```
 
@@ -702,11 +761,9 @@ data, drop it with the command `restore.sh` prints:
 docker compose --project-directory . exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
 ```
 
-`scripts/upgrade.sh` doesn't replace `restore.sh`, so an install upgraded with
-it rolls back with the `restore.sh` it already had. Before 1.36 that script
-restores over the upgraded database: it needs no second copy, keeps nothing and
-prints no `dropdb` command, and a failed restore leaves the database part old
-and part new.
+Before 1.36, `restore.sh` overwrites the database in place. A failed restore
+can leave a mix of old and new data. Use the staged helper for the swap and
+keep the original dump until you verify the previous release.
 
 If you downgrade the schema anyway, the downgrade of
 `0087_publish_api_keys` stops while any active API key has the Publish scope,

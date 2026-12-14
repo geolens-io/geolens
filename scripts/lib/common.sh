@@ -1740,18 +1740,31 @@ update_env_value() {
   mv "$tmp" .env || { rm -f "$tmp"; return 1; }
 }
 
-# Resolve the highest semver release tag (vX.Y.Z) from a remote, matching the
-# FULL refs/tags/<name> ref so a nested decoy tag (refs/tags/evil/v9.9.9) cannot
-# masquerade as a top-level release. Numeric semver sort (v1.10.0 > v1.9.0).
-# Prints the tag (with leading v) or empty. Mirrors the install.sh copy.
+# GitHub publishes the latest release only after verification. Ask for its
+# redirect without following it, so no JSON parser or API token is needed.
+# A mirror defines its own releases through top-level stable tags.
 resolve_latest_remote_tag() {
-  _url="$1"
-  git ls-remote --tags --refs "$_url" 2>/dev/null \
-    | awk '{print $2}' \
-    | grep -E '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-    | sed 's#^refs/tags/##' \
-    | sort -t. -k1.2,1n -k2,2n -k3,3n \
-    | tail -n 1
+  _repo=$(printf '%s' "${1%/}" | tr '[:upper:]' '[:lower:]')
+  case "${_repo%.git}" in
+    https://github.com/geolens-io/geolens|git@github.com:geolens-io/geolens|ssh://git@github.com/geolens-io/geolens)
+      _releases=https://github.com/geolens-io/geolens/releases
+      _location=$(curl -q -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$_releases/latest") || return 1
+      case "$_location" in
+        "$_releases"/tag/v*) _tag="${_location#"$_releases"/tag/}" ;;
+        *) return 1 ;;
+      esac
+      case "$_tag" in *[!v0-9.]*) return 1 ;; esac
+      printf '%s\n' "$_tag" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      ;;
+    *)
+      _tags=$(git ls-remote --tags --refs "$1" 2>/dev/null) || return 1
+      printf '%s\n' "$_tags" | awk '{print $2}' \
+        | grep -E '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+        | sed 's#^refs/tags/##' \
+        | sort -t. -k1.2,1n -k2,2n -k3,3n \
+        | tail -n 1
+      ;;
+  esac
 }
 
 # Compare two bare semver strings (no leading v). Prints "newer" if $1 > $2,
@@ -1799,6 +1812,43 @@ iso_to_epoch() {
   date -u -j -f '%Y-%m-%dT%H:%M:%S' "$_t" +%s 2>/dev/null || true
 }
 
+# config --services accounts for active profiles. Include stopped containers
+# but ignore one-off `compose run` jobs that share the service label.
+pending_services() {
+  # Older Compose v2 releases reject custom ps templates.
+  _ids=$(compose ps -aq) || {
+    warn "Could not enumerate Compose containers."
+    return 1
+  }
+  _rows=""
+  if [ -n "$_ids" ]; then
+    _rows=$(
+      set -f
+      # shellcheck disable=SC2086 # Pass each container ID as a separate argument.
+      docker inspect --type container --format \
+        '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|{{with .State.Health}}{{.Status}}{{end}}|{{.State.ExitCode}}|{{index .Config.Labels "com.docker.compose.oneoff"}}' -- $_ids
+    ) || {
+      warn "Could not inspect Compose containers."
+      return 1
+    }
+  fi
+  printf '%s\n' "$_rows" | SERVICES="$1" awk -F'|' '
+    BEGIN {
+      n = split(ENVIRON["SERVICES"], names, "\n")
+      for (j = 1; j <= n; j++) required[names[j]] = 1
+      required["migrate"] = required["api"] = required["worker"] = required["frontend"] = 1
+    }
+    !($1 in required) || tolower($5) == "true" { next }
+    {
+      seen[$1] = 1
+      if ($1 == "migrate" || $1 == "minio-setup") {
+        if ($2 != "exited" || $4 != "0") print $1 "|" $2 "|exit code " $4
+      } else if ($2 != "running" || $3 != "healthy") print
+    }
+    END { for (svc in required) if (!(svc in seen)) print svc "|missing" }
+  '
+}
+
 # Wait up to 90s for the stack to become healthy. The migrate one-shot must exit
 # 0; every healthcheck-having service must report (healthy). Surfaces the failing
 # service with a log tail on timeout/failure. Diverges from install.sh's inlined
@@ -1819,35 +1869,29 @@ iso_to_epoch() {
 # every verdict Docker could still be working on and fails the wait. The
 # tolerance math applies only while the live .State.Health.Status (read in the
 # same inspect) still says `starting`; a container that flipped to (un)healthy
-# between the compose ps snapshot and the inspect is judged by that verdict.
+# between the stack snapshot and the live check is judged by that verdict.
 # Anything (unhealthy), restarting, or exited non-zero fails; an unreadable
 # healthcheck config, StartedAt, or live status fails open (treated as
 # converging), matching this script's other best-effort probes.
 wait_for_healthy() {
   attempts=18
   sleep_s=5
+  expected=$(compose config --services) && [ -n "$expected" ] || {
+    warn "Could not determine which Compose services should be running."
+    return 1
+  }
   i=0
   while [ "$i" -lt "$attempts" ]; do
     i=$((i + 1))
-
-    migrate_cid=$(compose ps -aq migrate 2>/dev/null | head -n 1)
-    if [ -n "$migrate_cid" ]; then
-      migrate_state=$(docker inspect --format '{{.State.Status}}' "$migrate_cid" 2>/dev/null || printf '')
-      if [ "$migrate_state" = "exited" ]; then
-        migrate_exit=$(docker inspect --format '{{.State.ExitCode}}' "$migrate_cid" 2>/dev/null || printf '?')
-        if [ "$migrate_exit" != "0" ]; then
-          printf '\n' >&2
-          warn "migrate one-shot exited with code $migrate_exit. Last 30 log lines:"
-          compose logs --tail 30 migrate 2>&1 | sed 's/^/  /' >&2
-          return 1
-        fi
-      fi
-    fi
-
-    unhealthy=$(compose ps --format '{{.Service}}|{{.Status}}' 2>/dev/null | grep -v '|.*(healthy)' | grep -v '|Exited (0)' | grep -v '^$' || true)
-    if [ -z "$unhealthy" ]; then
+    remaining=$(pending_services "$expected") || return 1
+    if [ -z "$remaining" ]; then
       printf '\n'
       return 0
+    fi
+    if printf '%s\n' "$remaining" | grep -q '^migrate|exited|'; then
+      warn "Migration failed. Last 30 log lines:"
+      compose logs --tail 30 migrate 2>&1 | sed 's/^/  /' >&2
+      return 1
     fi
 
     if [ "$i" -eq 1 ]; then
@@ -1864,12 +1908,12 @@ wait_for_healthy() {
   # that is converging (an install whose first backup pg_dump outlasts 90s
   # hits this). Warn and succeed when only such services remain; anything
   # (unhealthy)/restarting/exited-nonzero is a real failure.
-  remaining=$(compose ps --format '{{.Service}}|{{.Status}}' 2>/dev/null | grep -v '|.*(healthy)' | grep -v '|Exited (0)' | grep -v '^$' || true)
+  remaining=$(pending_services "$expected") || return 1
   if [ -z "$remaining" ]; then
     printf '\n'
     return 0
   fi
-  broken=$(printf '%s\n' "$remaining" | grep -v '(health: starting)' || true)
+  broken=$(printf '%s\n' "$remaining" | grep -v '|running|starting|' || true)
   if [ -z "$broken" ]; then
     budget=$((attempts * sleep_s))
     # Verify each straggler is inside its healthcheck's declared tolerance
@@ -1895,7 +1939,7 @@ wait_for_healthy() {
     # healthcheck config.
     #
     # The `remaining` table is a snapshot: a probe can complete between
-    # that `compose ps` and this inspect and flip the container out of
+    # that snapshot and the live check and flip the container out of
     # `starting`. Read the live .State.Health.Status in the same inspect
     # and apply the tolerance math only while it still says `starting`: a
     # flip to `unhealthy` fails the service outright (Docker has ruled;

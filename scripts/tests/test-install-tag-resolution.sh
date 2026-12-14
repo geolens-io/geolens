@@ -34,11 +34,10 @@ g() {
 # case below runs the installer with a git wrapper that fails only `fetch`).
 REAL_GIT="$(command -v git)"
 
-# Fake `docker` so the installer's `docker compose version/up/ps` calls succeed
-# instantly (empty `ps` output => no unhealthy services => health gate passes).
+# Exercise the same service inventory for source and image installs.
 SHIM="$WORK/bin"
 mkdir -p "$SHIM"
-printf '#!/bin/sh\nexit 0\n' > "$SHIM/docker"
+cp "$SCRIPT_DIR/installer-docker.sh" "$SHIM/docker"
 chmod +x "$SHIM/docker"
 
 seed_common() {
@@ -254,6 +253,93 @@ else
   bad "fail-closed not honored (exit=$fc_code, INSTALL_DIR exists=$([ -e "$fc_dir/install" ] && echo yes || echo no))"
   sed 's/^/    # /' "$fc_dir/out.txt"
 fi
+
+# The official URL always resolves to a local fixture, including in a fresh
+# git init. A failed smoke left v1.38.0 on the remote without a release.
+OFFICIAL=https://github.com/geolens-io/geolens.git
+(
+  cd "$SRC2" || exit 1
+  cp docker-compose.yml docker-compose.prod.yml
+  echo VERIFIED > marker.txt
+  g add -A && g commit -qm published && g tag v1.37.0
+  echo FAILED > marker.txt
+  g add -A && g commit -qm failed && g tag v1.38.0 && g tag v1.39.0-rc.1
+)
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$SRC2.insteadOf" GIT_CONFIG_VALUE_0="$OFFICIAL" GIT_ALLOW_PROTOCOL=file
+cat > "$SHIM/curl" <<'CURL'
+#!/bin/sh
+case "$*" in *https://github.com/geolens-io/geolens/releases/latest*) ;; *) exit 1 ;; esac
+echo request >> requests
+echo "https://github.com/geolens-io/geolens/releases/tag/${PUBLISHED:-v1.37.0}"
+exit "${CURL_RC:-0}"
+CURL
+chmod +x "$SHIM/curl"
+run_installer official "$OFFICIAL"
+expect_exit0 official
+official="$WORK/run-official/install"
+if [ "$(marker_of official)" = VERIFIED ] && [ "$(cat "$WORK/run-official/requests")" = request ] &&
+   grep -qx 'GEOLENS_VERSION=1.37.0' "$official/.env" &&
+   grep -qx '1.37.0 compose -f docker-compose.prod.yml up -d' "$official/docker.log"; then
+  ok "official checkout and images use one published stable release"
+else bad "official installer selected the wrong release"; fi
+
+( PULL_RC=1 run_installer unavailable "$OFFICIAL" )
+expect_exit0 unavailable
+if [ "$(marker_of unavailable)" = VERIFIED ] &&
+   grep -qx '1.37.0 compose -f docker-compose.prod.yml pull --ignore-buildable' "$WORK/run-unavailable/install/docker.log" &&
+   grep -qx 'source compose -f docker-compose.yml up -d' "$WORK/run-unavailable/install/docker.log"; then
+  ok "failed image pull builds the same published checkout"
+else bad "failed image pull lost the verified release"; fi
+
+for scenario in offline prerelease; do
+  if [ "$scenario" = offline ]; then
+    ( CURL_RC=1 run_installer "$scenario" "$OFFICIAL" )
+  else
+    ( PUBLISHED=v1.39.0-rc.1 run_installer "$scenario" "$OFFICIAL" )
+  fi
+  if [ "$(cat "$WORK/run-$scenario/code.txt")" != 0 ] && [ ! -e "$WORK/run-$scenario/install" ]; then
+    ok "$scenario release metadata stops before checkout"
+  else bad "$scenario release lookup installed a fallback"; fi
+done
+
+( CURL_RC=1 run_installer explicit "$OFFICIAL" v1.38.0 )
+expect_exit0 explicit
+if [ "$(marker_of explicit)" = FAILED ] && [ ! -e "$WORK/run-explicit/requests" ]; then
+  ok "explicit ref bypasses latest release metadata"
+else bad "explicit tag override was ignored"; fi
+( CURL_RC=1 run_installer main "$OFFICIAL" main )
+expect_exit0 main
+if [ ! -e "$WORK/run-main/requests" ] && grep -qx 'source compose -f docker-compose.yml up -d' "$WORK/run-main/install/docker.log"; then
+  ok "an explicit branch remains a source build even at a tagged commit"
+else bad "branch install used a release tag"; fi
+
+# Exercise the actual upgrade entry point through the pull. Its failure must
+# stop the upgrade with the previous pin intact.
+mkdir -p "$official/scripts/lib"
+cp "$SCRIPT_DIR/../upgrade.sh" "$official/scripts/"
+cp "$SCRIPT_DIR/../lib/common.sh" "$official/scripts/lib/"
+for mode in default offline prerelease explicit; do
+  printf 'COMPOSE_FILE=docker-compose.prod.yml\nGEOLENS_VERSION=1.36.0\n' > "$official/.env"
+  : > "$official/docker.log"
+  : > "$official/requests"
+  set --
+  metadata_rc=0
+  published=v1.37.0
+  case "$mode" in
+    offline) metadata_rc=1 ;;
+    prerelease) published=v1.39.0-rc.1 ;;
+    explicit) metadata_rc=1; set -- 1.38.0 ;;
+  esac
+  rc=0
+  env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="$OFFICIAL" CURL_RC="$metadata_rc" PUBLISHED="$published" PULL_RC=1 \
+    sh "$official/scripts/upgrade.sh" "$@" </dev/null > "$official/upgrade.out" 2>&1 || rc=$?
+  if [ "$rc" = 0 ] || ! grep -qx 'GEOLENS_VERSION=1.36.0' "$official/.env"; then bad "$mode upgrade changed the pin"; continue; fi
+  case "$mode" in
+    default) grep -q '^1.37.0 .* pull ' "$official/docker.log" && [ "$(cat "$official/requests")" = request ] ;;
+    offline|prerelease) [ ! -s "$official/docker.log" ] && [ "$(cat "$official/requests")" = request ] ;;
+    explicit) grep -q '^1.38.0 .* pull ' "$official/docker.log" && [ ! -s "$official/requests" ] ;;
+  esac && ok "$mode upgrade respects release selection" || bad "$mode upgrade selected wrong target"
+done
 
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"

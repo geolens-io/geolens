@@ -193,14 +193,29 @@ bash scripts/install.sh
 
 | Variable | Purpose |
 |----------|---------|
-| `GEOLENS_REPO_URL` | Override the clone URL (default: `https://github.com/geolens-io/geolens.git`) |
+| `GEOLENS_REPO_URL` | Clone or fetch releases from a mirror. The default is `https://github.com/geolens-io/geolens.git`. |
 | `GEOLENS_INSTALL_DIR` | Directory to clone into when not already in a checkout (default: `geolens`) |
 | `GEOLENS_REF` | Install a specific ref instead of the latest release tag: a tag (e.g. `v1.2.0`) or a branch (e.g. `main`). Tags are checked out by their fully-qualified `refs/tags/` ref so a same-named branch cannot shadow them. |
 | `GEOLENS_ADMIN_USERNAME` | Skip the admin-username prompt with this value |
 | `GEOLENS_ADMIN_PASSWORD` | Skip the admin-password prompt with this value |
 
-Re-running the script is idempotent. Existing `.env` values (including a
-real `JWT_SECRET_KEY`) are preserved. Only missing or empty values are
+For the official repository, the installer uses `curl` to look up GitHub's
+latest published stable release. If the lookup fails, retry or set
+`GEOLENS_REF` to a tag or branch you trust. A fresh install can build that
+same checkout from source if the image pull fails.
+
+For a mirror, the installer selects the highest `vX.Y.Z` tag. Only mirror
+tags you have verified. A mirror with no stable tags installs its default
+branch from source.
+
+Re-running the installer keeps the version and Compose files saved in
+`.env`. If the image pull fails on an existing prebuilt install, the script
+stops. The installer also stops if it finds an open upgrade or a lock from
+an earlier run. Follow [the recovery steps](../RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before restarting. To change versions, [stage the upgrade helpers](../UPGRADING.md#stage-the-upgrade-helpers).
+
+The installer keeps existing `.env` values, including your
+`JWT_SECRET_KEY`. Only missing or empty values are
 populated, except `POSTGRES_PASSWORD`: it is generated only into a `.env` the
 script creates from the template. In an existing `.env` it is read the way
 Docker Compose reads it, with one difference: a reference to an unset variable
