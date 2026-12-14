@@ -7,6 +7,7 @@ import { runPreview } from './preview-gate';
 import { rethrowAsUploadRefusal, SERVICE_PREVIEW_TIMEOUT_MS } from './ingest';
 import { triggerDownload } from '@/lib/download';
 import { pushReportEntry, reportNetworkError } from '@/lib/report';
+import { captureReportSession } from '@/lib/report/session';
 import type {
   CreateDatasetRequest,
   DatasetOrigin,
@@ -512,6 +513,7 @@ export async function reuploadPresigned(
   datasetId: string,
   file: File,
 ): Promise<UploadResponse> {
+  const canReport = captureReportSession();
   // The presigned PUT URL is signed for this content type, and fetch sends no
   // Content-Type for a Blob whose type is empty, so both sides name it.
   const contentType = file.type || 'application/octet-stream';
@@ -533,6 +535,7 @@ export async function reuploadPresigned(
   }
 
   const etags = await uploadChunks(urls, file, part_size!, undefined, {
+    canReport,
     // Tell the backend to abort the multipart upload if a part comes back with
     // no ETag; otherwise S3 keeps it open, consuming storage, with nothing left
     // to complete it.
@@ -593,6 +596,7 @@ export async function commitFanOut(
   jobId: string,
   layers: { layer_name: string; title?: string }[],
 ): Promise<FanOutCommitResponse> {
+  const canReport = captureReportSession();
   // A direct apiFetch call rather than a TanStack mutation, so network and HTTP
   // failures are captured for the report buffer here.
   try {
@@ -605,7 +609,7 @@ export async function commitFanOut(
     // needs one entry per failed layer: it dedups on message text alone, which
     // would merge layers failing with identical text.
     for (const result of response.results) {
-      if (result.status === 'failed') {
+      if (result.status === 'failed' && canReport()) {
         pushReportEntry({
           severity: 'error',
           source: 'network',
@@ -616,6 +620,7 @@ export async function commitFanOut(
     }
     return response;
   } catch (err) {
+    if (!canReport()) throw err;
     if (err instanceof ApiError) {
       reportNetworkError({ status: err.status, url: '/ingest/commit-fan-out', detail: err.body ?? err.message });
     } else {

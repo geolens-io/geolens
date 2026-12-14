@@ -1,15 +1,19 @@
+import { onTestFinished } from 'vitest';
 import { lazy } from 'react';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, Route } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '@/api/client';
+import { wireAuthCacheReset } from '@/lib/auth-cache-reset';
+import { clearReportEntries, getReportEntries } from '@/lib/report';
 import { refreshAccessToken } from '@/api/auth';
 import { changeTestLanguage } from '@/test/i18n';
 import { preload } from '@/lib/route-preload';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDrawingStore } from '@/stores/drawing-store';
 import type { TokenResponse, UserResponse } from '@/types/api';
-import { startApp } from './start-app';
+import { createAppQueryClient, startApp } from './start-app';
 
 // Test setup has already initialized the default instance in English.
 vi.mock('i18next', async (importOriginal) => {
@@ -24,6 +28,78 @@ vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: () => <Outlet /> })
 vi.mock('@/components/layout/SiteBanner', () => ({ SiteBanner: () => null }));
 vi.mock('@/pages/LoginPage', () => ({ LoginPage: () => <h1>Sign in</h1> }));
 vi.mock('./index.css', () => ({}));
+
+describe('reports from the current session', () => {
+  const initial = useAuthStore.getState();
+
+  function setup() {
+    const client = createAppQueryClient();
+    const unsubscribe = wireAuthCacheReset(client);
+    onTestFinished(() => {
+      unsubscribe();
+      client.clear();
+      clearReportEntries();
+      useAuthStore.setState(initial, true);
+    });
+    useAuthStore.getState().setAuth('first', 'r', 900, null);
+    return client;
+  }
+
+  it.each(['logout', 'replacement'])('drops a late mutation failure after %s before profile load', async (change) => {
+    const client = setup();
+    const cache = client.getMutationCache();
+    const mutationKey = ['save'];
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    let fail!: (error: ApiError) => void;
+    const pending = cache.build(client, {
+      mutationKey,
+      mutationFn: () => new Promise<never>((_, reject) => {
+        fail = reject;
+        start();
+      }),
+    }).execute(undefined);
+    await started;
+
+    if (change === 'logout') useAuthStore.getState().logout();
+    else useAuthStore.getState().setAuth('second', 'r', 900, null);
+    const current = cache.build(client, {
+      mutationKey,
+      mutationFn: async () => {
+        if (change === 'replacement') useAuthStore.getState().setTokens('rotated', 'r', 900);
+        throw new ApiError('Failed', 500, 'current failure');
+      },
+    });
+    fail(new ApiError('Failed', 500, 'previous failure'));
+    await expect(pending).rejects.toThrow('Failed');
+    expect(getReportEntries()).toHaveLength(0);
+
+    await expect(current.execute(undefined)).rejects.toThrow('Failed');
+    if (change === 'replacement') useAuthStore.setState({ user: { id: 'second' } as UserResponse });
+    expect(getReportEntries().map((entry) => entry.detail)).toEqual(['current failure']);
+  });
+
+  it('ignores a failed query replaced under the same key before its error reaches the reporter', async () => {
+    const client = setup();
+    const queryKey = ['search'];
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'error') return;
+      unsubscribe();
+      useAuthStore.getState().setAuth('second', 'r', 900, null);
+      client.setQueryData(queryKey, []);
+    });
+    const request = (detail: string) => client.fetchQuery({
+      queryKey,
+      staleTime: 0,
+      retry: false,
+      queryFn: async () => { throw new ApiError('Failed', 500, detail); },
+    });
+    await expect(request('previous failure')).rejects.toThrow('Failed');
+    expect(getReportEntries()).toHaveLength(0);
+    await expect(request('current failure')).rejects.toThrow('Failed');
+    expect(getReportEntries().map((entry) => entry.detail)).toEqual(['current failure']);
+  });
+});
 
 it('restores a translated deep link once and clears the previous account before the next render', async () => {
   let finishRefresh!: (response: TokenResponse) => void;

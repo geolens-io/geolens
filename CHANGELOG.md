@@ -57,7 +57,8 @@ and releases use semantic versioning.
 
 - Screen readers announce search failures before the error count.
 - Signing out or switching accounts clears cached results and captured errors
-  even if the profile never loaded.
+  even if the profile never loaded. Late request and upload failures stay out
+  of the next session's problem reports.
 - A missing or emptied staging volume can no longer displace the last backup
   with files. Backups also fail if the archive lacks a local file the catalog
   references. They keep the remaining files in a partial archive for
