@@ -74,6 +74,10 @@ docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRO
 
 For any change under `backend/`, also run `make backend-gates` on the host. It runs the structural tests for access control, URL fetching, locking and module layering, which need uv but no database.
 
+In a linked worktree without a local `.env`, `make env-test`, `make check-test-db` and `make cli-test` use the primary checkout’s `.env` if available. Set `DEV_STACK_ROOT` to select a stack explicitly. The generated `.env.test` stays in the worktree. Move it aside before switching stacks.
+
+If you edit `.env.test`, use shell assignments. The database check resolves `$NAME` and `${NAME}` from earlier assignments or the exported environment. Single quotes keep dollar signs literal. The check rejects commands and complex shell expansions.
+
 Backend tests live under `backend/tests/` as a flat directory of `test_*.py` files (no `unit/` or `api/` subdirectories). Coverage thresholds are configured in `backend/pyproject.toml`.
 
 **Frontend:**

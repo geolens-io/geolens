@@ -31,13 +31,14 @@ def _load_compose(path):
 
 def test_test_cov_uses_writable_staging_data_file_and_cleanup(tmp_path):
     target_match = re.search(
-        r"(?m)^test-cov:\n(?P<recipe>(?:\t[^\n]*(?:\n|$))+)",
+        r"(?m)^test-cov: check-api\n(?P<recipe>(?:\t[^\n]*(?:\n|$))+)",
         MAKEFILE.read_text(encoding="utf-8"),
     )
     assert target_match is not None
     recipe = target_match.group("recipe")
     env_prefix, separator, _pytest_args = recipe.partition(" uv run pytest ")
 
+    assert env_prefix.startswith("\tdocker compose exec api env "), recipe
     assert separator, recipe
     coverage_match = re.search(r"\bCOVERAGE_FILE=(\S+)", env_prefix)
     assert coverage_match is not None, recipe

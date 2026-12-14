@@ -1,11 +1,11 @@
 #!/bin/sh
-# Run the local launchers in two synthetic checkouts, without Docker or a browser.
+# Run the local launchers in synthetic checkouts, without Docker or a browser.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tmp=$(cd "$tmp" && pwd -P)
-mkdir -p "$tmp/bin" "$tmp/site/scripts/lib" "$tmp/other"
+mkdir -p "$tmp/bin" "$tmp/site/scripts/lib" "$tmp/other" "$tmp/main/.git" "$tmp/site/cli" "$tmp/site/backend"
 cp "$root/Makefile" "$root/.env.test.example" "$tmp/site/"
 cp "$root/scripts/lib/common.sh" "$tmp/site/scripts/lib/"
 cp "$root/scripts/dev-test.py" "$tmp/site/scripts/"
@@ -13,6 +13,10 @@ cd "$tmp/site"
 
 cat > "$tmp/bin/git" <<'GIT'
 #!/bin/sh
+if [ "$*" = "rev-parse --path-format=absolute --git-common-dir" ]; then
+  echo "$FIXTURE/main/.git"
+  exit 0
+fi
 case "$PWD" in */other) echo abc111 ;; *) echo abc222 ;; esac
 GIT
 cat > "$tmp/bin/docker" <<'DOCKER'
@@ -22,7 +26,8 @@ args = sys.argv[1:]
 if args[:2] == ["context", "inspect"]:
     print(os.getenv("ENDPOINT", "unix:///var/run/docker.sock"))
 elif args[:3] == ["compose", "ps", "-q"]:
-    print(args[-1])
+    if os.path.isfile(".env"):
+        print(args[-1])
 elif args[0] == "inspect":
     service = args[-1]
     path, dest, port, host = {
@@ -32,6 +37,8 @@ elif args[0] == "inspect":
         "db": ("db/postgresql.conf", "/etc/postgresql/custom.conf", 5432, 15433),
     }[service]
     root = os.getcwd()
+    if service == "db" and root == os.path.join(os.environ["FIXTURE"], "main"):
+        host = 15435
     if os.getenv("WRONG") == service:
         root = os.path.join(os.environ["FIXTURE"], "other")
     mounts = [{"Type":"bind","Source":f"{root}/{path}","Destination":dest}]
@@ -55,6 +62,19 @@ printf '%s\n' "$*" > "$FIXTURE/args"
 exit "${EXIT_CODE:-0}"
 RUNNER
 cp "$tmp/bin/npm" "$tmp/bin/npx"
+cat > "$tmp/bin/uv" <<'UV'
+#!/bin/sh
+set -eu
+case "$PWD" in
+  */cli) touch "$FIXTURE/launched" ;;
+  */backend)
+    [ "$POSTGRES_USER" = shared_role ]
+    [ "$POSTGRES_PASSWORD" = "$SHARED_PW" ]
+    [ "$POSTGRES_PORT" = 15435 ]
+    touch "$FIXTURE/round-trip" ;;
+  *) exit 1 ;;
+esac
+UV
 chmod +x "$tmp/bin/"*
 pw=$(python3 -c 'import secrets; print(secrets.token_hex())')
 printf 'GEOLENS_ADMIN_USERNAME="test user"\nGEOLENS_ADMIN_PASSWORD="%s"\nPOSTGRES_PASSWORD=%s\n' "$pw" "$pw" > .env
@@ -66,11 +86,13 @@ FRONTEND_PORT=18180
 IGNORED=$(touch sourced)
 ENV
 cp .env "$tmp/other/"
+shared_pw=$(python3 -c 'import secrets; print(secrets.token_hex())')
+printf 'POSTGRES_USER=shared_role\nPOSTGRES_PASSWORD=%s\nDB_PORT=15435\n' "$shared_pw" > "$tmp/main/.env"
 run() {
   rm -f "$tmp/launched"
   rc=0
-  env -i PATH="$tmp/bin:$PATH" FIXTURE="$tmp" EXPECTED="$pw" "$@" > "$tmp/log" 2>&1 || rc=$?
-  if grep -Fq -e "$pw" -e "test user" "$tmp/log" || [ -f sourced ]; then echo "unsafe credential handling"; exit 1; fi
+  env -i PATH="$tmp/bin:$PATH" FIXTURE="$tmp" EXPECTED="$pw" SHARED_PW="$shared_pw" "$@" > "$tmp/log" 2>&1 || rc=$?
+  if grep -Fq -e "$pw" -e "$shared_pw" -e "test user" "$tmp/log" || [ -f sourced ]; then echo "unsafe credential handling"; exit 1; fi
 }
 refuse() {
   pattern="$1"
@@ -118,4 +140,57 @@ run ACK=1 E2E_ALLOW_WORKTREE=1 DEV_STACK_ROOT="$tmp/other" E2E_VITE_PORT=5174 EX
 grep -q 'e2e:smoke:builder' "$tmp/args"
 grep -q abc111 "$tmp/log"
 grep -q abc222 "$tmp/log"
+# A linked checkout with its own .env stays local. Only host DB tests
+# can fall back to the primary checkout when that file is absent.
+touch .git
+rm .env.test
+run make check-test-db
+[ "$rc" = 0 ] || { echo "local worktree DB check failed"; exit 1; }
+grep -qx 'POSTGRES_PORT=15433' .env.test
+mv .env "$tmp/local"
+mv .env.test "$tmp/stale"
+run make env-test
+[ "$rc" = 0 ]
+grep -qx 'POSTGRES_PORT=15435' .env.test
+run make check-test-db
+[ "$rc" = 0 ] || { echo "shared worktree DB check failed"; exit 1; }
+grep -Fq "Selected stack $tmp/main at " "$tmp/log"
+# Check file-local and inherited references against the actual shell used
+# by the CLI. Single quotes and escaped dollars stay literal.
+cat >> .env.test <<'HOST'
+export PW=$SHARED_PW
+POSTGRES_PASSWORD="${PW}" # a reference, not the literal variable name
+ROLE=shared
+POSTGRES_USER=${ROLE}_role
+PORT=15435
+POSTGRES_PORT=$PORT
+HOST
+run make cli-test
+[ "$rc" = 0 ] && [ -f "$tmp/round-trip" ] || { echo "CLI used wrong DB settings"; exit 1; }
+cp .env.test "$tmp/references"
+while IFS= read -r literal; do
+  printf 'POSTGRES_PASSWORD=%s\n' "$literal" >> .env.test
+  refuse 'POSTGRES_PASSWORD' make check-test-db
+done <<'LITERALS'
+'$PW'
+"\$PW"
+LITERALS
+while IFS= read -r command; do
+  cp "$tmp/references" .env.test
+  printf '%s\n' "$command" >> .env.test
+  refuse 'Use only assignments' make cli-test
+done <<'COMMANDS'
+IGNORED=$(touch sourced)
+X=`touch sourced`
+touch sourced
+COMMANDS
+mv "$tmp/stale" .env.test
+refuse 'POSTGRES_PORT' make cli-test
+refuse 'running db container' E2E_ALLOW_WORKTREE=1 make smoke
+refuse 'running db container' DEV_STACK_ROOT=. make check-test-db
+rm .env.test
+run DEV_STACK_ROOT="$tmp/other" make check-test-db
+[ "$rc" = 0 ] || { echo "explicit worktree DB check failed"; exit 1; }
+grep -qx 'POSTGRES_PORT=15433' .env.test
+grep -Fq "Selected stack $tmp/other at " "$tmp/log"
 echo "local test launchers passed"

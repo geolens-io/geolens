@@ -490,6 +490,11 @@ jobs:
               - 'scripts/tests/test-env-file-compose-oracle.sh'
               - 'Makefile'
               - 'scripts/tests/test-make-reset-db.sh'
+              - 'scripts/dev-test.py'
+              - 'scripts/tests/test-dev-test.sh'
+              - 'scripts/tests/dev-audit.test.mjs'
+              - 'e2e/record-detail-ux-audit.spec.ts'
+              - '.github/workflows/ci.yml'
               - 'scripts/check_env_doc_drift.py'
               - 'tests/test_check_env_doc_drift.py'
               # check_env_doc_drift.py parses the Settings fields out of these
@@ -729,6 +734,17 @@ jobs:
 
       - name: make reset-db volume scope regression test
         run: sh scripts/tests/test-make-reset-db.sh
+
+      - name: Local test launcher regression tests
+        run: sh scripts/tests/test-dev-test.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Record audit regression tests
+        run: node --test scripts/tests/dev-audit.test.mjs
 
       # get_env_value's .env interpolation/decoding is checked against REAL
       # `docker compose` (not just our own understanding of its grammar).
