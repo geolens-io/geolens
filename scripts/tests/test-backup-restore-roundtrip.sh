@@ -2167,6 +2167,9 @@ if args[0] == "configure":
 if args[:2] == ["s3api", "list-objects-v2"]:
     path = root / args[args.index("--prefix") + 1]
     print(json.dumps({"Contents": [{"Key": str(k.relative_to(root))} for k in path.glob("*")]}))
+elif args[:2] == ["s3", "cp"] and args[3] == "-":
+    with (root / args[2].split("fixture/", 1)[1]).open("rb") as archive:
+        shutil.copyfileobj(archive, sys.stdout.buffer)
 elif args[:2] == ["s3", "cp"]:
     dest = root / args[3].split("fixture/", 1)[1]
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -2191,9 +2194,25 @@ DATE
     cycle() { bash "$REPO_ROOT/scripts/backup-entrypoint.sh" "$@" > "$BACKUP_DIR/log" 2>&1; }
     export NOW=20261206_020000
     cycle --run-backup || fail "fresh install with empty storage failed"
+    # Older versions archived an empty exports directory and transient exports.
+    local history="$BACKUP_DIR/daily"
+    if [ "$1" = true ]; then history="$REMOTE/backups/daily"; fi
+    mkdir -p "$STAGING_DIR/exports"
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    NOW=20261206_110000
+    cycle --run-backup || fail "directory-only archive blocked an upgrade"
+    echo scratch > "$STAGING_DIR/exports/temp.csv"
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    NOW=20261206_120000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "temporary exports blocked a backup"
+    rm "$STAGING_DIR/exports/temp.csv"
+    NOW=20261206_130000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "expired export treated as data loss"
+    rmdir "$STAGING_DIR/exports"
     NOW=20261213_020000
     mkdir -p "$STAGING_DIR/assets"
     printf 'durable' > "$STAGING_DIR/assets/photo"
+    loss_db_sql "CREATE TABLE catalog.story_assets (storage_key text); INSERT INTO catalog.story_assets VALUES ('assets/photo');"
     cycle --run-backup || fail "scheduled backup failed"
     local good="$NOW" store tier marker
     cp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected"
@@ -2204,7 +2223,24 @@ DATE
         [ -f "$BACKUP_DIR/.last-offsite-success" ] || fail "successful upload left no freshness marker"
         touch -t 202601010000 "$BACKUP_DIR/.last-offsite-success"
     fi
-    rm "$STAGING_DIR/assets/photo"
+    # Replace the file after the dump closes, before tar sees the mount.
+    export REAL_RESTORE
+    REAL_RESTORE="$(command -v pg_restore)"
+    cat > "$BACKUP_DIR/bin/pg_restore" <<'REPLACE'
+#!/bin/sh
+set -eu
+"$REAL_RESTORE" "$@"
+psql -Xq -v ON_ERROR_STOP=1 -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+    -c "UPDATE catalog.story_assets SET storage_key='assets/new'"
+mv "$STAGING_DIR/assets/photo" "$STAGING_DIR/assets/new"
+REPLACE
+    chmod +x "$BACKUP_DIR/bin/pg_restore"
+    NOW=20261213_090000
+    if cycle --run-backup; then fail "accepted a replacement absent from the dump"; fi
+    [ -f "$STAGING_DIR/assets/new" ] || fail "replacement did not run"
+    grep -q 'lacks 1 referenced file' "$BACKUP_DIR/log" || fail "replacement did not fail on the missing key"
+    rm "$BACKUP_DIR/bin/pg_restore" "$STAGING_DIR/assets/new"
+    loss_db_sql 'DROP TABLE catalog.story_assets'
     NOW=20261213_110000
     cycle || fail "startup did not reach the scheduler"
     grep -q 'Initial backup failed' "$BACKUP_DIR/log" || fail "restart accepted empty staging"
@@ -2235,6 +2271,13 @@ DATE
     if cycle --run-backup; then fail "acknowledgment hid a missing catalog file"; fi
     NOW=20270103_110000
     STORAGE_PROVIDER=s3 cycle --run-backup || fail "acknowledged migration to external storage failed"
+    mkdir -p "$STAGING_DIR/exports"
+    echo scratch > "$STAGING_DIR/exports/temp.csv"
+    NOW=20270103_120000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "transient export blocked an acknowledged move"
+    rm "$STAGING_DIR/exports/temp.csv"
+    NOW=20270103_130000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "export cleared the acknowledgment"
     mkdir -p "$STAGING_DIR/assets"
     printf 'restored' > "$STAGING_DIR/assets/photo"
     NOW=20270110_020000

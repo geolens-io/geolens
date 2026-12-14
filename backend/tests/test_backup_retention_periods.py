@@ -337,7 +337,7 @@ exit 0
 # Answers the records check with $PSQL_STUB_ROW ("count|present|sampled ids")
 # and saves its arguments; an unset row fails the query.
 _PSQL_STUB = """#!/bin/sh
-case "$*" in *" -0 "*) exit 0;; esac
+if [ -n "${PGDUMP_TARGET:-}" ]; then exec pg_dump -f "$PGDUMP_TARGET"; fi
 printf '%s\\n' "$@" > "$PSQL_STUB_ARGS"
 [ -n "${PSQL_STUB_ROW+set}" ] || exit 2
 echo "$PSQL_STUB_ROW"
@@ -627,3 +627,53 @@ class TestBackupHealthcheck:
         if offsite_age is not None:
             _mark(tmp_path, ".last-offsite-success", offsite_age)
         assert (_probe(tmp_path) == 0) is healthy
+
+
+def test_verification_memory_stays_bounded_for_compressible_files(tmp_path: Path):
+    """A small gzip stream can expand beyond the backup container's limit."""
+    import sys
+    import tarfile
+
+    if sys.platform == "win32":
+        pytest.skip("resource limits require a POSIX host")
+    source = tmp_path / "zeros"
+    with source.open("wb") as output:
+        output.truncate(200 * 1024 * 1024)
+    archive = tmp_path / "staging.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(source, arcname="./zeros")
+    inventory = tmp_path / "keys"
+    inventory.write_text(b"zeros".hex() + "\n")
+    harness = """
+set -euo pipefail
+psql() { :; }
+python3() {
+    shift
+    "$PYTHON" -c '
+import resource, sys
+limit = 256 * 1024 * 1024
+if sys.platform == "linux":
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+exec(sys.argv.pop(1))
+peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+if sys.platform == "darwin" and peak > limit:
+    sys.exit(f"peak RSS {peak} bytes exceeds {limit}")
+' "$@"
+}
+"""
+    harness += (
+        _extract_function("verify_staging_files") + '\nverify_staging_files "$1" "$2"\n'
+    )
+    result = subprocess.run(
+        ["bash", "-c", harness, "_", str(archive), str(inventory)],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "PYTHON": sys.executable,
+            "POSTGRES_USER": "fixture",
+            "POSTGRES_HOST": "fixture",
+            "POSTGRES_DB": "fixture",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

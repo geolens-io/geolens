@@ -71,29 +71,38 @@ caveats below.
 ### What each backup cycle captures
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
-a `staging-*.tar.gz` when the `upload_staging` volume has files. A fresh install
-with no uploads yet has no staging archive, and its backup is still complete. The
-guide's
+a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
+Empty directories, temporary exports and known scratch files alone do not
+require an archive. A fresh install can take a complete backup before its first
+upload. The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
 
-If staging held files before and now has none, the cycle fails. Retention keeps
-the latest dump with both globals and a staging archive in each local and
-offsite tier. A newer dump without its files can still appear in the listing.
-Check the timestamps of all three files before choosing a restore point.
+If staging previously held files to keep and now has none, the cycle fails.
+The backup service checks older archives for files, including offsite archives
+when uploads are enabled. The backup role needs `s3:GetObject` for those
+archives. If the service cannot read the history, it keeps the last set and
+reports a failure. Retention keeps the latest dump with both globals and a
+staging archive in each local and offsite tier. A newer dump without its files
+can still appear in the listing. Check the timestamps of all three files before
+choosing a restore point.
 
-With `STORAGE_PROVIDER=local`, the backup also checks the archive for the
-catalog's dataset and raster files, map images and icons, and story assets.
-A missing key fails the cycle even if other files remain. The check reads the
-live catalog after archiving, so retry a failure during an upload after writes
-settle. It checks paths, not file contents or temporary ingest files.
+With `STORAGE_PROVIDER=local`, the dump and the list of expected files share a
+PostgreSQL snapshot. The backup checks the archive for each key the catalog
+stores for datasets, rasters, map images and icons, and story assets. If a
+replacement removes an old key before the archive captures it, the cycle
+fails. Retry after writes settle. The check covers only the paths recorded
+directly in the catalog. For example, it checks the entry JSON for a 3D Tiles
+dataset. You still need to verify the tiles it links to, the contents of
+files replaced in place and any temporary ingest files.
 
 First check the volume mount and restore any missing files. If you deliberately
 removed the last file or moved all objects to external storage, verify the new
 storage and its backups before running
 `docker compose exec backup touch /backups/.allow-empty-staging`.
-This allows empty staging until the next archive. It cannot override a missing
-local catalog file.
+This allows empty staging until the next archive with files to keep.
+Temporary exports leave the acknowledgment in place. A missing file that
+the local catalog references still fails the cycle.
 
 The globals dump is the piece a database-only `pg_dump` can never give back, and
 it is what makes the fresh-cluster role reconstruction in [§ 2](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -1608,8 +1617,8 @@ docker inspect --format '{{.State.Health.Status}}' $(docker compose ps -q backup
 `healthy` means a backup cycle **fully succeeded recently** — it is not a
 liveness probe. The entrypoint touches `/backups/.last-success` only after
 `pg_dump`, end-to-end verification (`pg_restore -f /dev/null`), the
-object-storage staging archive (when the staging volume is mounted and
-non-empty), and the S3 upload (when `BACKUP_S3_ENABLED=true`) all succeed. The healthcheck fails when
+object-storage staging archive (when staging holds files to keep), and the
+S3 upload (when `BACKUP_S3_ENABLED=true`) all succeed. The healthcheck fails when
 that marker is missing or older than `BACKUP_MAX_AGE_MINUTES` (default `1560`
 minutes = 26 hours, the default daily schedule plus slack). A container whose
 backups quietly stop succeeding therefore turns `unhealthy` roughly one missed

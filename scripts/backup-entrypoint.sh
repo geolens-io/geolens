@@ -113,9 +113,9 @@ run_backup() {
     read -r good_ts good_ids 2>/dev/null < "$LAST_GOOD_FILE" || true
     [[ "$good_ts" =~ ^[0-9]{8}_[0-9]{6}$ ]] || good_ts=""
     [[ -n "$good_ts" && "$good_ids" =~ ^[0-9A-Za-z-]+(\ [0-9A-Za-z-]+)*$ ]] || good_ids=""
+    local staging_required=0
     # With no marker yet (first run after an upgrade), the newest set from
     # before this cycle may be the only real backup of a database already lost.
-    local staging_required=0
     local prior_ts=""
     [ -n "$good_ts" ] || prior_ts="$(newest_complete_ts "$DAILY_DIR")"
 
@@ -124,7 +124,8 @@ run_backup() {
     # flight, so any leftover .tmp is garbage. The globals dump writes through
     # the same .tmp-then-rename path, in both directories, and needs the same
     # sweep, as do the weekly dump copy and both staging archive locations.
-    rm -f "${DAILY_DIR}"/*.dump.tmp "${DAILY_DIR}"/globals-*.sql.tmp \
+    rm -f "${DAILY_DIR}"/*.dump.tmp.partial "${DAILY_DIR}"/*.dump.keys.tmp \
+        "${DAILY_DIR}"/*.dump.tmp "${DAILY_DIR}"/globals-*.sql.tmp \
         "${WEEKLY_DIR}"/globals-*.sql.tmp "${WEEKLY_DIR}"/*.dump.tmp \
         "${DAILY_DIR}"/staging-*.tar.gz.tmp "${WEEKLY_DIR}"/staging-*.tar.gz.tmp
 
@@ -135,15 +136,15 @@ run_backup() {
     # mid-write (prod mem_limit OOM, container stop, disk full) a truncated
     # file under the final name would sit in the retention window looking like
     # a complete backup. The rename makes a *.dump file appear only atomically.
-    if pg_dump -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-        -Fc --no-owner --no-acl -f "${filepath}.tmp"; then
-        mv "${filepath}.tmp" "$filepath"
+    local inventory="${filepath}.keys.tmp"
+    if dump_with_inventory "${filepath}.tmp" > "$inventory" \
+        && [ -s "${filepath}.tmp" ] && mv "${filepath}.tmp" "$filepath"; then
         local size
         size="$(du -h "$filepath" | cut -f1)"
         log "Backup complete: ${filename} (${size})"
     else
-        log "ERROR: pg_dump failed"
-        rm -f "${filepath}.tmp"
+        log "ERROR: pg_dump failed or its staging inventory could not be recorded"
+        rm -f "${filepath}.tmp" "${filepath}.tmp.partial" "$inventory"
         return 1
     fi
 
@@ -206,34 +207,41 @@ run_backup() {
     # A previously populated mount can disappear while the catalog sample
     # still matches. Hold its last complete set even without a row marker.
     local allow_empty="${BACKUP_DIR}/.allow-empty-staging"
-    local prefix
-    if [ -n "$staging_archive" ]; then
+    # The two retention selectors exclude legacy scratch-only archives.
+    local contents="" previous empty_history=""
+    if ! contents="$(verify_staging_files "$staging_archive" "$inventory")"; then
+        log "ERROR: staging archive could not be verified against the database dump"
+        staging_required=1
+        cycle_failed=1
+    fi
+    rm -f "$inventory"
+    if [ "$contents" = durable ]; then
         staging_required=1
         rm -f "$allow_empty" || cycle_failed=1
-    elif [ ! -f "$allow_empty" ]; then
-        if compgen -G "${DAILY_DIR}/staging-*.tar.gz" >/dev/null \
-            || compgen -G "${WEEKLY_DIR}/staging-*.tar.gz" >/dev/null; then
-            staging_required=1
-        elif [ "$BACKUP_S3_ENABLED" = true ]; then
-            # The backup volume itself may have been replaced.
-            for prefix in daily weekly; do
-                prune_s3_prefix "$prefix" 0 "" "" check-staging || staging_required=1
-            done
-        fi
-        if [ "$staging_required" -eq 1 ]; then
-            log "ERROR: expected staging files are missing or could not be checked. Restore the volume or see RUNBOOK.md before allowing empty staging."
-            cycle_failed=1
-        fi
-    fi
-
-    if ! verify_staging_files "$staging_archive"; then
-        staging_required=1
-        log "ERROR: staging archive is missing files or catalog references could not be verified"
+    else
+        # An export or a scratch file cannot make a cycle complete.
         if [ -n "$staging_archive" ]; then
             rm -f "$staging_archive" "${WEEKLY_DIR}/staging-${timestamp}.tar.gz"
             staging_archive=""
         fi
-        cycle_failed=1
+        if [ ! -f "$allow_empty" ]; then
+            for previous in "$DAILY_DIR"/staging-*.tar.gz "$WEEKLY_DIR"/staging-*.tar.gz; do
+                [ -f "$previous" ] || continue
+                if [ "$(verify_staging_files "$previous")" = empty ]; then
+                    empty_history+=" $previous "
+                else
+                    staging_required=1
+                fi
+            done
+            if [ "$BACKUP_S3_ENABLED" = true ]; then
+                prune_s3_prefix daily "$BACKUP_RETENTION_DAILY" day "$good_ts" check-staging || staging_required=1
+                prune_s3_prefix weekly "$BACKUP_RETENTION_WEEKLY" week "$good_ts" check-staging || staging_required=1
+            fi
+            if [ "$staging_required" -eq 1 ]; then
+                log "ERROR: expected staging files are missing or could not be checked. Restore the volume or see RUNBOOK.md before allowing empty staging."
+                cycle_failed=1
+            fi
+        fi
     fi
 
     # Cluster globals (roles, their passwords, cluster-wide grants)
@@ -496,45 +504,83 @@ backup_staging() {
     fi
 }
 
-# Check archive members, never open paths supplied by catalog rows. Old
-# schemas and installations still being initialized can lack these columns.
-verify_staging_files() {
-    local archive="$1"
-    if [ "${STORAGE_PROVIDER:-local}" != local ]; then
-        return 0
-    fi
-    psql -X -qAt -0 -v ON_ERROR_STOP=1 -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<'SQL' | python3 -c '
-import os, sys, tarfile
-
-missing = set(sys.stdin.buffer.read().split(b"\0"))
-missing.discard(b"")
-archive = sys.argv[1]
-if archive:
-    with tarfile.open(archive, "r|gz", bufsize=1024 * 1024) as stream:
-        found = False
-        for member in stream:
-            # Older Python versions cache every header even in stream mode.
-            stream.members.clear()
-            if member.isfile() or member.islnk():
-                found = True
-                missing.discard(os.fsencode(member.name.removeprefix("./")))
-        if not found:
-            sys.exit("Staging archive contains no files")
-if missing:
-    sys.exit(f"Staging archive lacks {len(missing)} referenced file(s)")
-' "$archive"
+# The exporting transaction must stay open until pg_dump imports its
+# snapshot. A successful shell escape alone does not determine psql's
+# exit status, so only a successful pg_dump publishes the temporary file.
+dump_with_inventory() {
+    PGHOST="$POSTGRES_HOST" PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" \
+        PGDUMP_TARGET="$1" psql -X -qAt -v ON_ERROR_STOP=1 \
+        -v provider="${STORAGE_PROVIDER:-local}" <<'SQL'
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT pg_export_snapshot() AS snapshot \gset
+\setenv BACKUP_SNAPSHOT :snapshot
+\! pg_dump --snapshot="$BACKUP_SNAPSHOT" -Fc --no-owner --no-acl -f "$PGDUMP_TARGET.partial" && mv "$PGDUMP_TARGET.partial" "$PGDUMP_TARGET"
+-- COPY streams one hex-encoded key per line, including keys with newlines.
+-- Older schemas may lack one or more of these columns.
 SELECT format(
-    $query$SELECT %1$I FROM catalog.%2$I WHERE %1$I <> '' AND %1$I !~* '^[a-z][a-z0-9+.-]*://'$query$,
+    $query$COPY (SELECT encode(convert_to(%1$I, 'UTF8'), 'hex') FROM catalog.%2$I
+        WHERE %1$I <> '' AND %1$I !~* '^[a-z][a-z0-9+.-]*://') TO STDOUT$query$,
     column_name, table_name)
 FROM information_schema.columns
-WHERE table_schema = 'catalog' AND (table_name, column_name) IN (
+WHERE :'provider' = 'local' AND table_schema = 'catalog' AND (table_name, column_name) IN (
     ('dataset_assets', 'href'), ('raster_assets', 'asset_uri'),
     ('raster_assets', 'quicklook_256_uri'), ('raster_assets', 'quicklook_512_uri'),
     ('datasets', 'quicklook_256_uri'), ('maps', 'thumbnail_uri'),
     ('maps', 'og_image_uri'), ('map_icon_assets', 'storage_key'),
     ('story_assets', 'storage_key'))
 \gexec
+COMMIT;
 SQL
+}
+
+# Print durable or empty. A legacy archive may contain only directories
+# and disposable scratch. An unreadable archive cannot prove it was empty.
+verify_staging_files() {
+    python3 -c '
+import gzip, os, re, sqlite3, sys, tarfile
+
+def scratch(path):
+    # The reserved paths swept by app/core/runtime/staging.py.
+    return (path.startswith("exports/")
+            or re.search(r"\.[0-9a-f]{32}\.tmp$", path)
+            or re.search(r"(^|/)oapif_items_[^/]*\.geojson$", path)
+            or re.match(r"geolens_raster_scratch_[a-z0-9_]{8}/", path)
+            or re.fullmatch(r"geolens_raster_copy_[a-z0-9_]{8}(?:\.[^./]*)?(?:\.ovr)?", path))
+
+archive, inventory = sys.argv[1:]
+# A temporary on-disk index bounds memory even for a large catalog.
+db = sqlite3.connect("")
+db.execute("CREATE TABLE wanted (key BLOB PRIMARY KEY) WITHOUT ROWID")
+if inventory:
+    with open(inventory, encoding="ascii") as keys:
+        db.executemany("INSERT OR IGNORE INTO wanted VALUES (?)",
+                       ((bytes.fromhex(line),) for line in keys))
+
+durable = False
+if archive:
+    source = sys.stdin.buffer if archive == "-" else open(archive, "rb")
+    # The gzip reader limits decompressed output per read, even for zeros.
+    with gzip.GzipFile(fileobj=source) as data:
+        with tarfile.open(fileobj=data, mode="r|") as stream:
+            for member in stream:
+                stream.members.clear()
+                if member.isfile() or member.islnk():
+                    path = member.name.removeprefix("./")
+                    matched = db.execute("DELETE FROM wanted WHERE key=?", (os.fsencode(path),))
+                    if matched.rowcount or not scratch(path):
+                        durable = True
+                        # History only needs proof of one durable member.
+                        if not inventory:
+                            print("durable")
+                            sys.exit(0)
+        # Consume the trailer so a truncated gzip stream fails verification.
+        while data.read(65536):
+            pass
+missing = db.execute("SELECT count(*) FROM wanted").fetchone()[0]
+if missing:
+    sys.exit(f"Staging archive lacks {missing} referenced file(s)")
+print("durable" if durable else "empty")
+' "$1" "${2:-}"
 }
 
 # Cluster globals (roles + cluster-wide grants). Writes
@@ -808,7 +854,7 @@ s3_newest_complete_ts() {
             for n2 in "${@:-}"; do
                 if [[ "$n2" == *"_${ts}.dump" ]]; then
                     matched=1
-                elif [[ "$n2" == "staging-${ts}.tar.gz" ]]; then
+                elif [[ "$n2" == "staging-${ts}.tar.gz" && "${empty_history:-}" != *" ${prefix:-}/$n2 "* ]]; then
                     has_archive=1
                 fi
             done
@@ -893,9 +939,17 @@ prune_s3_prefix() {
 
     # A probe for remote-only history must never delete objects.
     if [ "${5:-}" = check-staging ]; then
+        local contents
         for name in "${all_names[@]:-}"; do
             if [[ "$name" =~ ^staging-[0-9]{8}_[0-9]{6}\.tar\.gz$ ]]; then
-                return 1
+                # An early durable match closes the download pipe. Failed
+                # reads also keep the archive, since they cannot prove it empty.
+                if contents="$(aws s3 cp "s3://${S3_BUCKET}/backups/$prefix/$name" - "${aws_args[@]}" 2>/dev/null | verify_staging_files -)" \
+                    && [ "$contents" = empty ]; then
+                    empty_history+=" $prefix/$name "
+                else
+                    staging_required=1
+                fi
             fi
         done
         return 0
@@ -1176,7 +1230,8 @@ newest_complete_ts() {
             continue
         fi
         find "$dir" -maxdepth 1 -name "*_${ts}.dump" -type f | grep -q . || continue
-        if [ -f "$dir/staging-${ts}.tar.gz" ] && [[ "$ts" > "$staged" ]]; then
+        if [ -f "$dir/staging-${ts}.tar.gz" ] && [[ "$ts" > "$staged" \
+            && "${empty_history:-}" != *" $dir/staging-${ts}.tar.gz "* ]]; then
             staged="$ts"
         fi
         if [ -z "$best" ] || [ "$ts" \> "$best" ]; then

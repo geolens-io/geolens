@@ -208,7 +208,7 @@ exit 0
 
 # Answers the catalog records check with an empty catalog: no marker moves.
 _PSQL_EMPTY_CATALOG_STUB = """#!/bin/sh
-case "$*" in *" -0 "*) exit 0;; esac
+if [ -n "${PGDUMP_TARGET:-}" ]; then exec pg_dump -f "$PGDUMP_TARGET"; fi
 echo '0|0|'
 """
 
