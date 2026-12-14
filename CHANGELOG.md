@@ -41,6 +41,12 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A missing or emptied staging volume can no longer displace the last backup
+  with files. Backups also fail if the archive lacks a local file the catalog
+  references. They keep the remaining files in a partial archive for
+  [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
+- Prometheus alerts when all worker targets disappear from discovery for two
+  minutes, even if the API stays up.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
   stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
@@ -51,6 +57,7 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
+
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
