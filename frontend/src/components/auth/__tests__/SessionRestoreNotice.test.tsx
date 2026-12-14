@@ -1,3 +1,4 @@
+import { onTestFinished } from 'vitest';
 import { render } from '@testing-library/react';
 import { act } from 'react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
@@ -28,13 +29,15 @@ let queryClient: QueryClient;
 let unsubscribe: () => void;
 
 function renderNotice() {
-  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  const readPage = vi.fn(async () => useAuthStore.getState().token ?? 'anonymous');
+  const page = new QueryObserver(queryClient, { queryKey: queryKeys.maps.list({}), queryFn: readPage });
+  onTestFinished(page.subscribe(() => {}));
   render(
     <QueryClientProvider client={queryClient}>
       <SessionRestoreNotice />
     </QueryClientProvider>,
   );
-  return invalidate;
+  return readPage;
 }
 
 /** A reload: the stored user and session id, but no access token in memory. */
@@ -110,6 +113,7 @@ describe('SessionRestoreNotice', () => {
 
       expect(search).toHaveBeenCalledTimes(2);
       expect(useSessionRestore.getState().failures).toBe(0);
+      expect(queryClient.getQueryData(inactive.queryKey)).toBeUndefined();
       await expect(queryClient.fetchQuery(inactive)).resolves.toBe('authenticated');
       expect(getReportEntries()).toHaveLength(1);
       expect(peekPendingUploadFiles()).toEqual(files);
@@ -118,14 +122,45 @@ describe('SessionRestoreNotice', () => {
     }
   });
 
+  it('keeps the editor loading until the restored session can read the saved terrain', async () => {
+    useAuthStore.setState({ user: null });
+    const terrain = { enabled: true, source_dataset_id: 'private-dem', exaggeration: 1 };
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const detail = {
+      queryKey: queryKeys.maps.detail('public-map'),
+      queryFn: async () => {
+        if (!useAuthStore.getState().token) return { terrain_config: null };
+        await pending;
+        return { terrain_config: terrain };
+      },
+    };
+    const viewer = new QueryObserver(queryClient, detail);
+    const stopViewer = viewer.subscribe(() => {});
+    await vi.waitFor(() => expect(viewer.getCurrentResult().data).toEqual({ terrain_config: null }));
+
+    vi.mocked(refreshAccessToken).mockResolvedValueOnce({
+      access_token: 'recovered', refresh_token: null, token_type: 'bearer', expires_in: 900,
+    });
+    await act(() => restoreSession());
+    act(() => useAuthStore.setState({ user }));
+    stopViewer();
+
+    const editor = new QueryObserver(queryClient, detail);
+    onTestFinished(editor.subscribe(() => {}));
+    expect(editor.getCurrentResult()).toMatchObject({ isLoading: true, data: undefined });
+    finish();
+    await vi.waitFor(() => expect(editor.getCurrentResult().data).toEqual({ terrain_config: terrain }));
+  });
+
   it('refetches nothing on a page that rendered with its token', () => {
     useAuthStore.setState({ token: 'held' });
 
-    expect(renderNotice()).not.toHaveBeenCalled();
+    expect(renderNotice()).toHaveBeenCalledTimes(1);
   });
 
   it('offers a retry when a reload could not restore the session, and refetches once it does', async () => {
-    const invalidate = renderNotice();
+    const readPage = renderNotice();
 
     await restoreUnavailable();
 
@@ -148,19 +183,20 @@ describe('SessionRestoreNotice', () => {
     await vi.waitFor(() => expect(useAuthStore.getState().token).toBe('recovered'));
     expect(refreshAccessToken).toHaveBeenCalledTimes(2);
     expect(toast.dismiss).toHaveBeenCalledWith('session-restore');
-    expect(invalidate).toHaveBeenCalled();
+    expect(readPage).toHaveBeenCalledTimes(2);
+    expect(queryClient.getQueryData(queryKeys.maps.list({}))).toBe('recovered');
     expect(useSessionRestore.getState().failures).toBe(0);
   });
 
   it('withdraws the offer when the session ends instead', async () => {
-    const invalidate = renderNotice();
+    const readPage = renderNotice();
     await restoreUnavailable();
     expect(toast.warning).toHaveBeenCalledTimes(1);
 
     act(() => useAuthStore.getState().logout());
 
     expect(toast.dismiss).toHaveBeenCalledWith('session-restore');
-    expect(invalidate).not.toHaveBeenCalled();
+    expect(readPage).toHaveBeenCalledTimes(1);
     expect(useSessionRestore.getState().failures).toBe(0);
   });
 });

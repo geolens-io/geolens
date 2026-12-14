@@ -52,10 +52,9 @@ export function wireAuthCacheReset(queryClient: QueryClient): () => void {
     const sessionChangedBeforeProfile = !sameSession && !previous.user && !state.user;
     if (!userChanged && !sessionChangedBeforeProfile) {
       if (!previous.token && state.token) {
-        // A slow restore can leave anonymous requests in flight. Invalidation
-        // alone reuses a pending first fetch, so cancel before refetching.
-        void queryClient.cancelQueries({ fetchStatus: 'fetching' });
-        void queryClient.invalidateQueries();
+        // An editor can initialize its draft before the signed-in refetch ends.
+        // Reset both completed and pending anonymous reads before it mounts.
+        void queryClient.resetQueries();
       }
       return;
     }

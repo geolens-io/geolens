@@ -94,6 +94,7 @@ and releases use semantic versioning.
   of the next session's problem reports.
 - If a session takes a few seconds to restore, the catalog repeats any search
   still in progress so the results include records visible after sign-in.
+  The map builder also waits for the signed-in view before loading terrain.
 - Catalog search announces empty suggestions and keeps keyboard focus in the
   search box while you browse matches. Layer and basemap drag handles now have
   a 24 by 24 pixel target.
