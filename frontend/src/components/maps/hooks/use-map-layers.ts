@@ -128,6 +128,16 @@ export function rasterMinzoomFromToken(token: { kind: string; minzoom?: number }
   return token?.kind === 'raster' && !failed ? (token.minzoom ?? 0) : 0;
 }
 
+// A basemap switch rebuilds the style. Adding a source before it finishes throws.
+function installWhenReady(map: MaplibreMap, install: () => void) {
+  if (map.isStyleLoaded()) {
+    install();
+    return;
+  }
+  map.once('idle', install);
+  return () => { map.off('idle', install); };
+}
+
 export function useMapLayers({
   datasetId,
   tableName,
@@ -314,9 +324,9 @@ export function useMapLayers({
   // Map load can precede the tenant prefix or the token. Retry when either arrives.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mvtSourceLayerReady) return;
-    addVectorLayers(map);
-  }, [addVectorLayers, mapRef, mvtSourceLayerReady]);
+    if (!map || !preview || vectorLayersAdded.current) return;
+    return installWhenReady(map, () => addVectorLayers(map));
+  }, [addVectorLayers, mapRef, preview]);
 
   const addRasterLayers = useCallback(
     (map: MaplibreMap) => {
@@ -398,16 +408,7 @@ export function useMapLayers({
       }
       addRasterLayers(map);
     };
-    // A basemap or theme switch rebuilds the style, and adding a source
-    // before it finishes throws; wait for the map to go idle instead.
-    if (map.isStyleLoaded()) {
-      install();
-      return;
-    }
-    map.once('idle', install);
-    return () => {
-      map.off('idle', install);
-    };
+    return installWhenReady(map, install);
   }, [addRasterLayers, mapRef, rasterTileUrl, rasterTokenSettled, sourceMinzoom]);
 
   const addOverlaySource = useCallback((map: MaplibreMap) => {

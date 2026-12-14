@@ -2360,6 +2360,7 @@ describe('DatasetMap record types', () => {
     mapSpy.attachMapInstance = true;
     (fakeMap.getSource as ReturnType<typeof vi.fn>).mockReset();
     (fakeMap.addSource as ReturnType<typeof vi.fn>).mockClear();
+    (fakeMap.isStyleLoaded as ReturnType<typeof vi.fn>).mockReturnValue(true);
   });
 
   afterEach(() => {
@@ -2580,6 +2581,29 @@ describe('DatasetMap basemap switch', () => {
       expect(fakeMap.setStyle).toHaveBeenCalledWith(NEXT_STYLE, expect.objectContaining({ transformStyle: expect.any(Function) }));
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['Alternate', 'Blank'])('handles a removed %s selection when only one provider remains', (selection) => {
+    const local = { id: 'local', label: 'Local', url: '/local/{z}/{x}/{y}.png', enabled: true, is_preset: false };
+    basemapState.data = [
+      local,
+      { ...local, id: 'alternate', label: 'Alternate', url: '/other/{z}/{x}/{y}.png' },
+      { ...local, id: BLANK_BASEMAP_ID, label: 'Blank', url: BLANK_BASEMAP_ID },
+    ];
+    const preview = () => <DatasetMap bbox={[0, 0, 1, 1]} tableName={null} geometryType={null} />;
+    const { rerender } = render(preview());
+    fireEvent.click(screen.getByRole('button', { name: 'Change basemap' }));
+    fireEvent.click(screen.getByRole('button', { name: selection }));
+    expect(fakeMap.setStyle).toHaveBeenCalledOnce();
+    basemapState.data = [local];
+    rerender(preview());
+    const lastStyle = (fakeMap.setStyle as ReturnType<typeof vi.fn>).mock.lastCall?.[0];
+    if (selection === 'Blank') {
+      expect(fakeMap.setStyle).toHaveBeenCalledOnce();
+      expect(lastStyle.sources).toEqual({});
+    } else {
+      expect(lastStyle.sources.basemap).toMatchObject({ tiles: [local.url] });
     }
   });
 

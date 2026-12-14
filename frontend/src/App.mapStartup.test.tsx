@@ -15,11 +15,12 @@ vi.mock('@/components/viewer/LayerLegend', () => ({ LayerLegend: () => null }));
 
 const requests = vi.hoisted(() => ({
   getMapAccess: vi.fn(),
+  getSharedMap: vi.fn().mockResolvedValue({ name: 'Atlas', layers: [] }),
   getMap: vi.fn().mockResolvedValue({ name: 'Atlas', layers: [] }),
 }));
 vi.mock('@/api/maps', () => requests);
 
-type Access = 'anonymous' | 'viewer' | 404 | 503 | 'editor' | 'stale editor' | 'editor denied';
+type Access = 'shared' | 'embed' | 'anonymous' | 'viewer' | 404 | 503 | 'editor' | 'stale editor' | 'editor denied';
 type Asset = 'MapLibre' | 'viewer page' | 'viewer canvas' | 'builder page' | 'builder canvas';
 
 async function openMap(access: Access, slow: Asset) {
@@ -59,15 +60,15 @@ async function openMap(access: Access, slow: Asset) {
   const { useAuthStore } = await import('@/stores/auth-store');
   const { ApiError } = await import('@/api/client');
   const editor = access === 'editor' || access === 'stale editor' || access === 'editor denied';
-  useAuthStore.setState(access === 'anonymous'
+  useAuthStore.setState(access === 'anonymous' || access === 'embed'
     ? { token: null, user: null }
     : { token: 'session', user: { id: 'reader', roles: [editor ? 'editor' : 'viewer'] } as UserResponse });
   const status = access === 'editor denied' ? 404 : access;
   if (typeof status === 'number') requests.getMapAccess.mockRejectedValue(new ApiError('Unavailable', status));
   else requests.getMapAccess.mockResolvedValue({ can_view: true, can_edit: access === 'editor' });
   requests.getMap.mockClear();
-  const route = '/maps/map-1';
-  preloadMatchedRoutes(createRoutesFromElements(appRoutes), { pathname: route });
+  const route = access === 'shared' ? '/m/share' : access === 'embed' ? '/m/share?embed=true' : '/maps/map-1';
+  preloadMatchedRoutes(createRoutesFromElements(appRoutes), { pathname: route.split('?')[0] });
   const { unmount } = await act(async () => render(<Routes>{appRoutes}</Routes>, { route }));
   await waitFor(() => expect(download).toHaveBeenCalledWith(slow));
   if (status === 404) await screen.findByRole('heading', { name: /map not found/i });
@@ -101,6 +102,8 @@ for (const access of ['anonymous', 'viewer', 404, 503] as const) {
   cases.push([access, 'MapLibre'], [access, 'viewer page'], [access, 'viewer canvas']);
 }
 cases.push(
+  ['shared', 'viewer canvas'],
+  ['embed', 'viewer canvas'],
   ['editor', 'builder page'],
   ['editor', 'builder canvas'],
   ['stale editor', 'builder page'],

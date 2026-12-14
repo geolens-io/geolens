@@ -16,7 +16,7 @@ import { SessionRestoreNotice } from '@/components/auth/SessionRestoreNotice';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { preload, requires } from '@/lib/route-preload';
 import { loadMapVendor } from '@/lib/map-route-assets';
-import { completeAssetStartup } from '@/lib/stale-asset-reload';
+import { AssetStartupReady } from '@/components/layout/AssetStartupReady';
 import { embedEntryUrl, isEmbedViewer, isFramed, isFrameableRoute, isSameEmbed } from '@/lib/embed-context';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -124,14 +124,10 @@ function DocumentReload() {
   return null;
 }
 
-function AssetStartupReady() {
-  useEffect(completeAssetStartup, []);
-  return null;
-}
-
 function RootLayout() {
   const location = useLocation();
   const mapRoute = useMatch('/maps/:id');
+  const sharedMapRoute = useMatch('/m/:token');
   // The server refuses everything else until the password changes, so the user
   // is kept on the one page that can change it.
   const mustChangePassword = useAuthStore((s) => s.token !== null && s.user?.must_change_password === true);
@@ -173,8 +169,8 @@ function RootLayout() {
         ) : (
           <Outlet />
         )}
-        {/* The map gate can commit before its nested route and MapLibre load. */}
-        {(!mapRoute || refuseInFrame) && <AssetStartupReady />}
+        {/* Both map routes can commit before the nested canvas loads. */}
+        {((!mapRoute && !sharedMapRoute) || refuseInFrame) && <AssetStartupReady />}
       </Suspense>
     </LazyLoadErrorBoundary>
   );

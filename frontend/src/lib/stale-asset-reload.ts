@@ -9,6 +9,19 @@ const STARTUP_LATCH_KEY = 'geolens-startup-asset-reload';
 const LATCH_KEY = 'geolens-asset-reload-at';
 const LATCH_WINDOW_MS = 30_000;
 
+// Vite rethrows the same error after an unhandled preload failure. Browser
+// messages for failed imports vary, including when a stylesheet fails.
+const failedPreloads = new WeakSet<Error>();
+
+export function isChunkLoadError(error: Error): boolean {
+  return (
+    failedPreloads.has(error) ||
+    error.name === 'ChunkLoadError' ||
+    error.message?.includes('Loading chunk') ||
+    error.message?.includes('dynamically imported module')
+  );
+}
+
 /** Re-arm startup recovery once the app has rendered its first route. */
 export function completeAssetStartup(): void {
   const root = document.documentElement;
@@ -44,6 +57,7 @@ export function reloadOnceForStaleAssets(): boolean {
 
 export function installStaleAssetReload(): void {
   window.addEventListener('vite:preloadError', (event) => {
+    if (event.payload instanceof Error) failedPreloads.add(event.payload);
     if (reloadOnceForStaleAssets()) {
       // The reload supersedes the failed dynamic import's throw.
       event.preventDefault();

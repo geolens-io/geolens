@@ -7,6 +7,7 @@ import { useTheme } from '@/components/theme-provider';
 import { useBasemaps, useMapDefaults, useTileConfig } from '@/hooks/use-settings';
 import { useMapLocale } from '@/hooks/use-map-locale';
 import {
+  BLANK_BASEMAP_ID,
   getThemeBasemap,
   preserveDrawingLayers,
   makeStyleImageMissingResolver,
@@ -196,12 +197,8 @@ export const DatasetMap = memo(function DatasetMap({
   const vectorSourceId = tileKind === 'vector' && tableName ? previewSourceId(tableName) : null;
   const [userBasemapId, setUserBasemapId] = useState<string | null>(null);
   const themeBasemap = getThemeBasemap(basemaps ?? [], resolvedTheme);
-  const activeBasemap = useMemo(
-    () => userBasemapId
-      ? findBasemapById(basemaps ?? [], userBasemapId)
-      : themeBasemap,
-    [userBasemapId, basemaps, themeBasemap],
-  );
+  const selectedBasemap = userBasemapId ? findBasemapById(basemaps ?? [], userBasemapId) : undefined;
+  const activeBasemap = userBasemapId === BLANK_BASEMAP_ID ? undefined : selectedBasemap ?? themeBasemap;
   const { mapStyle, failed, retry } = useRemoteBasemapStyle({ entry: activeBasemap });
   // Only the initial style goes through React. Later swaps must preserve the
   // current preview and drawing layers through transformStyle.
@@ -1199,7 +1196,7 @@ export const DatasetMap = memo(function DatasetMap({
 
       {/* Basemap toggle */}
       <BasemapToggle
-        value={activeBasemap?.id ?? ''}
+        value={activeBasemap?.id ?? BLANK_BASEMAP_ID}
         onChange={setUserBasemapId}
         title={t('map.changeBasemap')}
         className="absolute bottom-3 left-3 z-10"
