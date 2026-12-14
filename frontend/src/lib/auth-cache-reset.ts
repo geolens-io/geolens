@@ -50,7 +50,15 @@ export function wireAuthCacheReset(queryClient: QueryClient): () => void {
     const profileLoaded = sameSession && state.sessionId !== null && !previous.user && !!state.user;
     const userChanged = state.user?.id !== previous.user?.id && !profileLoaded;
     const sessionChangedBeforeProfile = !sameSession && !previous.user && !state.user;
-    if (!userChanged && !sessionChangedBeforeProfile) return;
+    if (!userChanged && !sessionChangedBeforeProfile) {
+      if (!previous.token && state.token) {
+        // A slow restore can leave anonymous requests in flight. Invalidation
+        // alone reuses a pending first fetch, so cancel before refetching.
+        void queryClient.cancelQueries({ fetchStatus: 'fetching' });
+        void queryClient.invalidateQueries();
+      }
+      return;
+    }
 
     // A full clear() is refetch-bursty but kept whole: scoping which keys to drop
     // per identity is error-prone, and a missed key leaks the prior user's data.
