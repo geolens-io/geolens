@@ -905,7 +905,6 @@ class _FileReupload(_LiveComparison):
         )
 
     async def _hold_back(self, session) -> None:
-        # A file contacts no origin, so nothing about one is stamped.
         await record_refresh_blocked(
             session,
             ingest_job_id=uuid.UUID(self.job_id),
@@ -917,7 +916,7 @@ class _FileReupload(_LiveComparison):
     async def install(self, session, dataset) -> None:
         if self.unchanged:
             return
-        await _install_reupload_table(
+        self.outgoing_table = await _install_reupload_table(
             session,
             dataset=dataset,
             staging_table=self.staging_table,
@@ -940,6 +939,7 @@ class _FileReupload(_LiveComparison):
             return published
         version, schema_diff = await _write_reupload_catalog(
             session,
+            outgoing_table=self.outgoing_table,
             dataset=dataset,
             measurement=self.measurement,
             user_id=self.user_id,
@@ -1976,7 +1976,7 @@ class _ServiceReupload(_LiveComparison):
     async def install(self, session, dataset) -> None:
         if self.unchanged:
             return
-        await _install_reupload_table(
+        self.outgoing_table = await _install_reupload_table(
             session,
             dataset=dataset,
             staging_table=self.staging_table,
@@ -2007,11 +2007,11 @@ class _ServiceReupload(_LiveComparison):
                 contacted_origin=True,
                 reembed=False,
             )
-            # The service just answered, as in a changed swap.
             dataset.source_health = "healthy"
             return published
         version, schema_diff = await _write_reupload_catalog(
             session,
+            outgoing_table=self.outgoing_table,
             dataset=dataset,
             measurement=self.measurement,
             user_id=self.user_id,

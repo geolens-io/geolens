@@ -1,20 +1,15 @@
 import { render, screen, within, waitFor } from '@/test/test-utils';
 import { useQueries } from '@tanstack/react-query';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import enImport from '@/i18n/locales/en/import.json';
+import esImport from '@/i18n/locales/es/import.json';
+import frImport from '@/i18n/locales/fr/import.json';
+import deImport from '@/i18n/locales/de/import.json';
+import zhImport from '@/i18n/locales/zh/import.json';
 import { BulkTrackingList } from '../BulkTrackingList';
 import type { FileEntry } from '@/types/api';
 import { randomId } from '@/lib/random-id';
-
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (key === 'bulk.progressDetailWithFailures') {
-        return `${opts?.done} complete · ${opts?.failed} failed · ${opts?.active} in progress · ${opts?.queued} queued`;
-      }
-      if (typeof opts?.defaultValue === 'string') return opts.defaultValue;
-      return key;
-    },
-  }),
-}));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
@@ -72,7 +67,7 @@ describe('BulkTrackingList', () => {
     const onOutcomeChange = vi.fn();
     render(<BulkTrackingList entries={[makeEntry({ fileName: 'rows.csv', submittedKind: 'table' })]} onReset={vi.fn()} onOutcomeChange={onOutcomeChange} />);
 
-    expect(screen.getByText('complete.heroDescTables')).toBeInTheDocument();
+    expect(screen.getByText('Rows and schema are ready to query and reuse. Nonspatial tables have no map preview.')).toBeInTheDocument();
     expect(screen.getByText('Tabular', { selector: 'dt' }).closest('dl')).toBeInTheDocument();
     await waitFor(() => expect(onOutcomeChange).toHaveBeenCalledWith('complete', ['table']));
   });
@@ -88,7 +83,7 @@ describe('BulkTrackingList', () => {
       makeEntry({ id: 'failed', jobId: 'job-2', fileName: 'broken.csv', submittedKind: 'table' }),
     ]} onReset={vi.fn()} onOutcomeChange={onOutcomeChange} />);
 
-    expect(screen.getByText('complete.partialTitle')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '1 dataset added · 1 failed or cancelled' })).toBeInTheDocument();
     expect(screen.getByTestId('job-progress-job-2')).toBeInTheDocument();
     await waitFor(() => expect(onOutcomeChange).toHaveBeenCalledWith('partial', ['table']));
   });
@@ -103,9 +98,61 @@ describe('BulkTrackingList', () => {
       makeEntry({ id: 'failed', jobId: null, fileName: 'broken.csv', status: 'upload-failed', error: 'Unsupported file' }),
     ]} onReset={vi.fn()} onOutcomeChange={onOutcomeChange} />);
 
-    expect(screen.getByText('complete.partialTitle')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '1 dataset added · 1 failed or cancelled' })).toBeInTheDocument();
     expect(screen.getByText('Unsupported file')).toBeInTheDocument();
     await waitFor(() => expect(onOutcomeChange).toHaveBeenCalledWith('partial', ['table']));
+  });
+
+  it.each([
+    {
+      locale: 'en',
+      bundle: enImport,
+      singularAdded: '1 dataset added · 2 failed or cancelled',
+      singularFailed: '2 datasets added · 1 failed or cancelled',
+    },
+    {
+      locale: 'es',
+      bundle: esImport,
+      singularAdded: '1 conjunto de datos añadido · 2 fallidos o cancelados',
+      singularFailed: '2 conjuntos de datos añadidos · 1 fallido o cancelado',
+    },
+    {
+      locale: 'fr',
+      bundle: frImport,
+      singularAdded: '1 jeu de données ajouté · 2 en échec ou annulés',
+      singularFailed: '2 jeux de données ajoutés · 1 en échec ou annulé',
+    },
+    {
+      locale: 'de',
+      bundle: deImport,
+      singularAdded: '1 Datensatz hinzugefügt · 2 fehlgeschlagen oder abgebrochen',
+      singularFailed: '2 Datensätze hinzugefügt · 1 fehlgeschlagen oder abgebrochen',
+    },
+    {
+      locale: 'zh',
+      bundle: zhImport,
+      singularAdded: '已添加 1 个数据集 · 2 个失败或取消',
+      singularFailed: '已添加 2 个数据集 · 1 个失败或取消',
+    },
+  ])('pluralizes the two result counts independently in $locale', async ({ locale, bundle, singularAdded, singularFailed }) => {
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: locale, resources: { [locale]: { import: bundle } }, ns: ['import'] });
+
+    const entries = ['roads', 'parks', 'trees'].map((jobId) => makeEntry({ jobId }));
+    const tracking = () => (
+      <I18nextProvider i18n={i18n}>
+        <BulkTrackingList entries={entries} onReset={vi.fn()} />
+      </I18nextProvider>
+    );
+    const complete = (datasetId: string) => ({ data: { status: 'complete', dataset_id: datasetId } });
+    const failed = { data: { status: 'failed' } };
+    mockUseQueries.mockReturnValue([complete('roads'), failed, failed] as never);
+    const { rerender } = render(tracking());
+    expect(screen.getByRole('heading', { name: singularAdded })).toBeInTheDocument();
+
+    mockUseQueries.mockReturnValue([complete('roads'), complete('parks'), failed] as never);
+    rerender(tracking());
+    expect(screen.getByRole('heading', { name: singularFailed })).toBeInTheDocument();
   });
 
   it('keeps failed jobs and retry controls visible while another job runs', () => {
@@ -121,7 +168,7 @@ describe('BulkTrackingList', () => {
     expect(screen.getByTestId('job-progress-job-1')).toBeInTheDocument();
     expect(within(screen.getByTestId('job-progress-job-1')).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.getByTestId('job-progress-job-2')).toBeInTheDocument();
-    expect(screen.getByText('0 complete · 1 failed · 1 in progress · 0 queued')).toBeInTheDocument();
+    expect(screen.getByText('0 complete · 1 failed or cancelled · 1 in progress · 0 queued')).toBeInTheDocument();
   });
 
   it('surfaces completed datasets in the summary while keeping only active jobs in the main list', () => {
@@ -161,7 +208,7 @@ describe('BulkTrackingList', () => {
     );
 
     expect(screen.getByRole('link', { name: 'Open dataset' })).toHaveAttribute('href', '/datasets/dataset-1');
-    expect(within(screen.getByText('Sample dataset').parentElement!).getByText('complete.statVector')).toBeInTheDocument();
+    expect(within(screen.getByText('Sample dataset').parentElement!).getByText('Vector')).toBeInTheDocument();
     expect(screen.queryByTestId('job-progress-job-1')).not.toBeInTheDocument();
     expect(screen.getByTestId('job-progress-job-2')).toBeInTheDocument();
   });
@@ -198,10 +245,10 @@ describe('BulkTrackingList', () => {
       />,
     );
 
-    expect(screen.getByText('complete.heroDescTilesets')).toBeInTheDocument();
+    expect(screen.getByText("Ready to load in a 3D Tiles client. The tileset URL is on the dataset's Access tab.")).toBeInTheDocument();
     expect(screen.queryByText(/ingested, tiled, and indexed/)).not.toBeInTheDocument();
-    expect(screen.getByText('complete.statTilesets', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1');
-    expect(within(screen.getByText('Campus').nextElementSibling as HTMLElement).getByText('complete.statTilesets')).toBeInTheDocument();
+    expect(screen.getByText('3D Tiles', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1');
+    expect(within(screen.getByText('Campus').nextElementSibling as HTMLElement).getByText('3D Tiles')).toBeInTheDocument();
     expect(screen.queryByText('tiles3d')).not.toBeInTheDocument();
   });
 

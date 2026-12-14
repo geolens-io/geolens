@@ -3362,8 +3362,12 @@ export const createDatasetRelationshipDatasetsDatasetIdRelationshipsPost = <Thro
  * cutoff, in batches, so a large backlog can take several runs; rows where
  * it is null are kept. A dry run counts the rows past the cutoff now in
  * `rows_past_cutoff`; a save skips that scan and returns null. The
- * instance's dataset editing switch does not apply: this is the owner's
- * setting, not an edit.
+ * dry run also returns a `binding_token` for a non-null setting. Pass
+ * it back on save to check the requested rule and the physical column.
+ * An invalid rule still returns 422. A valid rule that no longer matches
+ * the preview returns 409. The token does not track edits to the saved rule.
+ * A save without the token binds the current column. Dataset editing
+ * can be off when the owner sets retention.
  */
 export const setDatasetRetentionDatasetsDatasetIdRetentionPut = <ThrowOnError extends boolean = false>(options: Options<SetDatasetRetentionDatasetsDatasetIdRetentionPutData, ThrowOnError>): RequestResult<SetDatasetRetentionDatasetsDatasetIdRetentionPutResponses, SetDatasetRetentionDatasetsDatasetIdRetentionPutErrors, ThrowOnError> => (options.client ?? client).put<SetDatasetRetentionDatasetsDatasetIdRetentionPutResponses, SetDatasetRetentionDatasetsDatasetIdRetentionPutErrors, ThrowOnError>({
     security: [
@@ -3840,23 +3844,13 @@ export const healthHealthGet = <ThrowOnError extends boolean = false>(options?: 
 /**
  * Commit a staged file as one import per layer
  *
- * Convert a single pending IngestJob into N independent per-layer ingest tasks.
+ * Queue one import per requested layer of a pending upload.
  *
- * For multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint
- * fans out the original upload into one Procrastinate task per requested
- * layer, each becoming a separate dataset. The original job is marked
- * 'fanned_out' (a terminal state).
- *
- * Required: original job must be in status='pending'. Each layer_name in
- * the request body must appear in job.user_metadata['all_layers']. Unknown
- * layer names return HTTP 422 with the list of unrecognized names.
- *
- * Returns HTTP 202 with per-layer outcomes. Partial success is possible:
- * each layer result carries status='queued' or status='failed' with a
- * user-safe error message. An account at its dataset-count cap gets a 422
- * and nothing is queued.
- *
- * Permission: same as POST /ingest/commit/{job_id} — 'upload' capability.
+ * A 202 lists each accepted job ID and any layers that failed to queue.
+ * Poll the job ID if a queue acknowledgement is lost. An exact repeat of
+ * a completed dispatch returns its child IDs without queuing new work.
+ * If no layer could be queued, the upload stays pending for another try.
+ * Unknown layers and a full dataset quota return 422. Requires upload permission.
  */
 export const commitFanOutIngestCommitFanOutJobIdPost = <ThrowOnError extends boolean = false>(options: Options<CommitFanOutIngestCommitFanOutJobIdPostData, ThrowOnError>): RequestResult<CommitFanOutIngestCommitFanOutJobIdPostResponses, CommitFanOutIngestCommitFanOutJobIdPostErrors, ThrowOnError> => (options.client ?? client).post<CommitFanOutIngestCommitFanOutJobIdPostResponses, CommitFanOutIngestCommitFanOutJobIdPostErrors, ThrowOnError>({
     security: [

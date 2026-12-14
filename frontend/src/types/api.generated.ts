@@ -3115,8 +3115,12 @@ export interface paths {
          *     cutoff, in batches, so a large backlog can take several runs; rows where
          *     it is null are kept. A dry run counts the rows past the cutoff now in
          *     `rows_past_cutoff`; a save skips that scan and returns null. The
-         *     instance's dataset editing switch does not apply: this is the owner's
-         *     setting, not an edit.
+         *     dry run also returns a `binding_token` for a non-null setting. Pass
+         *     it back on save to check the requested rule and the physical column.
+         *     An invalid rule still returns 422. A valid rule that no longer matches
+         *     the preview returns 409. The token does not track edits to the saved rule.
+         *     A save without the token binds the current column. Dataset editing
+         *     can be off when the owner sets retention.
          */
         put: operations["set_dataset_retention_datasets__dataset_id__retention__put"];
         post?: never;
@@ -3589,23 +3593,13 @@ export interface paths {
         put?: never;
         /**
          * Commit a staged file as one import per layer
-         * @description Convert a single pending IngestJob into N independent per-layer ingest tasks.
+         * @description Queue one import per requested layer of a pending upload.
          *
-         *     For multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint
-         *     fans out the original upload into one Procrastinate task per requested
-         *     layer, each becoming a separate dataset. The original job is marked
-         *     'fanned_out' (a terminal state).
-         *
-         *     Required: original job must be in status='pending'. Each layer_name in
-         *     the request body must appear in job.user_metadata['all_layers']. Unknown
-         *     layer names return HTTP 422 with the list of unrecognized names.
-         *
-         *     Returns HTTP 202 with per-layer outcomes. Partial success is possible:
-         *     each layer result carries status='queued' or status='failed' with a
-         *     user-safe error message. An account at its dataset-count cap gets a 422
-         *     and nothing is queued.
-         *
-         *     Permission: same as POST /ingest/commit/{job_id} — 'upload' capability.
+         *     A 202 lists each accepted job ID and any layers that failed to queue.
+         *     Poll the job ID if a queue acknowledgement is lost. An exact repeat of
+         *     a completed dispatch returns its child IDs without queuing new work.
+         *     If no layer could be queued, the upload stays pending for another try.
+         *     Unknown layers and a full dataset quota return 422. Requires upload permission.
          */
         post: operations["commit_fan_out_ingest_commit_fan_out__job_id__post"];
         delete?: never;
@@ -10521,6 +10515,8 @@ export interface components {
             tile_columns?: string[] | null;
             /** @description How long rows are kept; null keeps every row. */
             retention?: components["schemas"]["DatasetRetention"] | null;
+            /** @description Inactive setting awaiting owner or admin review. */
+            paused_retention?: components["schemas"]["DatasetRetention"] | null;
             /**
              * Original Srid
              * @description EPSG SRID of the uploaded source file
@@ -10730,6 +10726,8 @@ export interface components {
         /** DatasetRetentionResponse */
         DatasetRetentionResponse: {
             retention: components["schemas"]["DatasetRetention"] | null;
+            /** Binding Token */
+            binding_token?: string | null;
             /**
              * Rows Past Cutoff
              * @description On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -10743,10 +10741,12 @@ export interface components {
         };
         /**
          * DatasetRetentionUpdate
-         * @description The retention setting to store; null turns retention off.
+         * @description Send a dry run's optional binding_token to save only the previewed column and window.
          */
         DatasetRetentionUpdate: {
             retention: components["schemas"]["DatasetRetention"] | null;
+            /** Binding Token */
+            binding_token?: string | null;
         };
         /** DatasetRowsResponse */
         DatasetRowsResponse: {
@@ -11525,13 +11525,13 @@ export interface components {
             dataset_id?: string | null;
             /**
              * Status
-             * @description 'queued' if the task was dispatched; 'failed' if an error occurred.
+             * @description 'queued' for a job to poll, 'failed' if the layer could not be queued.
              * @enum {string}
              */
             status: "queued" | "failed";
             /**
              * Error
-             * @description User-safe error description when status='failed'. Never contains internal file paths.
+             * @description A safe error description on failure, or dispatch_unconfirmed when the queue outcome is unknown. Poll new_job_id before retrying.
              */
             error?: string | null;
         };

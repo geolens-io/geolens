@@ -29,6 +29,20 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Row retention pauses when PostgreSQL replaces a dataset's table or date
+  column outside GeoLens, even if the new column has the same name and type.
+  Managed re-uploads verify the original column before transferring a rule.
+  Migration 0114, restoring a previous version and restoring a logical
+  database dump with the updated restore script also pause retention.
+  Dataset responses show the old setting to owners and admins in
+  `paused_retention` and return `retention: null` until someone saves it
+  again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
+- A dry run of `PUT /api/datasets/{id}/retention/` returns a `binding_token`
+  for the previewed rule. Pass it back on save to check the requested rule
+  and the physical column. An invalid rule still returns 422. A valid rule
+  that no longer matches the preview returns 409. The dataset page sends
+  the token automatically.
+  Direct saves without a token still use the current column.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -47,6 +61,16 @@ and releases use semantic versioning.
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
+- `scripts/upgrade.sh` keeps the first verified dump and its database revision
+  across retries. A failed or unconfirmed migration leaves the API and worker
+  stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
+  verifying the upgrade or rollback.
+- Fresh installs and upgrades from the official repository now default to
+  the latest stable GitHub Release. Re-running the installer keeps the saved
+  image version and Compose project. It stops if an upgrade is still open.
+- The installer and upgrade script check that the migration completed and
+  all services in the active Compose profiles are present. Both the API and
+  worker must pass `/health/ready` before either script reports readiness.
 
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
@@ -87,6 +111,15 @@ and releases use semantic versioning.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- A failed raster replacement can no longer delete the original file kept by
+  a successful retry with identical bytes.
+- `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
+  worker starts before the queue acknowledges dispatch. Repeating the same
+  request returns the existing IDs without importing the layers twice.
+  The import dialog shows which layers are awaiting confirmation and
+  tracks their jobs separately from layers that failed to queue.
+- Import workers send failure notices only after recording the failure.
+  A late error after cancellation no longer triggers a false alarm.
 
 ## [1.37.0] - 2026-12-12
 

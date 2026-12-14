@@ -109,14 +109,14 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
   }).length;
   const allDone = doneCount === trackable.length && trackable.length > 0;
   const queuedCount = trackable.length - doneCount - inProgressCount;
-  const failedCount = stagingFailures.length + trackable.filter((_, index) => {
-    const status = jobQueries[index]?.data?.status;
-    return status === 'failed' || status === 'cancelled';
-  }).length;
   const failedEntries = trackable.filter((_, index) => {
     const status = jobQueries[index]?.data?.status;
     return status === 'failed' || status === 'cancelled';
   });
+  const failedCount = stagingFailures.reduce(
+    (count, entry) => count + (entry.rejectedLayerCount ?? 1),
+    failedEntries.length,
+  );
   const outcome = allDone ? (failedCount > 0 ? 'partial' : 'complete') : null;
   const completedKinds = completedEntries.map((entry) => entry.kind);
   const kindsKey = completedKinds.join(',');
@@ -152,7 +152,10 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
               {failedCount > 0 ? <AlertCircle className="size-6" /> : <CheckCircle2 className="size-6" />}
             </div>
             <h2 className="mb-1.5 text-xl font-medium tracking-tight">
-              {failedCount > 0 ? t('complete.partialTitle', { completed: completedEntries.length, failed: failedCount }) : t('complete.heroTitle', {
+              {failedCount > 0 ? t('complete.partialTitle', {
+                completed: t('complete.partialAdded', { count: completedEntries.length }),
+                failed: t('complete.partialFailed', { count: failedCount }),
+              }) : t('complete.heroTitle', {
                 count: completedEntries.length,
                 defaultValue: `${completedEntries.length} ${completedEntries.length === 1 ? 'dataset' : 'datasets'} added to the catalog`,
               })}
@@ -229,7 +232,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                 {stagingFailures.map((entry) => (
                   <div key={entry.id} className="rounded-lg border border-destructive/30 p-3 text-sm">
                     <p className="font-medium">{entry.fileName}</p>
-                    {entry.error && <p role="alert" className="mt-1 text-destructive">{entry.error}</p>}
+                    {entry.error && <p role="alert" className="mt-1 whitespace-pre-line text-destructive">{entry.error}</p>}
                   </div>
                 ))}
               </div>

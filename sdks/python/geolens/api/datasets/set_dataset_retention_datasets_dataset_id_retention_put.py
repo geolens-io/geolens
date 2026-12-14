@@ -130,14 +130,19 @@ def sync_detailed(
     cutoff, in batches, so a large backlog can take several runs; rows where
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
-    instance's dataset editing switch does not apply: this is the owner's
-    setting, not an edit.
+    dry run also returns a `binding_token` for a non-null setting. Pass
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
+    A save without the token binds the current column. Dataset editing
+    can be off when the owner sets retention.
 
     Args:
         dataset_id (UUID):
         dry_run (bool | Unset): Check the setting and count its rows without saving it. Default:
             False.
-        body (DatasetRetentionUpdate): The retention setting to store; null turns retention off.
+        body (DatasetRetentionUpdate): Send a dry run's optional binding_token to save only the
+            previewed column and window.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -175,14 +180,19 @@ def sync(
     cutoff, in batches, so a large backlog can take several runs; rows where
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
-    instance's dataset editing switch does not apply: this is the owner's
-    setting, not an edit.
+    dry run also returns a `binding_token` for a non-null setting. Pass
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
+    A save without the token binds the current column. Dataset editing
+    can be off when the owner sets retention.
 
     Args:
         dataset_id (UUID):
         dry_run (bool | Unset): Check the setting and count its rows without saving it. Default:
             False.
-        body (DatasetRetentionUpdate): The retention setting to store; null turns retention off.
+        body (DatasetRetentionUpdate): Send a dry run's optional binding_token to save only the
+            previewed column and window.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -215,14 +225,19 @@ async def asyncio_detailed(
     cutoff, in batches, so a large backlog can take several runs; rows where
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
-    instance's dataset editing switch does not apply: this is the owner's
-    setting, not an edit.
+    dry run also returns a `binding_token` for a non-null setting. Pass
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
+    A save without the token binds the current column. Dataset editing
+    can be off when the owner sets retention.
 
     Args:
         dataset_id (UUID):
         dry_run (bool | Unset): Check the setting and count its rows without saving it. Default:
             False.
-        body (DatasetRetentionUpdate): The retention setting to store; null turns retention off.
+        body (DatasetRetentionUpdate): Send a dry run's optional binding_token to save only the
+            previewed column and window.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -258,14 +273,19 @@ async def asyncio(
     cutoff, in batches, so a large backlog can take several runs; rows where
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
-    instance's dataset editing switch does not apply: this is the owner's
-    setting, not an edit.
+    dry run also returns a `binding_token` for a non-null setting. Pass
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
+    A save without the token binds the current column. Dataset editing
+    can be off when the owner sets retention.
 
     Args:
         dataset_id (UUID):
         dry_run (bool | Unset): Check the setting and count its rows without saving it. Default:
             False.
-        body (DatasetRetentionUpdate): The retention setting to store; null turns retention off.
+        body (DatasetRetentionUpdate): Send a dry run's optional binding_token to save only the
+            previewed column and window.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

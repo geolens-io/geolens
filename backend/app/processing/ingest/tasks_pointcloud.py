@@ -205,13 +205,14 @@ async def _record_failure(
             attempt_id=attempt_uuid,
             lock_and_statement_timeout_ms=JOB_ERROR_WRITE_TIMEOUT_MS,
         ) as (session, _job):
-            await ledger.fail(session, job_uuid, attempt_uuid, reason=reason)
+            landed = await ledger.fail(session, job_uuid, attempt_uuid, reason=reason)
             await session.commit()
     except DBAPIError as write_failure:
         # Swallowed so the caller re-raises the ingest failure, not a timeout.
         log_job_error_write_failure(write_failure, job_id=job_id, task=_TASK)
         return
-    await notify_ingest_failed(job_uuid, task=_TASK, reason=exc)
+    if landed:
+        await notify_ingest_failed(job_uuid, task=_TASK, reason=exc)
 
 
 @task_app.task(

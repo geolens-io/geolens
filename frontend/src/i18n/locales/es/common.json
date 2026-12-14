@@ -422,6 +422,7 @@
     "unauthorized": "Tu sesión ha expirado. Inicia sesión de nuevo.",
     "retentionUnsupportedRelation": "La retención necesita que los datos del conjunto estén en una tabla normal. Este conjunto los lee de una vista, una tabla particionada u otro tipo de relación, así que aquí no se puede activar.",
     "retentionHasChildren": "La retención no puede ejecutarse en una tabla de la que heredan otras tablas, porque al borrar en ella podría alcanzar sus filas. Quita las tablas que heredan para usar la retención.",
+    "retentionPreviewChanged": "La vista previa de la retención ya no es válida. Vuelve a revisar la configuración antes de guardarla.",
     "retentionReferenced": "Una clave foránea apunta a esta tabla, así que borrar sus filas antiguas cambiaría también las filas que las referencian. Quita la clave foránea para usar la retención.",
     "retentionDeleteRule": "Esta tabla tiene una regla DELETE que cambia lo que hace un borrado. Quita la regla para usar la retención.",
     "retentionNotFeatureDataset": "La retención solo funciona en conjuntos de datos cuyas entidades tienen geometría.",
