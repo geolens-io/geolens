@@ -21983,7 +21983,7 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetData = {
         /**
          * Offset
          *
-         * Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) — offset is retained for backward compatibility but is O(N) at high values.
+         * Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available.
          */
         offset?: number;
         /**
@@ -21995,7 +21995,7 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetData = {
         /**
          * After Gid
          *
-         * Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.
+         * Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`.
          */
         after_gid?: number | null;
         /**
@@ -22111,7 +22111,7 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetResponses = {
         /**
          * Numbermatched
          *
-         * Total number of features matching the query (across all pages).
+         * Exact number of features matching the query across all pages.
          */
         numberMatched: number;
         /**
@@ -24799,6 +24799,8 @@ export type ListFeaturesDatasetsDatasetIdFeaturesGetResponses = {
         type?: 'FeatureCollection';
         /**
          * Numbermatched
+         *
+         * Total matches across all pages. Approximate when the X-GeoLens-Number-Matched response header is estimated.
          */
         numberMatched: number;
         /**

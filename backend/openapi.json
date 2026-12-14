@@ -41578,13 +41578,13 @@
             }
           },
           {
-            "description": "Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) \u2014 offset is retained for backward compatibility but is O(N) at high values.",
+            "description": "Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available.",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
-              "description": "Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) \u2014 offset is retained for backward compatibility but is O(N) at high values.",
+              "description": "Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available.",
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -41610,7 +41610,7 @@
             }
           },
           {
-            "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.",
+            "description": "Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`.",
             "in": "query",
             "name": "after_gid",
             "required": false,
@@ -41623,7 +41623,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.",
+              "description": "Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`.",
               "title": "After Gid"
             }
           },
@@ -41814,7 +41814,7 @@
                       "type": "string"
                     },
                     "numberMatched": {
-                      "description": "Total number of features matching the query (across all pages).",
+                      "description": "Exact number of features matching the query across all pages.",
                       "title": "Numbermatched",
                       "type": "integer"
                     },
@@ -48110,7 +48110,7 @@
     },
     "/datasets/{dataset_id}/features/": {
       "get": {
-        "description": "Get paginated GeoJSON features for a dataset.\n\nOffset pagination can skip or duplicate rows during concurrent writes,\nthough feature ids remain stable because rows are ordered by the primary\nkey. Clients that need stable\ncursoring should use the OGC API Features endpoint, which supports keyset\npagination via ``after_gid``.",
+        "description": "Get paginated GeoJSON features for a dataset.\n\nOffset pagination can skip or duplicate rows during concurrent writes.\nFor tables with unique feature ids, OGC API Features also supports keyset\npagination via ``after_gid``.",
         "operationId": "list_features_datasets__dataset_id__features__get",
         "parameters": [
           {
@@ -48193,6 +48193,7 @@
                       "type": "string"
                     },
                     "numberMatched": {
+                      "description": "Total matches across all pages. Approximate when the X-GeoLens-Number-Matched response header is estimated.",
                       "title": "Numbermatched",
                       "type": "integer"
                     },
@@ -48356,7 +48357,18 @@
                 "schema": {}
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-GeoLens-Number-Matched": {
+                "description": "Present when numberMatched is a planner estimate.",
+                "schema": {
+                  "enum": [
+                    "estimated"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

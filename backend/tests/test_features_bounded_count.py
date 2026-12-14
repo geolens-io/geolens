@@ -1,16 +1,4 @@
-"""A filtered feature page must not pay a full COUNT(*) every time.
-
-`get_features` takes its cached-feature_count fast path only on a completely
-unfiltered request, and it deliberately strips the keyset cursor from the count
-so the total reflects the whole match set. One bbox or property filter would
-therefore put a full filtered COUNT(*) on EVERY page, including the keyset
-pages whose entire purpose is constant-time access: 50 pages would cost 50 full
-scans, and the OGC caller would see constant-time row fetch with O(N) latency
-per page.
-
-The count runs inside a LIMIT, so it is exact up to `_FILTERED_COUNT_CAP`
-and bounded past it, where the planner's row estimate answers instead and the
-response carries `X-GeoLens-Number-Matched: estimated`.
+"""REST can estimate large filtered counts on managed data. OGC totals are exact.
 
 Requires the Docker test database.
 """
@@ -19,7 +7,9 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
+
+import app.core.db as db_module
 
 from app.modules.catalog.features import service as features_service
 from app.modules.catalog.datasets.domain.models import Dataset, Record
@@ -177,13 +167,15 @@ async def test_an_exact_page_carries_no_estimate_header(
     assert "x-geolens-number-matched" not in resp.headers
 
 
-async def test_an_estimated_page_says_so_in_a_header(
-    client: AsyncClient, counted_dataset: Dataset, monkeypatch
+async def test_an_estimated_rest_page_says_so_in_a_header(
+    client: AsyncClient, counted_dataset: Dataset, monkeypatch, admin_auth_header
 ):
     monkeypatch.setattr(features_service, "_FILTERED_COUNT_CAP", 5)
 
     resp = await client.get(
-        f"/collections/{counted_dataset.id}/items", params={"era": "Art Deco"}
+        f"/datasets/{counted_dataset.id}/features/",
+        params={"era": "Art Deco"},
+        headers=admin_auth_header,
     )
 
     assert resp.status_code == 200
@@ -364,7 +356,7 @@ async def test_the_ogc_items_page_links_on_at_the_cap_boundary(
     data = resp.json()
     assert data["numberReturned"] == 200
     assert [li for li in data["links"] if li["rel"] == "next"]
-    assert data["numberMatched"] >= 20_200
+    assert data["numberMatched"] == DEEP_ROW_COUNT
 
 
 # ---------------------------------------------------------------------------
@@ -552,3 +544,78 @@ async def test_a_bbox_estimate_above_the_cap_is_not_pinned_at_the_cap(
     assert page.total_is_estimate is True
     assert page.total > cap + 1
     assert matching / 2 < page.total < matching * 2
+
+
+async def test_ogc_number_matched_excludes_estimates(
+    client: AsyncClient, deep_dataset: Dataset, estimate_forced_low
+):
+    response = await client.get(
+        f"/collections/{deep_dataset.id}/items",
+        params={"era": "Art Deco", "limit": 2},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["numberReturned"] == len(data["features"]) == 2
+    assert any(link["rel"] == "next" for link in data["links"])
+    assert "x-geolens-number-matched" not in response.headers
+    assert data["numberMatched"] == DEEP_ROW_COUNT
+
+
+async def test_managed_feature_counts_follow_filters_and_data_revisions(
+    client: AsyncClient, deep_dataset: Dataset, test_db_session
+):
+    dataset = deep_dataset
+    table = dataset.table_name
+    url = f"/collections/{dataset.id}/items"
+    await test_db_session.execute(text(f"ANALYZE data.{table}"))
+    await test_db_session.execute(
+        text(f"UPDATE data.{table} SET era = 'Modern' WHERE gid <= 110")
+    )
+    dataset.data_revision += 1
+    await test_db_session.commit()
+    counts = []
+
+    def capture(conn, cursor, statement, *args):
+        if table in statement and "COUNT(*)" in statement.upper():
+            counts.append(statement)
+
+    engine = db_module.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        unfiltered = await client.get(url)
+        assert unfiltered.json()["numberMatched"] == DEEP_ROW_COUNT
+        assert not counts
+        page = await client.get(url, params={"era": "Art Deco", "limit": 2})
+        assert page.json()["numberMatched"] == DEEP_ROW_COUNT - 110
+        href = next(
+            link["href"] for link in page.json()["links"] if link["rel"] == "next"
+        )
+        again = await client.get(href.replace("http://test/api", ""))
+        assert again.json()["numberMatched"] == DEEP_ROW_COUNT - 110
+        assert len(counts) == 1
+        other = await client.get(url, params={"era": "Modern"})
+        assert other.json()["numberMatched"] == 110
+        await test_db_session.execute(
+            text(f"UPDATE data.{table} SET era = 'Modern' WHERE gid = 111")
+        )
+        dataset.data_revision += 1
+        await test_db_session.commit()
+        changed = await client.get(url, params={"era": "Art Deco"})
+        assert changed.json()["numberMatched"] == DEEP_ROW_COUNT - 111
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+
+def test_openapi_distinguishes_exact_ogc_counts_from_native_estimates():
+    from app.api.main import app
+
+    paths = app.openapi()["paths"]
+    ogc = paths["/collections/{dataset_id}/items"]["get"]["responses"]["200"]
+    schema = ogc["content"]["application/geo+json"]["schema"]
+    assert "numberMatched" in schema["required"]
+    assert schema["properties"]["numberMatched"]["type"] == "integer"
+    assert "exact" in schema["properties"]["numberMatched"]["description"].lower()
+    native = paths["/datasets/{dataset_id}/features/"]["get"]["responses"]["200"]
+    assert native["headers"]["X-GeoLens-Number-Matched"]["schema"]["enum"] == [
+        "estimated"
+    ]

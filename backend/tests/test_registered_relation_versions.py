@@ -1057,3 +1057,48 @@ async def test_a_live_name_vacant_at_the_probe_gets_no_drop(
         await deleting.rollback()
         await deleting.close()
         await _drop_all(session, table, upload, operator, *names)
+
+
+@pytest.mark.parametrize("view", [False, True])
+async def test_registered_feature_total_tracks_external_writes(
+    client: AsyncClient, admin_auth_header, test_db_session, view
+) -> None:
+    db = test_db_session
+    relation = _name("reg_count")
+    if view:
+        base = await _operator_view(db, relation)
+    else:
+        base = relation
+        await _operator_table(db, base)
+    try:
+        dataset = await _register(client, admin_auth_header, relation)
+        routes = [
+            f"/collections/{dataset.id}/items",
+            f"/datasets/{dataset.id}/features/",
+        ]
+
+        async def check(total: int, **params) -> None:
+            for route in routes:
+                response = await client.get(
+                    route, params=params, headers=admin_auth_header
+                )
+                assert response.status_code == 200
+                data = response.json()
+                assert data["numberMatched"] == data["numberReturned"] == total
+
+        await check(1)
+        await db.execute(
+            text(
+                f'INSERT INTO "data"."{base}" (name,geom) VALUES '
+                "('Second point', ST_SetSRID(ST_MakePoint(1,2),4326))"
+            )
+        )
+        await db.commit()
+        await check(2)
+        await check(1, name="Second point")
+        await db.execute(text(f'DELETE FROM "data"."{base}"'))
+        await db.commit()
+        await check(0)
+        await check(0, name="Second point")
+    finally:
+        await _drop_all(db, relation, base)

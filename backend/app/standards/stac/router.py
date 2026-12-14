@@ -1585,30 +1585,37 @@ async def _execute_search(
     if datetime_str is not None:
         stmt = _apply_datetime_filter(stmt, datetime_str)
 
-    if ids_empty:
-        result = StacItemCollection(
-            features=[],
-            links=[
-                StacLink(
-                    rel="self",
-                    href=f"{stac_api_url}/search",
-                    type="application/geo+json",
-                ),
-                StacLink(rel="root", href=f"{stac_api_url}/", type="application/json"),
-            ],
-            numberMatched=0,
-            numberReturned=0,
-            context={"limit": limit, "returned": 0, "matched": 0},
+    total = 0
+    if not ids_empty:
+        count_stmt = select(func.count()).select_from(
+            stmt.with_only_columns(Dataset.id).subquery()
         )
-        return _item_collection_response(result)
+        total = (await db.execute(count_stmt)).scalar() or 0
 
-    count_stmt = select(func.count()).select_from(
-        stmt.with_only_columns(Dataset.id).subquery()
+    links = _build_search_links(
+        stac_api_url,
+        matched=total,
+        offset=offset,
+        limit=limit,
+        bbox=bbox,
+        datetime_str=datetime_str,
+        collections=collections,
+        ids=ids,
+        intersects=intersects,
+        post=post,
     )
-    total = (await db.execute(count_stmt)).scalar() or 0
 
-    # Same missing-ORDER-BY hazard as get_collection_items -- add
-    # a deterministic tiebreaker before paging.
+    if not total:
+        return _item_collection_response(
+            StacItemCollection(
+                features=[],
+                links=links,
+                numberMatched=0,
+                numberReturned=0,
+                context={"limit": limit, "returned": 0, "matched": 0},
+            )
+        )
+
     stmt = stmt.order_by(Record.created_at.desc(), Dataset.id.desc())
     stmt = stmt.offset(offset).limit(limit)
     result = await db.execute(stmt)
@@ -1694,19 +1701,6 @@ async def _execute_search(
             vrt_extents=vrt_extents,
         )
         features.append(item)
-
-    links = _build_search_links(
-        stac_api_url,
-        matched=total,
-        offset=offset,
-        limit=limit,
-        bbox=bbox,
-        datetime_str=datetime_str,
-        collections=collections,
-        ids=ids,
-        intersects=intersects,
-        post=post,
-    )
 
     result = StacItemCollection(
         features=features,

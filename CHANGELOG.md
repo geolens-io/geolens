@@ -41,6 +41,16 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- OGC API Features reports an exact `numberMatched`, even for filters that
+  match more than 20,000 rows. The MCP `get_features` tool labels estimates
+  from older servers as `numberMatchedEstimate`. REST and OGC feature totals
+  reflect changes made directly to registered tables and views.
+- OGC feature pages respect `limit` when several rows share an ID. Follow
+  `next` to read each matching row once. Sources without a unique ID use
+  offsets, so the next page can start within a group of matching IDs.
+- REST feature links keep the page size, filters and `include_geometry=false`.
+  Empty STAC searches now keep invalid item IDs in the `self` link.
+
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

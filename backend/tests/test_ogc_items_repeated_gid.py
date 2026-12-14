@@ -4,6 +4,7 @@ Requires the Docker test database.
 """
 
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from httpx import AsyncClient
@@ -66,14 +67,15 @@ async def _uncatalog(session, record_id) -> None:
     await session.commit()
 
 
-async def _shared_gid_view(session, kind: str, rows):
+async def _shared_gid_view(session, kind: str, rows, *, wide=False):
     """A dataset over a *kind* of view whose ``gid`` is each row's shared gid."""
     base = await _base_table(session, rows)
     view = f"{base}_v"
+    extra = ", repeat(name, 550000) AS details" if wide else ""
     await session.execute(
         text(
             f"CREATE {kind} data.{view} AS "  # noqa: S608
-            f"SELECT shared_gid AS gid, geom, geom_4326, name, cat FROM data.{base}"
+            f"SELECT shared_gid AS gid, geom, geom_4326, name, cat{extra} FROM data.{base}"
         )
     )
     dataset = await _cataloged(session, view, _COLUMNS, len(rows))
@@ -165,6 +167,7 @@ async def test_a_null_gid_on_the_page_does_not_let_an_excluded_row_through(
     data = await _items(client, null_gid, **params)
 
     assert _names(data) == ["Alpha"]
+    assert data["numberMatched"] == data["numberReturned"] == 1
 
 
 async def test_rows_sharing_a_gid_that_all_match_are_each_served_once(
@@ -205,6 +208,7 @@ async def test_next_links_serve_every_match_once(
         pages.append(data)
 
     served = [name for page in pages for name in _names(page)]
+    assert all(page["numberReturned"] == len(_names(page)) <= limit for page in pages)
     assert sorted(served) == sorted(expected)
     assert {page["numberMatched"] for page in pages} == {len(expected)}
 
@@ -273,3 +277,69 @@ async def test_a_table_with_unique_ids_is_read_by_id_alone(
         '{"type":"Feature","id":4,"geometry":{"type":"Point","coordinates":[30,30]},'
         '"properties":{"cat": 1, "name": "Delta"}}],"numberReturned":2}'
     )
+
+
+async def test_repeated_feature_pages_respect_limit_and_cover_each_row_once(
+    client: AsyncClient, repeated
+) -> None:
+    seen = []
+    for offset in (0, 1):
+        data = await _items(
+            client, repeated, limit=1, offset=offset, filter="name IN ('Alpha','Beta')"
+        )
+        assert data["numberMatched"] == 2
+        assert data["numberReturned"] == len(_names(data)) == 1
+        seen.extend(_names(data))
+    assert sorted(seen) == ["Alpha", "Beta"]
+
+
+@pytest.mark.parametrize("kind", ["VIEW", "MATERIALIZED VIEW"])
+async def test_repeated_wide_features_cross_the_batch_budget_once(
+    client: AsyncClient, test_db_session, kind
+):
+    async for dataset in _shared_gid_view(test_db_session, kind, _ROWS[:2], wide=True):
+        data = await _items(client, dataset, limit=2)
+        assert data["numberReturned"] == data["numberMatched"] == 2
+        assert sorted(_names(data)) == ["Alpha", "Beta"]
+        assert all(len(f["properties"]["details"]) >= 2200000 for f in data["features"])
+
+
+async def test_follow_after_gid_across_repeated_ids(
+    client: AsyncClient, repeated: Dataset
+):
+    data = await _items(client, repeated, limit=1, after_gid=2)
+    seen = _names(data)
+    while href := _next(data):
+        assert len(seen) < 3
+        data = (await client.get(href.replace("http://test/api", ""))).json()
+        seen.extend(_names(data))
+    assert sorted(seen) == ["Delta", "Epsilon", "Zeta"]
+    assert data["numberMatched"] == len(_ROWS)
+
+
+async def test_rest_feature_links_preserve_filters_and_geometry(
+    client: AsyncClient, admin_auth_header, unique: Dataset
+):
+    response = await client.get(
+        f"/datasets/{unique.id}/features/",
+        params={
+            "limit": 1,
+            "offset": 1,
+            "cat": 2,
+            "bbox": "9,9,41,41",
+            "include_geometry": "false",
+        },
+        headers=admin_auth_header,
+    )
+    assert response.status_code == 200
+    links = {link["rel"]: link["href"] for link in response.json()["links"]}
+    for rel, name in [("self", "Gamma"), ("next", "Zeta"), ("prev", "Beta")]:
+        assert parse_qs(urlparse(links[rel]).query)["bbox"] == ["9,9,41,41"]
+        page = await client.get(
+            links[rel].replace("http://test/api", ""), headers=admin_auth_header
+        )
+        assert page.status_code == 200
+        data = page.json()
+        assert _names(data) == [name]
+        assert data["numberMatched"] == 3
+        assert data["features"][0]["geometry"] is None

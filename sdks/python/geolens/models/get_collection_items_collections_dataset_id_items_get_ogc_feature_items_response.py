@@ -30,7 +30,7 @@ class GetCollectionItemsCollectionsDatasetIdItemsGetOGCFeatureItemsResponse:
     """FeatureCollection response as defined by OGC API - Features.
 
     Attributes:
-        number_matched (int): Total number of features matching the query (across all pages).
+        number_matched (int): Exact number of features matching the query across all pages.
         number_returned (int): Number of features in this response page.
         features (list[GetCollectionItemsCollectionsDatasetIdItemsGetOGCFeatureItemsResponseFeaturesItem]): GeoJSON
             features returned by the query.

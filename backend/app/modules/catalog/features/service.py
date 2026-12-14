@@ -10,6 +10,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from cachetools import LRUCache
 from shapely import to_geojson
 from shapely.errors import GEOSException
 from shapely.geometry import shape as shapely_shape
@@ -440,55 +441,32 @@ async def feature_table_exists(db: AsyncSession, table_name: str) -> bool:
     return bool(result.scalar_one())
 
 
-async def feature_table_in_snapshot(db: AsyncSession, table_name: str) -> bool:
-    """Whether ``db``'s snapshot sees the relation the name resolves to now.
+async def lock_if_feature_ids_unique(
+    db: AsyncSession, table_name: str, *, read_only: bool = False
+) -> bool | None:
+    """Hold ACCESS SHARE through the page and check registration's gid rule.
 
-    False for a table created after the snapshot, as a replacement's is: a
-    read finds it by name and sees none of its rows. Call after the
-    transaction's first read of the table, whose lock keeps the name on that
-    relation until the transaction ends.
-    """
-    from app.core.db.tenant_schema import tenant_data_schema
-    from app.core.db.tenant_session import current_tenant_var
-
-    # `schema` is the name the tenant statement hook reads; see
-    # lock_if_feature_ids_unique.
-    result = await db.execute(
-        text(
-            "SELECT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass("
-            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text))))"
-        ),
-        {"schema": tenant_data_schema(current_tenant_var.get()), "table": table_name},
-    )
-    return bool(result.scalar_one())
-
-
-async def lock_if_feature_ids_unique(db: AsyncSession, table_name: str) -> bool | None:
-    """Lock the data table for the transaction; whether it has one row per ``gid``.
-
-    ACCESS SHARE, held to the transaction's end, blocks the DDL that could
-    change the answer (dropping the index, a rename, a rewrite) once taken.
-
-    Registration's rule for a table's ``gid`` (``GID_UNUSABLE_SQL``), on a
-    plain or partitioned table; any other kind, such as a view or a
-    materialized view, is False. None when the table doesn't exist, or when
-    the name now resolves to a table created after the read's snapshot, whose
-    catalog row and rows that snapshot can't see.
+    Only a plain or partitioned table can prove uniqueness. None means the
+    relation is absent or was replaced after this transaction's snapshot.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    try:
-        # A refused lock rolls back to the savepoint, leaving the read usable.
-        async with db.begin_nested():
-            # codeql[py/sql-injection] table identifier from quote_table, which validates it
-            await db.execute(text(f"LOCK TABLE {quoted} IN ACCESS SHARE MODE"))
-    except DBAPIError as exc:
-        code = sqlstate(exc)
-        if code in TABLE_ABSENT:
-            return None
-        # LOCK TABLE refuses a materialized view or a foreign table.
-        if code == WRONG_OBJECT_TYPE:
-            return False
-        raise
+    if read_only:
+        # A read takes the same lock, including on materialized views and
+        # foreign tables where PostgreSQL refuses LOCK TABLE.
+        # codeql[py/sql-injection] table identifier validated by quote_table
+        await db.execute(text(f"SELECT 1 FROM {quoted} LIMIT 0"))
+    else:
+        try:
+            async with db.begin_nested():
+                # codeql[py/sql-injection] table identifier validated by quote_table
+                await db.execute(text(f"LOCK TABLE {quoted} IN ACCESS SHARE MODE"))
+        except DBAPIError as exc:
+            code = sqlstate(exc)
+            if code in TABLE_ABSENT:
+                return None
+            if code == WRONG_OBJECT_TYPE:
+                return False
+            raise
     from app.core.db.tenant_schema import tenant_data_schema
     from app.core.db.tenant_session import current_tenant_var
 
@@ -581,10 +559,12 @@ async def _property_filter_predicates(
     return clauses, raw_binds, typed_binds
 
 
-# Counting inside a LIMIT caps filtered-count cost instead of
-# scaling O(N) per page. Exact up to this cap (100 OGC max-size pages);
-# past it the planner's estimate answers (X-GeoLens-Number-Matched header).
+# Only the native REST endpoint permits estimates for managed tables.
 _FILTERED_COUNT_CAP = 20_000
+_EXACT_TOTALS: LRUCache[bytes, int] = LRUCache(maxsize=512)
+# Views have no ctid. The complete record breaks gid ties even on JSON
+# properties without an ordering operator. Equal records are interchangeable.
+_ROW_ORDER = 'gid, (t.*)::text COLLATE "C"'
 
 
 class PageFilter(NamedTuple):
@@ -594,6 +574,12 @@ class PageFilter(NamedTuple):
     binds: dict
     typed_binds: list
 
+    def bind(self, stmt, **params):
+        return self.with_types(stmt.bindparams(**self.binds, **params))
+
+    def with_types(self, stmt):
+        return stmt.bindparams(*self.typed_binds) if self.typed_binds else stmt
+
 
 class FeaturePage(NamedTuple):
     """One page of features plus what the caller needs to paginate it.
@@ -601,7 +587,7 @@ class FeaturePage(NamedTuple):
     ``has_more`` exists because ``total`` may be the planner's
     estimate — a `next` link decided from ``offset + limit < total`` could
     drop mid-result-set. Answered by over-fetching one row, never the count.
-    ``where`` is the page's filter, without its keyset cursor, or None.
+    ``row_offset`` identifies a filtered window on sources without unique ids.
     """
 
     rows: list[dict]
@@ -609,17 +595,14 @@ class FeaturePage(NamedTuple):
     total_is_estimate: bool
     has_more: bool
     where: PageFilter | None = None
+    row_offset: int | None = None
 
 
 NUMBER_MATCHED_HEADER = "X-GeoLens-Number-Matched"
 
 
 def number_matched_headers(total_is_estimate: bool) -> dict[str, str]:
-    """Response headers saying how ``numberMatched`` was produced.
-
-    OGC API Features has no response member for "this count is approximate",
-    so the distinction rides on a header (in the CORS expose list).
-    """
+    """Mark native REST responses whose total is approximate."""
     return {NUMBER_MATCHED_HEADER: "estimated"} if total_is_estimate else {}
 
 
@@ -703,6 +686,9 @@ async def get_features(
     allowed_columns: set[str] | None = None,
     include_geometry: bool = True,
     cached_feature_count: int | None = None,
+    exact_count: bool = False,
+    count_key: bytes | None = None,
+    unique_ids: bool = True,
     after_gid: int | None = None,
     cql2_where: str | None = None,
     cql2_binds: Sequence | None = None,
@@ -711,7 +697,7 @@ async def get_features(
 ) -> FeaturePage:
     """Fetch paginated features from a data table as GeoJSON-ready dicts.
 
-    ``total_is_estimate`` is True past ``_FILTERED_COUNT_CAP``,
+    When estimates are allowed, ``total_is_estimate`` flags a capped count,
     and ``has_more`` (not ``total``) must drive pagination links.
     With ``ids_only`` each row holds only ``gid`` and ``size``, an estimate of
     its serialized bytes, for a caller that streams the page in
@@ -776,77 +762,73 @@ async def get_features(
     if cql2_where:
         where_clauses.append(cql2_where)
 
-    # `gid > :after_gid` short-circuits the OFFSET cost path entirely, and
-    # reuses the existing PRIMARY KEY index on `gid` — no new index needed.
-    use_keyset = after_gid is not None
-    if use_keyset:
-        where_clauses.append("gid > :after_gid")
-        bind_values["after_gid"] = after_gid
+    # A null gid cannot identify a GeoJSON feature.
+    if not unique_ids:
+        where_clauses.append("gid IS NOT NULL")
+    where_sql = "WHERE " + " AND ".join(where_clauses) if where_clauses else ""
+    extra_binds = [*(cql2_binds or ()), *typed_binds]
+    where = PageFilter(where_sql, bind_values, extra_binds)
+    quoted = get_catalog_port().quote_table(table_name)
+    page_binds = {}
+    predicate = " AND " if where_sql else " WHERE "
+    if after_gid is not None:
+        if unique_ids:
+            where_sql += predicate + "gid > :after_gid"
+            page_binds["after_gid"] = after_gid
+        else:
+            # Translate a caller-supplied keyset cursor once. Subsequent links
+            # must be offsets or a page ending inside a gid skips its siblings.
+            offset = await db.scalar(
+                where.bind(
+                    text(
+                        f"SELECT COUNT(*) FROM {quoted} t {where_sql}{predicate}gid <= :after_gid"
+                    ),
+                    after_gid=after_gid,
+                )
+            )
 
-    where_sql = ""
-    if where_clauses:
-        where_sql = "WHERE " + " AND ".join(where_clauses)
     if ids_only:
-        select_cols = "gid, size"
         size = await _estimated_row_size(db, table_name, with_geometry=with_geometry)
-        sort_cols = "".join(
-            f', {quote_ident_for_text(column)} AS "Sort{i}"'
-            for i, (column, _) in enumerate(sort)
-        )
-        row_source = (
-            f"(SELECT gid, {size} AS size{sort_cols} FROM "
-            f"{get_catalog_port().quote_table(table_name)} t {where_sql})"
-        )
+        select_cols = f"gid, {size} AS size"
+        source = f"{quoted} t {where_sql}"
     else:
-        row_source = await _projected_row_source(
+        projection = await _projected_row_source(
             db, table_name, with_geometry=with_geometry, where_sql=where_sql
         )
+        source = f"{projection} t"
 
-    # gid breaks ties, so offset pages over equal sort keys neither repeat
-    # nor skip a feature.
     order_by = "".join(
-        f'"Sort{i}" {"DESC" if descending else "ASC"} NULLS LAST, '
-        for i, (_, descending) in enumerate(sort)
+        f"t.{quote_ident_for_text(column)} {'DESC' if descending else 'ASC'} NULLS LAST, "
+        for column, descending in sort
     )
-    page_sql = f"FROM {row_source} t ORDER BY {order_by}gid LIMIT :limit"
+    order_by += "gid" if unique_ids else _ROW_ORDER
+    page_sql = f"FROM {source} ORDER BY {order_by} LIMIT :limit"
+    use_keyset = after_gid is not None and unique_ids
     if not use_keyset:
         page_sql += " OFFSET :offset"
-        bind_values["offset"] = offset
-    # One row past the page, so `has_more` is a fact about the
-    # rows rather than a comparison against a count that may be estimated.
-    bind_values["limit"] = limit + 1
+        page_binds["offset"] = offset
     data_sql = f"SELECT {select_cols} {page_sql}"
-
-    # CQL2 and typed property binds are shared by the data and count queries.
-    extra_binds = [*(cql2_binds or ()), *typed_binds]
-
-    def _with_extra_binds(stmt):
-        return stmt.bindparams(*extra_binds) if extra_binds else stmt
-
-    result = await db.execute(
-        _with_extra_binds(text(data_sql).bindparams(**bind_values))
-    )
+    stmt = where.bind(text(data_sql), **page_binds, limit=limit + 1)
+    result = await db.execute(stmt)
     rows = [dict(row._mapping) for row in result.all()]
     has_more = len(rows) > limit
     rows = rows[:limit]
 
-    # The keyset cursor is excluded from the count (no LIMIT/OFFSET either),
-    # so total reflects the full result set, not "rows remaining after cursor".
-    count_where_clauses = [c for c in where_clauses if c != "gid > :after_gid"]
-    count_where_sql = ""
-    if count_where_clauses:
-        count_where_sql = "WHERE " + " AND ".join(count_where_clauses)
-
-    count_bind = {
-        k: v
-        for k, v in bind_values.items()
-        if k not in ("limit", "offset", "after_gid")
-    }
-    if not count_where_clauses and cached_feature_count is not None:
+    if not where.sql and cached_feature_count is not None:
         total, total_is_estimate = cached_feature_count, False
+    elif exact_count:
+        total = await _exact_total(
+            db,
+            quoted,
+            where,
+            count_key,
+            final_offset=None if has_more or use_keyset else offset,
+            returned=len(rows),
+        )
+        total_is_estimate = False
     else:
         total, total_is_estimate = await _bounded_total(
-            db, table_name, count_where_sql, count_bind, _with_extra_binds
+            db, table_name, where.sql, where.binds, where.with_types
         )
 
     total = _floor_estimated_total(
@@ -856,10 +838,31 @@ async def get_features(
         offset=0 if use_keyset else offset,
         has_more=has_more,
     )
-    where = PageFilter(" AND ".join(count_where_clauses), count_bind, extra_binds)
     return FeaturePage(
-        rows, total, total_is_estimate, has_more, where if count_where_clauses else None
+        rows, total, total_is_estimate, has_more, where, None if unique_ids else offset
     )
+
+
+async def _exact_total(
+    db: AsyncSession,
+    quoted: str,
+    where: PageFilter,
+    key: bytes | None,
+    *,
+    final_offset: int | None,
+    returned: int,
+) -> int:
+    """Only managed data has a revision that can key an exact filtered count."""
+    if key is not None and key in _EXACT_TOTALS:
+        return _EXACT_TOTALS[key]
+    # An empty page past the end proves nothing about the preceding rows.
+    if final_offset is not None and (returned or final_offset == 0):
+        return final_offset + returned
+    stmt = where.bind(text(f"SELECT COUNT(*) FROM {quoted} t {where.sql}"))
+    total = await db.scalar(stmt)
+    if key is not None:
+        _EXACT_TOTALS[key] = total
+    return total
 
 
 def _stored_size(column: str, *, full: str) -> str:
@@ -929,49 +932,38 @@ async def read_features_json(
     include_geometry: bool = True,
     in_given_order: bool = False,
     where: PageFilter | None = None,
+    row_offset: int | None = None,
 ) -> list[str]:
-    """The features *gids* name, in gid order, each as GeoJSON Feature text.
+    """Read one byte-bounded batch from the snapshot that selected the page.
 
-    With ``in_given_order`` they come in the order of their gids' first place
-    in *gids*. A view can repeat a gid, so every row of a gid is kept unless
-    it fails *where*, the filter that chose *gids*; rows sharing a gid come
-    together.
-
-    *gids* come from the database, so they bind in the column's own type: a
-    legacy table's numeric ``gid`` can lie beyond int8.
-
-    Postgres serializes the geometry and properties, which are never parsed
-    here. Read under the snapshot that chose *gids*, every row is still there.
+    Unique ids bind in the column's own type. Otherwise replay the filtered
+    row window so siblings neither spill across batches nor evade the filter.
     """
     if not gids:
         return []
     with_geometry = has_geometry and include_geometry
     geometry = "ST_AsGeoJSON(geom_4326, 6)" if with_geometry else "NULL::text"
     drop_geom = " - 'geom_4326'" if with_geometry else ""
-
-    async def read(where_sql: str, binds: dict, typed_binds: list) -> list:
-        row_source = await _projected_row_source(
-            db, table_name, with_geometry=with_geometry, where_sql=where_sql
+    if row_offset is None:
+        window = PageFilter("WHERE gid = ANY(:gids)", {"gids": list(gids)}, [])
+    else:
+        assert where is not None
+        window = PageFilter(
+            f"{where.sql} ORDER BY {_ROW_ORDER} LIMIT :take OFFSET :skip",
+            {**where.binds, "take": len(gids), "skip": row_offset},
+            where.typed_binds,
         )
-        stmt = text(
-            # codeql[py/sql-injection] table via quote_table; filter columns match _COLUMN_NAME_RE or come from the CQL2 compiler; values are bound
-            f"SELECT gid, {geometry} AS geometry, "
-            f"(to_jsonb(t.*) - 'gid'{drop_geom})::text AS properties "
-            f"FROM {row_source} t ORDER BY gid"
-        ).bindparams(gids=list(gids), **binds)
-        result = await db.execute(
-            stmt.bindparams(*typed_binds) if typed_binds else stmt
-        )
-        return result.all()
-
-    rows = await read("WHERE gid = ANY(:gids)", {}, [])
-    # More rows than non-NULL ids means a gid repeats, and a row sharing a
-    # matching row's gid may fail the filter, so only then is the filter read
-    # again. A NULL id reads no row, so counting it could hide an extra row.
-    if where is not None and len(rows) > sum(gid is not None for gid in gids):
-        rows = await read(
-            f"WHERE ({where.sql}) AND gid = ANY(:gids)", where.binds, where.typed_binds
-        )
+    row_source = await _projected_row_source(
+        db, table_name, with_geometry=with_geometry, where_sql=window.sql
+    )
+    order = "ORDER BY gid" if row_offset is None else ""
+    # codeql[py/sql-injection] table via quote_table, predicate columns validated or compiled by CQL2, values bound
+    stmt = text(
+        f"SELECT gid, {geometry} AS geometry, "
+        f"(to_jsonb(t.*) - 'gid'{drop_geom})::text AS properties "
+        f"FROM {row_source} t {order}"
+    )
+    rows = await db.execute(window.bind(stmt))
     features = [
         (
             gid,
@@ -1002,8 +994,8 @@ async def get_features_geojson_z(
 
     Uses LIMIT cap+1 to detect truncation without a separate COUNT query.
     ST_AsGeoJSON natively preserves Z when the geometry has Z.
-    total_count: actual row count when not truncated, COUNT(*) when truncated.
-    cached_feature_count is ignored — always uses authoritative count.
+    A truncated page uses the managed table's cached count when supplied.
+    Other sources are counted in the same snapshot.
     ``property_columns``, when given, limits ``properties`` to those columns.
     """
     # geom_4326 is forced 2D, so a row whose source geometry has Z is read from
