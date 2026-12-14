@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import structlog.testing
 from sqlalchemy import delete, select, update
 
 from app.modules.auth.models import User
@@ -553,15 +554,20 @@ class TestACleanupFailureCannotSwallowTheFailureWrite:
                         select(IngestJob).where(IngestJob.id == job_id)
                     )
                 ).scalar_one()
-                await _cleanup_staging_on_failure(
-                    err_session,
-                    staging_table="roads_staging_deadbeef",
-                    job=err_job,
-                    exc=IngestionError("ogr2ogr could not read the layer"),
-                    task_name="ingest_file",
-                    attempt_id=attempt_id,
-                )
+                reason = "ogr2ogr could not read the layer"
+                with structlog.testing.capture_logs() as captured:
+                    await _cleanup_staging_on_failure(
+                        err_session,
+                        staging_table="roads_staging_deadbeef",
+                        job=err_job,
+                        exc=IngestionError(f"{reason}\n[SQL: private payload]"),
+                        task_name="ingest_file",
+                        attempt_id=attempt_id,
+                    )
 
+            (cleanup,) = [entry for entry in captured if "cleanup_error" in entry]
+            assert cleanup["original_error"] == reason
+            assert "private payload" not in str(captured)
             test_db_session.expire_all()
             finished = (
                 await test_db_session.execute(

@@ -24,6 +24,7 @@ from app.core.db.sqlstate import sqlstate
 from app.modules.auth.models import User
 from app.platform.jobs.heartbeat import JOB_ERROR_WRITE_TIMEOUT_MS
 from app.platform.jobs.models import IngestJob
+from app.processing.ingest.ogr import IngestionError
 from app.processing.ingest.tasks_common import (
     _job_phase_session,
     load_job_for_error_write,
@@ -420,6 +421,7 @@ class TestAHeldJobRowEndsTheFailureWrite:
                 select(IngestJob).where(IngestJob.id == job_id)
             )
         ).scalar_one()
+        assert unchanged.error_message is None
         assert unchanged.status == "running", (
             "the write that gave up still recorded a status, so the trade this "
             "bound makes is not the one the docstring states"
@@ -546,10 +548,6 @@ class TestWhyTheBoundIsNotOnTheBracket:
                 await waiter.rollback()
 
 
-class _IngestFailed(RuntimeError):
-    """A recognisable stand-in for whatever the pipeline actually raised."""
-
-
 class _LoaderSession:
     """Records what `load_job_for_error_write` does to the session it is given."""
 
@@ -669,7 +667,8 @@ class TestTheTimeoutDoesNotReplaceTheCause:
             emitted.append(event_key)
 
         monkeypatch.setattr(events_module, "emit_event_safe", _record)
-        cause = _IngestFailed("ogr2ogr could not read the layer")
+        reason = "ogr2ogr could not read the layer"
+        cause = IngestionError(f"{reason}\n[SQL: private payload]")
         seen: list[str] = []
 
         async with db_module.async_session() as holder:
@@ -683,7 +682,7 @@ class TestTheTimeoutDoesNotReplaceTheCause:
                     )
                 ).scalar_one()
                 with structlog.testing.capture_logs() as captured:
-                    with pytest.raises(_IngestFailed) as excinfo:
+                    with pytest.raises(IngestionError) as excinfo:
                         await asyncio.wait_for(
                             self._tail_shape(err_session, err_job, cause, seen),
                             timeout=30,
@@ -714,10 +713,12 @@ class TestTheTimeoutDoesNotReplaceTheCause:
             "the timeout route skipped the failure logger, so nothing in the log "
             "says the ingest failed at all"
         )
-        assert emitted == ["ingest_failed"], (
-            "the timeout route skipped the operator notification, which is the "
-            "only signal an operator with failure mail on would have seen"
-        )
+        assert reported[0]["job_id"] == timeouts[0]["job_id"] == str(job_id)
+        assert reported[0]["task"] == "ingest_file"
+        assert reported[0]["log_level"] == "error"
+        assert reported[0]["reason"] == reason
+        assert "private payload" not in str(captured)
+        assert emitted == [], "the failure did not commit, so the job is still running"
 
         test_db_session.expire_all()
         unchanged = (
@@ -725,6 +726,7 @@ class TestTheTimeoutDoesNotReplaceTheCause:
                 select(IngestJob).where(IngestJob.id == job_id)
             )
         ).scalar_one()
+        assert unchanged.error_message is None
         assert unchanged.status == "running", (
             "the write that gave up still recorded a status"
         )

@@ -19,31 +19,6 @@ import { clearUploadBatch } from '@/api/upload-session';
 // Module mocks
 // ---------------------------------------------------------------------------
 
-vi.mock('react-i18next', () => ({
-  useTranslation: (_ns?: string) => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (key === 'common:close') return 'Close';
-      if (key === 'upload.multiLayerResultsTitle') return 'Multi-layer ingest results';
-      if (key === 'upload.multiLayerResultsSummary' && opts) {
-        return `${opts.succeeded} succeeded, ${opts.failed} failed.`;
-      }
-      if (key === 'upload.multiLayerSuccess' && opts) {
-        return `Imported ${opts.count} layers as separate datasets.`;
-      }
-      if (key === 'upload.multiLayerAllFailed') return 'All layers failed to import.';
-      if (key === 'upload.multiLayerPartialFailed' && opts) {
-        return `${opts.succeeded} layers imported, ${opts.failed} failed.`;
-      }
-      if (key === 'upload.multiLayerRetryClose') return 'Close (retry by re-clicking Ingest all layers)';
-      if (key === 'upload.commitFailed') return 'Commit failed.';
-      if (typeof opts?.defaultValue === 'string') return opts.defaultValue;
-      return key;
-    },
-    i18n: { language: 'en' },
-  }),
-  Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
-}));
-
 vi.mock('@/api/ingest', () => ({
   uploadFile: vi.fn(),
   uploadPresigned: vi.fn(),
@@ -321,12 +296,56 @@ describe('UploadForm — multi-layer fan-out via commitFanOut (GPKG-03 Phase 105
     // its own tracked entry — closing the modal (the parent stays visible
     // with the partial-failure error until then) reveals it.
     await act(async () => {
-      screen.getByRole('button', { name: 'Close' }).click();
+      screen.getByText('Close', { selector: 'button' }).click();
     });
     await waitFor(() => {
       expect(screen.getByTestId('bulk-tracking-list')).toBeInTheDocument();
     });
     expect(screen.getByTestId('tracked-new-layer_a')).toHaveAttribute('data-kind', 'vector');
+  });
+
+  it('explains queue failures and only tracks the layer that was queued', async () => {
+    mockCommitFanOut.mockResolvedValue(makeFanOutResponse([
+      { layer_name: 'layer_a', status: 'queued' },
+      { layer_name: 'layer_b', status: 'failed', error: 'queue_unavailable' },
+      { layer_name: 'layer_c', status: 'failed', error: 'dispatch_failed' },
+    ]));
+    await driveToReview(makeMultiLayerPreview(3));
+
+    await act(async () => screen.getByText('Ingest all').click());
+    expect(screen.getByText('1 succeeded, 2 failed.')).toBeInTheDocument();
+    expect(screen.getByText('The import queue is unavailable.')).toBeInTheDocument();
+    expect(screen.getByText('Could not queue this layer for import.')).toBeInTheDocument();
+    expect(screen.queryByText(/queue_unavailable|dispatch_failed|retry by/i)).not.toBeInTheDocument();
+    expect(mockToast).not.toHaveBeenCalled();
+
+    await act(async () => screen.getByText('Close', { selector: 'button' }).click());
+    expect(screen.getByTestId('tracked-new-layer_a')).toBeInTheDocument();
+    expect(screen.queryByTestId('tracked-new-layer_b')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tracked-new-layer_c')).not.toBeInTheDocument();
+  });
+
+  it.each(['queued', 'failed'] as const)('tracks an unconfirmed layer with a %s sibling', async (status) => {
+    mockCommitFanOut.mockResolvedValue(makeFanOutResponse([
+      { layer_name: 'layer_a', status: 'queued', error: 'dispatch_unconfirmed' },
+      { layer_name: 'layer_b', status, error: status === 'failed' ? 'dispatch_failed' : undefined },
+    ]));
+    await driveToReview(makeMultiLayerPreview());
+
+    await act(async () => screen.getByText('Ingest all').click());
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(screen.getByText('Awaiting confirmation')).toBeInTheDocument();
+    expect(screen.getByText(status === 'queued'
+      ? '1 queued, 1 awaiting confirmation, 0 failed.'
+      : '0 queued, 1 awaiting confirmation, 1 failed.')).toBeInTheDocument();
+    expect(screen.queryByText(/dispatch_unconfirmed|dispatch_failed|retry by/i)).not.toBeInTheDocument();
+
+    await act(async () => screen.getByText('Close', { selector: 'button' }).click());
+    expect(screen.getByTestId('tracked-new-layer_a')).toHaveAttribute('data-kind', 'vector');
+    expect(screen.queryAllByTestId('tracked-new-layer_b')).toHaveLength(status === 'queued' ? 1 : 0);
+    if (status === 'queued') expect(screen.queryByTestId('tracked-job-1')).not.toBeInTheDocument();
+    expect(mockCommitFanOut).toHaveBeenCalledTimes(1);
+    expect(mockCommitImport).not.toHaveBeenCalled();
   });
 
   it('(d) entry transitions to tracking on full success; toast fires', async () => {

@@ -50,9 +50,7 @@ from app.processing.ingest.tasks_common import (
     _job_phase_session,
     task_app,
 )
-from app.processing.ingest.tasks_staging import (
-    _validate_upload_file_safety,
-)
+from app.processing.ingest.tasks_staging import _validate_upload_file_safety
 from app.processing.ingest.publication import (
     PUBLISH,
     Failure,
@@ -74,6 +72,8 @@ from app.processing.ingest.tasks_raster_swap import (
     _prior_asset_keys_to_reap,
     archive_lossy_original,
     archived_original_asset_key,
+    lock_replacement_archive,
+    reap_unpublished_archive,
     upsert_archived_original_row,
     reserve_replacement_bytes,
     _upsert_managed_asset_rows,
@@ -214,9 +214,9 @@ class _RasterReplace:
         self.refused = False
         self.owned_staging_key: str | None = None
         self.tmp_dir: str | None = None
-        # Each reap takes one list minus the other, so no path deletes a key
-        # the live asset names. Attempt-scoped keys never overlap the live
-        # ones, so this is a second guard.
+        # Archives can be adopted by another attempt. Keep them out of the
+        # unconditional cleanup of attempt-scoped COGs and quicklooks.
+        self.new_archive_keys: list[str] = []
         self.written_storage_keys: list[str] = []
         self.prior_physical_keys: list[str] = []
         self.prior_asset_keys: list[str] = []
@@ -378,7 +378,8 @@ class _RasterReplace:
         self.written_storage_keys.append(_storage_ql512_key)
         await storage.put(_storage_ql512_key, io.BytesIO(self.ql512))
 
-        # The kept original's bytes are part of what `write` reserves.
+        if not self.source_preserved_in_cog:
+            await lock_replacement_archive(session, dataset.id, self.source_sha256)
         (
             self.lossy_original_archived,
             self.archived_key,
@@ -391,12 +392,9 @@ class _RasterReplace:
             file_path=self.file_path,
             source_sha256=self.source_sha256,
             filename=self.source_filename,
-            log_message=(
-                "Failed to archive the lossy replacement original; the "
-                "staged upload will be retained in place instead"
-            ),
+            log_message="Could not archive the replacement. Keeping the staged upload.",
             needed=not self.source_preserved_in_cog,
-            written_storage_keys=self.written_storage_keys,
+            written_storage_keys=self.new_archive_keys,
         )
 
     async def write(self, session, dataset) -> Published:
@@ -544,9 +542,7 @@ class _RasterReplace:
     async def release(
         self, *, publication: PublicationCommit | None, failed: bool
     ) -> None:
-        # A cancelled reap must not skip the cleanup after it. What a publish
-        # superseded is left to its follow-ups, which delete it once the job
-        # row shows the publish landed, whether or not this task could tell.
+        # Only the durable follow-ups may delete superseded objects.
         try:
             if publication is None:
                 async with cleanup_step(
@@ -560,6 +556,10 @@ class _RasterReplace:
                     if orphans:
                         await _cleanup_orphaned_storage_keys(
                             orphans, job_id=self.job_id
+                        )
+                    if self.new_archive_keys:
+                        await reap_unpublished_archive(
+                            self.dataset_uuid, self.source_sha256, job_id=self.job_id
                         )
         finally:
             async with cleanup_step("reupload_raster temp dir", job_id=self.job_id):

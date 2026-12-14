@@ -349,14 +349,7 @@ class TestLogSinkIsRedacted:
     async def test_the_failure_log_carries_no_token(
         self, client, test_db_session, capsys
     ) -> None:
-        """The log is the sink the durable-row redaction alone would miss.
-
-        ``_cleanup_staging_on_failure`` logs with ``.exception()``, so the
-        record renders the ACTIVE exception's traceback rather than the
-        already-redacted ``error_message`` string. Only scrubbing the
-        exception itself reaches it — which is why the exact-value pass exists
-        alongside the pattern one.
-        """
+        """A refresh failure log must identify its job without exposing the token."""
         from tests._logging_state import configured_logging
 
         dataset, job = await _seed(test_db_session, source_url=_ARCGIS_BASE)
