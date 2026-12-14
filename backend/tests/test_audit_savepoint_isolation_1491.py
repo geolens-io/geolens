@@ -570,6 +570,61 @@ async def test_primary_failure_commits_the_change_and_logs_only_redacted_evidenc
         await session.commit()
 
 
+@pytest.mark.parametrize("path", ["prune", "writable"])
+async def test_cancelled_audit_insert_reports_once_and_propagates(path):
+    from asyncio import CancelledError
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, Mock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.modules.audit.service import prune_audit_logs
+
+    secret = uuid.uuid4().hex
+    cancellation = CancelledError(secret)
+    primary, secondary = _failure_counts()
+    async with AsyncSession() as session:
+        session.commit = AsyncMock()
+        with (
+            structlog.testing.capture_logs() as logs,
+            pytest.raises(CancelledError) as caught,
+        ):
+            if path == "prune":
+                session.execute = AsyncMock(return_value=Mock(rowcount=1))
+                session.flush = AsyncMock(side_effect=cancellation)
+                await prune_audit_logs(
+                    session,
+                    cutoff=datetime.now(timezone.utc),
+                    batch_size=2,
+                    retention_days=90,
+                )
+            else:
+                # The caller's flush succeeds before the sink flush is cancelled.
+                session.flush = AsyncMock(side_effect=[None, cancellation])
+                event = AuditEvent(
+                    user_id=None,
+                    action="setting.update",
+                    resource_type="setting",
+                    details={"new_value": {"api_key": secret}},
+                )
+                await audit_emit(session, event, sinks=[DefaultAuditSink()])
+        assert caught.value is cancellation
+        session.commit.assert_not_awaited()
+
+    assert _failure_counts() == (primary + 1, secondary)
+    [record] = [entry for entry in logs if entry.get("sink_role")]
+    assert record["sink_role"] == "primary"
+    assert record["error_type"] == "CancelledError"
+    assert not record.get("exc_info")
+    assert secret not in repr(logs)
+    if path == "prune":
+        assert record["action"] == "audit.prune"
+        assert record["details"]["deleted"] == 1
+    else:
+        assert record["action"] == "setting.update"
+        assert record["details"]["new_value"]["api_key"] == "[REDACTED]"
+
+
 @pytest.mark.parametrize("stage", ["lookup", "savepoint", "extension", "commit"])
 @pytest.mark.parametrize("cancel", [True, False])
 async def test_durable_audit_failure(monkeypatch, stage, cancel):

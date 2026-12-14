@@ -228,7 +228,7 @@ async def audit_emit_required(session: AsyncSession, event: AuditEvent) -> None:
             ip_address=event.ip_address,
         )
         await session.flush()
-    except Exception as exc:  # broad: count any failed required insert before rollback
+    except (Exception, CancelledError) as exc:  # broad: report before rollback
         report_audit_failure(event, exc)
         raise
     await audit_emit(session, event, sinks=extension_audit_sinks())

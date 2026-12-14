@@ -166,7 +166,11 @@ async def audit_emit(
     await session.flush()
 
     for sink in sinks:
-        await _emit_isolated(session, sink, event)
+        try:
+            await _emit_isolated(session, sink, event)
+        except CancelledError as exc:
+            report_audit_failure(event, exc, sink=sink)
+            raise
 
 
 async def commit_audit_event(
