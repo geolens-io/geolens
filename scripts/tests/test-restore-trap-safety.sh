@@ -46,6 +46,11 @@ RECONCILE_EXIT="${RECONCILE_EXIT:-0}"
 STOP_EXIT="${STOP_EXIT:-0}"
 RUNNING="${RUNNING_FILE:?}"
 
+if [ "$1" = "run" ] && [ -n "${RESTORED_STORAGE:-}" ]; then
+  [ "$*" = 'run --rm -i -v test_upload_staging:/staging alpine tar xzf - -C /staging' ] || exit 1
+  exec tar xzf - -C "$RESTORED_STORAGE"
+fi
+
 if [ "$1" = "inspect" ]; then
   for arg in "$@"; do
     case "$arg" in
@@ -87,6 +92,12 @@ if [ "$1" = "compose" ]; then
       echo "restart_app" >> "$LOG"
       shift
       printf '%s\n' "$*" >> "$LOG.start"
+      # A worker starting against empty storage also retires a due deletion.
+      if [ -f "$LOG.due" ] && [ -n "${RESTORED_STORAGE:-}" ]; then
+        case " $* " in
+          *" worker "*) rm -f "$RESTORED_STORAGE/tiles3d/deleted/attempt/tileset.json" "$LOG.due" ;;
+        esac
+      fi
       # START_LEAVES_RUNNING: Compose errs although the services came up.
       [ "${START_LEAVES_RUNNING:-0}" = "0" ] || printf '%s\n' "$@" >> "$RUNNING"
       [ -z "${START_STDERR:-}" ] || printf '%s\n' "$START_STDERR" >&2
@@ -179,6 +190,7 @@ if [ "$1" = "compose" ]; then
               echo "rotate" >> "$LOG"
               exit "${ROTATE_EXIT:-0}" ;;
             *swap_wrong*)
+              [ -z "${RESTORED_STORAGE:-}" ] || : > "$LOG.due"
               : > "$LOG.swapped"
               exit "${SWAP_EXIT:-0}" ;;
             *target_unchanged*)
@@ -220,7 +232,7 @@ run_restore() {
       RUNNING_FILE="$WORK/running" PS_FAIL="${PS_FAIL:-0}" SURVIVOR="${SURVIVOR:-}" \
       PS_FAIL_FIRST="${PS_FAIL_FIRST:-0}" \
       ${RUNNING_AFTER_FAILED_STOP+RUNNING_AFTER_FAILED_STOP="$RUNNING_AFTER_FAILED_STOP"} \
-      bash "$FAKE/scripts/restore.sh" "$BACKUP_FILE" </dev/null > "$WORK/out.txt" 2>&1 )
+      bash "$FAKE/scripts/restore.sh" "$@" "$BACKUP_FILE" </dev/null > "$WORK/out.txt" 2>&1 )
   echo $? > "$WORK/code.txt"
 }
 
@@ -472,6 +484,49 @@ else
   bad "clean pg_restore success did not reconcile-then-restart (exit=$(cat "$WORK/code.txt") reconcile=$c restart=$r)"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
+
+# A backup can contain both an overdue cleanup row and its published files.
+archive="$WORK/staging-20260101_000000.tar.gz"
+export RESTORED_STORAGE="$WORK/empty"
+mkdir -p "$RESTORED_STORAGE" "$WORK/source/tiles3d/deleted/attempt" "$WORK/source/tiles3d/live"
+printf '{}' > "$WORK/source/tiles3d/deleted/attempt/tileset.json"
+printf '{}' > "$WORK/source/tiles3d/live/tileset.json"
+tar czf "$archive" -C "$WORK/source" .
+run_restore --keep-stopped
+extract=$(grep '^  docker run .*tar xzf ' "$WORK/out.txt")
+start=$(grep '^  docker compose .* start api worker$' "$WORK/out.txt")
+run_printed() {
+  env "PATH=$SHIM:$PATH" project=test DOCKER_LOG="$CALLLOG" RUNNING_FILE="$WORK/running" bash -c "$1"
+}
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -f "$CALLLOG.due" ] && [ ! -s "$CALLLOG.start" ] \
+   && run_printed "$extract" && [ -f "$RESTORED_STORAGE/tiles3d/deleted/attempt/tileset.json" ] \
+   && run_printed "$start" && [ ! -f "$CALLLOG.due" ] \
+   && [ ! -f "$RESTORED_STORAGE/tiles3d/deleted/attempt/tileset.json" ] \
+   && [ -f "$RESTORED_STORAGE/tiles3d/live/tileset.json" ]; then
+  ok "a full restore keeps the deletion pending until the archived tileset is back"
+else
+  bad "a full restore lost the pending delete or restarted before extraction"
+  sed 's/^/    # /' "$WORK/out.txt"
+fi
+unset RESTORED_STORAGE
+
+run_restore
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ "$(cat "$CALLLOG.start")" = "api worker" ] \
+   && grep -q -- '--keep-stopped' "$WORK/out.txt" && ! grep -q 'tar x' "$WORK/out.txt"; then
+  ok "a database-only restore restarts writers without suggesting live extraction"
+else
+  bad "unsafe database-only restore guidance with a sibling archive"
+fi
+mv "$archive" "$WORK/staging-20260102_000000.tar.gz"
+RUNNING_BEFORE=api run_restore --keep-stopped
+if [ "$(cat "$WORK/code.txt")" = "0" ] && [ ! -s "$CALLLOG.start" ] \
+   && ! grep -q 'tar x' "$WORK/out.txt" && grep -q 'no matching' "$WORK/out.txt" \
+   && grep -q 'start api$' "$WORK/out.txt" && ! grep -q 'start api worker' "$WORK/out.txt"; then
+  ok "a full restore without a matching archive leaves writers stopped"
+else
+  bad "restore suggested a mismatched archive or started writers"
+fi
+rm -f "$WORK/staging-20260102_000000.tar.gz"
 
 # Only what was running before the restore starts again after it.
 RUNNING_BEFORE="api"

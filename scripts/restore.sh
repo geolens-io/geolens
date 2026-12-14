@@ -42,9 +42,14 @@ fi
 # in common.sh. PROJECT_ROOT, set above before common.sh was sourced, is what
 # the wrapper uses.
 
-# Argument validation
+KEEP_STOPPED=""
+if [ "${1:-}" = "--keep-stopped" ]; then
+    KEEP_STOPPED="$1"
+    shift
+fi
 if [ $# -ne 1 ]; then
-    echo "Usage: $0 <backup-file>" >&2
+    echo "Usage: $0 [--keep-stopped] <backup-file>" >&2
+    echo "Use --keep-stopped when restoring object storage after the database." >&2
     exit 1
 fi
 
@@ -135,6 +140,15 @@ if [[ "$_dump_base" =~ ^.*_([0-9]{8}_[0-9]{6})(\..*)?$ ]]; then
     _ts="${BASH_REMATCH[1]}"
 else
     _ts=""
+fi
+
+_staging_archive="${_dump_dir}/staging-${_ts}.tar.gz"
+if [ -z "$_ts" ] || [ ! -f "$_staging_archive" ]; then
+    _staging_archive=""
+elif [ -z "$KEEP_STOPPED" ]; then
+    echo "Database-only restore. The matching archive will not be extracted:"
+    echo "  $_staging_archive"
+    echo "For a full restore use --keep-stopped. Do not extract after workers start."
 fi
 
 # Roles are cluster objects and travel in globals-<ts>.sql, never in
@@ -366,17 +380,16 @@ WRITERS_BEFORE="$(running_writer_services)" || { WRITERS_BEFORE=""; WRITERS_BEFO
 # replaced, and those commits stay behind in the kept copy. The stop can fail
 # with none left running (a Compose file without these services) and succeed
 # with one left (a `compose run -d worker` one-off), so what decides is whether
-# Compose still reports one running, or cannot say. Only what was running
-# before restarts.
+# Compose still reports one running, or cannot say.
 compose stop api worker 2>/dev/null || true
 if ! _still_running="$(running_writers)" || [ -n "$_still_running" ]; then
-    if [ -n "$WRITERS_BEFORE" ]; then
+    if [ -z "$KEEP_STOPPED" ] && [ -n "$WRITERS_BEFORE" ]; then
         # shellcheck disable=SC2086 # one service name per word
         compose start $WRITERS_BEFORE >/dev/null 2>&1 || true
     fi
     echo "ERROR: api/worker are still running or Compose cannot say; refusing to" >&2
     echo "restore under running writers. Nothing was dropped or restored." >&2
-    if [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
+    if [ -z "$KEEP_STOPPED" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
         echo "Compose could not say which were running before the stop, so api and" >&2
         echo "worker may have been stopped. Start them with:" >&2
         echo "  $(compose_cmdline start api worker)" >&2
@@ -576,7 +589,7 @@ _report_failed_undo() {
             echo "The original database no longer exists. ${POSTGRES_DB} is the restored" >&2
             echo "copy and the only one left: do not drop it. Fix the cause and run the" >&2
             echo "restore again, which keeps this copy as the database it replaces:" >&2
-            echo "  $(printf '%q' "$SCRIPT_DIR/restore.sh") $(printf '%q' "$BACKUP_FILE")" >&2
+            echo "  $(printf '%q' "$SCRIPT_DIR/restore.sh") ${KEEP_STOPPED:+$KEEP_STOPPED }$(printf '%q' "$BACKUP_FILE")" >&2
             ;;
         *)
             echo "Could not tell which database holds which name. In psql, run" >&2
@@ -622,10 +635,8 @@ _db_log_since_start() {
     rm -rf "$_tmp"
 }
 
-# The EXIT trap restarts api/worker only after the restore and the grant
-# reconciliation below both succeed. On any other exit it puts the original
-# database back and leaves api/worker stopped: the run may be a rollback whose
-# previous release must not boot against the database it was restoring over.
+# A failed restore puts the original database back and leaves writers stopped.
+# A rollback must not boot the previous release against the newer schema.
 # The undo runs first and with errors ignored, so a closed terminal or a
 # broken pipe, which makes every later write fail, cannot stop it.
 RESTORE_SUCCEEDED=0
@@ -680,7 +691,16 @@ _cleanup() {
                 ;;
         esac
     fi
-    if [ "$RESTORE_SUCCEEDED" = "1" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
+    if [ "$RESTORE_SUCCEEDED" = "1" ] && [ -n "$KEEP_STOPPED" ]; then
+        # A worker can retire a pending delete against an empty volume before
+        # the operator restores the very files that deletion needs to remove.
+        echo "Leaving api/worker STOPPED. Restore and verify object storage before startup."
+        if [ -n "$WRITERS_BEFORE" ]; then
+            echo "Only then restart the services that were running:"
+            # shellcheck disable=SC2086 # one service name per word
+            echo "  $(compose_cmdline start $WRITERS_BEFORE)"
+        fi
+    elif [ "$RESTORE_SUCCEEDED" = "1" ] && [ "$WRITERS_BEFORE_KNOWN" = "0" ]; then
         # Starting both could start a restore-test instance's worker (below).
         echo "Compose could not say which services were running before the restore,"
         echo "so none were started. Start the ones you run with:"
@@ -1116,9 +1136,7 @@ if [ -n "${GEOLENS_RUNTIME_DB_ROLE:-}" ]; then
     echo "${GEOLENS_RUNTIME_DB_ROLE} least-privilege attributes verified."
 fi
 
-# The mandatory reconciliation step (RUNBOOK.md: "start runtime
-# services only after that command succeeds") has now run and every grant it
-# makes has been verified — restarting api/worker on exit is safe from here.
+# The verified database survives an interrupt during the final report.
 RESTORE_SUCCEEDED=1
 
 # Post-restore validation
@@ -1142,44 +1160,17 @@ echo "and still takes its disk space (${_kept_size:-size unknown}). Once the res
 echo "data checks out, drop it with:"
 echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" -- "$KEPT_DB")"
 
-# Object-storage (upload_staging) is backed up as a sibling
-# staging-<timestamp>.tar.gz next to the dump. restore.sh keeps its
-# single-arg, DB-focused contract; restoring objects into the upload_staging
-# volume requires a one-off container with that volume mounted, so it is a
-# documented manual step (RUNBOOK.md
-# §"Step-by-step: full restore (DB + object storage)"). If the matching archive
-# is found, point the operator at it rather than silently dropping the staged
-# objects. _dump_dir / _ts are parsed once before the restore (see the globals
-# block).
-_staging_archive=""
-_staging_match="exact"
-if [ -n "$_ts" ] && [ -f "${_dump_dir}/staging-${_ts}.tar.gz" ]; then
-    _staging_archive="${_dump_dir}/staging-${_ts}.tar.gz"
-elif ls "${_dump_dir}"/staging-*.tar.gz >/dev/null 2>&1; then
-    _staging_archive="$(ls -t "${_dump_dir}"/staging-*.tar.gz 2>/dev/null | head -n1)"
-    _staging_match="fallback"
-fi
-if [ -n "$_staging_archive" ]; then
+if [ -n "$KEEP_STOPPED" ]; then
     echo ""
-    if [ "$_staging_match" = "fallback" ]; then
-        echo "WARNING: no object-storage archive matches this dump's timestamp (${_ts:-unrecognized})."
-        echo "         The NEWEST archive in the directory is listed below, but it was taken"
-        echo "         in a DIFFERENT backup cycle and may not pair with this dump:"
+    if [ -n "$_staging_archive" ]; then
+        echo 'Set project to the Compose project name. Extract the matching archive with:'
+        echo "  docker run --rm -i -v \"\${project:?}_upload_staging:/staging\" alpine tar xzf - -C /staging < $(printf '%q' "$_staging_archive")"
     else
-        echo "NOTE: a matching object-storage archive was found:"
+        echo "WARNING: no matching staging archive found next to this dump."
+        echo "Verify the backup set before continuing. Never substitute a different cycle."
     fi
-    echo "        ${_staging_archive}"
-    echo "      The database is restored, but staged source objects are NOT"
-    echo "      auto-extracted. To restore them into the upload_staging volume, run"
-    echo "      the documented manual step (RUNBOOK.md §\"Step-by-step: full restore (DB + object storage)\"):"
-    echo ""
-    echo "        docker run --rm \\"
-    echo "          -v <project>_upload_staging:/staging \\"
-    echo "          -v \"${_dump_dir}\":/restore:ro \\"
-    echo "          alpine sh -c 'cd /staging && tar xzf /restore/$(basename "$_staging_archive")'"
-    echo ""
+    echo 'See RUNBOOK.md "Step-by-step: full restore (DB + object storage)".'
 fi
-# _cleanup trap restarts api/worker on exit (runs here too — normal exit).
 
 # WAL archiving (optional PITR upgrade)
 #
