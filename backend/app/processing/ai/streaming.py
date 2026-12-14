@@ -541,6 +541,8 @@ async def _read_openai_round(
     model: str,
     deadline: float,
 ) -> tuple[Round, list[dict], int, int]:
+    from openai import APIConnectionError
+
     starts = []
     result = None
     reported = False
@@ -569,7 +571,7 @@ async def _read_openai_round(
 
     try:
         await _wait_for_provider(read(), deadline)
-    except (OSError, httpx2.TransportError):
+    except (OSError, httpx2.TransportError, APIConnectionError):
         # Only optional usage and transport cleanup follow the final round.
         if result is None or not result.finish_reason:
             raise

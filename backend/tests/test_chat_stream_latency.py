@@ -458,3 +458,64 @@ async def test_sdk_closes_during_iteration(monkeypatch, style, exit_mode, finish
             assert written == [(16, 5)]
         else:
             assert not written
+
+
+@pytest.mark.parametrize(
+    "failure", [httpx2.CloseError, httpx2.ReadError, httpx2.ReadTimeout]
+)
+@pytest.mark.parametrize("finished", [True, False])
+async def test_openai_sdk_transport_failure(monkeypatch, failure, finished):
+    from openai import APIConnectionError
+
+    from tests.test_openai_responses_api import _sdk_client
+
+    class Body(httpx2.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            if finished:
+                yield b'data: {"choices":[{"index":0,"delta":{"content":"42 parks."}}]}\n\n'
+                yield b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+            else:
+                yield (
+                    b'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,'
+                    b'"id":"first","type":"function","function":{"name":"query_data",'
+                    b'"arguments":"{}"}}]}}],"usage":{"prompt_tokens":16,"completion_tokens":5}}\n\n'
+                )
+            if failure is not httpx2.CloseError:
+                raise failure("read failed")
+
+        async def aclose(self):
+            if failure is httpx2.CloseError and not self.closed:
+                self.closed = True
+                raise failure("close failed")
+
+    def respond(request):
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Body()
+        )
+
+    billed = asyncio.Event()
+    account = AsyncMock(side_effect=lambda **kwargs: billed.set())
+    execute = AsyncMock()
+    monkeypatch.setattr(streaming, "_execute_chat_tool", execute)
+    async with _sdk_client(respond) as client:
+        stream = await client.chat.completions.create(
+            model="offline",
+            messages=[{"role": "user", "content": "question"}],
+            stream=True,
+        )
+        chat = _collect_chat(monkeypatch, "chat_completions", stream, account)
+        if finished:
+            out = await chat
+            assert out[0] == {"type": "token", "text": "42 parks."}
+            assert out[-1] == {"type": "done", "explanation": "42 parks."}
+            account.assert_not_awaited()
+        else:
+            with pytest.raises(APIConnectionError):
+                await chat
+            await asyncio.wait_for(billed.wait(), timeout=2)
+            account.assert_awaited_once()
+            assert account.await_args.kwargs["input_tokens"] == 16
+            assert account.await_args.kwargs["output_tokens"] == 5
+        execute.assert_not_awaited()
