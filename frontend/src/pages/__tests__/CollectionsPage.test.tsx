@@ -167,6 +167,50 @@ describe('CollectionsPage', () => {
     expect(next).toBeDisabled();
   });
 
+  it.each([
+    { description: 'moves focus to the page indicator', leavePager: false },
+    { description: 'respects focus outside the pager', leavePager: true },
+  ])('$description when the requested page becomes the last', async ({ leavePager }) => {
+    const user = userEvent.setup();
+    const collection = mockUseCollections().data!.collections[0];
+    const { useCollections: actualUseCollections } =
+      await vi.importActual<typeof import('@/components/collections/hooks/use-collections')>(
+        '@/components/collections/hooks/use-collections',
+      );
+    mockUseCollections.mockImplementation(actualUseCollections);
+
+    let resolveSecondPage!: (value: CollectionListResponse) => void;
+    const secondPage = new Promise<CollectionListResponse>((resolve) => {
+      resolveSecondPage = resolve;
+    });
+    vi.mocked(listCollections)
+      .mockResolvedValueOnce({ collections: [collection], total: 41 })
+      .mockReturnValueOnce(secondPage);
+
+    render(<CollectionsPage />);
+    await screen.findByText(collection.name);
+    const next = screen.getByRole('button', { name: 'pagination.next' });
+    const pageIndicator = screen.getByText('pagination.pageOf');
+    const search = screen.getByRole('textbox', { name: 'search.placeholder' });
+    const scrollIntoView = vi.fn();
+    pageIndicator.scrollIntoView = scrollIntoView;
+    act(() => next.focus());
+    await user.keyboard('{Enter}');
+    expect(next).toHaveFocus();
+    if (leavePager) await user.click(search);
+
+    await act(async () => resolveSecondPage({ collections: [{ ...collection, name: 'Rivers' }], total: 40 }));
+    expect(await screen.findByText('Rivers')).toBeInTheDocument();
+    expect(next).toBeDisabled();
+    if (leavePager) {
+      expect(search).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } else {
+      expect(pageIndicator).toHaveFocus();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    }
+  });
+
   it.each([21, 41])('recovers to a fresh cached page after the total drops from %i', async (initialTotal) => {
     const user = userEvent.setup();
     const collection = mockUseCollections().data!.collections[0];
