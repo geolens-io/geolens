@@ -5,6 +5,7 @@ import { LoadingState } from '@/components/layout/LoadingState';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { AppErrorBoundary } from '@/components/error';
 import { ApiError } from '@/api/client';
+import { completeAssetStartup } from '@/lib/stale-asset-reload';
 import { MapUnavailableState } from '@/components/map/MapUnavailableState';
 import { useQueryClient } from '@tanstack/react-query';
 import { mapDetailQuery, useMapAccess } from '@/hooks/use-maps';
@@ -29,6 +30,15 @@ const PublicMapViewerPage = lazy(() =>
 function MapLoadingFallback({ title }: { title: string }) {
   useDocumentTitle(title);
   return <LoadingState />;
+}
+
+function MapStartupReady() {
+  useEffect(() => {
+    // The route starts this download before the gate mounts. A failed
+    // download must leave the startup reload latched across documents.
+    void import('maplibre-gl').then(completeAssetStartup, () => {});
+  }, []);
+  return null;
 }
 
 /**
@@ -111,12 +121,18 @@ export function MapViewerGate() {
   // A 404 is final for a missing or hidden map, and it has to win over the
   // last good access data React Query keeps across a failed refetch.
   if (shouldCheckAccess && accessQuery.isError && isAccessCheckNotFound) {
-    return <MapUnavailableState error={accessQuery.error} mapId={id} />;
+    return (
+      <>
+        <MapUnavailableState error={accessQuery.error} mapId={id} />
+        <MapStartupReady />
+      </>
+    );
   }
 
   if (shouldCheckAccess && accessQuery.isError) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
+        <MapStartupReady />
         <ErrorState
           message={t('mapViewerGate.accessCheckFailed')}
           onRetry={() => accessQuery.refetch()}
@@ -134,6 +150,7 @@ export function MapViewerGate() {
     <AppErrorBoundary>
       <Suspense fallback={<MapLoadingFallback title={t('pageTitle.map')} />}>
         {canEdit && !previewAsViewer ? <MapBuilderPage /> : <PublicMapViewerPage />}
+        <MapStartupReady />
       </Suspense>
     </AppErrorBoundary>
   );

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
-import { Route, Navigate, Outlet, useLocation } from 'react-router';
+import { Route, Navigate, Outlet, useLocation, useMatch } from 'react-router';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AdminCapabilityRoute, AdminIndexRoute, AdminRoute, AdminSettingsRoute, AdminGroupsRoute } from '@/components/auth/AdminRoute';
 import { LandingFirstGuard } from '@/components/auth/LandingFirstGuard';
@@ -130,6 +130,7 @@ function AssetStartupReady() {
 
 function RootLayout() {
   const location = useLocation();
+  const mapRoute = useMatch('/maps/:id');
   // The server refuses everything else until the password changes, so the user
   // is kept on the one page that can change it.
   const mustChangePassword = useAuthStore((s) => s.token !== null && s.user?.must_change_password === true);
@@ -171,7 +172,8 @@ function RootLayout() {
         ) : (
           <Outlet />
         )}
-        <AssetStartupReady />
+        {/* The map gate can commit before its nested route and MapLibre load. */}
+        {(!mapRoute || refuseInFrame) && <AssetStartupReady />}
       </Suspense>
     </LazyLoadErrorBoundary>
   );
