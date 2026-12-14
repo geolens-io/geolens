@@ -274,6 +274,11 @@ def dataset_to_response(
             and dataset.retention_days is not None
             else None
         ),
+        paused_retention=(
+            dataset.paused_retention
+            if can_view_provenance and dataset.retention_column is None
+            else None
+        ),
         original_srid=dataset.original_srid,
         current_version=dataset.current_version,
         source_url=dataset.source_url,

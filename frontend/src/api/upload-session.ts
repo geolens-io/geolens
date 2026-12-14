@@ -47,13 +47,13 @@ interface UploadSubmission {
   title: string;
   visibility: string;
   kind: DataKind;
+  dispatchUnconfirmed?: boolean;
 }
 
-/** One layer's outcome from an "ingest all layers" commit; `error` is the
- * server's message, or null when there is none. */
+/** An unconfirmed layer has a child job to track and cannot be resubmitted. */
 export interface FanOutLayerOutcome {
   layerName: string;
-  status: 'fulfilled' | 'rejected';
+  status: 'fulfilled' | 'unconfirmed' | 'rejected';
   error: string | null;
 }
 
@@ -230,7 +230,7 @@ function claimForCommit(
   const session = current;
   const entry = session?.entries.get(id);
   if (!session || !entry?.jobId) return null;
-  if (entry.status !== 'preview' && entry.status !== 'commit-failed') return null;
+  if (entry.status !== 'preview' && !canRetryCommit(entry)) return null;
 
   entry.status = 'committing';
   entry.commitVia = via;
@@ -339,17 +339,18 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
     (response) => {
       const results: FanOutLayerOutcome[] = response.results.map((r) => ({
         layerName: r.layer_name,
-        status: r.status === 'queued' ? 'fulfilled' : 'rejected',
+        status: r.status !== 'queued' ? 'rejected'
+          : r.error === 'dispatch_unconfirmed' ? 'unconfirmed' : 'fulfilled',
         error: r.error,
       }));
       const recorded = claim.settle((session, entry) => {
-        if (results.every((r) => r.status === 'fulfilled')) {
+        if (results.every((r) => r.status !== 'rejected')) {
           session.entries.delete(id);
         } else {
           entry.status = 'commit-failed';
           entry.fanOut = results;
         }
-        for (const r of response.results) {
+        for (const [index, r] of response.results.entries()) {
           if (r.status !== 'queued' || !r.new_job_id) continue;
           const title = titles.get(r.layer_name) ?? r.layer_name;
           const childId = randomId();
@@ -364,7 +365,10 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
             progress: null,
             commitVia: 'fan-out',
             request: null,
-            submitted: { title, visibility: 'private', kind },
+            submitted: {
+              title, visibility: 'private', kind,
+              dispatchUnconfirmed: results[index].status === 'unconfirmed',
+            },
             fanOut: null,
           });
         }
@@ -398,8 +402,12 @@ export function dismissUploadFanOutResults(): void {
 
 // A partial fan-out has already moved its parent job to `fanned_out`
 // server-side, so that parent cannot be committed again.
+export function canRetryFanOut(results: FanOutLayerOutcome[]): boolean {
+  return results.every((r) => r.status === 'rejected');
+}
+
 function canRetryCommit(entry: UploadSessionEntry): boolean {
-  return entry.status === 'commit-failed' && !entry.fanOut?.some((r) => r.status === 'fulfilled');
+  return entry.status === 'commit-failed' && (!entry.fanOut || canRetryFanOut(entry.fanOut));
 }
 
 /**
@@ -426,7 +434,7 @@ export function peekUploadBatch(): UploadBatchSnapshot | null {
     canTrack: entries.every((entry) => ['committed', 'upload-failed', 'commit-failed'].includes(entry.status))
       && entries.some((entry) => entry.status === 'committed')
       && !entries.some(canRetryCommit)
-      && !current.fanOutResults?.results.some((result) => result.status === 'rejected'),
+      && !current.fanOutResults?.results.some((result) => result.status !== 'fulfilled'),
   };
 }
 

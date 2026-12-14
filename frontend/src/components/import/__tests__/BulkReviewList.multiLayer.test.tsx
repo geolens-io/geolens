@@ -45,6 +45,7 @@ vi.mock('../ImportMetadataForm', () => ({
 
 vi.mock('../TypeTag', () => ({
   TypeTag: () => <div data-testid="type-tag" />,
+  kindFromExtension: () => 'table',
 }));
 
 vi.mock('../StatusPill', () => ({
@@ -113,6 +114,43 @@ const noopRemove = (_entryId: string) => {};
 // ---------------------------------------------------------------------------
 
 describe('BulkReviewList — multi-layer "Ingest all layers" button (GPKG-03)', () => {
+  it('keeps a child awaiting confirmation distinct from a ready import', () => {
+    render(
+      <BulkReviewList
+        entries={[makeMultiLayerEntry({ status: 'tracking', previewData: null, dispatchUnconfirmed: true })]}
+        onCommitSingle={noopCommitSingle}
+        onCommitAll={noopCommitAll}
+        onRemove={noopRemove}
+        isCommitting={false}
+      />,
+    );
+
+    expect(screen.getByText('upload.dispatchUnconfirmed')).toBeInTheDocument();
+    expect(screen.queryByText('bulk.committed')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])('offers a retry only if all layers failed (%s)', (canRetryFanOut) => {
+    render(
+      <BulkReviewList
+        entries={[makeMultiLayerEntry({ status: 'commit-failed', canRetryFanOut, error: 'Failed' })]}
+        onCommitSingle={noopCommitSingle}
+        onCommitAll={noopCommitAll}
+        onRemove={noopRemove}
+        isCommitting={false}
+        onIngestAllLayers={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed');
+    if (canRetryFanOut) {
+      expect(screen.getByTestId('ingest-all-layers-entry-1')).toBeEnabled();
+    } else {
+      expect(screen.queryByTestId('ingest-all-layers-entry-1')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('import-metadata-form')).not.toBeInTheDocument();
+    }
+  });
+
   it('(a) renders Ingest all layers button when entry has > 1 layer and onIngestAllLayers is provided', () => {
     const entry = makeMultiLayerEntry();
     const onIngestAllLayers = vi.fn();

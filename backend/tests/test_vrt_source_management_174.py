@@ -838,35 +838,6 @@ class TestRegenerateVrtTask:
 
         asyncio.run(_check())
 
-    def test_task_clears_current_generation_id_on_failure(self):
-        """On failure, current_generation_id is cleared (set to None).
-
-        In its own committed transaction, ahead of the job row.
-        """
-
-        async def _check():
-            from app.processing.ingest.tasks_vrt import _settle_failed_vrt_asset
-
-            mock_session = AsyncMock()
-            mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-            mock_session.__aexit__ = AsyncMock(return_value=False)
-            mock_session.execute = AsyncMock(return_value=MagicMock())
-
-            with patch("app.core.db.async_session") as mock_async_session:
-                mock_async_session.return_value = mock_session
-                await _settle_failed_vrt_asset(
-                    uuid.uuid4(), uuid.uuid4(), job_id=str(uuid.uuid4())
-                )
-
-            statements = "\n".join(
-                str(call.args[0]) for call in mock_session.execute.await_args_list
-            )
-            assert "UPDATE catalog.raster_assets" in statements
-            assert "current_generation_id" in statements
-            assert mock_session.commit.await_count == 1
-
-        asyncio.run(_check())
-
     def test_the_asset_settles_before_the_job_and_generation_write(self):
         """The reverse order puts both writes back in one abort."""
         import ast

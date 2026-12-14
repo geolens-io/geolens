@@ -390,7 +390,6 @@ class Dataset(Base):
             "('feature_ids_repeat', 'feature_ids_unverified')",
             name="chk_datasets_feature_id_issue",
         ),
-        # Migration 0085 is the source of truth.
         CheckConstraint(
             "(retention_column IS NULL) = (retention_days IS NULL) "
             "AND (retention_days IS NULL OR retention_days BETWEEN 1 AND 3650)",
@@ -588,7 +587,6 @@ class Dataset(Base):
     # Per-dataset tile cache TTL override (null = use global settings.tile_cache_ttl)
     tile_cache_ttl: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Per-dataset tile column allowlist.
     # NULL  -> per-zoom defaults (no attrs z<10, all attrs z>=10).
     # []    -> no attribute columns at any zoom (geometry-only tiles).
     # [...] -> admin-curated allowlist; only these columns flow into MVT.
@@ -596,11 +594,13 @@ class Dataset(Base):
         ARRAY(String()), nullable=True
     )
 
-    # Keep the last ``retention_days`` days of rows, judged by this temporal
-    # column of the live table. Both NULL keeps every row.
-    retention_column: Mapped[str | None] = mapped_column(String(63), nullable=True)
-    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # A retention batch committed deletions its run has not settled yet.
+    retention_column: Mapped[str | None] = mapped_column(String(63))
+    retention_days: Mapped[int | None]
+    retention_confirmation_id: Mapped[uuid.UUID | None]
+    retention_table_oid: Mapped[int | None] = mapped_column(BigInteger)
+    retention_column_attnum: Mapped[int | None]
+    retention_column_type: Mapped[str | None] = mapped_column(String(63))
+    paused_retention: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     retention_settle_pending: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
     )

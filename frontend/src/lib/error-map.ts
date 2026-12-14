@@ -265,6 +265,7 @@ const RETENTION_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   retention_gid_unusable: 'errors.retentionGidUnusable',
   retention_has_children: 'errors.retentionHasChildren',
   retention_not_feature_dataset: 'errors.retentionNotFeatureDataset',
+  retention_preview_changed: 'errors.retentionPreviewChanged',
   retention_referenced: 'errors.retentionReferenced',
   retention_unsupported_relation: 'errors.retentionUnsupportedRelation',
 };

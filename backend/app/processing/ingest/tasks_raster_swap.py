@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 
 import structlog
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from app.platform.dataset_origin import SourceBinding, restamp
 from app.platform.storage.titiler_url import resolve_current_storage_key
@@ -148,6 +148,48 @@ def archived_original_uri(dataset_id, *, source_sha256: str) -> str:
     the counted row's description, where no equality depends on it.
     """
     return f"originals/{dataset_id}/{source_sha256[:ARCHIVE_HASH_CHARS]}"
+
+
+async def lock_replacement_archive(session, dataset_id, source_sha256: str) -> str:
+    """Exclude cleanup and other publishers of these bytes until commit or rollback."""
+    from app.platform.catalog_locks import lock_request_key, worker_lock_budget
+
+    key = archived_original_uri(dataset_id, source_sha256=source_sha256)
+    async with worker_lock_budget(session):
+        await lock_request_key(session, scope=key, lock_timeout=None)
+    return key
+
+
+async def reap_unpublished_archive(
+    dataset_id, source_sha256: str, *, job_id: str
+) -> None:
+    """Delete a rolled-back put only while no replacement can adopt the object."""
+    from app.core.async_io import await_draining
+    from app.core.db import async_session
+    from app.platform.extensions import get_catalog_port
+    from app.processing.ingest.tasks_raster_common import _cleanup_orphaned_storage_keys
+
+    DatasetAsset = get_catalog_port().dataset_asset_orm_class()
+    async with async_session() as session:
+        # A publisher may commit during the wait. The reference check needs
+        # a fresh snapshot even on hosts that default to repeatable read.
+        await session.connection(
+            execution_options={"isolation_level": "READ COMMITTED"}
+        )
+        key = await lock_replacement_archive(session, dataset_id, source_sha256)
+        referenced = await session.scalar(
+            select(DatasetAsset.id).where(
+                DatasetAsset.dataset_id == dataset_id, DatasetAsset.href == key
+            )
+        )
+        if referenced is None:
+            # Provider threads can outlive cancellation. Keep the lock until
+            # the delete finishes so it cannot reach a subsequent publish.
+            await await_draining(
+                _cleanup_orphaned_storage_keys(
+                    [resolve_current_storage_key(key)], job_id=job_id
+                )
+            )
 
 
 async def archive_lossy_original(

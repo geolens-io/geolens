@@ -31,6 +31,7 @@ from app.platform.catalog_locks import (
 from app.platform.extensions import get_catalog_port
 from app.platform.retention_column import (
     RETENTION_COLUMN_MISSING,
+    paused_retention_values,
     retention_cleared_event,
 )
 from app.platform.tile_columns import followed_tile_columns
@@ -185,7 +186,10 @@ async def _check_and_repair(
     ).one()
     retention_lost = retention_column == join_column
     values, record_values = _without_join_column(
-        stored, tile_columns, join_column, retention_lost=retention_lost
+        stored,
+        tile_columns,
+        join_column,
+        retention_days=retention_days if retention_lost else None,
     )
     columns_changed = stored is not None and any(
         c["name"] == join_column for c in stored
@@ -246,13 +250,9 @@ def _without_join_column(
     tile_columns: list[str] | None,
     join_column: str,
     *,
-    retention_lost: bool,
+    retention_days: int | None,
 ) -> tuple[dict, dict]:
-    """The dataset and record values that take ``join_column`` off the stored schema.
-
-    With ``retention_lost`` both retention fields are cleared together, as
-    chk_datasets_retention pairs them, and the record names no editor.
-    """
+    """Remove a missing join column and pause any retention policy that used it."""
     values: dict = {}
     record_values: dict = {}
     if stored is not None:
@@ -266,7 +266,7 @@ def _without_join_column(
         if followed != tile_columns:
             values["tile_columns"] = followed
             record_values["updated_at"] = func.now()
-    if retention_lost:
-        values.update(retention_column=None, retention_days=None)
+    if retention_days is not None:
+        values.update(paused_retention_values(join_column, retention_days))
         record_values.update(updated_at=func.now(), updated_by=None)
     return values, record_values

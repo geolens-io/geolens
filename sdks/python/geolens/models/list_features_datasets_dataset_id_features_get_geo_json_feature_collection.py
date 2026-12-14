@@ -30,7 +30,8 @@ class ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollection:
     """A GeoJSON FeatureCollection with OGC API Features pagination fields.
 
     Attributes:
-        number_matched (int):
+        number_matched (int): Total matches across all pages. Approximate when the X-GeoLens-Number-Matched response
+            header is estimated.
         number_returned (int):
         features (list[ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollectionGeoJSONFeature]):
         links (list[ListFeaturesDatasetsDatasetIdFeaturesGetGeoJSONFeatureCollectionLink]):

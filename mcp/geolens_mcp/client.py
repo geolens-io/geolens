@@ -465,10 +465,19 @@ class GeoLensReadOnlyAPI:
         offset: int = 0,
         bbox: Optional[str] = None,
     ) -> Any:
-        return self._get(
+        response = self._send(
+            "GET",
             f"/collections/{_id_segment(dataset_id)}/items",
-            _params(limit=limit, offset=offset, bbox=bbox),
+            params=_params(limit=limit, offset=offset, bbox=bbox),
         )
+        data = response.json()
+        if (
+            response.headers.get("X-GeoLens-Number-Matched") == "estimated"
+            and isinstance(data, dict)
+            and "numberMatched" in data
+        ):
+            data["numberMatchedEstimate"] = data.pop("numberMatched")
+        return data
 
     def list_maps(
         self, search: Optional[str] = None, limit: int = 50, offset: int = 0

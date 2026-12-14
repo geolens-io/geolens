@@ -29,9 +29,9 @@ A release at version `X.Y.Z` is coherent when all of these agree:
    `sdks/python/.openapi-python-client.yaml`), and the generated TypeScript SDK.
 6. **CHANGELOG + docs** — a `## [X.Y.Z]` section in `CHANGELOG.md`, any
    version references in the docs, and the `version` in `docs-contract.json`.
-7. **Installer default** — `scripts/install.sh` resolves the highest published
-   release tag and writes it to `GEOLENS_VERSION`, so a fresh install pulls the
-   `X.Y.Z` images by default.
+7. **Installer default** — `scripts/install.sh` checks out the tag from GitHub's
+   latest stable release and pins its images to `GEOLENS_VERSION=X.Y.Z`.
+   A tag alone does not make a version the default.
 8. **Demo build** — the public demo VM is pinned to a released image tag.
 9. **Helm chart** — the community chart in
    [geolens-deployments](https://github.com/geolens-io/geolens-deployments)

@@ -40,6 +40,13 @@ ARTIFACT_RECORDS = {
 # written-key scan below requires each key it finds to be here or public.
 BOOKKEEPING = {
     **ARTIFACT_RECORDS,
+    "fan_out_batch": {
+        "id": str(uuid.uuid4()),
+        "request": "a" * 64,
+        "results": [
+            {"layer_name": "roads", "status": "queued", "new_job_id": str(uuid.uuid4())}
+        ],
+    },
     "fan_out_interrupted": True,
     "url_download_in_flight": True,
     "url_import": "https://files.example.test/roads.geojson",
