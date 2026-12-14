@@ -55,10 +55,6 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- Screen readers announce search failures before the error count.
-- Signing out or switching accounts clears cached results and captured errors
-  even if the profile never loaded. Late request and upload failures stay out
-  of the next session's problem reports.
 - A missing or emptied staging volume can no longer displace the last backup
   with files. Backups also fail if the archive lacks a local file the catalog
   references. They keep the remaining files in a partial archive for
@@ -92,6 +88,10 @@ and releases use semantic versioning.
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
+- Screen readers announce search failures before the error count.
+- Signing out or switching accounts clears cached results and captured errors
+  even if the profile never loaded. Late request and upload failures stay out
+  of the next session's problem reports.
 - Catalog search announces empty suggestions and keeps keyboard focus in the
   search box while you browse matches. Layer and basemap drag handles now have
   a 24 by 24 pixel target.
