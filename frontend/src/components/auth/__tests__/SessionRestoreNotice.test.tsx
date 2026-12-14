@@ -153,10 +153,14 @@ describe('SessionRestoreNotice', () => {
     await vi.waitFor(() => expect(editor.getCurrentResult().data).toEqual({ terrain_config: terrain }));
   });
 
-  it('refetches nothing on a page that rendered with its token', () => {
+  it('reads the signed-in page once even when the token rotates', async () => {
     useAuthStore.setState({ token: 'held' });
+    const readPage = renderNotice();
+    await vi.waitFor(() => expect(queryClient.getQueryData(queryKeys.maps.list({}))).toBe('held'));
 
-    expect(renderNotice()).toHaveBeenCalledTimes(1);
+    act(() => useAuthStore.setState({ token: 'renewed' }));
+
+    expect(readPage).toHaveBeenCalledTimes(1);
   });
 
   it('offers a retry when a reload could not restore the session, and refetches once it does', async () => {
