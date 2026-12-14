@@ -1,9 +1,12 @@
 """Style vocabulary accepted from map publishers, and its published descriptions.
 
-The sets are the single definition behind the style sanitizers and the OpenAPI
-descriptions of ``MapLayerInput``, so the documented keys cannot drift from the
-keys that survive a style export.
+The style field kinds also tell the manifest which top-level values can
+refer to source columns. The vocabulary supplies both the style sanitizers
+and the OpenAPI descriptions of ``MapLayerInput``.
 """
+
+from collections.abc import Collection
+from enum import Enum, auto
 
 PUBLISHING_GUIDE_URL = (
     "https://docs.getgeolens.com/guides/api/publishing-from-desktop-gis/"
@@ -26,31 +29,39 @@ LABEL_METADATA_KEYS = frozenset(
     }
 )
 
-STYLE_METADATA_KEYS = frozenset(
-    {
-        "mode",
-        "column",
-        "ramp",
-        "classCount",
-        "method",
-        "categories",
-        "breaks",
-        "colors",
-        "target",
-        "sizes",
-        "render_mode",
-        "symbol",
-        "builder",
-        "legendLabel",
-        "reversed",
-        "sizeRange",
-        "sizeLabel",
-        "colorLabel",
-        "nullColor",
-        "heatmapPaint",
-        "savedCirclePaint",
-    }
-)
+
+class StyleMetadataKind(Enum):
+    VALUE = auto()
+    COLUMN = auto()
+    SAVED_PAINT = auto()
+    SYMBOL = auto()
+    BUILDER = auto()
+
+
+STYLE_METADATA_FIELDS = {
+    "column": StyleMetadataKind.COLUMN,
+    "heatmapPaint": StyleMetadataKind.SAVED_PAINT,
+    "savedCirclePaint": StyleMetadataKind.SAVED_PAINT,
+    "symbol": StyleMetadataKind.SYMBOL,
+    "builder": StyleMetadataKind.BUILDER,
+    "mode": StyleMetadataKind.VALUE,
+    "ramp": StyleMetadataKind.VALUE,
+    "classCount": StyleMetadataKind.VALUE,
+    "method": StyleMetadataKind.VALUE,
+    "categories": StyleMetadataKind.VALUE,
+    "breaks": StyleMetadataKind.VALUE,
+    "colors": StyleMetadataKind.VALUE,
+    "target": StyleMetadataKind.VALUE,
+    "sizes": StyleMetadataKind.VALUE,
+    "render_mode": StyleMetadataKind.VALUE,
+    "legendLabel": StyleMetadataKind.VALUE,
+    "reversed": StyleMetadataKind.VALUE,
+    "sizeRange": StyleMetadataKind.VALUE,
+    "sizeLabel": StyleMetadataKind.VALUE,
+    "colorLabel": StyleMetadataKind.VALUE,
+    "nullColor": StyleMetadataKind.VALUE,
+}
+STYLE_METADATA_KEYS = STYLE_METADATA_FIELDS.keys()
 
 SYMBOL_METADATA_KEYS = frozenset(
     {
@@ -109,7 +120,7 @@ BUILDER_STYLE_KEYS = frozenset(
 )
 
 
-def _listed(keys: frozenset[str]) -> str:
+def _listed(keys: Collection[str]) -> str:
     return ", ".join(sorted(keys))
 
 

@@ -24,8 +24,8 @@ from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.core.tile_scope import (
     republished_tile_url,
     tile_template_params,
-    tile_template_query,
     vector_tile_template,
+    versioned_raster_tile_template,
 )
 from app.core.tiles3d import TILESET_MEDIA_TYPE, tileset_path
 from app.modules.catalog.datasets.domain.models import Dataset
@@ -148,17 +148,11 @@ def build_assets(
             }
 
     elif record_type in RASTER_FAMILY_RECORD_TYPES:
-        # Public APP origin, not /api. Versioned so a
-        # refetching STAC/OGC client stops sharing the unversioned entry, and
-        # a publication transition rolls what it may share.
-        raster_tiles_path = (
-            f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-            + (
-                tile_template_query(
-                    getattr(dataset, "tile_cache_version", None),
-                    getattr(dataset, "publication_version", None),
-                )
-            )
+        # The app origin serves raster tiles outside the API prefix.
+        raster_tiles_path = versioned_raster_tile_template(
+            dataset.id,
+            getattr(dataset, "tile_cache_version", None),
+            getattr(dataset, "publication_version", None),
         )
         assets["raster_tiles"] = {
             "href": build_url(

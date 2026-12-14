@@ -1522,13 +1522,13 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1803,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1502,
+    "backend/app/modules/catalog/search/router.py": 1500,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3356,
+    "backend/app/processing/tiles/router.py": 3345,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection

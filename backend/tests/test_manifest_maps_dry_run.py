@@ -1907,25 +1907,41 @@ def _builder_sources() -> list[Path]:
     return [p for p in paths if "__tests__" not in p.parts and ".test." not in p.name]
 
 
-def test_every_style_config_key_a_manifest_keeps_is_scanned_or_never_a_column():
-    """The builder restores `heatmapPaint` and `savedCirclePaint` as paint, so
-    a kept style_config key is decided on, as a builder key is."""
-    import re
+async def test_style_metadata_classification_controls_export_and_dry_run(
+    test_db_session, clean_tables, monkeypatch
+):
+    from app.modules.catalog.maps.publish_vocabulary import (
+        STYLE_METADATA_FIELDS,
+        StyleMetadataKind,
+    )
+    from app.modules.catalog.maps.style_sanitizers import clean_style_metadata
 
-    from app.modules.catalog.maps import manifest_columns
-    from app.modules.catalog.maps.publish_vocabulary import STYLE_METADATA_KEYS
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    style = {
+        "testScalar": "A_LITERAL_VALUE",
+        "testColumn": "MISSING_SOURCE_COLUMN",
+        "testUnknown": "UNCLASSIFIED",
+    }
+    assert clean_style_metadata(style) is None
+    monkeypatch.setitem(STYLE_METADATA_FIELDS, "testScalar", StyleMetadataKind.VALUE)
+    monkeypatch.setitem(STYLE_METADATA_FIELDS, "testColumn", StyleMetadataKind.COLUMN)
+    assert clean_style_metadata(style) == {
+        "testScalar": "A_LITERAL_VALUE",
+        "testColumn": "MISSING_SOURCE_COLUMN",
+    }
 
-    walked = manifest_columns._STYLE_WALKED_KEYS
-    assert walked.isdisjoint(manifest_columns._STYLE_NON_COLUMN_KEYS)
-    assert walked | manifest_columns._STYLE_NON_COLUMN_KEYS == STYLE_METADATA_KEYS
-    read = set()
-    for path in _builder_sources():
-        read |= set(
-            re.findall(
-                r"\b(?:style_config|styleConfig)\??\.([A-Za-z_]+)", path.read_text()
-            )
+    [result] = (
+        await _dry_run(
+            test_db_session,
+            admin,
+            _map("qgis-map-a", _layer(dataset_id=str(dataset_id), style_config=style)),
         )
-    assert {"heatmapPaint", "savedCirclePaint"} <= read
+    ).maps
+
+    assert [m.message for m in result.messages if m.code == "A063"] == [
+        "The dataset has no single column named MISSING_SOURCE_COLUMN."
+    ]
 
 
 # The viewer reads a symbol icon as a sprite name, so an icon is refused

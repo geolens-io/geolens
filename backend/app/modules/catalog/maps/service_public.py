@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.geo import extent_to_bbox
 from app.core.identity import Identity
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
-from app.core.tile_scope import tile_template_query
+from app.core.tile_scope import tile_template_query, versioned_raster_tile_template
 from app.core.text import escape_ilike
 from app.modules.auth.models import User
 from app.modules.catalog.authorization import (
@@ -625,11 +625,8 @@ def _build_shared_layer_dict(
     """
     is_public = ds_visibility == "public"
     if ds_record_type in RASTER_FAMILY_RECORD_TYPES:
-        # Version the raster template so nginx's $arg_v and $arg_pv cache-key
-        # segments roll the shared tile cache when a replace or a publication
-        # transition bumps either counter.
-        tile_url = f"/raster-tiles/{layer.dataset_id}/tiles/{{z}}/{{x}}/{{y}}.png" + (
-            tile_template_query(ds_tile_version, ds_publication_version)
+        tile_url = versioned_raster_tile_template(
+            layer.dataset_id, ds_tile_version, ds_publication_version
         )
     else:
         # No `/tiles/public/...` route exists: the single `/tiles` catch-all

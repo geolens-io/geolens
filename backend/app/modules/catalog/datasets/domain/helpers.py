@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.identity import Identity
 from app.core.pointcloud import pointcloud_path
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
-from app.core.tile_scope import tile_template_query
+from app.core.tile_scope import raster_tile_template, versioned_raster_tile_template
 from app.core.tiles3d import tileset_path
 from app.modules.auth.models import User
 from app.modules.catalog.datasets.domain.source_freshness import (
@@ -94,13 +94,12 @@ def _build_raster_metadata(
             key = resolve_current_storage_key(raster_asset.asset_uri)
             s3_uri = f"s3://{settings.s3_bucket}/{key}"
 
-    # ?api_key= is deprecated, but desktop GIS XYZ tile clients
-    # can't send headers -- this placeholder is the sanctioned remaining use.
-    tile_url_path = f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-    # nginx keys raster_cache on `v` and `pv`, so a replace
-    # or a publication transition rolls the cache. connect URL stays
-    # unversioned: copied once into GIS tools, a frozen pair pins staleness.
-    tile_url_meta = tile_url_path + tile_template_query(
+    # Desktop GIS users copy the connection once. A frozen version would let
+    # caches serve tiles from an earlier publish, and some clients need a
+    # query credential because they cannot send headers.
+    tile_url_path = raster_tile_template(dataset.id)
+    tile_url_meta = versioned_raster_tile_template(
+        dataset.id,
         getattr(dataset, "tile_cache_version", None),
         getattr(dataset, "publication_version", None),
     )
