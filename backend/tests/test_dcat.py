@@ -1034,6 +1034,7 @@ async def test_dcat_raster_advertises_the_tile_template(
     admin_auth_header: dict,
     test_db_session,
     source_format: str,
+    monkeypatch,
 ):
     """Both raster origins advertise the template STAC already publishes.
 
@@ -1041,6 +1042,10 @@ async def test_dcat_raster_advertises_the_tile_template(
     case has no row at all and no local COG to point at, so the template is
     the only access surface it can offer.
     """
+    from app.core.config import settings
+
+    api_url = "https://catalog.example.org/api"
+    monkeypatch.setattr(settings, "public_api_url", api_url)
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     ds = await _create_dcat_raster_dataset(
@@ -1059,7 +1064,7 @@ async def test_dcat_raster_advertises_the_tile_template(
     assert tiles[0]["dcat:mediaType"] == {
         "@id": "https://www.iana.org/assignments/media-types/image/png"
     }
-    assert tiles[0]["dcat:accessURL"] == {"@id": f"http://test/api/datasets/{ds.id}"}
+    assert tiles[0]["dcat:accessURL"] == {"@id": f"{api_url}/datasets/{ds.id}"}
     assert "{z}/{x}/{y}.png" in tiles[0]["dcterms:description"]
 
 
