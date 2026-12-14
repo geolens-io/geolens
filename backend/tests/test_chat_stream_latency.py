@@ -178,15 +178,9 @@ async def test_late_native_tool_never_exposes_text_at_the_round_limit(
     reply.write.assert_awaited_once()
 
 
-@pytest.mark.parametrize("style", ["anthropic", "responses", "chat_completions"])
-@pytest.mark.parametrize("stall", ["eof", "close", "disconnect"])
-async def test_terminal_event_finishes_before_transport_eof(monkeypatch, style, stall):
-    from app.processing.ai import openai_conversation
+def _provider_events(style, incomplete):
     from tests.test_ai_truncated_replies import _chat_chunks, _responses_events
 
-    closing = asyncio.Event()
-    billed = asyncio.Event()
-    recorded = []
     usage = SimpleNamespace(input_tokens=5, output_tokens=5)
     if style == "anthropic":
         message = SimpleNamespace(
@@ -205,16 +199,50 @@ async def test_terminal_event_finishes_before_transport_eof(monkeypatch, style, 
             )
         )
 
+    if incomplete:
+        # Completions can report usage before a stalled final choice.
+        events = events[-1:] if style == "chat_completions" else []
+    return events
+
+
+@pytest.mark.parametrize("style", ["anthropic", "responses", "chat_completions"])
+@pytest.mark.parametrize(
+    "stall", ["eof", "close", "disconnect", "read_and_close", "cancel_read_and_close"]
+)
+async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall):
+    from app.processing.ai import openai_conversation
+
+    reading = asyncio.Event()
+    closing = asyncio.Event()
+    closed = asyncio.Event()
+    release = asyncio.Event()
+    providers = set()
+    incomplete = stall in ("read_and_close", "cancel_read_and_close")
+    billed = asyncio.Event()
+    recorded = []
+    events = _provider_events(style, incomplete)
+
     class Stream:
         async def __aiter__(self):
+            providers.add(asyncio.current_task())
             for event in events:
                 yield event
-            await asyncio.Event().wait()
+            reading.set()
+            try:
+                await release.wait()
+            finally:
+                # The SDK's raw iterator and the outer stream manager can
+                # each wait on closing the same stalled HTTP body.
+                if incomplete:
+                    await release.wait()
 
         async def close(self):
             closing.set()
-            if stall != "eof":
-                await asyncio.Event().wait()
+            try:
+                if stall != "eof":
+                    await release.wait()
+            finally:
+                closed.set()
 
     @asynccontextmanager
     async def anthropic_stream(**kwargs):
@@ -233,7 +261,11 @@ async def test_terminal_event_finishes_before_transport_eof(monkeypatch, style, 
     )
     monkeypatch.setattr(streaming, "release_connection", AsyncMock())
     monkeypatch.setattr(streaming, "record_token_usage", account)
-    monkeypatch.setattr(streaming, "MAX_STREAMING_WALL_CLOCK_SECONDS", 0.1)
+    monkeypatch.setattr(
+        streaming,
+        "MAX_STREAMING_WALL_CLOCK_SECONDS",
+        30 if stall == "cancel_read_and_close" else 0.1,
+    )
     adapter = streaming._stream_anthropic_chat
     if style != "anthropic":
         adapter = streaming._stream_openai_chat
@@ -268,7 +300,26 @@ async def test_terminal_event_finishes_before_transport_eof(monkeypatch, style, 
     async with asyncio.timeout(2):
         task = asyncio.create_task(collect())
         try:
-            if stall == "disconnect":
+            if incomplete:
+                await reading.wait()
+                if stall == "cancel_read_and_close":
+                    task.cancel()
+                # A direct await would propagate the test timeout into the
+                # blocked close and could make the provider look bounded.
+                done, _ = await asyncio.wait({task}, timeout=0.5)
+                assert task in done, "provider cleanup held the SSE caller"
+                if stall == "cancel_read_and_close":
+                    assert task.cancelled()
+                else:
+                    assert [e["type"] for e in task.result()] == ["error"]
+                await closing.wait()
+                assert not closed.is_set(), "timeout waited for a blocked close"
+                await closed.wait()
+                assert all(t.done() for t in providers)
+                if style != "chat_completions":
+                    assert not recorded
+                    return
+            elif stall == "disconnect":
                 await closing.wait()
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
@@ -281,5 +332,6 @@ async def test_terminal_event_finishes_before_transport_eof(monkeypatch, style, 
             await billed.wait()
             assert recorded == [(5, 5)]
         finally:
+            release.set()
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(task, *providers, return_exceptions=True)

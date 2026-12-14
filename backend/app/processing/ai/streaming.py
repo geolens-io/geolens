@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from datetime import datetime, timedelta, timezone
 
 import structlog
@@ -62,6 +62,38 @@ _TIMEOUT_EVENT = {
     "type": "error",
     "message": "Response took too long. Please try a simpler request.",
 }
+
+
+async def _wait_for_provider(read: Coroutine, deadline: float) -> None:
+    """Bound the caller's wait independently of SDK cancellation and teardown."""
+    task = asyncio.create_task(read)
+    try:
+        async with asyncio.timeout(deadline - time.monotonic()):
+            await asyncio.shield(task)
+    finally:
+        if not task.done():
+            _stop_provider(task)
+
+
+def _stop_provider(task: asyncio.Task) -> None:
+    # Cancelling the read can enter another await in an SDK's finally block.
+    # The timer retains the task and interrupts each stalled cleanup layer.
+    loop = asyncio.get_running_loop()
+    timer: asyncio.TimerHandle
+
+    def interrupt() -> None:
+        nonlocal timer
+        task.cancel()
+        timer = loop.call_later(0.1, interrupt)
+
+    def finished(done: asyncio.Task) -> None:
+        timer.cancel()
+        if not done.cancelled():
+            # Consume late SDK errors without logging provider details.
+            done.exception()
+
+    interrupt()
+    task.add_done_callback(finished)
 
 
 class _ChatRound:
@@ -320,49 +352,53 @@ async def _stream_anthropic_chat(
         await release_connection(session)
         timing = _ChatRound("anthropic", round_num + 1)
         final_message = None
-        try:
-            async with asyncio.timeout(deadline - time.monotonic()):
-                # Claude 4.6+ rejects a non-default temperature.
-                async with client.messages.stream(
-                    model=model,
-                    max_tokens=4096,
-                    system=cached_system,
-                    tools=cached_tools,
-                    messages=messages,
-                ) as stream:
-                    async for event in stream:
-                        if event.type == "message_stop":
-                            # The SDK already assembled the message. Waiting for
-                            # transport EOF here can lose both answer and usage.
-                            final_message = event.message
-                            break
-                        if (
-                            event.type == "content_block_start"
-                            and getattr(event.content_block, "type", None) == "tool_use"
-                        ):
-                            timing.delta()
-                            name = event.content_block.name
-                            pending_tool_starts.append(
-                                {
-                                    "type": "tool_start",
-                                    "tool": name,
-                                    "label": tool_label(name),
-                                }
-                            )
-                        elif (
-                            event.type == "content_block_delta"
-                            and getattr(event.delta, "type", None) == "text_delta"
-                        ):
-                            timing.delta()
-                    else:
-                        final_message = await stream.get_final_message()
-                    if final_message.usage:
-                        usage = final_message.usage
-                        total_input += usage.input_tokens
-                        total_output += usage.output_tokens
-                        timing.account(
-                            user, model, (usage.input_tokens, usage.output_tokens)
+
+        async def read() -> None:
+            nonlocal final_message, total_input, total_output
+            # Claude 4.6+ rejects a non-default temperature.
+            async with client.messages.stream(
+                model=model,
+                max_tokens=4096,
+                system=cached_system,
+                tools=cached_tools,
+                messages=messages,
+            ) as stream:
+                async for event in stream:
+                    if event.type == "message_stop":
+                        # The SDK already assembled the message. Waiting for
+                        # transport EOF here can lose both answer and usage.
+                        final_message = event.message
+                        break
+                    if (
+                        event.type == "content_block_start"
+                        and getattr(event.content_block, "type", None) == "tool_use"
+                    ):
+                        timing.delta()
+                        name = event.content_block.name
+                        pending_tool_starts.append(
+                            {
+                                "type": "tool_start",
+                                "tool": name,
+                                "label": tool_label(name),
+                            }
                         )
+                    elif (
+                        event.type == "content_block_delta"
+                        and getattr(event.delta, "type", None) == "text_delta"
+                    ):
+                        timing.delta()
+                else:
+                    final_message = await stream.get_final_message()
+                if final_message.usage:
+                    usage = final_message.usage
+                    total_input += usage.input_tokens
+                    total_output += usage.output_tokens
+                    timing.account(
+                        user, model, (usage.input_tokens, usage.output_tokens)
+                    )
+
+        try:
+            await _wait_for_provider(read(), deadline)
         except TimeoutError:
             # A stalled close cannot invalidate an already completed message.
             if final_message is None:
@@ -479,26 +515,30 @@ async def _read_openai_round(
     result = None
     reported = False
     input_tokens = output_tokens = 0
+
+    async def read() -> None:
+        nonlocal result, reported, input_tokens, output_tokens
+        async for delta in stream:
+            if isinstance(delta, Round):
+                result = delta
+            elif delta.usage is not None:
+                reported = True
+                input_tokens += delta.usage[0]
+                output_tokens += delta.usage[1]
+            elif delta.text:
+                timing.delta()
+            elif delta.tool_name:
+                timing.delta()
+                starts.append(
+                    {
+                        "type": "tool_start",
+                        "tool": delta.tool_name,
+                        "label": tool_label(delta.tool_name),
+                    }
+                )
+
     try:
-        async with asyncio.timeout(deadline - time.monotonic()):
-            async for delta in stream:
-                if isinstance(delta, Round):
-                    result = delta
-                elif delta.usage is not None:
-                    reported = True
-                    input_tokens += delta.usage[0]
-                    output_tokens += delta.usage[1]
-                elif delta.text:
-                    timing.delta()
-                elif delta.tool_name:
-                    timing.delta()
-                    starts.append(
-                        {
-                            "type": "tool_start",
-                            "tool": delta.tool_name,
-                            "label": tool_label(delta.tool_name),
-                        }
-                    )
+        await _wait_for_provider(read(), deadline)
     except TimeoutError:
         # Only closing the transport can time out after the final round.
         if result is None:
