@@ -295,10 +295,12 @@ async def test_a_seeded_tile_renders_as_the_tile_reader_role(
 
 
 @pytest.mark.parametrize("prefix", ["", "clusters/"])
+@pytest.mark.parametrize("fail_advance", [False, True])
 async def test_zero_lifetime_bypasses_warm_and_cold_tiles(
-    client, admin_auth_header, test_db_session, monkeypatch, prefix
+    client, admin_auth_header, test_db_session, monkeypatch, prefix, fail_advance
 ):
     from app.core.persistent_config import TILE_CACHE_TTL
+    from app.platform.cache import fenced_cache_key
     from app.platform.cache.memory import InMemoryCacheProvider
 
     tile_worker = InMemoryCacheProvider()
@@ -329,7 +331,24 @@ async def test_zero_lifetime_bypasses_warm_and_cold_tiles(
         await set_ttl(17)
         assert (await get_from_other_worker(path)).status_code == 200
         assert cache.set.await_args.kwargs["ttl"] == 17
-        await set_ttl(0)
+        if fail_advance:
+            # The writer's fallback eviction cannot reach a different worker's memory.
+            key = await fenced_cache_key(
+                test_db_session,
+                "settings",
+                "config:tile_cache_ttl",
+                tenant_scoped=False,
+            )
+            assert key is not None
+            await tile_worker.set(key, 17, ttl=60)
+            with patch(
+                "app.core.persistent_config.advance_cache_generation",
+                return_value=False,
+            ) as advance:
+                await set_ttl(0)
+            advance.assert_awaited_once_with("settings")
+        else:
+            await set_ttl(0)
         cache.get.reset_mock()
         cache.set.reset_mock()
         for url in [path, f"/tiles/{prefix}data.{table}/12/0/0.pbf"]:

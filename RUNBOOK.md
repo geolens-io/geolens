@@ -1538,10 +1538,20 @@ Start with one API process (`UVICORN_WORKERS=1`), `TILE_POOL_MAX_SIZE=4`,
 one TiTiler worker and one background worker with `WORKER_CONCURRENCY=1`
 on the default queues. Vector and cluster requests share four render slots.
 Raster requests have four separate slots. Each group can queue eight more
-requests for up to two seconds. Identical vector or cluster misses can share
-one render within a process. A full queue or admission timeout returns
-429 with `Retry-After: 2`. Each API process also allows four simultaneous
-export conversions.
+requests for up to two seconds. Each API process also allows four
+simultaneous export conversions.
+
+Identical vector or cluster misses in one process share a render. Only the
+first request needs a slot. Others can wait up to 15 seconds for its bytes,
+allowing two seconds for admission, three for a tile pool connection and
+ten for the tile query. A separate tenant limit adds up to two seconds.
+A full queue or an expired wait returns 429 with `Retry-After: 2`.
+
+Budget one primary key lookup in `catalog.app_settings` per vector or
+cluster request that inherits the tile lifetime, even on a tile cache hit.
+Each API process reads the committed setting directly, so setting it to
+zero takes effect on the next lookup even if cache invalidation fails.
+A dataset override or `ENV_ONLY_CONFIG=true` skips this lookup.
 
 An ARM64 VM with four CPUs, 8 GiB and no swap used
 `DB_MEM_LIMIT=2560m`, `WORKER_MEM_LIMIT=1536m`, `API_MEM_LIMIT=1g` and

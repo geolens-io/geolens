@@ -473,6 +473,67 @@ async def _waiting_for_bytes(client, url):
     return task
 
 
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_follower_outwaits_slot_admission_for_a_slow_render(
+    serving, blocked_query, monkeypatch, prefix
+):
+    client, probe, _ = serving
+    render, entered, release = blocked_query
+    monkeypatch.setattr(admission, "_vector_renders", admission._RenderBudget(1))
+    monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", 0.05)
+    url = f"/tiles/{prefix}data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    follower = await _waiting_for_bytes(client, url)
+    try:
+        # A distinct miss must exhaust its slot wait while the render is in flight.
+        other = await asyncio.wait_for(
+            client.get(f"/tiles/{prefix}data.roads/1/0/0.pbf"), _HANG_GUARD
+        )
+        assert other.status_code == 429
+        assert other.headers["Retry-After"] == "2"
+    finally:
+        release.set()
+        responses = await asyncio.gather(leader, follower)
+    assert [response.status_code for response in responses] == [200, 200]
+    assert responses[0].content == responses[1].content == b"sample"
+    render.assert_awaited_once()
+    assert probe.await_count == 2
+
+
+async def test_follower_times_out_without_cancelling_the_render(
+    serving, blocked_query, monkeypatch
+):
+    from app.processing.tiles import pool
+
+    client, _, _ = serving
+    render, entered, release = blocked_query
+    quota = asyncio.Semaphore(1)
+    monkeypatch.setattr(tiles, "is_multi_tenant", lambda: True)
+    monkeypatch.setattr(tiles, "_get_tile_serving_controls", lambda _: (quota, None))
+    # Divide the test budget between tenant, slot, pool and command waits.
+    monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", _SHORT_WAIT / 4)
+    monkeypatch.setattr(pool, "TILE_POOL_ACQUIRE_TIMEOUT_SECONDS", _SHORT_WAIT / 4)
+    monkeypatch.setattr(pool, "TILE_POOL_COMMAND_TIMEOUT_SECONDS", _SHORT_WAIT / 4)
+    url = "/tiles/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    try:
+        began = time.monotonic()
+        response = await asyncio.wait_for(client.get(url), _HANG_GUARD)
+        assert time.monotonic() - began >= _SHORT_WAIT * 0.9
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "2"
+        assert quota.locked()
+        assert admission._followers == 0
+    finally:
+        release.set()
+        result = await leader
+    assert result.status_code == 200
+    assert not quota.locked()
+    render.assert_awaited_once()
+
+
 async def test_follower_cap_cancellation_and_registration(
     serving, blocked_query, monkeypatch
 ):

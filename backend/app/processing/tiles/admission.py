@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from app.core.config import settings
+from app.processing.tiles import pool
 from app.processing.tiles.responses import tile_busy_error
 
 # A cold map view requests dozens of tiles at once. A short queue absorbs that
@@ -142,12 +143,19 @@ async def tile_miss(
             or _vector_renders.waiters >= _vector_renders.max_waiters
         ):
             raise tile_busy_error()
+        # The leader registers before tenant and shared admission. Allow
+        # those waits plus a pool checkout and one tile query.
+        wait_seconds = (
+            _SLOT_WAIT_SECONDS
+            + pool.TILE_POOL_ACQUIRE_TIMEOUT_SECONDS
+            + pool.TILE_POOL_COMMAND_TIMEOUT_SECONDS
+        )
+        if tenant_sem is not None:
+            wait_seconds += _SLOT_WAIT_SECONDS
         _followers += 1
         try:
             try:
-                entry = await asyncio.wait_for(
-                    asyncio.shield(result), _SLOT_WAIT_SECONDS
-                )
+                entry = await asyncio.wait_for(asyncio.shield(result), wait_seconds)
             except TimeoutError:
                 raise tile_busy_error() from None
             if entry is None:
