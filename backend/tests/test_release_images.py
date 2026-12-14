@@ -227,12 +227,90 @@ def test_never_overwrite_an_existing_release(release, monkeypatch):
         release.check_release(TAG, SHA, current)
 
 
+def test_interrupted_version_publish_never_replaces_an_existing_tag(
+    release, monkeypatch
+):
+    version = TAG[1:]
+    raw = _index()
+    rebuilt = _index(salt="rebuilt")
+    images = dict.fromkeys(release.IMAGES, release.read_index(raw))
+    replacement = release.read_index(rebuilt)
+    registry = {
+        release.image_name(image) + "@" + entry["index"]: data
+        for image in release.IMAGES
+        for entry, data in ((images[image], raw), (replacement, rebuilt))
+    }
+    targets = [f"{release.image_name(image)}:{version}" for image in release.IMAGES]
+    writes = []
+
+    def inspect(args, **kwargs):
+        ref = args[-1]
+        if ref in registry:
+            return registry[ref]
+        assert kwargs["stderr"] == subprocess.PIPE
+        raise subprocess.CalledProcessError(
+            1, args, stderr=f"ERROR: {ref}: not found\n".encode()
+        )
+
+    def copy(args, check):
+        target, source = args[-2:]
+        if target == targets[-1] and len(writes) == 3:
+            raise subprocess.CalledProcessError(1, args)
+        writes.append(target)
+        registry[target] = registry[source]
+
+    monkeypatch.setattr(subprocess, "check_output", inspect)
+    monkeypatch.setattr(subprocess, "run", copy)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.promote(images, [version])
+    assert writes == targets[:-1]
+    writes.clear()
+    with pytest.raises(ValueError, match="replace"):
+        release.promote({**images, "frontend": replacement}, [version])
+    assert writes == []
+    release.promote(images, [version])
+    assert writes == targets[-1:]
+    writes.clear()
+    with pytest.raises(ValueError, match="replace"):
+        release.promote({**images, "backup": replacement}, [version])
+    assert writes == []
+    assert all(registry[target] == raw for target in targets)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "ERROR: denied",
+        "ERROR: ghcr.io/example/geolens-other:1.37.0: not found",
+        "ERROR: ghcr.io/example/geolens-backup:1.37.0: network timeout",
+    ],
+)
+def test_version_lookup_error_stops_before_first_write(release, monkeypatch, failure):
+    raw = _index()
+    images = dict.fromkeys(release.IMAGES, release.read_index(raw))
+
+    def inspect(args, **kwargs):
+        ref = args[-1]
+        if "@" in ref:
+            return raw
+        message = failure if "backup" in ref else f"ERROR: {ref}: not found"
+        raise subprocess.CalledProcessError(1, args, stderr=message.encode())
+
+    monkeypatch.setattr(subprocess, "check_output", inspect)
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: pytest.fail("wrote tag"))
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        release.promote(images, ["1.37.0"])
+    assert error.value.stderr == failure.encode()
+
+
 def test_inspect_after_copy_detects_changed_index(release, monkeypatch):
     _evidence(release, monkeypatch)
     images = release.candidates()
     copied = []
 
-    def inspect(image, ref):
+    def inspect(image, ref, *, missing_ok=False):
+        if missing_ok and not copied:
+            return None
         return (
             images[image]
             if ref.startswith("@")
@@ -260,6 +338,8 @@ def _verification_step(tmp_path, name, **env):
         env={
             "PATH": f"{tmp_path}:{Path(sys.executable).parent}:{os.environ['PATH']}",
             "GITHUB_ENV": str(tmp_path / "env"),
+            "GITHUB_OUTPUT": str(tmp_path / "output"),
+            "GITHUB_REPOSITORY_OWNER": "example",
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
             "REPOSITORY": "example/repo",
             "MAX_ATTEMPTS": "1",
@@ -331,3 +411,97 @@ def test_tag_push_cannot_fall_back_to_smoking_version_tags(release, monkeypatch)
     monkeypatch.setattr(release, "inspect", lambda *_: pytest.fail("used mutable tag"))
     with pytest.raises(ValueError):
         release.main("smoke")
+
+
+@pytest.mark.parametrize(
+    ("version", "scope", "published", "legacy"),
+    [
+        (TAG, "all", "2026-12-12T15:21:05Z", True),
+        (TAG, "release", "2026-12-12T15:21:05Z", False),
+        ("v1.37.1", "all", "2026-12-13T00:00:00Z", False),
+        ("v1.38.0-rc.1", "all", "2026-12-12T15:21:05Z", False),
+        ("v1.36.1", "all", "2026-12-15T00:00:00Z", False),
+        (TAG, "all", None, False),
+    ],
+)
+def test_missing_image_record_only_allows_historical_pulls(
+    tmp_path, version, scope, published, legacy
+):
+    metadata = {"tagName": version, "publishedAt": published, "assets": []}
+    (tmp_path / "release.json").write_text(json.dumps(metadata))
+    _stub(tmp_path, "gh", "exit 1")
+    _stub(tmp_path, "docker", 'echo "$@" >> calls')
+    result = _verification_step(
+        tmp_path,
+        "Verify the public GHCR images against the release",
+        VERSION=version,
+        SCOPE=scope,
+    )
+    assert (result.returncode == 0) == legacy, result.stderr
+    if not legacy:
+        assert not (tmp_path / "calls").exists()
+        return
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        f"pull ghcr.io/example/geolens-{image}:1.37.0"
+        for image in ("api", "frontend", "backup")
+    ]
+    summary = _verification_step(
+        tmp_path,
+        "Summarize verified and outstanding outputs",
+        VERSION=version,
+        SCOPE=scope,
+        RESOLUTION="success",
+        IMAGES="success",
+    )
+    assert summary.returncode == 0, summary.stderr
+    report = (tmp_path / "summary").read_text()
+    assert "Pulled GHCR api, frontend and backup" in report
+    assert "digests unverified" in report
+    assert "Verified GHCR" not in report
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_full_verification_compares_image_digests(tmp_path, matches):
+    version = "v1.38.0"
+    metadata = {"tagName": version, "assets": [{"name": "image-digests.json"}]}
+    (tmp_path / "release.json").write_text(json.dumps(metadata))
+    images = {
+        image: {"index": "sha256:" + hashlib.sha256(image.encode()).hexdigest()}
+        for image in ("api", "frontend", "backup")
+    }
+    if not matches:
+        images["backup"] = images["api"]
+    (tmp_path / "asset").write_text(json.dumps({"tag": version, "images": images}))
+    _stub(tmp_path, "gh", "cp asset image-digests.json")
+    _stub(
+        tmp_path,
+        "docker",
+        """
+        if [ "$1" = pull ]; then exit 0; fi
+        image=${5##*-}
+        printf %s "${image%%:*}"
+    """,
+    )
+    result = _verification_step(
+        tmp_path,
+        "Verify the public GHCR images against the release",
+        VERSION=version,
+        SCOPE="all",
+    )
+    assert (result.returncode == 0) == matches, result.stderr
+    if matches:
+        assert (tmp_path / "output").read_text().strip() == "digests=verified"
+        summary = _verification_step(
+            tmp_path,
+            "Summarize verified and outstanding outputs",
+            VERSION=version,
+            SCOPE="all",
+            RESOLUTION="success",
+            IMAGES="success",
+            DIGESTS="verified",
+        )
+        assert summary.returncode == 0, summary.stderr
+        assert (
+            "Verified GHCR api, frontend and backup"
+            in (tmp_path / "summary").read_text()
+        )

@@ -90,6 +90,9 @@ commit:
 5. Check each publisher's verification summary. To check the whole bundle
    after all approvals, run `gh workflow run verify-published.yml -f version=vX.Y.Z`.
    With no version, the workflow resolves GitHub's latest stable release once.
+   A missing `image-digests.json` fails this check except for versions through
+   `v1.37.0` published before December 13, 2026 UTC. For those releases the
+   summary reports which images pulled and marks their digests unverified.
 
 ## Retrying verification
 
@@ -98,9 +101,11 @@ Publish Images. This reuses the staged digests. A rebuild requires fresh
 checks and smoke. Once published, a version can't take different digests.
 Ship changed images under a new version.
 
-If GitHub Release creation fails, choose **Re-run all jobs** in Release.
-That rechecks the original smoke results and any newer release before
-writing tags. It does not rebuild images.
+If promotion or GitHub Release creation fails, choose **Re-run all jobs** in
+Release. Before writing any tags, the workflow checks for newer releases and
+compares all existing numbered tags with the original smoke results. It stops
+on a mismatch or a lookup error. Otherwise it publishes only missing numbered
+tags without rebuilding the images.
 
 To smoke the images currently served for a published version, run
 `gh workflow run prod-smoke.yml --ref main -f version=vX.Y.Z`. The log lists

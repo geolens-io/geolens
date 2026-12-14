@@ -43,17 +43,23 @@ def read_index(raw):
     return {"index": "sha256:" + hashlib.sha256(raw).hexdigest(), **platforms}
 
 
-def inspect(image, reference):
-    raw = subprocess.check_output(
-        [
-            "docker",
-            "buildx",
-            "imagetools",
-            "inspect",
-            "--raw",
-            image_name(image) + reference,
-        ]
-    )
+def inspect(image, reference, *, missing_ok=False):
+    ref = image_name(image) + reference
+    try:
+        raw = subprocess.check_output(
+            ["docker", "buildx", "imagetools", "inspect", "--raw", ref],
+            stderr=subprocess.PIPE,
+        )
+    except subprocess.CalledProcessError as error:
+        # Only the resolver's exact 404 for this reference permits a first write.
+        if (
+            missing_ok
+            and error.returncode == 1
+            and error.stderr.strip() == f"ERROR: {ref}: not found".encode()
+        ):
+            return None
+        sys.stderr.buffer.write(error.stderr)
+        raise
     return read_index(raw)
 
 
@@ -108,26 +114,35 @@ def aliases(tag, latest):
     return [f"{major}.{minor}", major, "latest"]
 
 
-def promote(images, tags):
+def promote(images, tags, *, mutable=False):
     for image in IMAGES:
         check_index(image, images[image])
+    # A partial promotion may have left version tags without a GitHub Release.
+    pending = []
     for image in IMAGES:
-        name = image_name(image)
         for tag in tags:
-            subprocess.run(
-                [
-                    "docker",
-                    "buildx",
-                    "imagetools",
-                    "create",
-                    "-t",
-                    f"{name}:{tag}",
-                    name + "@" + images[image]["index"],
-                ],
-                check=True,
-            )
-            if inspect(image, ":" + tag) != images[image]:
-                raise ValueError(f"{name}:{tag} did not retain the verified digest")
+            current = None if mutable else inspect(image, ":" + tag, missing_ok=True)
+            if current is None:
+                pending.append((image, tag))
+            elif current != images[image]:
+                raise ValueError(f"Refusing to replace {image_name(image)}:{tag}")
+
+    for image, tag in pending:
+        name = image_name(image)
+        subprocess.run(
+            [
+                "docker",
+                "buildx",
+                "imagetools",
+                "create",
+                "-t",
+                f"{name}:{tag}",
+                name + "@" + images[image]["index"],
+            ],
+            check=True,
+        )
+        if inspect(image, ":" + tag) != images[image]:
+            raise ValueError(f"{name}:{tag} did not retain the verified digest")
 
 
 def gh(*args):
@@ -243,7 +258,7 @@ def main(command):
                 raise ValueError(
                     "Cannot confirm this release is the latest stable release"
                 )
-            promote(images, tags)
+            promote(images, tags, mutable=True)
     else:
         raise ValueError("Unknown image operation")
 

@@ -72,8 +72,9 @@ and releases use semantic versioning.
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
 - Releases now include `image-digests.json` so operators can check which
-  images passed the production smoke test. An older retry can no longer
-  move the stable image tags backward.
+  images passed the production smoke test. A retry can no longer replace
+  numbered image tags after an interrupted release or move stable aliases
+  backward.
 
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,

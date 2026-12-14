@@ -54,7 +54,7 @@ jobs:
           PYTHONPATH=scripts python3 -c 'import sys; from release_tag import validate_tag; validate_tag(sys.argv[1])' "$TAG"
           echo "VERSION=$TAG" >> "$GITHUB_ENV"
           if [ "$SCOPE" = all ] || [ "$SCOPE" = release ]; then
-            gh release view "$TAG" --repo "$REPOSITORY" --json tagName,isDraft,isPrerelease,assets > release.json
+            gh release view "$TAG" --repo "$REPOSITORY" --json tagName,isDraft,isPrerelease,publishedAt,assets > release.json
             jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and
               .isPrerelease == ($tag | contains("-")) and (.assets | type == "array")' release.json
           fi
@@ -154,13 +154,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          pull_only=false
           if jq -e 'any(.assets[]; .name == "image-digests.json")' release.json; then
             gh release download "$VERSION" --repo "$REPOSITORY" -p image-digests.json
-          elif [ "$SCOPE" = release ]; then
+          elif [ "$SCOPE" = all ] && jq -e '
+            (.publishedAt | fromdateiso8601) < ("2026-12-13T00:00:00Z" | fromdateiso8601) and
+            (.tagName | ltrimstr("v") | split("-")[0] | split(".") | map(tonumber)) <= [1,37,0]
+          ' release.json; then
+            pull_only=true
+            echo "::warning::Legacy release has no digest record. Checking pullability only."
+          else
             echo "::error::Missing image-digests.json"
             exit 1
-          else
-            echo "::warning::Legacy release has no digest record. Checking pullability only."
           fi
           for image in api frontend backup; do
             ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/geolens-$image:${VERSION#v}"
@@ -169,12 +174,13 @@ jobs:
               [ "$attempt" -lt "$MAX_ATTEMPTS" ] || exit 1
               sleep "$RETRY_DELAY"
             done
-            if [ -f image-digests.json ]; then
+            if [ "$pull_only" = false ]; then
               expected=$(jq -er --arg tag "$VERSION" --arg image "$image" 'select(.tag == $tag) | .images[$image].index' image-digests.json)
               actual=$(docker buildx imagetools inspect --raw "$ref" | sha256sum | cut -d' ' -f1)
               [ "$expected" = "sha256:$actual" ] || exit 1
             fi
           done
+          if [ "$pull_only" = false ]; then echo "digests=verified" >> "$GITHUB_OUTPUT"; fi
 
       - name: Verify the install script's provenance
         id: provenance
@@ -223,6 +229,7 @@ jobs:
           REGISTRY: ${{ steps.registry.outcome }}
           NPM: ${{ steps.typescript.outcome }}
           IMAGES: ${{ steps.images.outcome }}
+          DIGESTS: ${{ steps.images.outputs.digests }}
           PROVENANCE: ${{ steps.provenance.outputs.missing == 'true' && 'missing' || steps.provenance.outcome }}
         run: |
           if [ "$RESOLUTION" != success ]; then
@@ -244,6 +251,10 @@ jobs:
             report "MCP Registry" "$REGISTRY"
             report "npm @geolens/sdk" "$NPM"
             report "GitHub Release" "$RESOLUTION"
-            report "GHCR api, frontend and backup" "$IMAGES"
+            if [ "$IMAGES" = success ] && [ "$DIGESTS" != verified ]; then
+              echo "- Pulled GHCR api, frontend and backup (digests unverified)"
+            else
+              report "GHCR api, frontend and backup digests" "$IMAGES"
+            fi
             report "install.sh provenance" "$PROVENANCE"
           } >> "$GITHUB_STEP_SUMMARY"
