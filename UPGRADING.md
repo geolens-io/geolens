@@ -37,7 +37,9 @@ grep -E '^(COMPOSE_FILE|GEOLENS_VERSION)=' .env
 If the database logs show `Permission denied` for `/etc/postgresql/custom.conf`
 or `/docker-entrypoint-initdb.d/10-init.sh`, check the host files. A checkout
 made under `umask 077` can leave them readable only by the host user. The
-installer leaves existing checkouts alone.
+installer leaves existing checkouts alone. A prebuilt upgrade sets permissions
+when Git replaces a mounted file. It keeps local changes to
+`db/postgresql.conf` and `scripts/init-db.sh`. Check unchanged files by hand.
 
 For a private checkout, verify that the paths below are unmodified release
 files, contain no local secrets and have no symlinks in their paths. Set

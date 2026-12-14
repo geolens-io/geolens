@@ -635,17 +635,14 @@ fi
 export GEOLENS_VERSION="$TARGET_VERSION"
 
 # --- Step 4: sync the on-disk release files to the target tag ----------------
-# `compose pull` refreshes images only. Without this sync the operator would
-# keep the old checkout's compose file and container-mounted helper scripts,
-# so a release that changed compose (a new service, mount, or env wiring)
-# would boot new images against stale config. A path-restricted checkout of
-# the target tag refreshes the compose files, scripts/lib, and the mounted
-# helper scripts, but deliberately excludes the running scripts (upgrade.sh /
-# restore.sh / install.sh) so this script is never swapped under itself
-# mid-run, and never touches .env (gitignored). Best-effort: a non-git install
-# or any git failure warns and continues with the current files (pull only)
-# rather than aborting the upgrade. Local edits to the tracked files above are
-# replaced.
+# Pull refreshes images only. Check out release files by path so HEAD stays
+# put and the running upgrade and restore helpers stay on disk.
+checkout_mount() (
+  # Git replaces changed files. Container UIDs need to read the new inode
+  # even when the operator runs the upgrade under umask 077.
+  umask 022 && git checkout --quiet "refs/tags/$TARGET_TAG" -- "$1" 2>/dev/null
+)
+
 say "Step 1/5: syncing release files to ${TARGET_TAG}, then pulling prebuilt images"
 DB_CONF="db/postgresql.conf"
 DB_CONF_CHANGED=0
@@ -661,10 +658,29 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
       warn "Could not check out ${TARGET_TAG} compose files — keeping the current ones."
       warn "If this release changed docker-compose.prod.yml, review it after the upgrade."
     fi
-    # Container-mounted helper scripts (best-effort; not every release ships all).
-    if git checkout --quiet "$TARGET_TAG" -- \
-         scripts/lib scripts/minio-setup.sh scripts/backup-entrypoint.sh 2>/dev/null; then
-      say "  mounted helper scripts synced to ${TARGET_TAG}"
+    # Keep the caller's mask for host-only helpers. Releases can omit
+    # individual mounts, so one missing file must not block the others.
+    git checkout --quiet "refs/tags/$TARGET_TAG" -- scripts/lib \
+      ':(exclude)scripts/lib/configure-runtime-db-role.sh' 2>/dev/null \
+      || warn "Could not sync host helpers from ${TARGET_TAG}."
+    for _helper in scripts/lib/configure-runtime-db-role.sh \
+      scripts/minio-setup.sh scripts/backup-entrypoint.sh; do
+      git cat-file -e "refs/tags/$TARGET_TAG:$_helper" 2>/dev/null || continue
+      checkout_mount "$_helper" || warn "Could not sync $_helper from ${TARGET_TAG}."
+    done
+    if [ -n "${CURRENT_VERSION:-}" ] && [ "$CURRENT_VERSION" != "latest" ]; then
+      git fetch --depth 1 --quiet "$REPO_URL" \
+        "refs/tags/v${CURRENT_VERSION}:refs/tags/v${CURRENT_VERSION}" 2>/dev/null || true
+    fi
+    # Sites can customize first-boot SQL. Only replace a known release copy.
+    if git cat-file -e "refs/tags/$TARGET_TAG:scripts/init-db.sh" 2>/dev/null &&
+       ! git diff --quiet "refs/tags/$TARGET_TAG" -- scripts/init-db.sh 2>/dev/null; then
+      if git cat-file -e "refs/tags/v$CURRENT_VERSION:scripts/init-db.sh" 2>/dev/null &&
+         git diff --quiet "refs/tags/v$CURRENT_VERSION" -- scripts/init-db.sh 2>/dev/null; then
+        checkout_mount scripts/init-db.sh || warn "Could not sync scripts/init-db.sh from ${TARGET_TAG}."
+      else
+        warn "Keeping your scripts/init-db.sh. Review it against ${TARGET_TAG}."
+      fi
     fi
     # db/postgresql.conf is bind-mounted into the db container, so a
     # release that changes a Postgres setting (temp_file_limit, log_temp_files)
@@ -683,10 +699,6 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     #   "needs changing"  = worktree differs from the TARGET tag's blob
     #   "operator edited" = worktree differs from the CURRENT release's blob
     # Unresolvable current tag => treated as edited, i.e. never clobbered.
-    if [ -n "${CURRENT_VERSION:-}" ] && [ "$CURRENT_VERSION" != "latest" ]; then
-      git fetch --depth 1 --quiet "$REPO_URL" \
-        "refs/tags/v${CURRENT_VERSION}:refs/tags/v${CURRENT_VERSION}" 2>/dev/null || true
-    fi
     if git cat-file -e "${TARGET_TAG}:${DB_CONF}" 2>/dev/null; then
       _db_conf_target="$(mktemp)"
       _db_conf_installed="$(mktemp)"
@@ -695,7 +707,7 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
           DB_CONF_AT_TARGET=1   # already the release's file on disk
         elif git show "v${CURRENT_VERSION:-}:${DB_CONF}" > "$_db_conf_installed" 2>/dev/null \
              && cmp -s "$_db_conf_installed" "$DB_CONF"; then
-          if git checkout --quiet "$TARGET_TAG" -- "$DB_CONF" 2>/dev/null; then
+          if checkout_mount "$DB_CONF"; then
             DB_CONF_AT_TARGET=1
             say "  ${DB_CONF} synced to ${TARGET_TAG}"
           fi

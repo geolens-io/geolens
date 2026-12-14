@@ -89,8 +89,9 @@ and releases use semantic versioning.
 - Dev stack checks start faster with long `.env` files, especially on macOS.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
-- Fresh installs under `umask 077` now let PostgreSQL and source containers
-  read their bind mounts. See [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
+- Under `umask 077`, fresh installs and prebuilt upgrades now give containers
+  read access to the release files they mount. See
+  [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
 - API key descriptions now list the read-only POST routes and explain how
   a publish key can update a map through a version 2 manifest. Permissions
   are unchanged.

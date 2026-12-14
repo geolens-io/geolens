@@ -412,6 +412,61 @@ for mode in default offline prerelease explicit; do
   esac && ok "$mode upgrade respects release selection" || bad "$mode upgrade selected wrong target"
 done
 
+# Real checkouts replace changed files. A stub redirecting into the old
+# inode would keep its original mode even under a restrictive umask.
+(
+  set -e
+  cd "$SRC2"
+  echo updated > db/postgresql.conf
+  for path in scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh scripts/minio-setup.sh scripts/backup-entrypoint.sh; do
+    echo updated > "$path"
+    chmod 755 "$path"
+  done
+  echo private > scripts/lib/other.sh
+  g add db scripts
+  g update-ref refs/tags/v1.40.0 "$(g write-tree)"
+  g update-index --force-remove scripts/lib/configure-runtime-db-role.sh
+  echo legacy > scripts/init-db.sh
+  g add scripts/init-db.sh
+  g update-ref refs/tags/v1.41.0 "$(g write-tree)"
+) || exit 1
+
+sync_release() (
+  umask 077
+  cd "$official" || exit 1
+  : > docker.log
+  env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="$OFFICIAL" PULL_RC=1 \
+    sh scripts/upgrade.sh "$1" </dev/null > upgrade.out 2>&1 && exit 1
+  grep -q "^$1 .* pull " docker.log
+)
+printf 'COMPOSE_FILE=docker-compose.prod.yml\nGEOLENS_VERSION=1.37.0\n' > "$official/.env"
+sync_release 1.40.0 || bad "changed mount upgrade did not reach the pull"
+for path in db/postgresql.conf scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh scripts/minio-setup.sh scripts/backup-entrypoint.sh; do
+  case "$path" in *.sh) expected=755 ;; *) expected=644 ;; esac
+  if grep -qx updated "$official/$path" && has_mode "$official/$path" "$expected"; then
+    ok "upgrade makes the new $path usable under umask 077"
+  else bad "upgrade left $path stale or unreadable"; fi
+done
+if has_mode "$official/scripts/lib/other.sh" 600 && has_mode "$official/.env" 600 &&
+   has_mode "$official/backups/pre-upgrade" 700; then
+  ok "upgrade preserves privacy outside the release mounts"
+else bad "upgrade exposed other files"; fi
+
+echo customized > "$official/db/postgresql.conf"
+chmod 600 "$official/db/postgresql.conf"
+printf 'COMPOSE_FILE=docker-compose.prod.yml\nGEOLENS_VERSION=1.40.0\n' > "$official/.env"
+if sync_release 1.41.0 && grep -qx legacy "$official/scripts/init-db.sh" &&
+   grep -qx customized "$official/db/postgresql.conf" && has_mode "$official/db/postgresql.conf" 600; then
+  ok "a release without the role helper still syncs init-db and preserves a private tuned config"
+else bad "missing role helper disrupted sync or changed the tuned config"; fi
+
+echo customized > "$official/scripts/init-db.sh"
+chmod 700 "$official/scripts/init-db.sh"
+if sync_release 1.41.0 && grep -qx customized "$official/scripts/init-db.sh" &&
+   has_mode "$official/scripts/init-db.sh" 700; then
+  ok "a local initialization script keeps its contents and mode"
+else bad "upgrade replaced a local initialization script"; fi
+
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
