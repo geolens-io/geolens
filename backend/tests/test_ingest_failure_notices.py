@@ -33,7 +33,20 @@ async def test_only_a_committed_failure_emits_a_notice(
     job = ledger.create(db, created_by=owner, file_path=path, source_filename="upload")
     await db.commit()
     job_id, attempt_id = job.id, job.attempt_id
-    emitted = AsyncMock()
+    failure = ValueError("unreadable upload\n[SQL: private payload]")
+
+    async def check_committed(*, event_key, build):
+        notice = build()
+        assert notice.event_type == event_key == "ingest_failed"
+        assert notice.data["job_id"] == str(job_id)
+        assert notice.data["reason"] == "unreadable upload"
+        async with AsyncSession(db.bind) as observer:
+            status = await observer.scalar(
+                select(IngestJob.status).where(IngestJob.id == job_id)
+            )
+        assert status == "failed"
+
+    emitted = AsyncMock(side_effect=check_committed)
     monkeypatch.setattr(events, "emit_event_safe", emitted)
 
     async def reject_commit(session):
@@ -56,7 +69,7 @@ async def test_only_a_committed_failure_emits_a_notice(
 
     async def fail_upload(*args, **kwargs):
         await race()
-        raise ValueError("unreadable upload")
+        raise failure
 
     try:
         with monkeypatch.context() as scoped:
@@ -68,7 +81,7 @@ async def test_only_a_committed_failure_emits_a_notice(
                     db,
                     staging_table="",
                     job=job,
-                    exc=ValueError("unreadable upload"),
+                    exc=failure,
                     task_name="ingest_file",
                     attempt_id=attempt_id,
                 )
@@ -105,7 +118,6 @@ async def test_only_a_committed_failure_emits_a_notice(
         )
         if outcome == "failed":
             emitted.assert_awaited_once()
-            assert emitted.await_args.kwargs["event_key"] == "ingest_failed"
         else:
             emitted.assert_not_awaited()
     finally:

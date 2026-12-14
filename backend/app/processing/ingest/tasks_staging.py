@@ -435,7 +435,7 @@ async def _cleanup_staging_on_failure(
     ``redact_failure_reason`` backstop, the ``pending``-inclusive attempt
     fence (a failure that raises before the claim must still finalize the
     job it owns rather than leave it for the stale sweep), and
-    the ``ingest_failed`` notification.
+    the ``ingest_failed`` notification only for a committed transition.
 
     ``staging_table`` is "" for paths with none (the VRT tail reaps its
     object keys in its own ``finally``); an empty name skips the DROP.
@@ -508,8 +508,8 @@ async def _cleanup_staging_on_failure(
             structlog.get_logger().warning(
                 f"Staging-table cleanup failed during {task_name} failure",
                 staging_table=staging_table,
-                cleanup_error=str(cleanup_exc),
-                original_error=str(exc),
+                cleanup_error=redact_failure_reason(cleanup_exc),
+                original_error=error_message,
             )
             try:
                 await session.rollback()
@@ -520,13 +520,15 @@ async def _cleanup_staging_on_failure(
                     task=task_name,
                 )
 
-    if not committed_failure:
-        return
-    structlog.get_logger().exception(
+    structlog.get_logger().error(
         "Ingest task failed",
         job_id=str(job_id),
         task=task_name,
+        reason=error_message,
+        error_type=type(exc).__name__,
     )
+    if not committed_failure:
+        return
 
     from app.platform.notifications.events import (
         build_event_notification,
