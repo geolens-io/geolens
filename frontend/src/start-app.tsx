@@ -49,6 +49,29 @@ function captureQueryError(error: unknown, key: unknown): void {
   }
 }
 
+export function createAppQueryClient(): QueryClient {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+    },
+    // Errors can arrive after an account switch cleared the cache. The new
+    // account can already be using the same key for a different request.
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (queryClient.getQueryCache().get(query.queryHash) !== query) return;
+        captureQueryError(error, query.queryKey);
+      },
+    }),
+    mutationCache: new MutationCache({
+      onError: (error, _vars, _ctx, mutation) => {
+        if (!queryClient.getMutationCache().getAll().some((entry) => entry === mutation)) return;
+        captureQueryError(error, mutation.options.mutationKey);
+      },
+    }),
+  });
+  return queryClient;
+}
+
 interface StartupOptions extends AdditionalRoutes {
   /** Extra i18next namespaces, keyed by language. */
   translations?: Resource;
@@ -68,17 +91,7 @@ async function bootstrap(container: HTMLElement, options: StartupOptions) {
   initReportCapture();
   installStaleAssetReload();
 
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
-    },
-    queryCache: new QueryCache({
-      onError: (error, query) => captureQueryError(error, query.queryKey),
-    }),
-    mutationCache: new MutationCache({
-      onError: (error, _vars, _ctx, mutation) => captureQueryError(error, mutation.options.mutationKey),
-    }),
-  });
+  const queryClient = createAppQueryClient();
   wireAuthCacheReset(queryClient);
   wireSessionSync();
 

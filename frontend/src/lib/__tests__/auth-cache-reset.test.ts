@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { wireAuthCacheReset } from '../auth-cache-reset';
 import { useAuthStore } from '@/stores/auth-store';
-import { getReportEntries, pushReportEntry } from '@/lib/report';
+import { clearReportEntries, getReportEntries, pushReportEntry } from '@/lib/report';
 import { useDrawingStore } from '@/stores/drawing-store';
 import { useSearchStore } from '@/stores/search-store';
 import type { UserResponse } from '@/types/api';
@@ -14,6 +14,7 @@ describe('wireAuthCacheReset', () => {
   const initialSearchState = useSearchStore.getState();
 
   afterEach(() => {
+    clearReportEntries();
     useAuthStore.setState(initialAuthState, true);
     useDrawingStore.setState(initialDrawingState, true);
     useSearchStore.setState(initialSearchState, true);
@@ -22,6 +23,54 @@ describe('wireAuthCacheReset', () => {
   function seed(qc: QueryClient) {
     qc.setQueryData(['search', 'maps', 'matterhorn'], { maps: [{ id: 'm1' }] });
   }
+
+  it.each(['sign-in', 'replacement', 'logout'])('clears cached data on %s before a profile loads', (transition) => {
+    if (transition !== 'sign-in') useAuthStore.getState().setAuth('first', 'r', 900, null);
+    const qc = new QueryClient();
+    const unsubscribe = wireAuthCacheReset(qc);
+    try {
+      seed(qc);
+      pushReportEntry({ severity: 'error', source: 'network', message: 'Search failed' });
+      useSearchStore.setState({ q: 'parks' });
+      if (transition === 'logout') useAuthStore.getState().logout();
+      else useAuthStore.getState().setAuth('next', 'r', 900, null);
+
+      expect(getReportEntries()).toHaveLength(0);
+      expect(qc.getQueryData(['search', 'maps', 'matterhorn'])).toBeUndefined();
+      expect(useSearchStore.getState().q).toBe('');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps cached data through token rotation, profile loading and same-user renewal', () => {
+    const user = { id: 'user-1' } as UserResponse;
+    useAuthStore.getState().setAuth('first', 'r', 900, null);
+    const qc = new QueryClient();
+    const unsubscribe = wireAuthCacheReset(qc);
+    try {
+      seed(qc);
+      pushReportEntry({ severity: 'error', source: 'network', message: 'Search failed' });
+      useAuthStore.getState().setTokens('rotated', 'r', 900);
+      useAuthStore.setState({ user });
+      useAuthStore.getState().setAuth('renewed', 'r', 900, user);
+      expect(getReportEntries()).toHaveLength(1);
+      expect(qc.getQueryData(['search', 'maps', 'matterhorn'])).toBeDefined();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps anonymous reports when logout has no session to end', () => {
+    const unsubscribe = wireAuthCacheReset(new QueryClient());
+    try {
+      pushReportEntry({ severity: 'error', source: 'network', message: 'Search failed' });
+      useAuthStore.getState().logout();
+      expect(getReportEntries()).toHaveLength(1);
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it('clears cached queries on login and logout, but not on token refresh', () => {
     useAuthStore.setState({ token: null, user: null });

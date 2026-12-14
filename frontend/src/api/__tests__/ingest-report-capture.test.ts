@@ -35,8 +35,10 @@
  * (l) an all-success 200 writes nothing
  */
 import { clearReportEntries, getReportEntries } from '@/lib/report';
-import { commitImport, previewFile, uploadFile, uploadPresigned } from '@/api/ingest';
-import { commitFanOut } from '@/api/datasets';
+import { useAuthStore } from '@/stores/auth-store';
+import type { UserResponse } from '@/types/api';
+import { commitImport, previewFile, uploadFile, uploadFromUrl, uploadPresigned } from '@/api/ingest';
+import { commitFanOut, reuploadPresigned } from '@/api/datasets';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -102,6 +104,93 @@ describe('upload-path report capture', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  describe('reports for the session that started the upload', () => {
+    const initial = useAuthStore.getState();
+
+    beforeEach(() => {
+      useAuthStore.getState().setAuth('first', 'r', 900, null);
+    });
+
+    afterEach(() => {
+      useAuthStore.setState(initial, true);
+    });
+
+    it.each([
+      ['URL upload', () => uploadFromUrl('https://example.test/file.csv')],
+      ['preview', () => previewFile('job')],
+      ['commit', () => commitImport('job', { title: 'Parcels' })],
+      ['fan-out', () => commitFanOut('job', [{ layer_name: 'roads' }])],
+      ['presign', () => uploadPresigned(new File(['x'], 'first.csv'))],
+    ] as const)('propagates a late %s failure without recording it for the next session', async (_, run) => {
+      vi.stubGlobal('fetch', async () => {
+        useAuthStore.getState().setAuth('next', 'r', 900, null);
+        return jsonResponse(500, { detail: 'Previous session' });
+      });
+      await expect(run()).rejects.toMatchObject({ status: 500 });
+      expect(getReportEntries()).toHaveLength(0);
+    });
+
+    it('returns failed layers without reporting their names after logout', async () => {
+      const results = [{ layer_name: 'roads', status: 'failed', error: 'Queue unavailable' }];
+      vi.stubGlobal('fetch', async () => {
+        useAuthStore.getState().logout();
+        return jsonResponse(200, { results });
+      });
+      await expect(commitFanOut('job', [{ layer_name: 'roads' }])).resolves.toEqual({ results });
+      expect(getReportEntries()).toHaveLength(0);
+    });
+
+    it.each(['upload', 'reupload'])('keeps the original session across multipart %s steps', async (kind) => {
+      vi.stubGlobal('fetch', async () => {
+        useAuthStore.getState().setAuth('next', 'r', 900, null);
+        return jsonResponse(200, { job_id: 'job', urls: ['part'], upload_id: 'multi', part_size: 5 });
+      });
+      vi.stubGlobal('XMLHttpRequest', class extends PartXHR {
+        send() { this.respond(403); }
+      });
+      const file = new File(['x'], 'first.csv');
+      const pending = kind === 'upload' ? uploadPresigned(file) : reuploadPresigned('dataset', file);
+      await expect(pending).rejects.toThrow(/403/);
+      expect(getReportEntries()).toHaveLength(0);
+    });
+
+    it('drops a network failure if the account changes while the upload is in flight', async () => {
+      vi.stubGlobal('XMLHttpRequest', class extends FakeXHR {
+        send() { queueMicrotask(() => this.onerror?.()); }
+      });
+      useAuthStore.setState({ user: { id: 'first' } as UserResponse });
+      const pending = uploadFile(new File(['x'], 'first.csv'));
+      useAuthStore.setState({ user: { id: 'second' } as UserResponse });
+      await expect(pending).rejects.toMatchObject({ status: 0 });
+      expect(getReportEntries()).toHaveLength(0);
+    });
+
+    it('drops a single-part storage failure after logout', async () => {
+      vi.stubGlobal('fetch', vi.fn()
+        .mockResolvedValueOnce(jsonResponse(200, { job_id: 'job', urls: ['put'] }))
+        .mockImplementationOnce(async () => {
+          useAuthStore.getState().logout();
+          return jsonResponse(403, {});
+        }));
+      await expect(uploadPresigned(new File(['x'], 'first.csv'))).rejects.toThrow(/403/);
+      expect(getReportEntries()).toHaveLength(0);
+    });
+
+    it('drops a late direct upload failure but retains the next upload across a token refresh', async () => {
+      vi.stubGlobal('XMLHttpRequest', FakeXHR);
+      FakeXHR.respond = { status: 500, body: JSON.stringify({ detail: 'Upload failure' }) };
+      const previous = uploadFile(new File(['x'], 'first.csv'));
+      useAuthStore.getState().setAuth('second', 'r', 900, null);
+      await expect(previous).rejects.toMatchObject({ status: 500 });
+
+      const current = uploadFile(new File(['x'], 'second.csv'));
+      useAuthStore.setState({ user: { id: 'second' } as UserResponse });
+      useAuthStore.getState().setTokens('rotated', 'r', 900);
+      await expect(current).rejects.toMatchObject({ status: 500 });
+      expect(getReportEntries().map((entry) => entry.message)).toEqual([expect.stringContaining('second.csv')]);
+    });
   });
 
   it('(a) captures a direct-POST upload failure with filename, never the file body', async () => {

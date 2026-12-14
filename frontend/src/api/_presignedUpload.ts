@@ -1,5 +1,6 @@
 import i18n from '@/i18n/i18n';
 import { reportNetworkError } from '@/lib/report';
+import { captureReportSession } from '@/lib/report/session';
 
 /**
  * Shared chunked-PUT helper for presigned S3 multipart uploads.
@@ -11,6 +12,8 @@ import { reportNetworkError } from '@/lib/report';
  */
 
 interface UploadChunksOptions {
+  /** The session that requested the presigned URLs may have ended before the first PUT. */
+  canReport?: () => boolean;
   /**
    * Cancel a runaway multi-GB upload. Aborting rejects the in-flight part's
    * XHR; the loop then throws the AbortError without starting the next part.
@@ -208,7 +211,7 @@ export async function uploadChunks(
   onProgress?: (fraction: number) => void,
   options: UploadChunksOptions = {},
 ): Promise<string[]> {
-  const { signal, maxRetries = DEFAULT_MAX_RETRIES, onMissingEtag } = options;
+  const { signal, maxRetries = DEFAULT_MAX_RETRIES, onMissingEtag, canReport = captureReportSession() } = options;
   const etags: string[] = [];
   // Metadata only for the report buffer: filename (only known when the
   // caller passed a File, not a bare Blob) and the part index — never the
@@ -253,7 +256,7 @@ export async function uploadChunks(
           break;
         }
         if (!isRetriableStatus(result.status) || attempt >= maxRetries) {
-          reportNetworkError({ status: result.status, url: partLabel(i) });
+          if (canReport()) reportNetworkError({ status: result.status, url: partLabel(i) });
           throw new UploadHttpError(
             i18n.t('common:errors.storageUploadPartFailed', {
               part: i + 1,
@@ -270,7 +273,7 @@ export async function uploadChunks(
         // A network-layer error (TypeError) or timeout (UploadTimeoutError) is
         // retriable.
         if (attempt >= maxRetries) {
-          reportNetworkError({ status: 0, url: partLabel(i) });
+          if (canReport()) reportNetworkError({ status: 0, url: partLabel(i) });
           throw new Error(
             i18n.t('common:errors.storageUploadPartRetriesFailed', {
               part: i + 1,
