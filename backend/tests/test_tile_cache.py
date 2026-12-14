@@ -3,7 +3,7 @@
 import gzip
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, call
 
 import fakeredis.aioredis
 import pytest
@@ -79,6 +79,44 @@ async def test_tile_cache_miss_increments_counter(tile_cache):
 
 
 # --- Graceful degradation tests ---
+
+
+async def test_redis_failure_logs_omit_keys_and_exception_details(monkeypatch):
+    from app.core.db.tenant_session import current_tenant_var
+
+    logger = Mock()
+    monkeypatch.setattr("app.platform.cache.tile_cache.logger", logger)
+    monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+    tenant = str(uuid.uuid4())
+    composite = f"{tenant}:roads:{uuid.uuid4()}"
+    provider = TileCacheProvider.__new__(TileCacheProvider)
+    provider._client = AsyncMock()
+    for operation in (
+        provider._client.get,
+        provider._client.set,
+        provider._client.scan,
+    ):
+        operation.side_effect = TimeoutError(f"timeout on tile:{composite}:1:2:3")
+
+    token = current_tenant_var.set(tenant)
+    try:
+        assert await provider.get(composite, 1, 2, 3) is None
+        await provider.set(composite, 1, 2, 3, b"tile")
+        assert await provider.generation("roads") is None
+        assert await provider.invalidate_table("roads") is False
+        current_tenant_var.set("invalid-tenant")
+        assert await provider.invalidate_table("roads") is False
+    finally:
+        current_tenant_var.reset(token)
+
+    assert logger.mock_calls == [
+        call.warning("tile_cache_get_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_set_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_generation_get_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_generation_set_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_invalidate_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_invalidate_failed", error_type="ValueError"),
+    ]
 
 
 async def test_tile_cache_get_returns_none_on_redis_failure():
@@ -539,6 +577,14 @@ async def any_tile_cache(request, tile_cache):
     from app.platform.cache.tile_cache import InMemoryTileCacheProvider
 
     return InMemoryTileCacheProvider()
+
+
+async def test_invalidation_logs_only_the_provider(any_tile_cache, monkeypatch):
+    logger = Mock()
+    monkeypatch.setattr("app.platform.cache.tile_cache.logger", logger)
+    assert await any_tile_cache.invalidate_table("private_table")
+    kind = "redis" if isinstance(any_tile_cache, TileCacheProvider) else "in_memory"
+    assert logger.mock_calls == [call.info("tile_cache_invalidated", provider=kind)]
 
 
 async def test_each_purge_leaves_a_new_generation(any_tile_cache):

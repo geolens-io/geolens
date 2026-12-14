@@ -11,7 +11,8 @@ per-call override).
 
 Counters group lookups by provider. Only sampled debug logs use the bare
 table name passed as ``label``. The router's composite ``table`` key includes
-tenant and dataset identifiers and must stay out of lookup diagnostics.
+tenant and dataset identifiers and must stay out of diagnostics. Redis
+errors may echo keys, so warnings include only the exception type.
 
 The deployment prefix isolates restores. A table purge within the prefix
 reaches every dataset version.
@@ -124,8 +125,8 @@ class TileCacheProvider:
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
         try:
             data = await self._client.get(self._prefix + key)
-        except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache miss is non-fatal
-            logger.warning("tile_cache_get_failed", key=key, exc_info=True)
+        except Exception as exc:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache miss is non-fatal
+            logger.warning("tile_cache_get_failed", error_type=type(exc).__name__)
             data = None
         if record_metrics:
             _record_lookup("redis", label, data)
@@ -146,8 +147,8 @@ class TileCacheProvider:
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
         try:
             await self._client.set(self._prefix + key, data, ex=ttl)
-        except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache write is non-fatal
-            logger.warning("tile_cache_set_failed", key=key, exc_info=True)
+        except Exception as exc:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache write is non-fatal
+            logger.warning("tile_cache_set_failed", error_type=type(exc).__name__)
 
     async def generation(self, table: str) -> str | None:
         """The token the last purge of ``table`` left, ``""`` before any, None if unreadable.
@@ -158,8 +159,10 @@ class TileCacheProvider:
         try:
             token = await self._client.get(self._prefix + key)
             return "" if token is None else token.decode("ascii")
-        except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; an unreadable generation is reported, not raised
-            logger.warning("tile_cache_generation_get_failed", key=key, exc_info=True)
+        except Exception as exc:  # broad: redis client surfaces pool/timeout/io errors as varied types; an unreadable generation is reported, not raised
+            logger.warning(
+                "tile_cache_generation_get_failed", error_type=type(exc).__name__
+            )
             return None
 
     async def invalidate_table(self, table: str) -> bool:
@@ -173,8 +176,10 @@ class TileCacheProvider:
         """
         try:
             scoped_table = _invalidation_table_segment(table)
-        except Exception:  # broad: an unresolved tenant context purges nothing rather than guessing a prefix
-            logger.warning("tile_cache_invalidate_failed", table=table, exc_info=True)
+        except Exception as exc:  # broad: an unresolved tenant context purges nothing rather than guessing a prefix
+            logger.warning(
+                "tile_cache_invalidate_failed", error_type=type(exc).__name__
+            )
             return False
         rolled = True
         try:
@@ -183,9 +188,9 @@ class TileCacheProvider:
                 uuid.uuid4().hex,
                 ex=_GENERATION_TTL_SECONDS,
             )
-        except Exception:  # broad: redis client surfaces pool/timeout/io/OOM errors as varied types; the byte purge below still runs
+        except Exception as exc:  # broad: redis client surfaces pool/timeout/io/OOM errors as varied types; the byte purge below still runs
             logger.warning(
-                "tile_cache_generation_set_failed", table=table, exc_info=True
+                "tile_cache_generation_set_failed", error_type=type(exc).__name__
             )
             rolled = False
         try:
@@ -199,11 +204,13 @@ class TileCacheProvider:
                     await self._client.delete(*keys)
                 if cursor == 0:
                     break
-        except Exception:  # broad: redis SCAN/DELETE can throw varied pool/timeout errors; invalidation is non-fatal
-            logger.warning("tile_cache_invalidate_failed", table=table, exc_info=True)
+        except Exception as exc:  # broad: redis SCAN/DELETE can throw varied pool/timeout errors; invalidation is non-fatal
+            logger.warning(
+                "tile_cache_invalidate_failed", error_type=type(exc).__name__
+            )
             return False
         if rolled:
-            logger.info("tile_cache_invalidated", table=table)
+            logger.info("tile_cache_invalidated", provider="redis")
         return rolled
 
 
@@ -304,5 +311,5 @@ class InMemoryTileCacheProvider:
         keys = [key for key in self._cache if key.startswith(prefix)]
         for k in keys:
             self._cache.pop(k, None)
-        logger.info("tile_cache_invalidated", table=table)
+        logger.info("tile_cache_invalidated", provider="in_memory")
         return True
