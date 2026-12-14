@@ -24,16 +24,13 @@ def _clean_registry():
 
 
 def _session_answering_liveness_probe() -> AsyncMock:
-    """A session double whose only job is the #1451 catalog liveness probe.
-
-    The DB-miss tile path re-checks that the cached authorization still has a
-    catalog row behind it before reading the relation. These tests are about the
-    hosted serving contract for datasets that ARE registered, so the double
-    answers with the row's tile cache version and column fingerprint, the ones
-    the test's meta holds, rather than the probe being patched out.
+    """Return the live cache version, publication version and column fingerprint
+    that match the registered dataset in the hosted serving tests.
     """
     db = AsyncMock()
-    db.execute.return_value = MagicMock(one_or_none=MagicMock(return_value=(1, None)))
+    db.execute.return_value = MagicMock(
+        one_or_none=MagicMock(return_value=(1, 0, None))
+    )
     return db
 
 
