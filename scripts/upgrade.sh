@@ -150,6 +150,33 @@ if [ "$COMPOSE_IS_PREBUILT" != "1" ]; then
   exit 0
 fi
 
+BACKUP_DIR="$PROJECT_ROOT/backups/pre-upgrade"
+LOCK="$BACKUP_DIR/in-progress"
+RECORD="$BACKUP_DIR/rollback.txt"
+private_file() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] &&
+    [ -n "$(find "$1" -type f -perm 0600 -user "$(id -u)" -print)" ]
+}
+status_hint() {
+  # On a retry the caller may have exported a different project name.
+  _owner=""
+  if [ ! -L "$BACKUP_DIR" ] && private_file "$RECORD"; then
+    _owner="$(sed -n 's/^project=//p' "$RECORD")"
+  fi
+  case "$_owner" in
+    ''|[!a-z0-9]*|*[!a-z0-9_-]*)
+      warn "Identify the original Compose project from the upgrade log or container labels before removing any lock." ;;
+    *)
+      warn "Check project $_owner before retrying, restoring or starting either release:"
+      warn "  docker compose -p $_owner --project-directory $(shell_quote "$PROJECT_ROOT") $COMPOSE_FLAGS ps -a migrate api worker" ;;
+  esac
+  warn "A missing container does not prove the migration has stopped. See RUNBOOK.md section 10."
+}
+if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+  status_hint
+  fail "Another upgrade may still be running. Keep $LOCK until you confirm the outcome."
+fi
+
 # The prod file does not reset a build definition or a source bind mount merged
 # in from another file. `pull --ignore-buildable` would skip a buildable image,
 # and a mounted ./backend/app or ./backend/alembic hides the target image's code,
@@ -250,6 +277,10 @@ fi
 if [ -n "$CURRENT_VERSION" ] && [ "$CURRENT_VERSION" != "latest" ]; then
   cmp="$(semver_compare "$TARGET_VERSION" "$CURRENT_VERSION")"
   if [ "$cmp" = "same" ]; then
+    if [ -e "$RECORD" ] || [ -L "$RECORD" ]; then
+      status_hint
+      fail "The version is pinned but the upgrade is still open. Verify migration exit and finish startup before archiving $RECORD."
+    fi
     say "Already on GeoLens $CURRENT_VERSION — nothing to upgrade."
     exit 0
   fi
@@ -521,14 +552,13 @@ if [ "$EXTERNAL_DB" = "1" ] && [ "$EXTERNAL_DB_BACKUP_TAKEN" != "1" ]; then
   say "  docker compose $COMPOSE_FLAGS stop api worker"
   say "and take a backup or snapshot, or rely on your provider's point-in-time"
   say "recovery. Then run:"
-  say "  scripts/upgrade.sh --external-db-backup-taken ${TARGET_RAW}"
+  say "  $(shell_quote "$SCRIPT_DIR/upgrade.sh") --external-db-backup-taken $(shell_quote "$TARGET_RAW")"
   say ""
   say "Nothing was changed."
   fail "Refusing to upgrade a database without a confirmed backup."
 fi
 say ""
 
-BACKUP_DIR="$PROJECT_ROOT/backups/pre-upgrade"
 # The dump holds password hashes, API key hashes and encrypted credentials, so
 # keep it owner-only whatever the umask, and tighten a directory an earlier
 # upgrade left looser.
@@ -551,13 +581,6 @@ PROJECT="$(printf '%s\n' "$_rendered" | awk '/^name: / {gsub(/"/, "", $2); print
 case "$PROJECT" in
   ''|*[!a-z0-9_-]*) fail "Could not identify the Compose project. $BACKUP_TAIL" ;;
 esac
-LOCK="$BACKUP_DIR/in-progress"
-RECORD="$BACKUP_DIR/rollback.txt"
-status_hint() {
-  warn "Check project $PROJECT before retrying, restoring or starting either release:"
-  warn "  docker compose -p $PROJECT --project-directory $(shell_quote "$PROJECT_ROOT") $COMPOSE_FLAGS ps -a migrate"
-  warn "A missing container does not prove the migration has stopped. See RUNBOOK.md section 10 before removing $LOCK."
-}
 if ! (umask 077 && mkdir "$LOCK"); then
   status_hint
   fail "Cannot claim $LOCK. Another upgrade may still be running."
@@ -565,7 +588,7 @@ fi
 MIGRATION_STATE=before
 cleanup_upgrade() {
   _env_snapshot_cleanup 2>/dev/null || true
-  if [ "$MIGRATION_STATE" != unknown ]; then
+  if [ "$MIGRATION_STATE" != unknown ] && [ "$MIGRATION_STATE" != starting ]; then
     rmdir "$LOCK" || warn "Could not release $LOCK. See RUNBOOK.md section 10."
   fi
 }
@@ -581,10 +604,6 @@ DUMP_PREFIX="${POSTGRES_DB}_pre_${ROLLBACK_VERSION}_to_${TARGET_VERSION}_"
 SOURCE_REVISION=external
 BACKUP_FILE=""
 RETRY=0
-private_file() {
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] &&
-    [ -n "$(find "$1" -type f -perm 0600 -user "$(id -u)" -print)" ]
-}
 rollback_record() {
   printf '%s\n' "project=$PROJECT" "source=$ROLLBACK_VERSION" "target=$TARGET_VERSION" \
     "revision=$SOURCE_REVISION" "dump=${BACKUP_FILE##*/}"
@@ -728,7 +747,7 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
       say "Upgrading now would run the new images under the current release's compose files," >&2
       say "mounted scripts and db/postgresql.conf. Nothing was changed." >&2
       say "Check the network and retry, or accept keeping the current files:" >&2
-      say "  scripts/upgrade.sh --keep-current-files ${TARGET_VERSION}" >&2
+      say "  $(shell_quote "$SCRIPT_DIR/upgrade.sh") --keep-current-files $(shell_quote "$TARGET_VERSION")" >&2
       fail "Could not fetch release tag ${TARGET_TAG}."
     fi
   fi
@@ -912,16 +931,23 @@ fi
 [ ! -e "$SNAPSHOT" ] && [ ! -L "$SNAPSHOT" ] \
   || fail "$SNAPSHOT already exists; refusing to write the backup over it. $BACKUP_TAIL"
 
-# Compose may report success as soon as a container is created. Check both
-# writers independently, even when the overall status table is empty.
+# The image health checks probe liveness only. Both processes must also be
+# able to query the database before we report recovery.
 writers_ready() {
   _try=0
   while [ "$_try" -lt 18 ]; do
     _pending=""
     for _writer in api worker; do
+      case "$_writer" in api) _port=8000 ;; worker) _port=8001 ;; esac
       _cid="$(compose ps -q "$_writer" 2>/dev/null)" || _cid=""
       if [ -z "$_cid" ] || ! _state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$_cid" 2>/dev/null)" \
-          || [ "$_state" != "running healthy" ]; then
+          || [ "$_state" != "running healthy" ] \
+          || ! docker exec "$_cid" python -B -c '
+import http.client, sys
+conn = http.client.HTTPConnection("localhost", int(sys.argv[1]), timeout=3)
+conn.request("GET", "/health/ready")
+sys.exit(conn.getresponse().status != 200)
+' "$_port" >/dev/null 2>&1; then
         _pending="${_pending} $_writer"
       fi
     done
@@ -1036,10 +1062,9 @@ print_rollback() {
     say "   the backup you took before this upgrade."
   else
     say "3. Restore the pre-upgrade database dump:"
-    say "     scripts/restore.sh $(shell_quote "$BACKUP_FILE")"
-    say "   It restores into a new database and keeps the upgraded one as"
-    say "   <db>_before_restore_<timestamp>, so it needs free disk for a second copy."
-    say "   Drop the kept database with the command it prints once you are back up."
+    say "     $(shell_quote "$SCRIPT_DIR/restore.sh") $(shell_quote "$BACKUP_FILE")"
+    say "   Use the matching restore helper from this release. It needs room for a second"
+    say "   database. Helpers before 1.36 overwrite the database in place."
   fi
   say "4. Bring the previous version back up:"
   say "     $_rollback_compose up -d"
@@ -1061,13 +1086,22 @@ rollback_trap() {
     case "$MIGRATION_STATE" in
       before)
         # Once the record is visible, resuming writes would make it stale.
-        if [ ! -e "$RECORD" ]; then report_restore; fi ;;
+        if [ ! -e "$RECORD" ]; then
+          report_restore
+        else
+          print_rollback
+        fi ;;
       unknown)
         warn "Migration outcome unknown. Keep api and worker stopped. The .env pin is unchanged."
         status_hint ;;
-      failed) warn "Keep api and worker stopped until you finish the upgrade or restore the original database." ;;
+      starting)
+        warn "Stack startup is unresolved. The new pin is in place, and Compose may have launched migrate again."
+        status_hint ;;
+      failed)
+        warn "Keep api and worker stopped until you finish the upgrade or restore the original database."
+        print_rollback ;;
+      succeeded) print_rollback ;;
     esac
-    if [ "$MIGRATION_STATE" != unknown ]; then print_rollback; fi
   fi
   cleanup_upgrade
 }
@@ -1151,7 +1185,11 @@ update_env_value GEOLENS_VERSION "$TARGET_VERSION"
 say ""
 
 say "Step 5/5: starting GeoLens $TARGET_VERSION — the outage ends here"
+# The full stack includes migrate. A disconnected Compose client cannot tell
+# us whether the one-shot has run again or which writers have already started.
+MIGRATION_STATE=starting
 compose up -d || fail "compose up failed for $TARGET_VERSION."
+MIGRATION_STATE=succeeded
 if ! wait_for_healthy || ! writers_ready; then
   fail "GeoLens $TARGET_VERSION did not come up cleanly. See the failing service output above."
 fi

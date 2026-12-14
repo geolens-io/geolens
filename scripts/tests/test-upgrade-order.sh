@@ -164,7 +164,9 @@ if [ "$1" = "compose" ]; then
           exit 0 ;;
         *--no-deps*api\ worker*)            echo "restore_app" >> "$LOG"; echo "restore_app:${GEOLENS_VERSION:-}" >> "$LOG.restore"; exit 0 ;;
       esac
-      echo "app_up" >> "$LOG"; exit 0 ;;
+      echo "app_up" >> "$LOG"
+      [ "$MIGRATE_MODE" != stack-error ] || exit 1
+      exit 0 ;;
     ps)
       # `ps -aq migrate` -> a fake container id. `ps --format ...` (the
       # health-gate poll) -> the DOCKER_PS_STATUS table, empty by default so
@@ -227,6 +229,14 @@ if [ "$1" = "compose" ]; then
     *) exit 0 ;;
   esac
 fi
+if [ "$1" = exec ]; then
+  case "$*" in
+    *cid-api*"/health/ready"*8000*) echo api >> "$LOG.readiness"; [ "${DOCKER_UNREADY:-}" != api ] ;;
+    *cid-worker*"/health/ready"*8001*) echo worker >> "$LOG.readiness"; [ "${DOCKER_UNREADY:-}" != worker ] ;;
+    *) exit 1 ;;
+  esac || { echo "HTTP 503"; exit 1; }
+  exit 0
+fi
 if [ "$1" = "wait" ]; then
   # docker wait <cid> -> block-then-print the migrate one-shot's exit code (0|3).
   #
@@ -281,8 +291,8 @@ if [ "$1" = "inspect" ]; then
       # A successful start command can still leave either writer unhealthy.
       for a in "$@"; do cid="$a"; done
       case "$cid" in
-        cid-api) echo "api" >> "$LOG.readiness"; echo "${DOCKER_API_STATE:-running healthy}" ;;
-        cid-worker) echo "worker" >> "$LOG.readiness"; echo "${DOCKER_WORKER_STATE:-running healthy}" ;;
+        cid-api) echo "${DOCKER_API_STATE:-running healthy}" ;;
+        cid-worker) echo "${DOCKER_WORKER_STATE:-running healthy}" ;;
         *)       echo "exited" ;;
       esac
       exit 0 ;;
@@ -479,7 +489,8 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_DB_BUILT_IMAGE_ID="${DB_BUILT_IMAGE_ID:-}" \
       DOCKER_DB_BUILT_IMAGE_MISSING="${DB_BUILT_IMAGE_MISSING:-0}" \
       DOCKER_MIGRATE_CID_MISSING="${MIGRATE_CID_MISSING:-0}" \
-      sh "$FAKE/scripts/upgrade.sh" "$@" </dev/null > "$WORK/out.txt" 2>&1 )
+      DOCKER_UNREADY="${UNREADY:-}" \
+      sh "${HELPERS:-$FAKE/scripts}/upgrade.sh" "$@" </dev/null > "$WORK/out.txt" 2>&1 )
   echo $? > "$WORK/code.txt"
 }
 
@@ -716,6 +727,12 @@ if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of migrate_up)" ] \
 else
   bad "pre-launch restore did not confirm both writers"
 fi
+if ! grep -Eq 'ROLLBACK|rm -sf migrate|restore.sh' "$WORK/out.txt" && [ ! -e "$FAKE/backups/pre-upgrade/rollback.txt" ]; then
+  ok "resuming writes after a failed database recreate never recommends the stale dump"
+else
+  bad "pre-launch failure printed a stale restore recipe"
+fi
+
 for failed_writer in api worker; do
   seed_prod_env
   API_STATE="" WORKER_STATE=""
@@ -736,6 +753,91 @@ for failed_writer in api worker; do
   fi
 done
 unset API_STATE WORKER_STATE
+for writer in api worker; do
+  seed_prod_env
+  (UNREADY=$writer DB_RECREATE_MODE=fail run_upgrade ok 1.2.4)
+  if [ -n "$(pos_of restore_app)" ] && ! grep -q 'Restored GeoLens' "$WORK/out.txt" \
+     && grep -q "$writer.*not ready" "$WORK/out.txt"; then
+    ok "a live previous $writer returning 503 is not a successful restore"
+  else
+    bad "previous $writer liveness passed as readiness"
+  fi
+  (UNREADY=$writer run_upgrade ok 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of app_up)" ] \
+     && grep -q "$writer.*not ready" "$WORK/out.txt"; then
+    ok "a live new $writer returning 503 fails the upgrade"
+  else
+    bad "new $writer liveness passed as readiness"
+  fi
+done
+
+# The directory beside scripts survives checkout of the target's scripts/lib.
+# The old installer and restore helper must never be selected by a retry.
+seed_prod_env
+HELPERS="$(mktemp -d "$FAKE/.upgrade.XXXXXX")"
+mkdir "$HELPERS/lib"
+cp "$REPO_ROOT"/upgrade.sh "$REPO_ROOT"/restore.sh "$HELPERS/"
+cp "$REPO_ROOT"/lib/common.sh "$HELPERS/lib/"
+printf '%s\n' 'exit 93' > "$FAKE/scripts/lib/common.sh"
+printf 'DATABASE_URL_OVERRIDE=postgresql://managed.example.com/geolens\n' >> "$FAKE/.env"
+run_upgrade ok 1.2.4
+if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -Fq "$HELPERS/upgrade.sh --external-db-backup-taken 1.2.4" "$WORK/out.txt"; then
+  ok "external backup confirmation uses the staged upgrade helper"
+else
+  bad "external backup confirmation directed the operator to the installed helper"
+fi
+seed_prod_env
+run_upgrade fail 1.2.4
+(RETRY=1 run_upgrade fail 1.2.4)
+if [ -n "$(pos_of migrate_up)" ] && grep -Fq "$HELPERS/restore.sh " "$WORK/out.txt" \
+   && ! grep -q 'scripts/restore.sh' "$WORK/out.txt" && grep -qx 'GEOLENS_VERSION=1.2.3' "$FAKE/.env"; then
+  ok "the staged helper uses its own library and restore script through retries"
+else
+  bad "a staged upgrade selected installed helpers"
+fi
+cp "$REPO_ROOT/lib/common.sh" "$FAKE/scripts/lib/common.sh"
+unset HELPERS
+
+seed_prod_env
+printf 'COMPOSE_FILE=docker-compose.prod.yml:alternate.yml\n' >> "$FAKE/.env"
+touch "$FAKE/alternate.yml"
+(PROJECT=original run_upgrade disconnected 1.2.4)
+(PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -q -- '-p original .* -f alternate.yml ps -a migrate' "$WORK/out.txt" \
+   && ! grep -q -- '-p other' "$WORK/out.txt"; then
+  ok "a stale lock identifies the original project with the install's overrides"
+else
+  bad "a retry in another project printed the wrong status command"
+fi
+rm -f "$FAKE/backups/pre-upgrade/rollback.txt"
+(PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && ! grep -q 'ps -a migrate' "$WORK/out.txt" \
+   && grep -qi 'identify.*project' "$WORK/out.txt"; then
+  ok "an ownerless lock requires identifying the original project"
+else
+  bad "an ownerless lock guessed the current project"
+fi
+
+seed_prod_env
+run_upgrade stack-error 1.2.4
+if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -qx 'GEOLENS_VERSION=1.2.4' "$FAKE/.env" \
+   && [ -d "$FAKE/backups/pre-upgrade/in-progress" ] && [ -z "$(pos_of restore_app)" ] \
+   && ! grep -Eq 'rm -sf migrate|restore.sh' "$WORK/out.txt" && grep -q 'ps -a migrate' "$WORK/out.txt"; then
+  ok "an interrupted stack start may have relaunched migrate and retains the lock"
+else
+  bad "an interrupted stack start allowed rollback over an unresolved launch"
+fi
+for lock in present cleared; do
+  if [ "$lock" = cleared ]; then rmdir "$FAKE/backups/pre-upgrade/in-progress" 2>/dev/null || true; fi
+  (RETRY=1 run_upgrade ok 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && ! grep -q 'nothing to upgrade' "$WORK/out.txt" \
+     && grep -q 'RUNBOOK.md section 10' "$WORK/out.txt" \
+     && [ -z "$(pos_of stop_app)$(pos_of migrate_up)$(pos_of app_up)$(pos_of restore_app)" ]; then
+    ok "the target pin cannot mask unfinished startup with the lock $lock"
+  else
+    bad "a retry declared unfinished startup a no-op with the lock $lock"
+  fi
+done
 
 # An autocommit block can persist 0109 on the way from 0108 to a refused
 # migration. The same refusal from 0111 leaves that revision unchanged.
