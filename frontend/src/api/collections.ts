@@ -7,12 +7,21 @@ import type {
   DatasetListResponse,
 } from '@/types/api';
 
+export interface CollectionFilters {
+  search?: string;
+  sort_by?: 'name' | 'created_at' | 'updated_at';
+  sort_dir?: 'asc' | 'desc';
+}
+
 export async function listCollections(
-  params: { skip?: number; limit?: number } = {},
+  params: CollectionFilters & { skip?: number; limit?: number } = {},
 ): Promise<CollectionListResponse> {
   const query = new URLSearchParams();
   if (params.skip !== undefined) query.set('skip', String(params.skip));
   if (params.limit !== undefined) query.set('limit', String(params.limit));
+  if (params.search) query.set('search', params.search);
+  if (params.sort_by) query.set('sort_by', params.sort_by);
+  if (params.sort_dir) query.set('sort_dir', params.sort_dir);
   const qs = query.toString();
   return apiFetch<CollectionListResponse>(`/catalog/collections/${qs ? `?${qs}` : ''}`);
 }

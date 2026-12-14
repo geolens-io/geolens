@@ -8,6 +8,12 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.distribution_create_distribution_type import (
+    check_distribution_create_distribution_type,
+)
+from ..models.distribution_create_distribution_type import (
+    DistributionCreateDistributionType,
+)
 from typing import cast
 
 
@@ -18,7 +24,8 @@ T = TypeVar("T", bound="DistributionCreate")
 class DistributionCreate:
     """
     Attributes:
-        distribution_type (str): e.g. download, api, ogc_wms, ogc_wfs
+        distribution_type (DistributionCreateDistributionType): ogc_wms and ogc_wfs are accepted as aliases for
+            ogcService.
         format_ (str): File or service format, e.g. GeoJSON, SHP, WMS
         url (str): Access URL for this distribution
         title (None | str | Unset):
@@ -28,7 +35,7 @@ class DistributionCreate:
         is_primary (bool | Unset): Mark as the preferred distribution Default: False.
     """
 
-    distribution_type: str
+    distribution_type: DistributionCreateDistributionType
     format_: str
     url: str
     title: None | str | Unset = UNSET
@@ -39,7 +46,7 @@ class DistributionCreate:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        distribution_type = self.distribution_type
+        distribution_type: str = self.distribution_type
 
         format_ = self.format_
 
@@ -96,7 +103,9 @@ class DistributionCreate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        distribution_type = d.pop("distribution_type")
+        distribution_type = check_distribution_create_distribution_type(
+            d.pop("distribution_type")
+        )
 
         format_ = d.pop("format")
 

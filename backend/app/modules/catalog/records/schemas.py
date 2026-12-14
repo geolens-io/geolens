@@ -2,9 +2,10 @@
 
 import re
 import uuid
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -180,10 +181,30 @@ class KeywordListResponse(BaseModel):
     )
 
 
+DistributionType = Literal[
+    "download",
+    "api",
+    "ogcService",
+    "ogc_features",
+    "webApp",
+    "offlineAccess",
+    "vector_tiles",
+]
+
+
+def _distribution_type(value: str) -> str:
+    return "ogcService" if value in {"ogc_wms", "ogc_wfs"} else value
+
+
+DistributionInput = Annotated[
+    Literal[DistributionType, "ogc_wms", "ogc_wfs"],
+    AfterValidator(_distribution_type),
+    Field(description="ogc_wms and ogc_wfs are accepted as aliases for ogcService."),
+]
+
+
 class DistributionCreate(BaseModel):
-    distribution_type: str = Field(
-        max_length=30, description="e.g. download, api, ogc_wms, ogc_wfs"
-    )
+    distribution_type: DistributionInput
     format: str = Field(
         max_length=50,
         description="File or service format, e.g. GeoJSON, SHP, WMS",
@@ -220,7 +241,7 @@ class DistributionCreate(BaseModel):
 
 
 class DistributionUpdate(BaseModel):
-    distribution_type: str | None = Field(default=None, max_length=30)
+    distribution_type: DistributionInput | None = None
     format: str | None = Field(default=None, max_length=50)
     url: str | None = Field(default=None, max_length=2048)
     title: str | None = Field(default=None, max_length=500)

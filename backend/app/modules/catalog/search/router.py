@@ -14,7 +14,7 @@ from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.pg_ranges import INT8_MAX
-from app.core.temporal import temporal_interval
+from app.core.temporal import rollup_temporal_columns, temporal_interval
 from app.core.identity import Identity
 from app.core.record_types import (
     RASTER_FAMILY_RECORD_TYPES,
@@ -701,8 +701,7 @@ async def _build_collection_metadata(
     extent_stmt = (
         select(
             *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-            func.min(Record.temporal_start).label("temporal_start"),
-            func.max(Record.temporal_end).label("temporal_end"),
+            *rollup_temporal_columns(Record.temporal_start, Record.temporal_end),
         )
         .select_from(Dataset)
         .join(Record, Dataset.record_id == Record.id)

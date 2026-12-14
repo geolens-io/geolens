@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { queryKeys } from '@/lib/query-keys';
 import { formatMutationError } from '@/lib/error-map';
 import {
+  type CollectionFilters,
   listCollections,
   getCollection,
   getCollectionDatasets,
@@ -20,10 +21,10 @@ import i18n from '@/i18n/i18n';
 // changes from other tabs within a reasonable window.
 const COLLECTIONS_STALE_TIME = 60_000;
 
-export function useCollections(skip = 0, limit = 50) {
+export function useCollections(skip = 0, limit = 50, filters?: CollectionFilters) {
   return useQuery({
-    queryKey: queryKeys.collections.list(skip, limit),
-    queryFn: () => listCollections({ skip, limit }),
+    queryKey: queryKeys.collections.list(skip, limit, filters),
+    queryFn: () => listCollections({ skip, limit, ...filters }),
     placeholderData: keepPreviousData,
     staleTime: COLLECTIONS_STALE_TIME,
   });

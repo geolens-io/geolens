@@ -15,6 +15,10 @@ vi.mock('@/components/collections/hooks/use-collections', () => ({
   useCollections: vi.fn(),
 }));
 
+vi.mock('@/hooks/use-debounce', () => ({
+  useDebouncedValue: (value: string) => value,
+}));
+
 vi.mock('@/hooks/use-document-title', () => ({
   useDocumentTitle: vi.fn(),
 }));
@@ -93,7 +97,33 @@ describe('CollectionsPage', () => {
     expect(screen.getByTestId('collection-create-dialog')).toHaveTextContent('open');
   });
 
+  it('pages through the server total and resets the offset when searching', async () => {
+    const user = userEvent.setup();
+    const first = mockUseCollections();
+    mockUseCollections.mockImplementation((skip, _limit, filters) => ({
+      ...first,
+      data: {
+        collections: [{ ...first.data!.collections[0], name: filters?.search || (skip ? 'Rivers' : 'Transit') }],
+        total: filters?.search ? 1 : 201,
+      },
+    } as ReturnType<typeof useCollections>));
+    render(<CollectionsPage />, { route: '/collections' });
+    await user.click(screen.getByRole('button', { name: 'pagination.next' }));
+    expect(screen.getByText('Rivers')).toBeInTheDocument();
+    expect(mockUseCollections).toHaveBeenLastCalledWith(20, 20, expect.objectContaining({
+      sort_by: 'updated_at', sort_dir: 'desc',
+    }));
+    fireEvent.change(screen.getByPlaceholderText('search.placeholder'), { target: { value: 'Oldest' } });
+    expect(mockUseCollections).toHaveBeenLastCalledWith(0, 20, expect.objectContaining({ search: 'Oldest' }));
+    expect(screen.getByText('Oldest')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'pagination.next' })).not.toBeInTheDocument();
+  });
+
   it('re-announces when a second search also matches nothing', async () => {
+    const first = mockUseCollections();
+    mockUseCollections.mockImplementation((_skip, _limit, filters) => filters?.search
+      ? { ...first, data: { collections: [], total: 0 } } as ReturnType<typeof useCollections>
+      : first);
     render(<CollectionsPage />, { route: '/collections' });
     const input = screen.getByPlaceholderText('search.placeholder');
     const emptyStatus = () => screen.getAllByRole('status').find((n) => n.textContent?.includes('search.empty'));

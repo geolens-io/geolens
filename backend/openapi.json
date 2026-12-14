@@ -5163,7 +5163,7 @@
                 "type": "null"
               }
             ],
-            "description": "Updated description",
+            "description": "Omit to keep the description or send null to clear it",
             "title": "Description"
           }
         },
@@ -9624,8 +9624,18 @@
       "DistributionCreate": {
         "properties": {
           "distribution_type": {
-            "description": "e.g. download, api, ogc_wms, ogc_wfs",
-            "maxLength": 30,
+            "description": "ogc_wms and ogc_wfs are accepted as aliases for ogcService.",
+            "enum": [
+              "download",
+              "api",
+              "ogcService",
+              "ogc_features",
+              "webApp",
+              "offlineAccess",
+              "vector_tiles",
+              "ogc_wms",
+              "ogc_wfs"
+            ],
             "title": "Distribution Type",
             "type": "string"
           },
@@ -9833,7 +9843,18 @@
           "distribution_type": {
             "anyOf": [
               {
-                "maxLength": 30,
+                "description": "ogc_wms and ogc_wfs are accepted as aliases for ogcService.",
+                "enum": [
+                  "download",
+                  "api",
+                  "ogcService",
+                  "ogc_features",
+                  "webApp",
+                  "offlineAccess",
+                  "vector_tiles",
+                  "ogc_wms",
+                  "ogc_wfs"
+                ],
                 "type": "string"
               },
               {
@@ -39135,7 +39156,7 @@
     },
     "/catalog/collections/": {
       "get": {
-        "description": "List all collections with dataset_count and extent computed per-user.",
+        "description": "Match names by case-insensitive substring and count only visible members.",
         "operationId": "list_collections_endpoint_catalog_collections__get",
         "parameters": [
           {
@@ -39159,6 +39180,52 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "updated_at",
+                "name"
+              ],
+              "title": "Sort By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_dir",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Sort Dir",
+              "type": "string"
             }
           }
         ],

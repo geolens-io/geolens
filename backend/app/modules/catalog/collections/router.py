@@ -1,6 +1,8 @@
 """Collection API endpoints: CRUD, membership, and dataset listing."""
 
+import hashlib
 import uuid
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.exc import IntegrityError
@@ -11,6 +13,7 @@ from sqlalchemy import select
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.platform.cache import fenced_cache_key, get_cache
 from app.platform.cache.tiles import invalidate_catalog_cache
+from app.core.db.sqlstate import unique_constraint_name
 from app.core.identity import Identity
 from app.modules.auth.dependencies import get_optional_user, require_permission
 from app.modules.auth.models import User
@@ -71,6 +74,18 @@ def _collection_to_response(
     )
 
 
+def _collection_conflict(exc: IntegrityError, name: str | None) -> HTTPException:
+    if unique_constraint_name(exc) not in {
+        "uq_collections_name_global",
+        "uq_collections_name_tenant",
+    }:
+        raise exc
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"Collection with name '{name}' already exists",
+    )
+
+
 # Dual-shape decorator so both trailing-slash (canonical) and
 # no-slash variants hit this handler, closing the 404 from
 # redirect_slashes=False.
@@ -108,18 +123,13 @@ async def create_collection_endpoint(
             ),
         )
         await db.commit()
-        await db.refresh(collection)
-        # Without this, an admin's newly created collection stays hidden behind
-        # the 60s catalog:collections:admin cache until it expires. Matches the
-        # invalidate call in the update/delete/dataset-membership handlers.
-        await invalidate_catalog_cache()
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Collection with name '{body.name}' already exists",
-        )
+        raise _collection_conflict(exc, body.name) from exc
 
+    # Invalidation uses its own transaction. Refresh would occupy a pool slot.
+    await invalidate_catalog_cache()
+    await db.refresh(collection)
     return _collection_to_response(
         collection,
         dataset_count=0,
@@ -147,21 +157,26 @@ _CATALOG_CACHE_TTL = 60  # seconds
 async def list_collections_endpoint(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    search: Annotated[str | None, Query(max_length=255)] = None,
+    sort_by: Literal["created_at", "updated_at", "name"] = "created_at",
+    sort_dir: Literal["asc", "desc"] = "desc",
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> CollectionListResponse:
-    """List all collections with dataset_count and extent computed per-user."""
+    """Match names by case-insensitive substring and count only visible members."""
     user_roles = await get_user_roles(db, user) if user is not None else set()
 
     # Cache admin views only (non-admin results vary by user identity)
     is_admin = "admin" in user_roles
-    cache_key = (
-        await fenced_cache_key(
-            db, "catalog", f"catalog:collections:admin:{skip}:{limit}"
+    cache_key = None
+    if is_admin:
+        suffix = ""
+        if search or sort_by != "created_at" or sort_dir != "desc":
+            digest = hashlib.sha256((search or "").encode()).hexdigest()
+            suffix = f":{sort_by}:{sort_dir}:{digest}"
+        cache_key = await fenced_cache_key(
+            db, "catalog", f"catalog:collections:admin:{skip}:{limit}{suffix}"
         )
-        if is_admin
-        else None
-    )
 
     if cache_key:
         cache = get_cache()
@@ -169,7 +184,9 @@ async def list_collections_endpoint(
         if cached is not None:
             return CollectionListResponse(**cached)
 
-    collections, total = await list_collections(db, skip=skip, limit=limit)
+    collections, total = await list_collections(
+        db, skip=skip, limit=limit, search=search, sort_by=sort_by, sort_dir=sort_dir
+    )
 
     coll_ids = [c.id for c in collections]
     extent_map = await batch_collection_extents(db, coll_ids, user, user_roles)
@@ -244,10 +261,14 @@ async def update_collection_endpoint(
         )
     await check_collection_ownership(db, existing, user)
     await lock_collection_for_write(db, collection_id)
+    changes = body.model_dump(mode="json", exclude_unset=True)
+    if body.name is None:
+        changes.pop("name", None)
     try:
-        collection = await update_collection(
-            db, collection_id, name=body.name, description=body.description
-        )
+        collection = await update_collection(db, collection_id, **changes)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise _collection_conflict(exc, body.name) from exc
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -261,18 +282,13 @@ async def update_collection_endpoint(
             action="collection.update",
             resource_type="collection",
             resource_id=collection_id,
-            # mode="json" so a future non-JSON scalar on
-            # CollectionUpdate cannot reach the JSONB column as a raw object.
-            details=body.model_dump(mode="json", exclude_none=True),
+            details=changes,
             ip_address=request.client.host if request.client else None,
         ),
     )
     await db.commit()
-    # Re-load the row so attributes are fresh (commit expires the ORM
-    # object; the subsequent _collection_to_response read would otherwise
-    # trigger lazy-load IO outside the greenlet -> MissingGreenlet).
-    await db.refresh(collection)
     await invalidate_catalog_cache()
+    await db.refresh(collection)
 
     user_roles = await get_user_roles(db, user)
     coll_ids = [collection_id]

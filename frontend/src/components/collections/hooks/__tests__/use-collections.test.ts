@@ -49,6 +49,22 @@ describe('useCollections', () => {
     expect(mockListCollections).toHaveBeenCalledWith({ skip: 0, limit: 50 });
   });
 
+  it('fetches a new page when the search or order changes', async () => {
+    mockListCollections.mockResolvedValue({ collections: [], total: 0 });
+    const { rerender } = renderHook(
+      ({ search, sort_dir }: { search: string; sort_dir: 'asc' | 'desc' }) =>
+        useCollections(0, 20, { search, sort_by: 'name', sort_dir }),
+      { initialProps: { search: 'Transit', sort_dir: 'asc' } },
+    );
+    await waitFor(() => expect(mockListCollections).toHaveBeenCalledTimes(1));
+    rerender({ search: 'Rivers', sort_dir: 'asc' });
+    await waitFor(() => expect(mockListCollections).toHaveBeenCalledTimes(2));
+    rerender({ search: 'Rivers', sort_dir: 'desc' });
+    await waitFor(() => expect(mockListCollections).toHaveBeenLastCalledWith({
+      skip: 0, limit: 20, search: 'Rivers', sort_by: 'name', sort_dir: 'desc',
+    }));
+  });
+
   it('passes skip and limit parameters', async () => {
     mockListCollections.mockResolvedValueOnce({ items: [], total: 0 } as never);
 

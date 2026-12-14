@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FolderOpen, Plus, Search } from 'lucide-react';
 import { PageShell } from '@/components/layout/PageShell';
@@ -21,6 +21,7 @@ import { CollectionCreateDialog } from '@/components/collections/CollectionCreat
 import { Pagination } from '@/components/layout/Pagination';
 import { useCollections } from '@/components/collections/hooks/use-collections';
 import { useAuthStore } from '@/stores/auth-store';
+import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 const PAGE_SIZE = 20;
@@ -30,40 +31,27 @@ export function CollectionsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'updated_at' | 'created_at' | 'name'>('updated_at');
   const [createOpen, setCreateOpen] = useState(false);
-  const { t, i18n } = useTranslation('collections');
-  // Filtering is client-side because the collections list endpoint takes only
-  // skip/limit, no `search`. The fetch uses the backend maximum (200), so the
-  // name filter covers every collection below that ceiling.
-  const { data, isLoading, error, refetch } = useCollections(0, 200);
+  const { t } = useTranslation('collections');
+  const search = useDebouncedValue(searchQuery, 300);
+  const { data, isLoading, isPlaceholderData, error, refetch } = useCollections(skip, PAGE_SIZE, {
+    search,
+    sort_by: sortBy,
+    sort_dir: sortBy === 'name' ? 'asc' : 'desc',
+  });
+  const loading = isLoading || isPlaceholderData || searchQuery !== search;
+  const empty = data?.total === 0 && !search && !loading;
   const isEditor = useAuthStore((s) => s.isEditor());
   const handlePageChange = useCallback((newOffset: number) => setSkip(newOffset), []);
   useDocumentTitle(t('common:pageTitle.collections'));
-  const currentLanguage = i18n?.language ?? 'en';
-  const nameCollator = useMemo(
-    () => new Intl.Collator(currentLanguage, { numeric: true, sensitivity: 'base' }),
-    [currentLanguage],
-  );
-
-  const filtered = (data?.collections.filter((c) =>
-    c.name.toLowerCase().includes(searchQuery.toLowerCase())
-  ) ?? []).sort((a, b) => {
-    if (sortBy === 'name') return nameCollator.compare(a.name, b.name);
-    const dateA = sortBy === 'created_at' ? a.created_at : a.updated_at;
-    const dateB = sortBy === 'created_at' ? b.created_at : b.updated_at;
-    return new Date(dateB).getTime() - new Date(dateA).getTime();
-  });
-  const totalFiltered = filtered.length;
-  const paged = filtered.slice(skip, skip + PAGE_SIZE);
-
   return (
     <PageShell maxWidth="narrow">
       <PageHeader
         title={t('title')}
         actions={data || isEditor ? (
           <>
-            {data ? <Badge variant="secondary">{searchQuery ? totalFiltered : data.total}</Badge> : undefined}
+            {data && !loading ? <Badge variant="secondary">{data.total}</Badge> : undefined}
             {/* Hidden when empty: the empty state provides the primary CTA. */}
-            {isEditor && !(data && data.total === 0) && (
+            {isEditor && !empty && (
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus className="h-4 w-4 me-1" />
                 {t('newCollection')}
@@ -74,12 +62,14 @@ export function CollectionsPage() {
       />
 
       {/* Browse toolbar */}
-      {data && data.total > 0 && (
+      {!empty && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
+              aria-label={t('search.placeholder')}
               placeholder={t('search.placeholder')}
+              maxLength={255}
               value={searchQuery}
               onChange={(e) => { setSearchQuery(e.target.value); setSkip(0); }}
               className="ps-9"
@@ -99,7 +89,7 @@ export function CollectionsPage() {
       )}
 
       {/* Loading state */}
-      {isLoading && (
+      {loading && (
         <div className="space-y-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <CollectionCardSkeleton key={i} />
@@ -113,7 +103,7 @@ export function CollectionsPage() {
       )}
 
       {/* Empty state - no collections at all */}
-      {data && data.total === 0 && (
+      {empty && (
         <EmptyState
           icon={FolderOpen}
           title={t('empty.title')}
@@ -130,28 +120,28 @@ export function CollectionsPage() {
       )}
 
       {/* Empty search results */}
-      {data && data.total > 0 && totalFiltered === 0 && (
+      {!loading && search && data?.total === 0 && (
         <EmptyState
           icon={Search}
           title={t('search.empty')}
           description={t('search.emptyHint')}
-          announceTrigger={searchQuery.trim().toLowerCase()}
+          announceTrigger={search.trim().toLowerCase()}
         />
       )}
 
       {/* Collection cards */}
-      {data && paged.length > 0 && (
+      {!loading && data && data.collections.length > 0 && (
         <div className="space-y-4">
-          {paged.map((collection) => (
+          {data.collections.map((collection) => (
             <CollectionCard key={collection.id} collection={collection} />
           ))}
         </div>
       )}
 
       {/* Pagination */}
-      {data && totalFiltered > PAGE_SIZE && (
+      {!loading && data && data.total > PAGE_SIZE && (
         <Pagination
-          total={totalFiltered}
+          total={data.total}
           offset={skip}
           limit={PAGE_SIZE}
           onPageChange={handlePageChange}
