@@ -116,6 +116,76 @@ async def test_sweep_supplies_bounded_room_past_inventory_limit(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("page_size,limit", [(500, 2), (50, 8)])
+async def test_expiry_in_capped_inventory_does_not_renew_sweep_allowance(
+    monkeypatch, page_size, limit
+):
+    pages = 0
+    now = 0
+    start = 1_800_000_000
+    cutoff = start - cache._SWEEP_AGE_SECONDS
+    entries = [
+        StoredObject(
+            f"export-cache/{stamp}-128-abc-test.bin", datetime.fromtimestamp(stamp, UTC)
+        )
+        for stamp in range(cutoff + 1, cutoff + 5001)
+    ]
+    deleted = []
+
+    async def listing(prefix):
+        nonlocal pages
+        for offset in range(0, len(entries), page_size):
+            pages += 1
+            yield entries[offset : offset + page_size]
+
+    async def delete(key):
+        deleted.append(key)
+
+    storage = SimpleNamespace(iter_object_pages=listing, delete=delete)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    monkeypatch.setattr(cache, "_BUDGET_BYTES", len(entries) * 128 + 256)
+    monkeypatch.setattr(
+        cache, "time", SimpleNamespace(time=lambda: start + now, monotonic=lambda: now)
+    )
+    await cache.sweep()
+    assert pages == len(entries) // page_size
+    for expected in (True, True, False):
+        now += 31
+        pages = 0
+        assert await cache._fits_in_budget(128) is expected
+        assert pages == limit
+        assert not deleted
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("count,admitted", [(1, True), (20, False)])
+async def test_byte_exhaustion_reclaims_only_a_small_listing(
+    monkeypatch, count, admitted
+):
+    entries = {
+        f"export-cache/1-128-abc-{i}.bin": datetime.fromtimestamp(1, UTC)
+        for i in range(count)
+    }
+    pages = 0
+
+    async def listing(prefix):
+        nonlocal pages
+        for key, stamp in list(entries.items()):
+            pages += 1
+            yield [StoredObject(key, stamp)]
+
+    async def delete(key):
+        del entries[key]
+
+    storage = SimpleNamespace(iter_object_pages=listing, delete=delete)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    monkeypatch.setattr(cache, "_BUDGET_BYTES", 128)
+    assert await cache._fits_in_budget(128) is admitted
+    assert pages <= 8
+    assert len(entries) == (0 if admitted else count)
+
+
+@pytest.mark.anyio
 async def test_sweep_accounts_for_unseen_tail_and_failed_deletes(monkeypatch):
     async def listing(prefix):
         yield [_entry(i) for i in range(1000)]

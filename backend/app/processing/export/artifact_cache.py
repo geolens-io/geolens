@@ -510,15 +510,15 @@ async def _fits_in_budget(size: int) -> bool:
         return _inventory.reserve(size, _swept, time.monotonic())
 
     inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
-    await inventory.measure(f"{_ROOT}/", size)
-    if (
-        inventory.oldest > 0
-        and inventory.oldest < time.time() - _SWEEP_AGE_SECONDS
-        and not inventory.fits(size)
-    ):
+    prefix = f"{_ROOT}/"
+    cutoff = time.time() - _SWEEP_AGE_SECONDS
+    await inventory.measure(prefix, size, cutoff)
+    # Only a complete listing can justify early cleanup. A capped sample
+    # must spend the existing sweep allowance until the periodic sweep.
+    if inventory.reclaimable:
         await sweep()
         inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
-        await inventory.measure(f"{_ROOT}/", size)
+        await inventory.measure(prefix, size, cutoff)
     _inventory = inventory if inventory.cacheable else None
     return inventory.reserve(size, _swept, time.monotonic())
 

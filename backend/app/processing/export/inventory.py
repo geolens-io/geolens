@@ -45,7 +45,7 @@ class Inventory:
     objects: int = 0
     reserved: int = 0
     cacheable: bool = False
-    oldest: float = 0
+    reclaimable: bool = False
     capped: bool = False
 
     def reusable(self, storage: StorageProvider, now: float, size: int) -> bool:
@@ -80,9 +80,10 @@ class Inventory:
         self.objects += 1
         return True
 
-    async def measure(self, prefix: str, size: int) -> None:
+    async def measure(self, prefix: str, size: int, cutoff: float) -> None:
         """Stop at either limit. A truncated scan never grants free space."""
         pages = 0
+        has_expired = False
         try:
             async for page in self.storage.iter_object_pages(prefix):
                 pages += 1
@@ -92,12 +93,12 @@ class Inventory:
                     if parsed is not None:
                         self.remaining -= parsed[1]
                         stamp = max(parsed[0], obj.last_modified.timestamp())
-                        self.oldest = min(self.oldest or stamp, stamp)
+                        has_expired |= 0 < stamp < cutoff
                 if self.objects >= _MAX_OBJECTS or pages >= _MAX_PAGES:
                     self.capped = True
                     self.cacheable = True
                     return
-                if size > self.remaining:
+                if size > self.remaining and not has_expired:
                     return
         except Exception:  # broad: retry storage failures on the next measurement
             # An unreadable store has historically failed open for one write.
@@ -106,6 +107,7 @@ class Inventory:
                 self.remaining = -1
             return
         self.cacheable = True
+        self.reclaimable = has_expired and size > self.remaining
 
 
 def parse_artifact_key(key: str) -> tuple[float, int, str] | None:
