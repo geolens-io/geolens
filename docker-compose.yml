@@ -293,6 +293,7 @@ services:
       # Single files, never all of ./scripts: a directory mount at /app/scripts would
       # shadow the entrypoints baked from backend/scripts. scripts/lib and
       # scripts/tests have no baked counterpart.
+      - ./scripts/check_prod_compose.py:/app/scripts/check_prod_compose.py:ro
       - ./scripts/check_version_coherence.py:/app/scripts/check_version_coherence.py:ro
       - ./scripts/flatten_openapi_defs.py:/app/scripts/flatten_openapi_defs.py:ro
       - ./scripts/init-db.sh:/app/scripts/init-db.sh:ro

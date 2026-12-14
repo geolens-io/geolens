@@ -289,6 +289,7 @@ def test_dev_api_can_run_release_workflow_tests(services):
     for path in (
         ".github",
         "Makefile",
+        "scripts/check_prod_compose.py",
         "scripts/check_version_coherence.py",
         "scripts/release_images.py",
         "scripts/release_tag.py",
