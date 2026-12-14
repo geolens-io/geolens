@@ -1192,6 +1192,28 @@ def test_malformed_deferred_map_preserves_accepted_and_retry_links(
         assert "A052" in result.stdout
 
 
+@pytest.mark.parametrize("flags", [{"accepted": False}, {"dry_run": True}])
+def test_rejected_or_dry_run_retry_keeps_deferred_map_and_links(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, flags
+):
+    _wait_setup(monkeypatch, [_response(maps=[A052_MAP]), {**SECOND, **flags}])
+    path = _write_manifest(tmp_path, _document_with_map())
+
+    result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
+
+    assert result.exit_code == 5
+    report = json.loads(result.stdout)
+    assert report["accepted"] and not report["ok"]
+    assert report["failed_stage"] == "deferred_maps"
+    assert report["results"][0]["final_status"] == "complete"
+    deferred = report["maps"][0]
+    assert deferred["action"] == "error"
+    assert deferred["messages"] == A052_MAP["messages"]
+    assert deferred["not_retried"].startswith("retry failed")
+    assert deferred["links"] == FINAL_MAP["links"]
+    assert FINAL_MAP["links"]["share"] not in result.stderr
+
+
 @pytest.mark.parametrize("reverse", [True, False])
 def test_duplicate_retry_result_cannot_overwrite_a_share(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, reverse

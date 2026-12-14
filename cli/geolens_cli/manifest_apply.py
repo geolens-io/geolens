@@ -585,6 +585,10 @@ def _retry_map_results(
         elif _valid_retry_map(item):
             del reasons[key]
         results[key] = item
+    if response.get("accepted") is not True or response.get("dry_run") is not False:
+        reasons = dict.fromkeys(
+            requested, "retry failed: the server did not confirm a live apply"
+        )
     return results, reasons
 
 
