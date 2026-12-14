@@ -1939,9 +1939,8 @@ docker compose up -d --wait --scale backup=0
 #    migrated one, and restarts api/worker when done). It keeps the replaced,
 #    empty database as <db>_before_restore_<timestamp>; drop it with the
 #    command it prints.
-#    If the shell that ran step 1 is gone, $DUMP is unset — pick the newest
-#    verified dump explicitly:
-#      ls -t ./backups/pre-upgrade/*.dump | head -1
+#    If the shell that ran step 1 is gone, set DUMP to the pre_pg18_ file
+#    you verified in that step. Other upgrades share this directory.
 # If catalog.tenants has rows, restore.sh is not the whole recipe: follow the
 # Cloud overlay's own restore runbook for this step instead.
 ./scripts/restore.sh "$DUMP"
@@ -2724,43 +2723,21 @@ otherwise the largest part of an upgrade.
 | Failure | State it leaves behind |
 | --- | --- |
 | Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run. |
-| Cannot stop `api`/`worker` | Aborts before the dump instead of dumping under live writers, and restarts whatever it managed to stop. Database untouched. |
-| Dump fails, is empty, or does not read back | Discards the unusable dump, restarts `api`/`worker` on the previous version, aborts. Database untouched. |
-| Migrations fail | Restarts `api`/`worker` on the previous version, waits to see whether they stay up, prints the rollback recipe, exits non-zero. |
-| New version starts but never becomes healthy | Leaves the new version running and prints the rollback recipe. It does not put the old containers back. |
+| Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. |
+| Docker loses the migration result | Leaves both writers stopped and blocks further attempts. The script prints the Compose project and a status command. |
+| Migration exits non-zero | Leaves both writers stopped, keeps the old pin and prints the rollback instructions. |
+| New version starts but never becomes healthy | Leaves the new containers in place and prints the rollback instructions. |
 
-Two consequences are worth knowing before you meet them.
-
-**A failed migration leaves the previous release running against a database that
-may already hold part of the new release's schema.** The script restarts the old
-`api` and `worker` because an instance that is down is worse than one running
-old code, but old code on a partly-migrated schema is not a state to settle
-into. Read `docker compose logs migrate`, then either fix the cause and re-run
-the upgrade, or restore the pre-upgrade dump the script just took. Its path is
-in the rollback recipe the script prints.
-
-That restart can also fail to hold, and the script says so when it does rather
-than reporting a recovery it did not get. The api image runs
-`alembic upgrade heads` on boot, so if the failed migration committed a revision
-the previous image has never seen, that image refuses to start and the restart
-policy loops it. When you see that message, the dump is the way back.
-
-**The `GEOLENS_VERSION` pin in `.env` moves only after the migrations succeed.**
-A failed upgrade leaves the file naming the version you are still running, so
-re-running `scripts/upgrade.sh` retries the upgrade rather than deciding there
-is nothing to do.
-
-The last row of the table is the one case where the script deliberately does not
-act. Once migrations have committed, starting the previous release's containers
-is not a rollback; it is old code on a new schema. Rolling back from there means
-re-pinning the previous version and restoring the dump, in the order under
-"You want out" below.
+The script moves the `GEOLENS_VERSION` pin in `.env` only after Docker confirms
+a successful migration. The old pin alone tells you nothing about the schema.
+For example, on an upgrade from 1.35, migration 0110 can commit revision 0109
+before 0113 refuses a duplicate username. The 1.35 images know only revisions
+through 0108. Starting them on that database can put the API in a restart loop.
 
 ### If the script itself dies mid-way
 
-A closed terminal, a dropped SSH session, or a host reboot can leave the upgrade
-half-finished. The automatic restore lives in the script's own shell, so when
-that shell is gone, put the instance back by hand.
+If you lose the shell or Docker connection, keep both writers stopped until
+you know what happened to the migration.
 
 Run every command below from the install directory, with the Compose files the
 install uses. The examples pass `-f docker-compose.prod.yml`; when `.env` sets
@@ -2785,11 +2762,22 @@ docker compose -f docker-compose.prod.yml ps -a migrate
 docker compose -f docker-compose.prod.yml logs --tail 50 migrate
 ```
 
-Then take the case that matches.
+If `backups/pre-upgrade/in-progress` exists, another upgrade may still be
+running. Confirm the original script has stopped and check the migration in
+the **same Compose project**. Wait for it to exit. A missing container or an
+unchanged revision cannot rule out an active transaction. If Docker lost the
+container, have the database operator verify that the migration has ended
+before continuing. Keep the writers stopped if the outcome remains unclear.
 
-**`api`/`worker` are stopped and migrate never ran.** Nothing irreversible
-happened. Start the previous release again and re-run the upgrade when you are
-ready:
+Once you have confirmed that neither the script nor the migration is still
+running, remove the stale lock with
+`rmdir backups/pre-upgrade/in-progress` if it exists. Leave `rollback.txt`
+and the dump in place.
+
+**The migration never ran on any attempt.** If you confirmed the database
+is still on the original schema, you can start the previous release again.
+If the script had already saved a rollback record, archive it after checking
+the writers. The next attempt needs a fresh dump to include new writes.
 
 ```bash
 docker compose -f docker-compose.prod.yml up -d --no-deps api worker
@@ -2799,45 +2787,41 @@ docker compose -f docker-compose.prod.yml up -d --no-deps api worker
 one-shot completing successfully, so a plain `up -d` re-runs the migration you
 may be trying to stay clear of.
 
-**`api`/`worker` are stopped and migrate exited non-zero.** Do not assume the
-database is untouched. Alembic runs the batch in a transaction, but a revision
-that does its own commits (anything creating an index `CONCURRENTLY`, for
-instance) can leave both schema changes and an advanced `alembic_version` behind
-when a later revision fails. Read the migrate logs and decide which way to go:
-
-- If the cause is fixable (a full disk, a lock timeout), fix it and re-run
-  `scripts/upgrade.sh`. `alembic upgrade heads` is idempotent, so it resumes.
-- Otherwise restore the pre-upgrade dump, below. Starting the previous release
-  is not a safe substitute: the api image runs `alembic upgrade heads` on boot,
-  so if the failed migration committed a revision the old image does not know,
-  it refuses to start and the restart policy loops it. A stopped instance is the
-  visible symptom; old code silently reading a half-migrated schema is the worse
-  one.
+**The migration failed.** Read the logs. For a bundled database, check which
+revisions committed using the database container's environment.
 
 ```bash
-docker compose -f docker-compose.prod.yml exec -T db \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT * FROM alembic_version'
+docker compose --project-directory . -f docker-compose.prod.yml exec -T db \
+  sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM catalog.alembic_version"'
 ```
 
-If that revision is not in the release you were running, the dump is the only
-way back.
+Fix the cause and retry `scripts/upgrade.sh` with the same explicit target
+version, or roll back as described below. A retry checks the original dump
+again and writes a separate `_retry_` snapshot, which may contain changes the
+old version cannot read. Even if the revision number did not advance, a
+migration could have committed other changes.
 
-**`api`/`worker` are stopped and migrate exited 0.** The schema is already on
-the new release, so finish the upgrade rather than reverting it. Edit the
-`GEOLENS_VERSION=` line in `.env` to the version you were upgrading to, then:
+**The migration exited 0.** Confirm that the exit belongs to this upgrade.
+To finish it, set `GEOLENS_VERSION` in `.env` to the target version, clear
+any exported value with `unset GEOLENS_VERSION` and start the stack.
 
 ```bash
 docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml ps
 ```
 
-**You want out.** Restore the pre-upgrade dump. The script writes it to
-`./backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump` and nothing
-prunes that directory, so the newest file there belongs to this attempt:
+**Roll back.** Read the record the script saved before the first migration
+attempt. Check the project, source release and revision. For the bundled
+database, restore the file named by `dump=` in the same directory. Keep a
+copy of any later writes or account corrections you need to reapply.
 
 ```bash
-ls -t ./backups/pre-upgrade/*.dump | head -1
+cat backups/pre-upgrade/rollback.txt
 ```
+
+If an older script left no record, identify the initial verified dump from
+the first attempt's log. Check its revision in a separate restore if in doubt.
+File timestamps cannot tell you which schema the old release can read.
 
 Re-pin the previous `GEOLENS_VERSION` in `.env` and run `unset GEOLENS_VERSION`,
 since Compose reads an exported value ahead of `.env`. If the pin was `latest`,
@@ -2855,10 +2839,22 @@ upgraded database as `<db>_before_restore_<timestamp>` and prints the command
 that drops it. `alembic downgrade` is not a supported
 rollback; see §7 for why.
 
-Restore what the upgrade reported. When it printed a pre-upgrade dump path,
-restore that dump. When it said it took no dump because the database is
-external, stop any other writer to that database after removing the containers,
-then restore it from the backup you took before the upgrade.
+For an external database the record says `revision=external` and `dump=` is
+empty. After removing the containers, stop other writers and restore your own
+backup from before the first attempt.
+
+### Close the upgrade
+
+After the upgrade or rollback, confirm both `api` and `worker` are healthy
+and check that you can open a dataset. Archive the record before starting a
+different upgrade. The script keeps the original dump and retry snapshots
+until you remove them.
+
+```bash
+docker compose --project-directory . -f docker-compose.prod.yml ps api worker
+mv -i backups/pre-upgrade/rollback.txt \
+  "backups/pre-upgrade/rollback_$(date +%Y%m%d_%H%M%S).txt"
+```
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 

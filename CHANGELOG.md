@@ -41,6 +41,10 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- `scripts/upgrade.sh` keeps the first verified dump and its database revision
+  across retries. A failed or unconfirmed migration leaves the API and worker
+  stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
+  verifying the upgrade or rollback.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

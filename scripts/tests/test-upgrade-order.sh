@@ -11,8 +11,8 @@
 #   - backup (pg_dump) runs after the stop and before migrate
 #   - migrate runs BEFORE the app `up -d` and BEFORE the health gate
 #   - the .env version pin moves only AFTER migrations succeed
-#   - a NON-ZERO migrate aborts BEFORE `up -d`, restarts the PREVIOUS release's
-#     api/worker, leaves the pin alone, and prints the rollback recipe
+#   - failed or unconfirmed migrations leave both writers stopped and the
+#     pin alone, and retries preserve the original rollback dump
 #   - a source-build install (COMPOSE_FILE=docker-compose.yml) exits 0 with the
 #     source-build instructions and makes NO compose/pg_dump calls
 #   - wait_for_healthy edge cases: a still-starting service passes
@@ -30,7 +30,6 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"      # scripts/
-PROJECT_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
 UPGRADE_SH="$REPO_ROOT/upgrade.sh"
 
 PASS=0
@@ -57,13 +56,14 @@ SHIM="$WORK/bin"
 mkdir -p "$SHIM"
 
 make_stubs() {
-  # $1 = migrate exit behavior: "ok" (exit 0) or "fail" (exit 3)
+  # The migrate mode controls launch and wait failures as well as the exit code.
   _migrate_mode="$1"
   CALLLOG="$WORK/calls.log"
   : > "$CALLLOG"
   : > "$CALLLOG.files"
   : > "$CALLLOG.restore"
   : > "$CALLLOG.tags"
+  : > "$CALLLOG.readiness"
   GITLOG="$WORK/git.log"
   : > "$GITLOG"
   : > "$GITLOG.args"
@@ -98,7 +98,14 @@ if [ "$1" = "compose" ]; then
     pull)    echo "pull" >> "$LOG"; exit 0 ;;
     build)   echo "db_build" >> "$LOG"; exit 0 ;;
     exec)
-      # Four distinct in-container calls share `compose exec -T db`:
+      case "$*" in
+        *catalog.alembic_version*)
+          echo "revision" >> "$LOG"
+          [ "$MIGRATE_MODE" != "no-revision" ] || exit 1
+          echo "${DOCKER_REVISION:-0111_map_removed_layer_ids}"
+          exit 0 ;;
+      esac
+      # Other in-container calls share `compose exec -T db`:
       #   psql       -> the PG-major probe (Step 2.5); answer server_version_num.
       #   pg_dump    -> the backup path; emit non-empty dump bytes to stdout.
       #   pg_restore -> the end-to-end read-back of that dump.
@@ -127,13 +134,17 @@ if [ "$1" = "compose" ]; then
         fi
       done
       echo "backup" >> "$LOG"
-      printf 'PGDMP-fake-custom-format-dump-bytes\n'
+      printf 'PGDMP-%s\n' "${DOCKER_REVISION:-0111_map_removed_layer_ids}"
       exit 0 ;;
     up)
       # detect the migrate one-shot vs the db-only config recreate vs the
       # previous-release restore vs the app up
       for a in "$@"; do
-        if [ "$a" = "migrate" ]; then echo "migrate_up" >> "$LOG"; exit 0; fi
+        if [ "$a" = "migrate" ]; then
+          echo "migrate_up" >> "$LOG"
+          [ "$MIGRATE_MODE" != "launch-error" ] || exit 1
+          exit 0
+        fi
       done
       # `up -d --force-recreate --no-deps --wait db` applies a synced
       # db/postgresql.conf. It is NOT an app up — logging it as one would make
@@ -167,7 +178,9 @@ if [ "$1" = "compose" ]; then
           # upgrade script must now fail loudly on instead of silently
           # treating as "migrations applied."
           [ "${DOCKER_MIGRATE_CID_MISSING:-0}" = "1" ] && exit 0
-          echo "mig-cid"
+          echo "abc123"
+          [ "$MIGRATE_MODE" != "ambiguous" ] || echo "abc456"
+          [ "$MIGRATE_MODE" != "ps-error" ] || exit 1
           exit 0
         fi
       done
@@ -206,6 +219,7 @@ if [ "$1" = "compose" ]; then
           [ -n "${DOCKER_DB_IMAGE_TAG:-}" ] && printf '%s\n' "${DOCKER_DB_IMAGE_TAG}"
           ;;
         *)
+          printf 'name: %s\n' "${DOCKER_PROJECT:-example}"
           [ -n "${DOCKER_CONFIG_OUT:-}" ] && printf '%b' "${DOCKER_CONFIG_OUT}"
           ;;
       esac
@@ -222,6 +236,13 @@ if [ "$1" = "wait" ]; then
   # `mv .env.tmp.$$ .env` cannot rename, which is the fallible step that used to
   # reach the EXIT trap with the auto-restore still armed.
   [ -n "${DOCKER_SEAL_DIR:-}" ] && chmod a-w "$DOCKER_SEAL_DIR" 2>/dev/null
+  case "$MIGRATE_MODE" in
+    disconnected) exit 1 ;;
+    empty) exit 0 ;;
+    partial) echo 0; exit 1 ;;
+    invalid) echo unknown; exit 0 ;;
+    interrupted) kill -TERM "$PPID"; exit 1 ;;
+  esac
   [ "$MIGRATE_MODE" = "fail" ] && echo 3 || echo 0
   exit 0
 fi
@@ -257,12 +278,11 @@ if [ "$1" = "inspect" ]; then
       [ -n "$hc" ] && echo "${st:-unset-started} $hc"
       exit 0 ;;
     *State.Status*)
-      # The migrate one-shot is `exited` by design. The restored api answers
-      # DOCKER_API_STATE (running by default) so the post-restore settle probe
-      # can be driven both ways.
+      # A successful start command can still leave either writer unhealthy.
       for a in "$@"; do cid="$a"; done
       case "$cid" in
-        cid-api) printf '%s\n' "${DOCKER_API_STATE:-running}" ;;
+        cid-api) echo "api" >> "$LOG.readiness"; echo "${DOCKER_API_STATE:-running healthy}" ;;
+        cid-worker) echo "worker" >> "$LOG.readiness"; echo "${DOCKER_WORKER_STATE:-running healthy}" ;;
         *)       echo "exited" ;;
       esac
       exit 0 ;;
@@ -306,9 +326,7 @@ DOCKER
   printf '#!/bin/sh\nexit 0\n' > "$SHIM/pg_dump"
   chmod +x "$SHIM/pg_dump"
 
-  # --- sleep stub: wait_for_healthy polls 18 x 5s, so the health-gate cases
-  #  would otherwise take 90 real seconds each. upgrade.sh has no
-  # other sleep, so a no-op is safe.
+  # Health and readiness polls would otherwise take 90 seconds per failure.
   printf '#!/bin/sh\nexit 0\n' > "$SHIM/sleep"
   chmod +x "$SHIM/sleep"
 
@@ -428,11 +446,14 @@ DOCKERFILE_TARGET_FOR_TESTS='FROM --platform=linux/amd64 postgis/postgis:17-3.6
 run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
   _mode="$1"; shift
   make_stubs "$_mode"
-  # Runs a second apart reuse a dump name, which upgrade.sh refuses; drop
-  # earlier dumps but keep anything a test planted on purpose (symlinks).
-  for _d in "$FAKE"/backups/pre-upgrade/*.dump; do
-    [ -f "$_d" ] && [ ! -L "$_d" ] && rm -f "$_d"
-  done
+  # Independent cases use a fresh upgrade history. A retry keeps it intact.
+  if [ "${RETRY:-0}" = 0 ] && [ ! -L "$FAKE/backups/pre-upgrade" ]; then
+    rm -f "$FAKE/backups/pre-upgrade/rollback.txt"
+    rmdir "$FAKE/backups/pre-upgrade/in-progress" 2>/dev/null || true
+    for _d in "$FAKE"/backups/pre-upgrade/*.dump; do
+      [ -f "$_d" ] && [ ! -L "$_d" ] && rm -f "$_d"
+    done
+  fi
   ( env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="file:///fake" \
       DOCKER_LOG="$CALLLOG" DOCKER_MIGRATE_MODE="$_mode" GIT_LOG="$GITLOG" \
       DOCKER_STOP_MODE="${STOP_MODE:-ok}" \
@@ -444,7 +465,8 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_STARTED_api="${STARTED_API:-}" \
       DOCKER_STARTED_frontend="${STARTED_FRONTEND:-}" \
       DOCKER_API_LABEL="${API_LABEL:-}" DOCKER_API_RUNNING="${API_RUNNING:-}" DOCKER_CONFIG_IMAGE="${CONFIG_IMAGE:-}" DOCKER_TAGGED_IMAGE_ID="${TAGGED_IMAGE_ID:-}" DOCKER_WORKER_LABEL="${WORKER_LABEL:-}" GEOLENS_UPGRADE_TTY="${UPGRADE_TTY:-$WORK/no-such-dir/tty}" \
-      DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-running}" \
+      DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-}" \
+      DOCKER_WORKER_STATE="${WORKER_STATE:-}" DOCKER_REVISION="${REVISION:-}" DOCKER_PROJECT="${PROJECT:-}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
       GIT_DOCKERFILE_SYNC_TEST="${DOCKERFILE_SYNC_TEST:-}" \
@@ -517,7 +539,7 @@ else
   bad "success path did not print rollback recipe"
 fi
 
-# Full expected order: probe_pg, pull, stop_app, backup, verify_backup,
+# Full expected order: probe_pg, pull, stop_app, revision, backup, verify_backup,
 # db_recreate, migrate_up, app_up. The PG-major probe runs first — it must
 # decide before anything is changed. The pull sits before the stop,
 # so the outage is stop -> dump -> migrate -> start and nothing else.
@@ -525,7 +547,7 @@ fi
 # differs from the target tag; it lands after the dump and before
 # migrate, so migrations already run under the release's Postgres settings.
 order="$(tr '\n' ',' < "$WORK/calls.log")"
-expected="probe_pg,pull,stop_app,backup,verify_backup,db_recreate,migrate_up,app_up,"
+expected="probe_pg,pull,stop_app,revision,backup,verify_backup,db_recreate,migrate_up,app_up,"
 if [ "$order" = "$expected" ]; then
   ok "full call order is probe pg major -> pull -> stop api/worker -> backup -> verify -> db conf recreate -> migrate -> app_up"
 else
@@ -657,25 +679,10 @@ if [ -n "$(pos_of backup)" ] && [ -z "$(pos_of app_up)" ]; then
 else
   bad "backup ordering wrong on the failure path"
 fi
-# The app was stopped for the migration, so a failed migration must
-# put the PREVIOUS release back. Leaving it stopped turns a failed upgrade into
-# an outage that lasts until the operator notices.
-if [ -n "$(pos_of restore_app)" ]; then
-  ok "failed migrate restarts the previous release's api/worker (instance not left down)"
+if [ -z "$(pos_of restore_app)" ] && grep -q 'may already hold part' "$WORK/out.txt"; then
+  ok "a confirmed non-zero exit warns of partial changes and leaves writers stopped"
 else
-  bad "failed migrate left the app stopped: $(tr '\n' ',' < "$WORK/calls.log")"
-fi
-if grep -q 'Restored GeoLens 1.2.3' "$WORK/out.txt"; then
-  ok "failed migrate says which version it restored"
-else
-  bad "failed migrate did not report the restored version"
-  sed 's/^/    # /' "$WORK/out.txt"
-fi
-if grep -q 'may already hold part' "$WORK/out.txt"; then
-  ok "failed migrate warns the database may hold part of the release's migrations"
-else
-  bad "failed migrate did not warn about a partially applied migration"
-  sed 's/^/    # /' "$WORK/out.txt"
+  bad "a failed migration did not protect the previous release from a partial schema"
 fi
 # The pin must NOT have moved. It used to move before the migrate,
 # so a re-run read the new version as installed, decided there was nothing to
@@ -688,7 +695,7 @@ fi
 
 # ...and because the pin did not move, re-running the upgrade actually retries
 # instead of reporting "nothing to upgrade".
-run_upgrade ok 1.2.4
+(RETRY=1 run_upgrade ok 1.2.4)
 if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -n "$(pos_of migrate_up)" ] && [ -n "$(pos_of app_up)" ]; then
   ok "re-running after a failed migrate retries the upgrade (not a no-op)"
 else
@@ -697,34 +704,116 @@ else
 fi
 
 # ============================================================================
-# CASE 2c — the restored api does not stay up. The
-# api image runs `alembic upgrade heads` on boot, so a failed migration that
-# already committed a revision leaves the OLD image unable to start, and
-# `compose up -d` still exits 0 because the container was created. The script
-# must not claim a restore that did not hold.
-# ============================================================================
+# An error before the first launch can restart the previous writers. A
+# successful Docker command alone cannot establish that either one is ready.
 seed_prod_env
-API_STATE=restarting
-run_upgrade fail 1.2.4
-API_STATE=running
+(DB_RECREATE_MODE=fail run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of migrate_up)" ] \
+   && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.3" ] \
+   && grep -q 'Restored GeoLens 1.2.3' "$WORK/out.txt" \
+   && grep -qx api "$CALLLOG.readiness" && grep -qx worker "$CALLLOG.readiness"; then
+  ok "a confirmed pre-launch failure restores and checks both previous writers"
+else
+  bad "pre-launch restore did not confirm both writers"
+fi
+for failed_writer in api worker; do
+  seed_prod_env
+  API_STATE="" WORKER_STATE=""
+  case "$failed_writer" in api) API_STATE=restarting ;; worker) WORKER_STATE='running unhealthy' ;; esac
+  (DB_RECREATE_MODE=fail run_upgrade ok 1.2.4)
+  if [ -n "$(pos_of restore_app)" ] && ! grep -q 'Restored GeoLens' "$WORK/out.txt" \
+     && grep -q "$failed_writer.*not ready" "$WORK/out.txt"; then
+    ok "the previous $failed_writer was started but never became ready"
+  else
+    bad "the restart of $failed_writer was misreported"
+  fi
+  run_upgrade ok 1.2.4
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of app_up)" ] \
+     && [ -z "$(pos_of restore_app)" ] && grep -q "$failed_writer.*not ready" "$WORK/out.txt"; then
+    ok "the new $failed_writer must also be ready"
+  else
+    bad "the new $failed_writer was incorrectly declared healthy"
+  fi
+done
+unset API_STATE WORKER_STATE
 
-if [ -n "$(pos_of restore_app)" ]; then
-  ok "a crash-looping previous release is still attempted"
+# An autocommit block can persist 0109 on the way from 0108 to a refused
+# migration. The same refusal from 0111 leaves that revision unchanged.
+BK="$FAKE/backups/pre-upgrade"
+record="$BK/rollback.txt"
+for source in 0108_procrastinate_fetch_job_null_lock 0111_map_removed_layer_ids; do
+  case "$source" in
+    0108*) installed=1.35.0; persisted=0109_users_must_change_password ;;
+    *) installed=1.36.0; persisted=$source ;;
+  esac
+  seed_prod_env
+  sed "s/^GEOLENS_VERSION=.*/GEOLENS_VERSION=$installed/" "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
+  (REVISION=$source run_upgrade fail 1.37.0)
+  initial="$(find "$BK" -name '*_pre_*.dump' | head -n 1)"
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$initial" ] \
+     && grep -qx "revision=$source" "$record" && grep -Fqx "dump=${initial##*/}" "$record" \
+     && [ -n "$(find "$record" -perm 0600 -print)" ]; then
+    ok "$source refusal records the original verified dump and revision privately"
+  else
+    bad "$source original dump record missing or incorrect"
+  fi
+  for result in fail ok; do
+    (RETRY=1 REVISION=$persisted run_upgrade "$result" 1.37.0)
+    if [ -n "$(pos_of migrate_up)" ] && grep -Fq "scripts/restore.sh $initial" "$WORK/out.txt" \
+       && grep -qx "revision=$source" "$record" && grep -Fqx "dump=${initial##*/}" "$record" \
+       && grep -qx "PGDMP-$source" "$initial" && grep -qx "PGDMP-$persisted" "$BK"/*_retry_*.dump \
+       && [ -z "$(pos_of restore_app)" ] \
+       && { { [ "$result" = fail ] && [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of app_up)" ]; } \
+         || { [ "$result" = ok ] && [ "$(cat "$WORK/code.txt")" = 0 ] && [ -n "$(pos_of app_up)" ]; }; }; then
+      ok "$source retry ($result) after $persisted keeps the first dump as rollback"
+    else
+      bad "$source retry ($result) lost its rollback target or started the wrong release"
+    fi
+  done
+done
+
+seed_prod_env
+run_upgrade no-revision 1.2.4
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of migrate_up)" ] \
+   && [ ! -f "$record" ] && [ -n "$(pos_of restore_app)" ]; then
+  ok "an unreadable source revision stops the first attempt before migration"
 else
-  bad "no restore was attempted: $(tr '\n' ',' < "$WORK/calls.log")"
+  bad "migration went ahead without its source revision"
 fi
-if grep -q 'did not stay up' "$WORK/out.txt" \
-   && ! grep -q 'api + worker are running again' "$WORK/out.txt"; then
-  ok "a restored api that does not stay up is reported DOWN, not restored"
+
+seed_prod_env
+run_upgrade fail 1.2.4
+(RETRY=1 PROJECT=other run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of stop_app)" ] \
+   && grep -q 'does not match this project' "$WORK/out.txt"; then
+  ok "a different project cannot reuse the rollback record"
 else
-  bad "the script claimed a restore that did not hold"
-  sed 's/^/    # /' "$WORK/out.txt"
+  bad "a different project reused the rollback record"
 fi
-if grep -q 'restoring the pre-upgrade dump' "$WORK/out.txt"; then
-  ok "an unbootable previous release points at the dump restore, not a restart"
+(RETRY=1 VERIFY_MODE=fail run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of migrate_up)" ] && [ -z "$(pos_of restore_app)" ] \
+   && [ -n "$(pos_of verify_backup)" ] && [ -z "$(pos_of backup)" ]; then
+  ok "failed verification on a retry cannot restart old writers"
 else
-  bad "no dump-restore fallback for an unbootable previous release"
-  sed 's/^/    # /' "$WORK/out.txt"
+  bad "failed retry verification did not leave writers stopped"
+fi
+mv "$record" "$WORK/real-record"
+ln -s "$WORK/real-record" "$record"
+(RETRY=1 run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of stop_app)" ] && [ -L "$record" ] \
+   && grep -q 'Unsafe or empty' "$WORK/out.txt"; then
+  ok "a symlink cannot supply the rollback record"
+else
+  bad "a symlink supplied the rollback record"
+fi
+rm "$record"
+mv "$WORK/real-record" "$record"
+rm -f "$BK"/*.dump
+(RETRY=1 run_upgrade ok 1.2.4)
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of stop_app)" ] && [ -f "$record" ]; then
+  ok "a missing rollback file cannot be replaced by a retry dump"
+else
+  bad "a retry with a missing original went ahead"
 fi
 
 # ============================================================================
@@ -1652,8 +1741,8 @@ seed_prod_env
 sed 's/^GEOLENS_VERSION=.*/GEOLENS_VERSION=latest/' "$FAKE/.env" > "$FAKE/.env.tmp" && mv "$FAKE/.env.tmp" "$FAKE/.env"
 API_LABEL=1.2.0
 run_upgrade fail 1.2.4
-if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && grep -q 'Restored GeoLens 1.2.0' "$WORK/out.txt" \
-   && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" \
+   && [ ! -s "$CALLLOG.restore" ] \
    && [ "$(cat "$CALLLOG.tags")" = "tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0
 tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0" ]; then
   ok "a rollback from a latest pin names the release the running api reports"
@@ -1703,7 +1792,7 @@ printf 'v1.2.0\n' > "$WORK/typed-tty"
 UPGRADE_TTY="$WORK/typed-tty"
 API_RUNNING=1
 run_upgrade fail 1.2.4
-if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && [ "$(cat "$CALLLOG.restore")" = "restore_app:1.2.0" ] \
+if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" && [ ! -s "$CALLLOG.restore" ] \
    && [ ! -s "$CALLLOG.tags" ]; then
   ok "a version typed at the prompt is used for the rollback"
 else
@@ -2223,11 +2312,7 @@ fi
 reset_db_image_probe
 
 # ============================================================================
-# CASE 12 — `compose
-# ps -aq migrate` finding NOTHING right after `compose up -d --no-deps
-# migrate` just reported success starting it used to be silently treated
-# as "migrations applied" (the exit-code check was skipped entirely, not
-# just the belated container). The upgrade now fails loudly instead.
+# A successful launch does not prove that migrations have finished.
 # ============================================================================
 seed_prod_env
 MIGRATE_CID_MISSING=1
@@ -2246,11 +2331,32 @@ if [ -z "$(pos_of app_up)" ]; then
 else
   bad "the new app was brought up despite the missing migrate container: calls=$(tr '\n' ',' < "$WORK/calls.log")"
 fi
-if [ -n "$(pos_of restore_app)" ]; then
-  ok "the previous release is restored, matching every other migrate-step failure"
+if [ -z "$(pos_of restore_app)" ] && grep -q '^GEOLENS_VERSION=1.2.3$' "$FAKE/.env"; then
+  ok "a missing migrate ID leaves the previous writers stopped and pin intact"
 else
-  bad "no restore was attempted after the missing migrate container: calls=$(tr '\n' ',' < "$WORK/calls.log")"
+  bad "a missing migrate ID let writers restart or moved the pin"
 fi
+
+for result in launch-error ambiguous ps-error disconnected empty partial invalid interrupted; do
+  seed_prod_env
+  run_upgrade "$result" 1.2.4
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of migrate_up)" ] \
+     && [ -z "$(pos_of app_up)$(pos_of restore_app)" ] && [ ! -s "$CALLLOG.readiness" ] \
+     && grep -q '^GEOLENS_VERSION=1.2.3$' "$FAKE/.env" \
+     && grep -q -- '-p example .*ps -a migrate' "$WORK/out.txt" \
+     && ! grep -q 'rm -sf migrate\|scripts/restore.sh' "$WORK/out.txt"; then
+    ok "$result leaves both releases stopped and prints only read-only migration checks"
+  else
+    bad "$result did not protect the migration or explain how to check the project"
+  fi
+  (RETRY=1 run_upgrade ok 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -d "$BK/in-progress" ] && [ -f "$record" ] \
+     && [ -z "$(pos_of migrate_up)$(pos_of stop_app)$(pos_of restore_app)$(pos_of app_up)" ]; then
+    ok "$result blocks another upgrade until the operator confirms migration exit"
+  else
+    bad "$result let a second upgrade race the first"
+  fi
+done
 
 # ============================================================================
 # The pre-upgrade dump holds password hashes and encrypted credentials: the

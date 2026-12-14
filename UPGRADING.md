@@ -51,6 +51,13 @@ migrations, pins the new `GEOLENS_VERSION` in `.env`, and starts the stack. Thos
 last steps are an outage. [RUNBOOK.md § 10](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 covers how long it lasts and what to do if the script dies part-way.
 
+Keep `backups/pre-upgrade/rollback.txt` and the original dump through all
+retries. The record identifies the source release and database revision.
+If the migration fails or Docker loses its exit status, the script leaves
+both writers stopped. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before retrying. After you verify the upgrade or rollback,
+[archive the record](RUNBOOK.md#close-the-upgrade) to close the upgrade.
+
 That dump reads only `POSTGRES_DB` in the bundled `db` container. When
 `MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE`, from your shell or
 `.env`, points the migration at another server or database, the script takes no
@@ -462,13 +469,13 @@ stays held by another change past the request's lock wait.
 
 From 1.37, user names and emails are unique regardless of letter case.
 Migration 0113 adds four unique indexes on `catalog.users` and changes no
-account. 1.36 already refuses every write they refuse, so instances still on
-1.36 keep serving while it runs. Before 1.36, two sign-ups at the same moment
-could store names or emails that differ only in case, such as `Alice` and
-`alice`; neither account can sign in. When the migration finds such accounts it
-stops, lists them and changes nothing, and `scripts/upgrade.sh` starts 1.36
-again. Fix them as below, then run the upgrade again. You can check before you
-upgrade with the query in the next section.
+account. The 1.36 API already enforces these rules. Before 1.36, simultaneous
+sign-ups could store names or emails that differ only in case, such as
+`Alice` and `alice`. Neither account can sign in. The migration lists these
+accounts and stops without changing them. Earlier migrations may already
+have committed. Keep the writers stopped, fix the duplicates as
+described below and retry the same target version. You can check for
+duplicates before upgrading with the query in the next section.
 
 If you ran `configure-runtime-db-role.sh` before 1.37 on Amazon RDS with
 PostgreSQL 16 or later, the master user may still be a member of the runtime
@@ -511,7 +518,8 @@ SQL
 
 No rows means the upgrade won't stop for this. For each set, decide which
 account keeps the name, usually the one its person signs in with, and change
-the others:
+the others. Use SQL if the upgrade has already stopped the API. The admin
+page is an option when you check before upgrading.
 
 - **Email.** With 1.36 running, open the account on the admin Users page and
   give it a different email, or clear it. Or use SQL:
@@ -532,8 +540,8 @@ Run the query again until it returns no rows, then run the upgrade again.
 
 While the upgrade checks for these sets and builds the new indexes it locks
 the accounts table, so sign-ups and changes to accounts wait until it
-finishes. If it can't take the lock within five seconds it stops without
-changing anything; run it again when the deployment is quieter.
+finishes. If it can't take the lock within five seconds, this revision stops
+before it creates the indexes. Retry when the deployment is quieter.
 
 ## Check reader privileges on tenant sequences
 
@@ -608,6 +616,11 @@ rollback. An upgrade of an external database took no dump, and the script said
 so: in place of step 3, stop anything else that writes to that database and
 restore the backup you took before the upgrade, then carry on with step 4.
 
+Confirm the migration has stopped before removing containers or restoring
+data. For the bundled database, use the original `dump=` filename from
+`backups/pre-upgrade/rollback.txt`. A newer `_retry_` snapshot may contain
+revisions the old release cannot read.
+
 Run these from the install directory with the Compose files the install uses
 (`-f` flags, or `COMPOSE_FILE` in `.env`). `--project-directory .` keeps Compose
 on the install's project when `COMPOSE_FILE` lists a file in another directory,
@@ -628,9 +641,9 @@ unset GEOLENS_VERSION
 #    database as the newest backup.
 docker compose --project-directory . rm -sf migrate api worker backup
 
-# 3. Restore the dump the upgrade took. restore.sh validates it and restores it.
-#    The 1.36 script does that into a new database it swaps in, keeping the
-#    upgraded database; older ones restore over it (see below).
+# 3. Substitute the original filename recorded in rollback.txt.
+#    The 1.36 script swaps in a new database and keeps the upgraded
+#    database. Older scripts restore over it (see below).
 ./scripts/restore.sh backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump
 
 # 4. Bring the previous version up.

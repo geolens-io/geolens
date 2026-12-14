@@ -37,9 +37,8 @@ set -eu
 #      BEFORE bringing the app up.
 #   8. Persist GEOLENS_VERSION to .env, compose up -d, wait_for_healthy — OUTAGE
 #      ENDS.
-#   9. Success: print the ROLLBACK recipe for reference. Any failure: print the
-#      same rollback recipe and exit non-zero — and while the app is still
-#      deliberately stopped, put the PREVIOUS release back first.
+#   9. Restore the old writers automatically only before the first migration
+#      attempt. A lost connection to Docker can leave a migration running.
 #
 # Steps 3-5 all run before the stop, so the outage is stop -> dump ->
 # migrate -> start and never includes the download. Everything from step 6 on
@@ -529,6 +528,88 @@ if [ "$EXTERNAL_DB" = "1" ] && [ "$EXTERNAL_DB_BACKUP_TAKEN" != "1" ]; then
 fi
 say ""
 
+BACKUP_DIR="$PROJECT_ROOT/backups/pre-upgrade"
+# The dump holds password hashes, API key hashes and encrypted credentials, so
+# keep it owner-only whatever the umask, and tighten a directory an earlier
+# upgrade left looser.
+BACKUP_TAIL="Nothing was stopped, .env still pins ${PREVIOUS_VERSION}, and the database is untouched."
+[ ! -L "$BACKUP_DIR" ] \
+  || fail "$BACKUP_DIR is a symlink; refusing to write the backup through it. $BACKUP_TAIL"
+if [ -d "$BACKUP_DIR" ] && [ "$(ls -ld "$BACKUP_DIR" | cut -c5-10)" != "------" ]; then
+  say "  tightening $BACKUP_DIR to owner-only (0700)"
+fi
+(umask 077 && mkdir -p "$BACKUP_DIR") && chmod 700 "$BACKUP_DIR" \
+  || fail "Could not create $BACKUP_DIR with owner-only permissions; it is owned by $(ls -ld "$BACKUP_DIR" 2>/dev/null | awk '{print $3}'), you are $(id -un). $BACKUP_TAIL"
+BACKUP_DIR_OWNER="$(ls -ld "$BACKUP_DIR" | awk '{print $3}')"
+[ "$BACKUP_DIR_OWNER" = "$(id -un)" ] \
+  || fail "$BACKUP_DIR is owned by $BACKUP_DIR_OWNER, not $(id -un). $BACKUP_TAIL"
+
+# Serialize the release-file sync as well as the outage. A killed shell or a
+# lost migration result leaves this directory in place until an operator has
+# ruled out a live migration, including on an external database.
+PROJECT="$(printf '%s\n' "$_rendered" | awk '/^name: / {gsub(/"/, "", $2); print $2; exit}')"
+case "$PROJECT" in
+  ''|*[!a-z0-9_-]*) fail "Could not identify the Compose project. $BACKUP_TAIL" ;;
+esac
+LOCK="$BACKUP_DIR/in-progress"
+RECORD="$BACKUP_DIR/rollback.txt"
+status_hint() {
+  warn "Check project $PROJECT before retrying, restoring or starting either release:"
+  warn "  docker compose -p $PROJECT --project-directory $(shell_quote "$PROJECT_ROOT") $COMPOSE_FLAGS ps -a migrate"
+  warn "A missing container does not prove the migration has stopped. See RUNBOOK.md section 10 before removing $LOCK."
+}
+if ! (umask 077 && mkdir "$LOCK"); then
+  status_hint
+  fail "Cannot claim $LOCK. Another upgrade may still be running."
+fi
+MIGRATION_STATE=before
+cleanup_upgrade() {
+  _env_snapshot_cleanup 2>/dev/null || true
+  if [ "$MIGRATION_STATE" != unknown ]; then
+    rmdir "$LOCK" || warn "Could not release $LOCK. See RUNBOOK.md section 10."
+  fi
+}
+trap cleanup_upgrade EXIT
+
+# The record is data, never shell input. Check the whole identity before a
+# retry can use a file from another release, project or database.
+case "$POSTGRES_DB$ROLLBACK_VERSION$TARGET_VERSION" in
+  */*|*'
+'*) fail "Invalid upgrade backup name. $BACKUP_TAIL" ;;
+esac
+DUMP_PREFIX="${POSTGRES_DB}_pre_${ROLLBACK_VERSION}_to_${TARGET_VERSION}_"
+SOURCE_REVISION=external
+BACKUP_FILE=""
+RETRY=0
+private_file() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] &&
+    [ -n "$(find "$1" -type f -perm 0600 -user "$(id -u)" -print)" ]
+}
+rollback_record() {
+  printf '%s\n' "project=$PROJECT" "source=$ROLLBACK_VERSION" "target=$TARGET_VERSION" \
+    "revision=$SOURCE_REVISION" "dump=${BACKUP_FILE##*/}"
+}
+if [ -e "$RECORD" ] || [ -L "$RECORD" ]; then
+  private_file "$RECORD" || fail "Unsafe or empty $RECORD. See RUNBOOK.md section 10."
+  if [ "$EXTERNAL_DB" = 0 ]; then
+    SOURCE_REVISION="$(sed -n 's/^revision=//p' "$RECORD")"
+    _dump="$(sed -n 's/^dump=//p' "$RECORD")"
+    case "$_dump" in
+      */*) fail "Unsafe dump path in $RECORD." ;;
+      "$DUMP_PREFIX"????????_??????.dump) BACKUP_FILE="$BACKUP_DIR/$_dump" ;;
+      *) fail "Another upgrade is open in $RECORD. See RUNBOOK.md section 10." ;;
+    esac
+    case "$SOURCE_REVISION" in
+      ''|*[!a-zA-Z0-9_,.-]*) fail "Invalid source revision in $RECORD." ;;
+    esac
+    private_file "$BACKUP_FILE" || fail "Missing or unsafe original dump in $RECORD. Do not replace it with a retry snapshot."
+  fi
+  rollback_record | cmp -s - "$RECORD" \
+    || fail "The open upgrade in $RECORD does not match this project or release. See RUNBOOK.md section 10."
+  RETRY=1
+  say "Retrying the open upgrade recorded in $RECORD."
+fi
+
 # --- Step 3: select the target version for compose ---------------------------
 # Export only — the .env pin is deliberately NOT written yet. Compose reads the
 # environment ahead of .env, so this is all the sync, pull and migrate steps
@@ -819,147 +900,111 @@ fi
 # up (the dump and the migration both need it); frontend and titiler stay up and
 # keep answering, though the frontend can only return errors for API calls until
 # the new api is running.
-BACKUP_DIR="$PROJECT_ROOT/backups/pre-upgrade"
-# The dump holds password hashes, API key hashes and encrypted credentials, so
-# keep it owner-only whatever the umask, and tighten a directory an earlier
-# upgrade left looser.
-BACKUP_TAIL="Nothing was stopped, .env still pins ${PREVIOUS_VERSION}, and the database is untouched."
-[ ! -L "$BACKUP_DIR" ] \
-  || fail "$BACKUP_DIR is a symlink; refusing to write the backup through it. $BACKUP_TAIL"
-if [ -d "$BACKUP_DIR" ] && [ "$(ls -ld "$BACKUP_DIR" | cut -c5-10)" != "------" ]; then
-  say "  tightening $BACKUP_DIR to owner-only (0700)"
-fi
-(umask 077 && mkdir -p "$BACKUP_DIR") && chmod 700 "$BACKUP_DIR" \
-  || fail "Could not create $BACKUP_DIR with owner-only permissions; it is owned by $(ls -ld "$BACKUP_DIR" 2>/dev/null | awk '{print $3}'), you are $(id -un). $BACKUP_TAIL"
-BACKUP_DIR_OWNER="$(ls -ld "$BACKUP_DIR" | awk '{print $3}')"
-[ "$BACKUP_DIR_OWNER" = "$(id -un)" ] \
-  || fail "$BACKUP_DIR is owned by $BACKUP_DIR_OWNER, not $(id -un). $BACKUP_TAIL"
 STAMP="$(date '+%Y%m%d_%H%M%S')"
-BACKUP_FILE="$BACKUP_DIR/${POSTGRES_DB}_pre_${ROLLBACK_VERSION}_to_${TARGET_VERSION}_${STAMP}.dump"
-# The name is predictable, so an entry planted while the directory was looser
-# would steer the dump; nobody else can add one now that it is owner-only.
-[ ! -e "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] \
-  || fail "$BACKUP_FILE already exists; refusing to write the backup over it. $BACKUP_TAIL"
+if [ "$RETRY" = 1 ]; then
+  SNAPSHOT="$BACKUP_DIR/${POSTGRES_DB}_retry_${TARGET_VERSION}_${STAMP}_$$.dump"
+else
+  SNAPSHOT="$BACKUP_DIR/${DUMP_PREFIX}${STAMP}.dump"
+  if [ "$EXTERNAL_DB" = 0 ]; then
+    BACKUP_FILE=$SNAPSHOT
+  fi
+fi
+[ ! -e "$SNAPSHOT" ] && [ ! -L "$SNAPSHOT" ] \
+  || fail "$SNAPSHOT already exists; refusing to write the backup over it. $BACKUP_TAIL"
 
-# Put the instance back the way we found it. `--no-deps` is load-bearing: the
-# prod compose gives api a `depends_on: migrate: service_completed_successfully`
-# edge, so a plain `up -d api worker` re-runs the one-shot — which on the
-# migrate-failure path is the very thing that just failed, so the app would stay
-# down. db is up throughout, so skipping deps costs nothing. GEOLENS_VERSION goes
-# back to the previous release in the environment, which is what selects the old
-# images; .env still names it (the pin does not move until Step 8).
-APP_DOWN=0
-restore_previous_app() {
-  export GEOLENS_VERSION="$ROLLBACK_VERSION"
-  compose up -d --no-deps api worker >/dev/null 2>&1
-}
-
-# `compose up -d` returns as soon as the containers are CREATED, which is not
-# the same as the previous release serving again.
-# The api image runs `alembic upgrade heads` on boot unless
-# GEOLENS_API_RUN_MIGRATIONS=false, and refuses to start when it fails. So if a
-# failed migration already committed a revision the OLD graph has never heard
-# of, the restored api exits and the restart policy loops it. Watch it settle
-# instead of reporting a restore that did not happen. An unreadable state fails
-# open, like this script's other best-effort probes.
-previous_app_settled() {
-  _cid="$(compose ps -q api 2>/dev/null | head -n 1)"
-  [ -n "$_cid" ] || return 1
-  _i=0
-  _state=""
-  while [ "$_i" -lt 6 ]; do
-    _i=$((_i + 1))
-    _state="$(docker inspect --format '{{.State.Status}}' "$_cid" 2>/dev/null || printf '')"
-    case "$_state" in
-      restarting|exited|dead) return 1 ;;
-      "") return 0 ;;
-    esac
+# Compose may report success as soon as a container is created. Check both
+# writers independently, even when the overall status table is empty.
+writers_ready() {
+  _try=0
+  while [ "$_try" -lt 18 ]; do
+    _pending=""
+    for _writer in api worker; do
+      _cid="$(compose ps -q "$_writer" 2>/dev/null)" || _cid=""
+      if [ -z "$_cid" ] || ! _state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$_cid" 2>/dev/null)" \
+          || [ "$_state" != "running healthy" ]; then
+        _pending="${_pending} $_writer"
+      fi
+    done
+    [ -n "$_pending" ] || return 0
+    _try=$((_try + 1))
     sleep 5
   done
-  [ "$_state" = "running" ]
+  for _writer in $_pending; do warn "$_writer is not ready after startup."; done
+  return 1
 }
 
 report_restore() {
-  if ! restore_previous_app; then
-    warn "Could not start api + worker on GeoLens ${ROLLBACK_VERSION} — this instance is DOWN."
-    warn "  docker compose $COMPOSE_FLAGS logs api"
+  if [ "$RETRY" = 1 ]; then
+    warn "A previous attempt may have committed migrations. Leaving writers stopped. See $RECORD."
     return 0
   fi
-  if previous_app_settled; then
+  export GEOLENS_VERSION="$ROLLBACK_VERSION"
+  # Without --no-deps this would also launch the migration.
+  if compose up -d --no-deps api worker >/dev/null 2>&1 && writers_ready; then
     say "Restored GeoLens ${ROLLBACK_VERSION}: api + worker are running again."
-    return 0
-  fi
-  warn "GeoLens ${ROLLBACK_VERSION}'s api did not stay up — this instance is DOWN."
-  warn "If the migration got far enough to commit a revision, the previous release"
-  warn "cannot start against it: its own boot-time 'alembic upgrade heads' does not"
-  warn "know that revision. Check with:"
-  warn "  docker compose $COMPOSE_FLAGS logs api"
-  if [ "$EXTERNAL_DB" = "1" ]; then
-    warn "If that is what happened, going back means restoring the external database"
-    warn "from your own backup (step 3 below), not restarting containers."
   else
-    warn "If that is what happened, going back means restoring the pre-upgrade dump"
-    warn "(step 3 below), not restarting containers."
+    warn "Could not confirm api + worker readiness on GeoLens ${ROLLBACK_VERSION}."
+    warn "  docker compose $COMPOSE_FLAGS logs api worker"
   fi
 }
 
 say "Step 2/5: stopping api + worker — the upgrade outage starts here"
-# Hard precondition: if the stop fails, a writer may still be running,
-# so the no-writers guarantee is NOT established — taking the rollback dump now
-# could miss acknowledged writes, and the migration below could run underneath a
-# live old app. Restart whatever we stopped and abort BEFORE the backup (the
-# database is still untouched; this is before the rollback trap).
+# A failed stop cannot guarantee a consistent snapshot.
 if ! compose stop api worker >/dev/null 2>&1; then
   report_restore
   fail "Could not stop api/worker to quiesce writers. The database was not touched (refusing to dump or migrate under active writers)."
 fi
-APP_DOWN=1
 
 if [ "$EXTERNAL_DB" = "1" ]; then
-  BACKUP_FILE=""
   say "  no pre-upgrade dump: the database is external, so your own backup is the way back"
 else
-  say "  pre-upgrade database backup -> $BACKUP_FILE"
+  if [ "$RETRY" = 1 ]; then
+    compose exec -T db pg_restore -f /dev/null < "$BACKUP_FILE" >/dev/null 2>&1 \
+      || fail "Original rollback dump failed verification: $BACKUP_FILE. Leaving writers stopped."
+    say "  retry snapshot only (may include committed migrations) -> $SNAPSHOT"
+  else
+    SOURCE_REVISION="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+      -c "SELECT string_agg(version_num, ',' ORDER BY version_num) FROM catalog.alembic_version")" || SOURCE_REVISION=""
+    case "$SOURCE_REVISION" in
+      ''|*[!a-zA-Z0-9_,.-]*)
+        report_restore
+        fail "Could not read the source revision from catalog.alembic_version. No migration started." ;;
+    esac
+    say "  pre-upgrade database backup at $SOURCE_REVISION -> $SNAPSHOT"
+  fi
   # -Fc custom-format dump (the format restore.sh expects via pg_restore). Stream
   # to the host file via `exec -T` so the dump lands outside the container.
   # The empty file is created 0600 first because a default ACL on the directory
   # overrides the umask; the redirect then keeps that mode.
-  if ! (umask 077; : > "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE" \
+  if ! (umask 077; : > "$SNAPSHOT" && chmod 600 "$SNAPSHOT" \
       && compose exec -T db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-      -Fc --no-owner --no-acl > "$BACKUP_FILE"); then
-    rm -f "$BACKUP_FILE"
+      -Fc --no-owner --no-acl > "$SNAPSHOT"); then
+    rm -f "$SNAPSHOT"
     report_restore
     fail "Pre-upgrade backup failed (pg_dump). Aborting before the database was changed."
   fi
-  if [ ! -s "$BACKUP_FILE" ]; then
-    rm -f "$BACKUP_FILE"
+  if [ ! -s "$SNAPSHOT" ]; then
+    rm -f "$SNAPSHOT"
     report_restore
     fail "Pre-upgrade backup is empty. Aborting before the database was changed."
   fi
-  # Read the archive back end-to-end before trusting it as the rollback artifact
-  # (the same check backup.sh runs). A dump truncated by a disk that
-  # filled mid-write is non-empty and still passes `--list`, because the -Fc table
-  # of contents sits at the front — the damage is only visible once every data
-  # block is read. Do it here, while the pre-upgrade cluster is still intact and
-  # a re-dump is free; the next steps migrate the schema, after which this file is
-  # the only way back.
-  if ! compose exec -T db pg_restore -f /dev/null < "$BACKUP_FILE" >/dev/null 2>&1; then
-    rm -f "$BACKUP_FILE"
+  # A truncated dump can still pass --list because its table of contents
+  # sits at the front. Read every data block before applying migrations.
+  if ! compose exec -T db pg_restore -f /dev/null < "$SNAPSHOT" >/dev/null 2>&1; then
+    rm -f "$SNAPSHOT"
     report_restore
     fail "Pre-upgrade backup did not read back cleanly (truncated or corrupt). Aborting before the database was changed."
   fi
-  say "  backup OK ($(du -h "$BACKUP_FILE" 2>/dev/null | cut -f1) ) — restore with: scripts/restore.sh \"$BACKUP_FILE\""
+  say "  verified snapshot: $SNAPSHOT"
 fi
 say ""
 
-# From here on, a failure has (potentially) changed the schema, so every failure
-# path must print the rollback recipe. While the app is still
-# deliberately stopped, it must also put the previous release back — a failed
-# upgrade never leaves the instance down. Doing it in the trap covers every way
-# out, including a `set -e` abort nobody wrote a message for.
 print_rollback() {
   say ""
   say "=============================== ROLLBACK ==============================="
+  if [ "$EXTERNAL_DB" = 0 ]; then
+    say "Original database revision: $SOURCE_REVISION. A retry snapshot may contain later migrations."
+  fi
   # The project directory compose() passes, so these reach the same project
   # whatever directory the files in COMPOSE_FILE sit in.
   _rollback_compose="docker compose --project-directory $(shell_quote "$PROJECT_ROOT") $COMPOSE_FLAGS"
@@ -982,14 +1027,16 @@ print_rollback() {
   # new release's containers it finds and, through depends_on, its migrate
   # one-shot; either would migrate the restored data forward again. A backup
   # run during the restore would dump the upgraded database as the newest one.
-  say "2. Remove the new release's migrate, api, worker and backup containers:"
+  say "2. Confirm migrate has stopped in project $PROJECT before removing any containers:"
+  say "     $_rollback_compose ps -a migrate"
+  say "   Then remove the new release's migrate, api, worker and backup containers:"
   say "     $_rollback_compose rm -sf migrate api worker backup"
   if [ "$EXTERNAL_DB" = "1" ]; then
     say "3. Stop any other writer to the external database, then restore it from"
     say "   the backup you took before this upgrade."
   else
     say "3. Restore the pre-upgrade database dump:"
-    say "     scripts/restore.sh \"$BACKUP_FILE\""
+    say "     scripts/restore.sh $(shell_quote "$BACKUP_FILE")"
     say "   It restores into a new database and keeps the upgraded one as"
     say "   <db>_before_restore_<timestamp>, so it needs free disk for a second copy."
     say "   Drop the kept database with the command it prints once you are back up."
@@ -1002,29 +1049,30 @@ print_rollback() {
   else
     say "Note: 'alembic downgrade' is NOT a supported rollback — restore the dump."
   fi
+  if [ -f "$RECORD" ]; then
+    say "After verifying the upgrade or rollback, close it by archiving $RECORD (RUNBOOK.md section 10)."
+  fi
   say "======================================================================="
 }
 rollback_trap() {
   rc=$?
-  # `trap` holds one handler per signal, so this trap replaces common.sh's
-  # EXIT trap, which cleans up its env-snapshot directory (see the top of
-  # common.sh); this cleanup takes over that job too. It runs after $rc is
-  # captured, so it never clobbers the exit status being inspected below.
-  _env_snapshot_cleanup 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
-    if [ "$EXTERNAL_DB" = "1" ]; then
-      warn "Upgrade FAILED (exit $rc). No dump was taken of the external database."
-    else
-      warn "Upgrade FAILED (exit $rc). Your data is safe in $BACKUP_FILE."
-    fi
-    if [ "$APP_DOWN" = "1" ]; then
-      warn "Bringing the previous version back up so the app is not left stopped."
-      report_restore
-    fi
-    print_rollback
+    warn "Upgrade FAILED (exit $rc)."
+    case "$MIGRATION_STATE" in
+      before)
+        # Once the record is visible, resuming writes would make it stale.
+        if [ ! -e "$RECORD" ]; then report_restore; fi ;;
+      unknown)
+        warn "Migration outcome unknown. Keep api and worker stopped. The .env pin is unchanged."
+        status_hint ;;
+      failed) warn "Keep api and worker stopped until you finish the upgrade or restore the original database." ;;
+    esac
+    if [ "$MIGRATION_STATE" != unknown ]; then print_rollback; fi
   fi
+  cleanup_upgrade
 }
 trap rollback_trap EXIT
+trap 'exit 1' HUP INT TERM
 
 # The release's db/postgresql.conf needs the container recreated, not
 # restarted or reloaded: `git checkout` writes a new inode and a single-file
@@ -1060,55 +1108,35 @@ fi
 
 # --- Step 7: run migrations (fail-closed) BEFORE bringing the app up ---------
 say "Step 3/5: running database migrations (fail-closed)"
-# The prod compose migrate service is a one-shot. `up -d migrate` waits on db
-# health and runs alembic upgrade heads; it is fail-closed, so we trust its
-# exit code and use --exit-code-from to surface the result. api + worker are
-# stopped for the whole step, so a data migration sees the final state of the
-# old data: no application write can land behind a one-shot backfill that has
-# already passed the row.
-if ! compose up -d --no-deps migrate; then
-  fail "Migration step failed to start. $TARGET_VERSION was NOT started and the version pin in .env still reads ${PREVIOUS_VERSION}."
+# Publish the verified rollback target atomically before Docker can start
+# migration work. A pre-launch db recreate failure can still resume normal
+# writes, so it must not pin a snapshot that a future attempt would reuse.
+if [ "$RETRY" = 0 ]; then
+  _tmp_record="$(mktemp "$BACKUP_DIR/.rollback.XXXXXX")"
+  chmod 600 "$_tmp_record"
+  rollback_record > "$_tmp_record"
+  mv "$_tmp_record" "$RECORD"
 fi
-# Confirm the one-shot exited 0 before proceeding to the app.
-migrate_cid="$(compose ps -aq migrate 2>/dev/null | head -n 1)"
-if [ -n "$migrate_cid" ]; then
-  # Block until the one-shot actually exits, then read its code. `docker wait`
-  # prints the exit code when the container stops — there is NO arbitrary timeout,
-  # so a large/long-running migration is never falsely declared failed while it is
-  # still applying (which would otherwise tell the operator to restore over a live
-  # migration).
-  m_exit="$(docker wait "$migrate_cid" 2>/dev/null | head -n 1)"
-  [ -n "$m_exit" ] || m_exit="?"
-  if [ "$m_exit" != "0" ]; then
+say "  rollback record: $RECORD"
+# Even a failed launch command can mean the response was lost. Only a
+# successful wait with a single numeric exit status establishes completion.
+MIGRATION_STATE=unknown
+compose up -d --no-deps migrate || fail "Docker did not confirm the migration launch."
+migrate_cid="$(compose ps -aq migrate 2>/dev/null)" || migrate_cid=""
+case "$migrate_cid" in
+  ''|*[!0-9a-f]*) fail "Could not find the migrate one-shot container unambiguously after starting it." ;;
+esac
+m_exit="$(docker wait "$migrate_cid" 2>/dev/null)" || fail "Lost contact while waiting for migrate."
+case "$m_exit" in
+  0) MIGRATION_STATE=succeeded ;;
+  *[!0-9]*|'') fail "Docker returned no reliable migrate exit code." ;;
+  *)
+    MIGRATION_STATE=failed
     warn "migrate one-shot exit=$m_exit. Last 30 log lines:"
     compose logs --tail 30 migrate 2>&1 | sed 's/^/  /' >&2
-    fail "Migrations did NOT complete. The database may already hold part of ${TARGET_VERSION}'s migrations, and $TARGET_VERSION was NOT started. The version pin in .env still reads ${PREVIOUS_VERSION}."
-  fi
-else
-  # `compose up -d --no-deps migrate` just reported success starting this
-  # exact container, and `ps -aq` (unlike a bare `ps -q`) includes exited
-  # ones, so an empty migrate_cid here means something went wrong between
-  # that success and this lookup (a Docker-level race or daemon hiccup), not
-  # a normal "not created yet" state as with the db-image-staleness probes
-  # elsewhere in this file. Falling through to "migrations applied." would
-  # tell the operator, and the code below that commits the upgrade forward
-  # (unarming the rollback trap), that the schema is safe to build on with
-  # no evidence it ran.
-  fail "Could not find the migrate one-shot container after starting it — migrations may not have run. $TARGET_VERSION was NOT started and the version pin in .env still reads ${PREVIOUS_VERSION}."
-fi
+    fail "Migrations did NOT complete. The database may already hold part of ${TARGET_VERSION}'s migrations, and $TARGET_VERSION was NOT started. The version pin in .env still reads ${PREVIOUS_VERSION}." ;;
+esac
 say "  migrations applied."
-# Committed forward. The schema is the new release's, so the trap must not put
-# the previous release's containers back on top of it, and the rollback recipe
-# (restore the dump, then re-pin) becomes the only correct answer.
-#
-# This must be the first thing after the migration succeeds, ahead of anything
-# that can fail. Pinning .env below is fallible (an unwritable file, a full
-# disk), and under `set -e` that abort reaches the EXIT trap. With the flag
-# still armed, the trap would start ${PREVIOUS_VERSION} against a fully
-# migrated schema, the state this flag exists to prevent. The app is then left
-# stopped, which the printed rollback recipe covers; old code on a new schema
-# is the worse outcome.
-APP_DOWN=0
 say ""
 
 # --- Step 8: pin the new version, bring the app up, health gate --------------
@@ -1124,16 +1152,12 @@ say ""
 
 say "Step 5/5: starting GeoLens $TARGET_VERSION — the outage ends here"
 compose up -d || fail "compose up failed for $TARGET_VERSION."
-if ! wait_for_healthy; then
+if ! wait_for_healthy || ! writers_ready; then
   fail "GeoLens $TARGET_VERSION did not come up cleanly. See the failing service output above."
 fi
 
-# Success — defuse the failure trap and print the rollback recipe for reference.
-# Clearing the trap also removes common.sh's snapshot-cleanup trap (already
-# replaced by rollback_trap above), so clean up explicitly so the directory
-# does not leak for the rest of this successful run.
-_env_snapshot_cleanup 2>/dev/null || true
-trap - EXIT
+cleanup_upgrade
+trap - EXIT HUP INT TERM
 say ""
 say "GeoLens upgraded to $TARGET_VERSION and is healthy."
 say ""
