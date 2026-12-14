@@ -976,6 +976,27 @@ if [ "$RESTORE_RC" -ne 0 ]; then
     exit 1
 fi
 
+# A logical restore can reuse a table OID and renumber columns. Invalidate
+# bindings before the swap, including those that happen to compare equal.
+db_exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$NEW_DB" <<'EOSQL'
+SET search_path = pg_catalog;
+DO $retention$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = to_regclass('catalog.datasets')
+          AND attname = 'paused_retention' AND NOT attisdropped
+    ) THEN
+        UPDATE catalog.datasets
+        SET paused_retention = jsonb_build_object('column', retention_column, 'days', retention_days),
+            retention_column = NULL, retention_days = NULL, retention_table_oid = NULL,
+            retention_column_attnum = NULL, retention_column_type = NULL
+        WHERE retention_column IS NOT NULL;
+    END IF;
+END
+$retention$;
+EOSQL
+
 # Both renames commit together, so POSTGRES_DB always names one whole
 # database. A rename needs the database free of sessions: api and worker are
 # stopped, and anything else still connected (the backup service, a pooler, an

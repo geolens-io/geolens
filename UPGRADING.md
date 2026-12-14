@@ -481,6 +481,25 @@ no glibc arena cap. Remove it from `.env`. To keep a cap, set
 `.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
 that list after the base file, separated by a colon, or Compose ignores it.
 
+## Review paused row retention
+
+Before migration 0114, stop all workers. Older workers can delete rows by
+column name alone. Keep them stopped until you replace them, and wait until
+all API instances run the new version before saving retention settings.
+`scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0114 pauses every existing row retention policy. The old setting
+names a date column but cannot identify which table and column the owner
+chose. On each affected dataset, the owner or an admin can check the date
+column and days in **Retention**, then choose **Save** to resume or **Turn
+off** to discard the setting. Review the count of expired rows before
+confirming a save. Rows can accumulate while retention is paused.
+
+A managed replacement or previous-version restore carries an active policy
+forward when the new table keeps the column name and base type. A table or
+column replaced outside GeoLens requires a new save. For logical database
+restores, see [the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
+
 ## Accounts whose names differ only in case
 
 The 1.37 upgrade stops when two accounts have user names or emails that differ

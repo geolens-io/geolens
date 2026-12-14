@@ -53,7 +53,7 @@ interface RetentionCardProps {
 export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
   const { t, i18n } = useTranslation('dataset');
   const mutation = useSetDatasetRetention();
-  const current = dataset.retention ?? null;
+  const current = dataset.retention ?? dataset.paused_retention ?? null;
   const temporalColumns = useMemo(
     () => (dataset.column_info ?? []).filter(
       (column) => isTemporalType(column.type) && PLAIN_COLUMN_RE.test(column.name),
@@ -124,9 +124,11 @@ export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm" data-testid="retention-status">
-          {current
-            ? t('retention.statusOn', { count: current.days, column: current.column })
-            : t('retention.statusOff')}
+          {dataset.retention
+            ? t('retention.statusOn', { count: dataset.retention.days, column: dataset.retention.column })
+            : dataset.paused_retention
+              ? t('retention.statusPaused', { column: dataset.paused_retention.column })
+              : t('retention.statusOff')}
         </p>
         {!isFeatureDataset ? (
           <p className="text-sm text-muted-foreground">{t('retention.notFeatureDataset')}</p>

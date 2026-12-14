@@ -64,6 +64,25 @@ describe('RetentionCard', () => {
     );
   });
 
+  it('keeps a paused rule editable and previews deletions before resuming', async () => {
+    const user = userEvent.setup();
+    const setting = { column: 'seen_at', days: 7 };
+    vi.mocked(setDatasetRetention).mockResolvedValue({
+      retention: setting, rows_past_cutoff: 2, cutoff: '2026-10-10T12:00:00Z',
+    });
+    render(<RetentionCard dataset={feed({ retention: null, paused_retention: setting })} canEdit />);
+
+    expect(screen.getByTestId('retention-status')).toHaveTextContent(/paused.*seen_at/i);
+    expect(screen.getByLabelText('Days to keep')).toHaveValue(7);
+    expect(setDatasetRetention).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('2 rows are older');
+    expect(setDatasetRetention).toHaveBeenCalledTimes(1);
+    expect(setDatasetRetention).toHaveBeenCalledWith('ds-1', setting, { dryRun: true });
+    await user.click(screen.getByRole('button', { name: 'Delete and save' }));
+    await waitFor(() => expect(setDatasetRetention).toHaveBeenLastCalledWith('ds-1', setting, { dryRun: undefined }));
+  });
+
   it('offers only temporal columns whose names the API accepts', async () => {
     const user = userEvent.setup();
     render(

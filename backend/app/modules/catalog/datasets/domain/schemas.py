@@ -378,10 +378,8 @@ class DatasetRetention(BaseModel):
 
     column: str = Field(
         max_length=63,
-        description=(
-            "A date or timestamp column of the dataset's table. Rows where it "
-            "is null are kept."
-        ),
+        description="A date or timestamp column of the dataset's table. "
+        "Rows where it is null are kept.",
     )
     days: int = Field(ge=1, le=RETENTION_MAX_DAYS)
 
@@ -493,8 +491,10 @@ class DatasetResponse(BaseModel):
         ),
     )
     retention: DatasetRetention | None = Field(
-        default=None,
-        description="How long rows are kept; null keeps every row.",
+        default=None, description="How long rows are kept; null keeps every row."
+    )
+    paused_retention: DatasetRetention | None = Field(
+        default=None, description="Inactive setting awaiting owner or admin review."
     )
     original_srid: int | None = Field(
         default=None, description="EPSG SRID of the uploaded source file"

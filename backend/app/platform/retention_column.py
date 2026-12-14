@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -19,42 +20,101 @@ TEMPORAL_TYPES = frozenset(
 
 RETENTION_COLUMN_MISSING = "retention_column_missing"
 RETENTION_COLUMN_NOT_TEMPORAL = "retention_column_not_temporal"
+RETENTION_COLUMN_REPLACED = "retention_column_replaced"
+RETENTION_COLUMN_RETYPED = "retention_column_retyped"
 
 # A domain resolves to its base type through every level; a feature table's
 # column info resolves one level and spells a domain over a domain USER-DEFINED.
-_COLUMN_TYPE = text(
-    "WITH RECURSIVE base(oid, typtype, typbasetype) AS ("
-    "SELECT t.oid, t.typtype, t.typbasetype FROM pg_attribute a "
+# PostgreSQL gives a recreated column a new attnum within the same table.
+# Only the table OID distinguishes a replacement with an identical layout.
+_COLUMN_IDENTITY = text(
+    "WITH RECURSIVE base(oid, typtype, typbasetype, attnum, table_oid) AS ("
+    "SELECT t.oid, t.typtype, t.typbasetype, a.attnum, a.attrelid FROM pg_attribute a "
     "JOIN pg_type t ON t.oid = a.atttypid "
     "WHERE a.attrelid = to_regclass(format('%I.%I', "
     "CAST(:schema AS text), CAST(:table AS text))) "
     "AND a.attname = :column AND a.attnum > 0 AND NOT a.attisdropped "
-    "UNION ALL SELECT t.oid, t.typtype, t.typbasetype FROM pg_type t "
+    "UNION ALL SELECT t.oid, t.typtype, t.typbasetype, b.attnum, b.table_oid FROM pg_type t "
     "JOIN base b ON t.oid = b.typbasetype WHERE b.typtype = 'd') "
-    "SELECT oid::regtype::text FROM base WHERE typtype <> 'd'"
+    "SELECT table_oid, attnum, oid::regtype::text AS type_name "
+    "FROM base WHERE typtype <> 'd'"
 )
 
 
-async def column_base_type(
+@dataclass(frozen=True)
+class RetentionColumnIdentity:
+    """Physical table, column number within it, and resolved base type."""
+
+    table_oid: int
+    attnum: int
+    type_name: str
+
+
+async def column_identity(
     session: AsyncSession, *, schema: str, table: str, column: str
-) -> str | None:
-    """The base type of ``column`` in ``schema.table`` as it stands, None when absent."""
-    return await session.scalar(
-        _COLUMN_TYPE, {"schema": schema, "table": table, "column": column}
-    )
+) -> RetentionColumnIdentity | None:
+    """The identity of ``column`` in ``schema.table`` as it stands, None when absent."""
+    row = (
+        await session.execute(
+            _COLUMN_IDENTITY, {"schema": schema, "table": table, "column": column}
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return RetentionColumnIdentity(row.table_oid, row.attnum, row.type_name)
 
 
 def retention_column_loss(type_name: str | None) -> str | None:
-    """Why a column of base type ``type_name`` can't carry retention, or None when it can.
-
-    ``type_name`` is :func:`column_base_type`'s answer for the retention
-    column. The reason is the refusal code a save of that setting would get.
-    """
+    """Why a column of the given base type cannot carry retention, if applicable."""
     if type_name is None:
         return RETENTION_COLUMN_MISSING
     if type_name not in TEMPORAL_TYPES:
         return RETENTION_COLUMN_NOT_TEMPORAL
     return None
+
+
+def retention_identity_loss(
+    stored: RetentionColumnIdentity | None,
+    live: RetentionColumnIdentity | None,
+    *,
+    table_replaced: bool = False,
+) -> str | None:
+    """A managed swap can transfer a known setting to a column of the same type."""
+    loss = retention_column_loss(None if live is None else live.type_name)
+    if loss is not None or live is None:
+        return loss
+    if stored is None:
+        return "retention_column_unverified"
+    if not table_replaced:
+        if live.table_oid != stored.table_oid:
+            return "retention_table_replaced"
+        if live.attnum != stored.attnum:
+            return RETENTION_COLUMN_REPLACED
+    if live.type_name != stored.type_name:
+        return RETENTION_COLUMN_RETYPED
+    return None
+
+
+def stored_identity(dataset) -> RetentionColumnIdentity | None:
+    """Return no identity for settings written without a complete binding."""
+    oid = dataset.retention_table_oid
+    attnum = dataset.retention_column_attnum
+    type_name = dataset.retention_column_type
+    if oid is None or attnum is None or type_name is None:
+        return None
+    return RetentionColumnIdentity(oid, attnum, type_name)
+
+
+def paused_retention_values(column: str, days: int) -> dict:
+    """Keep the previous policy for review with no active deletion window."""
+    return {
+        "retention_column": None,
+        "retention_days": None,
+        "retention_table_oid": None,
+        "retention_column_attnum": None,
+        "retention_column_type": None,
+        "paused_retention": {"column": column, "days": days},
+    }
 
 
 def retention_cleared_event(
@@ -63,7 +123,7 @@ def retention_cleared_event(
     """The ``metadata.edit`` audit event for retention turned off without a user.
 
     ``column`` and ``days`` are the setting that was cleared, ``reason`` one of
-    the codes :func:`retention_column_loss` returns.
+    the codes :func:`retention_identity_loss` returns.
     """
     return AuditEvent(
         user_id=None,

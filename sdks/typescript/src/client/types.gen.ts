@@ -5044,6 +5044,10 @@ export type DatasetResponse = {
      */
     retention?: DatasetRetention | null;
     /**
+     * Inactive setting awaiting owner or admin review.
+     */
+    paused_retention?: DatasetRetention | null;
+    /**
      * Original Srid
      *
      * EPSG SRID of the uploaded source file

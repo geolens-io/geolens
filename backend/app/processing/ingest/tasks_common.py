@@ -1411,7 +1411,7 @@ async def _write_reupload_catalog(
 
     await record_live_version(session, dataset)
     schema_diff = await project(
-        session, dataset, measurement, field_labels=field_labels
+        session, dataset, measurement, field_labels=field_labels, table_replaced=True
     )
     await stamp_kept_versions(session, dataset, dataset.current_version)
 

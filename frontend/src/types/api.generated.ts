@@ -10521,6 +10521,8 @@ export interface components {
             tile_columns?: string[] | null;
             /** @description How long rows are kept; null keeps every row. */
             retention?: components["schemas"]["DatasetRetention"] | null;
+            /** @description Inactive setting awaiting owner or admin review. */
+            paused_retention?: components["schemas"]["DatasetRetention"] | null;
             /**
              * Original Srid
              * @description EPSG SRID of the uploaded source file

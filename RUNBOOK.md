@@ -606,8 +606,11 @@ restore-test instance its own storage, or keep its worker stopped.
    encoding and locale, tablespace, connection limit, comment, database grants,
    and `ALTER DATABASE` and `ALTER ROLE ... IN DATABASE` settings. Then it
    creates the required extensions and schemas there.
-5. Runs `pg_restore --clean --if-exists --no-owner` into that new database. The
-   database being replaced is not touched.
+5. Runs `pg_restore --clean --if-exists --no-owner` into that new database.
+   For dumps that include migration 0114, it pauses row retention there
+   before the swap. A logical restore can assign a table's old identifier
+   to another table and renumber columns. Earlier dumps get the same
+   protection when migration 0114 runs.
 6. Swaps the restored database in. It first checks that `<db>` is still the
    database it started from, by OID. If not, it renames nothing, drops its
    copy and leaves `<db>` to whatever now holds it. It closes any session still open on the original (the backup
@@ -673,6 +676,22 @@ not plain SQL, and will fail.
 > **If `catalog.tenants` has rows, `restore.sh` is not the whole recipe.**
 > Deployments with tenant isolation enabled follow the Cloud overlay's own
 > restore runbook instead of this section.
+
+If you restore a logical dump manually, run the following SQL as the database
+owner after migrating through 0114 and before starting the API or workers.
+Physical snapshots and point-in-time recovery preserve the identifiers
+and need no such step.
+
+```sql
+UPDATE catalog.datasets
+SET paused_retention = jsonb_build_object('column', retention_column, 'days', retention_days),
+    retention_column = NULL, retention_days = NULL, retention_table_oid = NULL,
+    retention_column_attnum = NULL, retention_column_type = NULL
+WHERE retention_column IS NOT NULL;
+```
+
+After a logical restore, [review paused row retention](UPGRADING.md#review-paused-row-retention)
+before resuming deletions.
 
 ### Role reconstruction after a fresh-cluster restore
 

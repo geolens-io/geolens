@@ -745,6 +745,36 @@ async def _save_retention_elsewhere(dataset_id: uuid.UUID) -> None:
         await editor.commit()
 
 
+async def _stamp_retention_elsewhere(dataset: Dataset) -> int:
+    """Commit retention on ``seen_at``, 30 days, stamped with its live identity.
+
+    Returns the stamped attnum.
+    """
+    async with db_module.async_session() as editor:
+        from app.platform.retention_column import column_identity
+
+        identity = await column_identity(
+            editor, schema="data", table=dataset.table_name, column="seen_at"
+        )
+        assert identity is not None
+        await editor.execute(
+            sa.text(
+                "UPDATE catalog.datasets SET retention_column = 'seen_at', "
+                "retention_days = 30, retention_column_attnum = :attnum, "
+                "retention_table_oid = :oid, retention_column_type = :type "
+                "WHERE id = :id"
+            ),
+            {
+                "id": dataset.id,
+                "attnum": identity.attnum,
+                "oid": identity.table_oid,
+                "type": identity.type_name,
+            },
+        )
+        await editor.commit()
+    return identity.attnum
+
+
 async def test_retention_saved_after_the_dataset_was_loaded_is_the_one_judged(
     test_db_session,
 ) -> None:
@@ -811,7 +841,8 @@ async def test_retention_on_a_column_added_after_the_measurement_is_kept(
                 f"ALTER TABLE data.{dataset.table_name} ADD COLUMN seen_at timestamptz"
             )
         )
-        await _save_retention_elsewhere(dataset.id)
+        await session.commit()
+        await _stamp_retention_elsewhere(dataset)
         await lock_catalog_rows(
             session,
             dataset_cls=Dataset,
@@ -1076,7 +1107,7 @@ async def test_a_measured_retype_to_another_temporal_type_keeps_retention(
             wkts=_POINTS,
             columns="name text, seen_at date",
         )
-        await _save_retention_elsewhere(dataset.id)
+        await _stamp_retention_elsewhere(dataset)
         dataset = await _reload(session, dataset.id)
 
         diff = await _measure_and_project(session, dataset, dataset.table_name)
@@ -1090,6 +1121,208 @@ async def test_a_measured_retype_to_another_temporal_type_keeps_retention(
         assert await _retention_audit(session, dataset.id) == []
     finally:
         await _drop_with_record(session, table, record_id)
+
+
+async def test_a_refresh_turns_retention_off_for_a_recreated_column(
+    test_db_session,
+) -> None:
+    """A column dropped and recreated under the same name and type is not the
+    stamped column, so a refresh clears the setting instead of inheriting it."""
+    session = test_db_session
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns="name text, seen_at timestamptz",
+        )
+        await _stamp_retention_elsewhere(dataset)
+        await session.execute(sa.text(f"ALTER TABLE data.{table} DROP COLUMN seen_at"))
+        await session.execute(
+            sa.text(f"ALTER TABLE data.{table} ADD COLUMN seen_at timestamptz")
+        )
+        await session.commit()
+        dataset = await _reload(session, dataset.id)
+
+        await _measure_and_project(session, dataset, dataset.table_name)
+
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (None, None)
+        assert (
+            projected.retention_column_attnum,
+            projected.retention_column_type,
+        ) == (None, None)
+        assert await _retention_audit(session, dataset.id) == [
+            {
+                "retention": None,
+                "retention_cleared": {
+                    "column": "seen_at",
+                    "days": 30,
+                    "reason": "retention_column_replaced",
+                },
+            }
+        ]
+    finally:
+        await _drop_with_record(session, table, record_id)
+
+
+async def test_a_refresh_keeps_retention_saved_on_a_recreated_column(
+    test_db_session,
+) -> None:
+    """Retention saved after a column was dropped and recreated is stamped
+    on the recreated column, so a refresh keeps it instead of judging it
+    against the column that was dropped."""
+    session = test_db_session
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns="name text, seen_at timestamptz",
+        )
+        await session.execute(sa.text(f"ALTER TABLE data.{table} DROP COLUMN seen_at"))
+        await session.execute(
+            sa.text(f"ALTER TABLE data.{table} ADD COLUMN seen_at timestamptz")
+        )
+        await session.commit()
+        stamped = await _stamp_retention_elsewhere(dataset)
+        dataset = await _reload(session, dataset.id)
+
+        await _measure_and_project(session, dataset, dataset.table_name)
+
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (
+            "seen_at",
+            30,
+        )
+        assert projected.retention_column_attnum == stamped
+        assert projected.retention_column_type == "timestamp with time zone"
+        assert await _retention_audit(session, dataset.id) == []
+    finally:
+        await _drop_with_record(session, table, record_id)
+
+
+async def test_a_replaced_table_restamps_retention_it_keeps(test_db_session) -> None:
+    """A publication that installed a new table restamps a surviving setting
+    on that table's column, whose attnum cannot match the old table's."""
+    session = test_db_session
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns="name text, seen_at timestamptz",
+        )
+        stamped = await _stamp_retention_elsewhere(dataset)
+        # The installed table's seen_at sits at a new attnum, as a swap's does.
+        await session.execute(sa.text(f"ALTER TABLE data.{table} DROP COLUMN seen_at"))
+        await session.execute(
+            sa.text(f"ALTER TABLE data.{table} ADD COLUMN seen_at timestamptz")
+        )
+        await session.commit()
+        dataset = await _reload(session, dataset.id)
+        measurement = await measure(
+            session, dataset, table=dataset.table_name, schema="data"
+        )
+        await lock_catalog_rows(
+            session,
+            dataset_cls=Dataset,
+            record_cls=Record,
+            dataset_id=dataset.id,
+            record_id=dataset.record_id,
+            lock_timeout=None,
+        )
+
+        await project(
+            session, dataset, measurement, field_labels=None, table_replaced=True
+        )
+        await session.commit()
+
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (
+            "seen_at",
+            30,
+        )
+        assert projected.retention_column_attnum != stamped
+        assert projected.retention_column_type == "timestamp with time zone"
+        assert await _retention_audit(session, dataset.id) == []
+    finally:
+        await _drop_with_record(session, table, record_id)
+
+
+async def test_a_stamped_nested_domain_column_keeps_retention(test_db_session) -> None:
+    """A domain over a domain over a timestamp resolves to the stamped base
+    type on the same attnum, so a refresh keeps retention on it."""
+    session = test_db_session
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": "timestamp with time zone"},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    inner, outer = f"data.{dataset.table_name}_d1", f"data.{dataset.table_name}_d2"
+    try:
+        await session.execute(sa.text(f"CREATE DOMAIN {inner} AS timestamptz"))
+        await session.execute(sa.text(f"CREATE DOMAIN {outer} AS {inner}"))
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns=f"name text, seen_at {outer}",
+        )
+        await _stamp_retention_elsewhere(dataset)
+        dataset = await _reload(session, dataset.id)
+
+        await _measure_and_project(session, dataset, dataset.table_name)
+
+        projected = await _reload(session, dataset.id)
+        assert (projected.retention_column, projected.retention_days) == (
+            "seen_at",
+            30,
+        )
+        assert await _retention_audit(session, dataset.id) == []
+    finally:
+        await _drop_with_record(session, table, record_id)
+        await session.execute(sa.text(f"DROP DOMAIN IF EXISTS {outer}, {inner}"))
+        await session.commit()
 
 
 async def test_a_staging_result_is_reused_rather_than_read_again(

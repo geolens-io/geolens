@@ -459,6 +459,28 @@ else
     bad "the printed drop command did not drop $KEPT: '$DROP_CMD'"
 fi
 
+# The first dump predates row retention. A newer dump must keep the policy
+# for the owner to review without activating it on the restored table.
+psql_db -d geolens <<'EOSQL'
+ALTER TABLE catalog.datasets ADD COLUMN retention_column text, ADD COLUMN retention_days int,
+    ADD COLUMN retention_table_oid bigint, ADD COLUMN retention_column_attnum int,
+    ADD COLUMN retention_column_type text, ADD COLUMN paused_retention jsonb;
+UPDATE catalog.datasets SET retention_column = 'seen_at', retention_days = 30,
+    retention_table_oid = 'data.features'::regclass::oid, retention_column_attnum = 4,
+    retention_column_type = 'date' WHERE id = 1;
+ALTER TABLE data.features ADD COLUMN seen_at date DEFAULT DATE '2001-01-01';
+EOSQL
+take_dump
+run_restore
+if [ "$RC" = "0" ] && [ "$(value geolens "SELECT retention_column IS NULL AND retention_days IS NULL
+        AND retention_table_oid IS NULL AND retention_column_attnum IS NULL AND retention_column_type IS NULL
+        AND paused_retention = jsonb_build_object('column', 'seen_at', 'days', 30)
+        FROM catalog.datasets WHERE id = 1;")" = t ] && [ "$(value geolens 'SELECT count(*) FROM data.features')" = 20 ]; then
+    ok "the restore pauses row retention and keeps the policy and rows"
+else
+    bad "the restore failed to pause row retention"; show_output
+fi
+
 # ============================================================================
 # 2. A pg_restore that fails partway leaves the original as it was.
 #    A CHECK constraint calls a function that reads a table loaded after the

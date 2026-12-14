@@ -8524,6 +8524,17 @@
             ],
             "description": "How long rows are kept; null keeps every row."
           },
+          "paused_retention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetRetention"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inactive setting awaiting owner or admin review."
+          },
           "original_srid": {
             "anyOf": [
               {

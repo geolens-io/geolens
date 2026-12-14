@@ -18,7 +18,11 @@ from app.modules.catalog.datasets.domain.models import Dataset, DatasetRelations
 from app.modules.catalog.features import retention
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
 from app.platform.refresh import verification as refresh_policy
-from app.platform.retention_column import retention_column_loss
+from app.platform.retention_column import (
+    RetentionColumnIdentity,
+    retention_column_loss,
+    retention_identity_loss,
+)
 from app.platform.storage.local import LocalStorageProvider
 from app.processing.ingest.catalog_projection import project
 from app.processing.ingest.tasks_reupload import reupload_file
@@ -401,6 +405,58 @@ def test_retention_survives_only_on_a_date_or_timestamp_base_type(
     assert retention_column_loss(type_name) == reason
 
 
+_STAMPED = RetentionColumnIdentity(
+    table_oid=123, attnum=7, type_name="timestamp with time zone"
+)
+
+
+@pytest.mark.parametrize(
+    ("stored", "live", "reason"),
+    [
+        (_STAMPED, _STAMPED, None),
+        (None, _STAMPED, "retention_column_unverified"),
+        (_STAMPED, None, "retention_column_missing"),
+        (None, None, "retention_column_missing"),
+        (
+            _STAMPED,
+            RetentionColumnIdentity(
+                table_oid=123, attnum=9, type_name="timestamp with time zone"
+            ),
+            "retention_column_replaced",
+        ),
+        (
+            _STAMPED,
+            RetentionColumnIdentity(table_oid=123, attnum=7, type_name="date"),
+            "retention_column_retyped",
+        ),
+        (
+            _STAMPED,
+            RetentionColumnIdentity(table_oid=123, attnum=7, type_name="text"),
+            "retention_column_not_temporal",
+        ),
+        (
+            _STAMPED,
+            RetentionColumnIdentity(table_oid=123, attnum=9, type_name="text"),
+            "retention_column_not_temporal",
+        ),
+    ],
+    ids=[
+        "same-column",
+        "unstamped",
+        "dropped",
+        "unstamped-dropped",
+        "recreated-same-type",
+        "retyped-temporal",
+        "retyped-text",
+        "recreated-text",
+    ],
+)
+def test_retention_identity_loss_judges_the_stamped_column(
+    stored, live, reason
+) -> None:
+    assert retention_identity_loss(stored, live) == reason
+
+
 async def _retention(session, dataset_id: uuid.UUID) -> tuple[str | None, int | None]:
     dataset = await _reload(session, dataset_id)
     return dataset.retention_column, dataset.retention_days
@@ -421,6 +477,16 @@ async def _row_count(session, table: str) -> int:
     # Release the read's lock: the cleanup drops the table from another session.
     await session.commit()
     return count
+
+
+async def _bind_retention(session, dataset, days):
+    identity = await retention.live_identity(session, dataset.table_name, "seen_at")
+    assert identity is not None
+    dataset.retention_column = "seen_at"
+    dataset.retention_days = days
+    dataset.retention_table_oid = identity.table_oid
+    dataset.retention_column_attnum = identity.attnum
+    dataset.retention_column_type = identity.type_name
 
 
 async def _registered_with_retention(
@@ -458,8 +524,7 @@ async def _registered_with_retention(
         source_format=None,
         source_filename=None,
     )
-    dataset.retention_column = "seen_at"
-    dataset.retention_days = 30
+    await _bind_retention(session, dataset, 30)
     restamp(
         dataset,
         SourceBinding.postgis(table, schema="data"),
@@ -674,8 +739,7 @@ async def _uploaded(
         column_info=_SEEN_COLUMNS if "seen_at" in columns else _SEEN_COLUMNS[:1],
     )
     if keep_days is not None:
-        dataset.retention_column = "seen_at"
-        dataset.retention_days = keep_days
+        await _bind_retention(session, dataset, keep_days)
     await session.commit()
     return SimpleNamespace(id=dataset.id, table_name=table)
 

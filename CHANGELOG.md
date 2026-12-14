@@ -29,6 +29,12 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Row retention pauses when PostgreSQL replaces a dataset's table or date
+  column outside GeoLens, even if the new column has the same name and type.
+  Migration 0114 and logical database restores also pause existing policies.
+  Dataset responses show the old setting to owners and admins in
+  `paused_retention` and return `retention: null` until someone saves it
+  again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission

@@ -256,7 +256,7 @@ class _RestorePreviousVersion:
             col["source_name"] = source_names.get(col["name"])
         # Restore keeps the current attribute metadata, titles and code labels alike.
         schema_diff = await catalog_projection.project(
-            session, dataset, self.measurement, field_labels=None
+            session, dataset, self.measurement, field_labels=None, table_replaced=True
         )
         # A replacement keeps a plain view as it keeps a table, so the
         # relation restored can be a view whose gid repeats.
