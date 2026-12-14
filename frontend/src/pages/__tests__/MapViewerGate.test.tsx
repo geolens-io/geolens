@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { act, fireEvent, render, screen } from '@/test/test-utils';
 import { render as renderRouter } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider, Route, Routes } from 'react-router';
 import { MapViewerGate } from '../MapViewerGate';
 import { useAuthStore } from '@/stores/auth-store';
@@ -277,7 +278,11 @@ describe('MapViewerGate', () => {
       { path: '/maps/:id', element: <MapViewerGate /> },
       { path: '/away', element: <p>Left the map</p> },
     ], { initialEntries: ['/maps/map-1'] });
-    renderRouter(<RouterProvider router={router} />);
+    renderRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Unsaved title' } });
     fireEvent.click(screen.getByText('Toggle layer'));
     return {
