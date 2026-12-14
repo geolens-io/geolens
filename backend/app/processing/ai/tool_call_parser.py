@@ -45,7 +45,26 @@ def _coerce_value(value: str) -> int | float | bool | str:
     return v
 
 
-def parse_xml_tool_calls(text: str) -> tuple[list[tuple[str, dict]], str]:
+def _outside_wrappers(text: str) -> str:
+    """Omit entire tool wrappers, even when the closing tag never arrived."""
+    parts = []
+    depth = start = 0
+    for tag in _TOOL_CALL_WRAPPER_RE.finditer(text):
+        if not depth:
+            parts.append(text[start : tag.start()])
+        if "/" in tag.group():
+            depth = max(0, depth - 1)
+        else:
+            depth += 1
+        start = tag.end()
+    if not depth:
+        parts.append(text[start:])
+    return "".join(parts)
+
+
+def parse_xml_tool_calls(
+    text: str, *, hide_wrapped_content: bool = False
+) -> tuple[list[tuple[str, dict]], str]:
     """Parse XML-like tool calls from LLM text output.
 
     Returns (tool_calls, cleaned_text) where:
@@ -55,10 +74,15 @@ def parse_xml_tool_calls(text: str) -> tuple[list[tuple[str, dict]], str]:
     Fast-path: if the text contains no ``<function`` marker, returns
     immediately without running any regex.
     """
-    # Fast path: skip the regex scan when there are no XML tool calls.
+    # Streamed explanations must hide unsupported formats such as raw
+    # JSON inside a wrapper. Parse supported functions from the original.
+    visible = (
+        _outside_wrappers(text)
+        if hide_wrapped_content
+        else _TOOL_CALL_WRAPPER_RE.sub("", text)
+    )
     if "<function" not in text.lower():
-        cleaned = _TOOL_CALL_WRAPPER_RE.sub("", text).strip()
-        return [], cleaned
+        return [], visible.strip()
 
     tool_calls: list[tuple[str, dict]] = []
 
@@ -74,6 +98,4 @@ def parse_xml_tool_calls(text: str) -> tuple[list[tuple[str, dict]], str]:
 
         tool_calls.append((fn_name, params))
 
-    cleaned = _FUNCTION_RE.sub("", text)
-    cleaned = _TOOL_CALL_WRAPPER_RE.sub("", cleaned).strip()
-    return tool_calls, cleaned
+    return tool_calls, _FUNCTION_RE.sub("", visible).strip()

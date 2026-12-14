@@ -498,3 +498,24 @@ async def test_sql_generation_refuses_a_truncated_claude_query(_claude, monkeypa
     sql = await sql_generator.generate_sql(SimpleNamespace(), "how many?", "-- ddl")
 
     assert sql.startswith("-- ERROR:")
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            '<tool_call>{"name":"query_data","arguments":{"question":"how many parks?"}}</tool_call>Done.',
+            "Before. Done.",
+        ),
+        ('<|tool_call|>{"args":3}<|/tool_call|>Done.', "Before. Done."),
+        ("<tool-call><fun", "Before."),
+        ("<tool_call><func", "Before."),
+        ("<tool_call>secret", "Before."),
+    ],
+)
+async def test_wrapped_tool_content_is_never_visible(monkeypatch, payload, expected):
+    chunks = _chat_chunks("Before. " + payload, "stop")
+    executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+    assert executed == []
+    assert [e["text"] for e in out if e["type"] == "token"] == [expected]
+    assert out[-1] == {"type": "done", "explanation": expected}

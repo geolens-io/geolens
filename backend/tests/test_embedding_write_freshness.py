@@ -514,16 +514,16 @@ async def test_backfill_rereads_raster_after_waiting_for_publish(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("cancel", ["never", "page", "final_progress", "cleanup"])
 async def test_force_cleanup_only_reclaims_unchanged_rows_after_a_complete_run(
     test_db_session, embedding_config, monkeypatch, cancel
 ):
     from sqlalchemy import event, insert, update
     from sqlalchemy.orm import with_loader_criteria
 
-    # Both inserts share a timestamp. The lower ID must be the still-stale
-    # row so cancellation actually tests an already observed empty record.
-    ids = sorted([uuid.uuid4() for _ in range(2)], reverse=True)
+    # All inserts share a timestamp. The two stale rows sort first so a
+    # cancellation between cleanup commits leaves the second row untouched.
+    ids = sorted([uuid.uuid4() for _ in range(3)], reverse=True)
     async with AsyncSession(
         bind=await test_db_session.connection(),
         join_transaction_mode="create_savepoint",
@@ -563,8 +563,19 @@ async def test_force_cleanup_only_reclaims_unchanged_rows_after_a_complete_run(
                 )
                 await session.commit()
 
+        @event.listens_for(session.sync_session, "after_commit")
+        def on_commit(_session):
+            if progress[-1] == (3, 3):
+                cleanup_commit.set()
+
+        cleanup_commit = asyncio.Event()
+
         async def running():
-            return not cancel or len(progress) == 1
+            if cancel == "page":
+                return len(progress) == 1
+            if cancel == "final_progress":
+                return progress[-1] != (3, 3)
+            return cancel != "cleanup" or not cleanup_commit.is_set()
 
         provider = AsyncMock(return_value=[_FRESH_VECTOR])
         monkeypatch.setattr(backfill_module, "generate_embeddings_batch", provider)
@@ -573,7 +584,11 @@ async def test_force_cleanup_only_reclaims_unchanged_rows_after_a_complete_run(
             session, force=True, on_progress=report, should_continue=running
         )
         assert provider.await_count == 1
-        assert result["skipped"] == (1 if cancel else 2)
-        assert progress == ([(0, 2), (1, 2)] if cancel else [(0, 2), (1, 2), (2, 2)])
+        completed = 1 if cancel == "page" else 3
+        assert result["skipped"] == completed
+        assert progress == [(i, 3) for i in range(completed + 1)]
         assert await _stored(session, ids[0]) == ["new"]
-        assert await _stored(session, ids[1]) == (["old"] if cancel else [])
+        assert await _stored(session, ids[1]) == ([] if cancel == "never" else ["old"])
+        assert await _stored(session, ids[2]) == (
+            [] if cancel in ("never", "cleanup") else ["old"]
+        )

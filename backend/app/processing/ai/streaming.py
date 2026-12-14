@@ -119,7 +119,7 @@ class _ChatRound:
 def _chat_text(text: str) -> tuple[list[tuple[str, dict]], str]:
     if "<" not in text:
         return [], text
-    calls, cleaned = parse_xml_tool_calls(text)
+    calls, cleaned = parse_xml_tool_calls(text, hide_wrapped_content=True)
     # A token limit can cut the last function short, before its closing
     # tag. Its arguments still belong to the tool, never the explanation.
     return calls, cleaned.partition("<function=")[0].rstrip()
@@ -319,6 +319,7 @@ async def _stream_anthropic_chat(
         pending_tool_starts: list[dict] = []
         await release_connection(session)
         timing = _ChatRound("anthropic", round_num + 1)
+        final_message = None
         try:
             async with asyncio.timeout(deadline - time.monotonic()):
                 # Claude 4.6+ rejects a non-default temperature.
@@ -330,6 +331,11 @@ async def _stream_anthropic_chat(
                     messages=messages,
                 ) as stream:
                     async for event in stream:
+                        if event.type == "message_stop":
+                            # The SDK already assembled the message. Waiting for
+                            # transport EOF here can lose both answer and usage.
+                            final_message = event.message
+                            break
                         if (
                             event.type == "content_block_start"
                             and getattr(event.content_block, "type", None) == "tool_use"
@@ -348,7 +354,8 @@ async def _stream_anthropic_chat(
                             and getattr(event.delta, "type", None) == "text_delta"
                         ):
                             timing.delta()
-                    final_message = await stream.get_final_message()
+                    else:
+                        final_message = await stream.get_final_message()
                     if final_message.usage:
                         usage = final_message.usage
                         total_input += usage.input_tokens
@@ -357,8 +364,10 @@ async def _stream_anthropic_chat(
                             user, model, (usage.input_tokens, usage.output_tokens)
                         )
         except TimeoutError:
-            yield _TIMEOUT_EVENT
-            return
+            # A stalled close cannot invalidate an already completed message.
+            if final_message is None:
+                yield _TIMEOUT_EVENT
+                return
 
         # A tool may follow the last text delta. Only the final message
         # identifies a text-only round. The SDK already assembled its text.
@@ -464,35 +473,41 @@ async def _read_openai_round(
     timing: _ChatRound,
     user: Identity,
     model: str,
+    deadline: float,
 ) -> tuple[Round, list[dict], int, int]:
     starts = []
-    result = Round()
+    result = None
     reported = False
     input_tokens = output_tokens = 0
     try:
-        async for delta in stream:
-            if isinstance(delta, Round):
-                result = delta
-            elif delta.usage is not None:
-                reported = True
-                input_tokens += delta.usage[0]
-                output_tokens += delta.usage[1]
-            elif delta.text:
-                timing.delta()
-            elif delta.tool_name:
-                timing.delta()
-                starts.append(
-                    {
-                        "type": "tool_start",
-                        "tool": delta.tool_name,
-                        "label": tool_label(delta.tool_name),
-                    }
-                )
+        async with asyncio.timeout(deadline - time.monotonic()):
+            async for delta in stream:
+                if isinstance(delta, Round):
+                    result = delta
+                elif delta.usage is not None:
+                    reported = True
+                    input_tokens += delta.usage[0]
+                    output_tokens += delta.usage[1]
+                elif delta.text:
+                    timing.delta()
+                elif delta.tool_name:
+                    timing.delta()
+                    starts.append(
+                        {
+                            "type": "tool_start",
+                            "tool": delta.tool_name,
+                            "label": tool_label(delta.tool_name),
+                        }
+                    )
+    except TimeoutError:
+        # Only closing the transport can time out after the final round.
+        if result is None:
+            raise
     finally:
         # A failed or interrupted response may already have reported usage.
         if reported:
             timing.account(user, model, (input_tokens, output_tokens))
-    return result, starts, input_tokens, output_tokens
+    return result or Round(), starts, input_tokens, output_tokens
 
 
 async def _stream_openai_chat(
@@ -579,10 +594,9 @@ async def _stream_openai_chat(
 
         timing = _ChatRound("openai", round_num + 1)
         try:
-            async with asyncio.timeout(deadline - time.monotonic()):
-                round_, pending_tool_starts, inputs, outputs = await _read_openai_round(
-                    conversation.stream(), timing, user, model
-                )
+            round_, pending_tool_starts, inputs, outputs = await _read_openai_round(
+                conversation.stream(), timing, user, model, deadline
+            )
         except TimeoutError:
             yield _TIMEOUT_EVENT
             return
@@ -590,7 +604,7 @@ async def _stream_openai_chat(
         total_input += inputs
         total_output += outputs
         finish_reason = round_.finish_reason
-        if pending_tool_starts or finish_reason == "tool_calls":
+        if pending_tool_starts or round_.tool_calls or finish_reason == "tool_calls":
             await timing.settle()
             for tool_start in pending_tool_starts:
                 yield timing.visible(tool_start)
@@ -643,8 +657,11 @@ async def _stream_openai_chat(
             )
             continue
 
-        # A round that stopped early can still hold a complete-looking XML
-        # call; only a finished round runs one.
+        # An interrupted native call's preamble can itself contain XML.
+        # Suppress it before parsing fallback calls or building the done event.
+        if pending_tool_starts or round_.tool_calls:
+            explanation_text = ""
+            break
         parsed_calls, explanation_text = _chat_text(round_.text)
         if parsed_calls and finish_reason == "stop":
             await timing.settle()
@@ -670,7 +687,7 @@ async def _stream_openai_chat(
             ):
                 yield evt
 
-        if explanation_text and not pending_tool_starts:
+        if explanation_text:
             yield timing.visible({"type": "token", "text": explanation_text})
         await timing.settle()
         break

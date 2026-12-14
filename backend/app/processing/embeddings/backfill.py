@@ -201,11 +201,15 @@ def _upsert_embeddings(rows: list[dict[str, Any]]):  # type: ignore[no-untyped-d
 
 
 async def _reclaim_observed_rows(
-    session: AsyncSession, record_orm: Any, pages: Candidates
+    session: AsyncSession, record_orm: Any, pages: Candidates, should_continue: Any
 ) -> int:
     """Recheck empty records under ordered locks before deleting observed versions."""
     removed = 0
     for chunk in pages.reclaimable(_BATCH_SIZE):
+        # The final progress report or a cleanup commit can overlap a
+        # cancellation that the worker queue failed to deliver.
+        if should_continue is not None and not await should_continue():
+            break
         ids = list({rid for rid, _ in chunk})
         await session.execute(
             select(record_orm.id)
@@ -636,9 +640,9 @@ async def backfill_embeddings(
         force: regenerate every record, replacing its vectors per batch
                inside the transaction that writes it; the table is never
                emptied up front.
-        should_continue: optional async callable polled once per batch
-               BEFORE its provider call; False stops the run at the
-               boundary.
+        should_continue: optional async callable polled before each
+               embedding batch and each force-cleanup chunk. False stops
+               the run at that boundary.
         on_progress: optional async callable ``(processed, total)``, called
                once before the first batch and once after each one, so an
                operator can watch a long run advance.
@@ -694,10 +698,6 @@ async def backfill_embeddings(
         # The gate above reads the cached flag, which can lag an admin switch.
         await _raise_if_ai_disabled(session, 0)
         await _preflight_embedding(session, pinned, pinned_column_dims)
-
-        # Deletion is per batch, inside the transaction that writes the
-        # replacements (`_replace_embeddings`), so an aborted run leaves a MIX
-        # that the fingerprint stamp keeps readable.
 
     async with snapshot_candidates(
         session, port, force=force, size=_BATCH_SIZE
@@ -873,10 +873,10 @@ async def _process_pages(
         await report_progress(processed_so_far, total)
 
     else:
-        # Only a finished force run reclaims stale rows. A cancelled run
-        # leaves the remainder, including records without text, untouched.
         if record_orm is not None and skipped:
-            removed = await _reclaim_observed_rows(session, record_orm, pages)
+            removed = await _reclaim_observed_rows(
+                session, record_orm, pages, should_continue
+            )
             logger.info(
                 "Backfill: dropped vectors for records with no embeddable content",
                 count=removed,

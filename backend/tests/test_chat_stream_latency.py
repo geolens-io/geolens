@@ -176,3 +176,110 @@ async def test_late_native_tool_never_exposes_text_at_the_round_limit(
     assert not any(e["type"] == "token" for e in events)
     assert events[-1] == {"type": "done", "explanation": ""}
     reply.write.assert_awaited_once()
+
+
+@pytest.mark.parametrize("style", ["anthropic", "responses", "chat_completions"])
+@pytest.mark.parametrize("stall", ["eof", "close", "disconnect"])
+async def test_terminal_event_finishes_before_transport_eof(monkeypatch, style, stall):
+    from app.processing.ai import openai_conversation
+    from tests.test_ai_truncated_replies import _chat_chunks, _responses_events
+
+    closing = asyncio.Event()
+    billed = asyncio.Event()
+    recorded = []
+    usage = SimpleNamespace(input_tokens=5, output_tokens=5)
+    if style == "anthropic":
+        message = SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="42 parks.")],
+            usage=usage,
+            stop_reason="end_turn",
+        )
+        events = [SimpleNamespace(type="message_stop", message=message)]
+    elif style == "responses":
+        events = _responses_events("42 parks.", "completed")
+    else:
+        events = _chat_chunks("42 parks.", "stop")
+        events.append(
+            SimpleNamespace(
+                choices=[], usage=SimpleNamespace(prompt_tokens=5, completion_tokens=5)
+            )
+        )
+
+    class Stream:
+        async def __aiter__(self):
+            for event in events:
+                yield event
+            await asyncio.Event().wait()
+
+        async def close(self):
+            closing.set()
+            if stall != "eof":
+                await asyncio.Event().wait()
+
+    @asynccontextmanager
+    async def anthropic_stream(**kwargs):
+        stream = Stream()
+        try:
+            yield stream
+        finally:
+            await stream.close()
+
+    async def account(**kwargs):
+        recorded.append((kwargs["input_tokens"], kwargs["output_tokens"]))
+        billed.set()
+
+    monkeypatch.setattr(
+        streaming, "_daily_token_budget", AsyncMock(return_value=(0, 0))
+    )
+    monkeypatch.setattr(streaming, "release_connection", AsyncMock())
+    monkeypatch.setattr(streaming, "record_token_usage", account)
+    monkeypatch.setattr(streaming, "MAX_STREAMING_WALL_CLOCK_SECONDS", 0.1)
+    adapter = streaming._stream_anthropic_chat
+    if style != "anthropic":
+        adapter = streaming._stream_openai_chat
+        monkeypatch.setattr(openai_conversation.settings, "openai_api_style", style)
+        factory = (
+            "create_response" if style == "responses" else "create_chat_completion"
+        )
+        monkeypatch.setattr(
+            openai_conversation, factory, AsyncMock(return_value=Stream())
+        )
+
+    async def collect():
+        return [
+            e
+            async for e in adapter(
+                "question",
+                "system",
+                AsyncMock(),
+                SimpleNamespace(id=uuid.uuid4()),
+                set(),
+                [],
+                model="offline",
+                client=SimpleNamespace(
+                    messages=SimpleNamespace(stream=anthropic_stream),
+                    responses=AsyncMock(),
+                    chat=AsyncMock(),
+                ),
+                port=SimpleNamespace(),
+            )
+        ]
+
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(collect())
+        try:
+            if stall == "disconnect":
+                await closing.wait()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                out = await task
+                assert out[0] == {"type": "token", "text": "42 parks."}
+                assert out[-1] == {"type": "done", "explanation": "42 parks."}
+            assert closing.is_set()
+            await billed.wait()
+            assert recorded == [(5, 5)]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

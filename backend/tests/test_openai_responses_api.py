@@ -688,8 +688,9 @@ async def test_a_response_without_a_final_answer_raises(monkeypatch, status):
         await _complete(monkeypatch, server, [])
 
 
-async def test_a_streamed_response_that_stopped_early_returns_its_partial_text(
-    monkeypatch,
+@pytest.mark.parametrize("with_tool", [False, True])
+async def test_incomplete_response_only_shows_text_without_a_native_tool(
+    monkeypatch, with_tool
 ):
     _patch_stream_io(monkeypatch, [])
     call = _call_item(args='{"sql": "DELETE"}', status="incomplete")
@@ -698,11 +699,17 @@ async def test_a_streamed_response_that_stopped_early_returns_its_partial_text(
         _Events(
             [
                 _event("response.output_text.delta", delta="There are"),
-                _event("response.output_item.added", item=call),
+                *(
+                    [_event("response.output_item.added", item=call)]
+                    if with_tool
+                    else []
+                ),
                 _event(
                     "response.incomplete",
                     response=_response(
-                        [partial, call], status="incomplete", reason="max_output_tokens"
+                        [partial, call] if with_tool else [partial],
+                        status="incomplete",
+                        reason="max_output_tokens",
                     ),
                 ),
             ]
@@ -722,7 +729,9 @@ async def test_a_streamed_response_that_stopped_early_returns_its_partial_text(
 
     assert executed == []
     assert len(server.calls) == 1
-    assert events[-1] == {"type": "done", "explanation": "There are"}
+    expected = "" if with_tool else "There are"
+    assert "".join(e["text"] for e in events if e["type"] == "token") == expected
+    assert events[-1] == {"type": "done", "explanation": expected}
 
 
 async def test_a_streamed_completed_event_without_a_final_answer_raises(monkeypatch):
