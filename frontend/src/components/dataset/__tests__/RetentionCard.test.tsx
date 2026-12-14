@@ -83,6 +83,36 @@ describe('RetentionCard', () => {
     await waitFor(() => expect(setDatasetRetention).toHaveBeenLastCalledWith('ds-1', setting, { dryRun: undefined, bindingToken: 'reviewed' }));
   });
 
+  it('previews only the saved domain column before resuming a paused rule', async () => {
+    const user = userEvent.setup();
+    const setting = { column: 'seen_at', days: 7 };
+    vi.mocked(setDatasetRetention).mockResolvedValue({
+      binding_token: 'reviewed', retention: setting, rows_past_cutoff: 0, cutoff: null,
+    });
+    render(
+      <RetentionCard
+        dataset={feed({
+          retention: null,
+          paused_retention: setting,
+          column_info: [
+            { name: 'seen_at', type: 'USER-DEFINED' },
+            { name: 'other', type: 'USER-DEFINED' },
+          ],
+        })}
+        canEdit
+      />,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Date column' }));
+    expect(screen.queryByRole('option', { name: 'other' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'seen_at' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(setDatasetRetention).toHaveBeenCalledWith('ds-1', setting, { dryRun: true });
+    await waitFor(() => expect(setDatasetRetention).toHaveBeenLastCalledWith(
+      'ds-1', setting, { dryRun: undefined, bindingToken: 'reviewed' },
+    ));
+  });
+
   it('offers only temporal columns whose names the API accepts', async () => {
     const user = userEvent.setup();
     render(

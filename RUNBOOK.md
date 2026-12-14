@@ -577,6 +577,13 @@ restore-test instance its own storage, or keep its worker stopped.
 
 ### Canonical restore entry point
 
+**Before restoring an upgraded installation**, copy `scripts/restore.sh` and
+`scripts/lib/common.sh` from the target release into the installation.
+`scripts/upgrade.sh` leaves the existing restore script in place. An older
+script can restart workers without pausing row retention after a logical
+restore. For dumps that include migration 0114, this can delete rows from
+a different table that inherited the saved table identifier.
+
 ```bash
 ./scripts/restore.sh <dump-file>
 ```
@@ -686,7 +693,7 @@ and need no such step.
 UPDATE catalog.datasets
 SET paused_retention = jsonb_build_object('column', retention_column, 'days', retention_days),
     retention_column = NULL, retention_days = NULL, retention_table_oid = NULL,
-    retention_column_attnum = NULL, retention_column_type = NULL
+    retention_column_attnum = NULL, retention_column_type = NULL, retention_confirmation_id = NULL
 WHERE retention_column IS NOT NULL;
 ```
 

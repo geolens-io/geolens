@@ -990,7 +990,7 @@ BEGIN
         UPDATE catalog.datasets
         SET paused_retention = jsonb_build_object('column', retention_column, 'days', retention_days),
             retention_column = NULL, retention_days = NULL, retention_table_oid = NULL,
-            retention_column_attnum = NULL, retention_column_type = NULL
+            retention_column_attnum = NULL, retention_column_type = NULL, retention_confirmation_id = NULL
         WHERE retention_column IS NOT NULL;
     END IF;
 END

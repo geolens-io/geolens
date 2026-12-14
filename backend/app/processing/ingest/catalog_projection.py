@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, text, update
+from sqlalchemy import func, select, text, update
 
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
@@ -45,6 +45,15 @@ class ProjectionRefused(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class MeasuredRetention:
+    """The active rule and its column while a refresh held the live table."""
+
+    column: str
+    confirmation_id: uuid.UUID | None
+    identity: RetentionColumnIdentity | None
+
+
+@dataclass(frozen=True, slots=True)
 class Measurement:
     """What one read of a feature table establishes about its dataset."""
 
@@ -59,6 +68,34 @@ class Measurement:
     geometry_type: str | None
     # None until the table is scored; project refuses an unscored measurement.
     quality_detail: dict | None
+    retention: MeasuredRetention | None = None
+
+
+async def _measure_retention(
+    session, dataset, table: str, schema: str
+) -> MeasuredRetention | None:
+    if table != getattr(dataset, "table_name", None):
+        return None
+    from app.platform.extensions import get_processing_port
+
+    # The caller can have loaded the dataset before a concurrent save.
+    Dataset = get_processing_port().get_dataset_orm_class()
+    rule = (
+        await session.execute(
+            select(Dataset.retention_column, Dataset.retention_confirmation_id).where(
+                Dataset.id == dataset.id, Dataset.retention_column.is_not(None)
+            )
+        )
+    ).one_or_none()
+    if rule is None:
+        return None
+    return MeasuredRetention(
+        rule.retention_column,
+        rule.retention_confirmation_id,
+        await column_identity(
+            session, schema=schema, table=table, column=rule.retention_column
+        ),
+    )
 
 
 async def measure(
@@ -114,6 +151,7 @@ async def measure(
             stored=stored.geometry_type,
         ),
         quality_detail=None,
+        retention=await _measure_retention(session, dataset, table, schema),
     )
     if not score:
         return measurement
@@ -164,7 +202,7 @@ async def project(
     measurement: Measurement,
     *,
     field_labels: dict | None,
-    table_replaced: bool = False,
+    outgoing_table: str | None = None,
 ) -> dict:
     """Write ``measurement`` onto ``dataset`` and its record; return the schema diff.
 
@@ -176,8 +214,8 @@ async def project(
     feature table, or an unscored measurement, is refused before anything is
     written. The tile column list loses every column the table no longer has,
     and a column that returns under a dropped name stays off it. A managed
-    swap (``table_replaced``) can transfer retention to the new table only
-    for the same column name and base type. Other replacements pause it.
+    swap can transfer retention from the locked ``outgoing_table`` only
+    if the original binding and the incoming name and base type match.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -204,13 +242,15 @@ async def project(
             "retention_table_oid",
             "retention_column_attnum",
             "retention_column_type",
+            "retention_confirmation_id",
+            "paused_retention",
         ],
     )
     diff = schema_diff(dataset, measurement)
     # Read before the assignments below: a query after them would flush the
     # dataset row early and split its one UPDATE in two.
     retention_lost, retention_stamp = await _lost_retention(
-        session, dataset, diff, table_replaced=table_replaced
+        session, dataset, diff, measurement.retention, outgoing_table
     )
     was_spatial = dataset.geometry_type is not None
 
@@ -238,6 +278,7 @@ async def project(
             "column": dataset.retention_column,
             "days": dataset.retention_days,
         }
+        dataset.retention_confirmation_id = None
         dataset.retention_table_oid = None
         dataset.retention_column = None
         dataset.retention_days = None
@@ -296,23 +337,38 @@ async def project(
 
 
 async def _lost_retention(
-    session: AsyncSession, dataset: Any, diff: dict, *, table_replaced: bool
+    session: AsyncSession,
+    dataset: Any,
+    diff: dict,
+    measured: MeasuredRetention | None,
+    outgoing_table: str | None,
 ) -> tuple[dict | None, RetentionColumnIdentity | None]:
     """Return a loss to audit or the identity of the surviving policy."""
     column = dataset.retention_column
     if column is None:
         return None, None
+    schema = tenant_data_schema(current_tenant_var.get())
     live = await column_identity(
-        session,
-        schema=tenant_data_schema(current_tenant_var.get()),
-        table=dataset.table_name,
-        column=column,
+        session, schema=schema, table=dataset.table_name, column=column
     )
+    outgoing = None
+    if outgoing_table is not None:
+        # RENAME preserves the OID and holds ACCESS EXCLUSIVE through projection.
+        outgoing = await column_identity(
+            session, schema=schema, table=outgoing_table, column=column
+        )
     stamp = stored_identity(dataset)
-    reason = retention_identity_loss(stamp, live, table_replaced=table_replaced)
-    # Preserve evidence of a missing or incompatible column even if the
-    # column returned after measurement. A newer save on the live column wins.
-    if reason is not None or table_replaced:
+    reason = retention_identity_loss(stamp, live, outgoing=outgoing)
+    # A column can change type twice without changing OID or attnum. Only
+    # a later confirmation can supersede what a live refresh observed.
+    if (
+        reason is None
+        and measured is not None
+        and measured.column == column
+        and measured.confirmation_id == dataset.retention_confirmation_id
+    ):
+        reason = retention_identity_loss(stamp, measured.identity)
+    if reason is not None:
         if any(gone["name"] == column for gone in diff.get("columns_removed") or ()):
             reason = RETENTION_COLUMN_MISSING
         elif any(

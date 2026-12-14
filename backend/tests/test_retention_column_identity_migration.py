@@ -26,7 +26,8 @@ async def _columns() -> list[str]:
         "SELECT column_name FROM information_schema.columns "
         "WHERE table_schema = 'catalog' AND table_name = 'datasets' "
         "AND (column_name LIKE 'retention_column_%' "
-        "OR column_name IN ('retention_table_oid', 'paused_retention')) ORDER BY column_name"
+        "OR column_name IN ('retention_table_oid', 'retention_confirmation_id', "
+        "'paused_retention')) ORDER BY column_name"
     )
     return [row[0] for row in rows]
 
@@ -65,6 +66,7 @@ async def test_migration_pauses_existing_policies_and_accepts_old_writers() -> N
             "paused_retention",
             "retention_column_attnum",
             "retention_column_type",
+            "retention_confirmation_id",
             "retention_table_oid",
         ]
         rows = await fresh_query(

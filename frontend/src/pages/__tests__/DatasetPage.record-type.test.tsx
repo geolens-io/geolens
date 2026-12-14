@@ -29,6 +29,7 @@ vi.mock('@/hooks/use-unsaved-guard', () => ({
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDataset: vi.fn(),
   useUpdateDataset: vi.fn(),
+  useSetDatasetRetention: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetTargetStatus: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useValidation: () => ({ data: { errors: [], warnings: [] } }),
   useDatasetVersions: () => ({ data: { versions: [], total: 0 }, isLoading: false }),
@@ -392,6 +393,38 @@ describe('DatasetPage actions by record type', () => {
     act(() => { useAuthStore.setState({ user: null, token: null, refreshToken: null, expiresAt: null }); });
     await renderAs('vector_dataset');
     expect(screen.queryByTestId('dataset-table-readout')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { role: 'viewer', owner: true, permitted: true, visible: true },
+    { role: 'viewer', owner: false, permitted: true, visible: false },
+    { role: 'editor', owner: true, permitted: false, visible: false },
+    { role: 'admin', owner: false, permitted: true, visible: true },
+  ])('gates paused retention for role=$role with owner=$owner and edit_metadata=$permitted', async ({
+    role, owner, permitted, visible,
+  }) => {
+    permissions.editMetadata = permitted;
+    act(() => {
+      useAuthStore.setState({ user: { ...OWNER, id: owner ? OWNER.id : 'other', roles: [role] } });
+    });
+    vi.mocked(useDataset).mockReturnValue({
+      data: {
+        ...makeDataset('vector_dataset'),
+        column_info: [{ name: 'seen_at', type: 'date' }],
+        paused_retention: { column: 'seen_at', days: 30 },
+      },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useDataset>);
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Structure' }));
+    await screen.findByTestId('structure-tab-stub');
+    if (visible) {
+      expect(screen.getByTestId('retention-status')).toHaveTextContent(/paused.*seen_at/i);
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    } else {
+      expect(screen.queryByTestId('retention-status')).not.toBeInTheDocument();
+    }
   });
 
   it('offers Add to map to a capable viewer who does not own the dataset', async () => {

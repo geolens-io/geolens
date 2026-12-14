@@ -587,7 +587,6 @@ class Dataset(Base):
     # Per-dataset tile cache TTL override (null = use global settings.tile_cache_ttl)
     tile_cache_ttl: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Per-dataset tile column allowlist.
     # NULL  -> per-zoom defaults (no attrs z<10, all attrs z>=10).
     # []    -> no attribute columns at any zoom (geometry-only tiles).
     # [...] -> admin-curated allowlist; only these columns flow into MVT.
@@ -597,6 +596,7 @@ class Dataset(Base):
 
     retention_column: Mapped[str | None] = mapped_column(String(63))
     retention_days: Mapped[int | None]
+    retention_confirmation_id: Mapped[uuid.UUID | None]
     retention_table_oid: Mapped[int | None] = mapped_column(BigInteger)
     retention_column_attnum: Mapped[int | None]
     retention_column_type: Mapped[str | None] = mapped_column(String(63))

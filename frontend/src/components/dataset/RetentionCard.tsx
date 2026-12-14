@@ -57,9 +57,13 @@ export function RetentionCard({ dataset, canEdit }: RetentionCardProps) {
   const current = dataset.retention ?? dataset.paused_retention ?? null;
   const temporalColumns = useMemo(
     () => (dataset.column_info ?? []).filter(
-      (column) => isTemporalType(column.type) && PLAIN_COLUMN_RE.test(column.name),
+      // Nested date domains appear as USER-DEFINED. Let the preview resolve the saved one.
+      (column) => PLAIN_COLUMN_RE.test(column.name) && (
+        isTemporalType(column.type)
+        || (column.name === current?.column && column.type.toLowerCase() === 'user-defined')
+      ),
     ),
-    [dataset.column_info],
+    [dataset.column_info, current?.column],
   );
   const savedColumn = current?.column ?? '';
   const savedDays = current ? String(current.days) : '';

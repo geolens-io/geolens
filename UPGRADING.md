@@ -490,16 +490,23 @@ all API instances run the new version before saving retention settings.
 
 Migration 0114 pauses every existing row retention policy. The old setting
 names a date column but cannot identify which table and column the owner
-chose. On each affected dataset, the owner or an admin can check the date
-column and days in **Retention**, then choose **Save** to resume or **Turn
-off** to discard the setting. Review the count of expired rows before
-confirming a save. Rows can accumulate while retention is paused.
+chose. On each affected dataset, an owner or admin with `edit_metadata`
+can check the date column and days under **Structure → Retention**, then
+choose **Save** to resume or **Turn off** to discard the setting. Review
+the count of expired rows before confirming a save. Rows can accumulate
+while retention is paused.
 
-A managed re-upload or refresh carries an active policy forward when the
-new table keeps the column name and base type. Restoring a previous version
-pauses retention because someone could have changed the archived table.
-Check the date column and save again after a restore or a table or column
-replacement outside GeoLens. For logical database restores, see
+A managed re-upload or refresh carries an active policy forward only if
+GeoLens can verify the outgoing column and the new table keeps its name
+and base type. A refresh that detects an incompatible column pauses the
+policy even if the old type returns before the refresh finishes. Restoring
+a previous version also pauses retention because someone could have changed
+the archived table. Check the date column and save again to resume.
+
+Before a logical database restore, replace `scripts/restore.sh` and
+`scripts/lib/common.sh` with the target release's copies.
+`scripts/upgrade.sh` leaves the old restore script in place. Older scripts
+can restart workers with retention still active. Follow
 [the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
 
 ## Accounts whose names differ only in case

@@ -36,12 +36,17 @@ async def swap_in(session, *, dataset, staging_table, measurement, **writes):
     from app.platform import catalog_locks
     from app.processing.ingest.publication import _take_catalog_rows
 
-    await _install_reupload_table(
+    outgoing = await _install_reupload_table(
         session, dataset=dataset, staging_table=staging_table, measurement=measurement
     )
     await _take_catalog_rows(session, _SWAP, dataset)
     written = await _write_reupload_catalog(
-        session, dataset=dataset, measurement=measurement, field_labels=None, **writes
+        session,
+        dataset=dataset,
+        measurement=measurement,
+        outgoing_table=outgoing,
+        field_labels=None,
+        **writes,
     )
     await catalog_locks.bump_tile_cache_version_on(session, dataset)
     return written

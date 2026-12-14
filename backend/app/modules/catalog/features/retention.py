@@ -30,7 +30,7 @@ from sqlalchemy import case, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.sqlstate import WRONG_OBJECT_TYPE, sqlstate
+from app.core.db.sqlstate import TABLE_ABSENT, WRONG_OBJECT_TYPE, sqlstate
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
 from app.core.record_types import capabilities
@@ -39,7 +39,7 @@ from app.modules.audit.service import AuditEvent, audit_emit_required
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.datasets.domain.schemas import DatasetRetention
 from app.modules.catalog.datasets.domain.service import get_dataset
-from app.modules.catalog.features.idempotency import current_table_oid, held_table_oid
+from app.modules.catalog.features.idempotency import held_table_oid
 from app.modules.catalog.features.service import refresh_dataset_metadata
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.catalog_locks import (
@@ -240,11 +240,7 @@ async def unsupported_table(
 
 
 async def hold_table_for_setting(session: AsyncSession, table_name: str) -> None:
-    """Hold the live table until commit so no foreign key, trigger or ALTER can
-    land between a save's checks and its commit. Raises ``CatalogLockConflict``.
-    """
-    if await current_table_oid(session, table_name) is None:
-        return
+    """Hold the table through preview or save, refusing a missing relation."""
     quoted = get_catalog_port().quote_table(table_name)
     try:
         await bounded_row_lock(
@@ -255,7 +251,7 @@ async def hold_table_for_setting(session: AsyncSession, table_name: str) -> None
             reset=False,
         )
     except DBAPIError as exc:
-        if sqlstate(exc) != WRONG_OBJECT_TYPE:
+        if sqlstate(exc) not in TABLE_ABSENT | {WRONG_OBJECT_TYPE}:
             raise
         await session.rollback()
         raise _unsupported_relation() from exc

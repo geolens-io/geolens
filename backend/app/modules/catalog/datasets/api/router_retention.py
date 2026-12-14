@@ -69,6 +69,18 @@ def _refused(exc: RetentionRefused) -> HTTPException:
     )
 
 
+def _preview_changed() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=refusal_detail(
+            RetentionRefused(
+                "The retention column or setting changed. Preview it again before saving.",
+                code="retention_preview_changed",
+            )
+        ),
+    )
+
+
 async def _hold_qualifying_table(db: AsyncSession, dataset: Dataset) -> None:
     """Refuse a relation that is no plain table, then hold the table to the end
     of the request, before any catalog row, the order feature writes use."""
@@ -82,7 +94,7 @@ async def _hold_qualifying_table(db: AsyncSession, dataset: Dataset) -> None:
 
 
 async def _locked_cutoff(
-    db: AsyncSession, dataset: Dataset, retention: DatasetRetention
+    db: AsyncSession, dataset: Dataset, retention: DatasetRetention, held_table: str
 ) -> tuple[datetime | date, RetentionColumnIdentity]:
     """Check the setting against the dataset as it stands under the locks.
 
@@ -97,6 +109,8 @@ async def _locked_cutoff(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
         )
+    if dataset.table_name != held_table:
+        raise _preview_changed()
     try:
         return await check_retention(db, dataset, retention)
     except RetentionRefused as exc:
@@ -143,12 +157,13 @@ async def set_dataset_retention(
     cutoff = None
     identity = None
     binding_token = None
+    held_table = dataset.table_name
     if retention is not None:
         await _hold_qualifying_table(db, dataset)
 
     if dry_run:
         if retention is not None:
-            cutoff, identity = await _locked_cutoff(db, dataset, retention)
+            cutoff, identity = await _locked_cutoff(db, dataset, retention, held_table)
             binding_token = _binding_token(dataset_id, retention, identity)
             rows_past_cutoff = await count_rows_past(
                 db, dataset.table_name, retention.column, cutoff
@@ -156,19 +171,11 @@ async def set_dataset_retention(
     else:
         await lock_dataset_rows_for_write(db, dataset)
         if retention is not None:
-            cutoff, identity = await _locked_cutoff(db, dataset, retention)
+            cutoff, identity = await _locked_cutoff(db, dataset, retention, held_table)
             if body.binding_token is not None and body.binding_token != _binding_token(
                 dataset_id, retention, identity
             ):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=refusal_detail(
-                        RetentionRefused(
-                            "The retention column or setting changed. Preview it again before saving.",
-                            code="retention_preview_changed",
-                        )
-                    ),
-                )
+                raise _preview_changed()
         # Assign every field explicitly because the loaded instance predates the lock.
         stored = await db.execute(
             update(Dataset)
@@ -177,6 +184,7 @@ async def set_dataset_retention(
                 retention_column=retention.column if retention else None,
                 retention_days=retention.days if retention else None,
                 paused_retention=None,
+                retention_confirmation_id=uuid.uuid4() if retention else None,
                 retention_table_oid=identity.table_oid if identity else None,
                 retention_column_attnum=identity.attnum if identity else None,
                 retention_column_type=identity.type_name if identity else None,

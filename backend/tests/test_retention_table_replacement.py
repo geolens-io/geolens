@@ -232,3 +232,30 @@ async def test_a_restore_pauses_retention_until_the_restored_column_is_confirmed
         assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
     finally:
         await _cleanup(session, dataset)
+
+
+async def test_a_reupload_pauses_a_rule_whose_outgoing_column_was_recreated(
+    client, admin_auth_header, test_db_session
+):
+    session = test_db_session
+    admin_id, dataset, _ = await _seed_with_retention(session)
+    try:
+        await session.execute(
+            text(f'ALTER TABLE data."{dataset.table_name}" DROP COLUMN seen_at')
+        )
+        await session.execute(
+            text(
+                f'ALTER TABLE data."{dataset.table_name}" ADD COLUMN seen_at timestamptz'
+            )
+        )
+        await session.commit()
+        await _reupload(session, dataset, admin_id)
+
+        now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        assert dataset.id not in await prune_expired_rows(now=now)
+        assert await _names(session, dataset.table_name) == ["Paris"]
+        detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+        assert detail.json()["retention"] is None
+        assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
+    finally:
+        await _cleanup(session, dataset)

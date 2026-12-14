@@ -2562,6 +2562,80 @@ class TestSetting:
             headers=headers,
         )
 
+    @pytest.mark.parametrize("dry_run", [True, False])
+    async def test_a_table_missing_at_lock_time_cannot_be_used_unlocked(
+        self, client, admin_auth_header, seed, test_db_session, monkeypatch, dry_run
+    ):
+        from app.modules.catalog.datasets.api import router_retention
+
+        dataset = await seed(
+            created_by=await get_user_id(test_db_session, "admin"), rows=[]
+        )
+        hold = router_retention.hold_table_for_setting
+        hidden = f"hidden_{uuid.uuid4().hex}"
+
+        async def temporarily_missing(session, table_name):
+            await _commit_elsewhere(
+                f"ALTER TABLE data.{table_name} RENAME TO {hidden}", {}
+            )
+            try:
+                await hold(session, table_name)
+            finally:
+                await _commit_elsewhere(
+                    f"ALTER TABLE data.{hidden} RENAME TO {table_name}", {}
+                )
+
+        monkeypatch.setattr(
+            router_retention, "hold_table_for_setting", temporarily_missing
+        )
+        response = await self._put(
+            client,
+            dataset.id,
+            {"retention": {"column": "seen_at", "days": 30}},
+            admin_auth_header,
+            dry_run=dry_run,
+        )
+        assert response.status_code == 422
+        assert _refusal_code(response) == "retention_unsupported_relation"
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    async def test_a_repointed_dataset_cannot_use_a_different_unlocked_table(
+        self, client, admin_auth_header, seed, test_db_session, monkeypatch, dry_run
+    ):
+        from app.modules.catalog.datasets.api import router_retention
+
+        dataset = await seed(
+            created_by=await get_user_id(test_db_session, "admin"), rows=[]
+        )
+        other = f"replacement_{uuid.uuid4().hex}"
+        await _commit_elsewhere(
+            f"CREATE TABLE data.{other} (LIKE data.{dataset.table_name})", {}
+        )
+        hold = router_retention.hold_table_for_setting
+
+        async def repoint_after_lock(session, table_name):
+            await hold(session, table_name)
+            await _commit_elsewhere(
+                "UPDATE catalog.datasets SET table_name = :table WHERE id = :id",
+                {"table": other, "id": dataset.id},
+            )
+
+        monkeypatch.setattr(
+            router_retention, "hold_table_for_setting", repoint_after_lock
+        )
+        try:
+            response = await self._put(
+                client,
+                dataset.id,
+                {"retention": {"column": "seen_at", "days": 30}},
+                admin_auth_header,
+                dry_run=dry_run,
+            )
+            assert response.status_code == 409
+            assert _refusal_code(response) == "retention_preview_changed"
+        finally:
+            await _commit_elsewhere(f"DROP TABLE data.{other}", {})
+
     async def test_a_save_does_not_count_rows_again(
         self, client: AsyncClient, admin_auth_header, seed, test_db_session, monkeypatch
     ):

@@ -31,8 +31,9 @@ and releases use semantic versioning.
 
 - Row retention pauses when PostgreSQL replaces a dataset's table or date
   column outside GeoLens, even if the new column has the same name and type.
-  Restoring a previous version or a logical database dump also pauses
-  retention, as does migration 0114.
+  Managed re-uploads verify the original column before transferring a rule.
+  Migration 0114, restoring a previous version and restoring a logical
+  database dump with the updated restore script also pause retention.
   Dataset responses show the old setting to owners and admins in
   `paused_retention` and return `retention: null` until someone saves it
   again. See [Upgrading](UPGRADING.md#review-paused-row-retention).

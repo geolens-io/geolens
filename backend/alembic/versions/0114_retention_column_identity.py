@@ -25,6 +25,7 @@ def upgrade() -> None:
     op.execute(_LOCK_TIMEOUT)
     op.execute(
         "ALTER TABLE catalog.datasets "
+        "ADD COLUMN retention_confirmation_id uuid, "
         "ADD COLUMN retention_table_oid bigint, "
         "ADD COLUMN retention_column_attnum integer, "
         "ADD COLUMN retention_column_type varchar(63), "
@@ -45,3 +46,4 @@ def downgrade() -> None:
     op.drop_column("datasets", "retention_column_type", schema="catalog")
     op.drop_column("datasets", "retention_column_attnum", schema="catalog")
     op.drop_column("datasets", "retention_table_oid", schema="catalog")
+    op.drop_column("datasets", "retention_confirmation_id", schema="catalog")

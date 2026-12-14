@@ -24,6 +24,7 @@ interface DetailPanelProps {
   canEditData?: boolean;
   /** Owner or admin: may list and revoke the dataset's write keys. Defaults to `canEdit`. */
   canManageKeys?: boolean;
+  canManageRetention?: boolean;
   capabilities: DatasetEditCapabilities;
   activeTab: string;
   onTabChange: (tab: string) => void;
@@ -50,6 +51,7 @@ export function DetailPanel(props: DetailPanelProps) {
     canEdit,
     canEditData = canEdit,
     canManageKeys = canEdit,
+    canManageRetention = false,
     capabilities,
     activeTab,
     onTabChange,
@@ -169,8 +171,7 @@ export function DetailPanel(props: DetailPanelProps) {
             capability={capabilities.theme_category}
             gatedByDeployment={canEdit && !canEditData}
           />
-          {/* An owner's setting, not a data edit, so the editing switch does not gate it. */}
-          <RetentionCard dataset={dataset} canEdit={canEdit} />
+          <RetentionCard dataset={dataset} canEdit={canManageRetention} />
         </TabsContent>
       )}
 

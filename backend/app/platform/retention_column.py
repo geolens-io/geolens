@@ -77,15 +77,15 @@ def retention_identity_loss(
     stored: RetentionColumnIdentity | None,
     live: RetentionColumnIdentity | None,
     *,
-    table_replaced: bool = False,
+    outgoing: RetentionColumnIdentity | None = None,
 ) -> str | None:
-    """A managed swap can transfer a known setting to a column of the same type."""
+    """Transfer a policy only from its verified outgoing column to the same base type."""
     loss = retention_column_loss(None if live is None else live.type_name)
     if loss is not None or live is None:
         return loss
     if stored is None:
         return "retention_column_unverified"
-    if not table_replaced:
+    if outgoing != stored:
         if live.table_oid != stored.table_oid:
             return "retention_table_replaced"
         if live.attnum != stored.attnum:
@@ -110,6 +110,7 @@ def paused_retention_values(column: str, days: int) -> dict:
     return {
         "retention_column": None,
         "retention_days": None,
+        "retention_confirmation_id": None,
         "retention_table_oid": None,
         "retention_column_attnum": None,
         "retention_column_type": None,

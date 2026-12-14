@@ -560,7 +560,7 @@ class _DatabaseRefresh(_LiveComparison):
     async def install(self, session, dataset) -> None:
         if self.unchanged:
             return
-        await _install_reupload_table(
+        self.outgoing_table = await _install_reupload_table(
             session,
             dataset=dataset,
             staging_table=self.staging_table,
@@ -589,6 +589,7 @@ class _DatabaseRefresh(_LiveComparison):
         source = self.table
         version, schema_diff = await _write_reupload_catalog(
             session,
+            outgoing_table=self.outgoing_table,
             dataset=dataset,
             measurement=self.measurement,
             user_id=self.user_id,
