@@ -18,7 +18,9 @@ from __future__ import annotations
 import ast
 import importlib
 import re
+import stat
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -2608,6 +2610,16 @@ def test_no_unjustified_broad_except_sites() -> None:
         )
 
 
+def _iter_app_files(path: Path) -> Iterator[Path]:
+    """Surface listing and metadata errors so a partial scan cannot pass."""
+    mode = path.lstat().st_mode
+    if stat.S_ISREG(mode):
+        yield path
+    elif stat.S_ISDIR(mode) and path.name != "__pycache__":
+        for child in sorted(path.iterdir()):
+            yield from _iter_app_files(child)
+
+
 def test_every_parse_qsl_call_bounds_its_field_count() -> None:
     """Runtime query-string parsing must bound field count.
 
@@ -2618,9 +2630,7 @@ def test_every_parse_qsl_call_bounds_its_field_count() -> None:
     # The container runs this guard against a source tree without a Git index.
     pattern = re.compile(r"parse_qsl?\(")
     lines: list[str] = []
-    for path in sorted(_backend_path("app").rglob("*")):
-        if not path.is_file(follow_symlinks=False):
-            continue
+    for path in _iter_app_files(_backend_path("app")):
         data = path.read_bytes()
         if b"\0" in data or b"parse_qs" not in data:
             continue
