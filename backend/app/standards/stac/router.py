@@ -1494,12 +1494,13 @@ def _build_search_links(
     intersects: str | dict | None = None,
     post: bool = False,
 ) -> list[StacLink]:
-    """Build pagination and navigation links for STAC search results.
-
-    A POST search whose GET link would be longer than
-    ``_STAC_GET_LINK_MAX_CHARS`` gets a POST link instead, whose ``body``
-    repeats the request with that page's offset.
-    """
+    """Use POST when a GET link would lose a list element or exceed the URL bound."""
+    needs_body = any(
+        not item or "," in item
+        for values in (ids, collections)
+        if isinstance(values, list)
+        for item in values
+    )
     search_href = f"{stac_api_url}/search"
     filters: dict = {
         "bbox": bbox,
@@ -1521,10 +1522,8 @@ def _build_search_links(
 
     def page_link(rel: str, page_offset: int) -> StacLink:
         href = _stac_page_url(search_href, page_offset, limit, params)
-        if post and len(href) > _STAC_GET_LINK_MAX_CHARS:
-            # The full body rather than a token with `merge: true`: a client
-            # that ignores `merge` would otherwise page through unfiltered
-            # results.
+        if post and (needs_body or len(href) > _STAC_GET_LINK_MAX_CHARS):
+            # A client ignoring `merge` still needs the complete filter.
             return StacLink(
                 rel=rel,
                 href=search_href,

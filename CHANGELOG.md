@@ -45,11 +45,13 @@ and releases use semantic versioning.
   match more than 20,000 rows. The MCP `get_features` tool labels estimates
   from older servers as `numberMatchedEstimate`. REST and OGC feature totals
   reflect changes made directly to registered tables and views.
-- OGC feature pages respect `limit` when several rows share an ID. Follow
-  `next` to read each matching row once. Sources without a unique ID use
-  offsets, so the next page can start within a group of matching IDs.
+- REST and OGC feature pages skip rows with null IDs and respect `limit`
+  when several rows share an ID. Sources without a unique ID use offsets.
+  OGC reads each page from a view once, even when it streams large rows
+  in separate batches.
 - REST feature links keep the page size, filters and `include_geometry=false`.
-  Empty STAC searches now keep invalid item IDs in the `self` link.
+  STAC search links preserve invalid IDs. A POST search keeps its request
+  body when an ID is empty or contains a comma.
 
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,

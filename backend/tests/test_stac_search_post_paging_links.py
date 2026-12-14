@@ -173,3 +173,24 @@ def test_post_search_link_switches_to_post_past_the_get_length_bound():
     assert over_bound.method == "POST"
     assert over_bound.href == "https://api.example/stac/search"
     assert over_bound.body == {"ids": over_ids, "limit": 1, "offset": 1}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["empty", "comma"])
+async def test_post_search_self_keeps_indivisible_ids(
+    client: AsyncClient, test_db_session: AsyncSession, case: str
+):
+    visible, _ = await _two_rasters(test_db_session)
+    ids = [""] if case == "empty" else [f"bad,{visible}"]
+    request = {"ids": ids, "limit": 7}
+    response = await client.post("/stac/search", json=request)
+    assert response.status_code == 200
+    assert response.json()["features"] == []
+    link = _link(response.json(), "self")
+    replay = await client.request(
+        link.get("method", "GET"), _path(link["href"]), json=link.get("body")
+    )
+    assert replay.status_code == 200
+    assert replay.json()["features"] == []
+    assert link["method"] == "POST"
+    assert link["body"] == {**request, "offset": 0}

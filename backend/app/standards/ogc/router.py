@@ -1,4 +1,5 @@
 import uuid
+from functools import partial
 from urllib.parse import urlencode
 
 import structlog
@@ -803,13 +804,10 @@ async def get_collection_items(
         10,
         ge=1,
         description=(
-            "Page size for bulk GeoJSON export. The maximum is an "
-            "admin-configurable ceiling (default 5000; Network settings tab, "
-            "`ogc_items_max_page_size`) rather than the 200 used by offset-paged "
-            "list endpoints, because this route pages via the constant-time "
-            "`after_gid` keyset cursor. Per OGC API Features Core "
-            "/req/core/fc-limit-response-1(C) a value above the ceiling is "
-            "clamped to it, not rejected."
+            "Maximum features per page. Values above the admin-configured "
+            "ceiling (`ogc_items_max_page_size`, default 5000) are clamped. "
+            "Keyset pagination avoids scanning skipped rows on indexed unique "
+            "ids. Sorting and counting matches can still require a full scan."
         ),
     ),
     offset: int = Query(
@@ -1159,24 +1157,15 @@ async def get_collection_items(
                 status_code=status.HTTP_304_NOT_MODIFIED, headers=validators
             )
         batches = feature_batches(page.rows, STREAM_BATCH_BYTES)
-        batch_offset = page.row_offset
-
-        async def read_batch(ids):
-            nonlocal batch_offset
-            features = await read_features_json(
-                db,
-                table_name,
-                ids,
-                has_geometry=has_geometry,
-                include_geometry=include_geometry,
-                in_given_order=bool(sort),
-                where=page.where,
-                row_offset=batch_offset,
-            )
-            if batch_offset is not None:
-                batch_offset += len(ids)
-            return features
-
+        read_batch = partial(
+            read_features_json,
+            db,
+            table_name,
+            has_geometry=has_geometry,
+            include_geometry=include_geometry,
+            in_given_order=bool(sort),
+            use_cursor=not unique_ids,
+        )
         first_batch = await read_batch(batches[0] if batches else [])
     except ValueError as exc:
         # An unparseable property-filter value is rejected before

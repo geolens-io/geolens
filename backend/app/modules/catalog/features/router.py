@@ -114,6 +114,7 @@ from app.modules.catalog.features.service import (
     insert_feature,
     insert_features,
     lock_catalog_rows_for_write,
+    lock_if_feature_ids_unique,
     number_matched_headers,
     parse_bbox,
     refresh_dataset_metadata,
@@ -891,8 +892,6 @@ async def list_features(
 
     await check_dataset_access(db, dataset, dataset_id, user)
 
-    # Raster/VRT datasets have no feature table. The ProgrammingError->503
-    # catch below stays a backstop for missing tables on other datasets.
     if not capabilities(dataset.record.record_type).feature_table:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -902,15 +901,12 @@ async def list_features(
             ),
         )
 
-    parsed_bbox: list[float] | None = None
-    if bbox is not None:
-        try:
-            parsed_bbox = parse_bbox(bbox)
-        except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid bbox: {e}",
-            )
+    try:
+        parsed_bbox = parse_bbox(bbox) if bbox is not None else None
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid bbox: {e}"
+        )
 
     reserved_params = {"limit", "offset", "bbox", "include_geometry", "api_key"}
     column_names = {col["name"] for col in (dataset.column_info or [])}
@@ -920,20 +916,27 @@ async def list_features(
         if key not in reserved_params and key in column_names
     }
 
-    has_geometry = dataset.geometry_type is not None
-
     managed = geolens_owns_table(
         dataset.source_format, dataset.record.record_type, dataset.origin_ref
     )
     try:
+        unique_ids = await lock_if_feature_ids_unique(
+            db, dataset.table_name, read_only=True
+        )
+        if unique_ids is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Dataset table is unavailable",
+            )
         page = await get_features(
             db,
             dataset.table_name,
+            unique_ids=unique_ids,
             limit=limit,
             offset=offset,
             bbox=parsed_bbox,
             property_filters=property_filters if property_filters else None,
-            has_geometry=has_geometry,
+            has_geometry=dataset.geometry_type is not None,
             allowed_columns=column_names,
             include_geometry=include_geometry,
             cached_feature_count=dataset.feature_count if managed else None,
@@ -946,11 +949,8 @@ async def list_features(
             detail=str(e),
         )
     except DBAPIError as exc:
-        # A type-shaped sqlstate with a property filter active is the filter
-        # value, not an outage, and a retryable 503 would loop the client.
-        # Catches DBAPIError because asyncpg reports a value it can't encode
-        # as a bare DBAPIError with SQLSTATE 22000, neither Programming nor
-        # OperationalError. An unrecognized state stays a 500.
+        # asyncpg reports bad filter values as DBAPIError even when no
+        # narrower exception applies. Retrying them as outages would loop.
         if property_filters and is_caller_type_fault(exc):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

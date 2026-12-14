@@ -242,11 +242,10 @@ def sync_detailed(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
         offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
             feature id use offsets. Follow the `next` link to use keyset pagination where available.
             Default: 0.
@@ -354,11 +353,10 @@ def sync(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
         offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
             feature id use offsets. Follow the `next` link to use keyset pagination where available.
             Default: 0.
@@ -460,11 +458,10 @@ async def asyncio_detailed(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
         offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
             feature id use offsets. Follow the `next` link to use keyset pagination where available.
             Default: 0.
@@ -570,11 +567,10 @@ async def asyncio(
 
     Args:
         dataset_id (UUID):
-        limit (int | Unset): Page size for bulk GeoJSON export. The maximum is an admin-
-            configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`)
-            rather than the 200 used by offset-paged list endpoints, because this route pages via the
-            constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-
-            response-1(C) a value above the ceiling is clamped to it, not rejected. Default: 10.
+        limit (int | Unset): Maximum features per page. Values above the admin-configured ceiling
+            (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning
+            skipped rows on indexed unique ids. Sorting and counting matches can still require a full
+            scan. Default: 10.
         offset (int | Unset): Rows to skip. Sorted pages and sources without a guaranteed unique
             feature id use offsets. Follow the `next` link to use keyset pagination where available.
             Default: 0.

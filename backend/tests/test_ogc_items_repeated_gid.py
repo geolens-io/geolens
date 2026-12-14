@@ -67,15 +67,24 @@ async def _uncatalog(session, record_id) -> None:
     await session.commit()
 
 
-async def _shared_gid_view(session, kind: str, rows, *, wide=False):
+async def _shared_gid_view(session, kind: str, rows, *, repeats=0, volatile=False):
     """A dataset over a *kind* of view whose ``gid`` is each row's shared gid."""
     base = await _base_table(session, rows)
     view = f"{base}_v"
-    extra = ", repeat(name, 550000) AS details" if wide else ""
+    extra = f", repeat(name, {repeats}) AS details" if repeats else ""
+    # Successive pairs receive ranks (0, 1), (1, 0), (0, 1), ... within
+    # one transaction, so rereading a sorted view reverses the siblings.
+    rank = (
+        "set_config('geolens.view_call', (coalesce(nullif(current_setting("
+        "'geolens.view_call', true), ''), '0')::int + 1)::text, true)::int "
+        "% 4 / 2 AS rank, "
+        if volatile
+        else ""
+    )
     await session.execute(
         text(
             f"CREATE {kind} data.{view} AS "  # noqa: S608
-            f"SELECT shared_gid AS gid, geom, geom_4326, name, cat{extra} FROM data.{base}"
+            f"SELECT shared_gid AS gid, {rank}geom, geom_4326, name, cat{extra} FROM data.{base}"
         )
     )
     dataset = await _cataloged(session, view, _COLUMNS, len(rows))
@@ -297,7 +306,9 @@ async def test_repeated_feature_pages_respect_limit_and_cover_each_row_once(
 async def test_repeated_wide_features_cross_the_batch_budget_once(
     client: AsyncClient, test_db_session, kind
 ):
-    async for dataset in _shared_gid_view(test_db_session, kind, _ROWS[:2], wide=True):
+    async for dataset in _shared_gid_view(
+        test_db_session, kind, _ROWS[:2], repeats=550_000
+    ):
         data = await _items(client, dataset, limit=2)
         assert data["numberReturned"] == data["numberMatched"] == 2
         assert sorted(_names(data)) == ["Alpha", "Beta"]
@@ -343,3 +354,66 @@ async def test_rest_feature_links_preserve_filters_and_geometry(
         assert _names(data) == [name]
         assert data["numberMatched"] == 3
         assert data["features"][0]["geometry"] is None
+
+
+async def test_volatile_siblings_are_read_once_across_stream_batches(
+    client: AsyncClient, test_db_session
+):
+    async for dataset in _shared_gid_view(
+        test_db_session, "VIEW", _ROWS[:2], repeats=1_000_000, volatile=True
+    ):
+        scans = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if dataset.table_name in statement and "ORDER BY" in statement:
+                scans.append(statement)
+
+        engine = db_module.engine.sync_engine
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            response = await client.get(
+                f"/collections/{dataset.id}/items",
+                params={"limit": 2, "include_geometry": "false"},
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        assert response.status_code == 200
+        data = response.json()
+        assert sorted(_names(data)) == ["Alpha", "Beta"]
+        assert response.headers["cache-control"] == "no-store"
+        assert data["numberReturned"] == data["numberMatched"] == 2
+        assert all(f["geometry"] is None for f in data["features"])
+        assert len(scans) == 1
+
+
+async def test_rest_view_links_match_ogc_for_repeated_and_null_ids(
+    client: AsyncClient, admin_auth_header, null_gid: Dataset
+):
+    ogc = await _items(client, null_gid)
+    path = f"/datasets/{null_gid.id}/features/"
+    complete = await client.get(path, headers=admin_auth_header)
+    assert complete.status_code == 200
+    assert complete.json()["features"] == ogc["features"]
+    response = await client.get(
+        path,
+        params={"limit": 1},
+        headers=admin_auth_header,
+    )
+    seen = []
+    for _ in range(2):
+        assert response.status_code == 200
+        page = response.json()
+        assert page["numberReturned"] == len(_names(page)) == 1
+        assert page["numberMatched"] == ogc["numberMatched"] == 2
+        links = {
+            link["rel"]: link["href"].replace("http://test/api", "")
+            for link in page["links"]
+        }
+        replay = await client.get(links["self"], headers=admin_auth_header)
+        assert replay.json()["features"] == page["features"]
+        seen.extend(_names(page))
+        if "next" not in links:
+            break
+        response = await client.get(links["next"], headers=admin_auth_header)
+    assert _next(page) is None
+    assert sorted(seen) == sorted(_names(ogc)) == ["Alpha", "Beta"]
