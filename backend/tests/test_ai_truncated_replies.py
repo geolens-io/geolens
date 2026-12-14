@@ -212,6 +212,28 @@ async def test_a_streamed_xml_call_in_a_truncated_round_never_runs(
     assert all(e.get("text", "") in ("", "Querying.") for e in out)
 
 
+@pytest.mark.parametrize(
+    "marker", ["<function=", "<tool_call>", "<tool-call>", "<|TOOL_CALL|>"]
+)
+async def test_truncated_tool_marker_stays_out_of_both_text_events(monkeypatch, marker):
+    prose = "Area < 2 and height <limit."
+    for end in range(1, len(marker)):
+        chunks = _chat_chunks(prose + " " + marker[:end], "length")
+        executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+        assert executed == []
+        assert [e["text"] for e in out if e["type"] == "token"] == [prose]
+        assert out[-1] == {"type": "done", "explanation": prose}
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"), [("Area < 2", "length"), ("Use the symbol <", "stop")]
+)
+async def test_ordinary_less_than_survives_in_chat(monkeypatch, text, reason):
+    _, out = await _stream(monkeypatch, "chat_completions", _chat_chunks(text, reason))
+    assert out[0] == {"type": "token", "text": text}
+    assert out[-1] == {"type": "done", "explanation": text}
+
+
 async def test_xml_cut_off_inside_a_parameter_stays_out_of_chat(monkeypatch):
     chunks = _chat_chunks("Querying. <tool_call><fun", None)
     chunks += _chat_chunks("ction=query_data><parameter=question>how many", "length")

@@ -33,7 +33,7 @@ def reply(monkeypatch, request):
     monkeypatch.setattr(streaming, "release_connection", AsyncMock())
 
     tool = SimpleNamespace(type="tool_use", name="query_data", input={}, id="first")
-    options = SimpleNamespace(tool=False)
+    options = SimpleNamespace(tool=False, unfinished=False)
 
     async def parts():
         yield "There are "
@@ -59,7 +59,9 @@ def reply(monkeypatch, request):
             return SimpleNamespace(
                 content=blocks,
                 usage=SimpleNamespace(input_tokens=20, output_tokens=4),
-                stop_reason="tool_use" if options.tool else "end_turn",
+                stop_reason=None
+                if options.unfinished
+                else ("tool_use" if options.tool else "end_turn"),
             )
 
     @asynccontextmanager
@@ -75,7 +77,10 @@ def reply(monkeypatch, request):
             yield Round(text="There are 42 parks.", finish_reason="tool_calls")
             return
         yield StreamDelta(usage=(20, 4))
-        yield Round(text="There are 42 parks.", finish_reason="stop")
+        yield Round(
+            text="There are 42 parks.",
+            finish_reason=None if options.unfinished else "stop",
+        )
 
     monkeypatch.setattr(
         streaming,
@@ -136,6 +141,39 @@ async def test_answer_is_coalesced_and_billing_survives_disconnect(reply, discon
         reply.released.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await reply.events.aclose()
+
+
+async def test_eof_without_a_stop_reason_hides_the_snapshot_and_bills_once(
+    reply, monkeypatch
+):
+    reply.options.unfinished = True
+    reply.tail.set()
+    provider = SimpleNamespace(stream_chat_events=lambda **kwargs: reply.events)
+    monkeypatch.setattr(streaming, "get_ai_provider", lambda _: provider)
+    monkeypatch.setattr(
+        streaming, "resolve_provider", AsyncMock(return_value=("offline", "model", {}))
+    )
+    events = streaming.stream_chat_edit(
+        AsyncMock(),
+        SimpleNamespace(),
+        set(),
+        "hello",
+        [],
+        system_prompt_override="system",
+        port=SimpleNamespace(),
+    )
+    try:
+        assert (await asyncio.wait_for(anext(events), timeout=2))["type"] == "error"
+        await events.aclose()
+        reply.released.set()
+        await asyncio.wait_for(reply.billed.wait(), timeout=2)
+        reply.write.assert_awaited_once()
+        assert reply.write.await_args.kwargs["input_tokens"] == 20
+        assert reply.write.await_args.kwargs["output_tokens"] == 4
+    finally:
+        reply.released.set()
+        await events.aclose()
         await reply.events.aclose()
 
 

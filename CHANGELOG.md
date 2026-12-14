@@ -72,7 +72,9 @@ and releases use semantic versioning.
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
 - Map and dataset chat now send a completed answer in one event while token
-  accounting finishes. The 90-second deadline also stops a stalled provider.
+  accounting finishes. If the provider disconnects before reporting how the
+  reply ended, chat shows an error. The 90-second deadline also stops a stalled
+  provider.
 - Embedding backfills load up to 128 records at a time with the built-in
   catalog and read raster metadata in batches. Progress includes records
   skipped because they have no text.

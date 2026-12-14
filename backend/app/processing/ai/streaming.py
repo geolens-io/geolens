@@ -148,13 +148,29 @@ class _ChatRound:
             await asyncio.shield(self.write)
 
 
-def _chat_text(text: str) -> tuple[list[tuple[str, dict]], str]:
+def _chat_text(text: str, *, truncated: bool) -> tuple[list[tuple[str, dict]], str]:
     if "<" not in text:
         return [], text
     calls, cleaned = parse_xml_tool_calls(text, hide_wrapped_content=True)
     # A token limit can cut the last function short, before its closing
     # tag. Its arguments still belong to the tool, never the explanation.
-    return calls, cleaned.partition("<function=")[0].rstrip()
+    cleaned = cleaned.partition("<function=")[0].rstrip()
+    if truncated:
+        # A token limit can split even the opening tag. Keep ordinary
+        # comparisons intact and match only a suffix of the visible text.
+        prefix, bracket, tail = cleaned.rpartition("<")
+        if bracket and any(
+            marker.startswith(tail.lower())
+            for marker in (
+                "function=",
+                "tool_call>",
+                "tool-call>",
+                "|tool_call|>",
+                "|tool-call|>",
+            )
+        ):
+            cleaned = prefix.rstrip()
+    return calls, cleaned
 
 
 async def _daily_token_budget(session: AsyncSession, user: Identity) -> tuple[int, int]:
@@ -405,6 +421,10 @@ async def _stream_anthropic_chat(
                 yield _TIMEOUT_EVENT
                 return
 
+        # The SDK can return a partial snapshot on EOF without message_stop.
+        if not final_message.stop_reason:
+            raise RuntimeError("Anthropic chat stream ended without a stop reason")
+
         # A tool may follow the last text delta. Only the final message
         # identifies a text-only round. The SDK already assembled its text.
         explanation = ""
@@ -414,7 +434,9 @@ async def _stream_anthropic_chat(
                     block.text
                     for block in final_message.content
                     if block.type == "text"
-                )
+                ),
+                truncated=final_message.stop_reason
+                not in ("end_turn", "stop_sequence"),
             )
             if explanation:
                 yield timing.visible({"type": "token", "text": explanation})
@@ -644,6 +666,8 @@ async def _stream_openai_chat(
         total_input += inputs
         total_output += outputs
         finish_reason = round_.finish_reason
+        if not finish_reason:
+            raise RuntimeError("OpenAI chat stream ended without a finish reason")
         if pending_tool_starts or round_.tool_calls or finish_reason == "tool_calls":
             await timing.settle()
             for tool_start in pending_tool_starts:
@@ -702,7 +726,9 @@ async def _stream_openai_chat(
         if pending_tool_starts or round_.tool_calls:
             explanation_text = ""
             break
-        parsed_calls, explanation_text = _chat_text(round_.text)
+        parsed_calls, explanation_text = _chat_text(
+            round_.text, truncated=finish_reason != "stop"
+        )
         if parsed_calls and finish_reason == "stop":
             await timing.settle()
             for fn_name, _ in parsed_calls:
