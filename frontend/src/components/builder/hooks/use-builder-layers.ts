@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { hashKey, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient, type Query, type QueryCache, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { toFitBounds } from '@/lib/bbox';
@@ -110,6 +110,22 @@ function loadedSaveFields(mapData: MapResponse): SavedMapFields {
   };
 }
 
+// Activity disconnects the editor while hidden, but a fetch can still
+// finish and reuse the cached dashboard. Keep its version with the query.
+const trackedCaches = new WeakSet<QueryCache>();
+const fetchedVersions = new WeakMap<Query, number>();
+
+function trackMapReads(cache: QueryCache) {
+  if (trackedCaches.has(cache)) return;
+  trackedCaches.add(cache);
+  cache.subscribe((event) => {
+    // A manual patch such as a sharing change also bumps dataUpdateCount.
+    if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+    if (event.query.queryKey[0] !== queryKeys.maps.detailRoot[0]) return;
+    fetchedVersions.set(event.query, event.query.state.dataUpdateCount);
+  });
+}
+
 const detailDataVersion = (queryClient: QueryClient, id: string | undefined): number =>
   queryClient.getQueryState(queryKeys.maps.detail(id))?.dataUpdateCount ?? 0;
 
@@ -131,9 +147,12 @@ function withoutPendingRemovals(layers: MapLayerResponse[], pending: Set<string>
   return pending.size === 0 ? layers : pruneEmptyFolderGroups(layers.filter((l) => !pending.has(l.id)));
 }
 
-function saveFieldsDiffer(before: MapResponse | undefined, after: MapResponse): boolean {
+function saveFieldsDiffer(before: MapResponse | undefined, after: MapResponse, dashboardRefreshed: boolean): boolean {
   if (!before) return true;
-  return SAVE_FIELDS.some((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+  return SAVE_FIELDS.some((field) => {
+    if (field === 'dashboard_config' && dashboardRefreshed) return false;
+    return JSON.stringify(before[field]) !== JSON.stringify(after[field]);
+  });
 }
 
 export function useBuilderLayers(
@@ -281,24 +300,19 @@ export function useBuilderLayers(
   // save succeeded, failed or half-failed.
   const saveFenceRef = useRef(new Map<string, number | null>());
   const queryClient = useQueryClient();
-  // The detail query's data version as of its last fetch, counting a refetch
-  // whose data is unchanged. A manual cache write, such as a sharing change
-  // merging audience fields, bumps the version too but refreshes nothing the
-  // fence waits for, so it doesn't count.
-  const fetchedVersionRef = useRef(new Map<string, number>());
+  const cache = queryClient.getQueryCache();
+  const detailHash = hashKey(queryKeys.maps.detail(mapId));
   const detailVersion = useSyncExternalStore(
-    useCallback(
-      (onChange) =>
-        queryClient.getQueryCache().subscribe((event) => {
-          if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
-          const id = event.query.queryKey[1];
-          if (typeof id !== 'string' || event.query.queryHash !== hashKey(queryKeys.maps.detail(id))) return;
-          fetchedVersionRef.current.set(id, event.query.state.dataUpdateCount);
-          onChange();
-        }),
-      [queryClient],
-    ),
-    () => (mapId ? fetchedVersionRef.current.get(mapId) ?? 0 : 0),
+    useCallback((onChange) => {
+      trackMapReads(cache);
+      return cache.subscribe((event) => {
+        if (event.type === 'updated' && event.query.queryHash === detailHash) onChange();
+      });
+    }, [cache, detailHash]),
+    () => {
+      const query = cache.get(detailHash);
+      return query ? fetchedVersions.get(query) ?? 0 : 0;
+    },
   );
   const countReads = useCallback(() => detailDataVersion(queryClient, mapId), [queryClient, mapId]);
   const readDashboard = useCallback(() => {
@@ -540,15 +554,15 @@ export function useBuilderLayers(
     savedLayerBaselineRef.current = hydrated.layers;
     // A dirty map keeps its edits; only the clean check learns the saved layers.
     if (hasUnsavedChanges) return;
-    // The edits now start from this version, so writes name it. Taken as
-    // given, never compared: a transaction that started first can commit last
-    // with an earlier timestamp. Not when another session changed a field Save
-    // writes: this sync refreshes only the layers, so Save would send the old
-    // value under the new version; keeping the old version gets it refused.
+    // A post-save read also refreshes the clean dashboard. If another
+    // field Save writes changed without being reloaded, keep the old
+    // version so the server refuses a write based on stale values.
+    const dashboardRefreshed = fenceLifted && !dashboardEdited;
     if (
       mapData &&
       !sameMapVersion(mapData.updated_at, adoptedUpdatedAtRef.current) &&
-      (sameMapVersion(mapData.updated_at, mapWriteVersion(mapData.id)) || !saveFieldsDiffer(adoptedDetailRef.current, mapData))
+      (sameMapVersion(mapData.updated_at, mapWriteVersion(mapData.id)) ||
+        !saveFieldsDiffer(adoptedDetailRef.current, mapData, dashboardRefreshed))
     ) {
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
@@ -563,7 +577,7 @@ export function useBuilderLayers(
       ...hydrated.groupMeta,
       ...((mapData as { group_meta?: Record<string, { expanded: boolean }> } | undefined)?.group_meta ?? {}),
     });
-  }, [apiLayers, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced, visit]);
+  }, [apiLayers, dashboardEdited, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced, visit]);
 
   useEffect(() => {
     for (const finish of visit.pending.splice(0)) finish();

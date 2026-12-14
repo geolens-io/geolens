@@ -1,5 +1,5 @@
 import { Activity, useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import { act, render, screen, waitFor } from '@/test/test-utils';
 import { makeBuilderLayer, makeBuilderMap } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
@@ -105,9 +105,17 @@ it.each(['single', 'bulk', 'partial', 'renamed', 'newly created', 'refreshed'])(
   },
 );
 
-it.each(['before the PUT', 'after the PUT', 'after resuming'])(
-  'keeps the acknowledged dashboard when the hidden editor receives an old read %s',
-  async (arrival) => {
+it.each([
+  ['before the PUT', 'Remote', 'same'],
+  ['after the PUT', 'Remote', 'same'],
+  ['after resuming', 'Remote', 'same'],
+  ['before the PUT', 'A', 'same'],
+  ['after the PUT', 'Original', 'same'],
+  ['after resuming', 'Original', 'same'],
+  ['before the PUT', 'A', 'changed'],
+])(
+  'keeps the dashboard through an old read %s and adopts a hidden refresh to %s (%s map name)',
+  async (arrival, refreshedTitle, mapName) => {
     const layer = makeBuilderLayer({
       id: '0b7d2f4e-3c1a-4e8b-9f6d-5a2c7e1b9d34',
       dataset_record_type: 'vector_dataset',
@@ -127,6 +135,7 @@ it.each(['before the PUT', 'after the PUT', 'after resuming'])(
     const initial = entry('Original', 0);
     const a = entry('A', 1);
     const b = entry('B', 2);
+    const bottom = entry('B', 3, 'bottom');
     let finishRead!: (map: MapResponse) => void;
     let finishPut!: (response: Response) => void;
     let finishRefresh!: (map: MapResponse) => void;
@@ -139,12 +148,14 @@ it.each(['before the PUT', 'after the PUT', 'after resuming'])(
       if (init.method !== 'PUT') throw new Error('Unexpected request');
       puts.push(JSON.parse(String(init.body)));
       if (puts.length === 2) return putB;
-      return Response.json(puts.length === 1 ? a : entry('B', 3, 'bottom'));
+      return Response.json(puts.length === 1 ? a : bottom);
     }));
 
     let layers!: ReturnType<typeof useBuilderLayers>;
     let save!: ReturnType<typeof useBuilderSave>;
+    let client!: QueryClient;
     function Editor() {
+      const queryClient = useQueryClient();
       const { data } = useQuery({
         queryKey: queryKeys.maps.detail(initial.id),
         queryFn: read,
@@ -153,7 +164,7 @@ it.each(['before the PUT', 'after the PUT', 'after resuming'])(
         gcTime: Infinity,
       });
       const { state, actions } = useEditor(data);
-      useEffect(() => { layers = state; save = actions; });
+      useEffect(() => { layers = state; save = actions; client = queryClient; });
       return <output>{state.dashboard.widgets[0]?.title}</output>;
     }
     const gate = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Editor /></Activity>;
@@ -189,10 +200,31 @@ it.each(['before the PUT', 'after the PUT', 'after resuming'])(
       expected_updated_at: b.updated_at,
       dashboard_config: { panel: 'bottom', widgets: [{ title: 'B' }] },
     });
-    // A fetch started after the save can contain another editor's changes.
+    // Updating sharing in the cache leaves the dashboard unread.
     rerender(gate('hidden'));
-    await act(async () => finishRefresh(entry('Remote', 4)));
+    act(() => {
+      client.setQueryData<MapResponse>(queryKeys.maps.detail(initial.id), (old) => old && { ...old, visibility: 'public' });
+    });
     rerender(gate('visible'));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Remote'));
+    expect(layers.dashboard).toMatchObject({ panel: 'bottom', widgets: [{ title: 'B' }] });
+
+    // A later fetch can restore the exact dashboard still in the cache.
+    rerender(gate('hidden'));
+    const refreshed = entry(refreshedTitle, 4);
+    if (mapName === 'changed') refreshed.name = 'Another name';
+    await act(async () => finishRefresh(refreshed));
+    rerender(gate('visible'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(refreshedTitle));
+    expect(layers.dashboard.panel).toBe('right');
+    expect(layers.dashboardEdited).toBe(false);
+    expect(layers.hasUnsavedChanges).toBe(false);
+
+    act(() => layers.handleDashboardChange({ ...layers.dashboard, panel: 'bottom' }));
+    await act(() => save.handleSave());
+    expect(puts[3]).toMatchObject({
+      // A name the editor never loaded must still cause a conflict.
+      expected_updated_at: mapName === 'changed' ? bottom.updated_at : refreshed.updated_at,
+      dashboard_config: { panel: 'bottom', widgets: [{ title: refreshedTitle }] },
+    });
   },
 );
