@@ -9,6 +9,14 @@
 repos:
   - repo: local
     hooks:
+      - id: no-environment-files
+        name: Block local environment files
+        language: fail
+        entry: Remove these environment files from the Git index before committing.
+        files: '(?i)(?:^|/)(?:\.env(?:\.[^/]*)?|[^/]*\.env)\Z'
+        exclude: '^\.env(?:\.test)?\.example\Z'
+        types: []
+
       - id: ssrf-safe-client
         name: "SSRF Rule 2 — httpx.AsyncClient(follow_redirects=True) outside platform/security.py"
         description: >
