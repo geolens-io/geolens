@@ -1,6 +1,6 @@
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router';
-import { fireEvent, render, screen } from '@/test/test-utils';
+import { fireEvent, render, screen, waitFor } from '@/test/test-utils';
 import { useSearchStore } from '@/stores/search-store';
 import { SearchBar } from '../SearchBar';
 
@@ -63,11 +63,20 @@ it('clears stale options while debouncing and announces empty and failed searche
   search.mockResolvedValueOnce({ features: [] });
   await user.type(input, 'x');
   expectClosed(input);
-  expect(await screen.findByText('No results found')).toHaveAttribute('role', 'status');
+  const status = screen.getByRole('status');
+  await waitFor(() => expect(status).toHaveTextContent('Searching...'));
+  await waitFor(() => expect(status).toHaveTextContent('No search suggestions found'));
+  expect(status).toBeInTheDocument();
+  expectClosed(input);
+  search.mockResolvedValueOnce({ features: [] });
+  await user.type(input, 'y');
+  await waitFor(() => expect(status).toHaveTextContent('Searching...'));
+  await waitFor(() => expect(status).toHaveTextContent('No search suggestions found'));
+  expect(status).toBeInTheDocument();
   expectClosed(input);
   search.mockRejectedValueOnce(new Error('offline'));
-  await user.type(input, 'y');
-  await screen.findByText('Failed to load results');
+  await user.type(input, 'z');
+  await waitFor(() => expect(status).toHaveTextContent('Failed to load results'));
   expectClosed(input);
   await user.keyboard('{Escape}');
   expect(screen.queryByText('Failed to load results')).toBeNull();

@@ -2,10 +2,12 @@
 // or a tab left open across a deploy), its hashed /assets/ script/CSS 404 and the app
 // renders blank/unstyled with no recovery. Reload once so the no-cache shell
 // revalidates to the current build. External file, not inline — the page
-// ships a strict script-src 'self' CSP. Keep the latch key +
-// window in sync with src/lib/stale-asset-reload.ts (the same guard for
-// lazy route chunks).
+// ships a strict script-src 'self' CSP. The startup marker, latch keys and
+// window are shared with src/lib/stale-asset-reload.ts for lazy assets.
 (function () {
+  var startupKey = 'geolens-startup-asset-reload';
+  var latchKey = 'geolens-asset-reload-at';
+
   // The entry module depends on the English bundle, so even i18next can be
   // unavailable. These labels mirror common.errors.loadFailed and actions.retry.
   function offerRetry() {
@@ -25,7 +27,13 @@
     var retry = document.createElement('button');
     retry.type = 'button';
     retry.textContent = text[1];
-    retry.addEventListener('click', function () { window.location.reload(); });
+    retry.addEventListener('click', function () {
+      try {
+        sessionStorage.removeItem(startupKey);
+        sessionStorage.removeItem(latchKey);
+      } catch (err) {}
+      window.location.reload();
+    });
     placeholder.replaceWith(message, retry);
   }
 
@@ -51,9 +59,13 @@
       // Reloading from the catch would run unlatched and loop at ~1000 req/s.
       // No latch, no reload.
       try {
-        var last = Number(sessionStorage.getItem('geolens-asset-reload-at') || 0);
+        var root = document.documentElement;
+        if (root.dataset.assetRecovery !== 'ready' && sessionStorage.getItem(startupKey)) return;
+        var last = Number(sessionStorage.getItem(latchKey) || 0);
         if (Date.now() - last < 30000) return;
-        sessionStorage.setItem('geolens-asset-reload-at', String(Date.now()));
+        sessionStorage.setItem(latchKey, String(Date.now()));
+        sessionStorage.setItem(startupKey, '1');
+        root.dataset.assetRecovery = 'reloading';
         window.location.reload();
       } catch (err) {}
     },

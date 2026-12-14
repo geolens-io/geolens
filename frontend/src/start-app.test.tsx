@@ -32,6 +32,7 @@ it('restores a translated deep link once and clears the previous account before 
   const second = { id: 'second', roles: ['viewer'] } as UserResponse;
   useAuthStore.setState({ user: first, sessionId: 'previous', token: null });
   localStorage.setItem('i18nextLng', 'fr');
+  sessionStorage.setItem('geolens-startup-asset-reload', '1');
   window.history.replaceState({}, '', '/notes');
   document.body.innerHTML = '<div id="root"></div>';
 
@@ -53,7 +54,9 @@ it('restores a translated deep link once and clears the previous account before 
       </>
     );
   }
-  const load = vi.fn(async () => ({ default: Notes }));
+  let finishLoad!: (module: { default: typeof Notes }) => void;
+  const routeModule = new Promise<{ default: typeof Notes }>((resolve) => { finishLoad = resolve; });
+  const load = vi.fn(() => routeModule);
   const LazyNotes = lazy(load);
   expect(refreshAccessToken).not.toHaveBeenCalled();
   const ready = startApp({
@@ -65,12 +68,20 @@ it('restores a translated deep link once and clears the previous account before 
   expect(load).toHaveBeenCalledOnce();
   expect(refreshAccessToken).toHaveBeenCalledOnce();
   expect(renders).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('geolens-startup-asset-reload')).toBe('1');
 
   await act(async () => {
     finishRefresh({ access_token: 'restored', refresh_token: null, token_type: 'bearer', expires_in: 900 });
     await ready;
   });
+  expect(renders).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('geolens-startup-asset-reload')).toBe('1');
+  await act(async () => {
+    finishLoad({ default: Notes });
+    await routeModule;
+  });
   expect(screen.getByRole('heading')).toHaveTextContent('Carnet');
+  expect(sessionStorage.getItem('geolens-startup-asset-reload')).toBeNull();
   expect(await screen.findByText('private')).toBeInTheDocument();
   sessionStorage.setItem('geolens-chat-map', 'private');
   await act(() => changeTestLanguage('en'));

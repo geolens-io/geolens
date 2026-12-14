@@ -15,6 +15,7 @@ import { SessionExpiredDialog } from '@/components/auth/SessionExpiredDialog';
 import { SessionRestoreNotice } from '@/components/auth/SessionRestoreNotice';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { preload, requires } from '@/lib/route-preload';
+import { completeAssetStartup } from '@/lib/stale-asset-reload';
 import { embedEntryUrl, isEmbedViewer, isFramed, isFrameableRoute, isSameEmbed } from '@/lib/embed-context';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -121,6 +122,11 @@ function DocumentReload() {
   return null;
 }
 
+function AssetStartupReady() {
+  useEffect(completeAssetStartup, []);
+  return null;
+}
+
 function RootLayout() {
   const location = useLocation();
   // The server refuses everything else until the password changes, so the user
@@ -164,6 +170,7 @@ function RootLayout() {
         ) : (
           <Outlet />
         )}
+        <AssetStartupReady />
       </Suspense>
     </LazyLoadErrorBoundary>
   );
