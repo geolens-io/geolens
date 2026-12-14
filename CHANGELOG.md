@@ -37,8 +37,10 @@ and releases use semantic versioning.
   `paused_retention` and return `retention: null` until someone saves it
   again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
 - A dry run of `PUT /api/datasets/{id}/retention/` returns a `binding_token`
-  for the previewed rule. Pass it back on save to get 409 if the table,
-  column or rule changed. The dataset page does this automatically.
+  for the previewed rule. Pass it back on save to check the requested rule
+  and the physical column. An invalid rule still returns 422. A valid rule
+  that no longer matches the preview returns 409. The dataset page sends
+  the token automatically.
   Direct saves without a token still use the current column.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row

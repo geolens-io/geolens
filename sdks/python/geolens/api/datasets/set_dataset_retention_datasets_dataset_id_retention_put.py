@@ -131,7 +131,9 @@ def sync_detailed(
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
     dry run also returns a `binding_token` for a non-null setting. Pass
-    it back on save to reject a changed column or setting with 409.
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
     A save without the token binds the current column. Dataset editing
     can be off when the owner sets retention.
 
@@ -179,7 +181,9 @@ def sync(
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
     dry run also returns a `binding_token` for a non-null setting. Pass
-    it back on save to reject a changed column or setting with 409.
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
     A save without the token binds the current column. Dataset editing
     can be off when the owner sets retention.
 
@@ -222,7 +226,9 @@ async def asyncio_detailed(
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
     dry run also returns a `binding_token` for a non-null setting. Pass
-    it back on save to reject a changed column or setting with 409.
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
     A save without the token binds the current column. Dataset editing
     can be off when the owner sets retention.
 
@@ -268,7 +274,9 @@ async def asyncio(
     it is null are kept. A dry run counts the rows past the cutoff now in
     `rows_past_cutoff`; a save skips that scan and returns null. The
     dry run also returns a `binding_token` for a non-null setting. Pass
-    it back on save to reject a changed column or setting with 409.
+    it back on save to check the requested rule and the physical column.
+    An invalid rule still returns 422. A valid rule that no longer matches
+    the preview returns 409. The token does not track edits to the saved rule.
     A save without the token binds the current column. Dataset editing
     can be off when the owner sets retention.
 

@@ -53106,7 +53106,7 @@
     },
     "/datasets/{dataset_id}/retention/": {
       "put": {
-        "description": "Set or clear how many days of rows a feature dataset keeps.\n\nHourly worker runs delete rows whose retention column is older than the\ncutoff, in batches, so a large backlog can take several runs; rows where\nit is null are kept. A dry run counts the rows past the cutoff now in\n`rows_past_cutoff`; a save skips that scan and returns null. The\ndry run also returns a `binding_token` for a non-null setting. Pass\nit back on save to reject a changed column or setting with 409.\nA save without the token binds the current column. Dataset editing\ncan be off when the owner sets retention.",
+        "description": "Set or clear how many days of rows a feature dataset keeps.\n\nHourly worker runs delete rows whose retention column is older than the\ncutoff, in batches, so a large backlog can take several runs; rows where\nit is null are kept. A dry run counts the rows past the cutoff now in\n`rows_past_cutoff`; a save skips that scan and returns null. The\ndry run also returns a `binding_token` for a non-null setting. Pass\nit back on save to check the requested rule and the physical column.\nAn invalid rule still returns 422. A valid rule that no longer matches\nthe preview returns 409. The token does not track edits to the saved rule.\nA save without the token binds the current column. Dataset editing\ncan be off when the owner sets retention.",
         "operationId": "set_dataset_retention_datasets__dataset_id__retention__put",
         "parameters": [
           {
