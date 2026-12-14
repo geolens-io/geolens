@@ -77,6 +77,24 @@ guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
 
+If staging held files before and now has none, the cycle fails. Retention keeps
+the latest dump with both globals and a staging archive in each local and
+offsite tier. A newer dump without its files can still appear in the listing.
+Check the timestamps of all three files before choosing a restore point.
+
+With `STORAGE_PROVIDER=local`, the backup also checks the archive for the
+catalog's dataset and raster files, map images and icons, and story assets.
+A missing key fails the cycle even if other files remain. The check reads the
+live catalog after archiving, so retry a failure during an upload after writes
+settle. It checks paths, not file contents or temporary ingest files.
+
+First check the volume mount and restore any missing files. If you deliberately
+removed the last file or moved all objects to external storage, verify the new
+storage and its backups before running
+`docker compose exec backup touch /backups/.allow-empty-staging`.
+This allows empty staging until the next archive. It cannot override a missing
+local catalog file.
+
 The globals dump is the piece a database-only `pg_dump` can never give back, and
 it is what makes the fresh-cluster role reconstruction in [§ 2](#role-reconstruction-after-a-fresh-cluster-restore)
 work. It contains **role password verifiers**, so it is written mode `0600` and
@@ -1417,6 +1435,11 @@ targets just need network reach to `api:8000` and `worker:8001`.
 
 The alert rules and their thresholds, which are tunable defaults, are in
 [`infra/monitoring/alerts.yml`](infra/monitoring/alerts.yml).
+
+`GeoLensTargetDown` reports a failed scrape per target. If DNS discovery drops
+every worker for two minutes, `GeoLensWorkersMissing` fires even when the API
+is healthy. Check `docker compose ps worker` and the `geolens-worker` job on
+Prometheus's Targets page.
 
 > Under an external pooler (`DB_USE_EXTERNAL_POOLER=true` → SQLAlchemy `NullPool`),
 > the `geolens_db_pool_*` gauges are not emitted and `GeoLensDbPoolSaturated`

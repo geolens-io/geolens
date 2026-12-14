@@ -2110,15 +2110,15 @@ GOOD_TS="$(loss_dump_ts)"
 [ -f "${LOSS_BACKUPS}/daily/staging-${GOOD_TS}.tar.gz" ] \
     || fail "the populated cycle produced no staging archive to protect"
 
-# The database comes back with no schema, the upload volume with no files.
+# Keep staging intact to isolate loss of the database volume.
 dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$LOSS_DB"
 createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$LOSS_DB"
 sleep 1
-loss_cycle empty "${WORKDIR}/loss-empty-staging"
+loss_cycle empty "$CYCLE_STAGING"
 # Migrations ran, so the schema exists, but it holds no records yet.
 loss_db_sql "$LOSS_RECORDS_DDL"
 sleep 1
-loss_cycle "freshly initialised" "${WORKDIR}/loss-empty-staging"
+loss_cycle "freshly initialised" "$CYCLE_STAGING"
 EMPTY_TS="$(loss_dump_ts)"
 [ "$EMPTY_TS" != "$GOOD_TS" ] || fail "the empty-database cycles produced no dump of their own"
 
@@ -2127,7 +2127,7 @@ grep -q "has 0 catalog records.*retention keeps ${GOOD_TS}" "$LOSS_LOG" \
 # A first upload into the re-created database is not a restore.
 loss_db_sql "INSERT INTO catalog.records (name) VALUES ('first upload');"
 sleep 1
-loss_cycle "re-created" "${WORKDIR}/loss-empty-staging"
+loss_cycle "re-created" "$CYCLE_STAGING"
 for artifact in "${LOSS_DB}_${GOOD_TS}.dump" "globals-${GOOD_TS}.sql" "staging-${GOOD_TS}.tar.gz"; do
     [ -f "${LOSS_BACKUPS}/daily/${artifact}" ] \
         || fail "${artifact} was pruned by cycles over an emptied database"
@@ -2146,6 +2146,107 @@ loss_cycle restored "$CYCLE_STAGING"
     || fail "the old good dump outlived a newer dump of the restored database"
 echo "      lost-database restart OK — the last dump with catalog records and its companions survived."
 echo ""
+
+# Drive a scheduled cycle and a same-day startup against the same catalog.
+# The fake CLI stores actual bytes so the surviving remote set can be restored.
+storage_loss_case() (
+    export BACKUP_DIR="$WORKDIR/storage-$1" STAGING_DIR="$WORKDIR/objects-$1"
+    export BACKUP_S3_ENABLED="$1" STORAGE_PROVIDER=local BACKUP_RETENTION_DAILY=1 BACKUP_RETENTION_WEEKLY=1
+    export S3_BUCKET=fixture AWS_USE_INSTANCE_PROFILE=true REMOTE="$WORKDIR/remote"
+    unset S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
+    export POSTGRES_HOST="$PGHOST" PGPORT POSTGRES_USER="$PGUSER" POSTGRES_PASSWORD="$PGPASSWORD" POSTGRES_DB="$LOSS_DB"
+    export PATH="$BACKUP_DIR/bin:$PATH"
+    mkdir -p "$BACKUP_DIR/bin" "$STAGING_DIR"
+    cat > "$BACKUP_DIR/bin/aws" <<'AWS'
+#!/usr/bin/env python3
+import json, os, pathlib, shutil, sys
+root = pathlib.Path(os.environ["REMOTE"])
+args = sys.argv[1:]
+if args[0] == "configure":
+    sys.exit(0)
+if args[:2] == ["s3api", "list-objects-v2"]:
+    path = root / args[args.index("--prefix") + 1]
+    print(json.dumps({"Contents": [{"Key": str(k.relative_to(root))} for k in path.glob("*")]}))
+elif args[:2] == ["s3", "cp"]:
+    dest = root / args[3].split("fixture/", 1)[1]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(args[2], dest)
+elif args[:2] == ["s3", "rm"]:
+    (root / args[2].split("fixture/", 1)[1]).unlink()
+else:
+    sys.exit(2)
+AWS
+    cat > "$BACKUP_DIR/bin/date" <<'DATE'
+#!/bin/sh
+case "$1" in
+    +%Y%m%d_%H%M%S) echo "$NOW" ;;
+    +%u) echo 7 ;;
+    *) exec /bin/date "$@" ;;
+esac
+DATE
+    # Stop startup safely at the scheduler boundary, before any real cron runs.
+    printf '#!/bin/sh\ncat >/dev/null\n' > "$BACKUP_DIR/bin/crontab"
+    printf '#!/bin/sh\nexit 0\n' > "$BACKUP_DIR/bin/crond"
+    chmod +x "$BACKUP_DIR"/bin/*
+    cycle() { bash "$REPO_ROOT/scripts/backup-entrypoint.sh" "$@" > "$BACKUP_DIR/log" 2>&1; }
+    export NOW=20261206_020000
+    cycle --run-backup || fail "fresh install with empty storage failed"
+    NOW=20261213_020000
+    mkdir -p "$STAGING_DIR/assets"
+    printf 'durable' > "$STAGING_DIR/assets/photo"
+    cycle --run-backup || fail "scheduled backup failed"
+    local good="$NOW" store tier marker
+    cp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected"
+    touch -t 202601010001 "$BACKUP_DIR/expected"
+    [ -f "$BACKUP_DIR/.last-success" ] || fail "successful cycle left no freshness marker"
+    touch -t 202601010000 "$BACKUP_DIR/.last-success"
+    if [ "$1" = true ]; then
+        [ -f "$BACKUP_DIR/.last-offsite-success" ] || fail "successful upload left no freshness marker"
+        touch -t 202601010000 "$BACKUP_DIR/.last-offsite-success"
+    fi
+    rm "$STAGING_DIR/assets/photo"
+    NOW=20261213_110000
+    cycle || fail "startup did not reach the scheduler"
+    grep -q 'Initial backup failed' "$BACKUP_DIR/log" || fail "restart accepted empty staging"
+    rmdir "$STAGING_DIR/assets" "$STAGING_DIR"
+    NOW=20261220_020000
+    if cycle --run-backup; then fail "missing volume passed"; fi
+    mkdir -p "$STAGING_DIR"
+    printf 'unrelated' > "$STAGING_DIR/other"
+    loss_db_sql "CREATE TABLE catalog.story_assets (storage_key text); INSERT INTO catalog.story_assets VALUES ('assets/photo');"
+    NOW=20261227_020000
+    if cycle --run-backup; then fail "partial loss passed"; fi
+    cmp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected" || fail "loss moved the catalog marker"
+    local stores=("$BACKUP_DIR")
+    if [ "$1" = true ]; then stores+=("$REMOTE/backups"); fi
+    for store in "${stores[@]}"; do
+        for tier in daily weekly; do
+            pg_restore -f /dev/null "$store/$tier/${LOSS_DB}_$good.dump" || fail "lost the complete dump"
+            grep -q '^CREATE ROLE' "$store/$tier/globals-$good.sql" || fail "lost the globals"
+            [ "$(tar xOzf "$store/$tier/staging-$good.tar.gz" ./assets/photo)" = durable ] || fail "lost the staged file"
+        done
+    done
+    for marker in "$BACKUP_DIR"/.last*success; do
+        [ ! "$marker" -nt "$BACKUP_DIR/expected" ] || fail "loss advanced freshness"
+    done
+    rm "$STAGING_DIR/other"
+    touch "$BACKUP_DIR/.allow-empty-staging"
+    NOW=20270103_020000
+    if cycle --run-backup; then fail "acknowledgment hid a missing catalog file"; fi
+    NOW=20270103_110000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "acknowledged migration to external storage failed"
+    mkdir -p "$STAGING_DIR/assets"
+    printf 'restored' > "$STAGING_DIR/assets/photo"
+    NOW=20270110_020000
+    cycle --run-backup || fail "restored staging failed"
+    loss_db_sql 'DROP TABLE catalog.story_assets'
+    rm "$STAGING_DIR/assets/photo"
+    NOW=20270110_110000
+    if cycle --run-backup; then fail "old acknowledgment allowed a second loss"; fi
+)
+storage_loss_case false
+storage_loss_case true
+echo "      staging loss OK — local and offsite sets survived a restart and rotation."
 
 echo "=== PASS: backup+restore round-trip verified (bundled + managed modes) ==="
 echo "    bundled DB: records=${SRC_RECORDS}==${DST_RECORDS}, datasets=${SRC_DATASETS}==${DST_DATASETS}"

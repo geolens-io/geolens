@@ -12,6 +12,7 @@ set -euo pipefail
 #   POSTGRES_PASSWORD      Database password
 #   POSTGRES_DB            Database name (default: geolens)
 #   POSTGRES_HOST          Database hostname (default: db)
+#   STORAGE_PROVIDER       Check managed object keys against the archive when local
 #   BACKUP_SCHEDULE        Cron expression (default: "0 2 * * *")
 #   BACKUP_RETENTION_DAILY Days of daily backups to keep, one per day (default: 7)
 #   BACKUP_RETENTION_WEEKLY Weeks of weekly backups to keep, one per ISO week (default: 4)
@@ -114,6 +115,7 @@ run_backup() {
     [[ -n "$good_ts" && "$good_ids" =~ ^[0-9A-Za-z-]+(\ [0-9A-Za-z-]+)*$ ]] || good_ids=""
     # With no marker yet (first run after an upgrade), the newest set from
     # before this cycle may be the only real backup of a database already lost.
+    local staging_required=0
     local prior_ts=""
     [ -n "$good_ts" ] || prior_ts="$(newest_complete_ts "$DAILY_DIR")"
 
@@ -200,6 +202,39 @@ run_backup() {
     # any failure the verification or weekly-copy steps already recorded.
     local staging_archive=""
     staging_archive="$(backup_staging "$timestamp")" || cycle_failed=1
+
+    # A previously populated mount can disappear while the catalog sample
+    # still matches. Hold its last complete set even without a row marker.
+    local allow_empty="${BACKUP_DIR}/.allow-empty-staging"
+    local prefix
+    if [ -n "$staging_archive" ]; then
+        staging_required=1
+        rm -f "$allow_empty" || cycle_failed=1
+    elif [ ! -f "$allow_empty" ]; then
+        if compgen -G "${DAILY_DIR}/staging-*.tar.gz" >/dev/null \
+            || compgen -G "${WEEKLY_DIR}/staging-*.tar.gz" >/dev/null; then
+            staging_required=1
+        elif [ "$BACKUP_S3_ENABLED" = true ]; then
+            # The backup volume itself may have been replaced.
+            for prefix in daily weekly; do
+                prune_s3_prefix "$prefix" 0 "" "" check-staging || staging_required=1
+            done
+        fi
+        if [ "$staging_required" -eq 1 ]; then
+            log "ERROR: expected staging files are missing or could not be checked. Restore the volume or see RUNBOOK.md before allowing empty staging."
+            cycle_failed=1
+        fi
+    fi
+
+    if ! verify_staging_files "$staging_archive"; then
+        staging_required=1
+        log "ERROR: staging archive is missing files or catalog references could not be verified"
+        if [ -n "$staging_archive" ]; then
+            rm -f "$staging_archive" "${WEEKLY_DIR}/staging-${timestamp}.tar.gz"
+            staging_archive=""
+        fi
+        cycle_failed=1
+    fi
 
     # Cluster globals (roles, their passwords, cluster-wide grants)
     # alongside the dump. A database-only pg_dump cannot restore them, so
@@ -385,7 +420,12 @@ backup_staging() {
         log "Staging dir ${STAGING_DIR} not mounted — skipping object-storage archive" >&2
         return 0
     fi
-    if [ -z "$(find "$STAGING_DIR" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+    local first_file
+    if ! first_file="$(find "$STAGING_DIR" -type f -print -quit)"; then
+        log "ERROR: cannot inspect staging files" >&2
+        return 1
+    fi
+    if [ -z "$first_file" ]; then
         log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
         return 0
     fi
@@ -454,6 +494,47 @@ backup_staging() {
     if [ "$weekly_failed" -eq 1 ]; then
         return 1
     fi
+}
+
+# Check archive members, never open paths supplied by catalog rows. Old
+# schemas and installations still being initialized can lack these columns.
+verify_staging_files() {
+    local archive="$1"
+    if [ "${STORAGE_PROVIDER:-local}" != local ]; then
+        return 0
+    fi
+    psql -X -qAt -0 -v ON_ERROR_STOP=1 -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<'SQL' | python3 -c '
+import os, sys, tarfile
+
+missing = set(sys.stdin.buffer.read().split(b"\0"))
+missing.discard(b"")
+archive = sys.argv[1]
+if archive:
+    with tarfile.open(archive, "r|gz", bufsize=1024 * 1024) as stream:
+        found = False
+        for member in stream:
+            # Older Python versions cache every header even in stream mode.
+            stream.members.clear()
+            if member.isfile() or member.islnk():
+                found = True
+                missing.discard(os.fsencode(member.name.removeprefix("./")))
+        if not found:
+            sys.exit("Staging archive contains no files")
+if missing:
+    sys.exit(f"Staging archive lacks {len(missing)} referenced file(s)")
+' "$archive"
+SELECT format(
+    $query$SELECT %1$I FROM catalog.%2$I WHERE %1$I <> '' AND %1$I !~* '^[a-z][a-z0-9+.-]*://'$query$,
+    column_name, table_name)
+FROM information_schema.columns
+WHERE table_schema = 'catalog' AND (table_name, column_name) IN (
+    ('dataset_assets', 'href'), ('raster_assets', 'asset_uri'),
+    ('raster_assets', 'quicklook_256_uri'), ('raster_assets', 'quicklook_512_uri'),
+    ('datasets', 'quicklook_256_uri'), ('maps', 'thumbnail_uri'),
+    ('maps', 'og_image_uri'), ('map_icon_assets', 'storage_key'),
+    ('story_assets', 'storage_key'))
+\gexec
+SQL
 }
 
 # Cluster globals (roles + cluster-wide grants). Writes
@@ -696,6 +777,8 @@ for obj in data.get("Contents", []):
 # cluster.
 #
 # The first parameter is an upper bound on the timestamp, or empty for none.
+# Only the unbounded search prefers a full set with staging. The bounded
+# search protects the catalog marker regardless of its staging history.
 # The listing follows as positional parameters, one key per parameter,
 # because the caller expands a bash array and array elements are never
 # re-split: a key containing a newline or tab stays one parameter. The
@@ -710,7 +793,7 @@ for obj in data.get("Contents", []):
 # newline can only make the anchored ^...$ pattern fail, never produce a
 # second match.
 s3_newest_complete_ts() {
-    local bound="$1" name ts best="" n2 matched
+    local bound="$1" name ts best="" staged="" n2 matched has_archive
     shift
     for name in "${@:-}"; do
         [ -n "$name" ] || continue
@@ -721,20 +804,28 @@ s3_newest_complete_ts() {
                 continue
             fi
             matched=0
+            has_archive=0
             for n2 in "${@:-}"; do
                 if [[ "$n2" == *"_${ts}.dump" ]]; then
                     matched=1
-                    break
+                elif [[ "$n2" == "staging-${ts}.tar.gz" ]]; then
+                    has_archive=1
                 fi
             done
             if [ -n "$bound" ] && [ "$ts" \> "$bound" ]; then
                 continue
+            fi
+            if [ "$matched" -eq 1 ] && [ "$has_archive" -eq 1 ] && [[ "$ts" > "$staged" ]]; then
+                staged="$ts"
             fi
             if [ "$matched" -eq 1 ] && { [ -z "$best" ] || [ "$ts" \> "$best" ]; }; then
                 best="$ts"
             fi
         fi
     done
+    if [ -z "$bound" ] && [ "${staging_required:-0}" -eq 1 ] && [ -n "$staged" ]; then
+        best="$staged"
+    fi
     printf '%s' "$best"
 }
 
@@ -799,6 +890,16 @@ prune_s3_prefix() {
         all_names+=("$name")
     done < "$listing_file"
     rm -f "$listing_file"
+
+    # A probe for remote-only history must never delete objects.
+    if [ "${5:-}" = check-staging ]; then
+        for name in "${all_names[@]:-}"; do
+            if [[ "$name" =~ ^staging-[0-9]{8}_[0-9]{6}\.tar\.gz$ ]]; then
+                return 1
+            fi
+        done
+        return 0
+    fi
 
     # A `| while` loop runs in a subshell, so a failure flag set inside it
     # never reaches this function's scope: a failing `aws s3 rm` would log
@@ -1045,7 +1146,8 @@ dump_listing_arrays() {
 
 # The timestamp of the newest set that is complete: a dump with the globals
 # dump that pairs with it, no later than the optional bound in $2.
-# prune_old_backups keeps that one out of the retention window.
+# Without a bound, prefer the newest set with an archive when staging
+# is expected. A bound tracks the catalog marker independently.
 #
 # Without the exemption a run of pg_dumpall failures walks every complete set
 # out of retention: each failed cycle still produces a valid dump (discarding
@@ -1057,7 +1159,7 @@ dump_listing_arrays() {
 # set back costs at most one extra dump plus a few KB of SQL.
 newest_complete_ts() {
     local dir="$1" bound="${2:-}"
-    local globals ts best=""
+    local globals ts best="" staged=""
     for globals in "$dir"/globals-*.sql; do
         [ -f "$globals" ] || continue
         # Bash `=~` on the whole string, not a value piped into sed;
@@ -1074,10 +1176,16 @@ newest_complete_ts() {
             continue
         fi
         find "$dir" -maxdepth 1 -name "*_${ts}.dump" -type f | grep -q . || continue
+        if [ -f "$dir/staging-${ts}.tar.gz" ] && [[ "$ts" > "$staged" ]]; then
+            staged="$ts"
+        fi
         if [ -z "$best" ] || [ "$ts" \> "$best" ]; then
             best="$ts"
         fi
     done
+    if [ -z "$bound" ] && [ "${staging_required:-0}" -eq 1 ] && [ -n "$staged" ]; then
+        best="$staged"
+    fi
     printf '%s' "$best"
 }
 

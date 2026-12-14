@@ -337,6 +337,7 @@ exit 0
 # Answers the records check with $PSQL_STUB_ROW ("count|present|sampled ids")
 # and saves its arguments; an unset row fails the query.
 _PSQL_STUB = """#!/bin/sh
+case "$*" in *" -0 "*) exit 0;; esac
 printf '%s\\n' "$@" > "$PSQL_STUB_ARGS"
 [ -n "${PSQL_STUB_ROW+set}" ] || exit 2
 echo "$PSQL_STUB_ROW"

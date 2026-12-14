@@ -41,6 +41,13 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A missing or emptied staging volume can no longer displace the last backup
+  with files. Backups also fail if the archive lacks a local file the catalog
+  references. The [runbook](RUNBOOK.md#what-each-backup-cycle-captures) covers
+  intentional moves to external storage.
+- Prometheus alerts when all worker targets disappear from discovery for two
+  minutes, even if the API stays up.
+
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
