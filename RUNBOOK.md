@@ -1532,44 +1532,100 @@ Valkey. Those limits are ceilings. PostgreSQL can run out of its own 2 GiB
 while the host still has free memory. Each render can use several sorts and
 parallel workers, each with its own memory allowance.
 
-For a small installation, start a staging trial with one API process
-(`UVICORN_WORKERS=1`), `TILE_POOL_MAX_SIZE=4`, one TiTiler worker and one
-background worker with `WORKER_CONCURRENCY=1` on the default queues. This
-allows four simultaneous vector or cluster renders, four separate raster
-renders and four export conversions. The API queues up to eight additional
-renders per budget for two seconds. Identical vector or cluster misses can
-wait separately for the same bytes. A full queue or an admission timeout
-returns 429 with `Retry-After`. Keep at least 2 GiB for PostgreSQL in the trial.
-On an 8 GiB test host, setting `API_MEM_LIMIT=1g` and `WORKER_MEM_LIMIT=2g`
-brings the total to 6.625 GiB before Valkey.
+#### Staging example for an 8 GiB host
 
-Test an import and a backup while opening your densest map with a cold cache
-and exporting a layer. Track task age, HTTP 429s and latency, WAL growth and
-each service's peak memory. Alert on increases in the cgroup v2
-`memory.events` counters `oom` and `oom_kill`, and on database restarts.
-Stop the trial on sustained memory pressure. If the smallest useful workload
-still approaches a limit, schedule heavy jobs apart or add memory before
-increasing concurrency. A new API process adds another set of render and
-conversion slots.
+Start with one API process (`UVICORN_WORKERS=1`), `TILE_POOL_MAX_SIZE=4`,
+one TiTiler worker and one background worker with `WORKER_CONCURRENCY=1`
+on the default queues. Vector and cluster requests share four render slots.
+Raster requests have four separate slots. Each group can queue eight more
+requests for up to two seconds. Identical vector or cluster misses can share
+one render within a process. A full queue or admission timeout returns
+429 with `Retry-After: 2`. Each API process also allows four simultaneous
+export conversions.
+
+An ARM64 VM with four CPUs, 8 GiB and no swap used
+`DB_MEM_LIMIT=2560m`, `WORKER_MEM_LIMIT=1536m`, `API_MEM_LIMIT=1g` and
+`BACKUP_MEM_LIMIT=1g`. Including TiTiler (1 GiB), Valkey (256 MiB) and the
+frontend (128 MiB), the limits total 7,552 MiB. If all services reach their
+limits together, the remaining 640 MiB falls short of the trial's 768 MiB
+host reserve. Test large raster imports separately before lowering the
+worker limit from its 4 GiB default.
+
+The test used synthetic data with 500,000 points, a 4096 × 4096 raster and
+50,000 linked catalog records. Each run started during a 100,000-point
+import. With the catalog search indexes in place, each cycle requested 12
+distinct cold zoom-10 vector tiles alongside a search and a bounded GeoJSON
+export, then 12 cold cluster tiles and one raster tile. Three runs without
+backups completed all 3,375 requests in 277 seconds. Vector p95 ranged from
+420 to 651 ms and search p95 from 890 to 1,019 ms. The measured 12.2
+requests/s includes waits between bursts. This test didn't measure peak
+throughput.
+
+In three separate runs, a local backup overlapped the import and a burst of
+four requests of each kind. All 60 requests succeeded. Each backup produced
+a fresh dump in 14.4 to 15.3 seconds. These trials did not test restores. Across
+the six runs, the VM had at least 4,002 MiB of headroom at each sample.
+PostgreSQL peaked at 1,903 MiB and 30 clients including the observer. The
+oldest sampled due or running task reached 2.7 seconds. Each run generated
+47.4 to 50.1 MiB of WAL and took about three seconds to confirm an idle queue
+and a ready API after the load stopped.
+
+Smaller limits stopped three other backup trials before dump verification.
+With two API processes, PostgreSQL twice exceeded the test threshold of 85%
+of its 2 GiB limit. With one process and 2.5 GiB for PostgreSQL, the backup
+container reached 87% of its 512 MiB limit and two cluster requests returned
+429. These readings include inactive file cache. The monitor recorded no
+out-of-memory kills or restarts.
+
+#### Choosing a process count
+
+Separate trials without the search indexes capped PostgreSQL and the worker
+at 2 GiB each. The API container had 1 GiB for one process and 2 GiB for
+two or four. These runs repeated bursts of distinct cold tiles for at least
+90 seconds without a refusal. Connection estimates include the worker's
+10 + 3 ORM pool and exclude extra clients.
+
+| API processes | Render slots per process | API pool + overflow per process | Connections | Tiles per burst | Vector p95 |
+|---|---|---|---|---|---|
+| 1 | 4 | 10 + 3 | 46 | 12 | 407 ms |
+| 2 | 4 | 10 + 3 | 71 | 12 | 1,257 ms |
+| 4 | 2 | 2 + 1 | 73 | 4 | 206 ms |
+
+With four processes, bursts of eight and twelve distinct tiles each drew
+a 429 in the first cycle. Twelve simultaneous requests for the same cold
+tile succeeded with both two and four processes, but each process rendered
+its own copy. A single process refused five of 20 distinct cold requests
+in each of two bursts, one vector and one cluster.
+
+Set latency and 429 budgets before testing your densest map at low zoom
+alongside an import, an export and a backup. Repeat with your actual cache
+settings. A zero effective tile lifetime bypasses the vector and cluster
+cache and sends `Cache-Control: no-store`. Stop the trial if the VM or any
+service reaches 85% of its memory limit, or if available host memory drops
+to 768 MiB. Sampling every 200 ms can miss spikes.
+Alert on increases in the cgroup v2 `memory.events` counters `oom` and
+`oom_kill`, and on database restarts. If you cross a threshold, schedule
+backups apart from imports or use a larger host before adding processes.
 
 #### Check connections before adding processes
 
 Run this query against the target PostgreSQL cluster before deploying.
 Replace the values with the proposed number of API processes across all
-replicas, worker processes, concurrent imports per worker, ORM pool size
-plus overflow, tile pool size and extra clients. If only `TILE_POOL_MIN_SIZE`
-is set, use the larger of that minimum and four. Include other applications,
-monitoring, backups and any concurrent seed jobs in the last number. Allow
-two additional ordinary connections for operations. An unlimited overflow
-(`DB_MAX_OVERFLOW=-1`) has no finite budget. With an external pooler, count
-its server connections and any clients that bypass it separately.
+replicas, worker processes, concurrent imports per worker, API and worker
+ORM pool sizes including overflow, tile pool size and extra clients.
+If only `TILE_POOL_MIN_SIZE` is set, use the larger of that minimum and four.
+Include other applications, monitoring, backups and any concurrent seed jobs
+in the last number. The query adds two ordinary connections for operations.
+Unlimited overflow (`DB_MAX_OVERFLOW=-1`) has no finite budget. With an
+external pooler, count its server connections and any clients that bypass
+it separately.
 
 ```sql
-WITH proposed(api, workers, imports, orm, tiles, extra) AS (
-    VALUES (2, 1, 1, 13, 4, 0)
+WITH proposed(api, workers, imports, api_orm, worker_orm, tiles, extra) AS (
+    VALUES (2, 1, 1, 13, 13, 4, 0)
 ), budget AS (
-    SELECT api * (orm + tiles + 3 + 1 + 4)
-         + workers * (orm + 3 + 1 + 1 + imports) + 2 + extra AS needed,
+    SELECT api * (api_orm + tiles + 3 + 1 + 4)
+         + workers * (worker_orm + 3 + 1 + 1 + imports) + 2 + extra AS needed,
            current_setting('max_connections')::int
          - current_setting('superuser_reserved_connections')::int
          - current_setting('reserved_connections')::int AS ordinary
