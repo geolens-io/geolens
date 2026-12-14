@@ -55,8 +55,8 @@ function spyOnReload() {
   return reload;
 }
 
-function ThrowingPage(): ReactElement {
-  throw new Error('render crash');
+function ThrowingPage({ error = new Error('render crash') }: { error?: Error }): ReactElement {
+  throw error;
 }
 
 const stubRoutes = (
@@ -272,6 +272,32 @@ describe('RouteErrorBoundary in a frame', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([false, true])('offers one manual reload for a failed route import (framed=%s)', async (framed) => {
+    frame.framed = framed;
+    const reload = spyOnReload();
+    const error = new TypeError('Failed to fetch dynamically imported module: /assets/ViewerMap-missing.js');
+    const router = renderRouter(
+      <Route element={rootLayout}>
+        <Route path="/m/:token" element={<ThrowingPage error={error} />} errorElement={<RouteErrorBoundary />} />
+      </Route>,
+      '/m/tok?embed=true',
+    );
+
+    expect(reload).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+    expect(reload).toHaveBeenCalledOnce();
+    expect(router.state.location.pathname).toBe('/m/tok');
+    expect(screen.queryByText(/ViewerMap-missing/)).not.toBeInTheDocument();
+    expect(screen.getByText(/a part of the application failed to load/i)).toBeInTheDocument();
+    if (framed) {
+      expect(screen.queryByRole('button', { name: 'Go back' })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /Go to home/ })).toHaveAttribute('target', '_blank');
+    } else {
+      expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Go to home' })).toBeInTheDocument();
+    }
+  });
+
   it('offers a reload in the frame and a home link outside it', async () => {
     frame.framed = true;
     const reload = spyOnReload();
@@ -289,6 +315,7 @@ describe('RouteErrorBoundary in a frame', () => {
     frame.framed = false;
     const router = renderRouter(crashingEmbed, '/m/tok?embed=true');
     expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reload page' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Go to home' }));
     expect(router.state.location.pathname).toBe('/');
     expect(screen.getByText('CATALOG PAGE')).toBeInTheDocument();
