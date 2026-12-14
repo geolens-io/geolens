@@ -478,6 +478,21 @@ def test_quantile_classes_use_the_server_quantiles():
     assert _patched_layer(stack)["style_config"]["breaks"] == [2.5, 7.25, 19.0, 44.0]
 
 
+def test_tied_quantiles_explain_the_saved_class_count():
+    stats = {"min": 0, "max": 1, "count": 10, "quantiles": [0, 0, 0, 0]}
+    stack = Stack(_layer_routes(stats={"density": stats}))
+
+    summary = stack.api().add_layer(
+        MAP, DS, style={"type": "classes", "column": "density", "method": "quantile"}
+    )["style"]
+
+    config = _patched_layer(stack)["style_config"]
+    assert summary["requested_count"] == 5
+    assert summary["effective_count"] == config["classCount"] == 2
+    assert summary["breaks"] == config["breaks"] == [0]
+    assert summary["reduction_reason"] == "Some class boundaries have the same value."
+
+
 @pytest.mark.parametrize("count", range(3, 10))
 @pytest.mark.parametrize("sample", ["varied", "tied", "constant", "older", "sparse"])
 def test_jenks_reports_the_classes_it_saves(count, sample):

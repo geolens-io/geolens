@@ -129,8 +129,9 @@ def in_memory_keyring(monkeypatch):
 
 @pytest.fixture
 def cli_xdg_home(monkeypatch, tmp_path):
-    """Redirect XDG_CONFIG_HOME so config.toml / credentials.toml writes
-    land in tmp_path and never touch the developer's real ~/.config."""
+    """Isolate CLI login and subsequent commands from the developer's profile."""
+    monkeypatch.delenv("GEOLENS_INSTANCE", raising=False)
+    monkeypatch.delenv("GEOLENS_TOKEN", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     return tmp_path
 

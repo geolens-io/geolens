@@ -598,7 +598,7 @@ def classes(
     if request.method == "jenks":
         summary["estimate"] = "Jenks uses the minimum, column quantiles and maximum."
     if len(colors) < requested_count:
-        reason = "Some class boundaries coincide after rounding."
+        reason = "Some class boundaries have the same value."
         if request.method == "jenks":
             distinct = len({stats["min"], *stats["quantiles"], stats["max"]})
             if stats.get("count", requested_count) < requested_count:

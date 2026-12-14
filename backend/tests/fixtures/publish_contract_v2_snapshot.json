@@ -86,6 +86,10 @@
         "required": false,
         "type": "null|string:uuid"
       },
+      "unused_upload_id": {
+        "required": false,
+        "type": "null|string:uuid"
+      },
       "visibility": {
         "required": false,
         "type": "null|string"

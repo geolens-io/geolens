@@ -565,7 +565,12 @@ SHARING_UNUSED = (
             "keep",
         ),
         (_entry(action="skip", message=UNUSED_UPLOAD_MESSAGE), "keep"),
-        (_entry(action="error", unused_upload_id=str(JOB_ID)), "keep"),
+        (
+            _entry(
+                action="error", job_id=str(UUID(int=2)), unused_upload_id=str(JOB_ID)
+            ),
+            "keep",
+        ),
     ],
 )
 def test_upload_cleanup_requires_a_confirmed_unused_upload(

@@ -1097,12 +1097,7 @@ def test_apply_json_output_survives_a_network_failure_in_the_status_check(
     tmp_xdg_home,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """End to end: the ORIGINAL apply
-    times out, and the best-effort dry-run follow-up hits a plain
-    network failure (not a second timeout) -- --json mode must still
-    emit exactly the one promised structured payload, with
-    status_check: null, instead of blowing up on the follow-up's
-    uncaught typer.Exit before reaching state.output.json() at all."""
+    """A failed status check must leave one JSON report on stdout and hide the URL."""
     import httpx
 
     sdk = FakeSdk(FakeResponse(200, _apply_response()))
@@ -1123,15 +1118,8 @@ def test_apply_json_output_survives_a_network_failure_in_the_status_check(
     result = runner.invoke(app, ["--json", "apply", str(_remote_manifest_path())])
 
     assert result.exit_code == EXIT_NETWORK, result.output
-    assert "https://geo.example/s/abc" not in result.stderr
-    # The runner combines both streams, while a script reads stdout alone.
-    json_lines = [
-        line
-        for line in result.output.strip().splitlines()
-        if line.strip().startswith("{")
-    ]
-    assert len(json_lines) == 1, f"expected exactly one JSON object, got: {json_lines}"
-    payload = json.loads(json_lines[0])
+    assert "https://geo.example/s/abc" not in result.output
+    payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["status_check"] is None
     assert "670s" in payload["error"]
