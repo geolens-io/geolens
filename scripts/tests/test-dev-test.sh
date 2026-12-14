@@ -54,7 +54,7 @@ cat > "$tmp/bin/npm" <<'RUNNER'
 set -eu
 touch "$FIXTURE/launched"
 [ "$E2E_BASE_URL" = "${EXPECT_URL:-http://localhost:18180}" ]
-[ "$GEOLENS_ADMIN_USERNAME" = 'test user' ]
+[ "$GEOLENS_ADMIN_USERNAME" = "${EXPECTED_USER:-test user}" ]
 [ "$GEOLENS_ADMIN_PASSWORD" = "$EXPECTED" ]
 if [ -n "${STREAM:-}" ]; then
   exec python3 - <<'STREAM'
@@ -64,6 +64,7 @@ from pathlib import Path
 log = Path(os.environ["FIXTURE"]) / "log"
 password = os.environ["GEOLENS_ADMIN_PASSWORD"].encode()
 split = password.index(b"\n") + 4
+os.write(1, b"e2e/admin.spec.ts: authenticate as admin\n")
 os.write(1, b"first failure\n" + password[:split])
 for _ in range(200):
     if b"first failure" in log.read_bytes():
@@ -147,8 +148,10 @@ grep -qx 'POSTGRES_PORT=15432' .env.test
 run make smoke
 [ "$rc" = 0 ] || { echo 'core smoke failed'; exit 1; }
 grep -q 'e2e:smoke:core' "$tmp/args"
-run STREAM=finish EXPECTED="$shared_pw" GEOLENS_ADMIN_PASSWORD="$shared_pw" python3 scripts/dev-test.py e2e
+run STREAM=finish EXPECTED_USER=admin GEOLENS_ADMIN_USERNAME=admin \
+  EXPECTED="admin$shared_pw" GEOLENS_ADMIN_PASSWORD="admin$shared_pw" python3 scripts/dev-test.py e2e
 [ "$rc" = 7 ] || { echo "runner progress delayed or exit code lost"; exit 1; }
+grep -Fqx 'e2e/admin.spec.ts: authenticate as admin' "$tmp/log" || { echo "admin test name lost"; exit 1; }
 grep -Fqx '[redacted]' "$tmp/log"
 grep -qx 'finished' "$tmp/log"
 run STREAM=interrupt EXPECTED="$shared_pw" GEOLENS_ADMIN_PASSWORD="$shared_pw" python3 scripts/dev-test.py smoke-auth

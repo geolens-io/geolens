@@ -302,10 +302,10 @@ def run_browser(stack, mode, origin):
             script += f":smoke:{group}"
         cmd = ["npm", "run", script, "--"]
     # A failed Playwright fill can include its value in the diagnostic.
-    secrets = (
-        env["GEOLENS_ADMIN_PASSWORD"].encode(),
-        env["GEOLENS_ADMIN_USERNAME"].encode(),
-    )
+    secrets = [env["GEOLENS_ADMIN_PASSWORD"].encode()]
+    # The default username also appears in spec paths and test titles.
+    if env["GEOLENS_ADMIN_USERNAME"] != "admin":
+        secrets.append(env["GEOLENS_ADMIN_USERNAME"].encode())
     with subprocess.Popen(
         [*cmd, "--reporter=line"],
         env={**os.environ, **env},
