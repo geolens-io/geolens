@@ -107,7 +107,41 @@ make smoke SMOKE=audit     # Accessibility, public viewer, demo seed and record 
 make e2e                   # Full suite
 ```
 
+Record-detail cases in `make smoke SMOKE=audit` and `make e2e` need targets from the selected site. Set `E2E_QA_TARGETS_PATH` to a local JSON file or use `e2e/fixtures/qa-targets.json`. Without targets, Playwright reports the record-detail audit as skipped. Use the actual ID and title of a visible record. The other supported keys are `raster_dataset`, `vrt_dataset` and `collection`. Omit `baseUrl` to use the browser target printed by the launcher. A conflicting origin stops the run.
+
+```json
+{"targets":{"vector_dataset":{"id":"<dataset ID>","title":"<dataset title>"}}}
+```
+
 The showcase specs in the audit group need a stack seeded with `scripts/seed-showcase.py`. Run them with `E2E_SHOWCASE_SEEDED=1 make smoke SMOKE=audit`.
+
+### Isolated worktree setup
+
+Start in a fresh worktree. Pick an unused Compose project name and free ports. The installer preserves an existing database password and refuses a blank one in an existing `.env`. Generate it when you prepare the file. This command refuses to overwrite an existing file.
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+import os, re, secrets
+
+os.umask(0o077)
+text = Path(".env.example").read_text()
+for key, value in {
+    "POSTGRES_PASSWORD": secrets.token_hex(32),
+    "DB_PORT": "35431",
+    "API_PORT": "35432",
+    "FRONTEND_PORT": "35433",
+}.items():
+    text, count = re.subn(f"(?m)^{key}=.*$", f"{key}={value}", text)
+    assert count == 1
+with Path(".env").open("x") as file:
+    file.write(text + "\nCOMPOSE_PROJECT_NAME=geolens_worktree_a\n")
+PY
+make dev-init
+make check-stack check-test-db
+```
+
+Install the [browser test dependencies](#running-tests) in this checkout, then run `E2E_ALLOW_WORKTREE=1 make smoke`. The database check compares the mount and connection settings. [Run a database-backed test](../AGENTS.md#commands-and-verification) to verify login.
 
 ## Code Style
 

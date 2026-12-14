@@ -63,19 +63,18 @@ def create_test_env():
             "git", "rev-parse", "--path-format=absolute", "--git-common-dir"
         ).strip()
         root = Path(common).parent
-    env = settings(root, "POSTGRES_PASSWORD", "DB_PORT")
+    env = settings(root, "POSTGRES_USER", "POSTGRES_PASSWORD", "DB_PORT")
     text = Path(".env.test.example").read_text()
     if env["DB_PORT"] or (root / ".env").exists():
         db_port = port("DB_PORT", env["DB_PORT"] or "5432")
         text = re.sub(r"(?m)^POSTGRES_PORT=.*$", f"POSTGRES_PORT={db_port}", text)
-    password = env["POSTGRES_PASSWORD"]
-    if password:
-        text = re.sub(
-            r"(?m)^POSTGRES_PASSWORD=.*$",
-            lambda _: "POSTGRES_PASSWORD=" + shlex.quote(password),
-            text,
-        )
-    else:
+
+    def credential(match):
+        key = match[1]
+        return f"{key}={shlex.quote(env[key])}" if env[key] else match[0]
+
+    text = re.sub(r"(?m)^(POSTGRES_USER|POSTGRES_PASSWORD)=.*$", credential, text)
+    if not env["POSTGRES_PASSWORD"]:
         print(
             "Set POSTGRES_PASSWORD in .env.test before running database tests.",
             file=sys.stderr,
@@ -144,6 +143,11 @@ def check_host_db(env, db_port):
         sys.exit(
             f"Check .env.test: expected a local POSTGRES_HOST and POSTGRES_PORT={db_port}."
         )
+    if (
+        not env["POSTGRES_USER"]
+        or test_env.get("POSTGRES_USER") != env["POSTGRES_USER"]
+    ):
+        sys.exit("Check POSTGRES_USER in .env.test against the selected dev stack.")
     if not password or password != env["POSTGRES_PASSWORD"]:
         sys.exit("Check POSTGRES_PASSWORD in .env.test against the selected dev stack.")
 
@@ -226,10 +230,20 @@ def main(mode):
     )
     if not endpoint.startswith("unix://"):
         sys.exit("Local tests require a local Docker context.")
-    env = settings(STACK, "DB_PORT", "API_PORT", "FRONTEND_PORT", "POSTGRES_PASSWORD")
+    env = settings(
+        STACK,
+        "DB_PORT",
+        "API_PORT",
+        "FRONTEND_PORT",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+    )
     db_port = check_db(env)
     if mode == "check-test-db":
         check_host_db(env, db_port)
+        print(
+            "Database settings and mount match. Run a DB-backed test to verify login."
+        )
         return
     api_port = port("API_PORT", env["API_PORT"] or "8000")
     check_service(

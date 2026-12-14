@@ -17,7 +17,7 @@ interface AuditTarget {
 
 interface TargetManifest {
   baseUrl?: string;
-  targets: Record<RecordType, AuditTarget | null>;
+  targets: Partial<Record<RecordType, AuditTarget | null>>;
 }
 
 interface FailureEntry {
@@ -40,9 +40,18 @@ const outputDir = path.resolve(
   process.env.QA_OUTPUT_DIR ?? path.join(process.cwd(), 'test-results/ux-audit'),
 );
 
-const manifest: TargetManifest = fs.existsSync(targetsPath)
+const hasManifest = fs.existsSync(targetsPath);
+if (process.env.E2E_QA_TARGETS_PATH && !hasManifest) {
+  throw new Error('E2E_QA_TARGETS_PATH must point to an existing audit manifest.');
+}
+
+const manifest: TargetManifest = hasManifest
   ? (JSON.parse(fs.readFileSync(targetsPath, 'utf8')) as TargetManifest)
-  : { targets: {} as Record<RecordType, AuditTarget | null> };
+  : { targets: {} };
+const auditOrigin = new URL(process.env.E2E_BASE_URL ?? 'http://localhost:8080').origin;
+if (manifest.baseUrl !== undefined && new URL(manifest.baseUrl).origin !== auditOrigin) {
+  throw new Error('QA manifest baseUrl must match the E2E_BASE_URL origin.');
+}
 
 function ensureDir(dirPath: string) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -77,10 +86,12 @@ function routeFor(recordType: RecordType, target: AuditTarget): string {
 }
 
 function buildUrl(recordType: RecordType, target: AuditTarget): string {
-  const baseUrl = manifest.baseUrl ?? 'http://localhost:8080';
-  const route = routeFor(recordType, target);
-  if (recordType === 'collection') return `${baseUrl}${route}`;
-  return `${baseUrl}${route}#overview`;
+  const url = new URL(routeFor(recordType, target), auditOrigin);
+  if (url.origin !== auditOrigin || url.username || url.password) {
+    throw new Error('QA target path must stay on the E2E_BASE_URL origin.');
+  }
+  if (recordType !== 'collection') url.hash = 'overview';
+  return url.href;
 }
 
 async function countVisibleH1(page: Page): Promise<number> {
@@ -390,6 +401,11 @@ async function runAudit(
 }
 
 test.describe('Record Detail UX Audit', () => {
+  if (!Object.keys(manifest.targets).length) {
+    test.skip('Record detail needs targets from E2E_QA_TARGETS_PATH', () => {});
+    return;
+  }
+
   // Every axe scan in runAudit() runs in both color schemes,
   // mirroring e2e/accessibility.spec.ts. playwright.config.ts
   // sets no colorScheme, so Playwright defaults to light and the

@@ -34,7 +34,27 @@ Leaving the builder or the story editor with unsaved edits raises a `beforeunloa
 
 ## Calling the API during a smoke
 
-From the shell, read the token without printing it: `TOKEN=$(python3 -c 'import json; print(json.load(open("playwright/.auth/smoke.token.json"))["token"])')`, then `curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/...`. The token expires after 15 minutes by default (Access Token Expiry (min) in `/admin/settings/auth`). A fresh one means `make smoke-auth` and `browser_close` again, then the `TOKEN=` line again, since the shell keeps the old value.
+To check the API from the shell, set `ORIGIN` to the exact `Browser target` printed by `make smoke-auth`. This example checks the saved session origin before sending the token and prints only the HTTP status. Run `make smoke-auth` and `browser_close` again when the token expires (15 minutes by default).
+
+```bash
+python3 - "${ORIGIN:?Set ORIGIN to the printed browser target}" <<'PY'
+import http.client, json, re, sys
+from pathlib import Path
+
+origin = sys.argv[1]
+auth = Path("playwright/.auth")
+session = json.loads((auth / "smoke.json").read_text())
+if not re.fullmatch(r"http://localhost:[0-9]+", origin) or origin not in {
+    entry["origin"] for entry in session["origins"]
+}:
+    sys.exit("Use the origin of the saved smoke session.")
+token = json.loads((auth / "smoke.token.json").read_text())["token"]
+conn = http.client.HTTPConnection("localhost", int(origin.rsplit(":", 1)[1]), timeout=10)
+conn.request("GET", "/api/maps/", headers={"Authorization": f"Bearer {token}"})
+print(conn.getresponse().status)
+conn.close()
+PY
+```
 
 From the page, borrow the header the app sends, and return only the result:
 

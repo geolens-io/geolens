@@ -59,6 +59,7 @@ chmod +x "$tmp/bin/"*
 pw=$(python3 -c 'import secrets; print(secrets.token_hex())')
 printf 'GEOLENS_ADMIN_USERNAME="test user"\nGEOLENS_ADMIN_PASSWORD="%s"\nPOSTGRES_PASSWORD=%s\n' "$pw" "$pw" > .env
 cat >> .env <<'ENV'
+POSTGRES_USER="qa role's $$value"
 DB_PORT='15433'
 API_PORT=18181
 FRONTEND_PORT=18180
@@ -82,8 +83,17 @@ refuse() {
 }
 run make env-test
 grep -qx 'POSTGRES_PORT=15433' .env.test || { echo "wrong host DB port"; exit 1; }
+# shellcheck disable=SC1091 # The generated shell file lives in this fixture.
+( . ./.env.test && [ "$POSTGRES_USER" = "qa role's \$value" ] ) || { echo "wrong host DB role"; exit 1; }
 run make check-test-db
 [ "$rc" = 0 ]
+refuse 'POSTGRES_USER' POSTGRES_USER=other_role make check-test-db
+refuse 'POSTGRES_USER' POSTGRES_USER= make check-test-db
+mv .env.test "$tmp/first"
+run POSTGRES_USER=other_role make check-test-db
+[ "$rc" = 0 ]
+grep -qx 'POSTGRES_USER=other_role' .env.test
+mv "$tmp/first" .env.test
 refuse 'db' WRONG=db make check-test-db
 refuse 'DB_PORT' DB_PORT=15434 make check-test-db
 printf '\nPOSTGRES_PORT=15432\n' >> .env.test

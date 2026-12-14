@@ -65,7 +65,7 @@ Run focused tests while you work. Apply every matching row and record each comma
 
 `pre-commit run --files <changed paths>` runs the hooks CI runs. Report failed or unrun checks accurately.
 
-For host tests, `make check-test-db` runs `make env-test` to create `.env.test` once, then checks it against the running database. It maps the dev stack’s `DB_PORT` to `POSTGRES_PORT` and copies the password. After either changes, update `.env.test` or move it aside and rerun the check. Confirm that DB-backed tests ran before counting a pass.
+For host tests, `make check-test-db` runs `make env-test` to create `.env.test` once, then checks it against the running database. It maps the dev stack’s `DB_PORT` to `POSTGRES_PORT` and copies `POSTGRES_USER` and `POSTGRES_PASSWORD`. After a change, update `.env.test` or move it aside and rerun the check. This compares settings and mounts. To verify database login, confirm the test below passes without skipping.
 
 ```bash
 docker compose up -d --wait db
@@ -81,7 +81,7 @@ Limits: 80% backend coverage and McCabe complexity 15. `per-file-ignores` in `ba
 
 Run `make check-stack` to see the test checkout and commit and check the live Compose mounts and published ports. In a linked checkout use `E2E_ALLOW_WORKTREE=1 make smoke` after verifying the target. The flag only acknowledges the worktree. It leaves the mount and port checks in place.
 
-- For an isolated stack use a distinct Compose project name and free ports in the worktree. Run `make dev-init` from that checkout.
+- Follow the [isolated worktree setup](.github/CONTRIBUTING.md#isolated-worktree-setup) to generate a database password and choose separate ports before running `make dev-init`.
 - For a spec-only change against another checkout, run `DEV_STACK_ROOT=/path/to/stack E2E_ALLOW_WORKTREE=1 make smoke`. To run host tests against that stack’s database use `DEV_STACK_ROOT=/path/to/stack make check-test-db`.
 - To serve only the worktree’s frontend, start Vite in its `frontend/` with `API_PROXY_TARGET=http://localhost:8001 npm run dev -- --port 5174 --strictPort`. Substitute the stack’s API port. From the worktree root run `DEV_STACK_ROOT=/path/to/stack E2E_VITE_PORT=5174 E2E_ALLOW_WORKTREE=1 make smoke`. Check the Vite checkout and proxy yourself. The API and worker still use the selected stack’s code.
 
