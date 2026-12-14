@@ -1494,12 +1494,13 @@ def _build_search_links(
     intersects: str | dict | None = None,
     post: bool = False,
 ) -> list[StacLink]:
-    """Build pagination and navigation links for STAC search results.
-
-    A POST search whose GET link would be longer than
-    ``_STAC_GET_LINK_MAX_CHARS`` gets a POST link instead, whose ``body``
-    repeats the request with that page's offset.
-    """
+    """Use POST when a GET link would lose a list element or exceed the URL bound."""
+    needs_body = any(
+        not item or "," in item
+        for values in (ids, collections)
+        if isinstance(values, list)
+        for item in values
+    )
     search_href = f"{stac_api_url}/search"
     filters: dict = {
         "bbox": bbox,
@@ -1521,10 +1522,8 @@ def _build_search_links(
 
     def page_link(rel: str, page_offset: int) -> StacLink:
         href = _stac_page_url(search_href, page_offset, limit, params)
-        if post and len(href) > _STAC_GET_LINK_MAX_CHARS:
-            # The full body rather than a token with `merge: true`: a client
-            # that ignores `merge` would otherwise page through unfiltered
-            # results.
+        if post and (needs_body or len(href) > _STAC_GET_LINK_MAX_CHARS):
+            # A client ignoring `merge` still needs the complete filter.
             return StacLink(
                 rel=rel,
                 href=search_href,
@@ -1585,30 +1584,37 @@ async def _execute_search(
     if datetime_str is not None:
         stmt = _apply_datetime_filter(stmt, datetime_str)
 
-    if ids_empty:
-        result = StacItemCollection(
-            features=[],
-            links=[
-                StacLink(
-                    rel="self",
-                    href=f"{stac_api_url}/search",
-                    type="application/geo+json",
-                ),
-                StacLink(rel="root", href=f"{stac_api_url}/", type="application/json"),
-            ],
-            numberMatched=0,
-            numberReturned=0,
-            context={"limit": limit, "returned": 0, "matched": 0},
+    total = 0
+    if not ids_empty:
+        count_stmt = select(func.count()).select_from(
+            stmt.with_only_columns(Dataset.id).subquery()
         )
-        return _item_collection_response(result)
+        total = (await db.execute(count_stmt)).scalar() or 0
 
-    count_stmt = select(func.count()).select_from(
-        stmt.with_only_columns(Dataset.id).subquery()
+    links = _build_search_links(
+        stac_api_url,
+        matched=total,
+        offset=offset,
+        limit=limit,
+        bbox=bbox,
+        datetime_str=datetime_str,
+        collections=collections,
+        ids=ids,
+        intersects=intersects,
+        post=post,
     )
-    total = (await db.execute(count_stmt)).scalar() or 0
 
-    # Same missing-ORDER-BY hazard as get_collection_items -- add
-    # a deterministic tiebreaker before paging.
+    if not total:
+        return _item_collection_response(
+            StacItemCollection(
+                features=[],
+                links=links,
+                numberMatched=0,
+                numberReturned=0,
+                context={"limit": limit, "returned": 0, "matched": 0},
+            )
+        )
+
     stmt = stmt.order_by(Record.created_at.desc(), Dataset.id.desc())
     stmt = stmt.offset(offset).limit(limit)
     result = await db.execute(stmt)
@@ -1694,19 +1700,6 @@ async def _execute_search(
             vrt_extents=vrt_extents,
         )
         features.append(item)
-
-    links = _build_search_links(
-        stac_api_url,
-        matched=total,
-        offset=offset,
-        limit=limit,
-        bbox=bbox,
-        datetime_str=datetime_str,
-        collections=collections,
-        ids=ids,
-        intersects=intersects,
-        post=post,
-    )
 
     result = StacItemCollection(
         features=features,

@@ -32,7 +32,7 @@ from app.core.db.sqlstate import (
     sqlstate,
 )
 from app.core.identity import Identity
-from app.platform.dataset_origin import classify_origin
+from app.platform.dataset_origin import classify_origin, geolens_owns_table
 from app.platform.request_credential import api_key_audit_details
 from app.platform.catalog_locks import (
     CatalogLockConflict,
@@ -95,6 +95,7 @@ from app.modules.catalog.features.schemas import (
     inline_json_schema,
 )
 from app.modules.catalog.features.service import (
+    NUMBER_MATCHED_HEADER,
     Bounds,
     FeatureBatchError,
     FeatureNotFoundError,
@@ -113,6 +114,7 @@ from app.modules.catalog.features.service import (
     insert_feature,
     insert_features,
     lock_catalog_rows_for_write,
+    lock_if_feature_ids_unique,
     number_matched_headers,
     parse_bbox,
     refresh_dataset_metadata,
@@ -806,7 +808,11 @@ async def get_features_geojson_z_endpoint(
             db,
             dataset.table_name,
             cap=5000,
-            cached_feature_count=dataset.feature_count,
+            cached_feature_count=dataset.feature_count
+            if geolens_owns_table(
+                dataset.source_format, dataset.record.record_type, dataset.origin_ref
+            )
+            else None,
             property_columns=readable_columns(dataset, embed_authorized=embed_only),
         )
     except (ProgrammingError, OperationalError):
@@ -838,11 +844,17 @@ async def get_features_geojson_z_endpoint(
     response_class=JSONResponse,
     responses={
         200: {
+            "headers": {
+                NUMBER_MATCHED_HEADER: {
+                    "description": "Present when numberMatched is a planner estimate.",
+                    "schema": {"type": "string", "enum": ["estimated"]},
+                }
+            },
             "content": {
                 "application/geo+json": {
                     "schema": inline_json_schema(GeoJSONFeatureCollection)
                 }
-            }
+            },
         },
         **ERROR_RESPONSES_AUTH,
     },
@@ -867,10 +879,8 @@ async def list_features(
 ) -> JSONResponse:
     """Get paginated GeoJSON features for a dataset.
 
-    Offset pagination can skip or duplicate rows during concurrent writes,
-    though feature ids remain stable because rows are ordered by the primary
-    key. Clients that need stable
-    cursoring should use the OGC API Features endpoint, which supports keyset
+    Offset pagination can skip or duplicate rows during concurrent writes.
+    For tables with unique feature ids, OGC API Features also supports keyset
     pagination via ``after_gid``.
     """
     dataset = await get_dataset(db, dataset_id)
@@ -882,8 +892,6 @@ async def list_features(
 
     await check_dataset_access(db, dataset, dataset_id, user)
 
-    # Raster/VRT datasets have no feature table. The ProgrammingError->503
-    # catch below stays a backstop for missing tables on other datasets.
     if not capabilities(dataset.record.record_type).feature_table:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -893,37 +901,46 @@ async def list_features(
             ),
         )
 
-    parsed_bbox: list[float] | None = None
-    if bbox is not None:
-        try:
-            parsed_bbox = parse_bbox(bbox)
-        except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid bbox: {e}",
-            )
+    try:
+        parsed_bbox = parse_bbox(bbox) if bbox is not None else None
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid bbox: {e}"
+        )
 
     reserved_params = {"limit", "offset", "bbox", "include_geometry", "api_key"}
     column_names = {col["name"] for col in (dataset.column_info or [])}
-    property_filters: dict[str, str] = {}
-    for key, value in request.query_params.items():
-        if key not in reserved_params and key in column_names:
-            property_filters[key] = value
+    property_filters = {
+        key: value
+        for key, value in request.query_params.items()
+        if key not in reserved_params and key in column_names
+    }
 
-    has_geometry = dataset.geometry_type is not None
-
+    managed = geolens_owns_table(
+        dataset.source_format, dataset.record.record_type, dataset.origin_ref
+    )
     try:
+        unique_ids = await lock_if_feature_ids_unique(
+            db, dataset.table_name, read_only=True
+        )
+        if unique_ids is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Dataset table is unavailable",
+            )
         page = await get_features(
             db,
             dataset.table_name,
+            unique_ids=unique_ids,
             limit=limit,
             offset=offset,
             bbox=parsed_bbox,
             property_filters=property_filters if property_filters else None,
-            has_geometry=has_geometry,
+            has_geometry=dataset.geometry_type is not None,
             allowed_columns=column_names,
             include_geometry=include_geometry,
-            cached_feature_count=dataset.feature_count,
+            cached_feature_count=dataset.feature_count if managed else None,
+            exact_count=not managed,
         )
     except ValueError as e:
         # An unparseable property-filter value is rejected before the query.
@@ -932,11 +949,8 @@ async def list_features(
             detail=str(e),
         )
     except DBAPIError as exc:
-        # A type-shaped sqlstate with a property filter active is the filter
-        # value, not an outage, and a retryable 503 would loop the client.
-        # Catches DBAPIError because asyncpg reports a value it can't encode
-        # as a bare DBAPIError with SQLSTATE 22000, neither Programming nor
-        # OperationalError. An unrecognized state stays a 500.
+        # asyncpg reports bad filter values as DBAPIError even when no
+        # narrower exception applies. Retrying them as outages would loop.
         if property_filters and is_caller_type_fault(exc):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -964,48 +978,25 @@ async def list_features(
     base_path = f"/datasets/{dataset_id}/features/"
     public_api_url = await get_public_api_url(db, request=request)
 
-    active_params: dict[str, str] = {}
+    active_params = {"limit": str(limit), **property_filters}
     if bbox is not None:
         active_params["bbox"] = bbox
-    for key, value in property_filters.items():
-        active_params[key] = value
+    if not include_geometry:
+        active_params["include_geometry"] = "false"
 
-    links: list[dict] = [
-        {
-            "rel": "self",
-            "href": build_url(base_path, base_url=public_api_url),
+    def page_link(rel: str, page_offset: int) -> dict[str, str]:
+        query = urlencode({**active_params, "offset": str(page_offset)})
+        return {
+            "rel": rel,
+            "href": build_url(base_path, base_url=public_api_url) + "?" + query,
             "type": "application/geo+json",
-        },
-    ]
+        }
 
-    # `next` follows the over-fetched row, not the count —
-    # numberMatched may be the planner's estimate, and an estimate at or
-    # below `offset + limit` would otherwise drop the link on a full page.
+    links = [page_link("self", offset)]
     if page.has_more:
-        next_params = {"offset": str(offset + limit), "limit": str(limit)}
-        next_params.update(active_params)
-        links.append(
-            {
-                "rel": "next",
-                "href": build_url(base_path, base_url=public_api_url)
-                + "?"
-                + urlencode(next_params),
-                "type": "application/geo+json",
-            }
-        )
-
+        links.append(page_link("next", offset + limit))
     if offset > 0:
-        prev_params = {"offset": str(max(0, offset - limit)), "limit": str(limit)}
-        prev_params.update(active_params)
-        links.append(
-            {
-                "rel": "prev",
-                "href": build_url(base_path, base_url=public_api_url)
-                + "?"
-                + urlencode(prev_params),
-                "type": "application/geo+json",
-            }
-        )
+        links.append(page_link("prev", max(0, offset - limit)))
 
     response = GeoJSONFeatureCollection(
         numberMatched=page.total,
