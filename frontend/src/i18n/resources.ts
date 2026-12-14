@@ -44,7 +44,10 @@ async function loadLocaleBundle(lng: SupportedLng, ns: Namespace): Promise<Resou
     throw new Error(`Missing i18n resource bundle: ${path}`);
   }
 
-  return loader();
+  const bundle = await loader();
+  // Vite can resolve a failed import as undefined when a reload supersedes the error.
+  if (!bundle) throw new Error(`Missing i18n resource bundle: ${path}`);
+  return bundle;
 }
 
 function getLocaleBundleSync(lng: SupportedLng, ns: Namespace): ResourceMessages {
@@ -82,7 +85,12 @@ export async function loadLocaleResources(lng: SupportedLng): Promise<LocaleReso
   );
 
   localeResourcesCache.set(lng, pending);
-  return pending;
+  try {
+    return await pending;
+  } catch (error) {
+    localeResourcesCache.delete(lng);
+    throw error;
+  }
 }
 
 export async function loadAllResources(): Promise<I18nResources> {

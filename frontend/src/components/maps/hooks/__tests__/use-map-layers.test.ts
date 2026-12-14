@@ -14,6 +14,7 @@ vi.mock('maplibre-gl', () => ({ default: {} }));
 function fakeMap() {
   return {
     addSource: vi.fn(),
+    isStyleLoaded: vi.fn(() => true),
     addLayer: vi.fn(),
     getSource: vi.fn(() => undefined),
   } as unknown as MaplibreMap;
@@ -124,6 +125,33 @@ describe('useMapLayers vector source', () => {
       expect.any(String),
       expect.objectContaining({ type: 'vector', minzoom: 0, maxzoom: 14 }),
     );
+  });
+
+  it('installs only the latest signed preview when the replacement style is ready', () => {
+    const idle = new Set<() => void>();
+    const map = {
+      ...fakeMap(),
+      isStyleLoaded: vi.fn(() => false),
+      once: (event: string, callback: () => void) => { if (event === 'idle') idle.add(callback); },
+      off: (event: string, callback: () => void) => { if (event === 'idle') idle.delete(callback); },
+    } as unknown as MaplibreMap;
+    const mapRef = { current: map };
+    const { rerender } = renderHook(
+      (tileToken: VectorTileToken | null) => useMapLayers({
+        datasetId: 'road-network', tableName: 'roads', geometryType: 'LINESTRING',
+        mvtSourceLayerPrefix: 'tenant_acme', tileToken, mapRef,
+      }),
+      { initialProps: null as VectorTileToken | null },
+    );
+    rerender(vectorToken('first'));
+    rerender(vectorToken('second'));
+    expect(map.addSource).not.toHaveBeenCalled();
+    vi.mocked(map.isStyleLoaded).mockReturnValue(true);
+    idle.forEach((install) => install());
+    expect(map.addSource).toHaveBeenCalledExactlyOnceWith(previewSourceId('roads'), expect.objectContaining({
+      tiles: [expect.stringContaining('?sig=second&exp=2000000000&scope=scope-1')],
+    }));
+    expect(addedLayers(map)).toMatchObject([{ 'source-layer': 'tenant_acme.roads' }]);
   });
 
   it('re-signs the source in place when the token changes', () => {

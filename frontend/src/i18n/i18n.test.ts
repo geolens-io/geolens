@@ -49,6 +49,23 @@ describe('changeAppLanguage (English-initial session)', () => {
     return import('./i18n');
   }
 
+  it('falls back without overwriting a requested language and can retry it', async () => {
+    vi.doMock('./locales/fr/common.json', () => { throw new Error('offline'); });
+    const fresh = await loadFreshI18n();
+    localStorage.setItem('i18nextLng', 'fr');
+    try {
+      await fresh.initializeI18n();
+    } finally {
+      vi.doUnmock('./locales/fr/common.json');
+    }
+    expect(fresh.default.t('common:save')).toBe('Save');
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('i18nextLng')).toBe('fr');
+    await fresh.changeAppLanguage('fr');
+    expect(fresh.default.t('common:save')).toBe('Enregistrer');
+    expect(document.documentElement.lang).toBe('fr');
+  });
+
   it('keeps the core namespaces reserved even for unloaded locales', async () => {
     const fresh = await loadFreshI18n();
     await expect(fresh.initializeI18n({ zh: { common: { title: 'Notes' } } }))

@@ -902,6 +902,7 @@
   },
   "map": {
     "ariaLabel": "Carte du jeu de données",
+    "basemapUnavailable": "Fond de carte indisponible. Les données s’affichent sans fond de carte.",
     "changeBasemap": "Changer le fond de carte",
     "deleteFeatureTitle": "Supprimer l'élément",
     "deleteFeatureDescription": "Supprimer cet élément ? Cette action est irréversible.",

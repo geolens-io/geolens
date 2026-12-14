@@ -286,6 +286,7 @@
   },
   "map": {
     "ariaLabel": "Dataset map",
+    "basemapUnavailable": "Basemap unavailable. Showing data without a basemap.",
     "changeBasemap": "Change basemap",
     "deleteFeatureTitle": "Delete Feature",
     "deleteFeatureDescription": "Delete this feature? This cannot be undone.",

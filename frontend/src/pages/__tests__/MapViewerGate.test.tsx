@@ -261,22 +261,20 @@ describe('MapViewerGate', () => {
     expect(screen.queryByTestId('public-map-page')).not.toBeInTheDocument();
   });
 
-  describe('optimistic builder-chunk warmup (#1778)', () => {
-    // The dynamic import() this fix adds is cached process-wide by
-    // Vitest/Node's ESM module registry once any test in this file resolves
-    // it (e.g. "loads the builder for editor users" above), so a later
-    // test's own import() call would silently hit that cache and never
-    // re-invoke the mock factory — making call-count assertions order
-    // dependent and unreliable here. The property under test is really a
-    // source-shape one (an effect fires the import independently of the
-    // Suspense render path, gated on the optimistic-editor condition), so
-    // pin it against the source instead of racing the module cache.
-    it('fires the import from a useEffect gated on hasToken && editorFallback, not from the Suspense render branch', async () => {
-      const { readFileSync } = await import('node:fs');
-      const { resolve } = await import('node:path');
-      const source = readFileSync(resolve(__dirname, '../MapViewerGate.tsx'), 'utf-8');
-
-      expect(source).toMatch(/useEffect\(\(\)\s*=>\s*\{[^}]*hasToken\s*&&\s*editorFallback[^}]*import\(['"]\.\/MapBuilderPage['"]\)/s);
-    });
+  it('starts the builder download while access is pending only for editors outside preview', async () => {
+    const assets = await import('@/lib/map-route-assets');
+    const download = vi.spyOn(assets, 'loadBuilderPage');
+    mockedUseMapAccess.mockReturnValue({ isLoading: true } as never);
+    try {
+      for (const [role, suffix] of [['viewer', ''], ['editor', '?preview=viewer'], ['editor', '']] as const) {
+        useAuthStore.setState({ token: 'session', user: mockUser({ roles: [role] }) });
+        const { unmount } = renderRoute('/maps/map-1' + suffix);
+        expect(screen.getByRole('status')).toBeInTheDocument();
+        expect(download).toHaveBeenCalledTimes(role === 'editor' && !suffix ? 1 : 0);
+        unmount();
+      }
+    } finally {
+      download.mockRestore();
+    }
   });
 });

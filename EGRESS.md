@@ -12,7 +12,9 @@ is opt-in except Basemaps: until an admin replaces the default basemap list
 label glyphs from `tiles.openfreemap.org`. A vector basemap's style names the
 glyph host for every label on the map; on blank and raster basemaps, labels use
 fonts bundled with the frontend and need no outbound call. See the Air-gap
-checklist below to close that off. A popup image whose URL is in the data is
+checklist below to close that off. Maps use a local blank background while
+settings load, when the saved provider is missing or disabled, or when its
+style fails to load. A popup image whose URL is in the data is
 fetched by the viewer's browser; see the Feature popup images row.
 
 Reading an uploaded file makes no outbound connection. Files are read from

@@ -1,3 +1,5 @@
+import { changeTestLanguage } from '@/test/i18n';
+import { supportedLngs } from '@/i18n/config';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Pencil, PenLine, Trash2 } from 'lucide-react';
@@ -314,4 +316,24 @@ describe('DatasetDetailHeader', () => {
     expect(deleteHandler).not.toHaveBeenCalled();
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
+});
+
+it.each(supportedLngs)('includes the visible overflow label in the %s action name', async (lng) => {
+  await changeTestLanguage(lng);
+  const user = userEvent.setup();
+  for (const mobile of [false, true]) {
+    mockUseIsMobile.mockReturnValue(mobile);
+    const { unmount } = render(
+      <DatasetDetailHeader
+        title="World"
+        actions={[createAction('edit', 1, vi.fn()), createAction('delete', 2, vi.fn())]}
+      />,
+    );
+    const trigger = screen.getByTestId('dataset-header-overflow-trigger');
+    expect(trigger).toHaveAccessibleName(new RegExp(trigger.textContent!));
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('menu')).toBeVisible();
+    unmount();
+  }
 });

@@ -201,10 +201,68 @@ test.describe('Builder residual-risk hardening', () => {
       await page.goto(`/maps/${mapId}`);
       await waitForBuilder(page);
       await expect(page.locator('text=Something went wrong')).toHaveCount(0);
+      const grip = page.getByTestId('basemap-drag-handle');
+      await expect(grip).toBeVisible();
+      await expect(grip).toHaveCSS('touch-action', 'none');
+      await expect(page.locator('#stack-row-basemap-group')).toHaveCSS('touch-action', 'auto');
+      const box = await grip.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(24);
+      expect(box?.height).toBeGreaterThanOrEqual(24);
+      // Check that neither neighboring control intercepts the edges of the grip.
+      for (const x of [1, 23]) {
+        await grip.click({ trial: true, position: { x, y: 12 } });
+      }
       assertConsoleClean(gate);
     } finally {
       await deleteMap(request, mapId);
     }
+  });
+
+  test.describe('Touch input', () => {
+    test.use({ hasTouch: true, viewport: { width: 1366, height: 850 } });
+
+    test('touch drag moves the basemap above a data layer', async ({ page, request, context, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Touch drag uses the Chromium DevTools Protocol');
+
+      const { mapId } = await createLayeredMap(request, `E2E Builder Touch Drag ${Date.now()}`, 1);
+      try {
+        await page.goto(`/maps/${mapId}`);
+        await waitForBuilder(page);
+        const rows = page.locator('[id^="stack-row-"]');
+        await expect(rows).toHaveCount(2);
+        await expect(rows.last()).toHaveAttribute('id', 'stack-row-basemap-group');
+
+        const grip = page.getByTestId('basemap-drag-handle');
+        const target = page.locator('[data-row-id]').filter({
+          has: page.locator('[id^="stack-row-"]:not(#stack-row-basemap-group)'),
+        });
+        const start = await grip.boundingBox();
+        const end = await target.boundingBox();
+        if (!start || !end) throw new Error('The basemap grip and data layer must be visible');
+        const x = start.x + start.width / 2;
+        const y = start.y + start.height / 2;
+        const endY = end.y + end.height / 2;
+
+        const cdp = await context.newCDPSession(page);
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x, y: (y + endY) / 2 }],
+          });
+          await expect(grip).toHaveAttribute('aria-pressed', 'true');
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: endY }] });
+          await expect(target).toHaveAttribute('data-dnd-over', 'true');
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally {
+          await cdp.detach();
+        }
+
+        await expect(rows.first()).toHaveAttribute('id', 'stack-row-basemap-group');
+      } finally {
+        await deleteMap(request, mapId);
+      }
+    });
   });
 
   test('large mixed grouped stack supports duplicate, keyboard reorder, save, and reload', async ({ page, request, browserName }) => {

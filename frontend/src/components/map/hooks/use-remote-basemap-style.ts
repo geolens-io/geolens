@@ -1,115 +1,75 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { Map as MaplibreMap, StyleSpecification } from 'maplibre-gl';
-import { sanitizeMaplibreStyle } from '@/lib/basemap-utils';
-import { MAP_COLORS } from '@/lib/map-colors';
-import { clearTerrainForStyleSwap } from '@/components/builder/map-sync';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
+import type { StyleSpecification } from 'maplibre-gl';
+import type { BasemapEntry } from '@/api/settings';
+import { BLANK_BASEMAP_ID, sanitizeMaplibreStyle, toMaplibreStyle } from '@/lib/basemap-utils';
 
 interface RemoteBasemapStyleOptions {
-  /** Output of `toMaplibreStyle` — a style URL or an inline StyleSpecification. */
-  styleValue: string | StyleSpecification;
-  mapRef: RefObject<MaplibreMap | null>;
-  /** Console prefix for the DEV-only sanitize-failure warning. */
-  logLabel: string;
-  /** ViewerMap behavior: on fetch failure, hand MapLibre the raw style URL so it
-   *  performs its own (second) fetch. BuilderMap deliberately does NOT (the
-   *  second fetch is uncancelable and can flash an intermediate state); it
-   *  keeps the placeholder and surfaces a notice via `onFetchError`. */
-  fallbackToRawUrlOnError?: boolean;
-  /** Called when a remote style fetch is about to start (after the placeholder
-   *  style is installed). BuilderMap resets its first-load latch here. */
+  entry: BasemapEntry | undefined;
+  beforeSwap?: () => void;
   onFetchStart?: () => void;
-  /** Called after the sanitized style has been applied. */
   onFetchSuccess?: () => void;
-  /** Called when the fetch/sanitize failed (not on unmount/abort). */
-  onFetchError?: () => void;
 }
 
 /**
- * The single remote-basemap-style fetch effect shared by BuilderMap and
- * ViewerMap (DatasetMap never fetches style JSON in app code: its imperative
- * `setStyle` + `transformStyle` path lets MapLibre fetch).
- *
- * Remote GL styles can reference sprite patterns missing from their published
- * sprite sheet. Fetch and sanitize first so MapLibre never emits noisy
- * missing-image warnings. While the fetch is in flight a plain background
- * placeholder is shown; inline styles (blank basemap, raster XYZ wrappers) and
- * non-`/styles/` URLs pass through untouched.
+ * MapLibre must always have a loadable style so local overlays can initialize.
+ * Only install a configured GL style after fetching it successfully. Keep the
+ * bundled glyphs and background during a failed or pending request.
  */
-export function useRemoteBasemapStyle({
-  styleValue,
-  mapRef,
-  logLabel,
-  fallbackToRawUrlOnError = false,
-  onFetchStart,
-  onFetchSuccess,
-  onFetchError,
-}: RemoteBasemapStyleOptions): string | StyleSpecification {
-  const [mapStyle, setMapStyle] = useState(styleValue);
-
-  // Callbacks are read through a ref at call time so their identity never
-  // re-triggers the fetch effect (deps stay [styleValue]).
-  const callbacksRef = useRef({ onFetchStart, onFetchSuccess, onFetchError });
-  callbacksRef.current = { onFetchStart, onFetchSuccess, onFetchError };
+export function useRemoteBasemapStyle({ entry, ...callbacks }: RemoteBasemapStyleOptions) {
+  const url = entry?.enabled ? entry.url : undefined;
+  const attribution = entry?.attribution;
+  const isPreset = entry?.is_preset;
+  const blank = useMemo(() => toMaplibreStyle(BLANK_BASEMAP_ID), []);
+  const style = useMemo(
+    () => url && url !== BLANK_BASEMAP_ID ? toMaplibreStyle(url, attribution) : blank,
+    [url, attribution, blank],
+  );
+  const [mapStyle, setMapStyle] = useState(() => typeof style === 'string' ? blank : style);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
+  const applied = useRef(mapStyle);
 
   useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    // A non-diff swap leaves the map without a projection until the new style
-    // loads, and a frame drawn with terrain in that gap throws in MapLibre's
-    // terrain depth pass. Style-load handlers restore terrain afterwards.
-    const swapStyle = (next: string | StyleSpecification) => {
-      if (mapRef.current) clearTerrainForStyleSwap(mapRef.current);
+    function swap(next: StyleSpecification) {
+      if (next === applied.current) return;
+      // With terrain active, drawing between a non-diff swap and the next
+      // style.load throws in MapLibre's terrain depth pass.
+      callbacksRef.current.beforeSwap?.();
+      applied.current = next;
       setMapStyle(next);
-    };
-
-    if (typeof styleValue !== 'string' || !styleValue.includes('/styles/')) {
-      swapStyle(styleValue);
-      return () => {
-        controller.abort();
-      };
     }
 
-    swapStyle({
-      version: 8,
-      sources: {},
-      layers: [
-        {
-          id: 'background',
-          type: 'background',
-          paint: { 'background-color': MAP_COLORS.canvas.background },
-        },
-      ],
-    });
+    setFailed(false);
+    if (typeof style !== 'string') {
+      swap(style);
+      return;
+    }
 
+    swap(blank);
+    const controller = new AbortController();
     callbacksRef.current.onFetchStart?.();
-
-    fetch(styleValue, { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error(`Basemap style request failed: ${response.status}`);
-        return response.json() as Promise<StyleSpecification>;
-      })
-      .then((style) => {
-        if (!cancelled) {
-          swapStyle(sanitizeMaplibreStyle(style));
-          callbacksRef.current.onFetchSuccess?.();
-        }
-      })
-      .catch((error: unknown) => {
+    fetch(style, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Basemap style request failed');
+        const next: StyleSpecification = await response.json();
         if (controller.signal.aborted) return;
-        if (import.meta.env.DEV) console.warn(`[${logLabel}] Basemap style sanitization failed:`, error);
-        if (!cancelled) {
-          if (fallbackToRawUrlOnError) swapStyle(styleValue);
-          callbacksRef.current.onFetchError?.();
+        // MapLibre rejects an invalid style after replacing the working one.
+        // Validate first, after removing missing sprite references from presets.
+        const ready = isPreset ? sanitizeMaplibreStyle(next) : next;
+        if (validateStyleMin(ready).some((issue) => issue.severity !== 'warning')) {
+          throw new Error('Invalid basemap style');
         }
+        swap(ready);
+        callbacksRef.current.onFetchSuccess?.();
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
       });
+    return () => controller.abort();
+  }, [style, blank, attempt, isPreset]);
 
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-    // logLabel/fallbackToRawUrlOnError are mount-constant per consumer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- styleValue is the sole reactive input (pre-extraction parity)
-  }, [styleValue]);
-
-  return mapStyle;
+  return { mapStyle, failed, retry: () => setAttempt((value) => value + 1) };
 }

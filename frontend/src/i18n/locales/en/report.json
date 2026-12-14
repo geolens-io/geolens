@@ -2,7 +2,8 @@
   "button": {
     "tooltip": "Report a problem",
     "aria": "Report a problem",
-    "ariaWithCount": "Report a problem ({{count}} errors detected)"
+    "errors_one": "{{count}} error detected",
+    "errors_other": "{{count}} errors detected"
   },
   "title": "Report a problem",
   "description": "Tell us what went wrong — we'll attach the technical details for you.",

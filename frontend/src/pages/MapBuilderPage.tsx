@@ -23,10 +23,8 @@ import type {
   ScreenReaderInstructions,
 } from '@dnd-kit/core';
 import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-// Lazy so the map-vendor chunk loads only when the builder is about to render.
-const BuilderMap = lazy(() =>
-  import('@/components/builder/BuilderMap').then((m) => ({ default: m.BuilderMap }))
-);
+import { loadBuilderCanvas } from '@/lib/map-route-assets';
+const BuilderMap = lazy(() => loadBuilderCanvas().then((m) => ({ default: m.BuilderMap })));
 import { UnifiedStackPanel } from '@/components/builder/UnifiedStackPanel';
 // Lazy so each editor scene ships in its own chunk, fetched on first open.
 const DEMEditorScene = lazy(() =>

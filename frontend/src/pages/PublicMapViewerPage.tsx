@@ -4,10 +4,8 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 import { useMap } from '@/hooks/use-maps';
 import { ApiError } from '@/api/client';
 import { useViewerLayers } from '@/components/viewer/hooks/use-viewer-layers';
-// Lazy so the map-vendor chunk is deferred until rendering is imminent.
-const ViewerMap = lazy(() =>
-  import('@/components/viewer/ViewerMap').then((m) => ({ default: m.ViewerMap }))
-);
+import { loadViewerCanvas } from '@/lib/map-route-assets';
+const ViewerMap = lazy(() => loadViewerCanvas().then((m) => ({ default: m.ViewerMap })));
 import { ViewerChatPanel } from '@/components/viewer/ViewerChatPanel';
 import { ViewerWithDashboard } from '@/components/viewer/ViewerWithDashboard';
 import { LayerLegend } from '@/components/viewer/LayerLegend';
