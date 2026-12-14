@@ -90,34 +90,23 @@ overlay-migration-check:
 
 # Defaults to parallel execution.
 # Use `make test-sequential` to opt into sequential debugging mode.
-test:
+test: check-api
 	docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv uv run pytest -o cache_dir=/app/staging/.pytest_cache -n 4 -v --tb=short
 
-test-sequential:
+test-sequential: check-api
 	docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short
 
-test-cov:
+test-cov: check-api
 	docker compose exec api env UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv COVERAGE_FILE=/app/staging/.coverage uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short --cov=app --cov-report=term-missing
 
-# Creates the gitignored .env.test once and never overwrites it. Host tests sign
-# in to the dev database, so POSTGRES_PASSWORD comes from the dev stack's .env:
-# this checkout's, or the main checkout's when run in a linked worktree.
+# Host tests use the dev stack's credentials and published database port.
 env-test:
-	@if [ -f .env.test ]; then \
-		echo ".env.test already exists, leaving it alone"; \
-	else \
-		. scripts/lib/common.sh; \
-		dev_env=.env; \
-		[ -f "$$dev_env" ] || dev_env="$$(dirname "$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")/.env"; \
-		pg_pw=; effective_env_value_into pg_pw POSTGRES_PASSWORD "$$dev_env" || :; \
-		(umask 077 && cp .env.test.example .env.test) || exit 1; \
-		if [ -n "$$pg_pw" ]; then \
-			PG_PW="$$pg_pw" python3 -c 'import os, re, shlex; p = ".env.test"; t = open(p).read(); v = "POSTGRES_PASSWORD=" + shlex.quote(os.environ["PG_PW"]); open(p, "w").write(re.sub(r"(?m)^POSTGRES_PASSWORD=.*$$", lambda m: v, t, count=1))' || exit 1; \
-			echo "created .env.test from .env.test.example, POSTGRES_PASSWORD from $$dev_env"; \
-		else \
-			echo "created .env.test from .env.test.example; no dev .env found, so set POSTGRES_PASSWORD in .env.test to the dev database's password" >&2; \
-		fi; \
-	fi
+	@python3 "$(dir $(firstword $(MAKEFILE_LIST)))scripts/dev-test.py" env-test
+
+.PHONY: check-stack check-api check-test-db smoke
+check-test-db: env-test
+check-stack check-api check-test-db e2e smoke smoke-auth:
+	@python3 scripts/dev-test.py $@
 
 # Live-provider AI evals (assertion-based NL->SQL regression suite). Skipped
 # in normal test runs; costs real provider tokens. Needs the dev DB up and
@@ -128,24 +117,6 @@ env-test:
 # copies it from .env).
 ai-evals:
 	cd backend && set -a && if [ -f ../.env.test ]; then . ../.env.test; fi && set +a && RUN_AI_EVALS=1 uv run pytest tests/evals/ -v
-
-e2e:
-	npx playwright test
-
-# Resolves the admin credentials the way Compose does (quotes, exported
-# overrides) without sourcing .env. Sign-in only: no shared fixture is seeded
-# or torn down, and the session and runner output go to their own paths, so an
-# e2e run keeps its login, fixture, report and failure artifacts. A failed fill
-# can echo its value, so the output is redacted.
-smoke-auth: ## Sign the admin in and save the session to playwright/.auth/smoke.json
-	set -o pipefail; . scripts/lib/common.sh && \
-	effective_env_value_into admin_user GEOLENS_ADMIN_USERNAME .env && \
-	effective_env_value_into admin_pass GEOLENS_ADMIN_PASSWORD .env && \
-	GEOLENS_ADMIN_USERNAME="$$admin_user" GEOLENS_ADMIN_PASSWORD="$$admin_pass" E2E_SKIP_SEED=1 \
-	E2E_AUTH_FILE=playwright/.auth/smoke.json \
-	npx playwright test e2e/auth.setup.ts --project=setup --no-deps --grep "authenticate as admin" \
-		--output=playwright/.auth/smoke-auth-results --reporter=line 2>&1 | \
-	SMOKE_AUTH_SECRET="$$admin_pass" python3 -c 'import os, sys; s = os.environ["SMOKE_AUTH_SECRET"]; sys.stdout.write(sys.stdin.read().replace(s, "[redacted]"))'
 
 logs:
 	docker compose logs -f
@@ -339,19 +310,13 @@ publish-sdks-ts:
 cli-build: ## Build the geolens CLI wheel + sdist
 	cd cli && uv build
 
-# Sets pg_pw to the test database password: from .env.test, sourced as host
-# pytest sources it (`make env-test` writes it in shell quoting), else from .env
-# as Compose reads it.
-READ_TEST_DB_PASSWORD = . scripts/lib/common.sh; pg_pw=; \
-	if [ -f .env.test ]; then pg_pw="$$(. ./.env.test && printf '%sx' "$${POSTGRES_PASSWORD-}")"; pg_pw="$${pg_pw%x}"; fi; \
-	[ -n "$$pg_pw" ] || effective_env_value_into pg_pw POSTGRES_PASSWORD .env || :
+# The host test file uses shell quoting, including for multiline passwords.
+READ_TEST_DB_PASSWORD = . ./.env.test && pg_pw="$${POSTGRES_PASSWORD-}"
 
-# `make cli-test` runs CLI unit tests + the round-trip integration test.
-cli-test: ## Run CLI unit tests + round-trip integration test
+cli-test: check-test-db ## Run CLI unit tests + round-trip integration test
 	cd cli && uv run --extra dev python -m pytest -v
-	@$(READ_TEST_DB_PASSWORD); \
-	[ -n "$$pg_pw" ] || { echo "cli-test: no POSTGRES_PASSWORD in .env.test or .env; run make env-test" >&2; exit 1; }; \
-	cd backend && PYTHONPATH=. POSTGRES_HOST=localhost POSTGRES_PORT="$${DB_PORT:-5434}" POSTGRES_USER=geolens POSTGRES_PASSWORD="$$pg_pw" POSTGRES_DB=postgres JWT_SECRET_KEY=test-secret-key-for-ci-padding-32chars GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD=geolens-ci-admin-password uv run --with-editable ../sdks/python --with-editable '../cli[dev]' pytest tests/test_cli_round_trip.py -v
+	@set -a; $(READ_TEST_DB_PASSWORD) && set +a && \
+	cd backend && PYTHONPATH=. POSTGRES_PASSWORD="$$pg_pw" uv run --with-editable ../sdks/python --with-editable '../cli[dev]' pytest tests/test_cli_round_trip.py -v
 
 # `make cli-check` — version drift in cli/pyproject.toml is caught by sdks-check.
 cli-check: sdks-check ## Alias — version drift in cli/pyproject.toml is caught by sdks-check

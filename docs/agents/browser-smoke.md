@@ -4,13 +4,13 @@ Use this when you check the running app in a browser by hand, through the Playwr
 
 ## Before you start
 
-The dev stack serves the checkout it bind-mounts, normally the main checkout, whatever branch your worktree is on. Bring that checkout to the code under test first:
+Follow the [host setup](../../.github/CONTRIBUTING.md#running-tests) for Playwright. Run `make check-stack` from the test checkout. Compare the printed commit with the one you intend to test. The check compares the checkout paths to Docker’s running bind mounts and verifies the published database, API and frontend ports.
 
-- Check out or pull the code in the main checkout, then run `make migrate`.
+- Run `make migrate` in the selected stack checkout after a migration change.
 - The API reloads by itself when `backend/app/` changes. The worker does not: run `docker compose restart worker`.
 - The backend's Python packages are baked into the images. After a `backend/uv.lock` change, run `docker compose build migrate api worker` before `make migrate`, then `docker compose up -d --no-deps api worker`.
 - The frontend container runs Vite on the bind-mounted `frontend/`, so source changes hot-reload. After a `package-lock.json` change, run `docker compose up -d --build --no-deps frontend`; without `--no-deps`, compose recreates the database too.
-- Confirm what is served: `curl -s http://localhost:8080/health` reports `version`, and `build` is null on a local build, so also check `git -C <main checkout> log -1`. The frontend port is `FRONTEND_PORT` and the API port `API_PORT` in `.env`; the frontend proxies `/api` and `/health` to the API.
+- Use the printed browser target for `/health`. It reports the product version, which multiple commits can share. Restart or rebuild stale processes even when the mounts match.
 
 ## Signing in
 
@@ -20,7 +20,7 @@ On a stack whose admin password `install.sh` generated, the first sign-in lands 
 
 Start the Playwright MCP server with `--isolated --storage-state <absolute path to playwright/.auth/smoke.json>`, and every page opens signed in. The browser starts on the first browser tool call, so run `make smoke-auth` before that call. The app keeps its access token in memory and gets it back from the refresh cookie on every page load, which rotates the cookie. A page that lands on `/login`, or whose `geolens-auth` entry in `localStorage` has a null `sessionId`, is signed out. Run `make smoke-auth` before every browser start, not only after a sign-out: once the first browser has rotated the saved cookie, a browser started later from the same file presents the old cookie, and after a 30-second grace window (`REFRESH_ROTATION_GRACE_SECONDS`) the server revokes the whole session, including the one the open browser is using. After `make smoke-auth`, run `browser_close`, and the next browser call opens a browser with the new session.
 
-The session belongs to the origin it was created on, `E2E_BASE_URL` (default `http://localhost:8080`). For a Vite server on another port, run `E2E_BASE_URL=http://localhost:5174 make smoke-auth`.
+Open the exact origin printed by the launcher. In a linked checkout with its own stack, run `E2E_ALLOW_WORKTREE=1 make smoke-auth`. For a local Vite server on port 5174 with a shared API, follow the [worktree instructions](../../AGENTS.md#worktrees) and run `DEV_STACK_ROOT=/path/to/stack E2E_VITE_PORT=5174 E2E_ALLOW_WORKTREE=1 make smoke-auth`.
 
 To sign in through the form instead, copy the locators in `e2e/auth.setup.ts`. The password field is `#password`, since `getByLabel(/password/i)` also matches the show-password toggle.
 
@@ -96,7 +96,7 @@ Besides the release's own changes, walk these core flows:
 
 ## Fixtures and settings
 
-- Read rows with `set -a && . ./.env && set +a && docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc '<sql>'` from the main checkout, without echoing the variables. Catalog tables live in the `catalog` schema and imported data in `data`. Run `\d catalog.<table>` before writing a query: a dataset's title and creation time are on `catalog.records`, not `catalog.datasets`. Jobs are in `catalog.ingest_jobs` (`status`, `source_filename`, `user_metadata`) and the migration head in `catalog.alembic_version`.
+- Read rows with `docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' sh '<sql>'` from the stack checkout. Catalog tables live in the `catalog` schema and imported data in `data`. Run `\d catalog.<table>` before writing a query: a dataset's title and creation time are on `catalog.records`, not `catalog.datasets`. Jobs are in `catalog.ingest_jobs` (`status`, `source_filename`, `user_metadata`) and the migration head in `catalog.alembic_version`.
 - To check the forced password change, set `must_change_password = true` on a throwaway user in `catalog.users`; its next form sign-in lands on `/change-password`.
 - Feature editing is off by default. A check that edits features turns on **Enable Dataset Editing** in Admin → Settings → General (`/admin/settings/general`), and turns it off again when done.
 

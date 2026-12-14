@@ -46,16 +46,16 @@ Frontend API calls use `apiFetch()` in `frontend/src/api/client.ts`. Outside Rea
 
 Commands run from the repository root unless shown otherwise. `make dev-init` bootstraps the stack, `make dev` starts it and `make down` stops it; [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) has the setup, container test commands and browser test groups. The API reloads on `backend/app/` edits, but the worker needs `docker compose restart worker`.
 
-Run focused tests while you work, then the checks for what you changed:
+Run focused tests while you work. Apply every matching row and record each command and result in the PR. Give a specific reason for each relevant check you skipped.
 
 | Changed | Run |
 |---|---|
 | `backend/` | the affected tests, `make backend-gates` (structural tests, no database needed), and `cd backend && uv run ruff check . && uv run ruff format --check .` |
 | Models or migrations | `make migrate` and `make alembic-check`; also `scripts/previous-release-compat.sh` (Docker and uv) when a migration drops, renames or tightens a column |
-| API routes, schemas or their docstrings | `make sdks`, then `cd frontend && npm run types:generate`; CI checks `make openapi-check`, `make sdks-check` and `npm run types:check` |
-| `frontend/` | from `frontend/`: `npm run build && npm run lint && npm run typecheck && npm run knip && npm run test:coverage` (`npx tsc --noEmit` doesn't check this project) |
+| API routes, schemas or their docstrings | `make sdks`, then `cd frontend && npm run types:generate`. After staging generated files, run `make openapi-check`, `make sdks-check` and, in `frontend/`, `npm run types:check` |
+| `frontend/` | from `frontend/`: `npm run lint && npm run typecheck && npm run knip && npm run build:app && npm run test:coverage` (`npx tsc --noEmit` doesn't check this project) |
 | UI strings, or a backend `detail=` string | from `frontend/`: `npm run test:i18n`, `npm run check:i18n:changed`, `npm run check:i18n:toast-strings` and `npm run check:i18n:api-errors` |
-| A user flow | `npm run e2e:smoke:core` plus the smoke groups for the area, against a running stack |
+| A user flow | `make smoke` (runs `npm run e2e:smoke:core`) plus [the smoke groups for the area](.github/CONTRIBUTING.md#running-tests) against a running dev stack |
 | `cli/` or `mcp/` | `make cli-test` (needs the database), `make mcp-test` |
 | Settings or env vars | `make env-doc-check` |
 | README or other public wording | `make public-surface-check` and `python3 scripts/check_docs_contract.py`; carry README changes into the four translations |
@@ -65,25 +65,25 @@ Run focused tests while you work, then the checks for what you changed:
 
 `pre-commit run --files <changed paths>` runs the hooks CI runs. Report failed or unrun checks accurately.
 
-Backend tests run on the host against the dev database. `make env-test` creates `.env.test` once and copies the dev password into it, so after a password change delete the file and rerun:
+For host tests, `make check-test-db` runs `make env-test` to create `.env.test` once, then checks it against the running database. It maps the dev stack’s `DB_PORT` to `POSTGRES_PORT` and copies the password. After either changes, update `.env.test` or move it aside and rerun the check. Confirm that DB-backed tests ran before counting a pass.
 
 ```bash
 docker compose up -d --wait db
-make env-test
-(cd backend && set -a && source ../.env.test && set +a && uv run pytest tests/test_foo.py -v)
+make check-test-db
+(cd backend && set -a && source ../.env.test && set +a && uv run pytest tests/test_auth.py::TestLogin::test_login_success -v)
 ```
 
-Focused frontend and browser tests: `npx vitest run src/path/foo.test.ts` from `frontend/`, and `npx playwright test e2e/foo.spec.ts --project=chromium`. To check the app by hand through the Playwright MCP, read `docs/agents/browser-smoke.md` first.
+For a focused frontend test, run `npx vitest run src/path/foo.test.ts` from `frontend/`. For browser tests, use `make smoke SMOKE=builder` or the group that covers your change. Direct commands such as `npx playwright test e2e/foo.spec.ts --project=chromium` need credentials in the environment and skip the Compose checks. To check the app by hand through the Playwright MCP, read `docs/agents/browser-smoke.md` first.
 
 Limits: 80% backend coverage and McCabe complexity 15. `per-file-ignores` in `backend/pyproject.toml` may only shrink. `_MODULE_LOC_CAPS` entries in `test_layering.py` hold exact line counts, each with a short current rationale. Every timer wait in a test needs a `test-wait: <reason>` comment on its line or the line above. `make ai-evals` spends live provider tokens.
 
 ### Worktrees
 
-The shared stack serves the checkout it bind-mounts, usually the primary one, whatever branch your worktree is on. `E2E_ALLOW_WORKTREE=1` acknowledges that; it doesn't change which code is tested. Template ports: frontend 8080, API 8001, database 5434.
+Run `make check-stack` to see the test checkout and commit and check the live Compose mounts and published ports. In a linked checkout use `E2E_ALLOW_WORKTREE=1 make smoke` after verifying the target. The flag only acknowledges the worktree. It leaves the mount and port checks in place.
 
-- **Frontend change:** run `API_PROXY_TARGET=http://localhost:8001 npm run dev -- --port 5174 --strictPort` in the worktree's `frontend/`, then `E2E_ALLOW_WORKTREE=1 E2E_BASE_URL=http://localhost:5174 npx playwright test` from its root. The API is still the shared checkout's.
-- **Backend change:** use a Compose project with its own ports, or run the API on the host.
-- **Spec-only change:** the shared stack is fine.
+- For an isolated stack use a distinct Compose project name and free ports in the worktree. Run `make dev-init` from that checkout.
+- For a spec-only change against another checkout, run `DEV_STACK_ROOT=/path/to/stack E2E_ALLOW_WORKTREE=1 make smoke`. To run host tests against that stack’s database use `DEV_STACK_ROOT=/path/to/stack make check-test-db`.
+- To serve only the worktree’s frontend, start Vite in its `frontend/` with `API_PROXY_TARGET=http://localhost:8001 npm run dev -- --port 5174 --strictPort`. Substitute the stack’s API port. From the worktree root run `DEV_STACK_ROOT=/path/to/stack E2E_VITE_PORT=5174 E2E_ALLOW_WORKTREE=1 make smoke`. Check the Vite checkout and proxy yourself. The API and worker still use the selected stack’s code.
 
 ## Contracts and Comments
 
