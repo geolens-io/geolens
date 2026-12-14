@@ -21,6 +21,7 @@ import structlog
 from app.core.db.tenant_session import current_tenant_var
 from app.core.runtime.staging import EXPORTS_PERIODIC_SWEEP_AGE_SECONDS
 from app.platform.storage import get_storage
+from app.processing.export.inventory import Inventory, parse_artifact_key
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -51,6 +52,7 @@ _BUDGET_BYTES = 8 * 1024 * 1024 * 1024
 
 
 _last_sweep_at = 0.0
+_inventory: Inventory | None = None
 
 
 def _ttl_seconds() -> int:
@@ -250,24 +252,6 @@ def _artifact_key(
     )
 
 
-def parse_artifact_key(key: str) -> tuple[float, int, str] | None:
-    """``(built_at, size, digest)`` from a key, or None if not one of ours.
-
-    Callers must leave a None alone: acting on a parse failure is how a
-    naming change turns into data loss.
-    """
-    name = key.rsplit("/", 1)[-1]
-    if not name.endswith(".bin"):
-        return None
-    parts = name[: -len(".bin")].split("-")
-    if len(parts) != 4:
-        return None
-    stamp, size, digest, nonce = parts
-    if not stamp.isdigit() or not size.isdigit() or not digest or not nonce:
-        return None
-    return float(stamp), int(size), digest
-
-
 def parse_tmp_key(key: str) -> float | None:
     """Build time of a ``.tmp`` scratch file, or None if not one.
 
@@ -413,15 +397,11 @@ async def store(
         # sweep call, so an early exit above it would deadlock a full store.
         await _sweep_occasionally()
         if not await _fits_in_budget(size):
-            # Cadence guard may have skipped sweeping; force one and recheck.
-            await sweep()
-            _last_sweep_at = time.time()
-            if not await _fits_in_budget(size):
-                logger.warning("export_cache_budget_exhausted", size=size)
-                # A publisher may have landed since the re-check above.
-                return await lookup(
-                    dataset_id, selection, filename=filename, media_type=media_type
-                )
+            logger.warning("export_cache_budget_exhausted", size=size)
+            # A publisher may have landed since the re-check above.
+            return await lookup(
+                dataset_id, selection, filename=filename, media_type=media_type
+            )
         built_at, key = await _put_with_reclaim(
             dataset_id,
             selection,
@@ -514,30 +494,26 @@ async def _discard(keys: list[str]) -> None:
 
 
 async def _fits_in_budget(size: int) -> bool:
-    """Would publishing ``size`` more bytes keep the cache under budget?
-
-    A soft ceiling: ``StorageProvider`` can't claim space, so concurrent
-    publishers may each overshoot by one artifact for up to one horizon. Fails
-    open on an unreadable listing.
-    """
-    # Checked before the listing (outside fail-open) because an empty prefix
-    # yields no page, letting any size through on a cold cache.
+    """Charge a publication against a short-lived, per-process soft budget."""
+    global _inventory
     if size > _BUDGET_BYTES:
         return False
-    # Paged, stopping at the first overrun, so work is bounded by the budget
-    # rather than by a caller-controlled object count.
-    total = 0
-    try:
-        async for page in get_storage().iter_object_pages(f"{_ROOT}/"):
-            for obj in page:
-                parsed = parse_artifact_key(obj.key)
-                if parsed is not None:
-                    total += parsed[1]
-            if total + size > _BUDGET_BYTES:
-                return False
-    except Exception:  # broad: cannot measure means do not block
-        return True
-    return True
+    storage = get_storage()
+    if _inventory and _inventory.reusable(storage, time.monotonic(), size):
+        return _inventory.reserve(size)
+
+    inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
+    await inventory.measure(f"{_ROOT}/", size)
+    if (
+        inventory.oldest > 0
+        and inventory.oldest < time.time() - _SWEEP_AGE_SECONDS
+        and not inventory.fits(size)
+    ):
+        await sweep()
+        inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
+        await inventory.measure(f"{_ROOT}/", size)
+    _inventory = inventory if inventory.cacheable else None
+    return inventory.reserve(size)
 
 
 async def digest_and_size(file_path: str) -> tuple[str, int]:
@@ -586,6 +562,8 @@ async def sweep(*, age_threshold_seconds: int = _SWEEP_AGE_SECONDS) -> int:
     become fresh, so no judgement depends on a read another worker can
     invalidate. Paged, so the cache is never materialized in memory.
     """
+    global _inventory
+    _inventory = None
     cutoff = time.time() - age_threshold_seconds
     removed = 0
     storage = None

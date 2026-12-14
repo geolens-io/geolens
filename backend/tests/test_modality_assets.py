@@ -17,7 +17,9 @@ def _make_dataset(
 ) -> SimpleNamespace:
     """Create a minimal mock Dataset with nested record."""
     record = SimpleNamespace(record_type=record_type)
-    return SimpleNamespace(id=dataset_id, table_name=table_name, record=record)
+    return SimpleNamespace(
+        id=dataset_id, table_name=table_name, record=record, geometry_type="Polygon"
+    )
 
 
 API_URL = "http://localhost:8080/api"
@@ -153,6 +155,7 @@ class TestModalityAssets:
         ds = SimpleNamespace(
             id="00000000-0000-0000-0000-000000000001",
             table_name="test_table",
+            geometry_type="Polygon",
             record=record,
         )
         assets = build_assets(ds, API_URL)

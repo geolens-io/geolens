@@ -5,6 +5,7 @@
 // idle; post-fix they transparently refresh and retry like every other request.
 import { streamGenerateMap } from '@/api/maps';
 import { exportAuditLogs } from '@/api/admin';
+import { changeTestLanguage } from '@/test/i18n';
 import { downloadExport } from '@/api/datasets';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -158,5 +159,61 @@ describe('BUG-035: downloadExport is refresh-aware', () => {
 
     appendChild.mockRestore();
     removeChild.mockRestore();
+  });
+});
+
+describe('streamed file exports', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the selected file untouched on a localized refusal', async () => {
+    const createWritable = vi.fn();
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable }));
+    mockFetch.mockResolvedValueOnce(blobResponse(403));
+    await changeTestLanguage('fr');
+    try {
+      await expect(downloadExport('ds-1', 'csv', 'parks.csv')).rejects.toThrow('Accès refusé');
+      expect(createWritable).not.toHaveBeenCalled();
+    } finally {
+      await changeTestLanguage('en');
+    }
+  });
+
+  it.each([true, false])('writes chunks before the response ends, cancel=%s', async (cancel) => {
+    const chunks: number[] = [];
+    const abort = vi.fn();
+    const close = vi.fn();
+    const writable = new WritableStream<Uint8Array>({
+      write(chunk) { chunks.push(...chunk); },
+      close,
+      abort,
+    });
+    const picker = vi.fn(async () => ({ createWritable: async () => writable }));
+    vi.stubGlobal('showSaveFilePicker', picker);
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) { controller = stream; },
+    });
+    const blob = vi.fn(async () => new Blob());
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, body, blob });
+    const transfer = new AbortController();
+    const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal);
+    controller.enqueue(new Uint8Array([1, 2]));
+    await vi.waitFor(() => expect(chunks).toEqual([1, 2]));
+    expect(picker).toHaveBeenCalledWith({ suggestedName: 'parks.csv' });
+    expect(mockFetch.mock.calls[0][1].signal).toBe(transfer.signal);
+    expect(close).not.toHaveBeenCalled();
+    if (cancel) {
+      transfer.abort();
+      await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+      expect(abort).toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+    } else {
+      controller.enqueue(new Uint8Array([3, 4]));
+      controller.close();
+      await done;
+      expect(chunks).toEqual([1, 2, 3, 4]);
+      expect(close).toHaveBeenCalled();
+    }
+    expect(blob).not.toHaveBeenCalled();
   });
 });

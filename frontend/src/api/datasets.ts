@@ -123,6 +123,13 @@ export async function authenticatedDownload(
   filename: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  const response = await downloadResponse(url, signal);
+  const blob = await response.blob();
+  signal?.throwIfAborted();
+  triggerDownload(blob, filename);
+}
+
+async function downloadResponse(url: string, signal?: AbortSignal): Promise<Response> {
   // Refresh-aware raw fetch so a download issued as the first request after a
   // long idle transparently refreshes the JWT instead of 401-ing.
   const response = await authenticatedRawFetch(url, { signal });
@@ -138,16 +145,29 @@ export async function authenticatedDownload(
     throw new Error(translateApiErrorDetail(detail, response.status));
   }
 
-  const blob = await response.blob();
-  triggerDownload(blob, filename);
+  return response;
 }
+
+type SavePicker = (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
 
 export async function downloadExport(
   id: string,
   format: string,
   filename: string,
+  signal?: AbortSignal,
 ): Promise<void> {
-  return authenticatedDownload(getExportUrl(id, format), filename);
+  const url = getExportUrl(id, format);
+  const browser = window as Window & { showSaveFilePicker?: SavePicker };
+  if (!browser.showSaveFilePicker) return authenticatedDownload(url, filename, signal);
+
+  // The picker needs the original click's user activation. Only open the
+  // writable after authorization, so an HTTP error never replaces a file.
+  const file = await browser.showSaveFilePicker({ suggestedName: filename });
+  signal?.throwIfAborted();
+  const response = await downloadResponse(url, signal);
+  if (!response.body) throw new Error(i18n.t('dataset:export.failed'));
+  signal?.throwIfAborted();
+  await response.body.pipeTo(await file.createWritable(), { signal });
 }
 
 /**

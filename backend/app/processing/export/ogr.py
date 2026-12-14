@@ -13,6 +13,7 @@ import structlog
 
 from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
+from app.platform.export_formats import ExportFormat
 from app.processing.raster.vrt import gdal_vector_safe_env
 from app.core.csv_safety import escape_csv_formula
 from app.processing.export.where_validator import canonical_where
@@ -102,7 +103,7 @@ def export_subprocess_timeout_seconds(deadline: float | None) -> float:
 
 # Defined here, not in `parquet.py` (which imports pyarrow at module scope), so
 # the format table can be read without pulling pyarrow in.
-PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet"
+PARQUET_MEDIA_TYPE = ExportFormat.parquet.media_type
 
 # Ceiling for full-table exports (by feature count): an unbounded ogr2ogr
 # writes an arbitrarily large temp file and holds a worker for the duration. A
@@ -117,56 +118,20 @@ MAX_EXPORT_FEATURES = 5_000_000
 # native data, so those keep the lookup.
 _NO_LAYER_METADATA_FORMATS = frozenset({"csv", "kml", "kmz", "pmtiles", "shp"})
 
+# The driver writes a .shp before packaging. LIBKML chooses KMZ by extension.
+_DRIVERS = {
+    ExportFormat.gpkg: "GPKG",
+    ExportFormat.geojson: "GeoJSON",
+    ExportFormat.shp: "ESRI Shapefile",
+    ExportFormat.csv: "CSV",
+    ExportFormat.fgb: "FlatGeobuf",
+    ExportFormat.pmtiles: "PMTiles",
+    ExportFormat.kml: "LIBKML",
+    ExportFormat.kmz: "LIBKML",
+}
 FORMAT_MAP: dict[str, dict[str, str]] = {
-    "gpkg": {
-        "driver": "GPKG",
-        "ext": ".gpkg",
-        "media": "application/geopackage+sqlite3",
-    },
-    "geojson": {
-        "driver": "GeoJSON",
-        "ext": ".geojson",
-        "media": "application/geo+json",
-    },
-    "shp": {
-        "driver": "ESRI Shapefile",
-        "ext": ".shp",
-        "media": "application/zip",
-    },
-    "csv": {
-        "driver": "CSV",
-        "ext": ".csv",
-        "media": "text/csv",
-    },
-    # FlatGeobuf has no IANA registration; `application/vnd.flatgeobuf` is the
-    # vendor-prefixed type its maintainers proposed after an OGC
-    # standardization attempt stalled (flatgeobuf/flatgeobuf#112), matching
-    # the PARQUET_MEDIA_TYPE pattern below. Single-file like GeoJSON/GPKG/CSV
-    # — must NOT be added to service.py's `format_key == "shp"` zip case.
-    "fgb": {
-        "driver": "FlatGeobuf",
-        "ext": ".fgb",
-        "media": "application/vnd.flatgeobuf",
-    },
-    # PMTiles has no IANA registration either; `application/vnd.pmtiles` is
-    # the vendor type protomaps tooling uses. Single file — no zip case.
-    "pmtiles": {
-        "driver": "PMTiles",
-        "ext": ".pmtiles",
-        "media": "application/vnd.pmtiles",
-    },
-    # LIBKML picks KMZ from the .kmz extension. KML is always WGS 84, so the
-    # export reprojects to EPSG:4326 itself (see export_dataset).
-    "kml": {
-        "driver": "LIBKML",
-        "ext": ".kml",
-        "media": "application/vnd.google-earth.kml+xml",
-    },
-    "kmz": {
-        "driver": "LIBKML",
-        "ext": ".kmz",
-        "media": "application/vnd.google-earth.kmz",
-    },
+    fmt.value: {"driver": driver, "ext": f".{fmt}", "media": fmt.media_type}
+    for fmt, driver in _DRIVERS.items()
 }
 
 KML_FORMATS = frozenset({"kml", "kmz"})

@@ -34,6 +34,7 @@ import {
   attributionBandHeightBudget,
   drawAttributionBand,
   drawAttributionOverlay,
+  fitExportCanvas,
   measureAttributionBand,
   readRenderedAttribution,
   OG_ATTRIBUTION,
@@ -1617,18 +1618,8 @@ export function useBuilderSave(state: SaveState) {
       const onRender = () => {
         try {
           const srcCanvas = map.getCanvas();
-          const dpr = window.devicePixelRatio || 1;
-          const mapWidth = srcCanvas.width;
-          const mapHeight = srcCanvas.height;
-
-          // All chrome metrics are expressed in srcCanvas pixel space (dpr-scaled).
-          const pad = 20 * dpr;
           const title = (state.localName || '').trim();
           const description = (state.localDescription || '').trim();
-          const titleFontPx = 28 * dpr;
-          const descFontPx = 14 * dpr;
-          const titleBlockH = title ? (description ? 84 * dpr : 56 * dpr) : 0;
-
           const legendRows = state.localLayers.flatMap((layer) => {
             if (!layer.visible || layer.show_in_legend === false) return [];
             const facts = legendFacts(layer);
@@ -1641,17 +1632,27 @@ export function useBuilderSave(state: SaveState) {
             { labelKey: 'plugins.legend.terrain3d' },
           );
           const legendRowCount = legendRows.length + (terrainEntry ? 1 : 0);
-          const legendHeaderH = legendRowCount > 0 ? 32 * dpr : 0;
-          const legendRowH = 22 * dpr;
-          const legendBlockH =
-            legendRowCount > 0
-              ? 12 * dpr + legendHeaderH + legendRowCount * legendRowH + 12 * dpr
-              : 0;
-
           const showBranding = !isEnterprise;
-          const footerH = showBranding ? 32 * dpr : 0;
-
-          const totalW = Math.round(mapWidth);
+          const titleHeight = title ? (description ? 84 : 56) : 0;
+          const headerHeight = 32;
+          const rowHeight = 22;
+          const legendHeight = legendRowCount ? 12 + headerHeight + legendRowCount * rowHeight + 12 : 0;
+          const footerHeight = showBranding ? 32 : 0;
+          const credits = readRenderedAttribution(map);
+          const { width: totalW, height: mapHeight, dpr, reduced } = fitExportCanvas(
+            srcCanvas,
+            window.devicePixelRatio || 1,
+            titleHeight + legendHeight + footerHeight,
+            credits.length,
+          );
+          const pad = 20 * dpr;
+          const titleFontPx = 28 * dpr;
+          const descFontPx = 14 * dpr;
+          const titleBlockH = titleHeight * dpr;
+          const legendHeaderH = headerHeight * dpr;
+          const legendRowH = rowHeight * dpr;
+          const legendBlockH = legendHeight * dpr;
+          const footerH = footerHeight * dpr;
 
           const off = document.createElement('canvas');
           off.width = totalW;
@@ -1661,31 +1662,22 @@ export function useBuilderSave(state: SaveState) {
             return;
           }
 
-          // The attribution band is measured before the canvas is sized, since
-          // its height feeds totalH. It measures on this context rather than a
-          // scratch canvas: `off` has its width but not yet its height, and
-          // setting the height resets context state.
-          //
-          // Not gated on showBranding: "Powered by GeoLens" is promotion an
-          // enterprise licence may suppress, but a basemap or dataset credit is
-          // a licensing obligation and is always drawn.
-          //
-          // The band is sized before the class rows, the other elastic term in
-          // totalH, so it gets the height a browser will still encode, less
-          // what the fixed blocks spent.
-          // Unbounded, a contract-maximum map (200 layers x 5,000 characters of
-          // credit) asked for a canvas past engine limits and `toBlob` returned
-          // null.
+          // Source credits apply even when the branding footer is hidden.
           const reservedH = titleBlockH + mapHeight + legendBlockH + footerH;
           const attributionBand = measureAttributionBand(
             ctx,
-            readRenderedAttribution(map),
+            credits,
             {
               maxWidth: totalW - pad * 2,
               dpr,
               maxHeight: attributionBandHeightBudget(totalW, reservedH),
             },
           );
+
+          if (credits.length && !attributionBand.lines.length) {
+            toast.error(t('toasts.exportFailed'));
+            return;
+          }
 
           // Class rows take the height the credits leave, since the credits are required.
           const classRows = fitClassRows(
@@ -1723,7 +1715,8 @@ export function useBuilderSave(state: SaveState) {
             ctx.fillStyle = MAP_COLORS.exportImage.globeBackground;
             ctx.fillRect(0, cursorY, totalW, mapHeight);
           }
-          ctx.drawImage(srcCanvas, 0, cursorY);
+          if (reduced) ctx.drawImage(srcCanvas, 0, cursorY, totalW, mapHeight);
+          else ctx.drawImage(srcCanvas, 0, cursorY);
           cursorY += mapHeight;
 
           if (legendRowCount > 0) {
@@ -1853,7 +1846,7 @@ export function useBuilderSave(state: SaveState) {
             a.click();
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
-            toast.success(t('toasts.exportSuccess'));
+            toast.success(reduced ? t('toasts.exportScaled') : t('toasts.exportSuccess'));
           }, 'image/png');
         } catch {
           toast.error(t('toasts.exportFailed'));

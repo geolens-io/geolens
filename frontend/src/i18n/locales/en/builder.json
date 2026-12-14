@@ -931,6 +931,7 @@
     "layerSyncFailed": "Layer sync failed for \"{{name}}\"",
     "renderModeSwitchFailed": "Failed to switch render mode",
     "exportFailed": "Failed to export map image",
+    "exportScaled": "Map exported as a smaller PNG to fit the legend and credits",
     "exportSuccess": "Map exported as PNG",
     "mapNowPublic": "Map is now public",
     "mapNowPrivate": "Map is now private",
