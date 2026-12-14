@@ -12,9 +12,11 @@ from app.processing.embeddings.models import RecordEmbedding
 
 @pytest.mark.anyio
 async def test_lexical_candidate_plan_can_use_the_expression_indexes(test_db_session):
-    # A tiny fixture otherwise favours a sequential scan even for a rare term.
+    # On small tables PostgreSQL can prefer a sequential scan or a full
+    # index-only scan of uq_record_keyword even when the GIN indexes match.
     session = test_db_session
     await session.execute(text("SET LOCAL enable_seqscan = off"))
+    await session.execute(text("SET LOCAL enable_indexonlyscan = off"))
     clause, _ = service._build_text_filter("quartzsignal")
     conn = await session.connection()
     compiled = select(Record.id).where(clause).compile(dialect=conn.dialect)

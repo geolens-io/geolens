@@ -54,6 +54,12 @@ function announcementKey(params: Record<string, string>): string {
 }
 
 export function SearchPage() {
+  // Mount all query observers together once the URL has replaced any previous search.
+  const restoring = useUrlSearchSync();
+  return restoring ? null : <SearchWorkspace />;
+}
+
+function SearchWorkspace() {
   const { t } = useTranslation('search');
   useDocumentTitle(t('common:pageTitle.search'));
   const { data, isLoading, error, isFetching, isPlaceholderData, refetch } = useSearchResults();
@@ -159,8 +165,6 @@ export function SearchPage() {
   // matches past its size.
   const resizingPage = isPlaceholderData && limit !== settledStatus.current.limit;
   const shouldShowMapSearch = hasMapTextQuery && (isMapSearchPending || !!mapsError || hasMapMatches);
-
-  useUrlSearchSync();
 
   return (
     <>
