@@ -1,0 +1,252 @@
+"""Carry one set of OCI indexes through platform checks, smoke and promotion."""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+from release_tag import validate_tag
+
+IMAGES = ("api", "worker", "frontend", "backup")
+ARCHES = ("amd64", "arm64")
+
+
+def image_name(image):
+    return f"ghcr.io/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}/geolens-{image}"
+
+
+def digest(value):
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", value):
+        raise ValueError("Invalid OCI digest")
+    return value
+
+
+def read_index(raw):
+    manifests = json.loads(raw)["manifests"]
+    platforms = {
+        item["platform"]["architecture"]: digest(item["digest"])
+        for item in manifests
+        if item["platform"]["os"] == "linux"
+    }
+    if (
+        len(manifests) != 2
+        or set(platforms) != set(ARCHES)
+        or len(set(platforms.values())) != 2
+    ):
+        raise ValueError(
+            "Expected distinct linux/amd64 and linux/arm64 image manifests"
+        )
+    return {"index": "sha256:" + hashlib.sha256(raw).hexdigest(), **platforms}
+
+
+def inspect(image, reference):
+    raw = subprocess.check_output(
+        [
+            "docker",
+            "buildx",
+            "imagetools",
+            "inspect",
+            "--raw",
+            image_name(image) + reference,
+        ]
+    )
+    return read_index(raw)
+
+
+def check_index(image, entry):
+    if inspect(image, "@" + digest(entry["index"])) != entry:
+        raise ValueError(f"Index or platform digest mismatch for {image}")
+
+
+def candidates():
+    images = {}
+    for image in IMAGES:
+        entry = json.loads(Path(f"{image}.json").read_text())
+        check_index(image, entry)
+        for arch in ARCHES:
+            expected = {"index": entry["index"], "manifest": entry[arch]}
+            if json.loads(Path(f"{image}-{arch}.json").read_text()) != expected:
+                raise ValueError(f"Stale scan or inventory for {image}/{arch}")
+        images[image] = entry
+    return images
+
+
+def compose(images):
+    services = {}
+    for service in ("api", "migrate", "worker", "frontend", "backup"):
+        # Production runs migrate and worker with the API image.
+        image = "api" if service in ("worker", "migrate") else service
+        services[service] = {"image": image_name(image) + "@" + images[image]["index"]}
+    return {"services": services}
+
+
+def smoked(record, tag, sha, run, attempt):
+    expected = {"tag": tag, "sha": sha, "run": run, "attempt": attempt}
+    if record != {**expected, "images": record["images"]} or set(
+        record["images"]
+    ) != set(IMAGES):
+        raise ValueError(
+            "Smoke evidence does not match this tag, commit and run attempt"
+        )
+    return record["images"]
+
+
+def aliases(tag, latest):
+    validate_tag(tag)
+    if "-" in tag:
+        return []
+    validate_tag(latest)
+    if "-" in latest:
+        raise ValueError("Expected a stable latest release")
+    if tag != latest:
+        return []
+    major, minor, _ = tag[1:].split(".")
+    return [f"{major}.{minor}", major, "latest"]
+
+
+def promote(images, tags):
+    for image in IMAGES:
+        check_index(image, images[image])
+    for image in IMAGES:
+        name = image_name(image)
+        for tag in tags:
+            subprocess.run(
+                [
+                    "docker",
+                    "buildx",
+                    "imagetools",
+                    "create",
+                    "-t",
+                    f"{name}:{tag}",
+                    name + "@" + images[image]["index"],
+                ],
+                check=True,
+            )
+            if inspect(image, ":" + tag) != images[image]:
+                raise ValueError(f"{name}:{tag} did not retain the verified digest")
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args], text=True).strip()
+
+
+def check_release(tag, sha, images):
+    """Reject moved tags, older retries and attempts to replace released bytes."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    validate_tag(tag)
+    if gh("api", f"repos/{repo}/commits/tags/{tag}", "--jq", ".sha") != sha:
+        raise ValueError("Tag no longer points at the smoked commit")
+    project = gh(
+        "api",
+        f"repos/{repo}/contents/backend/pyproject.toml?ref={sha}",
+        "-H",
+        "Accept: application/vnd.github.raw+json",
+    )
+    validate_tag(tag, tomllib.loads(project)["project"]["version"])
+    pages = json.loads(
+        gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
+    )
+    if not pages or not all(isinstance(page, list) for page in pages):
+        raise ValueError("Cannot determine published releases")
+    published = False
+    for page in pages:
+        for release in page:
+            previous = release["tag_name"]
+            if previous == tag:
+                record = json.loads(
+                    gh(
+                        "release",
+                        "download",
+                        tag,
+                        "-p",
+                        "image-digests.json",
+                        "-O",
+                        "-",
+                    )
+                )
+                if (
+                    record["images"] != images
+                    or record["sha"] != sha
+                    or record["tag"] != tag
+                ):
+                    raise ValueError("Refusing to replace an existing release")
+                published = not release["draft"]
+            if (
+                "-" not in tag
+                and not release["draft"]
+                and not release["prerelease"]
+                and tuple(map(int, validate_tag(previous).split(".")))
+                > tuple(map(int, tag[1:].split(".")))
+            ):
+                raise ValueError("A newer stable release is already published")
+    return published
+
+
+def main(command):
+    env = os.environ
+    if command == "capture":
+        image = env["IMAGE"]
+        index = digest(env["INDEX"])
+        entry = inspect(image, "@" + index)
+        if entry["index"] != index:
+            raise ValueError("Registry index differs from the build output")
+        Path(f"{image}.json").write_text(json.dumps(entry))
+    elif command == "smoke":
+        if env["CANDIDATE"] == "true":
+            images = candidates()
+        elif (
+            env["CANDIDATE"] == "false"
+            and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+        ):
+            version = env["VERSION"]
+            if version != "latest":
+                validate_tag("v" + version)
+            images = {image: inspect(image, ":" + version) for image in IMAGES}
+        else:
+            raise ValueError("A tag push requires candidate evidence")
+        record = {
+            "tag": env["GITHUB_REF_NAME"],
+            "sha": env["GITHUB_SHA"],
+            "run": env["GITHUB_RUN_ID"],
+            "attempt": env["GITHUB_RUN_ATTEMPT"],
+            "images": images,
+        }
+        print(json.dumps(record, indent=2))
+        Path("image-digests.json").write_text(json.dumps(record))
+        Path("pinned.json").write_text(json.dumps(compose(images)))
+    elif command in ("version", "aliases"):
+        tag = env["TAG"]
+        record = json.loads(Path("image-digests.json").read_text())
+        images = smoked(
+            record, tag, env["SMOKED_SHA"], env["SMOKE_RUN"], env["SMOKE_ATTEMPT"]
+        )
+        published = check_release(tag, env["SMOKED_SHA"], images)
+        if command == "version":
+            promote(images, [tag[1:]])
+            with Path(env["GITHUB_OUTPUT"]).open("a") as output:
+                print("manifest=" + json.dumps(record), file=output)
+                print("published=" + json.dumps(published), file=output)
+                print("attempt=" + env["GITHUB_RUN_ATTEMPT"], file=output)
+        else:
+            latest = gh(
+                "api",
+                f"repos/{env['GITHUB_REPOSITORY']}/releases/latest",
+                "--jq",
+                ".tag_name",
+            )
+            tags = aliases(tag, latest)
+            if not published or not tags:
+                raise ValueError(
+                    "Cannot confirm this release is the latest stable release"
+                )
+            promote(images, tags)
+    else:
+        raise ValueError("Unknown image operation")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

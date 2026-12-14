@@ -1,0 +1,333 @@
+"""Offline registry and release fixtures for the image publishing pipeline."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.repo_paths import repo_root
+
+ROOT = repo_root(__file__)
+WORKFLOWS = ROOT / ".github/workflows"
+TAG = "v1.37.0"
+SHA = "a" * 40
+
+
+@pytest.fixture
+def release(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/repo")
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "example")
+    import release_images
+
+    return release_images
+
+
+@pytest.mark.parametrize(
+    ("tag", "accepted"),
+    [
+        (TAG, True),
+        (TAG + "-rc.1", True),
+        ("v1.37.1", False),
+        ("v1.37.1-rc.1", False),
+        ("v01.37.0", False),
+        (TAG + "-rc..1", False),
+        (TAG + "-rc.01", False),
+        (TAG + "-$(id)", False),
+        (TAG + "\nother=tag", False),
+    ],
+)
+def test_tag_requires_canonical_version(release, tag, accepted):
+    if accepted:
+        assert release.validate_tag(tag, "1.37.0") == "1.37.0"
+    else:
+        with pytest.raises(ValueError):
+            release.validate_tag(tag, "1.37.0")
+
+
+def _index(arches=("amd64", "arm64"), salt=""):
+    return json.dumps(
+        {
+            "schemaVersion": 2,
+            "manifests": [
+                {
+                    "platform": {"os": "linux", "architecture": arch},
+                    "digest": "sha256:"
+                    + hashlib.sha256((arch + salt).encode()).hexdigest(),
+                }
+                for arch in arches
+            ],
+        }
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    "arches", [("amd64",), ("arm64", "arm64"), ("amd64", "arm64", "386")]
+)
+def test_rejects_incomplete_or_ambiguous_platforms(release, arches):
+    with pytest.raises(ValueError):
+        release.read_index(_index(arches))
+
+
+def _evidence(release, monkeypatch):
+    raw = _index()
+    monkeypatch.setattr(release, "inspect", lambda *_: release.read_index(raw))
+    for image in release.IMAGES:
+        entry = release.read_index(raw)
+        Path(f"{image}.json").write_text(json.dumps(entry))
+        for arch in release.ARCHES:
+            Path(f"{image}-{arch}.json").write_text(
+                json.dumps({"index": entry["index"], "manifest": entry[arch]})
+            )
+    return entry
+
+
+def test_smoke_requires_both_inventories_for_the_current_build(release, monkeypatch):
+    entry = _evidence(release, monkeypatch)
+    failed = Path("backup-arm64.json")
+    failed.unlink()
+    with pytest.raises(FileNotFoundError):
+        release.candidates()
+    failed.write_text(Path("backup-amd64.json").read_text())
+    with pytest.raises(ValueError):
+        release.candidates()
+    failed.write_text(json.dumps({"index": entry["index"], "manifest": entry["arm64"]}))
+    assert release.candidates()["backup"] == entry
+    replacement = release.read_index(_index(salt="rebuilt"))
+    Path("backup.json").write_text(json.dumps(replacement))
+    monkeypatch.setattr(
+        release,
+        "inspect",
+        lambda image, ref: replacement if image == "backup" else entry,
+    )
+    with pytest.raises(ValueError, match="Stale"):
+        release.candidates()
+
+
+def test_smoke_pins_every_compose_consumer(release, monkeypatch):
+    entry = _evidence(release, monkeypatch)
+    services = release.compose(release.candidates())["services"]
+    for service in ("api", "migrate", "worker", "frontend", "backup"):
+        image = service if service in ("frontend", "backup") else "api"
+        assert (
+            services[service]["image"]
+            == f"ghcr.io/example/geolens-{image}@{entry['index']}"
+        )
+
+
+def test_mismatched_release_evidence_blocks_every_tag(release, monkeypatch):
+    _evidence(release, monkeypatch)
+    images = release.candidates()
+    images["backup"] = release.read_index(_index(salt="different"))
+    with pytest.raises(ValueError):
+        release.promote(images, ["1.37.0"])
+
+
+@pytest.mark.parametrize("tag", ["v1.36.9", "v1.9.0", "v1.37.0-rc.1", "v1.38.0-rc.1"])
+def test_no_aliases_for_an_older_retry_or_prerelease(release, tag):
+    assert release.aliases(tag, TAG) == []
+
+
+def test_only_the_latest_ga_can_move_aliases(release):
+    assert release.aliases(TAG, TAG) == ["1.37", "1", "latest"]
+    with pytest.raises(ValueError):
+        release.aliases(TAG, "")
+
+
+def test_handoff_rejects_other_attempt_tag_or_commit(release, monkeypatch):
+    _evidence(release, monkeypatch)
+    record = {
+        "tag": TAG,
+        "sha": SHA,
+        "run": "12",
+        "attempt": "2",
+        "images": release.candidates(),
+    }
+    assert release.smoked(record, TAG, SHA, "12", "2") == record["images"]
+    for field, value in (
+        ("attempt", "1"),
+        ("run", "14"),
+        ("sha", "b" * 40),
+        ("tag", TAG + "-rc.1"),
+    ):
+        with pytest.raises(ValueError):
+            release.smoked({**record, field: value}, TAG, SHA, "12", "2")
+
+
+def test_workflow_routes_only_successful_uploads():
+    for workflow, targets in {
+        "cli": ["cli"],
+        "mcp": ["mcp"],
+        "sdks": ["python", "typescript"],
+    }.items():
+        jobs = yaml.safe_load((WORKFLOWS / f"publish-{workflow}.yml").read_text())[
+            "jobs"
+        ]
+        for target in targets:
+            publisher = jobs[f"publish-{target}"]
+            job = jobs[f"verify-{target}"]
+            assert job["needs"] == f"publish-{target}"
+            assert job["with"]["version"] == "${{ github.ref_name }}"
+            assert job["with"]["scope"] == target
+            assert "outputs.published == 'true'" in job["if"]
+            assert (
+                "steps.upload.outcome == 'success'" in publisher["outputs"]["published"]
+            )
+            upload = next(s for s in publisher["steps"] if s.get("id") == "upload")
+            assert "!inputs.dry_run" in upload["if"]
+            if target == "mcp":
+                assert "!inputs.registry_only" in upload["if"]
+
+
+def test_release_verification_is_bound_to_a_real_release():
+    jobs = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
+    assert "release" in jobs["verify"]["needs"]
+    assert jobs["verify"]["with"]["version"] == "${{ needs.release.outputs.tag }}"
+    assert "needs.release.result == 'success'" in jobs["verify"]["if"]
+
+
+def test_never_overwrite_an_existing_release(release, monkeypatch):
+    _evidence(release, monkeypatch)
+    current = release.candidates()
+    earlier = {**current, "backup": release.read_index(_index(salt="first"))}
+    previous_tag = TAG
+    commit = SHA
+
+    def fake_gh(*args):
+        if args[:2] == ("release", "download"):
+            return json.dumps({"tag": TAG, "sha": SHA, "images": earlier})
+        if args[1] == "--paginate":
+            return json.dumps(
+                [[{"tag_name": previous_tag, "draft": False, "prerelease": False}]]
+            )
+        if "/commits/" in args[1]:
+            return commit
+        if "/contents/" in args[1]:
+            return '[project]\nversion = "1.37.0"'
+        raise AssertionError(args)
+
+    monkeypatch.setattr(release, "gh", fake_gh)
+    with pytest.raises(ValueError, match="replace"):
+        release.check_release(TAG, SHA, current)
+    release.check_release(TAG, SHA, earlier)
+    previous_tag = "v1.40.0"
+    with pytest.raises(ValueError, match="newer"):
+        release.check_release(TAG, SHA, current)
+    previous_tag = "v1.9.0"
+    release.check_release(TAG, SHA, current)
+    commit = "b" * 40
+    with pytest.raises(ValueError, match="smoked commit"):
+        release.check_release(TAG, SHA, current)
+
+
+def test_inspect_after_copy_detects_changed_index(release, monkeypatch):
+    _evidence(release, monkeypatch)
+    images = release.candidates()
+    copied = []
+
+    def inspect(image, ref):
+        return (
+            images[image]
+            if ref.startswith("@")
+            else release.read_index(_index(salt="changed"))
+        )
+
+    monkeypatch.setattr(release, "inspect", inspect)
+    monkeypatch.setattr(subprocess, "run", lambda args, check: copied.append(args))
+    with pytest.raises(ValueError, match="retain"):
+        release.promote(images, ["1.37.0"])
+    assert len(copied) == 1
+    assert copied[0][-1] == f"ghcr.io/example/geolens-api@{images['api']['index']}"
+
+
+def _verification_step(tmp_path, name, **env):
+    import os
+
+    steps = yaml.safe_load((WORKFLOWS / "verify-published.yml").read_text())["jobs"][
+        "verify"
+    ]["steps"]
+    step = next(s for s in steps if s.get("name") == name)
+    return subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{Path(sys.executable).parent}:{os.environ['PATH']}",
+            "GITHUB_ENV": str(tmp_path / "env"),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            "REPOSITORY": "example/repo",
+            "MAX_ATTEMPTS": "1",
+            "RETRY_DELAY": "0",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def _stub(tmp_path, name, body):
+    path = tmp_path / name
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o700)
+
+
+def test_cli_verification_does_not_require_another_approval(tmp_path):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    _stub(tmp_path, "gh", "exit 1")
+    _stub(tmp_path, "docker", 'echo "$@" > docker-args')
+    resolve = _verification_step(
+        tmp_path, "Resolve one exact version", REQUESTED=TAG, SCOPE="cli"
+    )
+    assert resolve.returncode == 0, resolve.stderr
+    assert (tmp_path / "env").read_text().strip() == f"VERSION={TAG}"
+    cli = _verification_step(tmp_path, "Verify the CLI", VERSION=TAG)
+    assert cli.returncode == 0
+    args = (tmp_path / "docker-args").read_text()
+    assert "geolens-cli==1.37.0" in args
+    assert "geolens==" not in args and "geolens-mcp" not in args
+    summary = _verification_step(
+        tmp_path,
+        "Summarize verified and outstanding outputs",
+        VERSION=TAG,
+        SCOPE="cli",
+        RESOLUTION="success",
+        CLI="success",
+        MCP="skipped",
+    )
+    assert summary.returncode == 0
+    report = (tmp_path / "summary").read_text()
+    assert "Verified PyPI geolens-cli" in report
+    assert "Unverified PyPI geolens-mcp (skipped)" in report
+
+
+@pytest.mark.parametrize("other", [None, TAG + "-rc.1", TAG])
+def test_release_lookup_requires_the_exact_published_tag(tmp_path, other):
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    data = json.dumps(
+        {"tagName": other, "isDraft": False, "isPrerelease": False, "assets": []}
+    )
+    _stub(
+        tmp_path,
+        "gh",
+        'echo "$@" >> calls\n' + (f"echo '{data}'" if other else "exit 1"),
+    )
+    result = _verification_step(
+        tmp_path, "Resolve one exact version", REQUESTED=TAG, SCOPE="release"
+    )
+    assert (result.returncode == 0) == (other == TAG), result.stderr
+    assert (tmp_path / "calls").read_text().startswith(f"release view {TAG} ")
+
+
+def test_tag_push_cannot_fall_back_to_smoking_version_tags(release, monkeypatch):
+    monkeypatch.setenv("CANDIDATE", "false")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("VERSION", TAG[1:])
+    monkeypatch.setattr(release, "inspect", lambda *_: pytest.fail("used mutable tag"))
+    with pytest.raises(ValueError):
+        release.main("smoke")

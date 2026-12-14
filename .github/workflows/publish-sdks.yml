@@ -1,7 +1,7 @@
 # Publish workflow for the GeoLens SDKs (PyPI `geolens` + npm `@geolens/sdk`).
 #
 # Triggers:
-#   - push a `v*.*.*` tag → publish jobs queue behind the `publish` environment
+#   - push a GA `vX.Y.Z` tag → publish jobs queue behind the `publish` environment
 #     and pause for required-reviewer approval (one click) before publishing.
 #   - workflow_dispatch → same gate; for ad-hoc / re-publish, run from a tag ref:
 #     `gh workflow run publish-sdks.yml --ref vX.Y.Z -f target=both`
@@ -16,7 +16,7 @@ name: Publish SDKs
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       target:
@@ -41,7 +41,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write  # for PyPI Trusted Publishing
 
 jobs:
   # Approval checkpoint. This is the ONLY job that targets the `publish`
@@ -53,11 +52,17 @@ jobs:
     if: ${{ !inputs.dry_run }}
     name: Approve release publish
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     environment: publish  # required-reviewer approval gate (see repo Settings → Environments)
     steps:
       - run: echo "Release publish approved (ref ${GITHUB_REF_NAME})"
 
   publish-python:
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.upload.outcome == 'success' }}
     needs: [gate]
     # Run after approval (gate success) or on a build-only dry run (gate skipped).
     # `!cancelled()` is REQUIRED: without a status-check function the `if` gets an
@@ -80,33 +85,9 @@ jobs:
         with:
           python-version: "3.14"
 
-      # Every publishing run must come from a tag ref, and this is
-      # a hard failure rather than a skipped check, same as publish-mcp.yml's
-      # guard: a manual dispatch defaults to the branch selected in the
-      # Actions UI, and the repo sits at the last released version between
-      # bumps, so a branch run would happily publish that branch's current
-      # pyproject version as metadata for an already-released PyPI artifact.
-      # Dry runs are exempt — they only build.
-      - name: Require a tag ref, and assert it matches the package version
+      - name: Require the canonical GA package version
         if: ${{ !inputs.dry_run }}
-        working-directory: sdks/python
-        run: |
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            echo "::error::publishing requires a tag ref; got ${GITHUB_REF_TYPE} '${GITHUB_REF_NAME}'. Re-run with --ref vX.Y.Z"
-            exit 1
-          fi
-          TAG="${GITHUB_REF_NAME#v}"
-          PKG=$(python - <<'PY'
-          import tomllib
-          with open("pyproject.toml", "rb") as f:
-              print(tomllib.load(f)["project"]["version"])
-          PY
-          )
-          if [ "${TAG}" != "${PKG}" ]; then
-            echo "::error::tag v${TAG} != sdks/python version ${PKG} — refusing to publish a mismatched version"
-            exit 1
-          fi
-          echo "tag v${TAG} matches sdks/python version ${PKG}"
+        run: python3 scripts/release_tag.py --package
 
       - name: Build wheel + sdist
         working-directory: sdks/python
@@ -157,11 +138,17 @@ jobs:
           fi
 
       - name: Publish to PyPI
+        id: upload
         if: ${{ !inputs.dry_run }}
         working-directory: sdks/python
         run: uv publish --trusted-publishing automatic
 
   publish-typescript:
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.upload.outcome == 'success' }}
     needs: [gate]
     # Run after approval (gate success) or on a build-only dry run (gate skipped).
     # `!cancelled()` is REQUIRED: without a status-check function the `if` gets an
@@ -186,27 +173,9 @@ jobs:
           cache: npm
           cache-dependency-path: sdks/typescript/package-lock.json
 
-      # Every publishing run must come from a tag ref, and this is
-      # a hard failure rather than a skipped check, same as publish-mcp.yml's
-      # guard: a manual dispatch defaults to the branch selected in the
-      # Actions UI, and the repo sits at the last released version between
-      # bumps, so a branch run would happily publish that branch's current
-      # package.json version as metadata for an already-released npm
-      # artifact. Dry runs are exempt — they only build.
-      - name: Require a tag ref, and assert it matches the package version
+      - name: Require the canonical GA package version
         if: ${{ !inputs.dry_run }}
-        run: |
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            echo "::error::publishing requires a tag ref; got ${GITHUB_REF_TYPE} '${GITHUB_REF_NAME}'. Re-run with --ref vX.Y.Z"
-            exit 1
-          fi
-          TAG="${GITHUB_REF_NAME#v}"
-          PKG=$(node -p "require('./sdks/typescript/package.json').version")
-          if [ "${TAG}" != "${PKG}" ]; then
-            echo "::error::tag v${TAG} != @geolens/sdk version ${PKG} — refusing to publish a mismatched version"
-            exit 1
-          fi
-          echo "tag v${TAG} matches @geolens/sdk version ${PKG}"
+        run: python3 scripts/release_tag.py --package
 
       - name: Pre-flight version gate (@geolens/sdk on npm)
         if: ${{ !inputs.dry_run }}
@@ -241,6 +210,7 @@ jobs:
         run: npm pack --dry-run
 
       - name: Publish to npm (OIDC Trusted Publishing)
+        id: upload
         if: ${{ !inputs.dry_run }}
         working-directory: sdks/typescript
         # Trusted Publishing: the workflow's `id-token: write` permission plus the npm
@@ -251,3 +221,19 @@ jobs:
         # both require a public source repository (it is). `--access public` is kept for
         # the scoped package. The NPM_TOKEN secret is unused (kept as a manual fallback).
         run: npm publish --access public
+
+  verify-python:
+    needs: publish-python
+    if: ${{ !cancelled() && needs.publish-python.outputs.published == 'true' }}
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ github.ref_name }}
+      scope: python
+
+  verify-typescript:
+    needs: publish-typescript
+    if: ${{ !cancelled() && needs.publish-typescript.outputs.published == 'true' }}
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ github.ref_name }}
+      scope: typescript

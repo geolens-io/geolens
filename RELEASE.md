@@ -50,13 +50,21 @@ These run in CI and do not require manual checking:
   `mcp/uv.lock`, and the root/`frontend`/`sdks/typescript` `package-lock.json`).
   The companion writer, `scripts/bump_version.py`, stamps the same set of sites,
   so no lockfile needs a hand edit at release time.
-- **Published coherence** — `.github/workflows/verify-published.yml` runs after
-  a release and confirms, in a clean container, that PyPI `geolens`,
-  `geolens-cli` and `geolens-mcp` install at the tagged version (the MCP
-  server is imported as a smoke check), that npm `@geolens/sdk` and the GHCR
-  images `geolens-api`, `geolens-frontend` and `geolens-backup` are present, and
-  that the GitHub Release exists (with bounded retry for registry lag). It does
-  not pull `geolens-worker` or query the MCP Registry entry.
+- **Release tags** must match the canonical version. A prerelease such as
+  `vX.Y.Z-rc.1` uses the `X.Y.Z` version and changelog section. It gets its
+  own image tags and GitHub prerelease. Only a GA tag starts package publishing
+  or updates the major, minor and `latest` image aliases.
+- **Images** are built once. Trivy and the SBOM jobs use the amd64 and arm64
+  manifest digests from each index. Prod Compose Smoke boots the checked
+  indexes by digest. Production uses the API image for migrations and workers.
+  The Release workflow checks that the tag still points to the tested commit,
+  publishes the numbered image tags and attaches `image-digests.json` to the
+  GitHub Release. Only the newest stable release can advance the aliases.
+- **Package verification** runs separately for each successful upload.
+  `verify-published.yml` installs the exact package in a clean container or
+  checks its MCP Registry entry. The Release workflow uses the same verifier
+  to check GitHub and the public images. Its summary lists what that run
+  checked and what remains unverified.
 
 ## Cutting a release
 
@@ -66,8 +74,9 @@ commit:
 1. Merge a release-prep change that bumps the canonical version, adds the
    `## [X.Y.Z]` CHANGELOG section, and regenerates OpenAPI + SDKs. Wait for green
    CI (`make version-check` is part of it).
-2. Tag the merge commit `vX.Y.Z`. The tag auto-builds the GitHub Release and the
-   GHCR images, and triggers the PyPI/npm publishes.
+2. Tag the tested commit on `main` as `vX.Y.Z`. This starts the image build
+   and queues the package approvals. Wait for Release to succeed before
+   approving packages.
 3. Once the Release job publishes a GA tag as the latest release, it dispatches
    a `geolens-release` event to `geolens-io/getgeolens.com`, which opens a PR
    syncing the vendored docs contract, OpenAPI snapshot, and installer, and
@@ -78,12 +87,24 @@ commit:
    warning and marks that step failed. Either way the release still publishes.
 4. SDK, CLI and MCP server publishes (including the MCP Registry entry) pause
    for one-click approval before they ship; image and release builds do not.
-5. `verify-published.yml` runs after the publishes complete and checks the
-   surfaces it can pull, as described above. It doesn't cover `geolens-worker`
-   or the MCP Registry entry.
+5. Check each publisher's verification summary. To check the whole bundle
+   after all approvals, run `gh workflow run verify-published.yml -f version=vX.Y.Z`.
+   With no version, the workflow resolves GitHub's latest stable release once.
 
-The maintainer owns the tag cut and the publish approval. This document does not
-auto-publish or announce anything.
+## Retrying verification
+
+If a scan, inventory or attestation fails, choose **Re-run failed jobs** in
+Publish Images. This reuses the staged digests. A rebuild requires fresh
+checks and smoke. Once published, a version can't take different digests.
+Ship changed images under a new version.
+
+If GitHub Release creation fails, choose **Re-run all jobs** in Release.
+That rechecks the original smoke results and any newer release before
+writing tags. It does not rebuild images.
+
+To smoke the images currently served for a published version, run
+`gh workflow run prod-smoke.yml --ref main -f version=vX.Y.Z`. The log lists
+the indexes and both platform digests. A manual smoke never publishes.
 
 ## Release notes and credits
 
@@ -102,15 +123,9 @@ Credits:
 
 ## Hotfixes and backports
 
-Only the latest release line is patched (see the
-[security policy](.github/SECURITY.md)), and fixes normally ship from `main` as
-the next `X.Y.(Z+1)`. There are no standing release branches. If `main` has
-moved past what should ship — unreleased breaking work on top of the current
-release — and that release needs an urgent fix:
-
-1. Cut `release/X.Y` from the existing `vX.Y.Z` tag.
-2. Cherry-pick the fix commit(s) onto it.
-3. Run the release-prep step there (version bump + CHANGELOG section) and tag
-   `vX.Y.(Z+1)` from that branch — the tag pipeline behaves identically.
-4. Delete the branch after the release. Release branches are on-demand and
-   short-lived, never maintained in parallel.
+Only the latest release line receives fixes (see the
+[security policy](.github/SECURITY.md)). Prepare an urgent patch on `main`
+through the usual merge queue. If unreleased changes would make that patch
+unsafe, revert them through reviewed PRs before preparing the release.
+CI and CodeQL must pass for the exact commit on `main` or its merge queue.
+A fresh cherry-pick on a release branch cannot satisfy those checks.
