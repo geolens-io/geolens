@@ -103,6 +103,8 @@ export function DragGripButton({
       {...(ariaPressed !== undefined ? { 'aria-pressed': ariaPressed } : {})}
       data-testid={testId}
       {...(touchReveal ? { 'data-touch-reveal': '' } : {})}
+      // A touch scroll cancels the pointer sensor. Reserve the gesture only on an active grip.
+      style={{ touchAction: !listenersSuppressed && dragHandleProps.listeners?.onPointerDown ? 'none' : undefined }}
       className={cn(
         'flex size-6 items-center justify-center cursor-grab opacity-35 group-hover/row:opacity-70 text-muted-foreground',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm active:cursor-grabbing',

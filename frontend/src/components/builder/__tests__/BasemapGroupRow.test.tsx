@@ -117,6 +117,25 @@ describe('BasemapGroupRow keyboard operability (v1.6.0 audit A7)', () => {
 });
 
 describe('BasemapGroupRow', () => {
+  it('reserves touch drag gestures on the grip only while reordering is available', () => {
+    const onPointerDown = vi.fn();
+    const dragHandleProps = { ...makeDragHandleProps(), listeners: { onPointerDown } };
+    const props = defaultProps({ dragHandleProps });
+    const { rerender } = render(<BasemapGroupRow {...props} />);
+    const grip = screen.getByRole('button', { name: 'Drag to reorder basemap' });
+    const row = document.getElementById(`stack-row-${props.groupId}`)!;
+
+    expect(getComputedStyle(grip).touchAction).toBe('none');
+    expect(getComputedStyle(row).touchAction).not.toBe('none');
+    fireEvent.pointerDown(grip, { pointerType: 'touch' });
+    expect(onPointerDown).toHaveBeenCalledOnce();
+
+    rerender(<BasemapGroupRow {...props} isMultiSelectionActive />);
+    expect(getComputedStyle(grip).touchAction).not.toBe('none');
+    fireEvent.pointerDown(grip, { pointerType: 'touch' });
+    expect(onPointerDown).toHaveBeenCalledOnce();
+  });
+
   it('Test 1: renders with ⊞ glyph in the type-icon cell', () => {
     render(<BasemapGroupRow {...defaultProps()} />);
     const typeIcon = screen.getByText('⊞');

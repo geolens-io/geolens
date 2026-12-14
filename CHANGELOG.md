@@ -49,6 +49,8 @@ and releases use semantic versioning.
 - Catalog search announces empty suggestions and keeps keyboard focus in the
   search box while you browse matches. Layer and basemap drag handles now have
   a 24 by 24 pixel target.
+- Dragging a basemap, layer or group by its handle works on touchscreens. You
+  can still swipe over the row to scroll.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
