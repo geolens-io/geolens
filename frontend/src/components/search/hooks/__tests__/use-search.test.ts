@@ -1,4 +1,6 @@
 import i18n from 'i18next';
+import { fallbackLng, supportedLngs } from '@/i18n/config';
+import { changeTestLanguage } from '@/test/i18n';
 import { act, renderHook, waitFor } from '@/test/test-utils';
 import { vi } from 'vitest';
 
@@ -87,14 +89,14 @@ describe('useFacets', () => {
   it('refreshes the same facet filters on a language change', async () => {
     mockFetchFacets.mockResolvedValue({} as never);
     const { result, unmount } = renderHook(() => useFacets());
-    const language = i18n.language;
+    const language = supportedLngs.find((lng) => lng === i18n.language) ?? fallbackLng;
     try {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      await act(async () => { await i18n.changeLanguage('fr'); });
+      await act(() => changeTestLanguage(language === 'fr' ? 'en' : 'fr'));
       await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(2));
     } finally {
       unmount();
-      await i18n.changeLanguage(language);
+      await changeTestLanguage(language);
     }
   });
 
