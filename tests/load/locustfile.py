@@ -22,18 +22,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from locust import HttpUser, between, task
 
 from common import BASE_URL, DatasetMixin, TileTokenCache
-from tasks.search import search_fts, search_hybrid
+from tasks.search import search_catalog
 from tasks.browse import browse_catalog, browse_catalog_filtered
 from tasks.tiles import fetch_vector_tile, fetch_tile_low_zoom, fetch_raster_tile
 from tasks.detail import view_dataset_detail, fetch_dataset_rows
 from tasks.export import export_dataset_geojson
 
 
+SEARCH_SCENARIO = os.environ.get("GEOLENS_SEARCH_SCENARIO")
+VECTOR_DATASET_ID = os.environ.get("GEOLENS_VECTOR_DATASET_ID")
+if SEARCH_SCENARIO and SEARCH_SCENARIO not in {"provider-off", "empty", "timeout", "hybrid"}:
+    raise ValueError("Unknown GEOLENS_SEARCH_SCENARIO")
+if SEARCH_SCENARIO == "hybrid" and not VECTOR_DATASET_ID:
+    raise ValueError("Hybrid probes require GEOLENS_VECTOR_DATASET_ID")
+
+
 class GeoLensUser(HttpUser):
     """Simulates a GeoLens user exercising all critical API paths.
 
     Traffic distribution (approximate):
-        - Search tasks:  ~29% (FTS + hybrid, weight 4)
+        - Search tasks:  ~29% (catalog and optional probe, weight 4)
         - Browse tasks:  ~21% (catalog + filtered, weight 3)
         - Tile tasks:    ~36% (vector high-zoom, vector low-zoom, raster, weight 5)
         - Detail tasks:  ~7% (dataset detail + feature rows, weight 2)
@@ -48,15 +56,13 @@ class GeoLensUser(HttpUser):
         DatasetMixin.discover_datasets(self.client)
         self._token_cache = TileTokenCache()
 
-    # ----- Search tasks (weight 3 total) -----
-
     @task(3)
-    def do_search_fts(self):
-        search_fts(self.client)
+    def do_search(self):
+        search_catalog(self.client)
 
     @task(1)
-    def do_search_hybrid(self):
-        search_hybrid(self.client)
+    def do_search_probe(self):
+        search_catalog(self.client, SEARCH_SCENARIO, VECTOR_DATASET_ID)
 
     # ----- Browse tasks (weight 2 total) -----
 

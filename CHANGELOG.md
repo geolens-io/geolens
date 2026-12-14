@@ -29,6 +29,11 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Catalog text search uses indexes for keyword and contact matches. Paging
+  and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
+  so the same keywords, organizations and SRIDs stay in the list.
+- Semantic search stops counting compatible embeddings at 5,001 to decide
+  when to use the approximate search window. The result totals are unchanged.
 - Row retention pauses when PostgreSQL replaces a dataset's table or date
   column outside GeoLens, even if the new column has the same name and type.
   Managed re-uploads verify the original column before transferring a rule.

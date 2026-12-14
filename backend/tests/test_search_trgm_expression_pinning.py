@@ -21,9 +21,6 @@ from app.modules.catalog.search.service_filters import _build_text_filter
 
 
 def _part_sql(part_key: str) -> str:
-    # _build_text_filter returns (clause, parts_dict); the parts are the
-    # individual trigram LIKE expressions (and exists() subqueries) that the
-    # combined clause is built from. We compile each part to inspect its SQL.
     _clause, parts = _build_text_filter("park")
     return str(parts[part_key].compile(dialect=postgresql.dialect())).lower()
 

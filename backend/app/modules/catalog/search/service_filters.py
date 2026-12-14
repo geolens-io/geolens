@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Literal, TypedDict
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, exists, func, literal_column, or_, select
+from sqlalchemy import and_, exists, func, literal_column, or_, select, union_all
 from sqlalchemy.orm import aliased
 
 from app.core.geo import (
@@ -79,32 +79,28 @@ class SearchFilters:
 
 
 def _build_text_filter(q: str):
-    """Build the full-text OR clause for a query string.
-
-    Combines tsvector match on ``search_vector``, ILIKE on title/summary,
-    and FTS + ILIKE on RecordKeyword and RecordContact (name + org).
-    """
+    """Return the candidate predicate and the matching expressions used for rank."""
     query_text = q.strip()
-    # Use 'simple' regconfig for non-Latin scripts that 'english' can't tokenize;
-    # combine both so accented/stemmed English still works alongside CJK/Arabic/etc.
-    ts_query_en = func.websearch_to_tsquery("english", query_text)
-    ts_query_simple = func.websearch_to_tsquery("simple", query_text)
+    # Generic prepared plans can match the GIN expressions only when the
+    # configurations, separators and null substitutes are constants.
+    english = literal_column("'english'::regconfig")
+    simple = literal_column("'simple'::regconfig")
+    empty = literal_column("''")
+    space = literal_column("' '")
+    ts_query_en = func.websearch_to_tsquery(english, query_text)
+    ts_query_simple = func.websearch_to_tsquery(simple, query_text)
     ts_query = ts_query_en.bool_op("||")(ts_query_simple)
-    # Use || (IMMUTABLE), not concat_ws (STABLE), to match the functional GIN
-    # index ix_records_simple_search_vector (migration 0001_baseline).
-    # immutable_text_array_join is the IMMUTABLE array_to_string wrapper from
-    # the same migration.
     record_simple_vector = func.to_tsvector(
-        "simple",
-        func.coalesce(Record.title, "")
-        + " "
-        + func.coalesce(Record.summary, "")
-        + " "
-        + func.coalesce(Record.lineage_summary, "")
-        + " "
+        simple,
+        func.coalesce(Record.title, empty)
+        + space
+        + func.coalesce(Record.summary, empty)
+        + space
+        + func.coalesce(Record.lineage_summary, empty)
+        + space
         + func.coalesce(
             literal_column("catalog.immutable_text_array_join(theme_category, ' ')"),
-            "",
+            empty,
         ),
     )
 
@@ -123,96 +119,67 @@ def _build_text_filter(q: str):
         unaccented_like, escape="\\"
     )
     summary_match = func.lower(
-        func.catalog.immutable_unaccent(func.coalesce(Record.summary, ""))
+        func.catalog.immutable_unaccent(func.coalesce(Record.summary, empty))
     ).like(unaccented_like, escape="\\")
 
     translation_vector = func.to_tsvector(
-        "simple",
-        func.coalesce(RecordTranslation.title, "")
-        + " "
-        + func.coalesce(RecordTranslation.summary, ""),
+        simple,
+        func.coalesce(RecordTranslation.title, empty)
+        + space
+        + func.coalesce(RecordTranslation.summary, empty),
     )
     translation_fts_sel = select(RecordTranslation.record_id).where(
-        RecordTranslation.record_id == Record.id,
-        translation_vector.bool_op("@@")(ts_query_simple),
+        translation_vector.bool_op("@@")(ts_query_simple)
     )
     translation_like_sel = select(RecordTranslation.record_id).where(
-        RecordTranslation.record_id == Record.id,
         or_(
             func.lower(func.catalog.immutable_unaccent(RecordTranslation.title)).like(
                 unaccented_like, escape="\\"
             ),
             func.lower(
                 func.catalog.immutable_unaccent(
-                    func.coalesce(RecordTranslation.summary, "")
+                    func.coalesce(RecordTranslation.summary, empty)
                 )
             ).like(unaccented_like, escape="\\"),
         ),
     )
 
-    kw_fts_sel = select(RecordKeyword.id).where(
-        RecordKeyword.record_id == Record.id,
-        (
-            func.to_tsvector("english", RecordKeyword.keyword).bool_op("||")(
-                func.to_tsvector("simple", RecordKeyword.keyword)
-            )
-        ).bool_op("@@")(ts_query),
+    def child_matches(record_id, value):
+        vector = func.to_tsvector(english, value).bool_op("||")(
+            func.to_tsvector(simple, value)
+        )
+        normalized = func.lower(func.catalog.immutable_unaccent(value))
+        return (
+            select(record_id).where(vector.bool_op("@@")(ts_query)),
+            select(record_id).where(normalized.like(unaccented_like, escape="\\")),
+        )
+
+    kw_fts_sel, kw_like_sel = child_matches(
+        RecordKeyword.record_id, RecordKeyword.keyword
     )
-    kw_like_sel = select(RecordKeyword.id).where(
-        RecordKeyword.record_id == Record.id,
-        func.lower(func.catalog.immutable_unaccent(RecordKeyword.keyword)).like(
-            unaccented_like, escape="\\"
-        ),
+    ct_fts_sel, ct_like_sel = child_matches(
+        RecordContact.record_id,
+        func.coalesce(RecordContact.name, empty)
+        + space
+        + func.coalesce(RecordContact.organization, empty),
     )
-    ct_fts_sel = select(RecordContact.id).where(
-        RecordContact.record_id == Record.id,
-        (
-            func.to_tsvector(
-                "english",
-                func.coalesce(RecordContact.name, "")
-                + " "
-                + func.coalesce(RecordContact.organization, ""),
-            ).bool_op("||")(
-                func.to_tsvector(
-                    "simple",
-                    func.coalesce(RecordContact.name, "")
-                    + " "
-                    + func.coalesce(RecordContact.organization, ""),
-                )
-            )
-        ).bool_op("@@")(ts_query),
-    )
-    ct_like_sel = select(RecordContact.id).where(
-        RecordContact.record_id == Record.id,
-        func.lower(
-            func.catalog.immutable_unaccent(
-                func.coalesce(RecordContact.name, "")
-                + " "
-                + func.coalesce(RecordContact.organization, "")
-            )
-        ).like(unaccented_like, escape="\\"),
+    # An OR across tables forces a scan of the parent. Each branch can use
+    # its own index; membership counts a record once across all matches.
+    clause = Record.id.in_(
+        union_all(
+            select(Record.id).where(english_vector_match),
+            select(Record.id).where(simple_vector_match),
+            select(Record.id).where(title_match),
+            select(Record.id).where(summary_match),
+            kw_fts_sel,
+            kw_like_sel,
+            ct_fts_sel,
+            ct_like_sel,
+            translation_fts_sel,
+            translation_like_sel,
+        )
     )
 
-    keyword_exists = exists(kw_fts_sel)
-    keyword_partial_exists = exists(kw_like_sel)
-    contact_exists = exists(ct_fts_sel)
-    contact_partial_exists = exists(ct_like_sel)
-    translation_exists = exists(translation_fts_sel)
-    translation_partial_exists = exists(translation_like_sel)
-
-    clause = or_(
-        vector_match,
-        title_match,
-        summary_match,
-        keyword_exists,
-        keyword_partial_exists,
-        contact_exists,
-        contact_partial_exists,
-        translation_exists,
-        translation_partial_exists,
-    )
-
-    # Return individual parts too -- search_datasets needs them for ranking.
     return clause, {
         "ts_query": ts_query,
         "ts_query_simple": ts_query_simple,
@@ -222,12 +189,12 @@ def _build_text_filter(q: str):
         "record_simple_vector": record_simple_vector,
         "title_match": title_match,
         "summary_match": summary_match,
-        "keyword_exists": keyword_exists,
-        "keyword_partial_exists": keyword_partial_exists,
-        "contact_exists": contact_exists,
-        "contact_partial_exists": contact_partial_exists,
-        "translation_exists": translation_exists,
-        "translation_partial_exists": translation_partial_exists,
+        "keyword_exists": Record.id.in_(kw_fts_sel),
+        "keyword_partial_exists": Record.id.in_(kw_like_sel),
+        "contact_exists": Record.id.in_(ct_fts_sel),
+        "contact_partial_exists": Record.id.in_(ct_like_sel),
+        "translation_exists": Record.id.in_(translation_fts_sel),
+        "translation_partial_exists": Record.id.in_(translation_like_sel),
     }
 
 
