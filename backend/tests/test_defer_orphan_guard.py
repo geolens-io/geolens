@@ -789,11 +789,12 @@ class TestVrtCreateOrphanGuard:
         assert job.completed_at is not None
 
 
-@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("partial", [None, "queue", "insert"])
 async def test_lost_acknowledgement_cannot_duplicate_a_claimed_layer(
     client, admin_auth_header, test_db_session, monkeypatch, partial
 ) -> None:
     from sqlalchemy import delete
+    from sqlalchemy.ext.asyncio import AsyncSession
     from app.core import db as db_module
     from app.platform.jobs import ledger
     from app.platform.jobs.models import IngestJob
@@ -805,6 +806,22 @@ async def test_lost_acknowledgement_cannot_duplicate_a_claimed_layer(
     parents = [(await _make_pending_job(session, owner, layers)).id for _ in range(2)]
     claimed_ids = []
     refused_ids = []
+
+    commit = AsyncSession.commit
+
+    async def reject_parks_insert(db):
+        for row in db.new:
+            if (
+                isinstance(row, IngestJob)
+                and row.user_metadata.get("layer_name") == "parks"
+            ):
+                await db.flush()
+                refused_ids.append(row.id)
+                raise RuntimeError("private database diagnostic")
+        await commit(db)
+
+    if partial == "insert":
+        monkeypatch.setattr(AsyncSession, "commit", reject_parks_insert)
 
     async def claim_then_lose_ack(*args, job_id, attempt_id, **kwargs):
         async with db_module.async_session() as worker_session:
@@ -832,14 +849,21 @@ async def test_lost_acknowledgement_cannot_duplicate_a_claimed_layer(
         retry = await client.post(path, json=request, headers=admin_auth_header)
         assert len(claimed_ids) == 1
         assert retry.status_code == 202
-        for result in (response.json()["results"], retry.json()["results"]):
-            assert result[-1]["new_job_id"] == claimed_ids[0]
-            assert result[-1]["status"] == "queued"
-            if partial:
-                assert len(refused_ids) == 1
-                assert (await session.get(IngestJob, refused_ids[0])).status == "failed"
-                assert result[0]["status"] == "failed"
-                assert result[0]["new_job_id"] is None
+        assert retry.json() == response.json()
+        result = response.json()["results"]
+        assert result[-1]["new_job_id"] == claimed_ids[0]
+        assert result[-1]["status"] == "queued"
+        if partial:
+            assert len(refused_ids) == 1
+            refused = await session.get(IngestJob, refused_ids[0])
+            if partial == "insert":
+                assert refused is None
+                assert result[0]["error"] == "dispatch_failed"
+            else:
+                assert refused.status == "failed"
+                assert result[0]["error"] == "queue_unavailable"
+            assert result[0]["status"] == "failed"
+            assert result[0]["new_job_id"] is None
 
         changed = {"layers": [{"layer_name": "roads", "title": "Another title"}]}
         assert (
@@ -904,13 +928,27 @@ async def test_only_a_confirmed_dispatch_failure_reopens_the_upload(
             assert result["status"] == "failed"
             assert result["new_job_id"] is None
 
-        for _ in range(2):
-            retry = await client.post(path, json=request, headers=admin_auth_header)
-            assert retry.status_code == 202
-            assert (
-                retry.json()["results"][0]["new_job_id"]
-                == queue.await_args.kwargs["job_id"]
+            response = await client.post(path, json=request, headers=admin_auth_header)
+            assert response.status_code == 202
+            # An accepted task can fail before taking its worker lease.
+            child_id = uuid.UUID(queue.await_args.kwargs["job_id"])
+            child = await db.get(IngestJob, child_id)
+            assert await ledger.fail(
+                db,
+                child_id,
+                child.attempt_id,
+                reason="validation failed",
+                expect="pending",
             )
+            await db.commit()
+
+        retry = await client.post(path, json=request, headers=admin_auth_header)
+        assert retry.status_code == 202
+        assert retry.json() == response.json()
+        assert (
+            retry.json()["results"][0]["new_job_id"]
+            == queue.await_args.kwargs["job_id"]
+        )
         assert queue.await_count == (1 if abort_fails else 2)
     finally:
         await db.rollback()
@@ -924,5 +962,49 @@ async def test_only_a_confirmed_dispatch_failure_reopens_the_upload(
                 )
             )
             .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+
+
+async def test_a_failed_receipt_does_not_hide_a_queued_child_or_reopen_the_parent(
+    client, admin_auth_header, test_db_session, monkeypatch
+):
+    from sqlalchemy import delete
+    from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.platform.jobs.models import IngestJob
+    from tests.test_ingest_fan_out import _admin_user_id, _make_pending_job
+
+    db = test_db_session
+    parent = await _make_pending_job(db, await _admin_user_id(db), ["roads"])
+    path = f"/ingest/commit-fan-out/{parent.id}"
+    body = {"layers": [{"layer_name": "roads"}]}
+    queued = []
+    commit = AsyncSession.commit
+
+    async def reject_receipt(session):
+        monkeypatch.setattr(AsyncSession, "commit", commit)
+        raise SQLAlchemyError("cannot commit the dispatch receipt")
+
+    async def accept(*args, job_id, **kwargs):
+        queued.append(job_id)
+        monkeypatch.setattr(AsyncSession, "commit", reject_receipt)
+
+    monkeypatch.setattr("app.processing.ingest.service.defer_async_with_tenant", accept)
+    try:
+        response = await client.post(path, json=body, headers=admin_auth_header)
+        assert response.status_code == 202
+        assert response.json()["results"][0]["new_job_id"] == queued[0]
+        await db.refresh(parent)
+        assert parent.status == "fanned_out"
+        repeat = await client.post(path, json=body, headers=admin_auth_header)
+        assert repeat.status_code == 400
+        assert len(queued) == 1
+    finally:
+        await db.execute(
+            delete(IngestJob).where(
+                IngestJob.id.in_([parent.id, *(uuid.UUID(i) for i in queued)])
+            )
         )
         await db.commit()

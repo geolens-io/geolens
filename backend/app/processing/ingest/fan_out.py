@@ -3,7 +3,11 @@
 import hashlib
 import uuid
 
-from sqlalchemy import select
+import structlog
+from pydantic import ValidationError
+from sqlalchemy import bindparam, update
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.platform.jobs.models import IngestJob
@@ -19,50 +23,61 @@ def fan_out_batch(request: FanOutCommitRequest) -> dict[str, str]:
     return {"id": str(uuid.uuid4()), "request": _fingerprint(request)}
 
 
-async def replay_fan_out(
-    db: AsyncSession, parent: IngestJob, request: FanOutCommitRequest
+async def record_fan_out(
+    db: AsyncSession,
+    parent_id: uuid.UUID,
+    attempt_id: uuid.UUID | None,
+    batch: dict[str, str],
+    results: list[FanOutLayerResult],
+) -> None:
+    """Save the ordered dispatch decisions, even for layers without a child row."""
+    receipt = {
+        **batch,
+        "results": [result.model_dump(mode="json") for result in results],
+    }
+    metadata = IngestJob.user_metadata
+    statement = (
+        update(IngestJob)
+        .where(
+            IngestJob.id == parent_id,
+            IngestJob.status == "fanned_out",
+            IngestJob.attempt_id == attempt_id,
+            metadata["fan_out_batch"] == batch,
+        )
+        .values(
+            user_metadata=metadata.op("||", return_type=JSONB)(
+                bindparam("receipt", {"fan_out_batch": receipt}, type_=JSONB)
+            )
+        )
+        .returning(IngestJob.id)
+        .execution_options(synchronize_session=False)
+    )
+    try:
+        matched = await db.scalar(statement)
+        await db.commit()
+    except (SQLAlchemyError, TimeoutError) as exc:
+        # Accepted children are already durable. Preserve their IDs in the
+        # response even if this batch cannot be replayed.
+        await db.rollback()
+        structlog.get_logger().warning(
+            "fan_out_receipt_failed", job_id=str(parent_id), cause=type(exc).__name__
+        )
+        return
+    if matched is None:
+        structlog.get_logger().warning("fan_out_receipt_missed", job_id=str(parent_id))
+
+
+def replay_fan_out(
+    parent: IngestJob, request: FanOutCommitRequest
 ) -> list[FanOutLayerResult] | None:
-    """Return the original child IDs only for the same upload and operation."""
+    """Return a completed dispatch for the same upload and operation."""
     batch = (parent.user_metadata or {}).get("fan_out_batch")
     if not isinstance(batch, dict) or batch.get("request") != _fingerprint(request):
         return None
-
-    # The parent claim and each child carry the same batch. An earlier
-    # dispatch that failed before handoff has a different batch on this upload.
-    metadata = IngestJob.user_metadata
-    children = (
-        await db.execute(
-            select(
-                IngestJob.id,
-                IngestJob.status,
-                IngestJob.started_at,
-                metadata["layer_name"].astext.label("layer_name"),
-            )
-            .where(
-                IngestJob.created_by == parent.created_by,
-                metadata["fan_out_parent_id"].astext == str(parent.id),
-                metadata["fan_out_batch"] == batch,
-            )
-            .order_by(IngestJob.created_at)
-            .limit(len(request.layers) + 1)
-        )
-    ).all()
-    if [child.layer_name for child in children] != [
-        layer.layer_name for layer in request.layers
-    ]:
+    saved = batch.get("results")
+    if not isinstance(saved, list) or len(saved) != len(request.layers):
         return None
-
-    results = []
-    for child in children:
-        # Worker failures belong to the pollable job. Only a failure before
-        # the claim represents a rejected dispatch.
-        refused = child.status == "failed" and child.started_at is None
-        results.append(
-            FanOutLayerResult(
-                layer_name=child.layer_name,
-                new_job_id=None if refused else child.id,
-                status="failed" if refused else "queued",
-                error="queue_unavailable" if refused else None,
-            )
-        )
-    return results
+    try:
+        return [FanOutLayerResult.model_validate(result) for result in saved]
+    except ValidationError:
+        return None

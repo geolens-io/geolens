@@ -1397,11 +1397,7 @@ async def create_vrt_job(
 
 
 def _user_safe_error(exc: Exception) -> str:
-    """Return a user-safe error string, stripped of absolute filesystem paths.
-
-    Used so internal infrastructure isn't leaked in FanOutLayerResult.error.
-    """
-    import re
+    """Remove absolute paths from a dispatch diagnostic before logging."""
 
     msg = str(exc)
     msg = re.sub(r"/(?:[^/\s]+/)+[^/\s]*", "<path>", msg)  # Unix paths
@@ -1484,7 +1480,7 @@ async def create_fan_out_jobs(
             "Fan-out layer dispatch failed",
             layer_name=layer.layer_name,
             original_job_id=parent_job_id,
-            error=str(exc),
+            error=_user_safe_error(exc),
         )
         # A failed transaction blocks later layers. Rollback expires the
         # parent, which the next layer and the final restore both read.
@@ -1510,7 +1506,9 @@ async def create_fan_out_jobs(
         return FanOutLayerResult(
             layer_name=layer.layer_name,
             status="failed",
-            error=_user_safe_error(exc),
+            error="queue_unavailable"
+            if isinstance(exc, DeferFailed)
+            else "dispatch_failed",
         )
 
 

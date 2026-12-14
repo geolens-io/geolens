@@ -47,7 +47,7 @@ from app.core.db.tenant_session import defer_async_with_tenant
 from app.core.dependencies import get_db
 from app.core.pointcloud import POINTCLOUD_FILE_TYPE
 from app.core.tiles3d import TILESET_FILE_TYPE
-from app.processing.ingest.fan_out import fan_out_batch, replay_fan_out
+from app.processing.ingest.fan_out import fan_out_batch, record_fan_out, replay_fan_out
 from app.processing.ingest.layer_guard import (
     known_layer_names as known_layer_names_for,
     reject_option_like_layer_name,
@@ -1119,7 +1119,7 @@ async def commit_fan_out(
     job = await get_job_or_404(db, job_id, user)
     link = resolve_portal_link(request.item_id, request.portal_url)
     if job.status == "fanned_out":
-        previous = await replay_fan_out(db, job, request)
+        previous = replay_fan_out(job, request)
         if previous is not None:
             return FanOutCommitResponse(
                 fan_out_id=job.id, results=previous, origin_link_loss=link.losses
@@ -1153,7 +1153,8 @@ async def commit_fan_out(
         for key, value in (job.user_metadata or {}).items()
         if key not in PORTAL_LINK_KEYS
     }
-    job.user_metadata = {**kept, **link.fields, "fan_out_batch": fan_out_batch(request)}
+    batch = fan_out_batch(request)
+    job.user_metadata = {**kept, **link.fields, "fan_out_batch": batch}
 
     known_layer_names = known_layer_names_for(job)
 
@@ -1197,12 +1198,10 @@ async def commit_fan_out(
         result = await create_fan_out_jobs(job, layer, db)
         results.append(result)
 
-    # An all-failed dispatch (e.g. a Procrastinate outage) leaves the parent
-    # retryable without a re-upload: a fenced CAS restore to `pending` that
-    # can only undo the flip this request wrote. Partial success keeps the
-    # parent `fanned_out`.
-    queued_count = sum(1 for r in results if r.status == "queued")
-    if queued_count == 0:
+    # Only a confirmed failure of every layer makes the upload retryable.
+    if any(result.status == "queued" for result in results):
+        await record_fan_out(db, job_id, parent_attempt_id, batch, results)
+    else:
         restored = await restore_fan_out_parent_pending(
             db, job, parent_attempt_id=parent_attempt_id
         )
@@ -1218,7 +1217,7 @@ async def commit_fan_out(
             )
 
     return FanOutCommitResponse(
-        fan_out_id=job.id, results=results, origin_link_loss=link.losses
+        fan_out_id=job_id, results=results, origin_link_loss=link.losses
     )
 
 
