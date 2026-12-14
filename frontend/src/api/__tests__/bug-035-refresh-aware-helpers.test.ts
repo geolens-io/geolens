@@ -163,7 +163,55 @@ describe('BUG-035: downloadExport is refresh-aware', () => {
 });
 
 describe('streamed file exports', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    mockFetch.mockReset();
+  });
+
+  it.each(['SecurityError', 'NotSupportedError'])('saves an authenticated Blob when the picker is unavailable (%s)', async (name) => {
+    vi.stubGlobal('showSaveFilePicker', vi.fn().mockRejectedValue(new DOMException('', name)));
+    mockFetch.mockResolvedValueOnce(blobResponse());
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      const transfer = new AbortController();
+      await downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal);
+      expect(mockFetch).toHaveBeenCalledOnce();
+      const request = mockFetch.mock.calls[0][1];
+      expect(request.headers.get('Authorization')).toBe('Bearer tok');
+      expect(request.signal).toBe(transfer.signal);
+      expect(URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(click.mock.contexts[0]).toMatchObject({ download: 'parks.csv', href: 'blob:url' });
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it('starts no transfer when the user dismisses the picker', async () => {
+    const dismissed = new DOMException('', 'AbortError');
+    vi.stubGlobal('showSaveFilePicker', vi.fn().mockRejectedValue(dismissed));
+    await expect(downloadExport('ds-1', 'csv', 'parks.csv')).rejects.toBe(dismissed);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('stops the response before a retry when opening the selected file fails', async () => {
+    const denied = new DOMException('', 'NotAllowedError');
+    const close = vi.fn();
+    const createWritable = vi.fn()
+      .mockRejectedValueOnce(denied)
+      .mockResolvedValueOnce(new WritableStream({ close }));
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable }));
+    const cancel = vi.fn();
+    mockFetch.mockResolvedValueOnce({ ok: true, body: new ReadableStream({ cancel }) })
+      .mockResolvedValueOnce(streamingResponse(['parks']));
+
+    await expect(downloadExport('ds-1', 'csv', 'parks.csv')).rejects.toBe(denied);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(mockFetch).toHaveBeenCalledOnce();
+    await downloadExport('ds-1', 'csv', 'parks.csv');
+    expect(close).toHaveBeenCalledOnce();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
 
   it('keeps the selected file untouched on a localized refusal', async () => {
     const createWritable = vi.fn();

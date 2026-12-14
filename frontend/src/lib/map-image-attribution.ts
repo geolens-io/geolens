@@ -897,32 +897,47 @@ export function exportCanvasHeightCeiling(canvasWidth: number): number {
   );
 }
 
-/** Fit the map and every layer label before allocating the PNG canvas.
- * Reserve room for wrapped credits. Longer lists can use all spare space
- * before class rows, with the band's counted overflow marker as a last resort.
- */
+interface ExportLayout {
+  width: number;
+  height: number;
+  dpr: number;
+  reduced: boolean;
+  pad: number;
+  attributionBand: MeasuredAttributionBand;
+}
+
+/** Fit the map, every layer label and the wrapped credits before sizing the PNG. */
 export function fitExportCanvas(
+  ctx: CanvasRenderingContext2D,
   source: { width: number; height: number },
   pixelRatio: number,
   fixedHeight: number,
-  creditCount: number,
-) {
-  const creditLines = Math.min(64, Math.max(4, creditCount));
-  const credits = creditCount ? 2 * BAND_GAP + creditLines * BAND_LINE_HEIGHT : 0;
-  let scale = 1;
-  while (scale > 0) {
+  credits: string[],
+): ExportLayout {
+  // Reserve space for lists before measuring, so a short first credit
+  // cannot crowd out all the others on a nearly full canvas.
+  const creditLines = Math.min(64, Math.max(4, credits.length));
+  const minBand = credits.length ? 2 * BAND_GAP + creditLines * BAND_LINE_HEIGHT : 0;
+  let fallback: ExportLayout | undefined;
+  for (let scale = 1; scale > 0; scale *= 0.9) {
     const width = Math.floor(source.width * scale);
     const height = Math.floor(source.height * scale);
-    if (!width || !height) throw new RangeError('Empty export canvas');
-    // At native scale the legend is 13px and the credits are 12px. Once
-    // there, keep the text size and reduce only the map.
+    if (!width || !height) break;
+    // Keep the legend at least 13px and the credits at least 12px.
     const dpr = Math.max(1, pixelRatio * scale);
-    const required = height + Math.ceil((fixedHeight + credits) * dpr);
-    if (width <= EXPORT_CANVAS_MAX_DIMENSION && required <= exportCanvasHeightCeiling(width)) {
-      return { width, height, dpr, reduced: scale < 1 };
-    }
-    scale *= 0.9;
+    const pad = 20 * dpr;
+    const reserved = height + fixedHeight * dpr;
+    if (width > EXPORT_CANVAS_MAX_DIMENSION || reserved + minBand * dpr > exportCanvasHeightCeiling(width)) continue;
+    const maxWidth = width - pad * 2;
+    if (credits.length && maxWidth <= 0) break;
+    const maxHeight = attributionBandHeightBudget(width, reserved);
+    const attributionBand = measureAttributionBand(ctx, credits, { maxWidth, dpr, maxHeight });
+    const layout = { width, height, dpr, reduced: scale < 1, pad, attributionBand };
+    if (!attributionBand.markerOnly) return layout;
+    // Keep the largest encodable image if no scale fits even one whole credit.
+    fallback ??= layout;
   }
+  if (fallback) return fallback;
   throw new RangeError('Cannot fit export canvas');
 }
 
@@ -943,6 +958,7 @@ export function attributionBandLineCapacity(maxHeight: number, dpr: number): num
 }
 
 interface MeasuredAttributionBand {
+  markerOnly?: boolean;
   lines: string[];
   /** Already dpr-scaled: the caller draws with it directly. */
   fontPx: number;
@@ -982,15 +998,18 @@ export function measureAttributionBand(
 
   // Past the budget, the same counted marker the OG card uses.
   let lines = fitted.lines;
+  let markerOnly = false;
   if (lines.length > capacity) {
     // No room for even a marker; see `attributionBandHeightBudget`.
     if (capacity < 1) return fallback;
     const kept = fitEntryPrefix(ctx, credits, opts.maxWidth, capacity - 1);
+    markerOnly = kept.count === 0;
     const omitted = credits.length - kept.count;
     lines = [...kept.lines, i18n.t('builder:export.moreCredits', { count: omitted })];
   }
 
   return {
+    markerOnly,
     lines,
     fontPx: fitted.fontPx,
     height: Math.round(

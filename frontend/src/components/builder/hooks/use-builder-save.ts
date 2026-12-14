@@ -35,7 +35,6 @@ import {
   drawAttributionBand,
   drawAttributionOverlay,
   fitExportCanvas,
-  measureAttributionBand,
   readRenderedAttribution,
   OG_ATTRIBUTION,
 } from '@/lib/map-image-attribution';
@@ -1639,13 +1638,20 @@ export function useBuilderSave(state: SaveState) {
           const legendHeight = legendRowCount ? 12 + headerHeight + legendRowCount * rowHeight + 12 : 0;
           const footerHeight = showBranding ? 32 : 0;
           const credits = readRenderedAttribution(map);
-          const { width: totalW, height: mapHeight, dpr, reduced } = fitExportCanvas(
+          const off = document.createElement('canvas');
+          const ctx = off.getContext('2d');
+          if (!ctx) {
+            toast.error(t('toasts.exportFailed'));
+            return;
+          }
+
+          const { width: totalW, height: mapHeight, dpr, reduced, pad, attributionBand } = fitExportCanvas(
+            ctx,
             srcCanvas,
             window.devicePixelRatio || 1,
             titleHeight + legendHeight + footerHeight,
-            credits.length,
+            credits,
           );
-          const pad = 20 * dpr;
           const titleFontPx = 28 * dpr;
           const descFontPx = 14 * dpr;
           const titleBlockH = titleHeight * dpr;
@@ -1654,26 +1660,7 @@ export function useBuilderSave(state: SaveState) {
           const legendBlockH = legendHeight * dpr;
           const footerH = footerHeight * dpr;
 
-          const off = document.createElement('canvas');
-          off.width = totalW;
-          const ctx = off.getContext('2d');
-          if (!ctx) {
-            toast.error(t('toasts.exportFailed'));
-            return;
-          }
-
-          // Source credits apply even when the branding footer is hidden.
           const reservedH = titleBlockH + mapHeight + legendBlockH + footerH;
-          const attributionBand = measureAttributionBand(
-            ctx,
-            credits,
-            {
-              maxWidth: totalW - pad * 2,
-              dpr,
-              maxHeight: attributionBandHeightBudget(totalW, reservedH),
-            },
-          );
-
           if (credits.length && !attributionBand.lines.length) {
             toast.error(t('toasts.exportFailed'));
             return;
@@ -1688,6 +1675,7 @@ export function useBuilderSave(state: SaveState) {
           const classBlockH = classRows.reduce((sum, rows) => sum + rows.length, 0) * legendRowH;
 
           const totalH = Math.round(reservedH + classBlockH + attributionBand.height);
+          off.width = totalW;
           off.height = totalH;
 
           ctx.fillStyle = MAP_COLORS.exportImage.background;

@@ -162,12 +162,31 @@ export async function downloadExport(
 
   // The picker needs the original click's user activation. Only open the
   // writable after authorization, so an HTTP error never replaces a file.
-  const file = await browser.showSaveFilePicker({ suggestedName: filename });
+  let file: FileSystemFileHandle;
+  try {
+    file = await browser.showSaveFilePicker({ suggestedName: filename });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotSupportedError')) {
+      signal?.throwIfAborted();
+      return authenticatedDownload(url, filename, signal);
+    }
+    throw error;
+  }
   signal?.throwIfAborted();
   const response = await downloadResponse(url, signal);
   if (!response.body) throw new Error(i18n.t('dataset:export.failed'));
-  signal?.throwIfAborted();
-  await response.body.pipeTo(await file.createWritable(), { signal });
+  let writable: FileSystemWritableFileStream;
+  try {
+    signal?.throwIfAborted();
+    writable = await file.createWritable();
+  } catch (error) {
+    // Until pipeTo starts, a failed file open leaves the fetch running.
+    await response.body.cancel(error).catch(() => {
+      // A concurrent abort can already have errored the stream.
+    });
+    throw error;
+  }
+  await response.body.pipeTo(writable, { signal });
 }
 
 /**

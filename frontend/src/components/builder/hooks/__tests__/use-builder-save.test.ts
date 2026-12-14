@@ -4379,7 +4379,7 @@ describe('SHARE-09 export PNG composition', () => {
   let offscreenCanvas: {
     width: number;
     height: number;
-    getContext: ReturnType<typeof vi.fn>;
+    getContext: () => { font: string; measureText: (text: string) => { width: number } };
     toBlob: ReturnType<typeof vi.fn>;
   };
 
@@ -5137,6 +5137,40 @@ describe('SHARE-09 export PNG composition', () => {
       expect(credit?.[2]).toBeLessThan(offscreenCanvas.height - 12);
       expect(toast.success).toHaveBeenCalledWith('toasts.exportScaled');
       expect(toast.error).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the whole wrapped provider credit below a tall tablet legend', () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    try {
+      const attribution = maxedCredit(1).slice(0, 4739).trimEnd();
+      const mockMap = createMockMap({ loaded: true, attribution });
+      const canvas = createMockCanvas();
+      canvas.width = 2048;
+      canvas.height = 2732;
+      mockMap.getCanvas = vi.fn(() => canvas);
+      const ctx = offscreenCanvas.getContext();
+      ctx.measureText = (text) => ({
+        width: text.length * 0.56 * parseFloat(ctx.font.split(' ')[1]),
+      });
+      const state = makeSaveState({
+        localLayers: Array.from({ length: 200 }, (_, i) =>
+          makeLayer({ id: `row-${i}`, display_name: `Layer ${i}`, visible: true, show_in_legend: true }),
+        ),
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHook(() => useBuilderSave(state));
+
+      act(() => { result.current.handleExportPNG(); });
+      act(() => { fireRenderCallback(mockMap); });
+
+      expect(encodedBlobs).toEqual([expect.any(Blob)]);
+      const drawn = fillTextSpy.mock.calls.map(([text]) => text).join(' ');
+      expect(drawn).toContain('© Provider 1');
+      expect(drawn).toContain(attribution);
+      expect(drawn).not.toMatch(/more credit/);
     } finally {
       vi.unstubAllGlobals();
     }
