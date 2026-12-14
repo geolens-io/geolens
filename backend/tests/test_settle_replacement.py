@@ -53,9 +53,6 @@ from tests.test_worker_swap_bump_after_lock_1911 import _message, _overlap
 
 pytestmark = pytest.mark.anyio
 
-# Long enough to probe the other rows while the seam waits.
-_BUDGET = "2s"
-
 _ROWS = ("job", "raster", "dataset", "record")
 
 
@@ -394,12 +391,10 @@ async def test_a_publish_that_consumed_an_upload_owes_it_after_the_release(
 
 @pytest.mark.parametrize("row", ["raster", "dataset", "record"])
 async def test_the_seam_waits_on_a_catalog_row_holding_only_the_rows_before_it(
-    seed, monkeypatch, row: str
+    seed, row: str
 ) -> None:
-    """The wait runs on the worker budget with the earlier rows held, then fails as contention."""
-    monkeypatch.setattr(catalog_locks, "WORKER_LOCK_TIMEOUT", _BUDGET)
+    """Probe the earlier rows while settlement waits, then release it to publish."""
     fake = _Fake(seed, raster_row=True)
-    order = _ROWS
     async with db_module.async_session() as holder:
         # KEY SHARE conflicts with the seam's FOR UPDATE and with nothing the
         # strategy writes before it.
@@ -409,8 +404,36 @@ async def test_the_seam_waits_on_a_catalog_row_holding_only_the_rows_before_it(
         holder_pid = await holder.scalar(text("SELECT pg_backend_pid()"))
         task = asyncio.create_task(_settle(fake))
         try:
+            async with asyncio.timeout(20):
+                assert await _waits_on(holder_pid, task)
+                held = await _held(seed)
+                assert await _waits_on(holder_pid, task)
+        finally:
+            await holder.rollback()
+            await asyncio.wait_for(task, timeout=20)
+
+    position = _ROWS.index(row)
+    assert {r: held[r] for r in _ROWS if r != row} == {
+        r: i < position for i, r in enumerate(_ROWS) if r != row
+    }
+    assert (await _state(seed))["job"] == "complete"
+
+
+@pytest.mark.parametrize("row", ["raster", "dataset", "record"])
+async def test_catalog_contention_expires_on_the_worker_budget(
+    seed, monkeypatch, row: str
+) -> None:
+    """Use the short budget only when no row probes can straddle expiry."""
+    monkeypatch.setattr(catalog_locks, "WORKER_LOCK_TIMEOUT", "2s")
+    fake = _Fake(seed, raster_row=True)
+    async with db_module.async_session() as holder:
+        await holder.execute(
+            seed.rows()[row].with_for_update(read=True, key_share=True)
+        )
+        holder_pid = await holder.scalar(text("SELECT pg_backend_pid()"))
+        task = asyncio.create_task(_settle(fake))
+        try:
             waited_at = await _waits_on(holder_pid, task)
-            held = await _held(seed)
             loop = asyncio.get_running_loop()
             started = loop.time()
             with pytest.raises(catalog_locks.CatalogLockConflict):
@@ -420,10 +443,6 @@ async def test_the_seam_waits_on_a_catalog_row_holding_only_the_rows_before_it(
             await holder.rollback()
 
     assert waited_at
-    position = order.index(row)
-    assert {r: held[r] for r in order if r != row} == {
-        r: i < position for i, r in enumerate(order) if r != row
-    }
     assert waited < 5, f"the wait outlasted the worker budget: {waited:.1f}s"
     assert (await _state(seed))["run"] == ("failed", CATALOG_LOCK_CONFLICT_CODE)
 

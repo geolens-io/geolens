@@ -133,6 +133,12 @@ and releases use semantic versioning.
 - Import workers send failure notices only after recording the failure.
   A late error after cancellation no longer triggers a false alarm.
 
+### Security
+
+- Database builds now install Debian security updates and use `setpriv` to
+  start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
+  digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
+
 ## [1.37.0] - 2026-12-12
 
 1.37.0 adds two migrations, and neither changes an existing row. 0112 adds the

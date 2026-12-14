@@ -306,7 +306,14 @@ def test_a_saturated_server_during_init_fails_setup(monkeypatch, live_postgres):
     assert _leftover_worker_databases(session_db) == []
 
 
-def test_a_missing_extension_still_lets_setup_continue(monkeypatch, live_postgres):
+@pytest.mark.parametrize("required", [True, False], ids=["integration", "offline"])
+def test_missing_extension_fails_only_in_integration(
+    monkeypatch, live_postgres, required
+):
+    if required:
+        monkeypatch.setenv("GEOLENS_REQUIRE_TEST_DB", "1")
+    else:
+        monkeypatch.delenv("GEOLENS_REQUIRE_TEST_DB", raising=False)
     session_db = settings.postgres_db_test
     init_engine = MagicMock()
     conn = init_engine.connect.return_value.__enter__.return_value
@@ -318,7 +325,11 @@ def test_a_missing_extension_still_lets_setup_continue(monkeypatch, live_postgre
     setup, databases_at_init = _start_setup_with_init_engine(monkeypatch, init_engine)
 
     try:
-        next(setup)
+        if required:
+            with pytest.raises(OperationalError, match="not available"):
+                next(setup)
+        else:
+            next(setup)
         assert _leftover_worker_databases(session_db) == []
     finally:
         setup.close()

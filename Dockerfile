@@ -33,11 +33,11 @@ RUN rm -rf /usr/local/lib/python3*/site-packages/pip \
 # ==============================================================================
 # Build-time artifacts (uv cache and intermediate sync state) remain confined
 # to this stage. The runtime later copies only the resolved /app environment.
-FROM backend-system AS backend-builder
+# A shared FROM pin lets Dependabot update both copies of uv together.
+FROM ghcr.io/astral-sh/uv:0.11.32@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c AS uv
 
-# uv is build-time + runtime: see runtime-stage comment below for runtime rationale.
-# Aligned uv installer pin across builder + runtime stages.
-COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /uvx /bin/
+FROM backend-system AS backend-builder
+COPY --from=uv /uv /uvx /bin/
 
 WORKDIR /app
 
@@ -136,7 +136,7 @@ FROM backend-system AS backend-base
 
 # uv kept for `uv run --no-dev` launch pattern (entrypoints + CMD).
 # Aligned uv installer pin across builder + runtime stages.
-COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /uvx /bin/
+COPY --from=uv /uv /uvx /bin/
 
 # Create non-root user (shared by api and worker runtime targets).
 RUN groupadd --system --gid 1001 appgroup && \

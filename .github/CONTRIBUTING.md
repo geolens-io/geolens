@@ -197,6 +197,10 @@ GeoLens is licensed under Apache-2.0. Under section 5 of the license, anything y
 4. Fill out the PR description -- explain what changed and why.
 5. Ensure CI checks pass (linting, tests, build).
 
+CI OK requires the [dependency audit](workflows/dep-audit.yml) and the [frontend license check](workflows/ci.yml) on every PR, including docs-only changes. An unavailable advisory service blocks the check. The weekly audit runs separately.
+
+Path filters can skip unrelated jobs on a PR. In the merge queue, every job that feeds CI OK must succeed. Backend and CLI integration tests set `GEOLENS_REQUIRE_TEST_DB=1` so a database setup error fails the job. Each backend shard reports its results in the run summary.
+
 If a PR template exists at `.github/PULL_REQUEST_TEMPLATE.md`, your PR description will be pre-populated with the template.
 
 ### PR guidelines

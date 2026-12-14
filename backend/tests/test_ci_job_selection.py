@@ -11,8 +11,10 @@ stub ``gh``, because its output decides whether a push repeats the matrix.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import runpy
 import stat
 import subprocess
 from typing import Any
@@ -222,6 +224,7 @@ _ALWAYS = {
     "license-check",
     "ci-ok",
 }
+_PR = _ALWAYS | {"dependency-audit"}
 _BACKEND = {
     "backend-lint",
     "backend-test",
@@ -240,12 +243,12 @@ def test_frontend_only_pr_skips_the_backend_jobs():
     selected = _select(
         "pull_request", ["frontend/package.json", "frontend/package-lock.json"]
     )
-    assert selected == _ALWAYS | {"frontend-lint", "frontend-test", "e2e-smoke"}
+    assert selected == _PR | {"frontend-lint", "frontend-test", "e2e-smoke"}
 
 
 def test_backend_only_pr_skips_the_frontend_jobs():
     selected = _select("pull_request", ["backend/app/api/main.py"])
-    assert selected == _ALWAYS | _BACKEND | {"mcp-test", "e2e-smoke"}
+    assert selected == _PR | _BACKEND | {"mcp-test", "e2e-smoke"}
 
 
 def test_merge_group_runs_every_gate():
@@ -357,3 +360,252 @@ def test_queue_lookup_leaves_the_full_matrix_on_when_it_finds_nothing(
 ):
     output, _ = _run_lookup(tmp_path, gh_body)
     assert output == ""
+
+
+def test_docs_pr_still_checks_dependencies():
+    assert _select("pull_request", ["docs/adr/example.md"]) == _PR
+
+
+def test_audit_schedule_is_independent_of_ci():
+    audit = yaml.safe_load(CI.with_name("dep-audit.yml").read_text())
+    triggers = audit.get("on", audit.get(True))
+    assert set(triggers) == {"workflow_call", "schedule"}
+    assert triggers["schedule"]
+    jobs = _workflow()["jobs"]
+    assert jobs["dependency-audit"]["uses"] == "./.github/workflows/dep-audit.yml"
+    assert "dependency-audit" in jobs["ci-ok"]["needs"]
+    assert "dependency-audit" not in _select("schedule")
+    for job in audit["jobs"].values():
+        assert "if" not in job and not job.get("continue-on-error")
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+@pytest.mark.parametrize(
+    ("job", "result"),
+    [
+        ("backend-test", "skipped"),
+        ("backend-test", "failure"),
+        ("security-scan", "cancelled"),
+        ("dependency-audit", "failure"),
+        ("dependency-audit", "skipped"),
+        ("license-check", "failure"),
+        ("license-check", "skipped"),
+        ("license-check", "success"),
+    ],
+)
+def test_ci_ok_verdict(event, job, result):
+    """Run the aggregate with a docs-only PR or a full merge group."""
+    gate = _workflow()["jobs"]["ci-ok"]
+    selected = _select(event, ["docs/adr/example.md"])
+    needs = {
+        name: {"result": "success" if name in selected else "skipped"}
+        for name in gate["needs"]
+    }
+    assert job in needs
+    needs[job]["result"] = result
+    (step,) = gate["steps"]
+    assert step["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}"
+    verdict = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        env={**os.environ, "GITHUB_EVENT_NAME": event, "NEEDS_JSON": json.dumps(needs)},
+        text=True,
+        capture_output=True,
+    )
+    if result == "success" or (
+        event == "pull_request" and job == "backend-test" and result == "skipped"
+    ):
+        assert verdict.returncode == 0, verdict
+    else:
+        assert verdict.returncode != 0, verdict
+        assert job in verdict.stdout
+
+
+@pytest.mark.parametrize("errors", [0, 1])
+def test_shard_outcomes_include_setup_errors_and_intentional_skips(tmp_path, errors):
+    jobs = _workflow()["jobs"]
+    job = jobs["backend-test"]
+    for integration in (job, jobs["cli-test"]):
+        assert integration["env"]["GEOLENS_REQUIRE_TEST_DB"] == "1"
+    step = next(s for s in job["steps"] if s.get("name") == "Report shard outcomes")
+    assert step["if"] == "always()"
+    assert step["env"]["SHARD"] == "${{ matrix.shard }}"
+    (tmp_path / "junit-shard-3.xml").write_text(
+        f'<testsuites><testsuite errors="{errors}" tests="5" skipped="1" failures="0"/></testsuites>'
+    )
+    summary = tmp_path / "summary"
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "SHARD": "3", "GITHUB_STEP_SUMMARY": str(summary)},
+        text=True,
+        capture_output=True,
+    )
+    assert (
+        f"Shard 3: {4 - errors} passed, 1 skipped, 0 failed, {errors} errors"
+        in summary.read_text()
+    )
+    assert bool(result.returncode) == bool(errors)
+
+
+def test_test_infrastructure_changes_run_their_gates():
+    assert _BACKEND <= _select("pull_request", ["scripts/ci_backend_timings.json"])
+    for path in ["action.yml", "configure-stack.sh", "install-browsers.sh"]:
+        selected = _select("pull_request", [f".github/actions/setup-browser/{path}"])
+        assert _BACKEND | {"e2e-smoke"} <= selected
+
+
+@pytest.mark.parametrize("target", ["browser", "stac-validate"])
+def test_compose_test_stack_uses_fresh_masked_credentials(tmp_path, target):
+    root = CI.parents[2]
+    action_path = root / ".github" / "actions" / "setup-browser"
+    if target == "browser":
+        steps = yaml.safe_load((action_path / "action.yml").read_text())["runs"][
+            "steps"
+        ]
+    else:
+        steps = _workflow()["jobs"][target]["steps"]
+    configure = next(s for s in steps if s.get("name") == "Configure the test stack")
+    start = next(s for s in steps if s.get("name") == "Start services")
+    assert steps.index(configure) < steps.index(start)
+    assert configure["shell"] == "bash"
+
+    keys_and_lengths = {
+        "POSTGRES_PASSWORD": 32,
+        "JWT_SECRET_KEY": 64,
+        "GEOLENS_ADMIN_PASSWORD": 32,
+    }
+    (tmp_path / ".env.example").write_text(
+        "GEOLENS_ADMIN_USERNAME=\n" + "".join(f"{key}=\n" for key in keys_and_lengths)
+    )
+    exported_path = tmp_path / "github env"
+    env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_ENV": str(exported_path),
+        "GITHUB_ACTION_PATH": str(action_path),
+        "GITHUB_WORKSPACE": str(root),
+    }
+    previous = {}
+    for _ in range(2):
+        exported_path.write_text("")
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", configure["run"]],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0
+        stack = dict(
+            line.split("=", 1) for line in (tmp_path / ".env").read_text().splitlines()
+        )
+        exported = dict(
+            line.split("=", 1) for line in exported_path.read_text().splitlines()
+        )
+        assert stack["DATABASE_SSL_MODE"] == "disable"
+        assert exported["GEOLENS_ADMIN_USERNAME"] == "admin"
+        if exported["GEOLENS_ADMIN_PASSWORD"] != stack["GEOLENS_ADMIN_PASSWORD"]:
+            pytest.fail("Compose and the client received different admin passwords")
+        masks = set(result.stdout.splitlines())
+        for key, length in keys_and_lengths.items():
+            secret = stack[key]
+            if not re.fullmatch(rf"[0-9a-f]{{{length}}}", secret):
+                pytest.fail(f"Invalid generated value for {key}")
+            if f"::add-mask::{secret}" not in masks:
+                pytest.fail(f"Missing mask for {key}")
+            if previous.get(key) == secret:
+                pytest.fail(f"Reused generated value for {key}")
+        previous = stack
+
+    if target == "stac-validate":
+        assert not any("setup-node" in s.get("uses", "") for s in steps)
+        login = next(
+            s for s in steps if s.get("name", "").startswith("Raise the global")
+        )
+        curl = tmp_path / "curl"
+        curl.write_text(
+            "#!/bin/bash\n"
+            'if [[ "$*" == *"/api/auth/login"* ]]; then\n'
+            '  [[ "$*" == *"username=$GEOLENS_ADMIN_USERNAME"* ]] || exit 42\n'
+            '  [[ "$*" == *"password=$GEOLENS_ADMIN_PASSWORD"* ]] || exit 42\n'
+            '  printf \'{"access_token":"%s"}\' "$GEOLENS_ADMIN_PASSWORD"\n'
+            'elif [[ "$*" == *"/api/settings/"* ]]; then\n'
+            '  [[ "$*" == *"Bearer $GEOLENS_ADMIN_PASSWORD"* ]] || exit 42\n'
+            "else\n"
+            "  exit 42\n"
+            "fi\n"
+        )
+        curl.chmod(0o755)
+        sleep = tmp_path / "sleep"
+        sleep.write_text("#!/bin/sh\nexit 0\n")
+        sleep.chmod(0o755)
+        login_env = env | exported | {"PATH": f"{tmp_path}:{env['PATH']}"}
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", login["run"]],
+            cwd=tmp_path,
+            env=login_env,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0
+
+
+def test_browser_start_failure_keeps_logs_and_teardown(tmp_path):
+    action = "./.github/actions/setup-browser"
+    jobs = _workflow()["jobs"]
+    for name in ("e2e-smoke", "e2e-test", "accessibility"):
+        checkout, setup, *suite, logs, cleanup = jobs[name]["steps"]
+        assert checkout["uses"].startswith("actions/checkout@")
+        assert setup == {"uses": action}
+        assert logs["if"] == "failure()" and "docker compose logs" in logs["run"]
+        assert cleanup["if"] == "always()" and "docker compose down" in cleanup["run"]
+        assert any("upload-artifact" in s.get("uses", "") for s in suite)
+
+    root = CI.parents[2]
+    (tmp_path / ".env.example").write_bytes((root / ".env.example").read_bytes())
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\necho "$*" >> calls\nif [ "$2" = up ]; then exit 42; fi\n'
+    )
+    docker.chmod(0o755)
+    exported = tmp_path / "env"
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GITHUB_ENV": str(exported),
+        "GITHUB_ACTION_PATH": str(root / action),
+    }
+
+    def run(step):
+        return subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", step["run"]],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+        ).returncode
+
+    steps = yaml.safe_load((root / action / "action.yml").read_text())["runs"]["steps"]
+    for step in steps:
+        code = run(step)
+        if code:
+            break
+    assert code == 42
+    assert run(logs) == run(cleanup) == 0
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "compose up -d --wait --wait-timeout 120",
+        "compose logs --tail=200",
+        "compose down",
+    ]
+
+
+def test_shard_weights_use_median_file_totals_across_runs(tmp_path):
+    shard = runpy.run_path(str(CI.parents[2] / "scripts/ci_backend_shards.py"))
+    reports = []
+    for i, times in enumerate([(1, 3), (3, 4), (1000, 1)]):
+        path = tmp_path / f"run-{i}.xml"
+        cases = "".join(
+            f'<testcase classname="tests.test_ci_job_selection" time="{t}"/>'
+            for t in times
+        )
+        path.write_text(f"<testsuite>{cases}</testsuite>")
+        reports.append(str(path))
+    assert shard["collect_timings"](reports) == {"tests/test_ci_job_selection.py": 7.0}
