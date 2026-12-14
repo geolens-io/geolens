@@ -219,6 +219,9 @@ jobs:
               # lock and every external action reference.
               - 'scripts/audit_python.py'
               - 'scripts/check_prod_compose.py'
+              - 'scripts/check_version_coherence.py'
+              - 'scripts/release_images.py'
+              - 'scripts/release_tag.py'
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/*.y*ml'

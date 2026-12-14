@@ -39,7 +39,9 @@ def test_test_cov_uses_writable_staging_data_file_and_cleanup(tmp_path):
     recipe = target_match.group("recipe")
     env_prefix, separator, _pytest_args = recipe.partition(" uv run pytest ")
 
-    assert env_prefix.startswith("\tdocker compose exec api env "), recipe
+    assert env_prefix.startswith("\tdocker compose exec --user appuser api env "), (
+        recipe
+    )
     assert separator, recipe
     coverage_match = re.search(r"\bCOVERAGE_FILE=(\S+)", env_prefix)
     assert coverage_match is not None, recipe
@@ -79,7 +81,40 @@ def test_every_publish_scan_blocks_on_vulnerabilities():
     text = PUBLISH_WORKFLOW.read_text()
 
     assert "scan_exit_code" not in text
-    assert text.count("exit-code: '1'") == 2
+    scan = yaml.safe_load(text)["jobs"]["scan"]
+    assert scan["strategy"]["matrix"]["arch"] == ["amd64", "arm64"]
+    assert set(scan["strategy"]["matrix"]["image"]) == {
+        "api",
+        "worker",
+        "frontend",
+        "backup",
+    }
+    steps = scan["steps"]
+    checks = [
+        step
+        for step in steps
+        if step.get("uses", "").startswith("aquasecurity/trivy-action@")
+    ]
+    assert checks
+    for check in checks:
+        assert check["with"]["exit-code"] == "1"
+        assert check["with"]["image-ref"] == "${{ steps.platform.outputs.ref }}"
+        assert "if" not in check and "continue-on-error" not in check
+    sboms = [
+        step
+        for step in steps
+        if step.get("uses", "").startswith("anchore/sbom-action@")
+    ]
+    assert len(sboms) == 2
+    assert all(s["with"]["image"] == "${{ steps.platform.outputs.ref }}" for s in sboms)
+    assert "continue-on-error" not in sboms[-1]
+    attest = next(
+        step
+        for step in steps
+        if step.get("uses", "").startswith("actions/attest-sbom@")
+    )
+    assert attest["with"]["subject-digest"] == "${{ steps.platform.outputs.digest }}"
+    assert "continue-on-error" not in attest
 
 
 def test_backup_base_is_digest_pinned():

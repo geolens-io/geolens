@@ -48,6 +48,7 @@ def _run(
         "path": path,
         "event": event,
         "head_branch": branch,
+        "head_sha": SHA,
         "status": status,
         "conclusion": conclusion if status == "completed" else None,
         "created_at": created,
@@ -117,7 +118,11 @@ def test_every_publish_job_waits_for_the_gate():
         needs = job.get("needs")
         needs = [needs] if isinstance(needs, str) else needs or []
         assert GATE_JOB in needs, f"{name} must need {GATE_JOB}"
-        assert "if" not in job, f"{name} must not override the gate with an if:"
+        if name == "smoke":
+            assert job["if"] == "github.event_name == 'push' || inputs.push_images"
+            assert "scan" in needs
+        else:
+            assert "if" not in job, f"{name} must not override the gate with an if:"
 
 
 def test_green_commit_publishes(tmp_path):
@@ -250,3 +255,25 @@ def test_scan_only_dry_run_skips_the_check(tmp_path):
 def test_api_error_blocks(tmp_path):
     proc, _ = _gate(tmp_path, gh_body="echo 'HTTP 502' >&2; exit 1")
     assert proc.returncode != 0
+
+
+@pytest.mark.parametrize("branch", ["release/1.37", "unrelated"])
+def test_green_runs_outside_main_do_not_authorize_a_hotfix(tmp_path, branch):
+    runs = [_run(path, branch=branch) for path in (CI, CODEQL)]
+    proc, _ = _gate(tmp_path, runs, WAIT_SECONDS="0")
+    assert proc.returncode == 1
+    assert CI in proc.stdout and CODEQL in proc.stdout
+
+
+@pytest.mark.parametrize(
+    "ci",
+    [
+        _run(CI, event="schedule"),
+        _run(CI, branch="gh-readonly-queue/main/pr-1-abc"),
+        {**_run(CI), "head_sha": "b" * 40},
+    ],
+)
+def test_required_success_is_for_the_exact_main_commit(tmp_path, ci):
+    proc, _ = _gate(tmp_path, [ci, _run(CODEQL)], WAIT_SECONDS="0")
+    assert proc.returncode == 1
+    assert CI in proc.stdout
