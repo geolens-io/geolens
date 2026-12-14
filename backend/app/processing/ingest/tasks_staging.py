@@ -470,10 +470,7 @@ async def _cleanup_staging_on_failure(
     error_message = redact_failure_reason(exc)
     await session.rollback()
 
-    # An expired budget must not become the task's outcome. Swallowed and
-    # logged as its own event, so the caller re-raises the ingest failure and
-    # the report below still runs; `written` gates what the write earned.
-    written = landed = False
+    committed_failure = False
     try:
         # Armed after the rollback that would discard it and before the
         # UPDATE, the statement that blocks on a contended job row; inside the
@@ -490,7 +487,7 @@ async def _cleanup_staging_on_failure(
             mirror=job,
         )
         await session.commit()
-        written = True
+        committed_failure = landed
     except DBAPIError as write_failure:
         # The caller re-raises the ingest failure, and a rollback that raised
         # would take its place.
@@ -498,8 +495,7 @@ async def _cleanup_staging_on_failure(
             await session.rollback()
         log_job_error_write_failure(write_failure, job_id=str(job_id), task=task_name)
 
-    # Before the `landed` return, so this attempt's (attempt-scoped) table is
-    # dropped even when a newer attempt already owns the job row.
+    # This attempt owns the table even if it has lost the job row.
     if staging_table:
         try:
             await session.execute(
@@ -524,7 +520,7 @@ async def _cleanup_staging_on_failure(
                     task=task_name,
                 )
 
-    if written and not landed:
+    if not committed_failure:
         return
     structlog.get_logger().exception(
         "Ingest task failed",
@@ -532,9 +528,6 @@ async def _cleanup_staging_on_failure(
         task=task_name,
     )
 
-    # After the attempted terminal write, so a notification error cannot roll
-    # back a committed failed status; if that write raised DBAPIError, the
-    # job may still be active.
     from app.platform.notifications.events import (
         build_event_notification,
         emit_event_safe,

@@ -3589,23 +3589,13 @@ export interface paths {
         put?: never;
         /**
          * Commit a staged file as one import per layer
-         * @description Convert a single pending IngestJob into N independent per-layer ingest tasks.
+         * @description Queue one import per requested layer of a pending upload.
          *
-         *     For multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint
-         *     fans out the original upload into one Procrastinate task per requested
-         *     layer, each becoming a separate dataset. The original job is marked
-         *     'fanned_out' (a terminal state).
-         *
-         *     Required: original job must be in status='pending'. Each layer_name in
-         *     the request body must appear in job.user_metadata['all_layers']. Unknown
-         *     layer names return HTTP 422 with the list of unrecognized names.
-         *
-         *     Returns HTTP 202 with per-layer outcomes. Partial success is possible:
-         *     each layer result carries status='queued' or status='failed' with a
-         *     user-safe error message. An account at its dataset-count cap gets a 422
-         *     and nothing is queued.
-         *
-         *     Permission: same as POST /ingest/commit/{job_id} — 'upload' capability.
+         *     A 202 lists each accepted job ID and any layers that failed to queue.
+         *     Poll the job ID if a queue acknowledgement is lost. An exact repeat of
+         *     a completed dispatch returns its child IDs without queuing new work.
+         *     If no layer could be queued, the upload stays pending for another try.
+         *     Unknown layers and a full dataset quota return 422. Requires upload permission.
          */
         post: operations["commit_fan_out_ingest_commit_fan_out__job_id__post"];
         delete?: never;
@@ -11525,13 +11515,13 @@ export interface components {
             dataset_id?: string | null;
             /**
              * Status
-             * @description 'queued' if the task was dispatched; 'failed' if an error occurred.
+             * @description 'queued' for a job to poll, 'failed' if the layer could not be queued.
              * @enum {string}
              */
             status: "queued" | "failed";
             /**
              * Error
-             * @description User-safe error description when status='failed'. Never contains internal file paths.
+             * @description A safe error description on failure, or dispatch_unconfirmed when the queue outcome is unknown. Poll new_job_id before retrying.
              */
             error?: string | null;
         };

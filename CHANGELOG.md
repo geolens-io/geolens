@@ -41,6 +41,13 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A failed raster replacement can no longer delete the original file kept by
+  a successful retry with identical bytes.
+- `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
+  worker starts before the queue acknowledges dispatch. Repeating the same
+  request returns the existing IDs without importing the layers twice.
+- Import workers send failure notices only after recording the failure.
+  A late error after cancellation no longer triggers a false alarm.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

@@ -6367,13 +6367,13 @@ export type FanOutLayerResult = {
     /**
      * Status
      *
-     * 'queued' if the task was dispatched; 'failed' if an error occurred.
+     * 'queued' for a job to poll, 'failed' if the layer could not be queued.
      */
     status: 'queued' | 'failed';
     /**
      * Error
      *
-     * User-safe error description when status='failed'. Never contains internal file paths.
+     * A safe error description on failure, or dispatch_unconfirmed when the queue outcome is unknown. Poll new_job_id before retrying.
      */
     error?: string | null;
 };

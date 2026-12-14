@@ -787,3 +787,142 @@ class TestVrtCreateOrphanGuard:
             "Failed to queue VRT task (RuntimeError)",
         )
         assert job.completed_at is not None
+
+
+@pytest.mark.parametrize("partial", [False, True])
+async def test_lost_acknowledgement_cannot_duplicate_a_claimed_layer(
+    client, admin_auth_header, test_db_session, monkeypatch, partial
+) -> None:
+    from sqlalchemy import delete
+    from app.core import db as db_module
+    from app.platform.jobs import ledger
+    from app.platform.jobs.models import IngestJob
+    from tests.test_ingest_fan_out import _admin_user_id, _make_pending_job
+
+    session = test_db_session
+    layers = ["parks", "roads"] if partial else ["roads"]
+    owner = await _admin_user_id(session)
+    parents = [(await _make_pending_job(session, owner, layers)).id for _ in range(2)]
+    claimed_ids = []
+    refused_ids = []
+
+    async def claim_then_lose_ack(*args, job_id, attempt_id, **kwargs):
+        async with db_module.async_session() as worker_session:
+            child = await worker_session.get(IngestJob, uuid.UUID(job_id))
+            if child.user_metadata["layer_name"] == "parks":
+                refused_ids.append(child.id)
+                raise ConnectionError("Queue unavailable")
+            assert await ledger.claim(worker_session, child.id, uuid.UUID(attempt_id))
+            await worker_session.commit()
+        claimed_ids.append(job_id)
+        raise TimeoutError("Queue acknowledgement timed out")
+
+    monkeypatch.setattr(
+        "app.processing.ingest.service.defer_async_with_tenant", claim_then_lose_ack
+    )
+    path = f"/ingest/commit-fan-out/{parents[0]}"
+    request = {"layers": [{"layer_name": name} for name in layers]}
+    try:
+        response = await client.post(path, json=request, headers=admin_auth_header)
+        assert response.status_code == 202
+        assert len(claimed_ids) == 1
+        child = await session.get(IngestJob, uuid.UUID(claimed_ids[0]))
+        assert child.status == "running"
+
+        retry = await client.post(path, json=request, headers=admin_auth_header)
+        assert len(claimed_ids) == 1
+        assert retry.status_code == 202
+        for result in (response.json()["results"], retry.json()["results"]):
+            assert result[-1]["new_job_id"] == claimed_ids[0]
+            assert result[-1]["status"] == "queued"
+            if partial:
+                assert len(refused_ids) == 1
+                assert (await session.get(IngestJob, refused_ids[0])).status == "failed"
+                assert result[0]["status"] == "failed"
+                assert result[0]["new_job_id"] is None
+
+        changed = {"layers": [{"layer_name": "roads", "title": "Another title"}]}
+        assert (
+            await client.post(path, json=changed, headers=admin_auth_header)
+        ).status_code == 400
+        assert len(claimed_ids) == 1
+        other = await client.post(
+            f"/ingest/commit-fan-out/{parents[1]}",
+            json=request,
+            headers=admin_auth_header,
+        )
+        assert other.status_code == 202
+        assert len(set(claimed_ids)) == 2
+        assert other.json()["results"][-1]["new_job_id"] == claimed_ids[1]
+    finally:
+        await session.rollback()
+        await session.execute(
+            delete(IngestJob)
+            .where(
+                IngestJob.id.in_(parents)
+                | IngestJob.user_metadata["fan_out_parent_id"].astext.in_(
+                    list(map(str, parents))
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize("abort_fails", [False, True])
+async def test_only_a_confirmed_dispatch_failure_reopens_the_upload(
+    client, admin_auth_header, test_db_session, monkeypatch, abort_fails
+) -> None:
+    from sqlalchemy import delete
+    from app.platform.jobs import ledger
+    from app.platform.jobs.models import IngestJob
+    from tests.test_ingest_fan_out import _admin_user_id, _make_pending_job
+
+    db = test_db_session
+    parent = await _make_pending_job(db, await _admin_user_id(db), ["parks"])
+    parent_id = parent.id
+    path = f"/ingest/commit-fan-out/{parent_id}"
+    request = {"layers": [{"layer_name": "parks"}]}
+    queue = AsyncMock(side_effect=[TimeoutError(), None])
+    monkeypatch.setattr("app.processing.ingest.service.defer_async_with_tenant", queue)
+    if abort_fails:
+        monkeypatch.setattr(ledger, "abort", AsyncMock(side_effect=TimeoutError()))
+
+    try:
+        response = await client.post(path, json=request, headers=admin_auth_header)
+        assert response.status_code == 202
+        result = response.json()["results"][0]
+        original_id = queue.await_args.kwargs["job_id"]
+        await db.refresh(parent)
+        if abort_fails:
+            assert parent.status == "fanned_out"
+            assert result["status"] == "queued"
+            assert result["error"] == "dispatch_unconfirmed"
+            assert result["new_job_id"] == original_id
+        else:
+            assert parent.status == "pending"
+            assert result["status"] == "failed"
+            assert result["new_job_id"] is None
+
+        for _ in range(2):
+            retry = await client.post(path, json=request, headers=admin_auth_header)
+            assert retry.status_code == 202
+            assert (
+                retry.json()["results"][0]["new_job_id"]
+                == queue.await_args.kwargs["job_id"]
+            )
+        assert queue.await_count == (1 if abort_fails else 2)
+    finally:
+        await db.rollback()
+        await db.execute(
+            delete(IngestJob)
+            .where(
+                (IngestJob.id == parent_id)
+                | (
+                    IngestJob.user_metadata["fan_out_parent_id"].astext
+                    == str(parent_id)
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()

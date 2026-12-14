@@ -10919,7 +10919,7 @@
             "title": "Dataset Id"
           },
           "status": {
-            "description": "'queued' if the task was dispatched; 'failed' if an error occurred.",
+            "description": "'queued' for a job to poll, 'failed' if the layer could not be queued.",
             "enum": [
               "queued",
               "failed"
@@ -10936,7 +10936,7 @@
                 "type": "null"
               }
             ],
-            "description": "User-safe error description when status='failed'. Never contains internal file paths.",
+            "description": "A safe error description on failure, or dispatch_unconfirmed when the queue outcome is unknown. Poll new_job_id before retrying.",
             "title": "Error"
           }
         },
@@ -56301,7 +56301,7 @@
     },
     "/ingest/commit-fan-out/{job_id}": {
       "post": {
-        "description": "Convert a single pending IngestJob into N independent per-layer ingest tasks.\n\nFor multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint\nfans out the original upload into one Procrastinate task per requested\nlayer, each becoming a separate dataset. The original job is marked\n'fanned_out' (a terminal state).\n\nRequired: original job must be in status='pending'. Each layer_name in\nthe request body must appear in job.user_metadata['all_layers']. Unknown\nlayer names return HTTP 422 with the list of unrecognized names.\n\nReturns HTTP 202 with per-layer outcomes. Partial success is possible:\neach layer result carries status='queued' or status='failed' with a\nuser-safe error message. An account at its dataset-count cap gets a 422\nand nothing is queued.\n\nPermission: same as POST /ingest/commit/{job_id} \u2014 'upload' capability.",
+        "description": "Queue one import per requested layer of a pending upload.\n\nA 202 lists each accepted job ID and any layers that failed to queue.\nPoll the job ID if a queue acknowledgement is lost. An exact repeat of\na completed dispatch returns its child IDs without queuing new work.\nIf no layer could be queued, the upload stays pending for another try.\nUnknown layers and a full dataset quota return 422. Requires upload permission.",
         "operationId": "commit_fan_out_ingest_commit_fan_out__job_id__post",
         "parameters": [
           {

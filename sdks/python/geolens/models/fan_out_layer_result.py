@@ -23,11 +23,11 @@ class FanOutLayerResult:
 
     Attributes:
         layer_name (str): Layer name from the request.
-        status (FanOutLayerResultStatus): 'queued' if the task was dispatched; 'failed' if an error occurred.
+        status (FanOutLayerResultStatus): 'queued' for a job to poll, 'failed' if the layer could not be queued.
         new_job_id (None | Unset | UUID): ID of the cloned IngestJob queued for this layer. Null on failure.
         dataset_id (None | Unset | UUID): ID of the new Dataset record created for this layer. Null on failure.
-        error (None | str | Unset): User-safe error description when status='failed'. Never contains internal file
-            paths.
+        error (None | str | Unset): A safe error description on failure, or dispatch_unconfirmed when the queue outcome
+            is unknown. Poll new_job_id before retrying.
     """
 
     layer_name: str

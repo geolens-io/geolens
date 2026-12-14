@@ -78,6 +78,7 @@ from app.processing.ingest.schemas import (
     VrtCreateRequest,
 )
 from app.platform.jobs.defer_guard import (
+    DeferFailed,
     defer_with_orphan_guard,
     make_ingest_job_failed_rollback,
 )
@@ -1413,29 +1414,14 @@ async def create_fan_out_jobs(
     layer: "Any",
     session: AsyncSession,
 ) -> "Any":
-    """Clone an IngestJob for one layer and dispatch the ingest task.
-
-    Called once per layer by the /ingest/commit-fan-out/{job_id} endpoint.
-    Creates a new IngestJob pointing at the same file_path, sets
-    layer_name + fan_out_parent_id in its user_metadata, then defers the
-    standard ``ingest_file`` task. The Dataset row is created later by that
-    task (not here), to preserve the full metadata extraction pipeline.
-
-    Does NOT touch or remove original_job.file_path: fan-out jobs share the
-    file on disk, and cleanup is keyed per fan-out job by
-    ``_archive_original_file`` reading the cloned job's file_path.
-
-    Returns FanOutLayerResult with status='queued', or status='failed' with
-    an error sanitized by _user_safe_error() on exception.
-    """
+    """Dispatch one layer of a shared upload, retaining any pollable job ID."""
     from app.processing.ingest.schemas import FanOutLayerResult
 
+    parent_job_id = str(original_job.id)
+    child_id = None
     try:
-        file_base = original_job.source_filename or "dataset"
-        import re as _re
-
-        file_base = _re.sub(r"\.[^.]+$", "", file_base)
-        title = layer.title if layer.title else f"{file_base}: {layer.layer_name}"
+        file_base = re.sub(r"\.[^.]+$", "", original_job.source_filename or "dataset")
+        title = layer.title or f"{file_base}: {layer.layer_name}"
 
         new_job = ledger.create(
             session,
@@ -1446,7 +1432,7 @@ async def create_fan_out_jobs(
                 **(original_job.user_metadata or {}),
                 "layer_name": layer.layer_name,
                 "title": title,
-                "fan_out_parent_id": str(original_job.id),
+                "fan_out_parent_id": parent_job_id,
                 # Each fan-out job creates its own dataset in _finalize_ingest.
                 "dataset_id": None,
                 # Stamped here, not by the guard below, so it rides the
@@ -1458,12 +1444,9 @@ async def create_fan_out_jobs(
                 **commit_attempted_marker(),
             },
         )
-        await session.flush()  # assigns new_job.id
-        # COMMIT before deferring: defer_async uses a separate DB connection,
-        # so an uncommitted row makes the worker log "job not found" and the
-        # job stays 'pending' forever. Orphan risk on defer failure is
-        # handled by defer_with_orphan_guard below.
+        # The worker claims the row on another connection.
         await session.commit()
+        child_id = new_job.id
 
         from app.processing.ingest.tasks import ingest_file
         from app.platform.jobs.defer_guard import (
@@ -1496,27 +1479,15 @@ async def create_fan_out_jobs(
             status="queued",
         )
 
-    except (
-        Exception
-    ) as exc:  # broad: any clone/defer failure returns per-layer error, not a 500
+    except Exception as exc:  # broad: a failed layer must not strand its siblings
         logger.warning(
             "Fan-out layer dispatch failed",
             layer_name=layer.layer_name,
-            original_job_id=str(original_job.id),
+            original_job_id=parent_job_id,
             error=str(exc),
         )
-        # Reset the session before returning: a transactional failure in the
-        # commit above leaves the session refusing every later statement, and
-        # the caller loops over the remaining layers on this same session,
-        # then runs `restore_fan_out_parent_pending`. Without the reset, one
-        # layer's deadlock fails every sibling and strands the parent
-        # `fanned_out`.
-        #
-        # The parent is reloaded with it, since the reset expires it: a
-        # synchronous read of an expired attribute on an AsyncSession raises
-        # MissingGreenlet, and both the next layer and
-        # `restore_fan_out_parent_pending` read attributes off this instance.
-        parent_job_id = str(original_job.id)
+        # A failed transaction blocks later layers. Rollback expires the
+        # parent, which the next layer and the final restore both read.
         try:
             await session.rollback()
             await session.refresh(original_job)
@@ -1526,12 +1497,18 @@ async def create_fan_out_jobs(
                 layer_name=layer.layer_name,
                 original_job_id=parent_job_id,
             )
-        from app.processing.ingest.schemas import FanOutLayerResult
-
+        # Only a committed pending -> failed write proves the worker cannot
+        # publish. A lost race or an uncertain commit must keep the child
+        # pollable and prevent the caller from reopening the parent.
+        if isinstance(exc, DeferFailed) and child_id is not None and not exc.landed:
+            return FanOutLayerResult(
+                layer_name=layer.layer_name,
+                new_job_id=child_id,
+                status="queued",
+                error=None if exc.rolled_back else "dispatch_unconfirmed",
+            )
         return FanOutLayerResult(
             layer_name=layer.layer_name,
-            new_job_id=None,
-            dataset_id=None,
             status="failed",
             error=_user_safe_error(exc),
         )
