@@ -157,6 +157,52 @@ If a PR template exists at `.github/PULL_REQUEST_TEMPLATE.md`, your PR descripti
 - Update documentation if your change affects user-facing behavior.
 - Add locale strings to all 5 language files if you introduce new UI text.
 
+### Advisory reviews
+
+When enabled, automatic and label reviews share one $5 attempt per PR head.
+To review a fork or draft, someone with write access can add the `claude-review`
+label. To retry the same head, including after budget exhaustion, post
+`/claude-review <full-head-sha> <reason>` in a new comment and add the label
+yourself. Check the run summary for skips. Advisory findings never count as
+independent approval.
+
+### Independent review pilot
+
+Keep the existing merge checks. The [replay workflow](workflows/review-evidence.yml)
+is optional and runs at enqueue and on the proposed merge group. Do not make it
+a required check. The enqueue event runs on the default branch and the group
+can change its own workflow.
+
+An independent reviewer approves the current commit through GitHub and puts
+this line first in the review body, using full SHAs.
+
+```text
+GeoLens review v1 base=<merge-base> head=<head> coderabbit=<checked-commit>
+```
+
+Approval covers the whole diff from the merge base. Use the head for
+`coderabbit` if CodeRabbit succeeded there. If it succeeded on a previous
+commit still in the PR, review the intervening changes and name that commit.
+Only Dependabot PRs with a confirmed author exclusion may use
+`coderabbit=dependabot-skip`. A new head needs a new approval.
+
+Admins can set `REVIEWER_IDS` to comma-separated numeric GitHub user IDs of
+independent reviewers and `CODERABBIT_APP_ID` to the verified app ID. The
+script rejects the PR author and linked commit authors and committers.
+With these values exported and `gh` authenticated, set `PR_NUMBER` and replay
+the PR from a trusted checkout of `main`.
+
+```sh
+GITHUB_REPOSITORY=geolens-io/geolens python3 .github/review/evidence.py "$PR_NUMBER"
+```
+
+Set those repository variables and `REVIEW_EVIDENCE_ENABLED=true` for a trial.
+Verify queue read access and the base-to-head chain on a real multi-PR group.
+Incomplete reads fail, including queues over 100 entries and PRs over 250
+commits. Clear the enable flag to stop the trial. Enforcement needs independent
+review coverage and a trusted external check publisher that reports on both
+the PR head and the merge group SHA.
+
 ## AI-assisted contributions
 
 Code written with AI tools is welcome from anyone, and it gets the same review as any other change.
