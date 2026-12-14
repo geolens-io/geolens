@@ -71,10 +71,8 @@ need_command docker
 # container (`compose exec -T db pg_dump`, Step 3 below), which Docker-only
 # self-hosters always have. Requiring it on the host would abort the upgrade on
 # machines that never installed Postgres client tools.
-# git is NOT required up front: it is only needed to resolve the LATEST release
-# tag when no explicit target is given (Step 2 below) and for the best-effort
-# release-file sync (Step 3, which warns + continues pull-only without it). A
-# Docker-only host can run `scripts/upgrade.sh <version>` with no git installed.
+# Explicit versions work on Docker-only hosts. Git is used to resolve
+# mirror tags and sync release files in a checkout.
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
 
 [ -f .env ] || fail "No .env found in $PROJECT_ROOT. Run scripts/install.sh first."
@@ -218,9 +216,8 @@ done
 if [ "$#" -ge 1 ] && [ -n "${1:-}" ]; then
   TARGET_RAW="$1"
 else
-  need_command git  # resolving the latest tag needs `git ls-remote`
-  TARGET_RAW="$(resolve_latest_remote_tag "$REPO_URL")"
-  [ -n "$TARGET_RAW" ] || fail "Could not resolve a release tag from $REPO_URL. Pass an explicit version: scripts/upgrade.sh <version>"
+  TARGET_RAW="$(resolve_latest_remote_tag "$REPO_URL")" || TARGET_RAW=""
+  [ -n "$TARGET_RAW" ] || fail "Could not resolve a published stable release from $REPO_URL. Check network access or pass an explicit version to scripts/upgrade.sh."
 fi
 # Published image tags are bare semver (1.2.4); accept either v1.2.4 or 1.2.4.
 TARGET_VERSION="${TARGET_RAW#v}"

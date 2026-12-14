@@ -55,7 +55,10 @@ environment don't apply to these reads.
 - Leave the story embed and video host list (Admin Settings > Network) empty, or list only hosts on your network.
 - Keep image URLs in dataset attribute values on your network, or restrict what viewers' browsers can reach; a popup loads them in the browser, even for an uploaded file.
 - Replace the default basemap list (Admin Settings > Map) with self-hosted tiles; the OpenFreeMap/OpenStreetMap presets are enabled out of the box. A self-hosted vector style must name glyphs on your network; blank and raster basemaps use the bundled label fonts.
-- Pull the release images into a private registry; the installer pulls prebuilt
-  images, so no build-time egress is required.
+- Set `GEOLENS_REPO_URL` to an internal Git mirror when running the installer
+  or upgrading. The scripts then use the mirror's stable tags and skip
+  the release lookup at `github.com/geolens-io/geolens/releases/latest`.
+- Mirror the images in a private registry, including the base image for the
+  database build.
 
 GeoLens does not run any of the above unless you configure it.

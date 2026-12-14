@@ -168,10 +168,7 @@ if [ "$1" = "compose" ]; then
       [ "$MIGRATE_MODE" != stack-error ] || exit 1
       exit 0 ;;
     ps)
-      # `ps -aq migrate` -> a fake container id. `ps --format ...` (the
-      # health-gate poll) -> the DOCKER_PS_STATUS table, empty by default so
-      # the gate passes immediately. `ps -q <service>` -> a per-service cid
-      # for wait_for_healthy's start_period lookup.
+      # The status fixture overrides individual rows of the healthy stack.
       for a in "$@"; do
         if [ "$a" = "migrate" ]; then
           # DOCKER_MIGRATE_CID_MISSING models `compose ps -aq migrate`
@@ -194,7 +191,11 @@ if [ "$1" = "compose" ]; then
           case "$*" in *worker*) echo "cid-oneoffworker"; echo "cid-runworker" ;; *) echo "cid-oneoffapi"; echo "cid-runapi" ;; esac
           exit 0 ;;
         *--format*)
-          [ -n "${DOCKER_PS_STATUS:-}" ] && printf '%s\n' "$DOCKER_PS_STATUS"
+          echo 'migrate|exited||0|False'
+          for svc in db api worker frontend backup; do
+            row=$(printf '%s\n' "${DOCKER_PS_STATUS:-}" | grep "^$svc|" || true)
+            echo "${row:-$svc|running|healthy|0|False}"
+          done
           exit 0 ;;
         *" -q "*)
           for a in "$@"; do svc="$a"; done
@@ -217,6 +218,7 @@ if [ "$1" = "compose" ]; then
       # existing no-op every other test in this file relies on); only
       # DOCKER_DB_IMAGE_TAG opts a test into driving it.
       case "$*" in
+        *--services*) printf '%s\n' db api worker frontend backup migrate ;;
         *--images*db*)
           [ -n "${DOCKER_DB_IMAGE_TAG:-}" ] && printf '%s\n' "${DOCKER_DB_IMAGE_TAG}"
           ;;
@@ -2105,7 +2107,7 @@ fi
 # HC tuple format: "<start_period> <interval> <timeout> <retries> <live_status>".
 # ============================================================================
 seed_prod_env
-PS_STATUS='backup|Up 30 seconds (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='600 30 5 3 starting'   # tolerance 600 + 5 + 3x35 = 710s > container age
 STARTED_BACKUP="$(iso_ago 95)"
 run_upgrade ok 1.2.4
@@ -2130,7 +2132,7 @@ fi
 # failures — tolerance 15 + 10 + 3x40 = 145s > its 95s age — and must PASS
 # the wait, even though its bare start_period (15s) is far below both.
 seed_prod_env
-PS_STATUS='frontend|Up About a minute (health: starting)'
+PS_STATUS='frontend|running|starting|0|False'
 HC_FRONTEND='15 30 10 3 starting'
 STARTED_FRONTEND="$(iso_ago 95)"
 run_upgrade ok 1.2.4
@@ -2147,7 +2149,7 @@ fi
 # start_period — comparing tolerance against the spent budget would fail an
 # upgrade that is actually recovering. Age must win: this PASSES.
 seed_prod_env
-PS_STATUS='backup|Up 5 seconds (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='10 5 5 3 starting'
 STARTED_BACKUP="$(iso_ago 5)"
 run_upgrade ok 1.2.4
@@ -2166,7 +2168,7 @@ fi
 # final `timeout` margin (140s: past the 135s bound for 15/30/10/3, inside
 # the true 145s bound) was previously misclassified overdue and must PASS.
 seed_prod_env
-PS_STATUS='frontend|Up 2 minutes (health: starting)'
+PS_STATUS='frontend|running|starting|0|False'
 HC_FRONTEND='15 30 10 3 starting'
 STARTED_FRONTEND="$(iso_ago 140)"
 run_upgrade ok 1.2.4
@@ -2185,7 +2187,7 @@ fi
 # was the untested hole where a broken healthcheck passed the upgrade.
 # ============================================================================
 seed_prod_env
-PS_STATUS='backup|Up 2 minutes (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='10 5 5 3 starting'   # tolerance 10 + 5 + 3x10 = 45s, well under the 120s age
 STARTED_BACKUP="$(iso_ago 120)"
 run_upgrade ok 1.2.4
@@ -2222,8 +2224,8 @@ fi
 # must still fail the wait (no blanket pass because A converging service
 # exists).
 seed_prod_env
-PS_STATUS='backup|Up 2 minutes (health: starting)
-api|Up 2 minutes (health: starting)'
+PS_STATUS='backup|running|starting|0|False
+api|running|starting|0|False'
 HC_BACKUP='600 30 5 3 starting'
 STARTED_BACKUP="$(iso_ago 120)"
 HC_API='10 5 5 3 starting'
@@ -2242,7 +2244,7 @@ STARTED_API=""
 # script's other best-effort probes — a docker inspect hiccup must not tell
 # the operator to roll back a stack that is coming up fine.
 seed_prod_env
-PS_STATUS='backup|Up 30 seconds (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP=""
 STARTED_BACKUP="$(iso_ago 120)"
 run_upgrade ok 1.2.4
@@ -2257,7 +2259,7 @@ fi
 # trustworthy age, classifying the service overdue could fail a recovering
 # stack — same best-effort posture as unreadable healthcheck config.
 seed_prod_env
-PS_STATUS='backup|Up 2 minutes (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='10 5 5 3 starting'
 STARTED_BACKUP='garbage-not-a-timestamp'
 run_upgrade ok 1.2.4
@@ -2277,7 +2279,7 @@ fi
 # its age (5s) is comfortably inside its tolerance — age math must not
 # overrule a verdict.
 seed_prod_env
-PS_STATUS='backup|Up 5 seconds (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='10 5 5 3 unhealthy'
 STARTED_BACKUP="$(iso_ago 5)"
 run_upgrade ok 1.2.4
@@ -2292,7 +2294,7 @@ fi
 # Flip to (healthy): converged; the service must PASS even though its age
 # (120s) is far past its 45s tolerance — the verdict wins in both directions.
 seed_prod_env
-PS_STATUS='backup|Up 2 minutes (health: starting)'
+PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='10 5 5 3 healthy'
 STARTED_BACKUP="$(iso_ago 120)"
 run_upgrade ok 1.2.4
@@ -2309,7 +2311,7 @@ fi
 # an empty, instantly-healthy stack).
 # ============================================================================
 seed_prod_env
-PS_STATUS='api|Up 3 minutes (unhealthy)'
+PS_STATUS='api|running|unhealthy|0|False'
 run_upgrade ok 1.2.4
 if [ "$(cat "$WORK/code.txt")" != "0" ] && grep -q 'timed out after 90s waiting for services' "$WORK/out.txt"; then
   ok "(unhealthy) service at budget end fails the wait with the timeout diagnostic"

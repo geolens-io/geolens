@@ -25,14 +25,13 @@ bad() { FAIL=$((FAIL + 1)); printf 'not ok %d - %s\n' "$((PASS + FAIL))" "$1"; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT INT TERM
 
-# Shared stub bin. docker => no-op (health gate passes on empty `ps`). git is
-# regenerated per-case so `ls-remote` returns the tag we want; everything else
-# passes through to the real git (the installer also runs `git describe`).
-REAL_GIT="$(command -v git)"
 SHIM="$WORK/bin"
 mkdir -p "$SHIM"
-printf '#!/bin/sh\nexit 0\n' > "$SHIM/docker"
+cp "$SCRIPT_DIR/installer-docker.sh" "$SHIM/docker"
 chmod +x "$SHIM/docker"
+# Make both prompt branches deterministic even when run from a terminal.
+sed 's|/dev/tty|/dev/null|g; s/^  HAS_TTY=true$/  HAS_TTY="${TEST_TTY:-false}"/' "$INSTALL_SH" > "$WORK/install.sh"
+INSTALL_SH="$WORK/install.sh"
 
 # Build a fake existing install dir: docker-compose.yml + .env.example so the
 # installer takes the "Using current directory" path, and a .env with a pinned
@@ -41,6 +40,7 @@ make_install_dir() {
   _dir="$1"; _installed="$2"
   mkdir -p "$_dir"
   printf 'services: {}\n' > "$_dir/docker-compose.yml"
+  cp "$_dir/docker-compose.yml" "$_dir/docker-compose.prod.yml"
   printf 'JWT_SECRET_KEY=x\nDB_PORT=5434\nAPI_PORT=8001\nFRONTEND_PORT=8080\n' > "$_dir/.env.example"
   cat > "$_dir/.env" <<ENV
 JWT_SECRET_KEY=already-set
@@ -49,6 +49,7 @@ GEOLENS_ADMIN_USERNAME=admin
 GEOLENS_ADMIN_PASSWORD=admin
 MINIO_ROOT_USER=x
 MINIO_ROOT_PASSWORD=x
+COMPOSE_FILE=docker-compose.prod.yml
 GEOLENS_VERSION=${_installed}
 ENV
   # a stubbed scripts/upgrade.sh that prints a sentinel + its args so we can
@@ -62,29 +63,31 @@ UPG
   chmod +x "$_dir/scripts/upgrade.sh"
 }
 
-# git stub: ls-remote prints a single refs/tags/<latest> line; describe etc.
-# pass through to real git so the installer's `git describe --exact-match` runs
-# (it just fails cleanly outside a repo, which is fine — RELEASE_VERSION stays
-# unset and we never reach the prebuilt-pull on these stubbed dirs).
 make_git_stub() {
-  _latest="$1"
-  cat > "$SHIM/git" <<GIT
+  printf '%s\n' "$1" > "$WORK/latest"
+  cat > "$SHIM/git" <<'GIT'
 #!/bin/sh
-if [ "\$1" = "ls-remote" ]; then
-  printf 'deadbeef\trefs/tags/${_latest}\n'
-  exit 0
-fi
-exec "$REAL_GIT" "\$@"
+case "$1" in
+  ls-remote) printf 'deadbeef\trefs/tags/%s\n' "$(cat "$FIXTURE/latest")" ;;
+  describe) echo "${CHECKOUT_TAG:-}" ;;
+esac
 GIT
-  chmod +x "$SHIM/git"
+  cat > "$SHIM/curl" <<'CURL'
+#!/bin/sh
+echo request >> requests
+echo "https://github.com/geolens-io/geolens/releases/tag/${PUBLISHED:-v1.37.0}"
+exit "${CURL_RC:-0}"
+CURL
+  chmod +x "$SHIM/git" "$SHIM/curl"
 }
 
-# Run the installer in an install dir. Non-interactive (stdin from /dev/null =>
-# HAS_TTY false). $1=dir, rest=installer args.
+# $1=dir, rest=installer args. A simulated TTY gets EOF to decline prompts.
 run_install() {
   _dir="$1"; shift
   ( cd "$_dir" \
-    && env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="file:///fake" \
+    && env "PATH=$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL="${REMOTE-file:///fake}" \
+         TEST_TTY="${TEST_TTY:-false}" CHECKOUT_TAG="${TAG:-}" PULL_RC="${PULL_RC:-0}" CURL_RC="${CURL_RC:-0}" \
+         GEOLENS_VERSION=9.9.9 \
          GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD=admin \
          sh "$INSTALL_SH" "$@" </dev/null > "$_dir/out.txt" 2>&1 )
   echo $? > "$_dir/code.txt"
@@ -153,6 +156,77 @@ if ! grep -q "Starting GeoLens" "$D4/out.txt"; then
 else
   bad "--upgrade did not hand off cleanly (installer continued)"
 fi
+
+make_git_stub "v1.38.0"
+for tag in v1.2.3 v1.38.0 missing; do
+  dir="$WORK/checkout-$tag"
+  make_install_dir "$dir" "1.37.0"
+  ( TAG="${tag%missing}" REMOTE="" run_install "$dir" )
+  if [ "$(cat "$dir/code.txt")" = 0 ] && ! grep -q 'newer GeoLens' "$dir/out.txt" &&
+     grep -qx '1.37.0 compose -f docker-compose.prod.yml pull --ignore-buildable' "$dir/docker.log" &&
+     grep -qx '1.37.0 compose -f docker-compose.prod.yml up -d' "$dir/docker.log" &&
+     grep -qx 'GEOLENS_VERSION=1.37.0' "$dir/.env" && grep -qx 'COMPOSE_FILE=docker-compose.prod.yml' "$dir/.env"; then
+    ok "checkout $tag restarts the saved version and ignores unpublished tags"
+  else
+    bad "checkout $tag did not use the saved prebuilt install"
+  fi
+  : > "$dir/docker.log"
+  ( PULL_RC=1 TAG="${tag%missing}" REMOTE="" run_install "$dir" )
+  if [ "$(cat "$dir/code.txt")" != 0 ] && ! grep -q ' up ' "$dir/docker.log" &&
+     grep -qx '1.37.0 compose -f docker-compose.prod.yml pull --ignore-buildable' "$dir/docker.log" &&
+     grep -qx 'GEOLENS_VERSION=1.37.0' "$dir/.env" && grep -qx 'COMPOSE_FILE=docker-compose.prod.yml' "$dir/.env"; then
+    ok "failed pull preserves prebuilt install at checkout $tag"
+  else bad "failed pull changed the install at checkout $tag"; fi
+done
+
+dir="$WORK/decline"
+make_install_dir "$dir" "1.36.0"
+( TEST_TTY=true TAG=v1.38.0 REMOTE="" run_install "$dir" )
+if grep -q 'Skipping upgrade' "$dir/out.txt" &&
+   grep -qx '1.36.0 compose -f docker-compose.prod.yml up -d' "$dir/docker.log" &&
+   grep -qx 'GEOLENS_VERSION=1.36.0' "$dir/.env" && grep -qx 'COMPOSE_FILE=docker-compose.prod.yml' "$dir/.env"; then
+  ok "declining an upgrade keeps the installed pin"
+else bad "decline changed the pin"; fi
+
+dir="$WORK/official"
+make_install_dir "$dir" "1.36.0"
+( REMOTE="" run_install "$dir" --upgrade )
+if grep -qx 'UPGRADE_SH_INVOKED args=1.37.0' "$dir/out.txt" && [ "$(cat "$dir/requests")" = request ]; then
+  ok "official upgrade handoff resolves the published release once"
+else bad "unexpected official upgrade handoff"; fi
+( CURL_RC=1 REMOTE="" run_install "$dir" --upgrade )
+if [ "$(cat "$dir/code.txt")" != 0 ] && ! grep -q UPGRADE_SH_INVOKED "$dir/out.txt"; then
+  ok "requested upgrade fails closed without metadata"
+else bad "upgraded without release metadata"; fi
+( CURL_RC=1 REMOTE="" run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" = 0 ] && grep -qx '1.36.0 compose -f docker-compose.prod.yml up -d' "$dir/docker.log"; then
+  ok "pinned restart works without release metadata"
+else bad "offline release lookup blocked pinned restart"; fi
+
+dir="$WORK/overrides"
+make_install_dir "$dir" "1.36.0"
+mkdir -p "$dir/scripts/lib"
+cp "$SCRIPT_DIR/../lib/common.sh" "$dir/scripts/lib/"
+files="./docker-compose.prod.yml:site.yml"
+printf 'COMPOSE_FILE="%s"\nGEOLENS_VERSION="1.37.0"\n' "$files" >> "$dir/.env"
+touch "$dir/site.yml"
+( TAG=v1.38.0 REMOTE="" run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" = 0 ] && grep -qx '1.37.0 compose up -d' "$dir/docker.log" &&
+   [ "$(cat "$dir/files.log")" = "$(printf '%s\n%s' "$files" "$files")" ] &&
+   grep -qx "COMPOSE_FILE=\"$files\"" "$dir/.env"; then
+  ok "the saved Compose override and last quoted version apply to pull and up"
+else bad "Compose override or saved version was lost"; fi
+
+dir="$WORK/source"
+make_install_dir "$dir" "1.36.0"
+printf 'COMPOSE_FILE=docker-compose.yml\n' >> "$dir/.env"
+mkdir -p "$dir/scripts/lib"
+cp "$SCRIPT_DIR/../lib/common.sh" "$dir/scripts/lib/"
+( TAG=v1.38.0 REMOTE="" run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" = 0 ] && ! grep -q ' pull ' "$dir/docker.log" &&
+   grep -q 'compose -f docker-compose.yml up -d' "$dir/docker.log" && [ ! -e "$dir/requests" ]; then
+  ok "a saved source build stays on source even at an exact tag"
+else bad "source build switched to images"; fi
 
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"

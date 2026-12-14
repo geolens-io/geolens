@@ -66,6 +66,11 @@ For an external database, first follow the backup procedure below and pass
 already match this release, you can use `./scripts/upgrade.sh` instead and
 set `helpers="$PWD/scripts"` for the rollback commands.
 
+Without a version, the script uses `curl` to look up the latest stable
+GitHub Release. If the lookup fails, pass a version you have verified.
+For an internal mirror, set `GEOLENS_REPO_URL` to its Git URL. The script
+then uses the mirror's highest `vX.Y.Z` tag unless you pass a version.
+
 In a git checkout the script first fetches the target release tag so the
 compose files and mounted scripts match it. If that fetch fails, the script
 stops before changing anything; retry once the network is back. To upgrade with
