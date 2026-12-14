@@ -263,8 +263,12 @@ async def run_deferred(session: AsyncSession) -> None:
             while pending:
                 try:
                     await pending[0]()
-                except Exception:  # broad: the response has gone; report, keep going
-                    logger.exception("read_request_deferred_work_failed")
+                except Exception as exc:  # broad: continue after response
+                    # A deferred audit commit error can include unredacted SQL parameters.
+                    logger.error(
+                        "read_request_deferred_work_failed",
+                        error_type=type(exc).__name__,
+                    )
                 pending.popleft()
     finally:
         if pending:

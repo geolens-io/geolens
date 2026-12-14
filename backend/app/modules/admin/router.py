@@ -368,9 +368,10 @@ async def export_users_csv(
                             ip_address=ip_address,
                         )
                     )
-                except Exception:  # broad: response bytes may already have been sent
-                    logger.exception(
+                except Exception as exc:  # broad: stream may have sent bytes
+                    logger.error(
                         "Failed to persist user export stream outcome",
+                        error_type=type(exc).__name__,
                         operation_id=str(operation_id),
                         outcome=outcome,
                     )
@@ -1402,9 +1403,10 @@ async def _queue_backfill_run(
                         ip_address=ip_address,
                     ),
                 )
-            except Exception:  # broad: the audit write must not mask the 503
-                logger.exception(
+            except Exception as exc:  # broad: the audit write must not mask the 503
+                logger.error(
                     "embedding_backfill_dispatch_audit_failed",
+                    error_type=type(exc).__name__,
                     user_id=requester,
                     operation_id=operation_id,
                     job_id=job_id,

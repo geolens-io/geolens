@@ -45,21 +45,7 @@ def test_audit_sink_protocol_shape() -> None:
 
 @pytest.mark.anyio
 async def test_raising_sink_does_not_break_business_op(test_db_session, caplog) -> None:
-    """A sink that raises must NOT propagate.
-
-    Verifies the audit_emit() facade contract:
-      (a) RaisingSink.emit() raises RuntimeError;
-      (b) audit_emit() does NOT propagate (the await returns normally);
-      (c) DefaultAuditSink still wrote its audit_logs row (per-sink try/except,
-          NOT whole-iteration try/except — the raising sink does not poison the
-          iteration);
-      (d) structlog.exception() emitted a record with the swallowed-failure
-          message and structured fields (sink, action, resource_type).
-
-    Calls audit_emit() directly (not via HTTP endpoint) so this test does not
-    depend on Plan 03's 65-site call-site rewrite. Plan 04 covers the
-    end-to-end integration via the admin user.create endpoint.
-    """
+    """A failed extension is logged and leaves the primary audit row intact."""
     from app.platform.audit import AuditEvent
     from app.modules.audit.models import AuditLog
     from app.modules.audit.service import audit_emit
@@ -116,7 +102,7 @@ async def test_raising_sink_does_not_break_business_op(test_db_session, caplog) 
             or "suppressed" in r.getMessage().lower()
         ]
         assert swallowed_records, (
-            "structlog.exception() did not emit a record for the failed sink "
+            "No error record for the failed sink "
             "(D-06: failures must be logged, not silent)"
         )
     finally:

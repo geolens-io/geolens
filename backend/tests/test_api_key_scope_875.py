@@ -315,6 +315,37 @@ async def test_no_api_key_can_create_an_api_key(client: AsyncClient):
     assert after == before
 
 
+def test_key_scope_contract_covers_the_read_exceptions_and_map_republish():
+    from textwrap import fill
+
+    from app.api.main import app
+
+    schemas = app.openapi()["components"]["schemas"]
+    for schema in (
+        "ApiKeyCreateRequest",
+        "AdminApiKeyCreateRequest",
+        "ApiKeyCreateResponse",
+        "ApiKeyListItem",
+        "AdminApiKeyListItem",
+    ):
+        description = schemas[schema]["properties"]["scope"]["description"]
+        for method, path in _READ_ONLY_KEY_EXEMPT_ROUTES:
+            assert f"{method} {path.rstrip('/')}" in description
+        assert "refresh=true" in description
+        assert "manifest version 2" in description
+        assert "PUT /maps/{map_id}" in description
+        # The Python model template wraps attribute docstrings at 112 columns.
+        field_type = f"{schema}Scope | Unset" if schema.endswith("Request") else "str"
+        doc = "\n".join(
+            fill(line, width=112)
+            for line in f"scope ({field_type}): {description}".splitlines()
+        )
+        assert (
+            "https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py"
+            in doc
+        )
+
+
 def test_key_creation_publishes_bearer_auth_only():
     """The contract for both key-creation routes offers no API-key scheme."""
     from app.api.main import app

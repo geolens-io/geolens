@@ -445,3 +445,23 @@ async def test_s3_pages_sign_public_data_for_a_reader_without_export(
     )
 
     assert assets["data"]["href"].endswith("/abc/source.cog.tif?sig=abc")
+
+
+async def test_published_stac_uses_signing_host_with_cog_redirects_off(
+    client, test_db_session, viewer_auth_header, monkeypatch
+):
+    from urllib.parse import urlsplit
+
+    from tests.test_s3_public_endpoint import _provider
+
+    storage = _provider("https://browser.example.invalid")
+    monkeypatch.setattr(settings, "storage_provider", "s3")
+    monkeypatch.setattr(settings, "s3_presigned_downloads", False)
+    monkeypatch.setattr(stac_router, "get_storage", lambda: storage)
+    assets = await _page_of_one_raster(
+        client, test_db_session, "search", viewer_auth_header
+    )
+
+    assert urlsplit(storage.client.meta.endpoint_url).hostname == "minio"
+    for key in ("thumbnail", "data"):
+        assert urlsplit(assets[key]["href"]).hostname == "browser.example.invalid"

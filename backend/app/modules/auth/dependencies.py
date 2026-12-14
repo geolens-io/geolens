@@ -91,10 +91,7 @@ def download_token_is_current(payload: Mapping, user: User) -> bool:
     return not _predates_revocation_horizon(payload, user)
 
 
-# read_only API keys authenticate only these methods. Method-based
-# rather than capability-based: every read surface a key client uses is GET,
-# and classifying the whole permission matrix as read/write would be a much
-# larger, easier-to-get-subtly-wrong change.
+# Other methods need an exact read-only route exemption below.
 _READ_ONLY_SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # "safe method" != "no side effect" — e.g. a GET with
@@ -146,8 +143,8 @@ _READ_ONLY_KEY_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset(
 
 # A publish key may do what a read_only key may, plus these exact (METHOD,
 # route template) pairs: writes that add something or that the catalog can
-# undo (a republish keeps the previous version). Every delete, feature write,
-# map update, admin and key route stays out, since none of them can be undone.
+# undo. A version 2 manifest can update a keyed map. Direct PUT on the map,
+# deletes, feature writes, admin routes and key routes stay out.
 # Same matching rules and spelling as the read_only exemptions above; only the
 # spellings each route registers are listed.
 _PUBLISH_KEY_ROUTES: frozenset[tuple[str, str]] = frozenset(

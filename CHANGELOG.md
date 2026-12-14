@@ -51,6 +51,12 @@ and releases use semantic versioning.
 - Importing 2D WGS84 points uses less PostgreSQL storage and writes less to
   the transaction log. Multi-layer S3 imports can now copy a verified upload
   within the bucket for each dataset's original, saving a worker upload per layer.
+- The installer gives the API and worker a dedicated database login on new
+  prebuilt installs with the stock bundled database. Existing installs keep
+  their login. See the [adoption steps](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+- Separate Prometheus alerts report audit table and extension failures.
+  [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
+  reconcile a partial prune and handle fallback logs.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -91,6 +97,12 @@ and releases use semantic versioning.
 - Dev stack checks start faster with long `.env` files, especially on macOS.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
+- Under `umask 077`, fresh installs and prebuilt upgrades now give containers
+  read access to the release files they mount. See
+  [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
+- API key descriptions now list the read-only POST routes and explain how
+  a publish key can update a map through a version 2 manifest. Permissions
+  are unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
   stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after

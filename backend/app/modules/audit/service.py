@@ -1,4 +1,5 @@
 import uuid
+from asyncio import CancelledError
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -12,7 +13,9 @@ from sqlalchemy.orm import aliased, joinedload
 from app.platform.audit import (
     AuditEvent,
     audit_emit,
+    commit_audit_event,
     extension_audit_sinks,
+    report_audit_failure,
 )  # re-exported for ergonomic single-import
 from app.modules.audit.models import AuditLog
 from app.core.text import escape_ilike
@@ -53,15 +56,18 @@ async def audit_emit_durable(event: AuditEvent) -> None:
                 # transaction as the insert. If deletion already won, emit an
                 # anonymous historical event; if the actor still exists, the
                 # lock holds a concurrent DELETE until the FK row is committed.
-                actor_id = await session.scalar(
-                    select(User.id)
-                    .where(User.id == event.user_id)
-                    .with_for_update(read=True, key_share=True)
-                )
+                try:
+                    actor_id = await session.scalar(
+                        select(User.id)
+                        .where(User.id == event.user_id)
+                        .with_for_update(read=True, key_share=True)
+                    )
+                except (Exception, CancelledError) as exc:  # broad: before dispatch
+                    report_audit_failure(event, exc)
+                    raise
                 if actor_id is None:
                     durable_event = replace(event, user_id=None)
-            await audit_emit(session, durable_event)
-            await session.commit()
+            await commit_audit_event(session, durable_event)
         except BaseException:  # includes stream-task cancellation during shutdown
             await session.rollback()
             raise
@@ -211,16 +217,20 @@ async def audit_emit_required(session: AsyncSession, event: AuditEvent) -> None:
     Unlike :func:`audit_emit`, a failed insert raises, so the write it records
     rolls back with it instead of committing unrecorded.
     """
-    await log_action(
-        session,
-        user_id=event.user_id,
-        action=event.action,
-        resource_type=event.resource_type,
-        resource_id=event.resource_id,
-        details=event.details,
-        ip_address=event.ip_address,
-    )
-    await session.flush()
+    try:
+        await log_action(
+            session,
+            user_id=event.user_id,
+            action=event.action,
+            resource_type=event.resource_type,
+            resource_id=event.resource_id,
+            details=event.details,
+            ip_address=event.ip_address,
+        )
+        await session.flush()
+    except (Exception, CancelledError) as exc:  # broad: report before rollback
+        report_audit_failure(event, exc)
+        raise
     await audit_emit(session, event, sinks=extension_audit_sinks())
 
 

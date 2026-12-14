@@ -222,21 +222,13 @@ fi
 # Published image tags are bare semver (1.2.4); accept either v1.2.4 or 1.2.4.
 TARGET_VERSION="${TARGET_RAW#v}"
 
-case "$TARGET_VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) : ;;
-  *) fail "Target '$TARGET_RAW' is not a vX.Y.Z release version." ;;
-esac
-
-# The exact release to roll back to. A `latest` (or missing) pin names whatever
-# release the registry holds now, which is the new one, so read the version off
-# the running api container's image label, which also works with the container
-# stopped. Asked for or refused before anything changes when the label is
-# unreadable.
 valid_release() {
   case "$1" in *'
 '*) return 1 ;; esac
   printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 }
+valid_release "$TARGET_VERSION" || fail "Target '$TARGET_RAW' is not a vX.Y.Z release version."
+
 # One-off `compose run` containers share the service name; skip them.
 service_container() {
   for _sc_cid in $(compose ps -aq "$1" 2>/dev/null); do
@@ -246,6 +238,8 @@ service_container() {
   done
   return 0
 }
+# The floating pin can move during the pull. Resolve the running release
+# once for both rollback and comparison with the installed files.
 if [ "$ROLLBACK_VERSION" = "latest" ]; then
   _rb_cid="$(service_container api)"
   _rb_label=""
@@ -303,6 +297,7 @@ env_value_into POSTGRES_DB POSTGRES_DB .env || true
 [ -n "$POSTGRES_DB" ] || POSTGRES_DB="geolens"
 
 TARGET_TAG="v${TARGET_VERSION}"
+TARGET_REF="refs/tags/$TARGET_TAG"
 
 # --- Step 2.5: refuse to cross a PostgreSQL major --------------
 # A PG N data volume cannot be opened by a PG N+1 server ("database files are
@@ -368,13 +363,17 @@ if [ -n "$RUNTIME_DB_ROLE_VALUE" ] \
 fi
 target_pg_major=""
 current_pg_major=""
+fetch_release_ref() {
+  git fetch --depth 1 --quiet "$REPO_URL" "$1:$1" 2>/dev/null ||
+    git fetch --quiet "$REPO_URL" "$1:$1" 2>/dev/null
+}
+
 # One fetch of the exact target tag serves this check and the Step 4 sync.
 IS_GIT_CHECKOUT=0
 TARGET_TAG_FETCHED=0
 if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
   IS_GIT_CHECKOUT=1
-  if git fetch --depth 1 --quiet "$REPO_URL" "refs/tags/${TARGET_TAG}:refs/tags/${TARGET_TAG}" 2>/dev/null \
-     || git fetch --quiet "$REPO_URL" "refs/tags/${TARGET_TAG}:refs/tags/${TARGET_TAG}" 2>/dev/null; then
+  if fetch_release_ref "$TARGET_REF"; then
     TARGET_TAG_FETCHED=1
   fi
 fi
@@ -384,7 +383,7 @@ if [ -n "$DATABASE_URL_OVERRIDE_VALUE" ] \
 else
   if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     # A tag already present locally answers this even when the fetch failed.
-    target_pg_major="$(git show "${TARGET_TAG}:db/Dockerfile" 2>/dev/null \
+    target_pg_major="$(git show "${TARGET_REF}:db/Dockerfile" 2>/dev/null \
       | sed -n 's|^FROM .*postgis/postgis:\([0-9][0-9]*\)-.*|\1|p' | head -n 1)"
   fi
   # server_version_num is major*10000 + minor for every version we support (>= 13).
@@ -635,36 +634,64 @@ fi
 export GEOLENS_VERSION="$TARGET_VERSION"
 
 # --- Step 4: sync the on-disk release files to the target tag ----------------
-# `compose pull` refreshes images only. Without this sync the operator would
-# keep the old checkout's compose file and container-mounted helper scripts,
-# so a release that changed compose (a new service, mount, or env wiring)
-# would boot new images against stale config. A path-restricted checkout of
-# the target tag refreshes the compose files, scripts/lib, and the mounted
-# helper scripts, but deliberately excludes the running scripts (upgrade.sh /
-# restore.sh / install.sh) so this script is never swapped under itself
-# mid-run, and never touches .env (gitignored). Best-effort: a non-git install
-# or any git failure warns and continues with the current files (pull only)
-# rather than aborting the upgrade. Local edits to the tracked files above are
-# replaced.
+# Pull refreshes images only. Check out release files by path so HEAD stays
+# put and the running upgrade and restore helpers stay on disk.
+checkout_mount() (
+  # Git replaces changed files. Container UIDs need to read the new inode
+  # even when the operator runs the upgrade under umask 077.
+  umask 022 && git checkout --quiet "$TARGET_REF" -- "$1" 2>/dev/null
+)
+
 say "Step 1/5: syncing release files to ${TARGET_TAG}, then pulling prebuilt images"
 DB_CONF="db/postgresql.conf"
-DB_CONF_CHANGED=0
+DB_MOUNT_CHANGED=0
+DB_ROLE_HELPER="scripts/lib/configure-runtime-db-role.sh"
 DB_CONF_AT_TARGET=0
 DB_DOCKERFILE="db/Dockerfile"
 if [ "$IS_GIT_CHECKOUT" = "1" ]; then
   if [ "$TARGET_TAG_FETCHED" = "1" ]; then
     # Compose files are the critical part (image tags + services/mounts/env).
-    if git checkout --quiet "$TARGET_TAG" -- \
+    if git checkout --quiet "$TARGET_REF" -- \
          docker-compose.prod.yml docker-compose.yml .env.example 2>/dev/null; then
       say "  compose files synced to ${TARGET_TAG}"
     else
       warn "Could not check out ${TARGET_TAG} compose files — keeping the current ones."
       warn "If this release changed docker-compose.prod.yml, review it after the upgrade."
     fi
-    # Container-mounted helper scripts (best-effort; not every release ships all).
-    if git checkout --quiet "$TARGET_TAG" -- \
-         scripts/lib scripts/minio-setup.sh scripts/backup-entrypoint.sh 2>/dev/null; then
-      say "  mounted helper scripts synced to ${TARGET_TAG}"
+    # Keep the caller's mask for host-only helpers. Releases can omit
+    # individual mounts, so one missing file must not block the others.
+    git checkout --quiet "$TARGET_REF" -- scripts/lib \
+      ":(exclude)$DB_ROLE_HELPER" 2>/dev/null \
+      || warn "Could not sync host helpers from ${TARGET_TAG}."
+    for _helper in "$DB_ROLE_HELPER" \
+      scripts/minio-setup.sh scripts/backup-entrypoint.sh; do
+      git cat-file -e "$TARGET_REF:$_helper" 2>/dev/null || continue
+      if ! checkout_mount "$_helper"; then
+        warn "Could not sync $_helper from ${TARGET_TAG}."
+      elif [ "$_helper" = "$DB_ROLE_HELPER" ] && [ "$EXTERNAL_DB" = 0 ]; then
+        # A failed pull can leave the release helper on disk while restore
+        # still sees the previous inode, or no mount on an older install.
+        if ! compose exec -T db cat /usr/local/bin/configure-runtime-db-role 2>/dev/null | cmp -s - "$DB_ROLE_HELPER"; then
+          DB_MOUNT_CHANGED=1
+        fi
+      fi
+    done
+    SOURCE_REF="refs/tags/v$ROLLBACK_VERSION"
+    if ! valid_release "$ROLLBACK_VERSION"; then
+      SOURCE_REF=""
+    elif ! fetch_release_ref "$SOURCE_REF"; then
+      # A mirror may prune older tags. Use the exact local tag only for comparisons.
+      SOURCE_REF="$(git show-ref --verify --hash "$SOURCE_REF" 2>/dev/null)" || SOURCE_REF=""
+    fi
+    # Sites can customize first-boot SQL. Only replace a known release copy.
+    if git cat-file -e "$TARGET_REF:scripts/init-db.sh" 2>/dev/null &&
+       ! git diff --quiet "$TARGET_REF" -- scripts/init-db.sh 2>/dev/null; then
+      if [ -n "$SOURCE_REF" ] && git cat-file -e "$SOURCE_REF:scripts/init-db.sh" 2>/dev/null &&
+         git diff --quiet "$SOURCE_REF" -- scripts/init-db.sh 2>/dev/null; then
+        checkout_mount scripts/init-db.sh || warn "Could not sync scripts/init-db.sh from ${TARGET_TAG}."
+      else
+        warn "Keeping your scripts/init-db.sh. Review it against ${TARGET_TAG}."
+      fi
     fi
     # db/postgresql.conf is bind-mounted into the db container, so a
     # release that changes a Postgres setting (temp_file_limit, log_temp_files)
@@ -683,19 +710,15 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     #   "needs changing"  = worktree differs from the TARGET tag's blob
     #   "operator edited" = worktree differs from the CURRENT release's blob
     # Unresolvable current tag => treated as edited, i.e. never clobbered.
-    if [ -n "${CURRENT_VERSION:-}" ] && [ "$CURRENT_VERSION" != "latest" ]; then
-      git fetch --depth 1 --quiet "$REPO_URL" \
-        "refs/tags/v${CURRENT_VERSION}:refs/tags/v${CURRENT_VERSION}" 2>/dev/null || true
-    fi
-    if git cat-file -e "${TARGET_TAG}:${DB_CONF}" 2>/dev/null; then
+    if git cat-file -e "${TARGET_REF}:${DB_CONF}" 2>/dev/null; then
       _db_conf_target="$(mktemp)"
       _db_conf_installed="$(mktemp)"
-      if git show "${TARGET_TAG}:${DB_CONF}" > "$_db_conf_target" 2>/dev/null; then
+      if git show "${TARGET_REF}:${DB_CONF}" > "$_db_conf_target" 2>/dev/null; then
         if cmp -s "$_db_conf_target" "$DB_CONF"; then
           DB_CONF_AT_TARGET=1   # already the release's file on disk
-        elif git show "v${CURRENT_VERSION:-}:${DB_CONF}" > "$_db_conf_installed" 2>/dev/null \
+        elif [ -n "$SOURCE_REF" ] && git show "${SOURCE_REF}:${DB_CONF}" > "$_db_conf_installed" 2>/dev/null \
              && cmp -s "$_db_conf_installed" "$DB_CONF"; then
-          if git checkout --quiet "$TARGET_TAG" -- "$DB_CONF" 2>/dev/null; then
+          if checkout_mount "$DB_CONF"; then
             DB_CONF_AT_TARGET=1
             say "  ${DB_CONF} synced to ${TARGET_TAG}"
           fi
@@ -717,15 +740,15 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     # comparison as ${DB_CONF} above: sync only when the file still
     # matches the installed release's blob, so an operator's own
     # Dockerfile edit is left alone.
-    if git cat-file -e "${TARGET_TAG}:${DB_DOCKERFILE}" 2>/dev/null; then
+    if git cat-file -e "${TARGET_REF}:${DB_DOCKERFILE}" 2>/dev/null; then
       _db_dockerfile_target="$(mktemp)"
       _db_dockerfile_installed="$(mktemp)"
-      if git show "${TARGET_TAG}:${DB_DOCKERFILE}" > "$_db_dockerfile_target" 2>/dev/null; then
+      if git show "${TARGET_REF}:${DB_DOCKERFILE}" > "$_db_dockerfile_target" 2>/dev/null; then
         if cmp -s "$_db_dockerfile_target" "$DB_DOCKERFILE"; then
           : # already the release's file on disk — nothing to rebuild for
-        elif git show "v${CURRENT_VERSION:-}:${DB_DOCKERFILE}" > "$_db_dockerfile_installed" 2>/dev/null \
+        elif [ -n "$SOURCE_REF" ] && git show "${SOURCE_REF}:${DB_DOCKERFILE}" > "$_db_dockerfile_installed" 2>/dev/null \
              && cmp -s "$_db_dockerfile_installed" "$DB_DOCKERFILE"; then
-          if git checkout --quiet "$TARGET_TAG" -- "$DB_DOCKERFILE" db/.dockerignore 2>/dev/null; then
+          if git checkout --quiet "$TARGET_REF" -- "$DB_DOCKERFILE" db/.dockerignore 2>/dev/null; then
             say "  ${DB_DOCKERFILE} synced to ${TARGET_TAG}"
           fi
         else
@@ -753,20 +776,14 @@ else
   warn "git unavailable or not a git checkout — skipping release-file sync; keeping the current compose/scripts."
 fi
 
-# Git only says what is on DISK. Whether the running database is
-# serving it is a question only the container can answer, and an attempt that
-# synced the config and then failed later (a pull error, say) leaves the
-# release's file on disk and the OLD inode inside the container — a retry that
-# trusted git alone would skip the bounce and run on stale settings forever.
-# Scoped to a file that IS the release's, so an operator's own tuning is never
-# applied as a side effect of upgrading. No db container (external/managed
-# Postgres) or an unreadable file leaves this at 0.
+# Compare the live config even on retries. Apply only a release copy so
+# an upgrade cannot activate an operator's pending tuning by itself.
 if [ "$DB_CONF_AT_TARGET" = "1" ] && [ -f "$DB_CONF" ]; then
   _db_conf_running="$(mktemp)"
   if compose exec -T db cat /etc/postgresql/custom.conf > "$_db_conf_running" 2>/dev/null \
      && [ -s "$_db_conf_running" ] \
      && ! cmp -s "$_db_conf_running" "$DB_CONF"; then
-    DB_CONF_CHANGED=1
+    DB_MOUNT_CHANGED=1
   fi
   rm -f "$_db_conf_running"
 fi
@@ -1121,16 +1138,13 @@ rollback_trap() {
 }
 trap rollback_trap EXIT
 
-# The release's db/postgresql.conf needs the container recreated, not
-# restarted or reloaded: `git checkout` writes a new inode and a single-file
-# bind mount keeps resolving the one the container started with. A rebuilt db
-# image (built earlier, pre-outage) needs the same recreate to pick it up. Do
-# it before the migrate step, while the app is already stopped and the dump is
-# already taken, and wait for the healthcheck.
-if [ "$DB_CONF_CHANGED" = "1" ] || [ "$DB_IMAGE_NEEDS_REBUILD" = "1" ] || [ "$DB_IMAGE_STALE_CONTAINER" = "1" ]; then
+# Single-file bind mounts keep the original inode after Git replaces a
+# file. Recreate once for stale mounts or images after verifying the dump
+# and before the migration, while the app is already stopped.
+if [ "$DB_MOUNT_CHANGED" = "1" ] || [ "$DB_IMAGE_NEEDS_REBUILD" = "1" ] || [ "$DB_IMAGE_STALE_CONTAINER" = "1" ]; then
   say "Recreating the db container"
   compose up -d --force-recreate --no-deps --wait db \
-    || fail "Could not recreate the db container after syncing db/Dockerfile and/or ${DB_CONF}."
+    || fail "Could not recreate the db container to apply the release image or mounted files."
   say ""
   # Only now, after the recreate that makes the running container match
   # db/Dockerfile has succeeded, does the built image reflect the current

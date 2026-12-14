@@ -79,6 +79,38 @@ need_command() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required but was not found"
 }
 
+# Populate only a new, private staging directory. A failed fetch must never
+# leave a partial checkout that a retry treats as an installed project.
+fresh_checkout() (
+  if [ "$ref_is_tag" = true ]; then
+    # clone --branch prefers a same-named branch over the release tag.
+    git init -q "$1" &&
+      git -C "$1" remote add origin "$REPO_URL" &&
+      git -C "$1" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref" &&
+      git -C "$1" update-ref --no-deref HEAD "refs/tags/$ref^{commit}" || exit 1
+  elif [ -n "$ref" ]; then
+    git clone --no-checkout --depth 1 --branch "$ref" "$REPO_URL" "$1" || exit 1
+  else
+    git clone --no-checkout --depth 1 "$REPO_URL" "$1" || exit 1
+  fi
+  cd "$1" || exit 1
+  git read-tree HEAD || exit 1
+
+  # Containers run as different UIDs. Let Git create just the tracked
+  # runtime mounts with normal read/execute bits, including the source
+  # fallback if an image pull fails. Keep the caller's mask elsewhere.
+  set -- db/postgresql.conf scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh \
+    scripts/minio-setup.sh scripts/backup-entrypoint.sh backend/app backend/alembic frontend
+  git ls-files -z -- "$@" ':(exclude)**/.env*' > .git/mounts || exit 1
+  (umask 022 && git checkout-index -u -z --stdin < .git/mounts) || exit 1
+  rm .git/mounts || exit 1
+  git checkout-index -u -a || exit 1
+
+  for path in db scripts scripts/lib backend "$@" scripts/lib/common.sh .env .env.example backups; do
+    [ ! -L "$path" ] || fail "Refusing a symlink at $path."
+  done
+)
+
 release_install_lock() {
   trap - EXIT
   # An interrupted up can leave a migration running after Compose exits.
@@ -300,6 +332,79 @@ ensure_postgres_password() {
   elif [ "$existing_pg_pw" = "geolens" ]; then
     warn "POSTGRES_PASSWORD is still the public default 'geolens'. A later release refuses to start with it; UPGRADING.md shows how to change it on a running install."
   fi
+}
+
+# A streamed installer may have checked out an older release. Only configure
+# the complete split on a stock, fresh bundled database with a compatible stack.
+ensure_bundled_runtime_role() {
+  [ "$ENV_CREATED" = true ] && [ "${GEOLENS_DEV_INSTALL:-0}" != 1 ] || return 0
+  [ -f scripts/lib/configure-runtime-db-role.sh ] && \
+    grep -q 'GEOLENS_RUNTIME_DB_ROLE' docker-compose.prod.yml || return 0
+
+  for setting in POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD GEOLENS_TENANCY_MODE \
+      DATABASE_URL_OVERRIDE MIGRATION_DATABASE_URL_OVERRIDE TILE_DATABASE_URL_OVERRIDE \
+      GEOLENS_RUNTIME_DB_ROLE GEOLENS_RUNTIME_DB_PASSWORD GEOLENS_RUNTIME_DB_ROLE_ADOPT_EXISTING \
+      GEOLENS_MIGRATION_DB_ROLE GEOLENS_MIGRATION_DB_LOCAL GEOLENS_API_RUN_MIGRATIONS; do
+    # Even an empty exported value takes precedence over the generated .env.
+    if printenv "$setting" >/dev/null; then
+      warn "Keeping custom database settings ($setting in the shell). See RUNBOOK.md section 2 for the runtime login."
+      return 0
+    fi
+    case "$setting" in
+      POSTGRES_USER|POSTGRES_DB|POSTGRES_PASSWORD) ;;
+      *) [ -z "$(get_env_value_decoded "$setting")" ] || return 0 ;;
+    esac
+  done
+
+  # A deleted .env doesn't mean init-db.sh will run again.
+  # Compose quotes numeric names in YAML. Trust only one valid project
+  # name from a successful render, even if a failed render prints a name.
+  if ! project="$(
+    config="$(compose config 2>/dev/null)" || exit 1
+    printf '%s\n' "$config" | LC_ALL=C awk '
+      /^name:/ {
+        if (seen++ || NF != 2) exit 1
+        name = $2
+        if (name ~ /^".*"$/ || name ~ /^\047.*\047$/) name = substr(name, 2, length(name) - 2)
+        if (name !~ /^[a-z0-9][a-z0-9_-]*$/) exit 1
+        print name
+      }
+    '
+  )" || [ -z "$project" ] || ! volumes="$(docker volume ls -q)" || \
+      ! printf '%s\n' "$volumes" | awk -v db="${project}_pgdata" '$0 == db { exit 1 }'; then
+    warn "Could not confirm an empty database volume. Keeping the existing login. See RUNBOOK.md section 2 for adoption."
+    return 0
+  fi
+
+  db_user="$(get_env_value_decoded POSTGRES_USER)"
+  db_name="$(get_env_value_decoded POSTGRES_DB)"
+  bootstrap_pw="$(get_env_value_decoded POSTGRES_PASSWORD)"
+  [ "$db_user" = geolens ] && [ "$db_name" = geolens ] || return 0
+  case "$bootstrap_pw" in ''|*[!a-zA-Z0-9._~-]*) return 0 ;; esac
+  runtime_pw="$(generate_jwt_secret)"
+  [ "${#runtime_pw}" -ge 32 ] && [ "$runtime_pw" != "$bootstrap_pw" ] \
+    || fail "Could not generate a distinct runtime database password."
+
+  # A retry treats .env as an existing install. Publish the two logins
+  # together so it can never inherit a role without its credentials.
+  (
+    umask 077
+    stage="$(mktemp -d ./.env.tmp.XXXXXX)" || exit 1
+    trap 'rm -rf "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp .env "$stage/.env" || exit 1
+    (
+      cd "$stage" || exit 1
+      update_env_value GEOLENS_RUNTIME_DB_ROLE geolens_app || exit 1
+      update_env_value GEOLENS_RUNTIME_DB_PASSWORD "$runtime_pw" || exit 1
+      update_env_value DATABASE_URL_OVERRIDE "postgresql://geolens_app:$runtime_pw@db:5432/$db_name" || exit 1
+      update_env_value GEOLENS_MIGRATION_DB_ROLE "$db_user" || exit 1
+      update_env_value MIGRATION_DATABASE_URL_OVERRIDE "postgresql://$db_user:$bootstrap_pw@db:5432/$db_name" || exit 1
+      update_env_value GEOLENS_API_RUN_MIGRATIONS false || exit 1
+    ) || exit 1
+    mv "$stage/.env" .env
+  ) || fail "Could not save the database settings."
+  say "Configured a dedicated database login for the API and worker."
 }
 
 # TILE_SIGNING_SECRET and SESSION_SECRET_KEY are written only into a .env this
@@ -659,6 +764,11 @@ wait_for_healthy() {
 # partially-fetched checkout. All function and constant definitions above are
 # parse-only (no side effects), so they are safe to stream.
 main() {
+  # A trailing slash dereferences a symlink and moves the staging path
+  # inside the destination instead of beside it.
+  while [ "$INSTALL_DIR" != / ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
+    INSTALL_DIR="${INSTALL_DIR%/}"
+  done
   say "GeoLens installer"
   say "Repository: $REPO_URL"
   say "Install directory: $INSTALL_DIR"
@@ -696,6 +806,8 @@ main() {
   IN_PLACE=true
   if [ -f docker-compose.yml ] && [ -f .env.example ]; then
     say "Using current directory: $(pwd)"
+  elif [ -L "$INSTALL_DIR" ]; then
+    fail "Refusing a symlink at $INSTALL_DIR."
   elif [ -d "$INSTALL_DIR/.git" ]; then
     say "Using existing checkout: $INSTALL_DIR"
     cd "$INSTALL_DIR"
@@ -723,40 +835,22 @@ main() {
         ref_is_tag=true
       fi
     fi
-    if [ "$ref_is_tag" = "true" ]; then
+    if [ "$ref_is_tag" = true ]; then
       say "Installing release $ref"
-      # Strip the leading v: published image tags are bare semver (1.2.3), matching
-      # publish.yml's type=semver,pattern={{version}}.
       RELEASE_VERSION="${ref#v}"
-      # Check out the tag via an explicit refs/tags/ fetch into a detached HEAD,
-      # NOT `git clone --branch "$ref"`. Git resolves `--branch <name>` as a branch
-      # first and only falls back to a tag, so a malicious refs/heads/<tag> pushed
-      # to the remote would shadow the real refs/tags/<tag> and get built in place
-      # of the release. A fully-qualified refs/tags/ fetch cannot be shadowed.
-      #
-      # Build into a temp dir and move into place only after checkout succeeds, so a
-      # failed or interrupted fetch never leaves a half-initialized INSTALL_DIR that
-      # the next run would mistake for a valid checkout (git clone is atomic this
-      # way). The earlier `[ -e "$INSTALL_DIR" ]` guard guarantees INSTALL_DIR does
-      # not exist yet, so building a sibling temp dir and moving it in is safe.
-      tmp="${INSTALL_DIR}.tmp.$$"
-      rm -rf "$tmp"
-      if ! { git init -q "$tmp" \
-          && git -C "$tmp" remote add origin "$REPO_URL" \
-          && git -C "$tmp" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref" \
-          && git -C "$tmp" checkout -q --detach "refs/tags/$ref"; }; then
-        rm -rf "$tmp"
-        fail "Could not fetch release $ref from $REPO_URL"
-      fi
-      mv "$tmp" "$INSTALL_DIR"
     elif [ -n "$ref" ]; then
-      # A GEOLENS_REF that is not a release tag (e.g. a branch like main) — track it.
       say "Installing ref $ref"
-      git clone --depth 1 --branch "$ref" "$REPO_URL" "$INSTALL_DIR"
     else
       warn "Mirror has no stable tags. Cloning its default branch for a source build."
-      git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
     fi
+    mkdir -p "$(dirname "$INSTALL_DIR")" || fail "Cannot create parent directory for $INSTALL_DIR."
+    tmp="$(mktemp -d "${INSTALL_DIR}.tmp.XXXXXXXX")" || fail "Cannot stage $INSTALL_DIR."
+    if ! fresh_checkout "$tmp"; then
+      rm -rf "$tmp"
+      fail "Could not check out ${ref:-the default branch} from $REPO_URL"
+    fi
+    [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] || fail "$INSTALL_DIR appeared during checkout."
+    mv "$tmp" "$INSTALL_DIR"
     cd "$INSTALL_DIR"
     PROJECT_HINT="$INSTALL_DIR"
   fi
@@ -933,6 +1027,7 @@ main() {
       if [ "$EXISTING_INSTALL" = false ]; then
         update_env_value GEOLENS_VERSION "$RELEASE_VERSION"
         update_env_value COMPOSE_FILE "$COMPOSE_FILE"
+        ensure_bundled_runtime_role
       fi
       enable_bundled_cache
     elif [ "$EXISTING_INSTALL" = true ]; then

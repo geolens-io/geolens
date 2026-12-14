@@ -788,3 +788,34 @@ tests:
                 "The base connection pool has been full and using overflow
                 connections for more than 10 minutes. Consider raising the pool
                 size or investigating slow queries."
+
+  - name: Audit failures alert independently for the database and extensions
+    interval: 1m
+    input_series:
+      - series: 'geolens_audit_sink_failures_total{job="geolens-api",sink_role="secondary"}'
+        values: "0 1 1 1 1 1 1 1"
+      - series: 'geolens_audit_sink_failures_total{job="geolens-worker",sink_role="primary"}'
+        values: "0 0 0 0 0 0 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: GeoLensPrimaryAuditFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: GeoLensSecondaryAuditFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A GeoLens audit extension failed"
+              description: "Check the failing sink in the protected logs. Verify the primary audit row before replaying the event."
+      - eval_time: 7m
+        alertname: GeoLensPrimaryAuditFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "GeoLens could not write to the audit table"
+              description: "Check the protected API and worker logs for sink_role=primary. A business action may have committed without its audit row."
+      - eval_time: 7m
+        alertname: GeoLensSecondaryAuditFailed
+        exp_alerts: []

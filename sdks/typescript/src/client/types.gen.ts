@@ -161,7 +161,8 @@ export type AdminApiKeyCreateRequest = {
     /**
      * Scope
      *
-     * Privilege scope. 'full' impersonates the owner completely. 'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. A service-account key minted for an application is the usual case for 'read_only'. 'publish' also allows uploads, manifest apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on the maps it created.
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
      */
     scope?: 'full' | 'read_only' | 'publish' | 'map_author';
 };
@@ -209,7 +210,9 @@ export type AdminApiKeyListItem = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset).
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -821,7 +824,8 @@ export type ApiKeyCreateRequest = {
     /**
      * Scope
      *
-     * Privilege scope. 'full' impersonates the owner completely. 'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. 'publish' also allows uploads, manifest apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on the maps it created.
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
      */
     scope?: 'full' | 'read_only' | 'publish' | 'map_author';
 };
@@ -859,7 +863,9 @@ export type ApiKeyCreateResponse = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -905,7 +911,9 @@ export type ApiKeyListItem = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -4330,7 +4338,9 @@ export type DatasetApiKeyListItem = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
