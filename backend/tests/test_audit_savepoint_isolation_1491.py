@@ -570,6 +570,79 @@ async def test_primary_failure_commits_the_change_and_logs_only_redacted_evidenc
         await session.commit()
 
 
+@pytest.mark.parametrize("stage", ["lookup", "savepoint", "extension", "commit"])
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_durable_audit_failure(monkeypatch, stage, cancel):
+    from unittest.mock import AsyncMock
+
+    import anyio
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import app.core.db as db
+    from app.modules.audit.service import audit_emit_durable
+
+    secret = uuid.uuid4().hex
+    event = AuditEvent(
+        user_id=uuid.uuid4(),
+        action="audit.export",
+        resource_type="audit_log",
+        details={"outcome": "completed", "filters": {"api_key": secret}},
+    )
+
+    async def fail_at_checkpoint(*args):
+        if cancel:
+            await anyio.lowlevel.checkpoint()
+        raise RuntimeError(secret)
+
+    fail = AsyncMock(side_effect=fail_at_checkpoint)
+
+    class Primary(DefaultAuditSink):
+        async def emit(self, session, event):
+            if stage == "savepoint":
+                await fail()
+
+    class Extension:
+        async def emit(self, session, event):
+            if stage == "extension":
+                await fail()
+
+    session = AsyncSession()
+    monkeypatch.setattr(db, "async_session", lambda: session)
+    session.scalar = AsyncMock(
+        side_effect=fail if stage == "lookup" else None, return_value=event.user_id
+    )
+    session.commit = AsyncMock(side_effect=fail if stage == "commit" else None)
+    primary, secondary = _failure_counts()
+    with audit_sinks(Primary(), Extension()), structlog.testing.capture_logs() as logs:
+        if cancel:
+            # test-wait: the export deadline expires at the blocked operation.
+            with anyio.move_on_after(0, shield=True) as deadline:
+                await audit_emit_durable(event)
+            assert deadline.cancelled_caught
+        elif stage in ("lookup", "commit"):
+            with pytest.raises(RuntimeError):
+                await audit_emit_durable(event)
+        else:
+            await audit_emit_durable(event)
+
+    # A cancelled extension rolls back the staged primary write as well.
+    fail.assert_awaited_once()
+    expected = (
+        (primary, secondary + 1)
+        if stage == "extension" and not cancel
+        else (primary + 1, secondary)
+    )
+    assert _failure_counts() == expected
+    [record] = [entry for entry in logs if entry.get("action") == event.action]
+    assert record["details"] == {
+        "outcome": "completed",
+        "filters": {"api_key": "[REDACTED]"},
+    }
+    assert record["error_type"] == ("CancelledError" if cancel else "RuntimeError")
+    assert secret not in repr(logs)
+    assert not record.get("exc_info")
+
+
 @pytest.mark.parametrize("path", ["snapshot", "deferred", "durable"])
 @pytest.mark.parametrize("primary", ["accepted", "absent", "rejected"])
 async def test_audit_only_commit_failure(test_db_session, monkeypatch, path, primary):

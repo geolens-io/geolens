@@ -644,7 +644,8 @@ checkout_mount() (
 
 say "Step 1/5: syncing release files to ${TARGET_TAG}, then pulling prebuilt images"
 DB_CONF="db/postgresql.conf"
-DB_CONF_CHANGED=0
+DB_MOUNT_CHANGED=0
+DB_ROLE_HELPER="scripts/lib/configure-runtime-db-role.sh"
 DB_CONF_AT_TARGET=0
 DB_DOCKERFILE="db/Dockerfile"
 if [ "$IS_GIT_CHECKOUT" = "1" ]; then
@@ -660,12 +661,20 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     # Keep the caller's mask for host-only helpers. Releases can omit
     # individual mounts, so one missing file must not block the others.
     git checkout --quiet "$TARGET_REF" -- scripts/lib \
-      ':(exclude)scripts/lib/configure-runtime-db-role.sh' 2>/dev/null \
+      ":(exclude)$DB_ROLE_HELPER" 2>/dev/null \
       || warn "Could not sync host helpers from ${TARGET_TAG}."
-    for _helper in scripts/lib/configure-runtime-db-role.sh \
+    for _helper in "$DB_ROLE_HELPER" \
       scripts/minio-setup.sh scripts/backup-entrypoint.sh; do
       git cat-file -e "$TARGET_REF:$_helper" 2>/dev/null || continue
-      checkout_mount "$_helper" || warn "Could not sync $_helper from ${TARGET_TAG}."
+      if ! checkout_mount "$_helper"; then
+        warn "Could not sync $_helper from ${TARGET_TAG}."
+      elif [ "$_helper" = "$DB_ROLE_HELPER" ] && [ "$EXTERNAL_DB" = 0 ]; then
+        # A failed pull can leave the release helper on disk while restore
+        # still sees the previous inode, or no mount on an older install.
+        if ! compose exec -T db cat /usr/local/bin/configure-runtime-db-role 2>/dev/null | cmp -s - "$DB_ROLE_HELPER"; then
+          DB_MOUNT_CHANGED=1
+        fi
+      fi
     done
     SOURCE_REF="refs/tags/v$ROLLBACK_VERSION"
     if ! valid_release "$ROLLBACK_VERSION" || ! fetch_release_ref "$SOURCE_REF"; then
@@ -764,20 +773,14 @@ else
   warn "git unavailable or not a git checkout — skipping release-file sync; keeping the current compose/scripts."
 fi
 
-# Git only says what is on DISK. Whether the running database is
-# serving it is a question only the container can answer, and an attempt that
-# synced the config and then failed later (a pull error, say) leaves the
-# release's file on disk and the OLD inode inside the container — a retry that
-# trusted git alone would skip the bounce and run on stale settings forever.
-# Scoped to a file that IS the release's, so an operator's own tuning is never
-# applied as a side effect of upgrading. No db container (external/managed
-# Postgres) or an unreadable file leaves this at 0.
+# Compare the live config even on retries. Apply only a release copy so
+# an upgrade cannot activate an operator's pending tuning by itself.
 if [ "$DB_CONF_AT_TARGET" = "1" ] && [ -f "$DB_CONF" ]; then
   _db_conf_running="$(mktemp)"
   if compose exec -T db cat /etc/postgresql/custom.conf > "$_db_conf_running" 2>/dev/null \
      && [ -s "$_db_conf_running" ] \
      && ! cmp -s "$_db_conf_running" "$DB_CONF"; then
-    DB_CONF_CHANGED=1
+    DB_MOUNT_CHANGED=1
   fi
   rm -f "$_db_conf_running"
 fi
@@ -1132,16 +1135,13 @@ rollback_trap() {
 }
 trap rollback_trap EXIT
 
-# The release's db/postgresql.conf needs the container recreated, not
-# restarted or reloaded: `git checkout` writes a new inode and a single-file
-# bind mount keeps resolving the one the container started with. A rebuilt db
-# image (built earlier, pre-outage) needs the same recreate to pick it up. Do
-# it before the migrate step, while the app is already stopped and the dump is
-# already taken, and wait for the healthcheck.
-if [ "$DB_CONF_CHANGED" = "1" ] || [ "$DB_IMAGE_NEEDS_REBUILD" = "1" ] || [ "$DB_IMAGE_STALE_CONTAINER" = "1" ]; then
+# Single-file bind mounts keep the original inode after Git replaces a
+# file. Recreate once for stale mounts or images after verifying the dump
+# and before the migration, while the app is already stopped.
+if [ "$DB_MOUNT_CHANGED" = "1" ] || [ "$DB_IMAGE_NEEDS_REBUILD" = "1" ] || [ "$DB_IMAGE_STALE_CONTAINER" = "1" ]; then
   say "Recreating the db container"
   compose up -d --force-recreate --no-deps --wait db \
-    || fail "Could not recreate the db container after syncing db/Dockerfile and/or ${DB_CONF}."
+    || fail "Could not recreate the db container to apply the release image or mounted files."
   say ""
   # Only now, after the recreate that makes the running container match
   # db/Dockerfile has succeeded, does the built image reflect the current

@@ -97,6 +97,7 @@ if [ "$1" = "compose" ]; then
     stop)    echo "stop_app" >> "$LOG"; [ "$STOP_MODE" = "fail" ] && exit 1; exit 0 ;;
     pull)
       echo "pull" >> "$LOG"
+      [ "$MIGRATE_MODE" != failed-pull ] || exit 1
       if [ "$MIGRATE_MODE" = interrupted-pull ]; then
         kill -TERM "$PPID"
       fi
@@ -104,6 +105,9 @@ if [ "$1" = "compose" ]; then
     build)   echo "db_build" >> "$LOG"; exit 0 ;;
     exec)
       case "$*" in
+        *"cat /usr/local/bin/configure-runtime-db-role")
+          printf '%s\n' "$DOCKER_DB_RUNNING_ROLE"
+          exit 0 ;;
         *catalog.alembic_version*)
           echo "revision" >> "$LOG"
           [ "$MIGRATE_MODE" != "no-revision" ] || exit 1
@@ -392,6 +396,9 @@ case "$1" in
   checkout)
     echo "checkout" >> "$GLOG"
     for a in "$@"; do
+      if [ "$a" = "scripts/lib/configure-runtime-db-role.sh" ]; then
+        printf '%s\n' "release helper" > "$a"
+      fi
       if [ "$a" = "db/postgresql.conf" ]; then
         printf '%s' "$DB_CONF_TARGET" > db/postgresql.conf
       fi
@@ -488,6 +495,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_SEAL_DIR="${SEAL_DIR:-}" DOCKER_API_STATE="${API_STATE:-}" \
       DOCKER_WORKER_STATE="${WORKER_STATE:-}" DOCKER_REVISION="${REVISION:-}" DOCKER_PROJECT="${PROJECT:-}" \
       DOCKER_PG_NUM="${PG_NUM:-170005}" GIT_TARGET_PG="${TARGET_PG:-17}" \
+      DOCKER_DB_RUNNING_ROLE="${DB_RUNNING_ROLE-release helper}" \
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
       GIT_DOCKERFILE_SYNC_TEST="${DOCKERFILE_SYNC_TEST:-}" \
       GIT_FETCH_FAIL="${FETCH_FAIL:-}" \
@@ -1031,7 +1039,32 @@ if [ -z "$(pos_of db_recreate)" ]; then
 else
   bad "db was recreated despite already serving the release config"
 fi
-unset DB_RUNNING_CONF
+# Keep config and image unchanged. Only the bind-mounted role helper differs.
+DB_RUNNING_ROLE='old helper'
+for attempt in fresh retry; do
+  seed_prod_env "$DB_RUNNING_CONF"
+  role_file="$FAKE/scripts/lib/configure-runtime-db-role.sh"
+  printf '%s\n' "$DB_RUNNING_ROLE" > "$role_file"
+  if [ "$attempt" = retry ]; then
+    run_upgrade failed-pull 1.2.4
+    if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of pull)" ] \
+       && [ -z "$(pos_of stop_app)" ] && [ -z "$(pos_of db_recreate)" ] \
+       && grep -qx 'release helper' "$role_file"; then
+      ok "a failed pull leaves the new role helper on disk and the old one live"
+    else
+      bad "failed pull did not preserve the running release"
+    fi
+  fi
+  run_upgrade ok 1.2.4
+  if [ "$(cat "$WORK/code.txt")" = 0 ] && [ -z "$(pos_of db_build)" ] \
+     && grep -qx 'release helper' "$role_file" \
+     && [ "$(tr '\n' ',' < "$WORK/calls.log")" = "$expected" ]; then
+    ok "a helper-only upgrade recreates db after backup verification ($attempt)"
+  else
+    bad "helper-only upgrade ($attempt): $(tr '\n' ',' < "$WORK/calls.log")"
+  fi
+done
+unset DB_RUNNING_ROLE DB_RUNNING_CONF
 
 # ============================================================================
 # CASE 2e — db is the ONLY locally-built image in a prebuilt

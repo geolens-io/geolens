@@ -71,7 +71,10 @@ def _event_fields(event: AuditEvent) -> dict:
 
 
 def report_audit_failure(
-    event: AuditEvent, error: Exception, *, sink: AuditSink | None = None
+    event: AuditEvent,
+    error: Exception | CancelledError,
+    *,
+    sink: AuditSink | None = None,
 ) -> None:
     """Report a failed sink, or a required audit insert when no sink is passed."""
     role = (
@@ -176,14 +179,18 @@ async def commit_audit_event(
     if sinks is None:
         sinks = get_audit_sinks()
     participants = []
-    for sink in sinks:
-        if await _emit_isolated(session, sink, event):
-            participants.append(sink)
+    processed = 0
     try:
+        for sink in sinks:
+            if await _emit_isolated(session, sink, event):
+                participants.append(sink)
+            processed += 1
         await session.commit()
-    except (Exception, CancelledError) as exc:  # broad: commit may have landed
-        # A rejected savepoint has already been counted. Count this transaction
-        # once, against the primary only if its write reached commit.
+    except (Exception, CancelledError) as exc:  # broad: the audit transaction failed
+        # Cancellation loses both staged writes and pending deliveries. A
+        # rejected savepoint already has its own failure report.
+        pending = sinks[processed:]
+        participants.extend(pending)
         if participants:
             role = (
                 "primary"
@@ -192,7 +199,9 @@ async def commit_audit_event(
             )
             _sink_failures.labels(role).inc()
             logger.error(
-                "Audit commit outcome unknown",
+                "Audit dispatch interrupted"
+                if pending
+                else "Audit commit outcome unknown",
                 sinks=[type(sink).__name__ for sink in participants],
                 sink_role=role,
                 error_type=type(exc).__name__,

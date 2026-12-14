@@ -1,4 +1,5 @@
 import uuid
+from asyncio import CancelledError
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -55,11 +56,15 @@ async def audit_emit_durable(event: AuditEvent) -> None:
                 # transaction as the insert. If deletion already won, emit an
                 # anonymous historical event; if the actor still exists, the
                 # lock holds a concurrent DELETE until the FK row is committed.
-                actor_id = await session.scalar(
-                    select(User.id)
-                    .where(User.id == event.user_id)
-                    .with_for_update(read=True, key_share=True)
-                )
+                try:
+                    actor_id = await session.scalar(
+                        select(User.id)
+                        .where(User.id == event.user_id)
+                        .with_for_update(read=True, key_share=True)
+                    )
+                except (Exception, CancelledError) as exc:  # broad: before dispatch
+                    report_audit_failure(event, exc)
+                    raise
                 if actor_id is None:
                     durable_event = replace(event, user_id=None)
             await commit_audit_event(session, durable_event)
