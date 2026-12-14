@@ -43,14 +43,6 @@ and releases use semantic versioning.
   that no longer matches the preview returns 409. The dataset page sends
   the token automatically.
   Direct saves without a token still use the current column.
-- Each API process now defaults to four vector render slots and four separate
-  raster slots, down from ten each. Set `TILE_POOL_MAX_SIZE` to override both.
-  [Check the database budget](RUNBOOK.md#sizing-a-deployment) before scaling.
-  Concurrent requests for the same vector or cluster tile share a render
-  within each API process. Waiting requests recheck access if the dataset
-  changes visibility. Excess requests receive 429 with `Retry-After`.
-  At low zooms, the renderer estimates how many features fall in each tile
-  so it can sort fewer rows in dense areas and keep the same sample.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -59,6 +51,14 @@ and releases use semantic versioning.
   account. Retry after the account change finishes. Bulk registration at
   `POST /api/ingest/register/bulk/` still reports failures per table and keeps
   successful registrations.
+- Each API process now defaults to four vector render slots and four separate
+  raster slots, down from ten each. Set `TILE_POOL_MAX_SIZE` to override both.
+  [Check the database budget](RUNBOOK.md#sizing-a-deployment) before scaling.
+  Concurrent requests for the same vector or cluster tile share a render
+  within each API process. Waiting requests recheck access if the dataset
+  changes visibility. Excess requests receive 429 with `Retry-After`.
+  At low zooms, the renderer estimates how many features fall in each tile
+  so it can sort fewer rows in dense areas and keep the same sample.
 - `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
 
 ### Fixed
@@ -80,11 +80,7 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
-- After a group regains access to a dataset, newly signed vector, cluster and
-  raster tile requests no longer return 403 while cached permissions expire.
-- Vector and cluster tiles, cache seeding and the infrastructure panel honor
-  the tile lifetime in Storage settings. A dataset override takes precedence.
-  Zero bypasses the tile byte cache and sends `Cache-Control: no-store`.
+
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
@@ -123,6 +119,11 @@ and releases use semantic versioning.
 - REST feature links keep the page size, filters and `include_geometry=false`.
   STAC search links preserve invalid IDs. A POST search keeps its request
   body when an ID is empty or contains a comma.
+- After a group regains access to a dataset, newly signed vector, cluster and
+  raster tile requests no longer return 403 while cached permissions expire.
+- Vector and cluster tiles, cache seeding and the infrastructure panel honor
+  the tile lifetime in Storage settings. A dataset override takes precedence.
+  Zero bypasses the tile byte cache and sends `Cache-Control: no-store`.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
