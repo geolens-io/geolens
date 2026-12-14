@@ -3,15 +3,18 @@
 Requires the Docker test database.
 """
 
+import json
 import uuid
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
 from app.modules.catalog.datasets.domain.models import Dataset
+from app.modules.catalog.features.service import get_features, read_features_json
 from app.standards.ogc import router as ogc_router
 from tests.test_ogc_features_filter import _cleanup_table
 from tests.test_ogc_features_sortby import _cataloged
@@ -302,17 +305,54 @@ async def test_repeated_feature_pages_respect_limit_and_cover_each_row_once(
     assert sorted(seen) == ["Alpha", "Beta"]
 
 
+@pytest.mark.parametrize("ids", [(1, 3_000_000_000), (3_000_000_000, 1)])
+async def test_cursor_reuse_across_gid_types(test_db_session, ids):
+    """Two requests can reuse a pooled connection and its prepared FETCH statements."""
+    views = [f"test_gid_{uuid.uuid4().hex[:8]}" for _ in ids]
+    for view, gid in zip(views, ids, strict=True):
+        await test_db_session.execute(
+            text(f"CREATE VIEW data.{view} AS SELECT {gid} AS gid")
+        )
+    await test_db_session.commit()
+    try:
+        async with (
+            db_module.engine.connect() as connection,
+            AsyncSession(connection) as db,
+        ):
+            for view, gid in zip(views, ids, strict=True):
+                async with db.begin():
+                    page = await get_features(
+                        db, view, has_geometry=False, unique_ids=False, ids_only=True
+                    )
+                    assert [row["gid"] for row in page.rows] == [gid]
+                    features = await read_features_json(
+                        db, view, [gid], use_cursor=True
+                    )
+                    assert [json.loads(feature)["id"] for feature in features] == [gid]
+    finally:
+        for view in views:
+            await test_db_session.execute(text(f"DROP VIEW data.{view}"))
+        await test_db_session.commit()
+
+
 @pytest.mark.parametrize("kind", ["VIEW", "MATERIALIZED VIEW"])
 async def test_repeated_wide_features_cross_the_batch_budget_once(
     client: AsyncClient, test_db_session, kind
 ):
     async for dataset in _shared_gid_view(
-        test_db_session, kind, _ROWS[:2], repeats=550_000
+        test_db_session, kind, _ROWS[:2], repeats=1_000_000
     ):
-        data = await _items(client, dataset, limit=2)
+        response = await client.get(
+            f"/collections/{dataset.id}/items", params={"limit": 2}
+        )
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        data = response.json()
         assert data["numberReturned"] == data["numberMatched"] == 2
         assert sorted(_names(data)) == ["Alpha", "Beta"]
-        assert all(len(f["properties"]["details"]) >= 2200000 for f in data["features"])
+        for feature in data["features"]:
+            props = feature["properties"]
+            assert props["details"] == props["name"] * 1_000_000
 
 
 async def test_follow_after_gid_across_repeated_ids(

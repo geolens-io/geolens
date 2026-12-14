@@ -455,16 +455,16 @@ async def lock_if_feature_ids_unique(
     Only a plain or partitioned table can prove uniqueness. None means the
     relation is absent or was replaced after this transaction's snapshot.
     """
+    # quote_table validates the identifier for both lock paths.
     quoted = get_catalog_port().quote_table(table_name)
     if read_only:
-        # A read takes the same lock, including on materialized views and
-        # foreign tables where PostgreSQL refuses LOCK TABLE.
-        # codeql[py/sql-injection] table identifier validated by quote_table
+        # SELECT also locks materialized views and foreign tables that reject LOCK TABLE.
+        # codeql[py/sql-injection]
         await db.execute(text(f"SELECT 1 FROM {quoted} LIMIT 0"))
     else:
         try:
             async with db.begin_nested():
-                # codeql[py/sql-injection] table identifier validated by quote_table
+                # codeql[py/sql-injection]
                 await db.execute(text(f"LOCK TABLE {quoted} IN ACCESS SHARE MODE"))
         except DBAPIError as exc:
             code = sqlstate(exc)
@@ -683,10 +683,7 @@ async def get_features(
     """
     if sort and (not ids_only or after_gid is not None):
         raise TypeError("sort needs ids_only and offset paging")
-    # Pagination integers reach the driver untyped, and FastAPI's
-    # `int` has no upper bound. A value outside int8 can't be encoded at all
-    # — asyncpg raises a bare DBAPIError (SQLSTATE 22000) from its encode
-    # path — so refuse it here, where the message can name the parameter.
+    # Name the offending parameter before asyncpg tries to encode it as int8.
     check_int8_range("limit", limit)
     check_int8_range("offset", offset)
     if after_gid is not None:
@@ -782,7 +779,8 @@ async def get_features(
         page_sql += " OFFSET :offset"
         page_binds["offset"] = offset
     data_sql = f"SELECT {select_cols} {page_sql}"
-    # codeql[py/sql-injection] table from quote_table, sort and filter columns validated, values bound
+    # quote_table and validated sort and filter columns supply the identifiers.
+    # codeql[py/sql-injection]
     stmt = where.bind(text(data_sql), **page_binds, limit=limit + 1)
     result = await db.execute(stmt)
     rows = [dict(row._mapping) for row in result.all()]
@@ -831,7 +829,8 @@ async def _exact_total(
     # An empty page past the end proves nothing about the preceding rows.
     if final_offset is not None and (returned or final_offset == 0):
         return final_offset + returned
-    # codeql[py/sql-injection] table from quote_table, filter columns validated or compiled by CQL2, values bound
+    # The table comes from quote_table and filters bind values to validated columns.
+    # codeql[py/sql-injection]
     stmt = where.bind(text(f"SELECT COUNT(*) FROM {quoted} t {where.sql}"))
     total = await db.scalar(stmt)
     if key is not None:
@@ -927,7 +926,8 @@ async def read_features_json(
             f"(to_jsonb(t.*) - 'gid'{drop_geom})::text AS properties "
             f"FROM {row_source} t ORDER BY gid"
         )
-        # codeql[py/sql-injection] table via quote_table and projected columns quoted, values bound
+        # The projection quotes table and column identifiers. IDs are bound.
+        # codeql[py/sql-injection]
         rows = await db.execute(text(sql).bindparams(gids=list(gids)))
     features = [
         (

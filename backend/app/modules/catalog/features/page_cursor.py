@@ -44,7 +44,7 @@ class FeaturePage(NamedTuple):
 
 def _cursor_name() -> str:
     # FETCH must bind the same tenant reader as DECLARE. The statement hook
-    # recognizes the physical schema in the quoted cursor name.
+    # recognizes the validated physical schema in the quoted cursor name.
     return quote_ident_for_text(
         f"features.{tenant_data_schema(current_tenant_var.get())}"
     )
@@ -54,7 +54,7 @@ async def fetch_batch(db: AsyncSession, count: int) -> list:
     """Fetch exactly one batch, avoiding the driver's 50-row stream prefetch."""
     # FETCH accepts a literal count only. It comes from the batch length.
     sql = f"FETCH FORWARD {int(count)} FROM {_cursor_name()}"
-    # codeql[py/sql-injection] the cursor name uses the validated tenant schema
+    # codeql[py/sql-injection]
     result = await db.execute(text(sql))
     return [(row.gid, row.geometry, row.properties) for row in result]
 
@@ -85,6 +85,10 @@ async def read_page(
         skipped = "count(*) FILTER (WHERE gid <= :after_gid)"
         params = {"after_gid": after_gid}
 
+    # Pooled connections reuse each FETCH statement's binary decoders across
+    # views. Keep gid numeric on the wire even for IDs beyond bigint range.
+    result_gid = "gid::numeric" if stream else "gid"
+
     # Only the requested projection participates in tie breaking. Identical
     # projected rows are interchangeable, including when geometry is omitted.
     sql = f"""
@@ -111,15 +115,16 @@ async def read_page(
                ) AS sizes
         FROM totals
         UNION ALL
-        SELECT position, gid, geometry, properties, NULL, NULL, NULL FROM page
+        SELECT position, {result_gid}, geometry, properties, NULL, NULL, NULL FROM page
         ORDER BY position
     """
     if stream:
         sql = f"DECLARE {_cursor_name()} NO SCROLL CURSOR FOR {sql}"
-    # codeql[py/sql-injection] projected table and columns are quoted by the feature service, filters bound
+    # The feature service quotes the projection identifiers and binds filters.
+    # codeql[py/sql-injection]
     result = await db.execute(where.bind(text(sql), limit=limit, **params))
     if stream:
-        # codeql[py/sql-injection] the cursor name uses the validated tenant schema
+        # codeql[py/sql-injection]
         result = await db.execute(text(f"FETCH NEXT FROM {_cursor_name()}"))
     header = result.fetchone()
     rows = header.sizes or []
