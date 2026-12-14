@@ -739,6 +739,11 @@ wait_for_healthy() {
 # partially-fetched checkout. All function and constant definitions above are
 # parse-only (no side effects), so they are safe to stream.
 main() {
+  # A trailing slash dereferences a symlink and moves the staging path
+  # inside the destination instead of beside it.
+  while [ "$INSTALL_DIR" != / ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
+    INSTALL_DIR="${INSTALL_DIR%/}"
+  done
   say "GeoLens installer"
   say "Repository: $REPO_URL"
   say "Install directory: $INSTALL_DIR"
@@ -813,6 +818,7 @@ main() {
     else
       warn "Mirror has no stable tags. Cloning its default branch for a source build."
     fi
+    mkdir -p "$(dirname "$INSTALL_DIR")" || fail "Cannot create parent directory for $INSTALL_DIR."
     tmp="$(mktemp -d "${INSTALL_DIR}.tmp.XXXXXXXX")" || fail "Cannot stage $INSTALL_DIR."
     if ! fresh_checkout "$tmp"; then
       rm -rf "$tmp"

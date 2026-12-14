@@ -113,7 +113,7 @@ DECOY="$WORK/decoy.git"
 g clone -q --bare "$SRC3" "$DECOY" 2>/dev/null
 
 # Run the real installer non-interactively with the docker shim on PATH.
-# $1 = case name, $2 = repo url, $3 = optional GEOLENS_REF
+# $1 = case name, $2 = repo url, $3 = optional GEOLENS_REF, $4 = optional destination
 run_installer() {
   _name="$1"; _url="$2"; _ref="${3:-}"
   _dir="$WORK/run-$_name"
@@ -123,7 +123,7 @@ run_installer() {
     && umask "${INSTALL_UMASK:-077}" \
     && env "PATH=$SHIM:$PATH" "$_refenv" \
          GEOLENS_REPO_URL="$_url" \
-         GEOLENS_INSTALL_DIR="$_dir/install" \
+         GEOLENS_INSTALL_DIR="${4:-$_dir/install}" \
          GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD=admin \
          sh "$INSTALL_SH" </dev/null > "$_dir/out.txt" 2>&1 )
   echo $? > "$_dir/code.txt"
@@ -324,6 +324,26 @@ if [ ! -e "$WORK/run-main/requests" ] && grep -qx 'source compose -f docker-comp
 else bad "branch install used a release tag"; fi
 
 has_mode() { [ -n "$(find "$1" -prune -perm "$2" -print)" ]; }
+run_installer nested "file://$REMOTE" v9.9.9 apps/geolens
+if [ "$(cat "$WORK/run-nested/code.txt")" = 0 ] && has_mode "$WORK/run-nested/apps" 700 &&
+   has_mode "$WORK/run-nested/apps/geolens/.env" 600; then
+  ok "a nested destination creates missing parents under the caller's mask"
+else bad "nested destination failed or widened permissions"; fi
+
+run_installer trailing "file://$REMOTE" feature-x install///
+if [ "$(cat "$WORK/run-trailing/code.txt")" = 0 ] && [ "$(marker_of trailing)" = FEATURE_X ] &&
+   has_mode "$WORK/run-trailing/install" 700; then
+  ok "a trailing slash still stages the checkout beside its destination"
+else bad "trailing slash broke the install"; fi
+
+mkdir "$WORK/run-symlink"
+ln -s "$WORK/run-branch/install" "$WORK/run-symlink/install"
+run_installer symlink "file://$REMOTE" feature-x install/
+if [ "$(cat "$WORK/run-symlink/code.txt")" != 0 ] &&
+   grep -q 'Refusing a symlink' "$WORK/run-symlink/out.txt"; then
+  ok "a trailing slash cannot disguise a symlink to an existing checkout"
+else bad "installer followed a symlinked destination"; fi
+
 for scenario in official unavailable branch notags; do
   root="$WORK/run-$scenario/install"
   if has_mode "$root" 700 && has_mode "$root/.env" 600 &&
