@@ -43,6 +43,9 @@ and releases use semantic versioning.
   that no longer matches the preview returns 409. The dataset page sends
   the token automatically.
   Direct saves without a token still use the current column.
+- Importing 2D WGS84 points uses less PostgreSQL storage and writes less to
+  the transaction log. Multi-layer S3 imports can now copy a verified upload
+  within the bucket for each dataset's original, saving a worker upload per layer.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission

@@ -22,11 +22,14 @@ Every other operation keeps using the internal endpoint.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 from functools import partial
 from pathlib import Path
 from typing import AsyncIterator, BinaryIO
 
 import boto3
+from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -43,6 +46,34 @@ def _endpoint_url(endpoint: str | None, allow_http: bool) -> str | None:
     if endpoint.startswith(("http://", "https://")):
         return endpoint
     return f"{'http' if allow_http else 'https'}://{endpoint}"
+
+
+def _matches_managed_upload(path: Path, head: dict) -> bool:
+    """Check a server-managed snapshot against the worker's private download."""
+    etag = head.get("ETag")
+    if not etag or path.stat().st_size != head.get("ContentLength"):
+        return False
+    # Prefer S3's SHA-256. Some stores expose only an ETag. Accept that
+    # as a transfer checksum only if it matches the server's managed upload
+    # (including part boundaries), never as an authentication mechanism.
+    checksum = head.get("ChecksumSHA256")
+    expected = checksum or etag.strip('"')
+    digest = hashlib.sha256 if checksum else partial(hashlib.md5, usedforsecurity=False)
+    suffix = ""
+    with path.open("rb") as source:
+        if "-" in expected:
+            size = TransferConfig().multipart_chunksize
+            parts = 0
+            combined = digest()
+            while chunk := source.read(size):
+                combined.update(digest(chunk).digest())
+                parts += 1
+            suffix = f"-{parts}"
+            raw = combined.digest()
+        else:
+            raw = hashlib.file_digest(source, digest).digest()
+    actual = base64.b64encode(raw).decode("ascii") if checksum else raw.hex()
+    return actual + suffix == expected
 
 
 class S3StorageProvider:
@@ -123,7 +154,33 @@ class S3StorageProvider:
 
         return await asyncio.to_thread(_get)
 
-    async def copy(self, src_key: str, dst_key: str) -> None:
+    async def copy_matching_upload(
+        self, src_key: str, dst_key: str, path: Path
+    ) -> bool:
+        """Copy only the revision whose checksum agrees with this local file."""
+
+        def _snapshot():
+            head = self.client.head_object(
+                Bucket=self.bucket, Key=src_key, ChecksumMode="ENABLED"
+            )
+            return head if _matches_managed_upload(path, head) else None
+
+        head = await run_in_thread_draining(_snapshot)
+        if head is None:
+            return False
+        await self.copy(
+            src_key, dst_key, version=head.get("VersionId"), etag=head["ETag"]
+        )
+        return True
+
+    async def copy(
+        self,
+        src_key: str,
+        dst_key: str,
+        *,
+        version: str | None = None,
+        etag: str | None = None,
+    ) -> None:
         """Server-side copy within the bucket.
 
         Uses the managed ``client.copy`` transfer rather than ``copy_object``:
@@ -134,17 +191,27 @@ class S3StorageProvider:
 
         def _copy() -> None:
             try:
+                source = {"Bucket": self.bucket, "Key": src_key}
+                if version:
+                    source["VersionId"] = version
+                # A managed archive must not inherit client-supplied headers.
+                extra = (
+                    {"CopySourceIfMatch": etag, "MetadataDirective": "REPLACE"}
+                    if etag
+                    else {}
+                )
                 self.client.copy(
-                    CopySource={"Bucket": self.bucket, "Key": src_key},
+                    CopySource=source,
                     Bucket=self.bucket,
                     Key=dst_key,
+                    ExtraArgs=extra,
                 )
             except ClientError as e:
                 if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
                     raise FileNotFoundError(src_key) from e
                 raise
 
-        await asyncio.to_thread(_copy)
+        await run_in_thread_draining(_copy)
 
     async def get_range(self, key: str, start: int, length: int) -> bytes:
         """Read at most ``length`` bytes from byte offset ``start``."""

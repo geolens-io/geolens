@@ -42,6 +42,43 @@ def _geom_4326_expr(source_srid: int) -> str:
     return "ST_Force2D(ST_Transform(ST_CurveToLine(geom), 4326))"
 
 
+async def _stage_wgs84_points(session: AsyncSession, tref: str) -> bool:
+    """Fill editable render geometry for a typed 2D WGS84 point table."""
+    has_render = await session.scalar(
+        text(
+            "SELECT EXISTS (SELECT FROM pg_attribute r WHERE r.attrelid = a.attrelid "
+            "AND r.attname = 'geom_4326' AND NOT r.attisdropped) "
+            "FROM pg_attribute a WHERE a.attrelid = to_regclass(:table) "
+            "AND a.attname = 'geom' AND NOT a.attisdropped "
+            "AND postgis_typmod_type(a.atttypmod) = 'Point' "
+            "AND postgis_typmod_srid(a.atttypmod) = 4326"
+        ),
+        {"table": tref},
+    )
+    if has_render is None:
+        return False
+    if has_render:
+        # The x/y builder filled both columns before the Mercator clip.
+        await session.execute(
+            text(
+                # codeql[py/sql-injection] table validated by _qtable in add_4326_column
+                f"UPDATE {tref} SET geom_4326 = geom "
+                "WHERE ST_AsEWKB(geom_4326) IS DISTINCT FROM ST_AsEWKB(geom)"
+            )
+        )
+    else:
+        # codeql[py/sql-injection] table validated by _qtable in add_4326_column
+        await session.execute(text(f"ALTER TABLE {tref} ADD COLUMN geom_4326 geometry"))
+        await session.execute(
+            text(
+                # codeql[py/sql-injection] table validated by _qtable in add_4326_column
+                f"ALTER TABLE {tref} ALTER COLUMN geom_4326 "
+                "TYPE geometry(Geometry, 4326) USING geom"
+            )
+        )
+    return True
+
+
 async def add_4326_column(
     session: AsyncSession,
     table_name: str,
@@ -50,6 +87,7 @@ async def add_4326_column(
     schema: str = "data",
     generated: bool = False,
     fill: bool = True,
+    staging: bool = False,
 ) -> None:
     """Add a geom_4326 column with WGS84 geometry and spatial index.
 
@@ -85,7 +123,8 @@ async def add_4326_column(
     this flag; ingest staging and analysis outputs keep the plain column
     their feature-edit writes expect to update directly. ``fill=False``
     makes the plain path add the column without the full-table UPDATE, for
-    a caller that fills it conditionally itself.
+    a caller that fills it conditionally itself. Staging permits a heap
+    rewrite on a privately loaded WGS84 point table before publication.
     """
     tref = _qtable(table_name, schema=schema)
 
@@ -93,6 +132,10 @@ async def add_4326_column(
     # _geom_4326_expr: the repair path writes the same column and must write
     # it the same way.
     rewrite_expr = _geom_4326_expr(source_srid)
+
+    if staging and source_srid == 4326 and await _stage_wgs84_points(session, tref):
+        await ensure_geom_4326_gist_index(session, table_name, schema=schema)
+        return
 
     write_generated = generated
     if generated:
