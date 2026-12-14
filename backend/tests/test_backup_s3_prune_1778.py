@@ -89,6 +89,9 @@ case "$1 $2" in
         exit "${AWS_STUB_RM_EXIT:-0}"
         ;;
     "s3 cp")
+        if [ "$4" = "-" ] && [ -n "${AWS_STUB_GET_DIR:-}" ]; then
+            exec tar czf - -C "$AWS_STUB_GET_DIR" object.bin
+        fi
         # Test support: records every upload
         # destination so a test can prove a DAILY artifact reached
         # upload_to_s3 even when the WEEKLY copy step that runs before it
@@ -1004,7 +1007,9 @@ def _run_full_cycle(
     bin_dir.mkdir()
     backup_dir = tmp_path / "backups"
     staging_dir = tmp_path / "staging"
-    if not missing_staging:
+    if missing_staging:
+        (tmp_path / "object.bin").write_bytes(b"offsite payload")
+    else:
         staging_dir.mkdir()
         (staging_dir / "object.bin").write_bytes(b"payload")
     if local_marker:
@@ -1053,6 +1058,7 @@ def _run_full_cycle(
             "S3_BUCKET": "test-bucket",
             "S3_ACCESS_KEY_ID": "test-key",
             "S3_SECRET_ACCESS_KEY": "test-secret",
+            "AWS_STUB_GET_DIR": str(tmp_path),
             "AWS_STUB_LS_FILE": str(ls_file),
             "AWS_STUB_DELETED_FILE": str(deleted_file),
             "AWS_STUB_LS_EXIT": "0",

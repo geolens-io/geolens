@@ -2168,6 +2168,8 @@ if args[:2] == ["s3api", "list-objects-v2"]:
     path = root / args[args.index("--prefix") + 1]
     print(json.dumps({"Contents": [{"Key": str(k.relative_to(root))} for k in path.glob("*")]}))
 elif args[:2] == ["s3", "cp"] and args[3] == "-":
+    if args[2].endswith("/" + os.environ.get("DENY_GET", "")):
+        sys.exit("AccessDenied: GetObject")
     with (root / args[2].split("fixture/", 1)[1]).open("rb") as archive:
         shutil.copyfileobj(archive, sys.stdout.buffer)
 elif args[:2] == ["s3", "cp"]:
@@ -2286,7 +2288,61 @@ REPLACE
     rm "$STAGING_DIR/assets/photo"
     NOW=20270110_110000
     if cycle --run-backup; then fail "old acknowledgment allowed a second loss"; fi
+
+    # When only offsite history survives, allow list, upload and deletion while
+    # denying GET for just the newer archive. No catalog marker protects the old set.
+    uncertain_history() (
+        local artifact source="$BACKUP_DIR/daily" old=20270110_020000 newer=20270111_020000
+        export BACKUP_DIR="$WORKDIR/history-$BACKUP_S3_ENABLED-$1" BACKUP_RETENTION_DAILY=2
+        export REMOTE="$BACKUP_DIR/bucket"
+        local tier="$BACKUP_DIR/daily"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        mkdir -p "$tier"
+        cp "$source/"*"$old".* "$tier/"
+        cp "$tier/${LOSS_DB}_$old.dump" "$tier/${LOSS_DB}_$newer.dump"
+        cp "$tier/globals-$old.sql" "$tier/globals-$newer.sql"
+        local archive="$tier/staging-$newer.tar.gz"
+        echo temporary > "$STAGING_DIR/exports/report"
+        tar czf "$archive" -C "$STAGING_DIR" .
+        rm "$STAGING_DIR/exports/report"
+        if [ "$1" = denied ]; then
+            export DENY_GET="staging-$newer.tar.gz"
+        else
+            # Damage the trailer after an ordinary file header.
+            cp "$archive" "$BACKUP_DIR/intact"
+            cp "$tier/staging-$old.tar.gz" "$archive"
+            python3 -c 'import os, sys; p = sys.argv[1]; os.truncate(p, os.path.getsize(p) - 4)' "$archive"
+        fi
+        for NOW in 20270112_020000 20270113_020000; do
+            if cycle --run-backup; then fail "unreadable $1 history passed"; fi
+        done
+        [ ! -e "$BACKUP_DIR/.last-success" ] || fail "unreadable history advanced freshness"
+        for artifact in "$source/"*"$old".*; do
+            cmp "$artifact" "$tier/${artifact##*/}" || fail "$1 history displaced ${artifact##*/}"
+        done
+        [ -s "$archive" ] || fail "unreadable archive was pruned"
+
+        unset DENY_GET
+        if [ "$1" = corrupt ]; then mv "$BACKUP_DIR/intact" "$archive"; fi
+        NOW=20270114_020000
+        if cycle --run-backup; then fail "missing staging passed after history recovered"; fi
+        [ ! -e "$archive" ] || fail "retention did not resume after history recovered"
+        [ -s "$tier/staging-$old.tar.gz" ] || fail "history recovery displaced the usable set"
+        echo restored > "$STAGING_DIR/assets/photo"
+        NOW=20270115_020000
+        cycle --run-backup || fail "restored staging did not recover"
+        rm "$STAGING_DIR/assets/photo"
+        [ ! -e "$tier/staging-$old.tar.gz" ] || fail "old set stayed pinned after recovery"
+    )
+
+    if [ "$1" = true ]; then
+        uncertain_history denied
+        uncertain_history corrupt
+    else
+        uncertain_history corrupt
+    fi
 )
+
 storage_loss_case false
 storage_loss_case true
 echo "      staging loss OK — local and offsite sets survived a restart and rotation."

@@ -81,11 +81,15 @@ section lists the file names and formats.
 If staging previously held files to keep and now has none, the cycle fails.
 The backup service checks older archives for files, including offsite archives
 when uploads are enabled. The backup role needs `s3:GetObject` for those
-archives. If the service cannot read the history, it keeps the last set and
-reports a failure. Retention keeps the latest dump with both globals and a
-staging archive in each local and offsite tier. A newer dump without its files
-can still appear in the listing. Check the timestamps of all three files before
-choosing a restore point.
+archives. If a read fails or an archive is corrupt, the cycle fails and stops
+pruning both local and offsite backups. New dumps can still accumulate. Check
+free space while you restore access or recover the damaged archive. Pruning
+resumes automatically once the service can verify the history.
+
+Retention keeps the latest dump with both globals and a staging archive in
+each local and offsite tier. A newer dump without its files can still appear
+in the listing. Check the timestamps of all three files before choosing a
+restore point.
 
 With `STORAGE_PROVIDER=local`, the dump and the list of expected files share a
 PostgreSQL snapshot. The backup checks the archive for each key the catalog

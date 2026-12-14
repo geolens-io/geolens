@@ -208,7 +208,7 @@ run_backup() {
     # still matches. Hold its last complete set even without a row marker.
     local allow_empty="${BACKUP_DIR}/.allow-empty-staging"
     # The two retention selectors exclude legacy scratch-only archives.
-    local contents="" previous empty_history=""
+    local contents="" previous empty_history="" history_unreadable=0
     if ! contents="$(verify_staging_files "$staging_archive" "$inventory")"; then
         log "ERROR: staging archive could not be verified against the database dump"
         staging_required=1
@@ -227,15 +227,18 @@ run_backup() {
         if [ ! -f "$allow_empty" ]; then
             for previous in "$DAILY_DIR"/staging-*.tar.gz "$WEEKLY_DIR"/staging-*.tar.gz; do
                 [ -f "$previous" ] || continue
-                if [ "$(verify_staging_files "$previous")" = empty ]; then
+                if ! contents="$(verify_staging_files "$previous")"; then
+                    log "ERROR: cannot verify staging history at $previous"
+                    history_unreadable=1
+                elif [ "$contents" = empty ]; then
                     empty_history+=" $previous "
                 else
                     staging_required=1
                 fi
             done
             if [ "$BACKUP_S3_ENABLED" = true ]; then
-                prune_s3_prefix daily "$BACKUP_RETENTION_DAILY" day "$good_ts" check-staging || staging_required=1
-                prune_s3_prefix weekly "$BACKUP_RETENTION_WEEKLY" week "$good_ts" check-staging || staging_required=1
+                prune_s3_prefix daily "$BACKUP_RETENTION_DAILY" day "$good_ts" check-staging || history_unreadable=1
+                prune_s3_prefix weekly "$BACKUP_RETENTION_WEEKLY" week "$good_ts" check-staging || history_unreadable=1
             fi
             if [ "$staging_required" -eq 1 ]; then
                 log "ERROR: expected staging files are missing or could not be checked. Restore the volume or see RUNBOOK.md before allowing empty staging."
@@ -288,6 +291,13 @@ run_backup() {
             log "ERROR: backup S3 upload failed — check S3 credentials and endpoint reachability"
             cycle_failed=1
         fi
+    fi
+
+    # A newer unreadable archive may contain only scratch. Counting it as
+    # complete could evict the last usable set, even on a failed cycle.
+    if [ "$history_unreadable" -eq 1 ]; then
+        log "ERROR: staging history is unreadable. Retention is suspended until it can be verified."
+        return 1
     fi
 
     # Only a cycle whose artifacts all landed may take over: retention would
@@ -569,10 +579,6 @@ if archive:
                     matched = db.execute("DELETE FROM wanted WHERE key=?", (os.fsencode(path),))
                     if matched.rowcount or not scratch(path):
                         durable = True
-                        # History only needs proof of one durable member.
-                        if not inventory:
-                            print("durable")
-                            sys.exit(0)
         # Consume the trailer so a truncated gzip stream fails verification.
         while data.read(65536):
             pass
@@ -942,10 +948,10 @@ prune_s3_prefix() {
         local contents
         for name in "${all_names[@]:-}"; do
             if [[ "$name" =~ ^staging-[0-9]{8}_[0-9]{6}\.tar\.gz$ ]]; then
-                # An early durable match closes the download pipe. Failed
-                # reads also keep the archive, since they cannot prove it empty.
-                if contents="$(aws s3 cp "s3://${S3_BUCKET}/backups/$prefix/$name" - "${aws_args[@]}" 2>/dev/null | verify_staging_files -)" \
-                    && [ "$contents" = empty ]; then
+                if ! contents="$(aws s3 cp "s3://${S3_BUCKET}/backups/$prefix/$name" - "${aws_args[@]}" | verify_staging_files -)"; then
+                    log "ERROR: cannot verify offsite staging history at $prefix/$name"
+                    return 1
+                elif [ "$contents" = empty ]; then
                     empty_history+=" $prefix/$name "
                 else
                     staging_required=1
