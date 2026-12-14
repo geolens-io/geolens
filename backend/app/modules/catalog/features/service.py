@@ -957,13 +957,13 @@ async def read_features_json(
         db, table_name, with_geometry=with_geometry, where_sql=window.sql
     )
     order = "ORDER BY gid" if row_offset is None else ""
-    # codeql[py/sql-injection] table via quote_table, predicate columns validated or compiled by CQL2, values bound
-    stmt = text(
+    sql = (
         f"SELECT gid, {geometry} AS geometry, "
         f"(to_jsonb(t.*) - 'gid'{drop_geom})::text AS properties "
         f"FROM {row_source} t {order}"
     )
-    rows = await db.execute(window.bind(stmt))
+    # codeql[py/sql-injection] table via quote_table, predicate columns validated or compiled by CQL2, values bound
+    rows = await db.execute(window.bind(text(sql)))
     features = [
         (
             gid,
