@@ -149,6 +149,7 @@
   "errors": {
     "unexpected": "Ocurrió un error inesperado",
     "internalFailureReason": "El trabajo falló por un motivo que el servidor no pudo comunicar de forma segura. Pide a un operador que revise el registro del servidor para este trabajo.",
+    "jobFailureAnalysisInputUnreadable": "Ya no se puede leer una de las capas de entrada.",
     "jobFailureAnalysisWorkerShutdown": "El proceso de trabajo se detuvo antes de que terminara este análisis. Vuelve a ejecutarlo.",
     "jobFailureBackfillFailed": "El relleno de embeddings falló. Consulta los registros del servidor para ver los detalles.",
     "jobFailureBackfillNotQueued": "El relleno de embeddings se canceló antes de que pudiera ponerse en cola. No se eliminó nada; inicia el relleno de nuevo.",

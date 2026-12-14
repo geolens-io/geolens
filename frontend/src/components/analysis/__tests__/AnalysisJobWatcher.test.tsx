@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { useJobStatus } from '@/components/import/hooks/use-ingest';
 import { useRefreshSearchWhenQuicklookLands } from '@/components/dataset/hooks/use-quicklook-settled';
 import { ApiError } from '@/api/client';
+import { changeTestLanguage } from '@/test/i18n';
 import type { UserResponse } from '@/types/api';
 
 const navigate = vi.fn();
@@ -88,6 +89,31 @@ describe('AnalysisJobWatcher', () => {
     // invite an identically-named duplicate; the rest of the form survives.
     expect(useAnalysisFormStore.getState().forms['m1']?.outputTitle).toBe('');
     expect(useAnalysisFormStore.getState().forms['m1']?.distance).toBe('500');
+  });
+
+  it.each([
+    ['en', 'input layer is no longer readable'],
+    ['es', 'leer una de las capas de entrada'],
+    ['fr', 'couches d’entrée n’est plus lisible'],
+    ['de', 'Eingabeebene kann nicht mehr gelesen werden'],
+    ['zh', '无法再读取其中一个输入图层'],
+  ] as const)('shows the unreadable input failure in %s', async (language, message) => {
+    await changeTestLanguage(language);
+    try {
+      useAnalysisJobStore.setState({ job: { jobId: 'j1', title: 'Walkshed', mapId: 'm1' } });
+      mockJob({
+        status: 'failed',
+        dataset_id: null,
+        error_code: 'analysis_input_unreadable',
+        error_message: 'Server fallback',
+      });
+      renderWatcher();
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(message), expect.anything()),
+      );
+    } finally {
+      await changeTestLanguage('en');
+    }
   });
 
   it('a FAILED job keeps the remembered title for the retry', async () => {

@@ -308,6 +308,7 @@
   "errors": {
     "unexpected": "发生意外错误",
     "internalFailureReason": "该任务失败的原因服务器无法安全报告。请让运维人员检查此任务的服务器日志。",
+    "jobFailureAnalysisInputUnreadable": "无法再读取其中一个输入图层。",
     "jobFailureAnalysisWorkerShutdown": "工作进程在此分析完成前已关闭。请重新运行。",
     "jobFailureBackfillFailed": "嵌入回填失败。详情请查看服务器日志。",
     "jobFailureBackfillNotQueued": "嵌入回填在排队前已被取消。未删除任何内容；请重新开始回填。",

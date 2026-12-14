@@ -78,6 +78,9 @@ _POLYGONAL = {"POLYGON", "MULTIPOLYGON"}
 # mirroring MASK_OPERATIONS in catalog/datasets/domain/schemas.py: processing/
 # must not import app.modules.catalog. intersect takes a layer only.
 _DRAWN_MASK_OPERATIONS = ("clip", "select_by_location")
+_UNREADABLE_INPUT = FixedReason(
+    "An input layer is no longer readable.", code="analysis_input_unreadable"
+)
 
 
 # Read the operator budget at execution time.
@@ -937,12 +940,9 @@ async def _pin_inputs(session: AsyncSession, *refs: str | None) -> None:
         try:
             await session.execute(text(f"SELECT * FROM {ref} LIMIT 0"))  # noqa: S608
         except SQLAlchemyError as exc:
-            if getattr(getattr(exc, "orig", None), "sqlstate", None) in {
-                "42P01",
-                "42501",
-                "55000",
-            }:
-                raise ValueError("An input layer is no longer readable.") from exc
+            sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+            if sqlstate in {"42P01", "42501", "55000"}:
+                raise ValueError(_UNREADABLE_INPUT) from exc
             raise
 
 
@@ -958,7 +958,7 @@ async def _list_carry_columns(
     """
     columns = await relation_column_types(session, schema, table_name)
     if not columns:
-        raise ValueError("An input layer is no longer readable.")
+        raise ValueError(_UNREADABLE_INPUT)
     return [name for name in columns if name not in {"gid", "geom", "geom_4326"}]
 
 

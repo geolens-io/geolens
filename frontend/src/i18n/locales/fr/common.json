@@ -149,6 +149,7 @@
   "errors": {
     "unexpected": "Une erreur inattendue s'est produite",
     "internalFailureReason": "La tâche a échoué pour une raison que le serveur n'a pas pu signaler en toute sécurité. Demandez à un opérateur de consulter le journal du serveur pour cette tâche.",
+    "jobFailureAnalysisInputUnreadable": "Une des couches d’entrée n’est plus lisible.",
     "jobFailureAnalysisWorkerShutdown": "Le processus de travail s'est arrêté avant la fin de cette analyse. Relancez-la.",
     "jobFailureBackfillFailed": "Le remplissage des embeddings a échoué. Consultez les journaux du serveur pour plus de détails.",
     "jobFailureBackfillNotQueued": "Le remplissage des embeddings a été annulé avant d'être mis en file d'attente. Rien n'a été supprimé ; relancez le remplissage.",

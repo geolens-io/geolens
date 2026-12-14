@@ -115,3 +115,5 @@ async def test_changed_materialized_view_fails_job(
     assert job.status == "failed"
     assert expected in job.error_message
     assert job.dataset_id is None
+    if change == "DROP":
+        assert job.error_code == "analysis_input_unreadable"
