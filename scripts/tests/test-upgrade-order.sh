@@ -95,7 +95,12 @@ if [ "$1" = "compose" ]; then
   case "$1" in
     version) exit 0 ;;
     stop)    echo "stop_app" >> "$LOG"; [ "$STOP_MODE" = "fail" ] && exit 1; exit 0 ;;
-    pull)    echo "pull" >> "$LOG"; exit 0 ;;
+    pull)
+      echo "pull" >> "$LOG"
+      if [ "$MIGRATE_MODE" = interrupted-pull ]; then
+        kill -TERM "$PPID"
+      fi
+      exit 0 ;;
     build)   echo "db_build" >> "$LOG"; exit 0 ;;
     exec)
       case "$*" in
@@ -190,12 +195,8 @@ if [ "$1" = "compose" ]; then
           # A one-off `compose run` container is listed first and must be skipped.
           case "$*" in *worker*) echo "cid-oneoffworker"; echo "cid-runworker" ;; *) echo "cid-oneoffapi"; echo "cid-runapi" ;; esac
           exit 0 ;;
-        *--format*)
-          echo 'migrate|exited||0|False'
-          for svc in db api worker frontend backup; do
-            row=$(printf '%s\n' "${DOCKER_PS_STATUS:-}" | grep "^$svc|" || true)
-            echo "${row:-$svc|running|healthy|0|False}"
-          done
+        "ps -aq")
+          printf '%s\n' cid-migrate cid-db cid-api cid-worker cid-frontend cid-backup
           exit 0 ;;
         *" -q "*)
           for a in "$@"; do svc="$a"; done
@@ -269,6 +270,13 @@ if [ "$1" = "inspect" ]; then
   # errors on a nil Healthcheck and prints nothing to stdout. A non-timestamp
   # DOCKER_STARTED_<svc> models an unparseable StartedAt (also fail-open).
   case "$*" in
+    *com.docker.compose.service*)
+      echo 'migrate|exited||0|False'
+      for svc in db api worker frontend backup; do
+        row=$(printf '%s\n' "${DOCKER_PS_STATUS:-}" | grep "^$svc|" || true)
+        echo "${row:-$svc|running|healthy|0|False}"
+      done
+      exit 0 ;;
     *oneoff*)
       for a in "$@"; do cid="$a"; done
       case "$cid" in cid-oneoff*) echo True ;; *) echo False ;; esac; exit 0 ;;
@@ -622,6 +630,16 @@ if grep -q '^fetch$' "$WORK/git.log" 2>/dev/null && grep -q '^checkout$' "$WORK/
   ok "release files are fetched + checked out from the target tag before the pull"
 else
   bad "release-file sync did not run (git.log: $(tr '\n' ',' < "$WORK/git.log" 2>/dev/null))"
+fi
+
+seed_prod_env
+run_upgrade interrupted-pull 1.2.4
+if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of pull)" ] \
+   && [ -z "$(pos_of stop_app)$(pos_of migrate_up)$(pos_of restore_app)" ] \
+   && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ] && grep -qx 'GEOLENS_VERSION=1.2.3' "$FAKE/.env"; then
+  ok "TERM during pull releases the lock and leaves the running release alone"
+else
+  bad "TERM during pull did not abort cleanly (exit=$(cat "$WORK/code.txt"))"
 fi
 
 # ============================================================================
@@ -2280,7 +2298,7 @@ else
 fi
 
 # The `remaining` table is a snapshot — a probe can
-# complete between that `compose ps` and the per-service inspect and flip
+# complete between the stack snapshot and the per-service inspect and flip
 # the container out of `starting`. The tolerance math must yield to the LIVE
 # status read in the same inspect.
 #

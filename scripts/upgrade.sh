@@ -590,6 +590,7 @@ cleanup_upgrade() {
   fi
 }
 trap cleanup_upgrade EXIT
+trap 'exit 1' HUP INT TERM
 
 # The record is data, never shell input. Check the whole identity before a
 # retry can use a file from another release, project or database.
@@ -1103,7 +1104,6 @@ rollback_trap() {
   cleanup_upgrade
 }
 trap rollback_trap EXIT
-trap 'exit 1' HUP INT TERM
 
 # The release's db/postgresql.conf needs the container recreated, not
 # restarted or reloaded: `git checkout` writes a new inode and a single-file

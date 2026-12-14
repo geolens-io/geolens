@@ -20,7 +20,8 @@ case "$*" in
     [ "${UNREADY:-}" != "$writer" ] || exit 1 ;;
   *" config") echo "name: fixture" ;;
   *" config --services") printf '%s\n' db migrate api worker frontend titiler backup valkey ;;
-  *" ps --all --format "*)
+  *" ps -aq") printf '%s\n' cid-migrate cid-db cid-api cid-worker cid-frontend cid-titiler cid-backup cid-valkey ;;
+  inspect*"com.docker.compose.service"*)
     echo 'migrate|exited||0|False'
     for svc in db api worker frontend titiler backup valkey; do
       echo "$svc|running|healthy|0|False"

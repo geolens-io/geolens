@@ -1815,10 +1815,23 @@ iso_to_epoch() {
 # config --services accounts for active profiles. Include stopped containers
 # but ignore one-off `compose run` jobs that share the service label.
 pending_services() {
-  _rows=$(compose ps --all --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}|{{.Label "com.docker.compose.oneoff"}}') || {
+  # Older Compose v2 releases reject custom ps templates.
+  _ids=$(compose ps -aq) || {
     warn "Could not enumerate Compose containers."
     return 1
   }
+  _rows=""
+  if [ -n "$_ids" ]; then
+    _rows=$(
+      set -f
+      # shellcheck disable=SC2086 # Pass each container ID as a separate argument.
+      docker inspect --type container --format \
+        '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|{{with .State.Health}}{{.Status}}{{end}}|{{.State.ExitCode}}|{{index .Config.Labels "com.docker.compose.oneoff"}}' -- $_ids
+    ) || {
+      warn "Could not inspect Compose containers."
+      return 1
+    }
+  fi
   printf '%s\n' "$_rows" | SERVICES="$1" awk -F'|' '
     BEGIN {
       n = split(ENVIRON["SERVICES"], names, "\n")
@@ -1856,7 +1869,7 @@ pending_services() {
 # every verdict Docker could still be working on and fails the wait. The
 # tolerance math applies only while the live .State.Health.Status (read in the
 # same inspect) still says `starting`; a container that flipped to (un)healthy
-# between the compose ps snapshot and the inspect is judged by that verdict.
+# between the stack snapshot and the live check is judged by that verdict.
 # Anything (unhealthy), restarting, or exited non-zero fails; an unreadable
 # healthcheck config, StartedAt, or live status fails open (treated as
 # converging), matching this script's other best-effort probes.
@@ -1926,7 +1939,7 @@ wait_for_healthy() {
     # healthcheck config.
     #
     # The `remaining` table is a snapshot: a probe can complete between
-    # that `compose ps` and this inspect and flip the container out of
+    # that snapshot and the live check and flip the container out of
     # `starting`. Read the live .State.Health.Status in the same inspect
     # and apply the tolerance math only while it still says `starting`: a
     # flip to `unhealthy` fails the service outright (Docker has ruled;

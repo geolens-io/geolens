@@ -532,10 +532,23 @@ sys.exit(conn.getresponse().status != 200)
 # config --services accounts for active profiles. Include stopped containers
 # but ignore one-off `compose run` jobs that share the service label.
 pending_services() {
-  _rows=$(compose ps --all --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}|{{.Label "com.docker.compose.oneoff"}}') || {
+  # Older Compose v2 releases reject custom ps templates.
+  _ids=$(compose ps -aq) || {
     warn "Could not enumerate Compose containers."
     return 1
   }
+  _rows=""
+  if [ -n "$_ids" ]; then
+    _rows=$(
+      set -f
+      # shellcheck disable=SC2086 # Pass each container ID as a separate argument.
+      docker inspect --type container --format \
+        '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|{{with .State.Health}}{{.Status}}{{end}}|{{.State.ExitCode}}|{{index .Config.Labels "com.docker.compose.oneoff"}}' -- $_ids
+    ) || {
+      warn "Could not inspect Compose containers."
+      return 1
+    }
+  fi
   printf '%s\n' "$_rows" | SERVICES="$1" awk -F'|' '
     BEGIN {
       n = split(ENVIRON["SERVICES"], names, "\n")
