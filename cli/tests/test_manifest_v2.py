@@ -1124,6 +1124,93 @@ def test_deferred_retry_neither_replaces_nor_echoes_an_existing_share(
     assert json.loads(result.stdout)["maps"][0] == published
 
 
+@pytest.mark.parametrize("json_mode", [False, True])
+@pytest.mark.parametrize(
+    "bad_fields",
+    [
+        {"action": []},
+        {"action": None},
+        {"action": "unknown"},
+        {"groups": 1},
+        {"groups": [None]},
+        {"removed_layers": True},
+        {"removed_layers": ["invalid"]},
+        {"messages": {}},
+        {"messages": [None]},
+        {"links": ["invalid"]},
+    ],
+)
+def test_malformed_deferred_map_preserves_accepted_and_retry_links(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, json_mode, bad_fields
+):
+    document = _document_with_map()
+    document["maps"].append({**document["maps"][0], "key": "another"})
+    path = _write_manifest(tmp_path, document)
+    published = {**MAP_RESULT, "map_key": "published", "visibility": "public"}
+    deferred = {**A052_MAP, "map_key": "another"}
+    first = _response(maps=[published, A052_MAP, deferred])
+    retry_share = "https://geo.example/s/retried"
+    sibling = {**FINAL_MAP, "map_key": "another", "links": {"share": retry_share}}
+    recovered = "https://geo.example/s/recovered"
+    malformed = {
+        **FINAL_MAP,
+        "links": {"share": recovered},
+        "messages": [
+            {**MAP_RESULT["messages"][0], "message": published["links"]["share"]}
+        ],
+        **bad_fields,
+    }
+    second = {**SECOND, "maps": [malformed, sibling]}
+    _, posted = _wait_setup(monkeypatch, [first, second])
+
+    args = ["apply", "--wait", str(path)]
+    result = runner.invoke(app, ["--json", *args] if json_mode else args)
+
+    assert result.exit_code == 5
+    assert len(posted) == 2 and posted[1]["datasets"] == []
+    assert len(uploads) == 1
+    assert str(JOB_ID) in result.stdout
+    for link in (published["links"]["share"], retry_share):
+        assert result.stdout.count(link) == 1
+        assert link not in result.stderr
+    if "links" not in bad_fields:
+        assert result.stdout.count(recovered) == 1
+        assert recovered not in result.stderr
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["accepted"] and not report["ok"]
+        assert report["exit_code"] == 5
+        assert report["error"] == "Server error"
+        assert report["failed_stage"] == "deferred_maps"
+        assert report["results"][0]["final_status"] == "complete"
+        assert report["maps"][0] == published
+        assert report["maps"][1]["messages"] == A052_MAP["messages"]
+        assert report["maps"][1]["not_retried"].startswith("retry failed")
+        assert report["maps"][2] == sibling
+    else:
+        assert "Server error during deferred map retry" in result.stdout
+        assert "A052" in result.stdout
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_duplicate_retry_result_cannot_overwrite_a_share(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, reverse
+):
+    maps = [FINAL_MAP, {"map_key": "overview", "action": "skip"}]
+    if reverse:
+        maps.reverse()
+    _wait_setup(monkeypatch, [_response(maps=[A052_MAP]), {**SECOND, "maps": maps}])
+    path = _write_manifest(tmp_path, _document_with_map())
+
+    result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
+
+    assert result.exit_code == 5
+    report = json.loads(result.stdout)
+    assert report["failed_stage"] == "deferred_maps"
+    assert result.stdout.count(FINAL_MAP["links"]["share"]) == 1
+    assert FINAL_MAP["links"]["share"] not in result.stderr
+
+
 def test_a_failed_retry_keeps_the_first_results_cleans_up_and_exits_with_its_code(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
 ) -> None:

@@ -539,6 +539,55 @@ def _entry_succeeded(result: Mapping[str, Any]) -> bool:
     return result.get("action") == "skip"
 
 
+def _valid_retry_map(item: Mapping[str, Any]) -> bool:
+    if item.get("action") not in _MAP_COUNT_KEYS:
+        return False
+    for field, kind in (
+        ("groups", str),
+        ("messages", Mapping),
+        ("removed_layers", Mapping),
+    ):
+        values = item.get(field, [])
+        if not isinstance(values, list) or not all(isinstance(v, kind) for v in values):
+            return False
+    links = item.get("links")
+    return links is None or (
+        isinstance(links, Mapping)
+        and all(value is None or isinstance(value, str) for value in links.values())
+    )
+
+
+def _recover_retry_links(item: Mapping[str, Any]) -> dict[str, str]:
+    """A malformed result may still contain a share link we can't fetch again."""
+    links = item.get("links")
+    if not isinstance(links, Mapping):
+        return {}
+    return {
+        name: links[name]
+        for name in ("viewer", "share", "embed")
+        if isinstance(links.get(name), str) and links[name]
+    }
+
+
+def _retry_map_results(
+    response: Mapping[str, Any], requested: set[str]
+) -> tuple[dict[str, Mapping[str, Any]], dict[str, str]]:
+    results: dict[str, Mapping[str, Any]] = {}
+    reasons = dict.fromkeys(requested, "retry failed: missing or invalid map result")
+    for item in _map_results(response):
+        key = item.get("map_key")
+        if not isinstance(key, str) or key not in requested:
+            continue
+        if key in results:
+            reasons[key] = "retry failed: duplicate map result"
+            if "share" in _recover_retry_links(results[key]):
+                continue
+        elif _valid_retry_map(item):
+            del reasons[key]
+        results[key] = item
+    return results, reasons
+
+
 def retry_deferred_maps(
     client: Any,
     document: Mapping[str, Any],
@@ -551,9 +600,9 @@ def retry_deferred_maps(
     The maps are sent only when every dataset entry in this run completed;
     otherwise each keeps its A052 result with a ``not_retried`` reason. The request has the
     document's request-level fields, no datasets and only those maps, so nothing
-    is uploaded or queued again. Returns the merged response and an exit code,
-    nonzero when the second request failed, in which case the first apply's
-    results stand and the maps carry the failure as ``not_retried``.
+    is uploaded or queued again. Returns the merged response and an exit code.
+    A failed request or malformed result sets a nonzero exit code. Affected maps
+    retain their A052 result with a ``not_retried`` reason and any recovered links.
     """
     merged = dict(response)
     results = [r for r in response.get("results") or [] if isinstance(r, Mapping)]
@@ -583,23 +632,15 @@ def retry_deferred_maps(
         request.update(datasets=[], maps=copy.deepcopy(to_send), dry_run=False)
         try:
             again = post_manifest_apply(client, request, timeout=timeout)
-            final = {
-                str(m.get("map_key")): m
-                for m in _map_results(again)
-                if str(m.get("map_key")) in keys
-            }
-            if any(m["key"] not in final for m in to_send):
+            final, reasons = _retry_map_results(again, {m["key"] for m in to_send})
+            if reasons:
                 failure = EXIT_SERVER
         except (ManifestApplyRequestError, ManifestApplyTimeout, typer.Exit) as exc:
             failure = int(exc.exit_code or EXIT_GENERIC)
-        if failure:
             # Server error text can echo a link from the accepted report.
-            reasons.update(
-                {
-                    str(m["key"]): "retry failed: the request did not complete"
-                    for m in to_send
-                }
-            )
+            reasons = {
+                m["key"]: "retry failed: the request did not complete" for m in to_send
+            }
     merged["maps"] = [
         _with_retry_outcome(m, final, reasons) for m in response.get("maps") or []
     ]
@@ -612,11 +653,13 @@ def _with_retry_outcome(
     if not isinstance(item, Mapping):
         return item
     key = str(item.get("map_key"))
-    if key in final:
-        return final[key]
-    if key in reasons:
-        return {**item, "not_retried": reasons[key]}
-    return item
+    if key not in reasons:
+        return final.get(key, item)
+
+    fallback = {**item, "not_retried": reasons[key]}
+    if recovered := _recover_retry_links(final.get(key, {})):
+        fallback["links"] = recovered
+    return fallback
 
 
 def wait_for_apply_jobs(
