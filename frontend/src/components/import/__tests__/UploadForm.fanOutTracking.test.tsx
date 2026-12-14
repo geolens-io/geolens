@@ -69,6 +69,7 @@ it.each(['complete', 'failed'])('replaces dispatch uncertainty with the child’
   expect(failure).not.toHaveTextContent('roads');
   expect(screen.queryByText(/awaiting confirmation|dispatch_unconfirmed|queue_unavailable/i)).not.toBeInTheDocument();
   if (status === 'complete') {
+    expect(screen.getByRole('heading', { name: '1 dataset added · 1 failed or cancelled' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'city: roads' })).toHaveAttribute('href', '/datasets/roads-id');
   } else {
     expect(screen.getByText('city: roads')).toBeInTheDocument();

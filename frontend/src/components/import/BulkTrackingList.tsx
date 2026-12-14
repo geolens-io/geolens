@@ -152,7 +152,10 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
               {failedCount > 0 ? <AlertCircle className="size-6" /> : <CheckCircle2 className="size-6" />}
             </div>
             <h2 className="mb-1.5 text-xl font-medium tracking-tight">
-              {failedCount > 0 ? t('complete.partialTitle', { completed: completedEntries.length, failed: failedCount }) : t('complete.heroTitle', {
+              {failedCount > 0 ? t('complete.partialTitle', {
+                completed: t('complete.partialAdded', { count: completedEntries.length }),
+                failed: t('complete.partialFailed', { count: failedCount }),
+              }) : t('complete.heroTitle', {
                 count: completedEntries.length,
                 defaultValue: `${completedEntries.length} ${completedEntries.length === 1 ? 'dataset' : 'datasets'} added to the catalog`,
               })}
