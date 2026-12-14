@@ -1,9 +1,10 @@
 import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils';
+import { listCollections } from '@/api/collections';
 import { CollectionsPage } from '@/pages/CollectionsPage';
 import { useCollections } from '@/components/collections/hooks/use-collections';
 import { useAuthStore } from '@/stores/auth-store';
-import type { UserResponse } from '@/types/api';
+import type { CollectionListResponse, UserResponse } from '@/types/api';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -13,6 +14,10 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/components/collections/hooks/use-collections', () => ({
   useCollections: vi.fn(),
+}));
+
+vi.mock('@/api/collections', () => ({
+  listCollections: vi.fn(),
 }));
 
 vi.mock('@/hooks/use-debounce', () => ({
@@ -117,6 +122,44 @@ describe('CollectionsPage', () => {
     expect(mockUseCollections).toHaveBeenLastCalledWith(0, 20, expect.objectContaining({ search: 'Oldest' }));
     expect(screen.getByText('Oldest')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'pagination.next' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Next focused while an uncached page loads', async () => {
+    const user = userEvent.setup();
+    const collection = mockUseCollections().data!.collections[0];
+    const { useCollections: actualUseCollections } =
+      await vi.importActual<typeof import('@/components/collections/hooks/use-collections')>(
+        '@/components/collections/hooks/use-collections',
+      );
+    mockUseCollections.mockImplementation(actualUseCollections);
+
+    const page = (name: string) => ({ collections: [{ ...collection, name }], total: 41 });
+    let resolveSecondPage!: (value: CollectionListResponse) => void;
+    const secondPage = new Promise<CollectionListResponse>((resolve) => {
+      resolveSecondPage = resolve;
+    });
+    vi.mocked(listCollections)
+      .mockResolvedValueOnce(page('Transit'))
+      .mockReturnValueOnce(secondPage)
+      .mockResolvedValueOnce(page('Trails'));
+
+    render(<CollectionsPage />, { route: '/collections' });
+    await screen.findByText('Transit');
+    const next = screen.getByRole('button', { name: 'pagination.next' });
+    act(() => next.focus());
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findAllByText('loading')).toHaveLength(4);
+    expect(screen.queryByText('Transit')).not.toBeInTheDocument();
+    expect(next).toHaveFocus();
+
+    await act(async () => resolveSecondPage(page('Rivers')));
+    await screen.findByText('Rivers');
+    expect(next).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText('Trails')).toBeInTheDocument();
+    expect(next).toBeDisabled();
   });
 
   it('re-announces when a second search also matches nothing', async () => {

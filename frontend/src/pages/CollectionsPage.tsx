@@ -38,7 +38,8 @@ export function CollectionsPage() {
     sort_by: sortBy,
     sort_dir: sortBy === 'name' ? 'asc' : 'desc',
   });
-  const loading = isLoading || isPlaceholderData || searchQuery !== search;
+  const searchPending = searchQuery !== search;
+  const loading = isLoading || isPlaceholderData || searchPending;
   const empty = data?.total === 0 && !search && !loading;
   const isEditor = useAuthStore((s) => s.isEditor());
   const handlePageChange = useCallback((newOffset: number) => setSkip(newOffset), []);
@@ -138,8 +139,7 @@ export function CollectionsPage() {
         </div>
       )}
 
-      {/* Pagination */}
-      {!loading && data && data.total > PAGE_SIZE && (
+      {!searchPending && data && data.total > PAGE_SIZE && (
         <Pagination
           total={data.total}
           offset={skip}

@@ -24,6 +24,7 @@ import {
   getCollectionDatasets,
   createCollection,
   deleteCollection,
+  type CollectionFilters,
 } from '@/api/collections';
 
 const mockListCollections = vi.mocked(listCollections);
@@ -73,6 +74,26 @@ describe('useCollections', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockListCollections).toHaveBeenCalledWith({ skip: 10, limit: 25 });
   });
+
+  it.each<CollectionFilters>([{ search: 'Rivers' }, { sort_dir: 'desc' }])(
+    'does not reuse a previous total when filters change to %o',
+    async (change) => {
+      const initialFilters: CollectionFilters = { search: 'Transit', sort_by: 'name', sort_dir: 'asc' };
+      mockListCollections
+        .mockResolvedValueOnce({ collections: [], total: 41 })
+        .mockImplementationOnce(() => new Promise(() => {}));
+      const { result, rerender } = renderHook(
+        (filters: CollectionFilters) => useCollections(0, 20, filters),
+        { initialProps: initialFilters },
+      );
+      await waitFor(() => expect(result.current.data?.total).toBe(41));
+
+      rerender({ ...initialFilters, ...change });
+
+      expect(result.current.isLoading).toBe(true);
+      expect(result.current.data).toBeUndefined();
+    },
+  );
 });
 
 describe('useCollection', () => {
