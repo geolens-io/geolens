@@ -43,8 +43,8 @@ and releases use semantic versioning.
 
 - A missing or emptied staging volume can no longer displace the last backup
   with files. Backups also fail if the archive lacks a local file the catalog
-  references. The [runbook](RUNBOOK.md#what-each-backup-cycle-captures) covers
-  intentional moves to external storage.
+  references. They keep the remaining files in a partial archive for
+  [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
 

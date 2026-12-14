@@ -127,7 +127,8 @@ run_backup() {
     rm -f "${DAILY_DIR}"/*.dump.tmp.partial "${DAILY_DIR}"/*.dump.keys.tmp \
         "${DAILY_DIR}"/*.dump.tmp "${DAILY_DIR}"/globals-*.sql.tmp \
         "${WEEKLY_DIR}"/globals-*.sql.tmp "${WEEKLY_DIR}"/*.dump.tmp \
-        "${DAILY_DIR}"/staging-*.tar.gz.tmp "${WEEKLY_DIR}"/staging-*.tar.gz.tmp
+        "${DAILY_DIR}"/staging-*.tar.gz.tmp "${WEEKLY_DIR}"/staging-*.tar.gz.tmp \
+        "${DAILY_DIR}"/partial-staging-*.tar.gz.tmp "${WEEKLY_DIR}"/partial-staging-*.tar.gz.tmp
 
     log "Starting backup: ${filename}"
 
@@ -190,39 +191,39 @@ run_backup() {
         fi
     fi
 
-    # Archive the object-storage staging volume alongside the dump, named
-    # with the same timestamp so restore can pair them.
-    #
-    # A fatal tar failure marks the cycle failed (like the S3 path below)
-    # rather than returning early: retention pruning below must always
-    # run, and `|| cycle_failed=1` keeps `set -e` from aborting on the
-    # non-zero command substitution. The cycle then exits non-zero and
-    # `.last-success` is never touched, so the healthcheck sees the missed
-    # staging archive. cycle_failed is declared near the top of this
-    # function and must not be re-declared `local` here, which would reset
-    # any failure the verification or weekly-copy steps already recorded.
-    local staging_archive=""
-    staging_archive="$(backup_staging "$timestamp")" || cycle_failed=1
+    # A crash before the inventory check must never leave an unverified
+    # archive under a name that restore or retention treats as complete.
+    local archive="" verified_archive="$DAILY_DIR/staging-$timestamp.tar.gz"
+    archive="$(backup_staging "$timestamp" partial-staging)" || cycle_failed=1
 
     # A previously populated mount can disappear while the catalog sample
     # still matches. Hold its last complete set even without a row marker.
     local allow_empty="${BACKUP_DIR}/.allow-empty-staging"
     # The two retention selectors exclude legacy scratch-only archives.
     local contents="" previous empty_history="" history_unreadable=0
-    if ! contents="$(verify_staging_files "$staging_archive" "$inventory")"; then
+    if ! contents="$(verify_staging_files "$archive" "$inventory")"; then
         log "ERROR: staging archive could not be verified against the database dump"
+        if [ -n "$archive" ]; then
+            log "Keeping $archive for individual file recovery"
+        fi
         staging_required=1
         cycle_failed=1
     fi
     rm -f "$inventory"
     if [ "$contents" = durable ]; then
         staging_required=1
-        rm -f "$allow_empty" || cycle_failed=1
+        if mv "$archive" "$verified_archive"; then
+            archive="$verified_archive"
+            log "Verified staging archive: $(basename "$archive")"
+            rm -f "$allow_empty" || cycle_failed=1
+        else
+            log "ERROR: could not publish $verified_archive"
+            cycle_failed=1
+        fi
     else
-        # An export or a scratch file cannot make a cycle complete.
-        if [ -n "$staging_archive" ]; then
-            rm -f "$staging_archive" "${WEEKLY_DIR}/staging-${timestamp}.tar.gz"
-            staging_archive=""
+        if [ "$contents" = empty ] && [ -n "$archive" ]; then
+            rm -f "$archive" || cycle_failed=1
+            archive=""
         fi
         if [ ! -f "$allow_empty" ]; then
             for previous in "$DAILY_DIR"/staging-*.tar.gz "$WEEKLY_DIR"/staging-*.tar.gz; do
@@ -247,6 +248,17 @@ run_backup() {
         fi
     fi
 
+    # Copy only after choosing a final name. Even if this fails the daily
+    # archive is still available for both offsite uploads.
+    if [ -n "$archive" ] && [ "$CYCLE_IS_WEEKLY" -eq 1 ]; then
+        if ! publish_weekly_copy "$archive"; then
+            log "ERROR: could not write the weekly object-storage copy to ${WEEKLY_DIR}"
+            cycle_failed=1
+        else
+            log "Weekly object-storage copy saved: $(basename "$archive")"
+        fi
+    fi
+
     # Cluster globals (roles, their passwords, cluster-wide grants)
     # alongside the dump. A database-only pg_dump cannot restore them, so
     # without this artifact the fresh-cluster path in RUNBOOK § 2 has no
@@ -267,8 +279,8 @@ run_backup() {
         if [ "$dump_ok" -eq 1 ]; then
             upload_to_s3 "$filepath" "daily/${filename}" || upload_failed=1
         fi
-        if [ -n "$staging_archive" ]; then
-            upload_to_s3 "$staging_archive" "daily/$(basename "$staging_archive")" || upload_failed=1
+        if [ -n "$archive" ]; then
+            upload_to_s3 "$archive" "daily/$(basename "$archive")" || upload_failed=1
         fi
         # The globals dump goes offsite with the dump it pairs with: an operator
         # rebuilding on a fresh cluster is doing so precisely because the local
@@ -280,8 +292,8 @@ run_backup() {
             if [ "$dump_ok" -eq 1 ]; then
                 upload_to_s3 "$filepath" "weekly/${filename}" || upload_failed=1
             fi
-            if [ -n "$staging_archive" ]; then
-                upload_to_s3 "$staging_archive" "weekly/$(basename "$staging_archive")" || upload_failed=1
+            if [ -n "$archive" ]; then
+                upload_to_s3 "$archive" "weekly/$(basename "$archive")" || upload_failed=1
             fi
             if [ -n "$globals_dump" ]; then
                 upload_to_s3 "$globals_dump" "weekly/$(basename "$globals_dump")" || upload_failed=1
@@ -424,15 +436,11 @@ publish_weekly_copy() {
     return 1
 }
 
-# Object-storage (upload_staging) archive: tars the read-only /staging mount
-# into staging-<timestamp>.tar.gz next to the dump. Prints the archive path on
-# stdout (consumed by run_backup); all human logging goes to stderr so it
-# never contaminates that path. Skips cleanly when the staging mount is absent
-# or empty so a fresh install (no uploads yet) still produces a valid DB-only
-# backup cycle.
+# Print the readable archive path, or nothing for an absent or empty mount.
+# The caller chooses the prefix pending verification against the dump.
 backup_staging() {
     local timestamp="$1"
-    local archive="${DAILY_DIR}/staging-${timestamp}.tar.gz"
+    local archive="${DAILY_DIR}/${2:-staging}-${timestamp}.tar.gz"
 
     if [ ! -d "$STAGING_DIR" ]; then
         log "Staging dir ${STAGING_DIR} not mounted — skipping object-storage archive" >&2
@@ -490,28 +498,8 @@ backup_staging() {
     fi
     local size
     size="$(du -h "$archive" | cut -f1)"
-    log "Object-storage archive complete: $(basename "$archive") (${size})" >&2
-    # A weekly-copy failure must not `return` before the final printf:
-    # $archive is already published under DAILY_DIR, and run_backup's
-    # caller does `staging_archive="$(backup_staging "$timestamp")" ||
-    # cycle_failed=1`. Returning early would leave $staging_archive empty,
-    # so the valid daily artifact would never reach upload_to_s3, and a
-    # nearly full WEEKLY_DIR volume would orphan it from the offsite copy.
-    # weekly_failed keeps the cycle marked failed (as with run_backup's
-    # own weekly dump-copy failure) while still printing the path.
-    local weekly_failed=0
-    if [ "${CYCLE_IS_WEEKLY:-0}" -eq 1 ]; then
-        if ! publish_weekly_copy "$archive"; then
-            log "ERROR: could not write the weekly object-storage copy to ${WEEKLY_DIR}" >&2
-            weekly_failed=1
-        else
-            log "Weekly object-storage copy saved: $(basename "$archive")" >&2
-        fi
-    fi
+    log "Readable object-storage archive (${size}), awaiting catalog verification" >&2
     printf '%s\n' "$archive"
-    if [ "$weekly_failed" -eq 1 ]; then
-        return 1
-    fi
 }
 
 # The exporting transaction must stay open until pg_dump imports its
@@ -549,7 +537,20 @@ verify_staging_files() {
     python3 -c '
 import gzip, os, re, sqlite3, sys, tarfile
 
+external = os.environ.get("STORAGE_PROVIDER") in ("s3", "azure")
+
 def scratch(path):
+    # External providers use staging for temporary ingest work. Historical
+    # archives may predate a provider change, so preserve unknown paths.
+    if external:
+        if inventory or path.startswith("tmp"):
+            return True
+        if re.fullmatch(r"pointcloud-probe-[^/]*\.laz|tileset-probe-[^/]*\.zip", path):
+            return True
+        # Upload names from local_staging_reconcile.py.
+        if re.fullmatch(r"(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+                        r"|manifest_[0-9a-f]{32})_[^/]+", path):
+            return True
     # The reserved paths swept by app/core/runtime/staging.py.
     return (path.startswith("exports/")
             or re.search(r"\.[0-9a-f]{32}\.tmp$", path)
@@ -858,7 +859,10 @@ s3_newest_complete_ts() {
             matched=0
             has_archive=0
             for n2 in "${@:-}"; do
-                if [[ "$n2" == *"_${ts}.dump" ]]; then
+                if [[ "$n2" == "partial-staging-${ts}.tar.gz" ]]; then
+                    matched=0
+                    break
+                elif [[ "$n2" == *"_${ts}.dump" ]]; then
                     matched=1
                 elif [[ "$n2" == "staging-${ts}.tar.gz" && "${empty_history:-}" != *" ${prefix:-}/$n2 "* ]]; then
                     has_archive=1
@@ -1235,6 +1239,7 @@ newest_complete_ts() {
         if [ -n "$bound" ] && [ "$ts" \> "$bound" ]; then
             continue
         fi
+        [ ! -f "$dir/partial-staging-${ts}.tar.gz" ] || continue
         find "$dir" -maxdepth 1 -name "*_${ts}.dump" -type f | grep -q . || continue
         if [ -f "$dir/staging-${ts}.tar.gz" ] && [[ "$ts" > "$staged" \
             && "${empty_history:-}" != *" $dir/staging-${ts}.tar.gz "* ]]; then
@@ -1381,7 +1386,7 @@ prune_orphaned_companions() {
     local dir="$1"
 
     local companion base ts
-    for companion in "$dir"/staging-*.tar.gz "$dir"/globals-*.sql; do
+    for companion in "$dir"/staging-*.tar.gz "$dir"/partial-staging-*.tar.gz "$dir"/globals-*.sql; do
         # Unmatched globs expand to themselves; -f skips those.
         [ -f "$companion" ] || continue
         base="$(basename "$companion")"

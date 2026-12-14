@@ -2211,6 +2211,26 @@ DATE
     NOW=20261206_130000
     STORAGE_PROVIDER=s3 cycle --run-backup || fail "expired export treated as data loss"
     rmdir "$STAGING_DIR/exports"
+    local upload="00000000-0000-4000-8000-000000000001_source.zip"
+    echo uploading > "$STAGING_DIR/$upload"
+    NOW=20261206_140000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "in-flight upload blocked a backup"
+    [ ! -e "$history/staging-$NOW.tar.gz" ] || fail "in-flight upload counted as durable"
+    # A legacy archive can survive only in the bucket after a host replacement.
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    rm "$STAGING_DIR/$upload"
+    NOW=20261206_150000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "finished upload treated as data loss"
+    touch "$BACKUP_DIR/.allow-empty-staging"
+    touch "$STAGING_DIR/tmp8e6h9mh1" "$STAGING_DIR/pointcloud-probe-a8k4pqb1.laz" "$STAGING_DIR/tileset-probe-yym8g1k2.zip"
+    NOW=20261206_160000
+    STORAGE_PROVIDER=azure cycle --run-backup || fail "external storage probes blocked a backup"
+    [ -e "$BACKUP_DIR/.allow-empty-staging" ] || fail "temporary files cleared the acknowledgment"
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    rm "$STAGING_DIR"/tmp* "$STAGING_DIR"/*-probe-*
+    rm -f "$BACKUP_DIR/.allow-empty-staging"
+    NOW=20261206_170000
+    STORAGE_PROVIDER=azure cycle --run-backup || fail "expired probes treated as data loss"
     NOW=20261213_020000
     mkdir -p "$STAGING_DIR/assets"
     printf 'durable' > "$STAGING_DIR/assets/photo"
@@ -2241,7 +2261,21 @@ REPLACE
     if cycle --run-backup; then fail "accepted a replacement absent from the dump"; fi
     [ -f "$STAGING_DIR/assets/new" ] || fail "replacement did not run"
     grep -q 'lacks 1 referenced file' "$BACKUP_DIR/log" || fail "replacement did not fail on the missing key"
-    rm "$BACKUP_DIR/bin/pg_restore" "$STAGING_DIR/assets/new"
+    rm "$BACKUP_DIR/bin/pg_restore"
+    local stores=("$BACKUP_DIR")
+    if [ "$1" = true ]; then stores+=("$REMOTE/backups"); fi
+    check_partial() {
+        for store in "${stores[@]}"; do
+            for tier in daily weekly; do
+                local dir="$store/$tier"
+                [ ! -e "$dir/staging-$NOW.tar.gz" ] || fail "incomplete archive published as verified"
+                [ "$(tar xOzf "$dir/partial-staging-$NOW.tar.gz" "./$1")" = "$2" ] \
+                    || fail "partial cycle lost recoverable files in $dir"
+            done
+        done
+    }
+    check_partial assets/new durable
+    rm "$STAGING_DIR/assets/new"
     loss_db_sql 'DROP TABLE catalog.story_assets'
     NOW=20261213_110000
     cycle || fail "startup did not reach the scheduler"
@@ -2255,10 +2289,17 @@ REPLACE
     NOW=20261227_020000
     if cycle --run-backup; then fail "partial loss passed"; fi
     cmp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected" || fail "loss moved the catalog marker"
-    local stores=("$BACKUP_DIR")
-    if [ "$1" = true ]; then stores+=("$REMOTE/backups"); fi
+    check_partial other unrelated
+    # Repeat the failure without a marker, as on a host restored from the bucket.
+    rm "$BACKUP_DIR/.last-good-dump"
+    local partial="$NOW"
+    NOW=20261227_110000
+    cycle || fail "startup after partial loss did not reach the scheduler"
+    grep -q 'Initial backup failed' "$BACKUP_DIR/log" || fail "restart accepted a dangling reference"
+    check_partial other unrelated
     for store in "${stores[@]}"; do
         for tier in daily weekly; do
+            [ ! -e "$store/$tier/partial-staging-$partial.tar.gz" ] || fail "expired partial archive survived rotation"
             pg_restore -f /dev/null "$store/$tier/${LOSS_DB}_$good.dump" || fail "lost the complete dump"
             grep -q '^CREATE ROLE' "$store/$tier/globals-$good.sql" || fail "lost the globals"
             [ "$(tar xOzf "$store/$tier/staging-$good.tar.gz" ./assets/photo)" = durable ] || fail "lost the staged file"
@@ -2268,6 +2309,8 @@ REPLACE
         [ ! "$marker" -nt "$BACKUP_DIR/expected" ] || fail "loss advanced freshness"
     done
     rm "$STAGING_DIR/other"
+    NOW=20261227_120000
+    if STORAGE_PROVIDER=s3 cycle --run-backup; then fail "provider switch hid local history"; fi
     touch "$BACKUP_DIR/.allow-empty-staging"
     NOW=20270103_020000
     if cycle --run-backup; then fail "acknowledgment hid a missing catalog file"; fi

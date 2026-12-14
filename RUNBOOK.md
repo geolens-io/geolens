@@ -73,8 +73,10 @@ caveats below.
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
 a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
 Empty directories, temporary exports and known scratch files alone do not
-require an archive. A fresh install can take a complete backup before its first
-upload. The guide's
+require an archive. On S3 and Azure installations, in-flight uploads and
+temporary probes can also disappear between backups without triggering a
+failure. A fresh install can take a complete backup before its first upload.
+The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
 
@@ -99,6 +101,15 @@ fails. Retry after writes settle. The check covers only the paths recorded
 directly in the catalog. For example, it checks the entry JSON for a 3D Tiles
 dataset. You still need to verify the tiles it links to, the contents of
 files replaced in place and any temporary ingest files.
+
+If a readable archive lacks a catalog key, the failed cycle keeps it as
+`partial-staging-<timestamp>.tar.gz` and uploads it when offsite backup is
+enabled. It expires with its dump. Budget space and transfer for the entire
+archive even on failed cycles. Retention still protects the last complete
+set. Use that set for a full restore. To recover newer files, copy the partial
+archive before the next rotation, list it with `tar tzf`, then extract the
+needed paths into an empty directory and verify them before copying them
+back. The restore script skips partial archives.
 
 First check the volume mount and restore any missing files. If you deliberately
 removed the last file or moved all objects to external storage, verify the new
