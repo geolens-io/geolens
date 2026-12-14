@@ -83,6 +83,15 @@ and releases use semantic versioning.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- A failed raster replacement can no longer delete the original file kept by
+  a successful retry with identical bytes.
+- `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
+  worker starts before the queue acknowledges dispatch. Repeating the same
+  request returns the existing IDs without importing the layers twice.
+  The import dialog shows which layers are awaiting confirmation and
+  tracks their jobs separately from layers that failed to queue.
+- Import workers send failure notices only after recording the failure.
+  A late error after cancellation no longer triggers a false alarm.
 
 ## [1.37.0] - 2026-12-12
 

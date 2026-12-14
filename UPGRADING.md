@@ -72,6 +72,12 @@ fact two databases, both are migrated, and `GEOLENS_API_RUN_MIGRATIONS=false`
 leaves the migration to the migrate step. The script does not see these variables when a Compose
 override file sets them.
 
+**Rolling upgrades with raster workers.** Pause raster replacements and let
+all old workers finish their jobs, including cleanup. Stop those workers
+before resuming replacements on the new version. An old worker can delete
+an original file that a newer worker has just archived. The standard
+`scripts/upgrade.sh` procedure already stops the worker.
+
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
 dataset's size per dataset. Set **Previous versions kept per dataset** to 1

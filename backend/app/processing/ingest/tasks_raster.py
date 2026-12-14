@@ -188,8 +188,10 @@ async def ingest_raster(
                     source_filename=job.source_filename,
                 )
             except ValueError as exc:
-                await ledger.fail(session, job_uuid, attempt_uuid, reason=exc)
+                landed = await ledger.fail(session, job_uuid, attempt_uuid, reason=exc)
                 await session.commit()
+                if not landed:
+                    return
                 # No unlink here: on local storage this may be the only copy.
                 # The terminal `finally` decides, and runs on this return.
                 final_status = "failed"
@@ -660,11 +662,12 @@ async def ingest_raster(
                 _err_job,
             ):
                 reason = _raster_ingest_failure_reason(exc)
-                await ledger.fail(err_session, job_uuid, attempt_uuid, reason=reason)
+                landed = await ledger.fail(
+                    err_session, job_uuid, attempt_uuid, reason=reason
+                )
                 await err_session.commit()
         except DBAPIError as write_failure:
-            # Swallowed so the `raise` below re-raises the ingest failure rather
-            # than a lock timeout, and the notification still runs.
+            landed = False
             log_job_error_write_failure(
                 write_failure, job_id=job_id, task="ingest_raster"
             )
@@ -672,9 +675,8 @@ async def ingest_raster(
             # The `finally` reapers gate on this, and the bounded error write
             # above can raise past a positional assignment.
             final_status = "failed"
-        # After the attempted terminal write, so a notification error cannot
-        # roll back a committed failed status; if that write raised
-        # DBAPIError, the job may still read running.
+        if not landed:
+            raise
         _late_reason = redact_failure_reason(exc)
         _late_job_id = job_id
         from app.platform.notifications.events import (
