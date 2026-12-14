@@ -43,6 +43,12 @@ and releases use semantic versioning.
   that no longer matches the preview returns 409. The dataset page sends
   the token automatically.
   Direct saves without a token still use the current column.
+- Each API process now defaults to four vector render slots and four separate
+  raster slots, down from ten each. Set `TILE_POOL_MAX_SIZE` to override both.
+  [Check the database budget](RUNBOOK.md#sizing-a-deployment) before scaling.
+  Concurrent requests for the same vector or cluster tile share a render
+  within each API process. Excess requests receive 429 with `Retry-After`.
+  Dense low-zoom tiles sort fewer rows and keep the same sample.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -72,7 +78,9 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
-
+- Vector and cluster tiles, cache seeding and the infrastructure panel honor
+  the tile lifetime in Storage settings. A dataset override takes precedence.
+  Zero bypasses the tile byte cache and sends `Cache-Control: no-store`.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

@@ -215,7 +215,7 @@ async def test_recreated_relation_is_not_served_under_a_deleted_datasets_authori
 ):
     """The four steps from GH-1451, end to end, on both tile endpoints.
 
-    Both endpoints reach the physical relation through ``_acquire_and_serve_tile``,
+    Both endpoints reach the physical relation through ``_render_tile``,
     so both are the same call site — but only one of them was exercised when the
     check was written, and a future third endpoint that skips the funnel would
     pass a vector-only test.
@@ -488,37 +488,28 @@ async def test_the_catalog_is_asked_before_anything_acts_on_the_cached_meta(
 
 
 async def test_both_tile_endpoints_ask_before_they_act():
-    """The check lives in both tile serving paths, so nothing structural funnels it.
-
-    It used to sit in `_acquire_and_serve_tile`, which both endpoints reach, but
-    that is below the seam and below the capacity acquisitions, and both
-    of those turned out to matter. Moving it up traded a funnel for a convention,
-    so the convention is enforced here instead: a third tile route that resolves
-    cached metadata and forgets this call would otherwise be a silent regression.
-    """
+    """Both routes authorize before admission, and every miss probes after waiting."""
     import ast
     import inspect
     import textwrap
 
-    for endpoint in (tile_router._serve_vector_tile, tile_router._serve_cluster_tile):
-        source = textwrap.dedent(inspect.getsource(endpoint))
-        calls = [
-            node.func.id
-            for node in ast.walk(ast.parse(source))
+    def calls(endpoint):
+        tree = ast.parse(textwrap.dedent(inspect.getsource(endpoint)))
+        return {
+            node.func.id: node.lineno
+            for node in ast.walk(tree)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        ]
-        name = endpoint.__name__
+        }
 
-        assert "_assert_dataset_still_registered" in calls, (
-            f"{name} reads a data-schema relation off cached authorization "
-            "without re-checking the catalog (#1451)"
-        )
-        probe_at = calls.index("_assert_dataset_still_registered")
-        for later in ("_check_cold_rehydrate", "_acquire_and_serve_tile"):
-            assert probe_at < calls.index(later), (
-                f"{name} calls {later} before the #1451 catalog check, so it "
-                "acts on cached authorization the catalog may no longer back"
-            )
+    for endpoint in (tile_router._serve_vector_tile, tile_router._serve_cluster_tile):
+        route = calls(endpoint)
+        assert route["_authorize_vector_tile_request"] < route["_serve_authorized_tile"]
+        assert "_render_tile" not in route and "_check_cold_rehydrate" not in route
+
+    shared = calls(tile_router._serve_authorized_tile)
+    probe = shared["_assert_dataset_still_registered"]
+    assert shared["tile_miss"] < probe < shared["_check_cold_rehydrate"]
+    assert probe < shared["_render_tile"]
 
 
 @pytest.mark.parametrize("tile_kind", ["vector", "cluster"])

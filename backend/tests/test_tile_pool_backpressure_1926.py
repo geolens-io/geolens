@@ -6,7 +6,6 @@ import asyncio
 import asyncpg
 import pytest
 from fastapi import HTTPException
-from starlette.requests import Request
 
 from app.core.config import settings
 from app.processing.tiles import pool as pool_module
@@ -15,10 +14,6 @@ from app.processing.tiles.pool import (
     TILE_POOL_ACQUIRE_TIMEOUT_SECONDS,
     TILE_POOL_COMMAND_TIMEOUT_SECONDS,
 )
-
-
-def _bare_request() -> Request:
-    return Request({"type": "http", "method": "GET", "path": "/", "headers": []})
 
 
 async def _never_runs(pool, conn) -> bytes | None:
@@ -43,19 +38,13 @@ class _RecordingPool:
 
 
 async def _serve_one_tile() -> None:
-    await tiles_router._acquire_and_serve_tile(
-        request=_bare_request(),
+    await tiles_router._render_tile(
         table_name="backpressure_probe",
         z=0,
         x=0,
         y=0,
         tid=None,
-        schema="data",
         query_callable=_never_runs,
-        tile_cache=None,
-        cache_key="backpressure_probe",
-        cache_ttl=60,
-        base_headers={},
     )
 
 
@@ -151,19 +140,13 @@ async def test_a_query_that_exceeds_the_command_timeout_is_not_a_retryable_429(
     )
 
     with pytest.raises(HTTPException) as raised:
-        await tiles_router._acquire_and_serve_tile(
-            request=_bare_request(),
+        await tiles_router._render_tile(
             table_name="backpressure_probe",
             z=0,
             x=0,
             y=0,
             tid=None,
-            schema="data",
             query_callable=_times_out,
-            tile_cache=None,
-            cache_key="backpressure_probe",
-            cache_ttl=60,
-            base_headers={},
         )
 
     assert raised.value.status_code == 503
@@ -195,19 +178,13 @@ async def test_a_release_timeout_after_a_query_timeout_stays_a_503(monkeypatch):
     )
 
     with pytest.raises(HTTPException) as raised:
-        await tiles_router._acquire_and_serve_tile(
-            request=_bare_request(),
+        await tiles_router._render_tile(
             table_name="backpressure_probe",
             z=0,
             x=0,
             y=0,
             tid=None,
-            schema="data",
             query_callable=_times_out,
-            tile_cache=None,
-            cache_key="backpressure_probe",
-            cache_ttl=60,
-            base_headers={},
         )
 
     assert raised.value.status_code == 503

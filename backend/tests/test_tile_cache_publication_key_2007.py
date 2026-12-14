@@ -86,7 +86,7 @@ def _nginx_cache_key(query: str) -> str:
 async def _serve_with_cache(
     client: AsyncClient, url: str, params: dict, stored: dict[str, bytes]
 ) -> tuple[object, str]:
-    """Answer the route's one cache read from ``stored``; report the key it used."""
+    """Serve cached entries and verify both lookups on a miss use the same key."""
     read_keys: list[str] = []
 
     async def _get(key, z, x, y, cols_key="", label=None):
@@ -98,7 +98,8 @@ async def _serve_with_cache(
     cache.generation.return_value = ""
     with patch("app.processing.tiles.router.get_tile_cache", return_value=cache):
         response = await client.get(url, params=params)
-    assert len(read_keys) == 1, read_keys
+    assert read_keys
+    assert read_keys == [read_keys[0]] * (1 if read_keys[0] in stored else 2)
     return response, read_keys[0]
 
 

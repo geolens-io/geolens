@@ -2,6 +2,8 @@
 
 import uuid
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 # Pins the vector tile SQL and the entry layout below. A new value makes
 # entries an older release wrote, or reads, unreachable across a deploy.
 _VECTOR_ENTRY_FORMAT = "mvt2"
@@ -70,3 +72,10 @@ def read_tile_cache_entry(entry: bytes) -> tuple[bytes, bool]:
     if entry.startswith(_SAMPLED_PREFIX):
         return entry[len(_SAMPLED_PREFIX) :], True
     return entry, False
+
+
+async def effective_tile_ttl(db: AsyncSession, override: int | None) -> int:
+    """Only a null dataset lifetime inherits the storage setting."""
+    from app.core.persistent_config import TILE_CACHE_TTL
+
+    return await TILE_CACHE_TTL.get(db) if override is None else override

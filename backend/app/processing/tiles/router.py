@@ -76,9 +76,10 @@ from app.core.db import release_connection
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
 from app.core.tenancy import is_multi_tenant
-from app.processing.tiles.admission import raster_render_slot, tile_render_slot
+from app.processing.tiles.admission import raster_render_slot, tile_miss
 from app.processing.tiles import cluster_filter as cluster_filters
 from app.processing.tiles.cache_key import (
+    effective_tile_ttl,
     generation_table_key as _generation_table_key,
     tile_cache_entry,
     tile_cache_key,
@@ -100,7 +101,7 @@ from app.processing.tiles.responses import (
     _serving_tile_headers,
     _tile_etag as _tile_etag,
     _tile_headers as _tile_headers,
-    _tile_response,
+    _tile_response as _tile_response,
     tile_busy_error,
     tile_unavailable_error,
 )
@@ -232,8 +233,8 @@ _titiler_client = httpx.AsyncClient(
     # Idle keep-alive connections count toward Titiler's concurrency cap, so a
     # process never holds more than its raster slots.
     limits=httpx.Limits(
-        max_connections=settings.tile_pool_max_size,
-        max_keepalive_connections=settings.tile_pool_max_size,
+        max_connections=settings.tile_render_limit,
+        max_keepalive_connections=settings.tile_render_limit,
     ),
     follow_redirects=True,
 )
@@ -281,6 +282,7 @@ class _DatasetMeta(NamedTuple):
     purge_generation: str | None = None
     # `_column_fingerprint` of the row, which the miss probe compares.
     column_fingerprint: str | None = None
+    feature_count: int | None = None
 
 
 # Bounded LRU so a long-lived tile worker cannot grow one entry per distinct
@@ -2283,6 +2285,7 @@ async def _read_dataset_meta(
         geometry_type=dataset.geometry_type,
         column_info=dataset.column_info or [],
         tile_cache_ttl=dataset.tile_cache_ttl,
+        feature_count=dataset.feature_count,
         tile_columns=dataset.tile_columns,
         publication_version=dataset.publication_version or 0,
         tile_cache_version=_row_tile_cache_version(dataset.tile_cache_version),
@@ -2555,7 +2558,7 @@ async def _assert_dataset_still_registered(
     writes alone leaves the fingerprint, and the tile, unchanged.
 
     Scope: every caller reading a ``data``-schema relation off cached
-    authorization (vector and cluster, via ``_acquire_and_serve_tile``). The
+    authorization (vector and cluster, via ``_serve_authorized_tile``). The
     raster proxy is not covered: it resolves to an object-storage asset, with
     no relation to substitute.
     """
@@ -2773,37 +2776,17 @@ def _cluster_cache_table_key(
     return f"{key}:f{filter_digest}" if filter_digest else key
 
 
-async def _acquire_and_serve_tile(
+async def _render_tile(
     *,
-    request: Request,
     table_name: str,
     z: int,
     x: int,
     y: int,
     tid: Any,
-    schema: str,
     query_callable: Any,
-    tile_cache: Any,
-    cache_key: str,
-    cache_ttl: int,
-    base_headers: dict[str, str],
-    cols_cache_key: str = "",
     mode: str = "vector",
-    log_event: str = "tile_access",
-    log_extra: dict | None = None,
-) -> Response:
-    """Shared acquire, bind-role, run-query, gzip, cache and respond core.
-
-    Both the vector and cluster endpoints supply a ``query_callable`` (async
-    ``(pool, conn) -> RenderedTile | None``) plus a cache key; this owns the
-    shared scaffold: bounded tile-pool acquire, a single-connection
-    transaction with per-tenant role/search_path bind, error mapping
-    (pool acquire timeout -> 429, query timeout or broad Exception -> 503),
-    empty-tile caching (-> 204), gzip offload, cache write, usage event, and
-    the ETag/304 response.
-
-    Callers own cache hits, tenant/global admission and cold rehydration.
-    """
+) -> bytes:
+    """Render a cache entry in a bounded transaction under the tenant reader."""
     try:
         pool = get_tile_pool()
     except RuntimeError as exc:
@@ -2875,34 +2858,157 @@ async def _acquire_and_serve_tile(
         )
 
     if tile is None:
-        # Empty tiles are cached to avoid repeated PostGIS queries for sparse
-        # datasets.
-        if tile_cache is not None:
-            await tile_cache.set(
-                cache_key, z, x, y, b"", ttl=cache_ttl, cols_key=cols_cache_key
-            )
-        # Reuses the tile's Cache-Control, minus Content-Encoding, because a
-        # 204 has no body.
-        return Response(
-            status_code=status.HTTP_204_NO_CONTENT,
-            headers={k: v for k, v in base_headers.items() if k != "Content-Encoding"},
-        )
-
-    logger.debug(log_event, table_name=table_name, z=z, x=x, y=y, **(log_extra or {}))
-
-    await _emit_tile_usage_event(table_name)
-
-    # gzip is CPU-bound, so offload to a thread so the event loop isn't
-    # stalled compressing wide low-zoom tiles. mtime=0 makes the gzip stream
-    # deterministic so the content-hash ETag is stable across requests.
+        return b""
+    # Offload compression and fix mtime so equal tiles keep their ETag.
     compressed = await asyncio.to_thread(gzip.compress, tile.mvt, 6, mtime=0)
-    if tile_cache is not None:
-        entry = tile_cache_entry(compressed, sampled=tile.sampled)
-        await tile_cache.set(
-            cache_key, z, x, y, entry, ttl=cache_ttl, cols_key=cols_cache_key
+    return tile_cache_entry(compressed, sampled=tile.sampled)
+
+
+async def _serve_authorized_tile(
+    request: Request,
+    db: AsyncSession,
+    meta: _DatasetMeta,
+    tid: Any,
+    z: int,
+    x: int,
+    y: int,
+    *,
+    cache_key: str,
+    cols_cache_key: str,
+    cache_scope: str,
+    scope: str | None,
+    additional_columns: list[str] | None,
+    cols_only: bool,
+    cluster_radius: int | None = None,
+    cluster_max_zoom: int | None = None,
+    layer_filter: str | None = None,
+) -> Response:
+    """Share only the bytes of independently authorized, identical misses."""
+    table_name = meta.table_name
+    limiter, policy = _get_tile_serving_controls(str(tid or "anon"))
+    ttl = await effective_tile_ttl(db, meta.tile_cache_ttl)
+    cache = get_tile_cache() if ttl > 0 else None
+
+    async def lookup() -> bytes | None:
+        if cache is None:
+            return None
+        return await cache.get(
+            cache_key, z, x, y, cols_key=cols_cache_key, label=table_name
         )
 
-    return _tile_response(request, compressed, base_headers, sampled=tile.sampled)
+    def respond(entry: bytes) -> Response:
+        headers = _serving_tile_headers(cache_scope, ttl, policy, empty=not entry)
+        if not entry:
+            return Response(status_code=status.HTTP_204_NO_CONTENT, headers=headers)
+        return _cached_tile_response(request, entry, headers)
+
+    entry = await lookup()
+    if entry is not None:
+        return respond(entry)
+
+    # Admission and followers must not park an API connection.
+    await db.rollback()
+    key = (
+        tid,
+        cache_key,
+        z,
+        x,
+        y,
+        cols_cache_key,
+        cache_scope,
+        scope,
+        ttl,
+        meta.column_fingerprint,
+        meta.purge_generation,
+        # A cold read can return a request-specific job response instead of bytes.
+        object() if meta.record_status == "cold" else None,
+    )
+    async with tile_miss(key, limiter if is_multi_tenant() else None) as result:
+        await _assert_dataset_still_registered(
+            db,
+            dataset_id=meta.dataset_id,
+            table_name=table_name,
+            tid=tid,
+            snapshot=meta,
+        )
+        if result.done():
+            entry = result.result()
+            assert entry is not None
+            return respond(entry)
+
+        # A different process or a seeder may have populated the cache.
+        entry = await lookup()
+        if entry is None:
+            cold = await _check_cold_rehydrate(
+                table_name, meta.record_status, str(tid) if tid is not None else ""
+            )
+            if cold is not None:
+                return cold
+
+            mode = "vector" if cluster_radius is None else "cluster"
+            options = {}
+            if cluster_radius is not None:
+                compiled = await cluster_filters.compile_filter(
+                    db, table_name, layer_filter, meta.tile_columns
+                )
+                if compiled:
+                    await db.rollback()
+                options = dict(
+                    cluster_radius=cluster_radius,
+                    cluster_max_zoom=cluster_max_zoom,
+                    filter_sql=compiled.sql if compiled else None,
+                    filter_params=compiled.params if compiled else (),
+                )
+
+            async def run_query(pool: Any, conn: Any):
+                query = get_tile if mode == "vector" else get_cluster_tile
+                return await query(
+                    pool,
+                    table_name,
+                    z,
+                    x,
+                    y,
+                    meta.column_info,
+                    feature_count=meta.feature_count,
+                    tile_columns=meta.tile_columns,
+                    additional_columns=additional_columns,
+                    cols_only=cols_only,
+                    conn=conn,
+                    schema=tenant_data_schema(tid),
+                    **options,
+                )
+
+            entry = await _render_tile(
+                table_name=table_name,
+                z=z,
+                x=x,
+                y=y,
+                tid=tid,
+                query_callable=run_query,
+                mode=mode,
+            )
+            if cache is not None:
+                await cache.set(
+                    cache_key, z, x, y, entry, ttl=ttl, cols_key=cols_cache_key
+                )
+            if entry:
+                logger.debug(
+                    "cluster_tile_access"
+                    if cluster_radius is not None
+                    else "tile_access",
+                    table_name=table_name,
+                    z=z,
+                    x=x,
+                    y=y,
+                    dataset_id=str(meta.record_id),
+                    scope=scope or cache_scope,
+                    cluster_radius=cluster_radius,
+                    cluster_max_zoom=cluster_max_zoom,
+                )
+                await _emit_tile_usage_event(table_name)
+
+        result.set_result(entry)
+        return respond(entry)
 
 
 @router.get(
@@ -3058,15 +3164,10 @@ async def _serve_cluster_tile(
 
     filter_digest = cluster_filters.validated_digest(layer_filter)
 
-    cache_ttl = meta.tile_cache_ttl or settings.tile_cache_ttl
-
     # In multi_tenant the cluster cache key is prefixed with the tenant id so
     # two tenants sharing a table_name never share cached cluster tiles.
     _cluster_tid = _require_tile_tenant_context()
     _cluster_tenant_prefix = f"{_cluster_tid}:" if _cluster_tid is not None else ""
-    _cluster_limiter, _cluster_cache_control = _get_tile_serving_controls(
-        str(_cluster_tid or "anon")
-    )
     cluster_cache_key = _cluster_tenant_prefix + _cluster_cache_table_key(
         table_name,
         dataset_id=meta.dataset_id,
@@ -3077,103 +3178,24 @@ async def _serve_cluster_tile(
         filter_digest=filter_digest,
     )
 
-    tile_cache = get_tile_cache()
-    if tile_cache is not None:
-        cached = await tile_cache.get(
-            cluster_cache_key, z, x, y, cols_key=cols_cache_key, label=table_name
-        )
-        if cached is not None:
-            if len(cached) == 0:
-                return Response(
-                    status_code=status.HTTP_204_NO_CONTENT,
-                    headers=_serving_tile_headers(
-                        cache_scope,
-                        cache_ttl,
-                        _cluster_cache_control,
-                        empty=True,
-                    ),
-                )
-            return _cached_tile_response(
-                request,
-                cached,
-                _serving_tile_headers(cache_scope, cache_ttl, _cluster_cache_control),
-            )
-
-    tenant_sem = _cluster_limiter if is_multi_tenant() else None
-    # Authorization is complete; admission waits must not retain an API connection.
-    await db.rollback()
-    async with tile_render_slot(tenant_sem):
-        # Recheck catalog registration before cold storage or rendering acts on
-        # cached authorization; byte-cache hits need no database round trip.
-        await _assert_dataset_still_registered(
-            db,
-            dataset_id=meta.dataset_id,
-            table_name=table_name,
-            tid=_cluster_tid,
-            snapshot=meta,
-        )
-
-        # Cold storage must be ready before querying; uses the cached status.
-        _cluster_cold_result = await _check_cold_rehydrate(
-            table_name,
-            meta.record_status,
-            str(_cluster_tid) if _cluster_tid is not None else "",
-        )
-        if _cluster_cold_result is not None:
-            return _cluster_cold_result
-
-        compiled_filter = await cluster_filters.compile_filter(
-            db, table_name, layer_filter, meta.tile_columns
-        )
-        if compiled_filter:
-            await db.rollback()
-        tid = _require_tile_tenant_context()
-        _schema = tenant_data_schema(tid)
-
-        async def _run_cluster_query(pool: Any, conn: Any) -> bytes | None:
-            return await get_cluster_tile(
-                pool,
-                table_name,
-                z,
-                x,
-                y,
-                meta.column_info,
-                tile_columns=meta.tile_columns,
-                additional_columns=additional_columns,
-                cols_only=cols_only,
-                cluster_radius=cluster_radius,
-                cluster_max_zoom=cluster_max_zoom,
-                conn=conn,
-                schema=_schema,
-                filter_sql=compiled_filter.sql if compiled_filter else None,
-                filter_params=compiled_filter.params if compiled_filter else (),
-            )
-
-        return await _acquire_and_serve_tile(
-            request=request,
-            table_name=table_name,
-            z=z,
-            x=x,
-            y=y,
-            tid=tid,
-            schema=_schema,
-            query_callable=_run_cluster_query,
-            tile_cache=tile_cache,
-            cache_key=cluster_cache_key,
-            cache_ttl=cache_ttl,
-            base_headers=_serving_tile_headers(
-                cache_scope, cache_ttl, _cluster_cache_control
-            ),
-            mode="cluster",
-            log_event="cluster_tile_access",
-            log_extra={
-                "dataset_id": str(meta.record_id),
-                "cluster_radius": cluster_radius,
-                "cluster_max_zoom": cluster_max_zoom,
-                "scope": scope or cache_scope,
-            },
-            cols_cache_key=cols_cache_key,
-        )
+    return await _serve_authorized_tile(
+        request,
+        db,
+        meta,
+        _cluster_tid,
+        z,
+        x,
+        y,
+        cache_key=cluster_cache_key,
+        cols_cache_key=cols_cache_key,
+        cache_scope=cache_scope,
+        scope=scope,
+        additional_columns=additional_columns,
+        cols_only=cols_only,
+        cluster_radius=cluster_radius,
+        cluster_max_zoom=cluster_max_zoom,
+        layer_filter=layer_filter,
+    )
 
 
 @router.get(
@@ -3313,8 +3335,6 @@ async def _serve_vector_tile(
         cols, columns, z, tile_columns=meta.tile_columns, cols_only=cols_only
     )
 
-    cache_ttl = meta.tile_cache_ttl or settings.tile_cache_ttl
-
     _tile_tid = _require_tile_tenant_context()
     _tile_cache_key = tile_cache_key(
         table_name,
@@ -3323,102 +3343,18 @@ async def _serve_vector_tile(
         meta.tile_cache_version,
         _tile_tid,
     )
-    _tile_serving_limiter, _tile_cache_control = _get_tile_serving_controls(
-        str(_tile_tid or "anon")
+    return await _serve_authorized_tile(
+        request,
+        db,
+        meta,
+        _tile_tid,
+        z,
+        x,
+        y,
+        cache_key=_tile_cache_key,
+        cols_cache_key=cols_cache_key,
+        cache_scope=cache_scope,
+        scope=scope,
+        additional_columns=additional_columns,
+        cols_only=cols_only,
     )
-
-    tile_cache = get_tile_cache()
-    if tile_cache is not None:
-        cached = await tile_cache.get(
-            _tile_cache_key, z, x, y, cols_key=cols_cache_key, label=table_name
-        )
-        if cached is not None:
-            if len(cached) == 0:
-                # The empty sentinel: the tile was confirmed empty earlier.
-                return Response(
-                    status_code=status.HTTP_204_NO_CONTENT,
-                    headers=_serving_tile_headers(
-                        cache_scope,
-                        cache_ttl,
-                        _tile_cache_control,
-                        empty=True,
-                    ),
-                )
-            return _cached_tile_response(
-                request,
-                cached,
-                _serving_tile_headers(cache_scope, cache_ttl, _tile_cache_control),
-            )
-
-    tenant_sem = _tile_serving_limiter if is_multi_tenant() else None
-    # Authorization is complete; admission waits must not retain an API connection.
-    await db.rollback()
-    async with tile_render_slot(tenant_sem):
-        # Recheck catalog registration before cold storage or rendering acts on
-        # cached authorization; byte-cache hits need no database round trip.
-        await _assert_dataset_still_registered(
-            db,
-            dataset_id=meta.dataset_id,
-            table_name=table_name,
-            tid=_tile_tid,
-            snapshot=meta,
-        )
-
-        # Cold-rehydrate seam, before the tile query, on the cached
-        # `record_status` (no extra round trip on the hot path). A published or
-        # anon-shared dataset is hot, so a public map viewer never sees a 202.
-        _cold_result = await _check_cold_rehydrate(
-            table_name,
-            meta.record_status,
-            str(_tile_tid) if _tile_tid is not None else "",
-        )
-        if _cold_result is not None:
-            return _cold_result
-
-        # The shared serving helper binds the tenant role and schema in the
-        # query transaction so SET LOCAL survives PgBouncer transaction pooling.
-        tid = _require_tile_tenant_context()
-        _schema = tenant_data_schema(tid)
-
-        # A serving extension may override Cache-Control for a hosted CDN. The
-        # Community default returns None, leaving existing headers unchanged.
-        _response_headers = _serving_tile_headers(
-            cache_scope, cache_ttl, _tile_cache_control
-        )
-
-        async def _run_vector_query(pool: Any, conn: Any) -> bytes | None:
-            return await get_tile(
-                pool,
-                table_name,
-                z,
-                x,
-                y,
-                columns,
-                tile_columns=meta.tile_columns,
-                additional_columns=additional_columns,
-                cols_only=cols_only,
-                conn=conn,
-                schema=_schema,
-            )
-
-        return await _acquire_and_serve_tile(
-            request=request,
-            table_name=table_name,
-            z=z,
-            x=x,
-            y=y,
-            tid=tid,
-            schema=_schema,
-            query_callable=_run_vector_query,
-            tile_cache=tile_cache,
-            cache_key=_tile_cache_key,
-            cache_ttl=cache_ttl,
-            base_headers=_response_headers,
-            cols_cache_key=cols_cache_key,
-            mode="vector",
-            log_event="tile_access",
-            log_extra={
-                "dataset_id": str(meta.record_id),
-                "scope": scope or "public",
-            },
-        )

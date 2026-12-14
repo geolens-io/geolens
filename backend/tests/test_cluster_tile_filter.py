@@ -322,7 +322,8 @@ async def test_the_route_keys_filtered_tiles_apart_from_unfiltered(
         f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf", params={"filter": flt}
     )
 
-    plain, filtered = cache.keys
+    plain, plain_retry, filtered, filtered_retry = cache.keys
+    assert (plain, filtered) == (plain_retry, filtered_retry)
     assert ":f" not in plain.rsplit(":cluster:", 1)[1]
     assert filtered.endswith(f":f{validated_digest(flt)}")
 

@@ -223,10 +223,10 @@ def test_settings_db_pool_size_default():
 
 
 def test_settings_tile_pool_max_size_default():
-    """Settings.tile_pool_max_size defaults to 10."""
+    """Four slots per process keep the default pair of APIs at eight renders."""
     from app.core.config import settings
 
-    assert settings.tile_pool_max_size == 10
+    assert settings.tile_render_limit == 4
 
 
 def test_settings_db_pool_size_env_override(monkeypatch):

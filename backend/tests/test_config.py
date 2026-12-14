@@ -679,6 +679,31 @@ class TestConditionalValidation:
         s = _make_settings(storage_provider="local")
         assert s.storage_provider == "local"
 
+    @pytest.mark.parametrize("maximum", [None, "", "9"])
+    async def test_explicit_tile_minimum_does_not_raise_render_limit(
+        self, monkeypatch, maximum
+    ):
+        from unittest.mock import AsyncMock
+        from app.processing.tiles import pool
+
+        if maximum is None:
+            monkeypatch.delenv("TILE_POOL_MAX_SIZE", raising=False)
+        else:
+            monkeypatch.setenv("TILE_POOL_MAX_SIZE", maximum)
+        config = _make_settings(_env_file=None, tile_pool_min_size=7)
+        monkeypatch.setattr(pool, "settings", config)
+        monkeypatch.setattr(pool, "_tile_pool", None)
+        create = AsyncMock()
+        monkeypatch.setattr(pool.asyncpg, "create_pool", create)
+        await pool.init_tile_pool()
+        assert create.await_args.kwargs["min_size"] == 7
+        assert create.await_args.kwargs["max_size"] == (9 if maximum else 7)
+        assert config.tile_render_limit == (9 if maximum else 4)
+
+    def test_explicit_maximum_below_existing_minimum_is_invalid(self):
+        with pytest.raises(ValueError, match="TILE_POOL_MIN_SIZE"):
+            _make_settings(tile_pool_min_size=7, tile_pool_max_size=4)
+
     def test_tile_pool_min_must_not_exceed_max(self):
         with pytest.raises(Exception) as exc_info:
             _make_settings(tile_pool_min_size=11, tile_pool_max_size=10)

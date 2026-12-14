@@ -44,22 +44,12 @@ _COLUMN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # never past an explicit `tile_columns` allowlist.
 _DEFAULT_NO_ATTR_BELOW_ZOOM = 10
 
-# Hard cap on features per tile to bound query cost: a 332K-row polygon dataset
-# took 5.5 s+ per z=2 tile, and a 50K limit bounds tail latency even when
-# ST_AsMVTGeom would otherwise walk the table.
+# One extra row at each cap flags a sampled tile without counting every match.
 _TILE_FEATURE_LIMIT = 50000
-
-# Server-side clusters: caps the candidate features considered inside one tile,
-# keeping cluster tiles bounded for dense low-zoom datasets while still
-# allowing many more points than client-side GeoJSON.
 _CLUSTER_INPUT_LIMIT = 100000
 
-# The order rows meet a feature cap in. A hash of gid spreads the kept rows
-# across the tile when the table was loaded sorted by place, date or category,
-# where gid order would keep only the first ones. It is deterministic, so
-# rebuilds keep the content-hash ETag and every worker caches the same tile;
-# gid breaks hash collisions. No index serves this order, so a crowded tile
-# reads every row it covers instead of stopping at the cap.
+# Hash order spreads the sample across a table loaded in geographic order.
+# Gid breaks collisions so rerenders select the same rows.
 _SAMPLE_ORDER = "hashint8(t.gid::bigint), t.gid"
 
 # MVT tile extent (ST_AsMVTGeom resolution). One MVT coordinate unit spans
@@ -367,11 +357,39 @@ def _build_attr_columns(
     return ""
 
 
+def _sample_rows(limit: int, split_hash: bool) -> str:
+    """Select the same first limit + 1 rows in hash order with either strategy."""
+    if not split_hash:
+        return f"""
+sampled AS (
+    SELECT * FROM eligible t ORDER BY {_SAMPLE_ORDER} LIMIT {limit + 1}
+)"""
+
+    # Every negative hash precedes every nonnegative one, even on ties.
+    # LIMIT 0 skips the second scan on dense tiles. A sparse tile still gets
+    # the exact remainder, including any null gids on a registered view.
+    return f"""
+negative AS (
+    SELECT * FROM eligible t
+    WHERE hashint8(t.gid::bigint) < 0
+    ORDER BY {_SAMPLE_ORDER} LIMIT {limit + 1}
+),
+sampled AS (
+    SELECT * FROM negative
+    UNION ALL
+    (SELECT * FROM eligible t
+     WHERE (hashint8(t.gid::bigint) < 0) IS NOT TRUE
+     ORDER BY {_SAMPLE_ORDER}
+     LIMIT ({limit + 1} - (SELECT count(*) FROM negative)))
+)"""
+
+
 def _build_tile_query(
     table_name: str,
     columns: list[dict],
     schema: str = "data",
     guarded_columns: Sequence[dict] = (),
+    split_hash: bool = False,
 ) -> str:
     """Build the ST_AsMVT tile query for the given table and columns.
 
@@ -403,19 +421,11 @@ _env AS (
 bounds AS (
     SELECT _env.geom, ST_Transform(_env.geom, 4326) AS geom_4326 FROM _env
 ),
-sampled AS (
+eligible AS NOT MATERIALIZED (
     SELECT ST_AsMVTGeom(
         ST_Transform(
-            -- Single continuous tolerance schedule for all
-            -- z<{_NO_SIMPLIFY_AT_OR_ABOVE_ZOOM}. tolerance = factor*360/(extent*2^z)
-            -- degrees (mirrors _simplify_tolerance_degrees) so it halves smoothly
-            -- each zoom instead of dropping ~360x across the old z5->z6 boundary.
-            -- ST_MakeValid guards the simplify input — ingest does
-            -- not guarantee validity, and one invalid geometry raising a GEOS
-            -- TopologyException inside the simplify call 503s the whole tile.
-            -- Valid geometries pass through ST_MakeValid unchanged; the
-            -- z>={_NO_SIMPLIFY_AT_OR_ABOVE_ZOOM} branch stays untouched because
-            -- ST_AsMVTGeom's clipper tolerates invalid input.
+            -- Simplification needs valid input. The high-zoom clipper
+            -- handles invalid geometry without a repair pass.
             CASE
                 WHEN $1::integer < {_NO_SIMPLIFY_AT_OR_ABOVE_ZOOM} THEN ST_SimplifyPreserveTopology(
                     ST_MakeValid(t.geom_4326),
@@ -433,9 +443,7 @@ sampled AS (
     t.gid{attr_columns}
     FROM {qualified_table} t, bounds
     WHERE t.geom_4326 && bounds.geom_4326
-    ORDER BY {_SAMPLE_ORDER}
-    LIMIT {_TILE_FEATURE_LIMIT + 1}
-),
+),{_sample_rows(_TILE_FEATURE_LIMIT, split_hash)},
 -- The row past the cap only marks the tile sampled; keeping the sample's
 -- lowest gids drops it. Encoding in gid order keeps a tile under the cap
 -- byte-identical whatever the sample order.
@@ -469,6 +477,7 @@ def _build_cluster_tile_query(
     attr_columns: list[dict] | None = None,
     filter_sql: str | None = None,
     guarded_columns: Sequence[dict] = (),
+    split_hash: bool = False,
 ) -> str:
     """Build a bounded server-side cluster MVT query for point datasets.
 
@@ -488,27 +497,16 @@ def _build_cluster_tile_query(
     world's west/south edge outside the world, so no tile would own it and
     points near lon -180 would vanish.
 
-    An anchored cell can straddle a tile border, so at clustering zooms the
-    candidate scan covers the tile envelope expanded by one full bucket
-    (clamped to the world envelope before the 4326 transform, since past the
-    world edge the projection wraps longitude and the transformed bbox
-    inverts). No expansion past cluster max zoom: no cross-tile cells exist
-    there, and ring candidates would only consume the input cap before
-    ownership discards them, starving the tile of its own points.
+    At clustering zooms the scan includes one extra bucket for cells
+    straddling a tile edge. Clamp it to the world before reprojecting to
+    prevent longitude wrapping. Beyond cluster max zoom the scan covers only
+    the tile, leaving the entire input budget for its own points.
 
-    Each cell is emitted by exactly one tile, the one whose envelope contains
-    the cell's ownership anchor: the cell origin (``world_min + bucket index *
-    bucket size``; the point itself past cluster max zoom). The anchor is pure
-    grid geometry, independent of which candidates a tile scanned, so under
-    input-cap saturation the worst case is an undercounted cluster from the
-    owner tile, never a cross-tile double- or zero-emit (a data-dependent
-    anchor, like a centroid, could land in either tile). World-min anchoring
-    keeps every anchor inside [world_min, world_max]: inclusive lower bounds
-    cover the west/south world edges, and the east/north edge tiles use
-    inclusive upper bounds since an anchor can land exactly on the world
-    maximum; internal borders stay half-open. ``_SAMPLE_ORDER`` keeps candidate
-    membership deterministic per envelope, and the query's second column says
-    whether the input cap or the feature cap left anything out.
+    The cell's origin determines its owner even if neighboring tiles sample
+    different members. Bounds are half-open except on the east and north
+    world edges. Beyond cluster max zoom the point itself determines ownership.
+    The second result column flags truncation at either cap. Splitting the
+    hash range changes the amount sorted, never the set of retained candidates.
 
     Ownership filters before the feature cap (in the ``cells`` CTE), so
     neighbor-owned cells can never consume the output budget and displace
@@ -619,18 +617,14 @@ scan AS (
     ) AS geom_4326
     FROM bounds, grid
 ),
-sampled AS (
+eligible AS NOT MATERIALIZED (
     SELECT
         t.gid,
         ST_Transform(ST_PointOnSurface(t.geom_4326), 3857) AS geom_3857
     FROM {qualified_table} t, scan
     WHERE t.geom_4326 && scan.geom_4326
       AND NOT ST_IsEmpty(t.geom_4326){filter_clause}
-    -- Deterministic under the input cap, so neighboring tiles
-    -- that both see a straddling cell agree on membership and centroid.
-    ORDER BY {_SAMPLE_ORDER}
-    LIMIT {_CLUSTER_INPUT_LIMIT + 1}
-),
+),{_sample_rows(_CLUSTER_INPUT_LIMIT, split_hash)},
 -- The candidate past the cap only marks the tile sampled.
 candidates AS (
     SELECT * FROM sampled ORDER BY gid LIMIT {_CLUSTER_INPUT_LIMIT}
@@ -829,6 +823,7 @@ async def get_tile(
     y: int,
     columns: list[dict],
     *,
+    feature_count: int | None = None,
     tile_columns: list[str] | None = None,
     additional_columns: list[str] | None = None,
     cols_only: bool = False,
@@ -844,6 +839,7 @@ async def get_tile(
         x: Tile column
         y: Tile row
         columns: Column info list from dataset (dicts with 'name' key).
+        feature_count: Dataset size hint for choosing the sort strategy.
         tile_columns: Allowlist override (None / [] / list).
         additional_columns: Runtime opt-in columns the caller needs at all
             zooms (e.g. data-driven styling columns). Unioned with the
@@ -874,6 +870,8 @@ async def get_tile(
         table_name,
         selected_columns,
         schema=schema,
+        split_hash=z < _NO_SIMPLIFY_AT_OR_ABOVE_ZOOM
+        and (feature_count or 0) > 2 * _TILE_FEATURE_LIMIT,
         guarded_columns=_guarded_columns(
             columns,
             z,
@@ -902,6 +900,7 @@ async def get_cluster_tile(
     y: int,
     columns: list[dict] | None = None,
     *,
+    feature_count: int | None = None,
     tile_columns: list[str] | None = None,
     additional_columns: list[str] | None = None,
     cols_only: bool = False,
@@ -927,6 +926,7 @@ async def get_cluster_tile(
             per-zoom defaults, ``tile_columns`` allowlist, ``cols=`` opt-in)
             and projected onto UNCLUSTERED features so data-driven styling
             and popups work past cluster max zoom.
+        feature_count: Dataset size hint for choosing the sort strategy.
         tile_columns: Allowlist override (None / [] / list).
         additional_columns: Runtime opt-in columns (the ``cols=`` param).
         cols_only: Project exactly ``additional_columns``, none of the defaults.
@@ -954,6 +954,8 @@ async def get_cluster_tile(
         schema=schema,
         attr_columns=attr_columns,
         filter_sql=filter_sql,
+        split_hash=z < _NO_SIMPLIFY_AT_OR_ABOVE_ZOOM
+        and (feature_count or 0) > 2 * _CLUSTER_INPUT_LIMIT,
         guarded_columns=_guarded_columns(
             columns or [],
             z,

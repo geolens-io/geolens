@@ -21,6 +21,7 @@ _CAP = 10
 # gid a gid-ordered cap would keep lies west of lon 0.
 _PER_HALF = 2 * _CAP
 _GEOMETRY = {
+    "LineString": "ST_SetSRID(ST_MakeLine(ST_MakePoint(lon,10), ST_MakePoint(lon + 1,11)),4326)",
     "Point": "ST_SetSRID(ST_MakePoint(lon, 10), 4326)",
     "Polygon": "ST_MakeEnvelope(lon, 10, lon + 1, 11, 4326)",
 }
@@ -163,3 +164,44 @@ async def test_a_tile_under_the_cap_has_no_sampled_header(
     assert cached.status_code == 200
     assert TILE_SAMPLED_HEADER not in rendered.headers
     assert TILE_SAMPLED_HEADER not in cached.headers
+
+
+@pytest.mark.parametrize("cluster", [True, False])
+@pytest.mark.parametrize("geometry", ["Point", "LineString", "Polygon"])
+async def test_dense_sampling_limits_sort_input_without_changing_the_tile(
+    test_db_session, monkeypatch, geometry, cluster
+):
+    """The full sort is the reference even when the row count overstates density."""
+    import json
+
+    monkeypatch.setattr(tile_service, "_TILE_FEATURE_LIMIT", 4)
+    monkeypatch.setattr(tile_service, "_CLUSTER_INPUT_LIMIT", 6)
+    table = await _create_west_first_table(test_db_session, geometry)
+    pool = get_tile_pool()
+    renderer = tile_service.get_cluster_tile if cluster else tile_service.get_tile
+    try:
+        for z, x, y in [(0, 0, 0), (2, 0, 1), (4, 1, 7), (12, 1, 1)]:
+            args = (pool, table, z, x, y, [])
+            reference = await renderer(*args)
+            probe = AsyncMock()
+            probe.fetchrow.side_effect = pool.fetchrow
+            optimized = await renderer(*args, conn=probe, feature_count=2 * _PER_HALF)
+            assert optimized == reference
+            if z != 0:
+                continue
+            assert optimized is not None and optimized.sampled
+            sql, *params = probe.fetchrow.await_args.args
+            plan = json.loads(
+                await pool.fetchval("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, *params)
+            )[0]["Plan"]
+
+            def source_rows(node):
+                if node.get("Relation Name") == table:
+                    yield node["Actual Rows"] * node["Actual Loops"]
+                for child in node.get("Plans", []):
+                    yield from source_rows(child)
+
+            # The dense case only needs the first part of the hash range.
+            assert 0 < sum(source_rows(plan)) < 2 * _PER_HALF
+    finally:
+        await _drop_table(test_db_session, table)

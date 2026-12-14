@@ -57,7 +57,9 @@ melden Sie sich mit Google, GitHub oder Microsoft an. Demodaten können jederzei
 
 ## Schnellstart
 
-Sie brauchen Git, curl und Docker mit dem Compose-Plugin, mit 8 GB Arbeitsspeicher für Docker.
+Sie brauchen Git, curl und Docker mit dem Compose-Plugin.
+Für die Installation braucht Docker 8 GB Arbeitsspeicher. Prüfen Sie vor dem Produktivbetrieb
+[die Kapazität](RUNBOOK.md#sizing-a-deployment) für Ihre Karten und Importe.
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack

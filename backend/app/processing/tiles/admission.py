@@ -48,11 +48,11 @@ class _RenderBudget:
             self.slots.release()
 
 
-_vector_renders = _RenderBudget(settings.tile_pool_max_size)
+_vector_renders = _RenderBudget(settings.tile_render_limit)
 # Raster renders load Titiler rather than the tile pool, so neither kind can
 # starve the other. No setting describes Titiler's capacity; the vector size
 # already fits a cold map view's burst.
-_raster_renders = _RenderBudget(settings.tile_pool_max_size)
+_raster_renders = _RenderBudget(settings.tile_render_limit)
 
 
 @asynccontextmanager
@@ -63,7 +63,9 @@ async def tile_render_slot(tenant_sem: Any = None) -> AsyncIterator[None]:
     """
     if tenant_sem is not None:
         try:
-            acquired = await asyncio.wait_for(tenant_sem.acquire(), timeout=10.0)
+            acquired = await asyncio.wait_for(
+                tenant_sem.acquire(), timeout=_SLOT_WAIT_SECONDS
+            )
             if not acquired:
                 raise TimeoutError
         except TimeoutError:
@@ -114,3 +116,59 @@ async def raster_render_slot() -> AsyncIterator[None]:
         raise
     else:
         _raster_renders.slots.release()
+
+
+# A single API event loop owns these futures. Only the leader occupies a render
+# slot. Each follower still needs a catalog probe after waiting.
+_pending: dict[tuple, asyncio.Future[bytes | None]] = {}
+_followers = 0
+_MAX_FOLLOWERS = 6 * settings.tile_render_limit
+
+
+@asynccontextmanager
+async def tile_miss(
+    key: tuple, tenant_sem: Any
+) -> AsyncIterator[asyncio.Future[bytes | None]]:
+    """Yield a pending future to the renderer and a completed one to each follower.
+
+    A failed or cancelled leader publishes no bytes. Its followers get a
+    retryable refusal, never another caller's exception or response.
+    """
+    global _followers
+    result = _pending.get(key)
+    if result is not None:
+        if (
+            _followers >= _MAX_FOLLOWERS
+            or _vector_renders.waiters >= _vector_renders.max_waiters
+        ):
+            raise tile_busy_error()
+        _followers += 1
+        try:
+            try:
+                entry = await asyncio.wait_for(
+                    asyncio.shield(result), _SLOT_WAIT_SECONDS
+                )
+            except TimeoutError:
+                raise tile_busy_error() from None
+            if entry is None:
+                raise tile_busy_error()
+            yield result
+        finally:
+            _followers -= 1
+        return
+
+    # Bound leaders even before they acquire a tenant permit. Leave room
+    # for other tenants when one exhausts its own quota.
+    limit = 3 * settings.tile_render_limit
+    if len(_pending) >= 2 * limit or (
+        tenant_sem is not None and sum(k[0] == key[0] for k in _pending) >= limit
+    ):
+        raise tile_busy_error()
+    result = _pending[key] = asyncio.get_running_loop().create_future()
+    try:
+        async with tile_render_slot(tenant_sem):
+            yield result
+    finally:
+        del _pending[key]
+        if not result.done():
+            result.set_result(None)

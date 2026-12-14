@@ -239,7 +239,7 @@ async def test_a_timed_out_render_keeps_its_slot_for_the_grace(proxy):
 def test_the_proxy_pool_never_exceeds_the_raster_slots():
     """Idle connections count toward Titiler's cap, so the pool matches the budget."""
     pool = tiles._titiler_client._transport._pool
-    size = tiles.settings.tile_pool_max_size
+    size = tiles.settings.tile_render_limit
     assert pool._max_connections == size
     assert pool._max_keepalive_connections == size
 

@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
-from starlette.requests import Request
 
 from tests.conftest import _reset_registry
 
@@ -219,33 +218,17 @@ async def test_rejected_tile_limiter_never_queries_or_releases(
     query = AsyncMock(return_value=b"unreachable")
     monkeypatch.setattr(tile_router, "get_tile_pool", lambda: pool)
 
-    request = Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "path": "/tiles/data.roads/0/0/0.pbf",
-            "headers": [],
-            "query_string": b"",
-            "server": ("test", 80),
-            "client": ("test", 1234),
-            "scheme": "http",
-        }
-    )
+    from app.processing.tiles.admission import tile_render_slot
+
     with pytest.raises(HTTPException) as exc_info:
-        async with tile_router.tile_render_slot(limiter):
-            await tile_router._acquire_and_serve_tile(
-                request=request,
+        async with tile_render_slot(limiter):
+            await tile_router._render_tile(
                 table_name="roads",
                 z=0,
                 x=0,
                 y=0,
                 tid="tenant-1",
-                schema="data_t_tenant_1",
                 query_callable=query,
-                tile_cache=None,
-                cache_key="roads",
-                cache_ttl=60,
-                base_headers={},
             )
 
     assert exc_info.value.status_code == 429

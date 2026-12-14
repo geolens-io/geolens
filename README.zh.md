@@ -51,7 +51,8 @@ GeoLens 面向空间数据分散在文件共享、数据库、网络服务和 ST
 
 ## 快速开始
 
-需要 Git、curl 和带 Compose 插件的 Docker，并为 Docker 预留 8 GB 内存。
+需要 Git、curl 和带 Compose 插件的 Docker。
+安装时请为 Docker 预留 8 GB 内存。投入生产前，请根据地图和导入任务[核算所需资源](RUNBOOK.md#sizing-a-deployment)。
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack

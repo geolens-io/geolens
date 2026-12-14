@@ -170,6 +170,14 @@ redo it: a rerun reports it as gone and doesn't create it again. A
 `style.json` exported earlier lists layers in the reverse of their draw order;
 export it again.
 
+The default number of simultaneous tile renders falls from ten to four per
+API process for each of the separate vector and raster budgets. An explicit
+`TILE_POOL_MAX_SIZE` still sets both limits. If you set only
+`TILE_POOL_MIN_SIZE` to a value from five through ten, the pool keeps that
+many connections and admits four renders at a time. Count those connections
+when [sizing the deployment](RUNBOOK.md#sizing-a-deployment). To use the
+smaller pool, remove the minimum override or set it to four or less.
+
 Every existing map starts with "Readers can open the attribute table" on. While
 it is on, the map's embed tokens can page its layers' rows through
 `GET /datasets/{id}/rows/`, within each dataset's `tile_columns` allowlist

@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from starlette.responses import Response
 
 from app.processing.tiles import admission
 from app.processing.tiles import router as tiles
@@ -80,10 +79,10 @@ def held_slot(serving, monkeypatch):
     async def render(**kwargs):
         entered.set()
         await release.wait()
-        return Response(status_code=204)
+        return b""
 
     monkeypatch.setattr(tiles, "_resolve_dataset_meta_for_serving", resolve)
-    monkeypatch.setattr(tiles, "_acquire_and_serve_tile", render)
+    monkeypatch.setattr(tiles, "_render_tile", render)
 
     async def start(path: str) -> asyncio.Task:
         """Send a miss and return once it has reached admission."""
@@ -266,8 +265,8 @@ async def test_render_slot_is_released_when_work_fails(serving, monkeypatch, fai
     probe.side_effect = None
     monkeypatch.setattr(
         tiles,
-        "_acquire_and_serve_tile",
-        AsyncMock(return_value=Response(status_code=204)),
+        "_render_tile",
+        AsyncMock(return_value=b""),
     )
     assert (await client.get("/tiles/clusters/data.roads/0/0/0.pbf")).status_code == 204
 
@@ -324,8 +323,8 @@ async def test_waiting_tenant_does_not_reserve_another_tenants_capacity(
     )
     monkeypatch.setattr(
         tiles,
-        "_acquire_and_serve_tile",
-        AsyncMock(return_value=Response(status_code=204)),
+        "_render_tile",
+        AsyncMock(return_value=b""),
     )
     task = asyncio.create_task(
         client.get(
@@ -381,3 +380,185 @@ async def test_shared_capacity_rejection_returns_the_tenant_permit(
     assert not quota.locked()
     assert budget.waiters == 0
     budget.slots.release()
+
+
+@pytest.fixture
+def blocked_query(serving, monkeypatch):
+    from unittest.mock import MagicMock
+    from app.processing.tiles.service import RenderedTile
+
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = MagicMock()
+    monkeypatch.setattr(tiles, "get_tile_pool", lambda: pool)
+    monkeypatch.setattr(tiles, "set_tenant_role_for_tile_request", AsyncMock())
+    monkeypatch.setattr(admission, "_vector_renders", admission._RenderBudget(4))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def query(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        if render.return_value is None:
+            raise TimeoutError
+        return RenderedTile(b"sample", True)
+
+    render = AsyncMock(side_effect=query)
+    monkeypatch.setattr(tiles, "get_tile", render)
+    monkeypatch.setattr(tiles, "get_cluster_tile", render)
+    return render, entered, release
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+@pytest.mark.parametrize("clients", [10, 20])
+async def test_identical_misses_share_only_rendered_bytes(
+    serving, blocked_query, prefix, clients
+):
+    client, probe, cache = serving
+    render, entered, release = blocked_query
+    url = f"/tiles/{prefix}data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    followers = [
+        asyncio.create_task(
+            client.get(url, headers={"If-None-Match": "*"} if i == 0 else {})
+        )
+        for i in range(clients - 1)
+    ]
+    try:
+        async with asyncio.timeout(_HANG_GUARD):
+            while tiles._authorize_vector_tile_request.await_count < clients:
+                # test-wait: let every caller finish its own authorization
+                await asyncio.sleep(0)
+        assert probe.await_count == 1
+    finally:
+        release.set()
+        responses = await asyncio.gather(leader, *followers)
+    assert render.await_count == 1
+    assert probe.await_count == clients
+    cache.set.assert_awaited_once()
+    assert responses[1].status_code == 304
+    for response in responses:
+        assert response.headers["etag"] == responses[0].headers["etag"]
+        assert response.headers["X-GeoLens-Tile-Sampled"] == "true"
+        if response is not responses[1]:
+            assert response.status_code == 200
+            assert response.content == b"sample"
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_cache_filled_during_admission_skips_render(
+    serving, blocked_query, prefix
+):
+    client, probe, cache = serving
+    render, _, release = blocked_query
+    release.set()
+    cache.get.side_effect = [None, b""]
+    response = await client.get(f"/tiles/{prefix}data.roads/0/0/0.pbf")
+    assert response.status_code == 204
+    assert "content-encoding" not in response.headers
+    probe.assert_awaited_once()
+    render.assert_not_awaited()
+    cache.set.assert_not_awaited()
+
+
+async def _waiting_for_bytes(client, url):
+    task = asyncio.create_task(client.get(url))
+    async with asyncio.timeout(_HANG_GUARD):
+        while admission._followers == 0 and not task.done():
+            # test-wait: let the follower join the pending render
+            await asyncio.sleep(0)
+    assert not task.done()
+    return task
+
+
+async def test_follower_cap_cancellation_and_registration(
+    serving, blocked_query, monkeypatch
+):
+    client, probe, _ = serving
+    render, entered, release = blocked_query
+    monkeypatch.setattr(admission, "_MAX_FOLLOWERS", 1)
+    url = "/tiles/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    try:
+        follower = await _waiting_for_bytes(client, url)
+        refused = await client.get(url)
+        assert refused.status_code == 429
+        follower.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await follower
+        retry = await _waiting_for_bytes(client, url)
+        probe.side_effect = tiles.HTTPException(status_code=404)
+    finally:
+        release.set()
+    assert (await leader).status_code == 200
+    assert (await retry).status_code == 404
+    render.assert_awaited_once()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_failed_renderer_does_not_poison_retry(serving, blocked_query, cancel):
+    client, _, _ = serving
+    render, entered, release = blocked_query
+    url = "/tiles/clusters/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    follower = await _waiting_for_bytes(client, url)
+    if cancel:
+        leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+    else:
+        render.return_value = None
+        release.set()
+        assert (await leader).status_code == 503
+    assert (await follower).status_code == 429
+    render.side_effect = None
+    render.return_value = None
+    assert (await client.get(url)).status_code == 204
+    assert render.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["columns", "publication", "content", "scope", "radius", "tenant", "coordinate"],
+)
+async def test_distinct_misses_render_independently(
+    serving, blocked_query, variant, monkeypatch
+):
+    client, _, _ = serving
+    render, entered, release = blocked_query
+    resolve = tiles._resolve_dataset_meta_for_serving
+    resolve.return_value = resolve.return_value._replace(
+        column_info=[{"name": "cost", "type": "integer"}]
+    )
+    url = "/tiles/clusters/data.roads/0/0/0.pbf"
+    leader = asyncio.create_task(client.get(url))
+    await asyncio.wait_for(entered.wait(), _HANG_GUARD)
+    try:
+        if variant == "publication":
+            resolve.return_value = resolve.return_value._replace(publication_version=2)
+        if variant == "content":
+            resolve.return_value = resolve.return_value._replace(tile_cache_version=2)
+        if variant == "scope":
+            tiles._authorize_vector_tile_request.return_value = "private"
+        if variant == "tenant":
+            monkeypatch.setattr(
+                tiles, "_require_tile_tenant_context", lambda: str(uuid.uuid4())
+            )
+        if variant == "coordinate":
+            url = "/tiles/clusters/data.roads/1/0/0.pbf"
+        url += {"columns": "?cols=cost", "radius": "?cluster_radius=8"}.get(variant, "")
+        second = asyncio.create_task(client.get(url))
+        async with asyncio.timeout(_HANG_GUARD):
+            while (
+                render.await_count < 2
+                and admission._followers == 0
+                and not second.done()
+            ):
+                # test-wait: let the second request reach admission
+                await asyncio.sleep(0)
+    finally:
+        release.set()
+        responses = await asyncio.gather(leader, second)
+    assert [r.status_code for r in responses] == [200, 200]
+    assert render.await_count == 2

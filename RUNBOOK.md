@@ -1524,6 +1524,69 @@ in a week. A threshold changed without a matching expectation there fails the
 second command. CI runs both commands in the Monitoring Rules job, so you get
 the same answer on a PR that touches `infra/monitoring/`.
 
+### Sizing a deployment
+
+The quick start allows 8 GB for installation. Production Compose sets memory
+limits totaling 9.625 GiB across its long-running services, plus 256 MiB with
+Valkey. Those limits are ceilings. PostgreSQL can run out of its own 2 GiB
+while the host still has free memory. Each render can use several sorts and
+parallel workers, each with its own memory allowance.
+
+For a small installation, start a staging trial with one API process
+(`UVICORN_WORKERS=1`), `TILE_POOL_MAX_SIZE=4`, one TiTiler worker and one
+background worker with `WORKER_CONCURRENCY=1` on the default queues. This
+allows four simultaneous vector or cluster renders, four separate raster
+renders and four export conversions. The API queues up to eight additional
+renders per budget for two seconds. Identical vector or cluster misses can
+wait separately for the same bytes. A full queue or an admission timeout
+returns 429 with `Retry-After`. Keep at least 2 GiB for PostgreSQL in the trial.
+On an 8 GiB test host, setting `API_MEM_LIMIT=1g` and `WORKER_MEM_LIMIT=2g`
+brings the total to 6.625 GiB before Valkey.
+
+Test an import and a backup while opening your densest map with a cold cache
+and exporting a layer. Track task age, HTTP 429s and latency, WAL growth and
+each service's peak memory. Alert on increases in the cgroup v2
+`memory.events` counters `oom` and `oom_kill`, and on database restarts.
+Stop the trial on sustained memory pressure. If the smallest useful workload
+still approaches a limit, schedule heavy jobs apart or add memory before
+increasing concurrency. A new API process adds another set of render and
+conversion slots.
+
+#### Check connections before adding processes
+
+Run this query against the target PostgreSQL cluster before deploying.
+Replace the values with the proposed number of API processes across all
+replicas, worker processes, concurrent imports per worker, ORM pool size
+plus overflow, tile pool size and extra clients. If only `TILE_POOL_MIN_SIZE`
+is set, use the larger of that minimum and four. Include other applications,
+monitoring, backups and any concurrent seed jobs in the last number. Allow
+two additional ordinary connections for operations. An unlimited overflow
+(`DB_MAX_OVERFLOW=-1`) has no finite budget. With an external pooler, count
+its server connections and any clients that bypass it separately.
+
+```sql
+WITH proposed(api, workers, imports, orm, tiles, extra) AS (
+    VALUES (2, 1, 1, 13, 4, 0)
+), budget AS (
+    SELECT api * (orm + tiles + 3 + 1 + 4)
+         + workers * (orm + 3 + 1 + 1 + imports) + 2 + extra AS needed,
+           current_setting('max_connections')::int
+         - current_setting('superuser_reserved_connections')::int
+         - current_setting('reserved_connections')::int AS ordinary
+    FROM proposed
+)
+SELECT needed, ordinary, ordinary - needed AS spare FROM budget;
+```
+
+Each API process allows three queue connections, one readiness probe and
+four direct GDAL exports in addition to its pools. A worker allows three
+queue connections, a listener, a probe and one direct GDAL client per import.
+With the bundled settings, one, two and three API processes need 46, 71 and
+96 connections respectively. Only 77 of 80 slots are available to ordinary
+roles. Check role and database limits too. If spare capacity runs out, lower
+pool sizes or process counts and repeat the check. Keep an admin connection
+available and verify that readiness probes still succeed during the trial.
+
 ### API worker memory & recycling
 
 Each API worker samples its own RSS from `/proc/self/status` every 60 seconds

@@ -527,9 +527,6 @@ class Settings(
 
     worker_shutdown_timeout: int = Field(default=30, gt=0)
 
-    # Procrastinate parallel job slots per worker process. A
-    # default of 1 head-of-line-blocks every queued upload behind a long COG
-    # conversion; 2-3 suits multi-core hosts, keep 1 on 2-vCPU boxes.
     worker_concurrency: int = Field(default=1, ge=1)
     # Queues this worker listens to, so a deployment can run a
     # second worker dedicated to e.g. WORKER_QUEUES=raster so long raster
@@ -545,11 +542,9 @@ class Settings(
     env_only_config: bool = False
 
     db_use_external_pooler: bool = False
-    # The worker count the compose files export as UVICORN_WORKERS;
-    # under an external pooler sandbox_bounds divides the query budget by it.
+    # With an external pooler sandbox_bounds divides the query budget by this.
     uvicorn_workers: int = 1
-    # A process cannot see how many API replicas share the
-    # pooler, so this states the per-process sandbox share outright when set.
+    # A process cannot see how many API replicas share the pooler.
     sandbox_query_slots: int | None = Field(default=None, ge=1)
     db_pool_size: int = Field(default=10, ge=1)
     # SQLAlchemy uses -1 for unlimited overflow / disabled recycling.
@@ -558,7 +553,7 @@ class Settings(
     db_pool_recycle: int = Field(default=1800, ge=-1)
 
     tile_pool_min_size: int = Field(default=2, ge=1)
-    tile_pool_max_size: int = Field(default=10, ge=1)
+    tile_pool_max_size: int | None = Field(default=None, ge=1)
     raster_timeout_slot_grace_seconds: int = Field(default=5, ge=0)
 
     # GDAL_HTTP_TIMEOUT for ogr2ogr service ingest. Large service layers exceed
@@ -670,6 +665,10 @@ class Settings(
     # build_event_notification).
     notification_admin_email: str | None = None
 
+    @property
+    def tile_render_limit(self) -> int:
+        return self.tile_pool_max_size or 4
+
     @field_validator(
         "embedding_base_url",
         "redis_url",
@@ -714,8 +713,8 @@ class Settings(
         # so an unset value arrives as "" — normalize to None (LOG_JSON fallback)
         # instead of failing the Literal validation at boot.
         "environment",
-        # Compose passes "${SANDBOX_QUERY_SLOTS:-}"; "" is unset.
         "sandbox_query_slots",
+        "tile_pool_max_size",
         mode="before",
     )
     @classmethod
@@ -1104,7 +1103,8 @@ class Settings(
                 "DATABASE_SSL_MODE=verify-full requires DATABASE_SSL_CA_CERT"
             )
 
-        if self.tile_pool_min_size > self.tile_pool_max_size:
+        # Minima through ten remain valid when only the minimum was configured.
+        if self.tile_pool_min_size > (self.tile_pool_max_size or 10):
             raise ValueError(
                 "TILE_POOL_MIN_SIZE must be less than or equal to TILE_POOL_MAX_SIZE"
             )

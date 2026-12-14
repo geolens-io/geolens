@@ -8,7 +8,7 @@ A: Routing-map lookup — ``tenant_shard_id(tid)`` returns 'shard-0' for a seede
 
 B: PgBouncer config-value assertion — parse ``infra/pgbouncer/pgbouncer.ini``
    and assert ``pool_mode == transaction``, ``min_pool_size == 2``,
-   ``default_pool_size == 10`` (the fixed tile pool sizing from config.py).
+   ``default_pool_size == 10``.
 
 C: SET LOCAL survival-within-txn proof — open ONE connection, begin a
    transaction, issue ``SET LOCAL ROLE geolens_reader_t_{A}`` and
@@ -220,7 +220,7 @@ class TestDp05PgBouncerConfig:
 
     pool_mode = transaction  — required for SET LOCAL ROLE/search_path survival
     min_pool_size = 2        — matches tile_pool_min_size in config.py
-    default_pool_size = 10   — matches tile_pool_max_size in config.py
+    default_pool_size = 10
     """
 
     def test_pgbouncer_ini_exists(self):
@@ -279,7 +279,7 @@ class TestDp05PgBouncerConfig:
         )
 
     def test_default_pool_size_is_10(self):
-        """pgbouncer.ini sets default_pool_size = 10 (matches tile_pool_max_size in config.py)."""
+        """pgbouncer.ini sets default_pool_size = 10."""
         if not os.path.isfile(_PGBOUNCER_INI):
             pytest.skip("pgbouncer.ini not found")
         cfg = configparser.ConfigParser()
@@ -289,8 +289,7 @@ class TestDp05PgBouncerConfig:
         default_pool_size = cfg["pgbouncer"].get("default_pool_size", "").strip()
         assert default_pool_size == "10", (
             f"DP-05 FAIL [B-default_pool_size]: default_pool_size = {default_pool_size!r}, "
-            f"expected '10'.\n"
-            f"  Must match tile_pool_max_size = 10 in backend/app/core/config.py."
+            f"expected '10'."
         )
 
     def test_pgbouncer_ini_header_documents_transaction_mode_requirement(self):
