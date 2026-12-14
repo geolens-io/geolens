@@ -503,7 +503,7 @@ pos_of() { grep -n "^$1\$" "$WORK/calls.log" 2>/dev/null | head -n1 | cut -d: -f
 # `.State.StartedAt`. GNU date first, BSD date fallback (same dual-branch
 # strategy as common.sh's iso_to_epoch).
 iso_ago() {
-  _e=$(( $(date -u +%s) - $1 ))
+  _e=$(( $("$SHIM/date" -u +%s) - $1 ))
   date -u -d "@${_e}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null \
     || date -u -r "${_e}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null
 }
@@ -2106,6 +2106,15 @@ fi
 # (sleep is stubbed, so the 18 x 5s poll loop runs instantly.)
 # HC tuple format: "<start_period> <interval> <timeout> <retries> <live_status>".
 # ============================================================================
+# StartedAt and the health check must share a clock. Even with sleep stubbed,
+# setup and polling can take longer than the five-second tolerance margin.
+cat > "$SHIM/date" <<'SH'
+#!/bin/sh
+[ "$*" = "-u +%s" ] && { echo 1767225600; exit 0; }
+exec /bin/date "$@"
+SH
+chmod +x "$SHIM/date"
+
 seed_prod_env
 PS_STATUS='backup|running|starting|0|False'
 HC_BACKUP='600 30 5 3 starting'   # tolerance 600 + 5 + 3x35 = 710s > container age
@@ -2324,6 +2333,7 @@ HC_BACKUP=""
 HC_FRONTEND=""
 STARTED_BACKUP=""
 STARTED_FRONTEND=""
+rm -f "$SHIM/date"
 
 # ============================================================================
 # CASE 11 — the db-image-staleness probe
