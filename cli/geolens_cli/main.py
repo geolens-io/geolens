@@ -12,7 +12,9 @@ from __future__ import annotations
 import getpass
 import json
 import math
+from contextlib import redirect_stderr
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, Optional
 
@@ -49,6 +51,8 @@ from ._sdk_helpers import (
     call_sdk_with_reauth,
     long_request_timeout,
     make_client,
+    reset_error_output,
+    set_error_output,
     unwrap,
 )
 
@@ -199,7 +203,20 @@ def root(
 ) -> None:
     """GeoLens CLI."""
     fmt = _output.Formatter(json_mode=json_, quiet=quiet, verbose=verbose)
-    cfg = _config.load_config()
+    # SDK helpers report through this formatter (see _sdk_helpers), so
+    # their errors get the same --json object and masking as every other
+    # command error. Reset on close so a later invocation in the same
+    # process never inherits this command's formatter.
+    token = set_error_output(fmt)
+    ctx.call_on_close(lambda: reset_error_output(token))
+    try:
+        cfg = _config.load_config()
+    except _config.ConfigFileCorrupt as exc:
+        fmt.error(
+            f"{exc.path} is corrupt ({exc.detail}). Fix or move the "
+            "file, then try again."
+        )
+        raise typer.Exit(EXIT_GENERIC) from exc
     ctx.obj = AppState(
         output=fmt,
         config=cfg,
@@ -446,12 +463,19 @@ def _fail_manifest_apply(
 
 
 def _cancel_manifest_uploads(
-    state: "AppState", client: Any, job_ids: list[Any]
+    state: "AppState",
+    client: Any,
+    job_ids: list[Any],
+    *,
+    cancelled: list[Any] | None = None,
 ) -> tuple[list[Any], list[Any]]:
-    """Cancel uploads nothing will use, and say which. Returns (cancelled, failed)."""
-    if not job_ids:
-        return [], []
-    cancelled, failed = _manifest_upload.cancel_uploads(client, job_ids)
+    """Record each confirmed cancellation, even if a later request is interrupted."""
+    if cancelled is None:
+        cancelled = []
+    failed = []
+    for job_id in job_ids:
+        ok = _manifest_upload.cancel_upload(client=client, job_id=job_id)
+        (cancelled if ok else failed).append(job_id)
     if failed and not state.json_mode:
         state.output.warn(
             "Could not cancel unused upload(s): "
@@ -516,7 +540,10 @@ def apply_manifest_command(
     A version 2 manifest (preview) uploads the local files its sources name,
     paths relative to the manifest, and applies them as `upload:<job_id>`
     sources. A dry run uploads them too, since the server checks the uploaded
-    file.
+    file. If --wait fails after the server accepts the manifest, stdout still
+    includes the job IDs and any new share links. Save those links now. The
+    server cannot recover them. In JSON, failed_stage identifies where the
+    command stopped and ok is false.
 
     Without --timeout, the request's timeout is a heuristic lower bound
     computed from the manifest's own entry count -- not a guarantee a
@@ -659,28 +686,40 @@ def apply_manifest_command(
         _fail_manifest_apply(state, exc.message, exc.exit_code, cancelled, failed)
 
     active_client = sdk.client
-    retry_failure = 0
+    followup_failure = 0
+    stage = "wait"
     if wait and not dry_run and response.get("accepted", False):
 
         def use_client(replacement: Any) -> None:
             nonlocal active_client
             active_client = replacement
 
-        response = _manifest_apply.wait_for_apply_jobs(
-            sdk.client,
-            response,
-            instance=state.active_instance(),
-            credential_kind=sdk.credential_kind,
-            credential_provenance=sdk.credential_provenance,
-            on_client_replaced=use_client,
-        )
-        if _manifest_apply.deferred_map_keys(response):
-            response, retry_failure = _manifest_apply.retry_deferred_maps(
-                active_client,
-                original_document,
-                response,
-                timeout=resolved_timeout,
-            )
+        # The SDK echoes server and transport errors to stderr. They may
+        # contain a share link, which belongs only in the accepted report.
+        try:
+            with redirect_stderr(StringIO()):
+                response = _manifest_apply.wait_for_apply_jobs(
+                    sdk.client,
+                    response,
+                    instance=state.active_instance(),
+                    credential_kind=sdk.credential_kind,
+                    credential_provenance=sdk.credential_provenance,
+                    on_client_replaced=use_client,
+                )
+                if _manifest_apply.deferred_map_keys(response):
+                    stage = "deferred_maps"
+                    response, followup_failure = _manifest_apply.retry_deferred_maps(
+                        active_client,
+                        original_document,
+                        response,
+                        timeout=resolved_timeout,
+                    )
+        except typer.Exit as exc:
+            followup_failure = int(exc.exit_code or EXIT_GENERIC)
+        except Exception:  # broad: an SDK decode failure must not discard an accepted share link
+            followup_failure = EXIT_SERVER
+        except KeyboardInterrupt:
+            followup_failure = 130
 
     cancelled: list[Any] = []
     uncancelled: list[Any] = []
@@ -688,7 +727,18 @@ def apply_manifest_command(
         unused, kept = _manifest_upload.sort_uploads(
             response, created_uploads, upload_owners, dry_run=dry_run
         )
-        cancelled, uncancelled = _cancel_manifest_uploads(state, active_client, unused)
+        try:
+            _, uncancelled = _cancel_manifest_uploads(
+                state, active_client, unused, cancelled=cancelled
+            )
+        except KeyboardInterrupt:
+            stage, followup_failure = "cleanup", 130
+            uncancelled = [job_id for job_id in unused if job_id not in cancelled]
+            if not state.json_mode:
+                state.output.warn(
+                    "Unconfirmed upload cancellations: "
+                    + ", ".join(str(job_id) for job_id in uncancelled)
+                )
         if kept and not state.json_mode:
             state.output.warn(
                 "Kept upload(s) the server may still be using; check their "
@@ -697,6 +747,31 @@ def apply_manifest_command(
             )
 
     report = _manifest_apply.apply_report_payload(path, response)
+    if followup_failure:
+        reason = {
+            EXIT_AUTH: "Access denied",
+            EXIT_NETWORK: "Network error",
+            EXIT_SERVER: "Server error",
+            130: "Interrupted",
+        }.get(followup_failure, "Request failed")
+        report.update(
+            ok=False, failed_stage=stage, exit_code=followup_failure, error=reason
+        )
+        if not state.json_mode:
+            step = {
+                "wait": "job wait",
+                "deferred_maps": "deferred map retry",
+                "cleanup": "upload cleanup",
+            }[stage]
+            state.output.info(
+                f"Manifest accepted. {reason} during {step}. "
+                "Save the share links and check these jobs before running apply again."
+            )
+            for result in report["results"]:
+                if isinstance(result, dict) and result.get("job_id"):
+                    state.output.info(
+                        f"{result.get('dataset_key')}: {result['job_id']}"
+                    )
     if created_uploads:
         report["cancelled_uploads"] = [str(job_id) for job_id in cancelled]
         report["kept_uploads"] = [str(job_id) for job_id in kept]
@@ -733,7 +808,7 @@ def apply_manifest_command(
             "Maps answered A052 wait for datasets this request queued. "
             "Run `geolens apply` again once the jobs finish, or use --wait."
         )
-    code = retry_failure or _manifest_apply.apply_exit_code(response)
+    code = followup_failure or _manifest_apply.apply_exit_code(response)
     if code:
         raise typer.Exit(code)
 
@@ -802,6 +877,16 @@ def login(
         token = _read_secret_from_stdin()
     if api_key == "-":
         api_key = _read_secret_from_stdin()
+
+    # An explicitly passed but empty secret (``echo -n | ... --token -``,
+    # or ``--token ""``) must fail here: an empty string is falsy, so it
+    # used to fall through to the interactive username/password prompt.
+    if token is not None and not token.strip():
+        state.output.error("--token must not be empty")
+        raise typer.Exit(EXIT_USAGE)
+    if api_key is not None and not api_key.strip():
+        state.output.error("--api-key must not be empty")
+        raise typer.Exit(EXIT_USAGE)
 
     if api_key:
         # A stale JWT from an earlier login must not outrank the API key this

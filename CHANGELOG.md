@@ -9,6 +9,8 @@ and releases use semantic versioning.
 
 ### Added
 
+- An entitlement provider can check shared dataset and storage limits in the
+  transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
   column means: its `title`, `description`, `units` and `value_labels`, the
   label for each stored code. Up to 32 KB of labels are listed per dataset; a
@@ -27,11 +29,154 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Catalog text search uses indexes for keyword and contact matches. Paging
+  and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
+  so the same keywords, organizations and SRIDs stay in the list.
+- Semantic search stops counting compatible embeddings at 5,001 to decide
+  when to use the approximate search window. The result totals are unchanged.
+- Row retention pauses when PostgreSQL replaces a dataset's table or date
+  column outside GeoLens, even if the new column has the same name and type.
+  Managed re-uploads verify the original column before transferring a rule.
+  Migration 0114, restoring a previous version and restoring a logical
+  database dump with the updated restore script also pause retention.
+  Dataset responses show the old setting to owners and admins in
+  `paused_retention` and return `retention: null` until someone saves it
+  again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
+- A dry run of `PUT /api/datasets/{id}/retention/` returns a `binding_token`
+  for the previewed rule. Pass it back on save to check the requested rule
+  and the physical column. An invalid rule still returns 422. A valid rule
+  that no longer matches the preview returns 409. The dataset page sends
+  the token automatically.
+  Direct saves without a token still use the current column.
+- Importing 2D WGS84 points uses less PostgreSQL storage and writes less to
+  the transaction log. Multi-layer S3 imports can now copy a verified upload
+  within the bucket for each dataset's original, saving a worker upload per layer.
+- `POST /api/services/stac/import` rolls back the whole batch if the caller
+  loses access (401 or 403) or another change keeps the caller's account row
+  busy (409). This includes items that succeeded before the final permission
+  check. A quota refusal affects only the item that exceeded the limit.
+- `POST /api/ingest/register/` returns 409 if it cannot lock the caller's
+  account. Retry after the account change finishes. Bulk registration at
+  `POST /api/ingest/register/bulk/` still reports failures per table and keeps
+  successful registrations.
+- Each API process now defaults to four vector render slots and four separate
+  raster slots, down from ten each. Set `TILE_POOL_MAX_SIZE` to override both.
+  [Check the database budget](RUNBOOK.md#sizing-a-deployment) before scaling.
+  Concurrent requests for the same vector or cluster tile share a render
+  within each API process. Waiting requests recheck access if the dataset
+  changes visibility. Excess requests receive 429 with `Retry-After`.
+  At low zooms, the renderer estimates how many features fall in each tile
+  so it can sort fewer rows in dense areas and keep the same sample.
 - `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
 
 ### Fixed
 
+- The CLI reports network and server errors as a JSON error object under
+  `--json` (with credential masking applied), treats a corrupt
+  `config.toml` as corrupt instead of "No instance configured", and
+  refuses an empty `--token`/`--api-key` instead of prompting. The MCP
+  server reports a non-JSON success response (for example a proxy login
+  page) as "Could not reach GeoLens API" instead of a JSON decode error.
+  The CLI wheel no longer depends on structlog.
+- The Collections page can find and sort collections beyond the first 200.
+  `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
+  and returns the matching total. The API still lists new collections first
+  by default.
+- Sending `"description": null` in a collection PATCH clears the description
+  and records the change in the audit log. Renaming a collection to an
+  existing name returns HTTP 409.
+- A collection's date range stays open when a visible dataset is ongoing.
+- Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
+  `ogcService` on create and update. Unsupported types return HTTP 422.
+  Duplicate errors now name all four matching fields, including the URL.
+- Collection and metadata edits can refresh the catalog cache with one
+  database connection.
+- A missing or emptied staging volume can no longer displace the last backup
+  with files. Backups also fail if the archive lacks a local file the catalog
+  references. They keep the remaining files in a partial archive for
+  [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
+- Dev stack checks start faster with long `.env` files, especially on macOS.
+- Prometheus alerts when all worker targets disappear from discovery for two
+  minutes, even if the API stays up.
+- `scripts/upgrade.sh` keeps the first verified dump and its database revision
+  across retries. A failed or unconfirmed migration leaves the API and worker
+  stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
+  verifying the upgrade or rollback.
+- Fresh installs and upgrades from the official repository now default to
+  the latest stable GitHub Release. Re-running the installer keeps the saved
+  image version and Compose project. It stops if an upgrade is still open.
+- The installer and upgrade script check that the migration completed and
+  all services in the active Compose profiles are present. Both the API and
+  worker must pass `/health/ready` before either script reports readiness.
+- Releases now include `image-digests.json` so operators can check which
+  images passed the production smoke test. A retry can no longer replace
+  numbered image tags after an interrupted release or move stable aliases
+  backward.
+
+- Tenant ownership adoption now accepts a reader with table access and no
+  sequence privileges. Applying adoption removes old reader grants on sequences,
+  so a reader cannot advance a table's next ID.
+- Maps wait for the site's basemap settings before contacting a provider.
+  When a provider is missing or its style fails to load, data layers still
+  appear against a blank background. Readers can retry the basemap.
+  Custom basemaps keep their fill patterns.
+- Dataset previews wait for a signed URL before requesting vector tiles.
+  If the token request fails, readers can retry the preview.
+- Signed-in readers start loading the map viewer during the access check.
+  Maps with many distinct sources spend less time preparing tile requests.
+- If a language download fails, GeoLens opens in English and remembers your
+  choice. If the app itself cannot load, a retry button appears.
+- The admin user list now translates roles and unlimited storage. The German
+  dataset menu includes “Mehr” in its accessible name, and the problem reporter
+  announces the full error count even when the badge shows “9+”.
+- Screen readers announce search failures before the error count.
+- Signing out or switching accounts clears cached results and captured errors
+  even if the profile never loaded. Late request and upload failures stay out
+  of the next session's problem reports.
+- If a session takes a few seconds to restore, the catalog repeats any search
+  still in progress so the results include records visible after sign-in.
+  The map builder also waits for the signed-in view before loading terrain.
+- Catalog search announces empty suggestions and keeps keyboard focus in the
+  search box while you browse matches. Layer and basemap drag handles now have
+  a 24 by 24 pixel target.
+- Dragging a basemap, layer or group by its handle works on touchscreens. You
+  can still swipe over the row to scroll.
+- The `email_not_verified` sign-in error now asks you to verify your email with
+  your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.
+- Map and dataset chat now send a completed answer in one event while token
+  accounting finishes. If the provider disconnects before reporting how the
+  reply ended, chat shows an error. The 90-second deadline also stops a stalled
+  provider.
+- Embedding backfills load up to 128 records at a time with the built-in
+  catalog and read raster metadata in batches. Progress includes records
+  skipped because they have no text.
+- GeoLens waits for the deployment mode before requesting or showing detailed
+  AI status. If the lookup fails, editors with chat access can still check
+  whether chat is available.
+- Saved analyses preserve attributes from materialized views. Spatial joins
+  can transfer those fields, and dissolve can group by them.
+- A clip preview stops processing features once it has enough matches.
+  Saved clips can use the source's spatial index for each mask piece.
+  Overlapping masks still return one feature per matching source row.
+- Analysis jobs stop writing rows when the output exceeds 2 GiB. The worker
+  checks the size again after it builds the indexes.
+- OGC API Features reports an exact `numberMatched`, even for filters that
+  match more than 20,000 rows. The MCP `get_features` tool labels estimates
+  from older servers as `numberMatchedEstimate`. REST and OGC feature totals
+  reflect changes made directly to registered tables and views.
+- REST and OGC feature pages skip rows with null IDs and respect `limit`
+  when several rows share an ID. Sources without a unique ID use offsets.
+  OGC reads each page from a view once, even when it streams large rows
+  in separate batches.
+- REST feature links keep the page size, filters and `include_geometry=false`.
+  STAC search links preserve invalid IDs. A POST search keeps its request
+  body when an ID is empty or contains a comma.
+- After a group regains access to a dataset, newly signed vector, cluster and
+  raster tile requests no longer return 403 while cached permissions expire.
+- Vector and cluster tiles, cache seeding and the infrastructure panel honor
+  the tile lifetime in Storage settings. A dataset override takes precedence.
+  Zero bypasses the tile byte cache and sends `Cache-Control: no-store`.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
@@ -44,6 +189,35 @@ and releases use semantic versioning.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- A failed raster replacement can no longer delete the original file kept by
+  a successful retry with identical bytes.
+- `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
+  worker starts before the queue acknowledges dispatch. Repeating the same
+  request returns the existing IDs without importing the layers twice.
+  The import dialog shows which layers are awaiting confirmation and
+  tracks their jobs separately from layers that failed to queue.
+- If `geolens apply --wait` loses contact with the server or you interrupt
+  it after the manifest was accepted, the CLI still prints the job IDs and
+  new share links. Save those links before retrying. The server only returns
+  them once. If a later step fails, the JSON report identifies the step
+  in `failed_stage` and includes the CLI exit code in `exit_code`.
+- `POST /api/ingest/manifest/apply` identifies a spare upload by
+  `unused_upload_id` when a dataset is unchanged or only its sharing changes.
+  The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
+  while it remains unclaimed. Older servers leave the upload in place.
+  Check `uncancelled_uploads` after a refusal, an error or an interruption.
+- MCP can now estimate up to nine Jenks classes from column quantiles.
+  `add_layer` and `update_layer_style` report the requested and effective
+  counts and explain any reduction. The column stats endpoint accepts an
+  optional `class_count` from 1 to 9 and still defaults to 5.
+- Import workers send failure notices only after recording the failure.
+  A late error after cancellation no longer triggers a false alarm.
+
+### Security
+
+- Database builds now install Debian security updates and use `setpriv` to
+  start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
+  digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
 
 ## [1.37.0] - 2026-12-12
 

@@ -66,7 +66,7 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
     _author_key: Optional[bool] = None
 
     def _write(self, method: str, path: str, body: dict[str, Any]) -> Any:
-        return self._write_response(method, path, body).json()
+        return self._json_body(self._write_response(method, path, body), path)
 
     def _write_response(
         self, method: str, path: str, body: dict[str, Any]
@@ -215,7 +215,12 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
             return request, values if isinstance(values, list) else []
         if request.method == "manual":
             return request, {}
-        stats = self._get(f"{base}/stats/")
+        params = None
+        if request.method == "jenks":
+            params = {
+                "class_count": max(styles.DEFAULT_CLASS_COUNT, request.count or 0)
+            }
+        stats = self._get(f"{base}/stats/", params)
         return request, stats if isinstance(stats, dict) else {}
 
     @staticmethod
@@ -258,7 +263,7 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
         if popup_fields is not None:
             body["popup_config"] = styles.popup_config(popup_fields, columns, None)
         added = self._write_response("POST", f"/maps/{map_segment}/layers", body)
-        layer = added.json()
+        layer = self._json_body(added, f"/maps/{map_segment}/layers")
         result = {
             "map_id": map_segment,
             "layer_id": layer.get("id"),

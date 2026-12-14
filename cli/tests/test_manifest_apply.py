@@ -783,11 +783,11 @@ class TestManifestApplyTimeoutDistinguishesReadTimeout:
     def test_apply_json_output_has_no_guidance_or_status_check_for_connect_timeout(
         self, runner, tmp_xdg_home, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--json mode for a pre-acceptance timeout gets whatever the
-        ordinary (pre-guidance) network-failure path already produces
-        for every other command's timeout -- no guidance/status_check
-        fields, because post_manifest_apply() never even builds that
-        payload for this subtype."""
+        """--json mode for a pre-acceptance timeout gets the ordinary
+        network-failure JSON error object every other command produces
+        for a timeout -- no guidance/status_check fields, because
+        post_manifest_apply() never builds that payload for this
+        subtype."""
         sdk = _install_fake_sdk(
             monkeypatch, FakeResponse(200, _apply_response(dry_run=False))
         )
@@ -805,10 +805,9 @@ class TestManifestApplyTimeoutDistinguishesReadTimeout:
             for line in result.output.strip().splitlines()
             if line.strip().startswith("{")
         ]
-        assert json_lines == [], (
-            "no JSON payload at all -- the ordinary network-failure path "
-            f"doesn't build one, got: {json_lines}"
-        )
+        assert len(json_lines) == 1, json_lines
+        payload = json.loads(json_lines[0])
+        assert payload == {"ok": False, "error": "Request timed out"}
 
 
 class TestApplyTimeoutFlagAndEnvOverride:
@@ -1097,12 +1096,7 @@ def test_apply_json_output_survives_a_network_failure_in_the_status_check(
     tmp_xdg_home,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """End to end: the ORIGINAL apply
-    times out, and the best-effort dry-run follow-up hits a plain
-    network failure (not a second timeout) -- --json mode must still
-    emit exactly the one promised structured payload, with
-    status_check: null, instead of blowing up on the follow-up's
-    uncaught typer.Exit before reaching state.output.json() at all."""
+    """A failed status check must leave one JSON report on stdout and hide the URL."""
     import httpx
 
     sdk = FakeSdk(FakeResponse(200, _apply_response()))
@@ -1116,27 +1110,15 @@ def test_apply_json_output_survives_a_network_failure_in_the_status_check(
             # ReadTimeout specifically -- see
             # _timing_out_client's comment above.
             raise httpx.ReadTimeout("stalled")
-        raise httpx.NetworkError("connection refused")
+        raise httpx.NetworkError("connection refused for https://geo.example/s/abc")
 
     sdk.client.httpx_client.post = flaky_then_refusing_post
 
     result = runner.invoke(app, ["--json", "apply", str(_remote_manifest_path())])
 
     assert result.exit_code == EXIT_NETWORK, result.output
-    # The absorbed NetworkError's own call_sdk() diagnostic
-    # ("Network error: ...") goes to STDERR regardless of --json (that
-    # side effect is unrelated to this fix and pre-dates it); CliRunner
-    # merges stdout+stderr into .output, so filter for the JSON-shaped
-    # line specifically rather than asserting the merged stream has
-    # exactly one line -- a real --json consumer only reads stdout,
-    # where there IS exactly one line.
-    json_lines = [
-        line
-        for line in result.output.strip().splitlines()
-        if line.strip().startswith("{")
-    ]
-    assert len(json_lines) == 1, f"expected exactly one JSON object, got: {json_lines}"
-    payload = json.loads(json_lines[0])
+    assert "https://geo.example/s/abc" not in result.output
+    payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["status_check"] is None
     assert "670s" in payload["error"]

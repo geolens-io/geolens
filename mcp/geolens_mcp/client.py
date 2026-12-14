@@ -363,7 +363,25 @@ class GeoLensReadOnlyAPI:
     ) -> Any:
         """Send one request and return its JSON body. ``denied`` leads the
         error for a 401 or 403."""
-        return self._send(method, path, params=params, json=json, denied=denied).json()
+        resp = self._send(method, path, params=params, json=json, denied=denied)
+        return self._json_body(resp, path)
+
+    @staticmethod
+    def _json_body(resp: httpx.Response, path: str) -> Any:
+        """A success response's JSON body, or the reachability error.
+
+        A misconfigured proxy can answer 200 with an HTML page; parsing
+        that outside the request try raised a raw JSONDecodeError
+        instead of naming the real problem.
+        """
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Could not reach GeoLens API at {path}: "
+                "the response was not JSON (a proxy or login page "
+                "may be answering instead of the API)"
+            ) from exc
 
     def _send(
         self,
@@ -465,10 +483,21 @@ class GeoLensReadOnlyAPI:
         offset: int = 0,
         bbox: Optional[str] = None,
     ) -> Any:
-        return self._get(
+        response = self._send(
+            "GET",
             f"/collections/{_id_segment(dataset_id)}/items",
-            _params(limit=limit, offset=offset, bbox=bbox),
+            params=_params(limit=limit, offset=offset, bbox=bbox),
         )
+        data = self._json_body(
+            response, f"/collections/{_id_segment(dataset_id)}/items"
+        )
+        if (
+            response.headers.get("X-GeoLens-Number-Matched") == "estimated"
+            and isinstance(data, dict)
+            and "numberMatched" in data
+        ):
+            data["numberMatchedEstimate"] = data.pop("numberMatched")
+        return data
 
     def list_maps(
         self, search: Optional[str] = None, limit: int = 50, offset: int = 0

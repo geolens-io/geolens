@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from typing import Any, Callable, Iterator, Mapping, TypeVar
 
 import typer
@@ -22,6 +23,33 @@ import typer
 # stdout, which would corrupt --json output. A logger with no handler stays
 # silent below WARNING.
 log = logging.getLogger(__name__)
+
+# The Formatter for the command being run, registered by the root callback
+# in main.py. unwrap()/call_sdk() are called from helpers that never see
+# AppState, so without this their errors bypassed --json formatting and
+# Formatter.mask. A ContextVar (not a module global) keeps nested or
+# concurrent invocations from reporting through each other's formatter;
+# the root callback resets it when the command closes.
+_error_output: ContextVar[Any | None] = ContextVar(
+    "geolens_cli_error_output", default=None
+)
+
+
+def set_error_output(output: Any) -> Token:
+    """Register the active command's Formatter for SDK error reporting."""
+    return _error_output.set(output)
+
+
+def reset_error_output(token: Token) -> None:
+    _error_output.reset(token)
+
+
+def _report_error(message: str) -> None:
+    output = _error_output.get()
+    if output is not None:
+        output.error(message)
+    else:
+        typer.secho(message, fg="red", err=True)
 
 T = TypeVar("T")
 
@@ -285,7 +313,7 @@ def unwrap(resp: Any, *, expected: int = 200) -> Any:
     sc = int(resp.status_code)
     if sc == expected:
         if isinstance(resp.parsed, ProblemDetail):
-            typer.secho(f"Error: {detail_text(resp.parsed.detail)}", fg="red", err=True)
+            _report_error(detail_text(resp.parsed.detail))
             raise typer.Exit(EXIT_SERVER if sc >= 500 else EXIT_GENERIC)
         return resp.parsed
 
@@ -294,15 +322,15 @@ def unwrap(resp: Any, *, expected: int = 200) -> Any:
         detail = f": {detail_text(resp.parsed.detail)}"
 
     if sc == 401:
-        typer.secho(f"Authentication required{detail}. Run `geolens login` first.", fg="red", err=True)
+        _report_error(f"Authentication required{detail}. Run `geolens login` first.")
         raise typer.Exit(EXIT_AUTH)
     if sc == 403:
-        typer.secho(f"Permission denied{detail}", fg="red", err=True)
+        _report_error(f"Permission denied{detail}")
         raise typer.Exit(EXIT_AUTH)
     if 500 <= sc <= 599:
-        typer.secho(f"Server error ({sc}){detail}", fg="red", err=True)
+        _report_error(f"Server error ({sc}){detail}")
         raise typer.Exit(EXIT_SERVER)
-    typer.secho(f"Request failed ({sc}){detail}", fg="red", err=True)
+    _report_error(f"Request failed ({sc}){detail}")
     raise typer.Exit(EXIT_GENERIC)
 
 
@@ -346,12 +374,19 @@ def call_sdk(
             raise on_timeout() from exc
         if reraise_timeout:
             raise
-        typer.secho("Request timed out", fg="red", err=True)
+        _report_error("Request timed out")
         raise typer.Exit(EXIT_NETWORK)
-    except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
-        # A server that drops the connection mid-request (a restart) raises
-        # RemoteProtocolError, which httpx does not class as a NetworkError.
-        typer.secho(f"Network error: {exc}", fg="red", err=True)
+    except (
+        httpx.TransportError,
+        httpx.DecodingError,
+        httpx.TooManyRedirects,
+    ) as exc:
+        # TransportError covers connect/proxy/protocol failures, but a
+        # corrupt compressed body (DecodingError) and a redirect loop
+        # (TooManyRedirects) sit outside it in the httpx hierarchy and
+        # used to escape as tracebacks. Messages can include a proxy URL
+        # or a signed link, so only the exception type is reported.
+        _report_error(f"Network error: {type(exc).__name__}")
         raise typer.Exit(EXIT_NETWORK)
 
 
@@ -388,15 +423,13 @@ def call_sdk_with_reauth(
                     on_reauthenticated(retry_sdk.client)
                 resp = call_sdk(fn, deadline_expired=deadline_expired, **kwargs)
         elif credential_provenance == "env":
-            typer.secho(
+            _report_error(
                 "GEOLENS_TOKEN was rejected by the server (expired or "
                 "invalid). A stored login's refresh token is never spent "
                 "to rescue an env-var override -- that could silently "
                 "continue the command as a different, stored identity. "
                 "Update or unset GEOLENS_TOKEN to use a stored login "
-                "instead.",
-                fg="red",
-                err=True,
+                "instead."
             )
             raise typer.Exit(EXIT_AUTH)
     return resp
