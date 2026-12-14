@@ -86,8 +86,9 @@ and releases use semantic versioning.
   whether chat is available.
 - Saved analyses preserve attributes from materialized views. Spatial joins
   can transfer those fields, and dissolve can group by them.
-- Layer clips use the source's spatial index to find matches for each mask
-  piece. Overlapping masks still return one feature per matching source row.
+- A clip preview stops processing features once it has enough matches.
+  Saved clips can use the source's spatial index for each mask piece.
+  Overlapping masks still return one feature per matching source row.
 - Analysis jobs stop writing rows when the output exceeds 2 GiB. The worker
   checks the size again after it builds the indexes.
 - OGC API Features reports an exact `numberMatched`, even for filters that
