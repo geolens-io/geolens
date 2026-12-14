@@ -277,6 +277,15 @@ if [ "$1" = "inspect" ]; then
         echo "${row:-$svc|running|healthy|0|False}"
       done
       exit 0 ;;
+    *oneoff*State.Status*)
+      # A successful start command can still leave either writer unhealthy.
+      for a in "$@"; do cid="$a"; done
+      case "$cid" in
+        cid-api) echo "False ${DOCKER_API_STATE:-running healthy}" ;;
+        cid-worker) echo "False ${DOCKER_WORKER_STATE:-running healthy}" ;;
+        *) echo "False exited" ;;
+      esac
+      exit 0 ;;
     *oneoff*)
       for a in "$@"; do cid="$a"; done
       case "$cid" in cid-oneoff*) echo True ;; *) echo False ;; esac; exit 0 ;;
@@ -296,15 +305,6 @@ if [ "$1" = "inspect" ]; then
       eval "hc=\${DOCKER_HC_${svc}:-}"
       eval "st=\${DOCKER_STARTED_${svc}:-}"
       [ -n "$hc" ] && echo "${st:-unset-started} $hc"
-      exit 0 ;;
-    *State.Status*)
-      # A successful start command can still leave either writer unhealthy.
-      for a in "$@"; do cid="$a"; done
-      case "$cid" in
-        cid-api) echo "${DOCKER_API_STATE:-running healthy}" ;;
-        cid-worker) echo "${DOCKER_WORKER_STATE:-running healthy}" ;;
-        *)       echo "exited" ;;
-      esac
       exit 0 ;;
     *State.ExitCode*) [ "$MIGRATE_MODE" = "fail" ] && echo 3 || echo 0 ; exit 0 ;;
     *.Image*)

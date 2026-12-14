@@ -929,25 +929,41 @@ fi
 [ ! -e "$SNAPSHOT" ] && [ ! -L "$SNAPSHOT" ] \
   || fail "$SNAPSHOT already exists; refusing to write the backup over it. $BACKUP_TAIL"
 
-# The image health checks probe liveness only. Both processes must also be
-# able to query the database before we report recovery.
+# Include stopped replicas, but exclude one-off Compose jobs. Image health
+# checks only test liveness, so each replica must also pass the database probe.
+writer_ready() {
+  _ids=$(compose ps --all -q "$1" 2>/dev/null) || return 1
+  _found=false
+  while IFS= read -r _cid; do
+    [ -n "$_cid" ] || continue
+    _state=$(docker inspect --format \
+      '{{index .Config.Labels "com.docker.compose.oneoff"}} {{.State.Status}} {{with .State.Health}}{{.Status}}{{end}}' \
+      "$_cid" 2>/dev/null) || return 1
+    case "$_state" in
+      [Tt]rue' '*) continue ;;
+      [Ff]alse' running healthy') ;;
+      *) return 1 ;;
+    esac
+    docker exec "$_cid" python -B -c '
+import http.client, sys
+conn = http.client.HTTPConnection("localhost", int(sys.argv[1]), timeout=3)
+conn.request("GET", "/health/ready")
+sys.exit(conn.getresponse().status != 200)
+' "$2" >/dev/null 2>&1 || return 1
+    _found=true
+  done <<EOF
+$_ids
+EOF
+  [ "$_found" = true ]
+}
+
 writers_ready() {
   _try=0
   while [ "$_try" -lt 18 ]; do
     _pending=""
     for _writer in api worker; do
       case "$_writer" in api) _port=8000 ;; worker) _port=8001 ;; esac
-      _cid="$(compose ps -q "$_writer" 2>/dev/null)" || _cid=""
-      if [ -z "$_cid" ] || ! _state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$_cid" 2>/dev/null)" \
-          || [ "$_state" != "running healthy" ] \
-          || ! docker exec "$_cid" python -B -c '
-import http.client, sys
-conn = http.client.HTTPConnection("localhost", int(sys.argv[1]), timeout=3)
-conn.request("GET", "/health/ready")
-sys.exit(conn.getresponse().status != 200)
-' "$_port" >/dev/null 2>&1; then
-        _pending="${_pending} $_writer"
-      fi
+      writer_ready "$_writer" "$_port" || _pending="${_pending} $_writer"
     done
     [ -n "$_pending" ] || return 0
     _try=$((_try + 1))

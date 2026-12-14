@@ -7,9 +7,9 @@ if [ "$1" = compose ] && [ "$2" = --project-directory ]; then
   set -- compose "$@"
 fi
 case "$*" in
-  *" ps -q api") echo cid-api ;;
-  *" ps -q worker") echo cid-worker ;;
-  inspect*"cid-api"|inspect*"cid-worker") echo 'running healthy' ;;
+  *" ps --all -q api") echo cid-api ;;
+  *" ps --all -q worker") echo cid-worker ;;
+  inspect*"cid-api"|inspect*"cid-worker") echo 'False running healthy' ;;
   exec*)
     case "$*" in
       *cid-api*"/health/ready"*8000) writer=api ;;
