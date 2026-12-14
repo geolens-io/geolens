@@ -111,14 +111,6 @@ function bundledGlyphsUrl(): string {
   return `${base.endsWith('/') ? base : `${base}/`}fonts/{fontstack}/{range}.pbf`;
 }
 
-/**
- * The shared basemap-style fallback, used whenever the basemap list has not
- * loaded yet or a configured id fails to resolve. Every map surface must fall
- * back to the same provider, with attribution.
- */
-export const FALLBACK_BASEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
-export const FALLBACK_BASEMAP_STYLE_URL_DARK = 'https://tiles.openfreemap.org/styles/dark';
-
 const BLANK_THUMBNAIL = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">' +
   '<rect fill="#f3f4f6" width="160" height="160" rx="8" stroke="#d1d5db" stroke-width="2" stroke-dasharray="8 4"/>' +
@@ -242,6 +234,8 @@ function toPmtilesProtocolUrl(url: string): string {
  *   If attribution is provided, it is set on the raster source so that
  *   MapLibre's AttributionControl displays it.
  */
+export function toMaplibreStyle(url: typeof BLANK_BASEMAP_ID): StyleSpecification;
+export function toMaplibreStyle(url: string, attribution?: string): string | StyleSpecification;
 export function toMaplibreStyle(url: string, attribution?: string): string | StyleSpecification {
   if (url === BLANK_BASEMAP_ID) {
     // User data layers (companion `*-label` layers, symbol-mode text) are added
@@ -299,6 +293,27 @@ export function toMaplibreStyle(url: string, attribution?: string): string | Sty
     ],
     glyphs: bundledGlyphsUrl(),
   };
+}
+
+/** Preserve Terra Draw and explicitly owned overlays above a new basemap. */
+export function preserveDrawingLayers(
+  previous: StyleSpecification | undefined,
+  next: StyleSpecification,
+  keepSource?: (id: string) => boolean,
+): StyleSpecification {
+  if (!previous) return next;
+  const owned = (id: string) => id.startsWith('td-') || keepSource?.(id);
+  const sources = { ...next.sources };
+  for (const [id, source] of Object.entries(previous.sources)) {
+    if (owned(id) && !sources[id]) sources[id] = source;
+  }
+  const ids = new Set(next.layers.map((layer) => layer.id));
+  const overlays = previous.layers.filter((layer) => {
+    if (ids.has(layer.id)) return false;
+    if (!('source' in layer)) return layer.id.startsWith('td-');
+    return sources[layer.source] && (layer.id.startsWith('td-') || owned(layer.source));
+  });
+  return { ...next, sources, layers: [...next.layers, ...overlays] };
 }
 
 function validVisibilityMode(value: unknown, fallback: MapBasemapVisibilityMode) {
@@ -682,11 +697,13 @@ export function getThemeBasemap(
 }
 
 /**
- * Find a basemap by ID, also checking the legacy key mapping.
+ * Find an enabled basemap by ID, also checking the legacy key mapping.
  */
 export function findBasemapById(
   basemaps: BasemapEntry[],
   id: string,
 ): BasemapEntry | undefined {
-  return basemaps.find((b) => b.id === id) ?? basemaps.find((b) => b.id === resolveBasemapId(id));
+  if (id === BLANK_BASEMAP_ID) return undefined;
+  const match = basemaps.find((b) => b.id === id) ?? basemaps.find((b) => b.id === resolveBasemapId(id));
+  return match?.enabled ? match : undefined;
 }

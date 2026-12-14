@@ -164,7 +164,8 @@
   },
   "typeahead": {
     "searching": "Buscando...",
-    "error": "No se pudieron cargar los resultados"
+    "error": "No se pudieron cargar los resultados",
+    "noSuggestions": "No se encontraron sugerencias de búsqueda"
   },
   "quality": {
     "label": "Calidad: {{score}}%"

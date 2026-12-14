@@ -1,16 +1,17 @@
 import { lazy, memo, Suspense, useMemo, useEffect, useRef, useCallback, useState, type RefObject } from 'react';
+import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
+import { BasemapNotice } from '@/components/map/BasemapNotice';
 import { useTranslation } from 'react-i18next';
 import { Map as MapGL, Source, Layer, NavigationControl } from '@vis.gl/react-maplibre';
 import { useTheme } from '@/components/theme-provider';
 import { useBasemaps, useMapDefaults, useTileConfig } from '@/hooks/use-settings';
 import { useMapLocale } from '@/hooks/use-map-locale';
 import {
+  BLANK_BASEMAP_ID,
   getThemeBasemap,
+  preserveDrawingLayers,
   makeStyleImageMissingResolver,
-  toMaplibreStyle,
   findBasemapById,
-  FALLBACK_BASEMAP_STYLE_URL,
-  FALLBACK_BASEMAP_STYLE_URL_DARK,
 } from '@/lib/basemap-utils';
 import { BasemapToggle } from '@/components/map/BasemapToggle';
 import { useDrawingStore } from '@/stores/drawing-store';
@@ -42,7 +43,7 @@ import { Button } from '@/components/ui/button';
 import { Focus, Maximize2, Minimize2, PenLine } from 'lucide-react';
 import { toast } from 'sonner';
 import { Point } from 'maplibre-gl';
-import type { LngLatBoundsLike, MapLibreEvent, MapMouseEvent, StyleSpecification } from 'maplibre-gl';
+import type { LngLatBoundsLike, MapLibreEvent, MapMouseEvent } from 'maplibre-gl';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import type { Feature, Geometry, GeoJsonProperties } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -73,11 +74,6 @@ const APP_SOURCE_IDS = new Set([
   'drawn-overlay', // use-map-layers addOverlaySource
   'bbox-source', // declarative <Source> below
 ]);
-
-/** True for a source id owned by this app (incl. TerraDraw's `td-*` sources and the preview's vector source). */
-function isAppSourceId(id: string, vectorSourceId: string | null): boolean {
-  return APP_SOURCE_IDS.has(id) || id.startsWith('td-') || id === vectorSourceId;
-}
 
 /**
  * Whether the drawing store's session belongs to THIS map's dataset. Gates the
@@ -183,7 +179,7 @@ export const DatasetMap = memo(function DatasetMap({
   const { t } = useTranslation(['dataset', 'common']);
   const mapLocale = useMapLocale();
   const { resolvedTheme } = useTheme();
-  const { data: basemaps } = useBasemaps();
+  const { data: basemaps, isError: basemapsFailed, refetch: reloadBasemaps } = useBasemaps();
   const { data: mapDefaults } = useMapDefaults();
   const { data: tileConfig } = useTileConfig();
   const tileConfigReady = isMvtSourceLayerConfigReady(tileConfig);
@@ -192,29 +188,22 @@ export const DatasetMap = memo(function DatasetMap({
   const tileConfigRef = useRef(tileConfig);
   tileConfigRef.current = tileConfig;
   const tileKind = recordTypeCapabilities(recordType).tileToken;
-  const { data: rawTileToken, isError: tileTokenFailed } = useTileToken(tileKind ? datasetId : undefined);
+  const {
+    data: rawTileToken, isError: tileTokenFailed, refetch: retryTileToken,
+  } = useTileToken(tileKind ? datasetId : undefined);
   // Raster tokens are a separate payload (preformatted tile_url) consumed via
   // the rasterTileUrl prop; the hooks downstream expect the vector shape.
   const tileToken = rawTileToken?.kind === 'vector' ? rawTileToken : null;
   const vectorSourceId = tileKind === 'vector' && tableName ? previewSourceId(tableName) : null;
   const [userBasemapId, setUserBasemapId] = useState<string | null>(null);
   const themeBasemap = getThemeBasemap(basemaps ?? [], resolvedTheme);
-  const activeBasemap = useMemo(
-    () => userBasemapId
-      ? findBasemapById(basemaps ?? [], userBasemapId) ?? themeBasemap
-      : themeBasemap,
-    [userBasemapId, basemaps, themeBasemap],
-  );
-  // Initial style only; later basemap changes are applied imperatively below.
-  const initialBasemapStyle = useRef<string | import('maplibre-gl').StyleSpecification | null>(null);
-  if (initialBasemapStyle.current === null) {
-    const bm = themeBasemap;
-    initialBasemapStyle.current = bm
-      ? toMaplibreStyle(bm.url, bm.attribution)
-      : toMaplibreStyle(
-          resolvedTheme === 'dark' ? FALLBACK_BASEMAP_STYLE_URL_DARK : FALLBACK_BASEMAP_STYLE_URL,
-        );
-  }
+  const selectedBasemap = userBasemapId ? findBasemapById(basemaps ?? [], userBasemapId) : undefined;
+  const activeBasemap = userBasemapId === BLANK_BASEMAP_ID ? undefined : selectedBasemap ?? themeBasemap;
+  const { mapStyle, failed, retry } = useRemoteBasemapStyle({ entry: activeBasemap });
+  // Only the initial style goes through React. Later swaps must preserve the
+  // current preview and drawing layers through transformStyle.
+  const initialBasemapStyle = useRef(mapStyle);
+  const appliedStyle = useRef(mapStyle);
 
   const hasBbox = bbox && bbox.length >= 4;
   const mapRef = useRef<MaplibreMap | null>(null);
@@ -692,47 +681,14 @@ export const DatasetMap = memo(function DatasetMap({
   // Basemap switch (theme or user selection): a single imperative path whose
   // transformStyle preserves custom sources/layers.
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (!activeBasemap) return;
-    const newStyle = toMaplibreStyle(activeBasemap.url, activeBasemap.attribution);
-    const style = map.getStyle();
-    if (!style) return;
-    // Only switch if the current style differs
-    if (typeof newStyle === 'string' && style.name && newStyle.includes(style.name)) return;
-    map.setStyle(newStyle, {
-      transformStyle: (_prev: StyleSpecification | undefined, next: StyleSpecification) => {
-        const customSources: Record<string, unknown> = {};
-        const customLayers: unknown[] = [];
-        if (_prev) {
-          // Allowlist app-owned sources/layers; see APP_SOURCE_IDS.
-          for (const [id, src] of Object.entries(_prev.sources || {})) {
-            if (!isAppSourceId(id, vectorSourceId) || next.sources?.[id]) continue;
-            customSources[id] = src;
-          }
-          // Only carry over layers whose source exists in the merged style
-          const mergedSourceIds = new Set([
-            ...Object.keys(next.sources ?? {}),
-            ...Object.keys(customSources),
-          ]);
-          for (const layer of _prev.layers || []) {
-            if (next.layers?.some((l) => l.id === layer.id)) continue;
-            const src = (layer as { source?: string }).source;
-            // App-owned = a TerraDraw layer or a layer drawing from an
-            // app-owned source; every basemap layer fails both checks.
-            if (!layer.id.startsWith('td-') && !(src && isAppSourceId(src, vectorSourceId))) continue;
-            if (src && !mergedSourceIds.has(src)) continue;
-            customLayers.push(layer);
-          }
-        }
-        return {
-          ...next,
-          sources: { ...next.sources, ...customSources },
-          layers: [...next.layers, ...customLayers],
-        } as StyleSpecification;
-      },
+    if (!mapInstance || appliedStyle.current === mapStyle) return;
+    appliedStyle.current = mapStyle;
+    mapInstance.setStyle(mapStyle, {
+      transformStyle: (previous, next) => preserveDrawingLayers(
+        previous, next, (id) => APP_SOURCE_IDS.has(id) || id === vectorSourceId,
+      ),
     });
-  }, [activeBasemap, vectorSourceId]);
+  }, [mapInstance, mapStyle, vectorSourceId]);
 
   const [minx, miny, maxx, maxy] = hasBbox ? bbox : [0, 0, 0, 0];
 
@@ -1154,7 +1110,7 @@ export const DatasetMap = memo(function DatasetMap({
     >
       <MapGL
         initialViewState={initialViewState}
-        mapStyle={initialBasemapStyle.current ?? ''}
+        mapStyle={initialBasemapStyle.current}
         style={{ width: '100%', height: '100%' }}
         cursor={cursor}
         locale={mapLocale}
@@ -1227,9 +1183,20 @@ export const DatasetMap = memo(function DatasetMap({
         </div>
       )}
 
+      {/* A failed first token leaves no vector source to emit a tile error.
+          Retry the query in place so the map keeps any unsaved edits. */}
+      {datasetId && vectorSourceId && drawGeometryType && tileTokenFailed && !tileToken ? (
+        <div role="alert" className="absolute inset-0 z-10 m-auto flex h-fit w-fit items-center gap-2 rounded-md border bg-background p-2 text-sm shadow-sm">
+          {t('raster.previewUnavailable')}
+          <Button type="button" variant="outline" size="sm" onClick={() => void retryTileToken()}>
+            {t('raster.retry')}
+          </Button>
+        </div>
+      ) : (failed || basemapsFailed) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
+
       {/* Basemap toggle */}
       <BasemapToggle
-        value={activeBasemap?.id ?? ''}
+        value={activeBasemap?.id ?? BLANK_BASEMAP_ID}
         onChange={setUserBasemapId}
         title={t('map.changeBasemap')}
         className="absolute bottom-3 left-3 z-10"

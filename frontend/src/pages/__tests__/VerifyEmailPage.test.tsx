@@ -65,26 +65,31 @@ describe('VerifyEmailPage', () => {
   });
 
   it('(a) valid token: calls verifyEmail and navigates to /login on success', async () => {
+    // Freeze the clock while React commits the success state and runs its effects.
+    vi.useRealTimers();
+    vi.useFakeTimers();
     mockedVerifyEmail.mockResolvedValue({ message: 'Email verified successfully. You can now log in.' });
 
     const Wrapper = makeWrapper('/verify-email?token=valid-token-abc123');
-    render(<VerifyEmailPage />, { wrapper: Wrapper });
-
-    // Should show the success state after the API resolves.
-    await waitFor(() => {
-      expect(mockedVerifyEmail).toHaveBeenCalledWith('valid-token-abc123');
+    await act(async () => {
+      render(<VerifyEmailPage />, { wrapper: Wrapper });
     });
 
-    await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledTimes(1);
-    });
+    expect(mockedVerifyEmail).toHaveBeenCalledWith('valid-token-abc123');
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/your email has been verified/i)).toBeInTheDocument();
 
-    // Advance timers past the 1500ms redirect delay.
-    vi.advanceTimersByTime(2000);
-
-    await waitFor(() => {
-      expect(screen.getByText('LOGIN PAGE')).toBeInTheDocument();
+    await act(async () => {
+      // test-wait: exercise the last millisecond before the redirect.
+      vi.advanceTimersByTime(1499);
     });
+    expect(screen.queryByText('LOGIN PAGE')).not.toBeInTheDocument();
+
+    await act(async () => {
+      // test-wait: reach the redirect deadline.
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByText('LOGIN PAGE')).toBeInTheDocument();
   });
 
   it('(a2) verified but awaiting approval: says so and stays off the sign-in page', async () => {

@@ -1,6 +1,7 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import { toast } from 'sonner';
-import { render, screen, fireEvent, act, within } from '@/test/test-utils';
+import { render, screen, fireEvent, act, within, waitFor } from '@/test/test-utils';
+import type { VectorTileToken } from '@/api/tiles';
 import type { BasemapEntry } from '@/api/settings';
 import { DatasetMap } from '@/components/dataset/DatasetMap';
 import { previewSourceId } from '@/components/maps/hooks/use-map-layers';
@@ -10,6 +11,7 @@ import { BLANK_BASEMAP_ID } from '@/lib/basemap-utils';
 // three camera/extent sites derive from the bbox prop alone, so recording the
 // props MapGL and Source receive is enough to pin all three.
 const mapSpy = vi.hoisted(() => ({
+  initialStyle: undefined as StyleSpecification | undefined,
   initialViewState: null as Record<string, unknown> | null,
   sourceData: null as { features: { geometry: { coordinates: number[][][][] } }[] } | null,
   bboxSourceAttribution: undefined as string | undefined,
@@ -73,13 +75,16 @@ vi.mock('@vis.gl/react-maplibre', async () => {
       children,
       interactive,
       initialViewState,
+      mapStyle,
       onLoad,
     }: {
       children?: React.ReactNode;
       interactive?: boolean;
+      mapStyle?: StyleSpecification;
       initialViewState?: Record<string, unknown>;
       onLoad?: (e: { target: unknown }) => void;
     }) => {
+      mapSpy.initialStyle = mapStyle;
       mapSpy.initialViewState = initialViewState ?? null;
       mapSpy.onLoad = onLoad ?? null;
       useEffect(() => {
@@ -125,7 +130,9 @@ vi.mock('@/hooks/use-settings', () => ({
 
 // A spy (not a plain stub) so a test can assert what datasetId it was
 // called with — undefined means the record type never asked for a token.
-const useTileTokenSpy = vi.hoisted(() => vi.fn(() => ({ data: null })));
+const useTileTokenSpy = vi.hoisted(() => vi.fn(
+  (): { data: VectorTileToken | null; isError?: boolean; refetch?: () => void } => ({ data: null }),
+));
 vi.mock('@/hooks/use-tile-token', () => ({
   useInvalidateTileTokens: () => vi.fn(),
   useTileToken: useTileTokenSpy,
@@ -2342,6 +2349,10 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
 });
 
 describe('DatasetMap record types', () => {
+  const token: VectorTileToken = {
+    kind: 'vector', sig: 'signed', exp: 2000000000, scope: 'preview', expires_in: 900, tile_url_template: null,
+  };
+
   beforeEach(() => {
     drawingState.isDrawing = false;
     drawingState.activeMode = null;
@@ -2349,15 +2360,62 @@ describe('DatasetMap record types', () => {
     mapSpy.attachMapInstance = true;
     (fakeMap.getSource as ReturnType<typeof vi.fn>).mockReset();
     (fakeMap.addSource as ReturnType<typeof vi.fn>).mockClear();
+    (fakeMap.isStyleLoaded as ReturnType<typeof vi.fn>).mockReturnValue(true);
   });
 
   afterEach(() => {
     mapSpy.reset();
     tileConfigState.data = null;
+    useTileTokenSpy.mockReset();
+  });
+
+  function loadBeforeToken() {
+    mapSpy.attachMapInstance = false;
+    tileConfigState.data = { mvt_source_layer_prefix: '' };
+    const props = {
+      bbox: [-10, -10, 10, 10] as [number, number, number, number],
+      tableName: 'cloud',
+      geometryType: 'Point',
+      datasetId: 'dataset-1',
+      recordType: 'vector_dataset',
+    };
+    const { rerender } = render(<DatasetMap {...props} />);
+    expect(mapSpy.initialStyle?.glyphs).toContain(window.location.origin);
+    act(() => mapSpy.onLoad?.({ target: fakeMap }));
+    return () => rerender(<DatasetMap {...props} bbox={[...props.bbox]} />);
+  }
+
+  it('waits for the vector token and signs the first source when the local style loads first', () => {
+    const rerender = loadBeforeToken();
+    expect(fakeMap.addSource).not.toHaveBeenCalledWith(previewSourceId('cloud'), expect.anything());
+    expect(screen.queryByText('Preview unavailable')).not.toBeInTheDocument();
+
+    useTileTokenSpy.mockReturnValue({ data: token });
+    rerender();
+    expect(fakeMap.addSource).toHaveBeenCalledWith(previewSourceId('cloud'), expect.objectContaining({
+      tiles: [expect.stringContaining('?sig=signed&exp=2000000000&scope=preview')],
+    }));
+  });
+
+  it('retries a failed vector token without installing unsigned tiles', () => {
+    const rerender = loadBeforeToken();
+    const refetch = vi.fn();
+    useTileTokenSpy.mockReturnValue({ data: null, isError: true, refetch });
+    rerender();
+    expect(fakeMap.addSource).not.toHaveBeenCalledWith(previewSourceId('cloud'), expect.anything());
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+
+    useTileTokenSpy.mockReturnValue({ data: token });
+    rerender();
+    expect(screen.queryByText('Preview unavailable')).not.toBeInTheDocument();
+    expect(fakeMap.addSource).toHaveBeenCalledWith(previewSourceId('cloud'), expect.anything());
   });
 
   // The map loads first; the re-render stands in for the tile-config query settling.
   function loadThenSettleTileConfig(recordType: string) {
+    useTileTokenSpy.mockReturnValue({ data: token });
     const props = {
       bbox: [-10, -10, 10, 10] as [number, number, number, number],
       tableName: 'cloud',
@@ -2506,10 +2564,53 @@ describe('DatasetMap basemap switch', () => {
     (fakeMap.getStyle as ReturnType<typeof vi.fn>).mockReset();
   });
 
+  it('starts locally and installs a configured style that resolves before map load', async () => {
+    mapSpy.attachMapInstance = false;
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => NEXT_STYLE });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const { rerender } = render(<DatasetMap bbox={[0, 0, 1, 1]} tableName={null} geometryType={null} />);
+      expect(mapSpy.initialStyle?.glyphs).toContain(window.location.origin);
+      expect(fetch).not.toHaveBeenCalled();
+      basemapState.data = [{ id: 'local', url: '/local.json', label: 'Local', enabled: true, is_preset: false }];
+      rerender(<DatasetMap bbox={[0, 0, 1, 1]} tableName={null} geometryType={null} />);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      expect(fetch.mock.calls[0][0]).toBe('/local.json');
+      expect(fakeMap.setStyle).not.toHaveBeenCalled();
+      act(() => mapSpy.onLoad?.({ target: fakeMap }));
+      expect(fakeMap.setStyle).toHaveBeenCalledWith(NEXT_STYLE, expect.objectContaining({ transformStyle: expect.any(Function) }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['Alternate', 'Blank'])('handles a removed %s selection when only one provider remains', (selection) => {
+    const local = { id: 'local', label: 'Local', url: '/local/{z}/{x}/{y}.png', enabled: true, is_preset: false };
+    basemapState.data = [
+      local,
+      { ...local, id: 'alternate', label: 'Alternate', url: '/other/{z}/{x}/{y}.png' },
+      { ...local, id: BLANK_BASEMAP_ID, label: 'Blank', url: BLANK_BASEMAP_ID },
+    ];
+    const preview = () => <DatasetMap bbox={[0, 0, 1, 1]} tableName={null} geometryType={null} />;
+    const { rerender } = render(preview());
+    fireEvent.click(screen.getByRole('button', { name: 'Change basemap' }));
+    fireEvent.click(screen.getByRole('button', { name: selection }));
+    expect(fakeMap.setStyle).toHaveBeenCalledOnce();
+    basemapState.data = [local];
+    rerender(preview());
+    const lastStyle = (fakeMap.setStyle as ReturnType<typeof vi.fn>).mock.lastCall?.[0];
+    if (selection === 'Blank') {
+      expect(fakeMap.setStyle).toHaveBeenCalledOnce();
+      expect(lastStyle.sources).toEqual({});
+    } else {
+      expect(lastStyle.sources.basemap).toMatchObject({ tiles: [local.url] });
+    }
+  });
+
   /** The style transform a vector dataset's preview hands setStyle when it switches to a blank basemap. */
   function switchTransform() {
-    basemapState.data = [{ id: 'blank', label: 'Blank', url: BLANK_BASEMAP_ID, enabled: true, is_preset: true }];
-    render(
+    basemapState.data = [{ id: 'local', label: 'Local', url: '/{z}/{x}/{y}.png', enabled: true, is_preset: false }];
+    const { rerender } = render(
       <DatasetMap
         bbox={[-10, -10, 10, 10]}
         tableName="cloud"
@@ -2517,6 +2618,10 @@ describe('DatasetMap basemap switch', () => {
         datasetId="dataset-1"
         recordType="vector_dataset"
       />,
+    );
+    basemapState.data = [{ id: 'blank', label: 'Blank', url: BLANK_BASEMAP_ID, enabled: true, is_preset: true }];
+    rerender(
+      <DatasetMap bbox={[-10, -10, 10, 10]} tableName="cloud" geometryType="Point" datasetId="dataset-1" recordType="vector_dataset" />,
     );
     const [, { transformStyle }] = (fakeMap.setStyle as ReturnType<typeof vi.fn>).mock.calls[0] as [
       unknown,

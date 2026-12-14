@@ -1,143 +1,82 @@
-import { useState, useEffect, useCallback, useMemo, type RefObject } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
-import { useDebouncedValue } from '@/hooks/use-debounce';
-import { searchDatasets } from '@/api/search';
-import { queryKeys } from '@/lib/query-keys';
+import { LiveAnnouncement } from '@/components/ui/live-announcement';
 import { geometryIcon } from '@/lib/geo-utils';
+import type { SearchResponse } from '@/types/api';
 
 interface SearchTypeaheadProps {
-  query: string;
-  inputRef: RefObject<HTMLInputElement | null>;
-  listboxId?: string;
-  onActiveDescendantChange: (id: string | null) => void;
-  onClose: () => void;
+  listboxId: string;
+  results: SearchResponse['features'];
+  activeIndex: number;
+  onActivate: (index: number) => void;
+  onSelect: (id: string) => void;
+  failed: boolean;
+  loading: boolean;
 }
 
+const popupClass = 'absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg';
+
 export function SearchTypeahead({
-  query,
-  inputRef,
   listboxId,
-  onActiveDescendantChange,
-  onClose,
+  results,
+  activeIndex,
+  onActivate,
+  onSelect,
+  failed,
+  loading,
 }: SearchTypeaheadProps) {
   const { t } = useTranslation('search');
-  const navigate = useNavigate();
-  const debouncedQuery = useDebouncedValue(query, 300);
-  const [activeIndex, setActiveIndex] = useState(-1);
-
-  const { data, isLoading, error } = useQuery({
-    queryKey: queryKeys.typeahead.results(debouncedQuery),
-    queryFn: () => searchDatasets({ q: debouncedQuery, limit: '5' }),
-    enabled: debouncedQuery.length >= 2,
-    staleTime: 10_000,
-  });
-
-  const results = useMemo(() => data?.features ?? [], [data?.features]);
-
-  useEffect(() => {
-    setActiveIndex(-1);
-  }, [debouncedQuery]);
-
-  useEffect(() => {
-    onActiveDescendantChange(
-      activeIndex >= 0 ? `typeahead-option-${activeIndex}` : null,
-    );
-  }, [activeIndex, onActiveDescendantChange]);
-
-  useEffect(() => {
-    return () => onActiveDescendantChange(null);
-  }, [onActiveDescendantChange]);
-
-  const selectResult = useCallback(
-    (id: string) => {
-      onClose();
-      navigate(`/datasets/${id}`);
-    },
-    [navigate, onClose],
-  );
-
-  useEffect(() => {
-    const input = inputRef.current;
-
-    if (!input) return;
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (results.length === 0) return;
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setActiveIndex((prev) => (prev < results.length - 1 ? prev + 1 : 0));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setActiveIndex((prev) => (prev > 0 ? prev - 1 : results.length - 1));
-      } else if (e.key === 'Enter' && activeIndex >= 0) {
-        e.preventDefault();
-        selectResult(results[activeIndex].id);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    }
-
-    input.addEventListener('keydown', handleKeyDown);
-    return () => input.removeEventListener('keydown', handleKeyDown);
-  }, [results, activeIndex, inputRef, selectResult, onClose]);
-
-  // Don't render when query is too short or when there are no results
-  // (the page-level EmptyState handles the zero-results case)
-  if (debouncedQuery.length < 2) return null;
-  if (!isLoading && !error && results.length === 0) return null;
+  const status = loading
+    ? t('typeahead.searching')
+    : failed
+      ? t('typeahead.error')
+      : results.length ? '' : t('typeahead.noSuggestions');
 
   return (
-    <div
-      id={listboxId}
-      role="listbox"
-      className="absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg"
-    >
-      {isLoading && (
-        <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          {t('typeahead.searching')}
+    <>
+      <LiveAnnouncement text={status} />
+      {(loading || failed) && (
+        <div aria-hidden="true" className={popupClass}>
+          {loading ? (
+            <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              {status}
+            </div>
+          ) : (
+            <p className="text-sm text-destructive px-4 py-3">{status}</p>
+          )}
         </div>
       )}
-
-      {error && (
-        <p className="text-sm text-destructive px-4 py-3">{t('typeahead.error', { defaultValue: 'Failed to load results' })}</p>
+      {results.length > 0 && (
+        <div id={listboxId} role="listbox" aria-label={t('placeholder')} className={popupClass}>
+          {results.map((feature, index) => {
+            const Icon = geometryIcon(feature.properties.geometry_type);
+            return (
+              <button
+                key={feature.id}
+                id={`${listboxId}-${index}`}
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={index === activeIndex}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onSelect(feature.id)}
+                onMouseEnter={() => onActivate(index)}
+                className={`flex w-full items-center gap-3 px-4 py-2.5 text-start text-sm transition-colors duration-150 ${
+                  index === activeIndex
+                    ? 'bg-accent text-accent-foreground'
+                    : 'hover:bg-accent/50'
+                }`}
+              >
+                {Icon && (
+                  <Icon className="size-4 shrink-0 text-muted-foreground" />
+                )}
+                <span className="truncate">{feature.properties.title}</span>
+              </button>
+            );
+          })}
+        </div>
       )}
-
-      {/* No-results message suppressed — the page-level EmptyState handles this */}
-
-      {!isLoading &&
-        results.map((feature, index) => {
-          const Icon = geometryIcon(feature.properties.geometry_type);
-          return (
-            <button
-              key={feature.id}
-              id={`typeahead-option-${index}`}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              onMouseDown={(e) => {
-                e.preventDefault(); // Prevent blur before click fires
-                selectResult(feature.id);
-              }}
-              onMouseEnter={() => setActiveIndex(index)}
-              className={`flex w-full items-center gap-3 px-4 py-2.5 text-start text-sm transition-colors duration-150 ${
-                index === activeIndex
-                  ? 'bg-accent text-accent-foreground'
-                  : 'hover:bg-accent/50'
-              }`}
-            >
-              {Icon && (
-                <Icon className="size-4 shrink-0 text-muted-foreground" />
-              )}
-              <span className="truncate">{feature.properties.title}</span>
-            </button>
-          );
-        })}
-    </div>
+    </>
   );
 }

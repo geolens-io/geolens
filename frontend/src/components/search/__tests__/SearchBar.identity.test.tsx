@@ -8,8 +8,8 @@ import { wireAuthCacheReset } from '@/lib/auth-cache-reset';
 import { SearchBar } from '../SearchBar';
 import type { UserResponse } from '@/types/api';
 
-vi.mock('../SearchTypeahead', () => ({
-  SearchTypeahead: () => null,
+vi.mock('@/api/search', () => ({
+  searchDatasets: async () => ({ features: [] }),
 }));
 
 /**

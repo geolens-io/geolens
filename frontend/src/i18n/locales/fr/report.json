@@ -2,7 +2,8 @@
   "button": {
     "tooltip": "Signaler un problème",
     "aria": "Signaler un problème",
-    "ariaWithCount": "Signaler un problème ({{count}} erreurs détectées)"
+    "errors_one": "{{count}} erreur détectée",
+    "errors_other": "{{count}} erreurs détectées"
   },
   "title": "Signaler un problème",
   "description": "Dites-nous ce qui n'a pas fonctionné — nous joindrons les détails techniques pour vous.",

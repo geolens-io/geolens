@@ -902,6 +902,7 @@
   },
   "map": {
     "ariaLabel": "Datensatzkarte",
+    "basemapUnavailable": "Grundkarte nicht verfügbar. Die Daten werden ohne Grundkarte angezeigt.",
     "changeBasemap": "Basiskarte ändern",
     "deleteFeatureTitle": "Element löschen",
     "deleteFeatureDescription": "Dieses Element löschen? Das kann nicht rückgängig gemacht werden.",

@@ -1,7 +1,4 @@
-# PostGIS 18 + pgvector, built on the OFFICIAL postgis/postgis image (the source
-# maintainer). pgvector is installed from its official PGDG apt package
-# (postgresql-18-pgvector), NOT compiled from source — same extension version
-# (0.8.x), a small/fast layer, and no build toolchain left in the final image.
+# PostgreSQL 18 with PostGIS and the PGDG pgvector package.
 #
 # Based on 18-3.6 (Debian trixie, GEOS 3.13 / PROJ 9.6; measured 1.5–2.3× over
 # the older GEOS 3.9 on ST_Union/ST_Buffer/ST_MakeValid analysis paths). Moving
@@ -22,12 +19,26 @@
 # NOTE: Trivy DS-0002 ("no non-root USER") is accepted for this image (see the
 # scoped entry + rationale in .trivyignore.yaml). The official postgis/postgres
 # entrypoint runs as root only to initdb/chown on first boot, then drops to the
-# unprivileged `postgres` user via gosu for the server process.
+# unprivileged `postgres` user via setpriv for the server process.
 FROM --platform=linux/amd64 postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
 
-# pgvector for semantic-search embeddings, from the PGDG apt repository that the
-# official postgres/postgis base image already configures.
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        postgresql-18-pgvector && \
+# PGDG can offer newer extension scripts while holding back their native
+# library. Upgrade the pair only with the digest-pinned PostGIS base.
+RUN postgis="postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}" && \
+    apt-get update && \
+    apt-mark hold "$postgis" "$postgis-scripts" && \
+    apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends postgresql-18-pgvector && \
+    test "$(dpkg-query -W -f='${Version}' "$postgis")" = "$POSTGIS_VERSION" && \
+    test "$(dpkg-query -W -f='${Version}' "$postgis-scripts")" = "$POSTGIS_VERSION" && \
+    apt-mark unhold "$postgis" "$postgis-scripts" && \
     rm -rf /var/lib/apt/lists/*
+
+# Use Debian's maintained setpriv for the entrypoint's single privilege drop.
+# Fail the build if the upstream script changes how it starts postgres.
+RUN drop='setpriv --reuid=postgres --regid=postgres --init-groups' && \
+    entrypoint=/usr/local/bin/docker-entrypoint.sh && \
+    grep -Fq 'exec gosu postgres "$BASH_SOURCE" "$@"' "$entrypoint" && \
+    sed -i "s/exec gosu postgres /exec $drop /" "$entrypoint" && \
+    rm /usr/local/bin/gosu && \
+    test "$($drop id -un)" = postgres

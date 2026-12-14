@@ -192,7 +192,7 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges=true
-    # initdb chowns the data dir, then gosu drops to postgres; these caps cover only
+    # initdb chowns the data dir, then setpriv drops to postgres; these caps cover only
     # that, and no-new-privileges still allows the drop.
     cap_drop:
       - ALL
@@ -462,7 +462,7 @@ services:
     # Held at 2.x without contract testing. Upstream ships security fixes as plain
     # bugfix releases with no advisory, so only a deliberate bump is a control. The
     # rasterio wheel, not this tag, pins GDAL (3.12.4 on 2.4.0).
-    image: ghcr.io/developmentseed/titiler:2.5.1
+    image: ghcr.io/developmentseed/titiler:2.5.1@sha256:c71447aad4d9fe3ad3917863c840f619cf70ca0fc9df9307a59e1989807fa576
     init: true
     restart: unless-stopped
     stop_grace_period: 15s
@@ -749,7 +749,7 @@ services:
       start_period: 5s
 
   valkey:
-    image: valkey/valkey:9.2.0-alpine
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     profiles: ["cloud-dev"]
     # cap_drop ALL breaks the entrypoint's setpriv; a non-root user skips it.
     user: "valkey"

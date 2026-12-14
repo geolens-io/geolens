@@ -5,16 +5,22 @@ import { LoadingState } from '@/components/layout/LoadingState';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { AppErrorBoundary } from '@/components/error';
 import { ApiError } from '@/api/client';
+import {
+  loadBuilderCanvas, loadBuilderPage, loadMapVendor, loadViewerCanvas, loadViewerPage, preloadViewer,
+} from '@/lib/map-route-assets';
+import { completeAssetStartup } from '@/lib/stale-asset-reload';
 import { MapUnavailableState } from '@/components/map/MapUnavailableState';
-import { useMapAccess } from '@/hooks/use-maps';
+import { useQueryClient } from '@tanstack/react-query';
+import { mapDetailQuery, useMapAccess } from '@/hooks/use-maps';
+import { viewerTokenQuery } from '@/components/viewer/hooks/use-viewer-tokens';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useTranslation } from 'react-i18next';
 
 const MapBuilderPage = lazy(() =>
-  import('./MapBuilderPage').then((m) => ({ default: m.MapBuilderPage })),
+  loadBuilderPage().then((m) => ({ default: m.MapBuilderPage })),
 );
 const PublicMapViewerPage = lazy(() =>
-  import('./PublicMapViewerPage').then((m) => ({ default: m.PublicMapViewerPage })),
+  loadViewerPage().then((m) => ({ default: m.PublicMapViewerPage })),
 );
 
 /**
@@ -27,6 +33,21 @@ const PublicMapViewerPage = lazy(() =>
 function MapLoadingFallback({ title }: { title: string }) {
   useDocumentTitle(title);
   return <LoadingState />;
+}
+
+type AssetLoader = () => Promise<unknown>;
+
+function MapStartupReady({ warmup, canvas }: { warmup?: AssetLoader; canvas?: AssetLoader }) {
+  useEffect(() => {
+    // Access can select a different page or an error screen while the
+    // speculative downloads are still able to trigger Vite preload errors.
+    let active = true;
+    void Promise.all([loadMapVendor(), warmup?.(), canvas?.()]).then(() => {
+      if (active) completeAssetStartup();
+    }, () => {});
+    return () => { active = false; };
+  }, [warmup, canvas]);
+  return null;
 }
 
 /**
@@ -68,18 +89,32 @@ export function MapViewerGate() {
       : null,
   );
 
-  // React.lazy() fires its import() only at first render of <MapBuilderPage/>,
-  // so on the likely-editor path the chunk download would serialize BEHIND the
-  // /map-access round trip (the shape App.tsx works around for this gate).
-  // Start it in parallel when the editor branch is likely; a wrong guess still
-  // renders the right branch once accessQuery resolves, minus the head start.
-  // Viewers (editorFallback false) never trigger it, so public viewers never
-  // download editor code.
+  // Warm code only during the access check. A failed import is handled
+  // by the selected route's lazy component and error boundary.
+  const preview = searchParams.get('preview') === 'viewer';
+  const warmup = hasToken && editorFallback && !preview
+    ? loadBuilderPage
+    : shouldCheckAccess ? preloadViewer : undefined;
   useEffect(() => {
-    if (hasToken && editorFallback) {
-      void import('./MapBuilderPage');
-    }
-  }, [hasToken, editorFallback]);
+    void warmup?.().catch(() => {});
+  }, [warmup]);
+
+  // Both queries use the mounted viewer's keys. Never warm a protected
+  // request from stale access data after a failed or pending recheck.
+  const queryClient = useQueryClient();
+  const authorizedViewer = shouldCheckAccess && accessQuery.isSuccess && !accessQuery.isFetching
+    && accessQuery.data?.can_view && (!accessQuery.data.can_edit || preview);
+  useEffect(() => {
+    if (!id || !authorizedViewer) return;
+    let active = true;
+    const epoch = useAuthStore.getState().sessionEpoch;
+    void queryClient.fetchQuery(mapDetailQuery(id)).then((map) => {
+      if (!active || useAuthStore.getState().sessionEpoch !== epoch || map.dashboard_config?.map_hidden) return;
+      const tokens = viewerTokenQuery(map.layers);
+      if (tokens.enabled) void queryClient.prefetchQuery(tokens);
+    }, () => { /* The mounted map query owns error presentation. */ });
+    return () => { active = false; };
+  }, [authorizedViewer, id, queryClient, user?.id]);
 
   if (hasToken && !user) {
     return <LoadingState />;
@@ -93,12 +128,18 @@ export function MapViewerGate() {
   // A 404 is final for a missing or hidden map, and it has to win over the
   // last good access data React Query keeps across a failed refetch.
   if (shouldCheckAccess && accessQuery.isError && isAccessCheckNotFound) {
-    return <MapUnavailableState error={accessQuery.error} mapId={id} />;
+    return (
+      <>
+        <MapUnavailableState error={accessQuery.error} mapId={id} />
+        <MapStartupReady warmup={warmup} />
+      </>
+    );
   }
 
   if (shouldCheckAccess && accessQuery.isError) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
+        <MapStartupReady warmup={warmup} />
         <ErrorState
           message={t('mapViewerGate.accessCheckFailed')}
           onRetry={() => accessQuery.refetch()}
@@ -110,12 +151,13 @@ export function MapViewerGate() {
   const canEdit = shouldCheckAccess
     ? accessQuery.data?.can_edit === true
     : editorFallback;
-  const previewAsViewer = canEdit && searchParams.get('preview') === 'viewer';
+  const showBuilder = canEdit && !preview;
 
   return (
     <AppErrorBoundary>
       <Suspense fallback={<MapLoadingFallback title={t('pageTitle.map')} />}>
-        {canEdit && !previewAsViewer ? <MapBuilderPage /> : <PublicMapViewerPage />}
+        {showBuilder ? <MapBuilderPage /> : <PublicMapViewerPage />}
+        <MapStartupReady warmup={warmup} canvas={showBuilder ? loadBuilderCanvas : loadViewerCanvas} />
       </Suspense>
     </AppErrorBoundary>
   );

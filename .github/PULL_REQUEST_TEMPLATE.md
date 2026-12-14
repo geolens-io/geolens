@@ -25,12 +25,11 @@ Closes #
 
 ## Testing
 
-<!-- What you ran and what you checked by hand. -->
+Use every applicable row in the [verification matrix](https://github.com/geolens-io/geolens/blob/main/AGENTS.md#commands-and-verification), including settings and documentation checks.
 
-- [ ] Backend: `cd backend && uv run ruff check . && uv run ruff format --check .`, plus the affected tests
-- [ ] Frontend: `npm run lint`, `npm run typecheck` and `npm run test:coverage` from `frontend/`
-- [ ] Playwright e2e for user-flow changes
-- [ ] No tests needed (docs, config)
+| Command or manual check | Result or specific reason skipped |
+| --- | --- |
+| | |
 
 ## Screenshots
 

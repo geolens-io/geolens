@@ -59,6 +59,7 @@ and releases use semantic versioning.
   with files. Backups also fail if the archive lacks a local file the catalog
   references. They keep the remaining files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
+- Dev stack checks start faster with long `.env` files, especially on macOS.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
@@ -79,6 +80,24 @@ and releases use semantic versioning.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
+- Maps wait for the site's basemap settings before contacting a provider.
+  When a provider is missing or its style fails to load, data layers still
+  appear against a blank background. Readers can retry the basemap.
+  Custom basemaps keep their fill patterns.
+- Dataset previews wait for a signed URL before requesting vector tiles.
+  If the token request fails, readers can retry the preview.
+- Signed-in readers start loading the map viewer during the access check.
+  Maps with many distinct sources spend less time preparing tile requests.
+- If a language download fails, GeoLens opens in English and remembers your
+  choice. If the app itself cannot load, a retry button appears.
+- The admin user list now translates roles and unlimited storage. The German
+  dataset menu includes “Mehr” in its accessible name, and the problem reporter
+  announces the full error count even when the badge shows “9+”.
+- Catalog search announces empty suggestions and keeps keyboard focus in the
+  search box while you browse matches. Layer and basemap drag handles now have
+  a 24 by 24 pixel target.
+- Dragging a basemap, layer or group by its handle works on touchscreens. You
+  can still swipe over the row to scroll.
 - The `email_not_verified` sign-in error now asks you to verify your email with
   your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.
@@ -117,6 +136,12 @@ and releases use semantic versioning.
   tracks their jobs separately from layers that failed to queue.
 - Import workers send failure notices only after recording the failure.
   A late error after cancellation no longer triggers a false alarm.
+
+### Security
+
+- Database builds now install Debian security updates and use `setpriv` to
+  start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
+  digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
 
 ## [1.37.0] - 2026-12-12
 

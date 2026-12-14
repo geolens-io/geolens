@@ -15,6 +15,7 @@ import { BasemapToggle } from '@/components/map/BasemapToggle';
 import { Clock, MapPinOff } from 'lucide-react';
 import { ApiError } from '@/api/client';
 import { useTranslation } from 'react-i18next';
+import { AssetStartupReady } from '@/components/layout/AssetStartupReady';
 import { LoadingState } from '@/components/layout/LoadingState';
 import { FrameAwareLink } from '@/components/layout/FrameAwareLink';
 import { SiteBanner } from '@/components/layout/SiteBanner';
@@ -122,6 +123,7 @@ function PublicViewer() {
       <div className="flex h-dvh flex-col">
       {!isEmbed && <SiteBanner />}
       {!isEmbed && <NewVersionBanner />}
+      <AssetStartupReady />
       <main className="app-surface-gradient flex min-h-0 flex-1 overflow-y-auto px-6">
         {/* m-auto, not items-center on the parent, so a card taller than the
             viewport scrolls instead of clipping its top */}
@@ -195,6 +197,7 @@ function PublicViewer() {
     <div className="relative flex h-dvh flex-col">
       {!isEmbed && <SiteBanner />}
       {!isEmbed && <NewVersionBanner />}
+      {data.dashboard_config?.map_hidden && <AssetStartupReady />}
       <ViewerWithDashboard
         config={data.dashboard_config}
         readerTheme={data.reader_theme}
@@ -229,6 +232,7 @@ function PublicViewer() {
                   overlays={mapOverlays}
                   bookmarks={data.bookmarks}
                 />
+                <AssetStartupReady />
               </Suspense>
             </MapErrorBoundary>
 

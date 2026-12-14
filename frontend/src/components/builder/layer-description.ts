@@ -211,35 +211,13 @@ export function getDataDrivenColumnsForLayer(
   return Array.from(cols);
 }
 
-/** Union of data-driven columns across every layer sharing a source. */
-export function getDataDrivenColumnsForSource(
-  sourceId: string,
-  layers: readonly SourceIdLayer[],
-  prefix?: string,
-): string[] {
-  const cols = new Set<string>();
-  for (const layer of layers) {
-    if (getSourceIdForLayer(layer, prefix) !== sourceId) continue;
-    for (const c of getDataDrivenColumnsForLayer(layer as Parameters<typeof getDataDrivenColumnsForLayer>[0])) {
-      cols.add(c);
-    }
-  }
-  return Array.from(cols);
-}
-
-/** Whether a layer on the source draws a line gradient, which needs `lineMetrics`. The
- *  builder's `lineGradient` intent counts only as a non-empty object, as the backend reads it. */
-function lineGradientNeededFor(sourceId: string, layers: readonly SyncLayerInput[], prefix: string) {
-  return layers.some((layer) => {
-    if (getSourceIdForLayer(layer, prefix) !== sourceId) return false;
-    if ((layer.paint ?? {})['line-gradient'] != null) return true;
-    const intent = (layer.style_config as { builder?: { lineGradient?: unknown } } | null | undefined)
-      ?.builder?.lineGradient;
-    return intent != null
-      && typeof intent === 'object'
-      && !Array.isArray(intent)
-      && Object.keys(intent).length > 0;
-  });
+function needsLineMetrics(layer: SyncLayerInput) {
+  if (layer.paint?.['line-gradient'] != null) return true;
+  const intent = layer.style_config?.builder?.lineGradient;
+  return intent != null
+    && typeof intent === 'object'
+    && !Array.isArray(intent)
+    && Object.keys(intent).length > 0;
 }
 
 /** MapLibre's addLayer rejects an unknown layout property and drops the whole
@@ -439,7 +417,7 @@ function drawsBoundedGeoJson(layer: SyncLayerInput, described: DescribedLayer): 
 function vectorSource(
   layer: SyncLayerInput,
   described: DescribedLayer,
-  drawn: readonly SyncLayerInput[],
+  lineMetrics: boolean,
   cols: string[],
   required: string[],
   narrowable: boolean,
@@ -496,7 +474,7 @@ function vectorSource(
     tiles: [tileUrl(vectorToken, tileCols, colsOnly)],
     minzoom: VECTOR_SOURCE_MINZOOM,
     maxzoom: serverCluster ? CLUSTER_SOURCE_MAXZOOM : VECTOR_SOURCE_MAXZOOM,
-    ...(lineGradientNeededFor(described.sourceId, drawn, ctx.idPrefix) ? { lineMetrics: true } : {}),
+    ...(lineMetrics ? { lineMetrics: true } : {}),
     ...(bounds ? { bounds } : {}),
     ...(attribution ? { attribution } : {}),
   };
@@ -512,9 +490,13 @@ export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderCon
     !isFolderGroupLayer(layer) && !isTableLayer(layer) && !isDemTerrainVisualSuppressed(layer));
   const sources = new Map<string, SourceSpecification>();
   const described: DescribedLayer[] = [];
-  const specColumns = new Map<string, Set<string>>();
-  const heldColumns = new Map<string, Set<string>>();
-  const dynamicSources = new Set<string>();
+  const requirements = new Map<string, {
+    columns: Set<string>;
+    specColumns: Set<string>;
+    heldColumns: Set<string>;
+    lineMetrics: boolean;
+    dynamic: boolean;
+  }>();
   for (const layer of drawn) {
     const layout = layer.layout ?? {};
     const entry: DescribedLayer = {
@@ -529,13 +511,21 @@ export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderCon
       images: [],
     };
     described.push(entry);
+    const source = requirements.get(entry.sourceId) ?? {
+      columns: new Set<string>(),
+      specColumns: new Set<string>(),
+      heldColumns: new Set<string>(),
+      lineMetrics: false,
+      dynamic: false,
+    };
+    requirements.set(entry.sourceId, source);
+    source.lineMetrics ||= needsLineMetrics(layer);
+    for (const column of getDataDrivenColumnsForLayer(layer)) source.columns.add(column);
     // Columns a popup cannot fetch stay in the tile.
-    const unfetchable = heldColumns.get(entry.sourceId) ?? new Set<string>();
     for (const column of layer.dataset_column_info ?? []) {
       const fetchable = ROWS_READABLE_NAME.test(column.name) && column.type !== 'USER-DEFINED';
-      if (TILE_COLUMN_NAME.test(column.name) && !fetchable) unfetchable.add(column.name);
+      if (TILE_COLUMN_NAME.test(column.name) && !fetchable) source.heldColumns.add(column.name);
     }
-    heldColumns.set(entry.sourceId, unfetchable);
     const sourceType = ctx.boundedGeoJson.has(layer.id) && drawsBoundedGeoJson(layer, entry) ? 'geojson' : 'vector';
     // An adapter can throw on a saved style it cannot read. That layer draws
     // nothing, and every other layer is still described.
@@ -544,15 +534,13 @@ export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderCon
       if (drawing) {
         entry.specs = drawing.specs;
         entry.images = drawing.images;
-        const read = specColumns.get(entry.sourceId) ?? new Set<string>();
         for (const spec of drawing.specs) {
           const { cols, dynamic } = columnsReadBy(spec.layer);
           for (const col of cols) {
-            if (entry.drawsAs !== 'cluster' || !CLUSTER_OUTPUT_PROPERTIES.has(col)) read.add(col);
+            if (entry.drawsAs !== 'cluster' || !CLUSTER_OUTPUT_PROPERTIES.has(col)) source.specColumns.add(col);
           }
-          if (dynamic) dynamicSources.add(entry.sourceId);
+          source.dynamic ||= dynamic;
         }
-        specColumns.set(entry.sourceId, read);
       }
     } catch (e) {
       if (import.meta.env.DEV) console.warn(`[map-sync] describing ${entry.id} failed:`, e);
@@ -562,16 +550,14 @@ export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderCon
   drawn.forEach((layer, index) => {
     const entry = described[index];
     if (sources.has(entry.sourceId)) return;
-    // What the map layers read is the contract with the tile, so the specs the adapters emit decide it.
-    const required = [...new Set([
-      ...getDataDrivenColumnsForSource(entry.sourceId, drawn, ctx.idPrefix),
-      ...(specColumns.get(entry.sourceId) ?? []),
-    ])];
-    const cols = [...new Set([...required, ...(heldColumns.get(entry.sourceId) ?? [])])];
+    const reads = requirements.get(entry.sourceId)!;
+    // Preserve the URL's column order and drop popup-only columns first if it is too long.
+    const required = [...new Set([...reads.columns, ...reads.specColumns])];
+    const cols = [...new Set([...required, ...reads.heldColumns])];
     tileColumns.set(entry.sourceId, cols);
     const source = entry.drawsAs === 'raster' || entry.drawsAs === 'hillshade'
       ? rasterSource(layer, entry.drawsAs === 'hillshade', ctx)
-      : vectorSource(layer, entry, drawn, cols, required, !dynamicSources.has(entry.sourceId), ctx);
+      : vectorSource(layer, entry, reads.lineMetrics, cols, required, !reads.dynamic, ctx);
     if (source) sources.set(entry.sourceId, source);
   });
   return { sources, layers: described, tileColumns };

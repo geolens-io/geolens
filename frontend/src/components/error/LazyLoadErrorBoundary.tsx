@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { isChunkLoadError } from '@/lib/stale-asset-reload';
 import { logger } from '@/lib/logger';
 import { pushReportEntry } from '@/lib/report';
 
@@ -13,14 +14,6 @@ interface LazyLoadErrorBoundaryState {
 
 interface LazyLoadErrorBoundaryProps {
   children: ReactNode;
-}
-
-function isChunkLoadError(error: Error): boolean {
-  return (
-    error.name === 'ChunkLoadError' ||
-    error.message?.includes('Loading chunk') ||
-    error.message?.includes('dynamically imported module')
-  );
 }
 
 function LazyLoadFallback({

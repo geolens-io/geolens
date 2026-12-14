@@ -66,6 +66,23 @@ These run in CI and do not require manual checking:
   to check GitHub and the public images. Its summary lists what that run
   checked and what remains unverified.
 
+## Reviewing production images
+
+Before tagging, review the [dependency audit](.github/workflows/dep-audit.yml)
+for the built database and both platforms of TiTiler and Valkey. Fixable
+Critical findings block all three services. Fixable High findings also block
+the database and Valkey. Review TiTiler's High findings before release and
+resolve those that apply or record a maintainer's decision with an owner
+and review date.
+
+TiTiler 2.5.1 ships Wolfi `openssl-4.0-libssl` and `openssl-4.0-libcrypto`
+4.0.3-r8. [OpenSSL's advisories](https://openssl-library.org/news/vulnerabilities-4.0/)
+for CVE-2026-107494 and CVE-2026-124709 concern QUIC. The Compose service uses
+Uvicorn over HTTP and does not enable QUIC for GDAL reads. Both findings stay
+in the report. The release maintainer should recheck by 2026-12-21 or at the
+next TiTiler update, whichever comes first. Look for 4.0.4-r0 or later on both
+platforms and verify tile rendering before updating both Compose files.
+
 ## Cutting a release
 
 A release is triggered by pushing the `vX.Y.Z` tag at a merged, version-bumped

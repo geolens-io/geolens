@@ -5,8 +5,7 @@ loudly if a future PR walks back the change.
   digest in docker-compose.yml.
 - Stale `--ignore-vuln CVE-2026-4539` removed from the pip-audit step in
   .github/workflows/ci.yml.
-- Non-blocking `license-check` job added to ci.yml that uploads a
-  license-report artifact for reviewer use.
+- The frontend license check gates CI OK and publishes the license report.
 """
 
 import re
@@ -132,7 +131,7 @@ def test_security_scan_lockfile_pins_patched_pip():
 
 
 # -------------------------------------------------------------------
-# license-check job present and non-blocking
+# Frontend license policy
 # -------------------------------------------------------------------
 
 
@@ -147,28 +146,12 @@ def test_license_check_job_present():
     )
 
 
-def test_license_check_job_is_non_blocking():
-    """No other job depends on license-check via `needs:`.
-
-    Mandates the job is non-blocking — it can fail without
-    blocking PR merge. Any `needs: license-check` would re-blockify it.
-    """
-    doc = yaml.safe_load(CI.read_text())
-    jobs = doc.get("jobs", {})
-    license_job_names = {n for n in jobs if n in ("license-check", "license_check")}
-    assert license_job_names, "license-check job not found"
-
-    for name, body in jobs.items():
-        if name in license_job_names:
-            continue
-        needs = body.get("needs")
-        if needs is None:
-            continue
-        if isinstance(needs, str):
-            needs = [needs]
-        for dep in needs:
-            assert dep not in license_job_names, (
-                f"Job '{name}' depends on license-check via 'needs:' — that "
-                "makes the license-check blocking, but ADMIN-13 mandates "
-                "non-blocking. Remove the 'needs:' entry."
-            )
+def test_license_check_gates_ci_ok():
+    jobs = yaml.safe_load(CI.read_text())["jobs"]
+    assert "license-check" in jobs["ci-ok"]["needs"]
+    assert not jobs["license-check"].get("continue-on-error")
+    steps = jobs["license-check"]["steps"]
+    check = next(s for s in steps if "--onlyAllow" in s.get("run", ""))
+    assert not check.get("continue-on-error")
+    upload = next(s for s in steps if s.get("with", {}).get("name") == "license-report")
+    assert "!cancelled()" in upload["if"]

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback, useState, useMemo, memo } from 'react';
+import { Button } from '@/components/ui/button';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { useMapDrawStore } from '@/stores/map-draw-store';
 import { isPluginIdAvailable } from '@/components/map-plugins';
@@ -8,9 +9,7 @@ import { useBasemaps, useEnabledPlugins, useMapDefaults, useTileConfig } from '@
 import {
   findBasemapById,
   makeStyleImageMissingResolver,
-  toMaplibreStyle,
   BLANK_BASEMAP_ID,
-  FALLBACK_BASEMAP_STYLE_URL,
 } from '@/lib/basemap-utils';
 import { buildTileTransformRequest, featureGid, isMvtSourceLayerConfigReady, refreshRasterTileSources } from '@/lib/tile-utils';
 import { useMapSelectionStore } from '@/stores/map-selection-store';
@@ -43,6 +42,7 @@ import { MapCoordReadout } from '@/components/map/MapCoordReadout';
 import { getClusterSourceEligibility, getClusterSourceKey, getClusterSourceStrategy, isClusterRenderMode, shouldFetchClusterGeoJson, type ClusterSourceStatus } from './cluster-source';
 import type { VectorTileSource } from 'maplibre-gl';
 import {
+  clearTerrainForStyleSwap,
   toSyncInput,
   getSourceIdForLayer,
   getLayerId,
@@ -242,7 +242,7 @@ export const BuilderMap = memo(function BuilderMap({
   useCollapsedAttribution(mapInstance);
   useAttributionClearance(mapInstance);
   const [tilesLoading, setTilesLoading] = useState(false);
-  const [basemapNotice, setBasemapNotice] = useState<'style' | 'tiles' | null>(null);
+  const [basemapTilesFailed, setBasemapTilesFailed] = useState(false);
   // `tilesIdle` drives the `data-tiles-loaded` attribute on the outer
   // container, mirroring ViewerMap, so the Playwright showcase-smoke spec can
   // poll a deterministic signal whether /maps/:id resolved to BuilderMap or
@@ -254,7 +254,7 @@ export const BuilderMap = memo(function BuilderMap({
     features: FeatureInfo[];
   } | null>(null);
 
-  const { data: basemaps } = useBasemaps();
+  const { data: basemaps, isError: basemapsFailed, refetch: reloadBasemaps } = useBasemaps();
   const { data: mapDefaults } = useMapDefaults();
   const { data: tileConfig } = useTileConfig();
   // MapLibre does not support changing a layer's source-layer in place. Wait
@@ -266,45 +266,18 @@ export const BuilderMap = memo(function BuilderMap({
     () => enabledPluginsQuery.data ?? (enabledPluginsQuery.isLoading ? [] : null),
     [enabledPluginsQuery.data, enabledPluginsQuery.isLoading],
   );
-  const isBlank = basemapStyle === BLANK_BASEMAP_ID;
-  const basemapEntry = isBlank ? undefined : findBasemapById(basemaps ?? [], basemapStyle);
-  const fallbackUrl = FALLBACK_BASEMAP_STYLE_URL;
-  const styleValue = useMemo(
-    () => isBlank
-      ? toMaplibreStyle(BLANK_BASEMAP_ID)
-      : toMaplibreStyle(basemapEntry?.url ?? fallbackUrl, basemapEntry?.attribution),
-    [isBlank, basemapEntry?.url, basemapEntry?.attribution, fallbackUrl],
-  );
-  // Shared fetch-and-sanitize path (see use-remote-basemap-style).
-  // Builder-specific behavior rides the callbacks: reset the first-load latch
-  // on fetch start, clear the notice and latch success, surface the 'style'
-  // notice on failure. No raw-URL fallback on failure: the second fetch is
-  // uncancelable and can flash an intermediate state, so the placeholder and
-  // notice banner stay.
-  const mapStyle = useRemoteBasemapStyle({
-    styleValue,
-    mapRef,
-    logLabel: 'BuilderMap',
-    onFetchStart: useCallback(() => {
-      // Reset the latch on basemap change so a new basemap's first-load failure
-      // surfaces.
-      basemapLoadedAtRef.current = null;
-    }, []),
-    onFetchSuccess: useCallback(() => {
-      setBasemapNotice(null);
-      // Latch first-load success so transient 5xx during save don't surface as
-      // outage.
-      basemapLoadedAtRef.current = Date.now();
-    }, []),
-    onFetchError: useCallback(() => {
-      setBasemapNotice('style');
-    }, []),
+  const entry = findBasemapById(basemaps ?? [], basemapStyle);
+  const unavailable = basemapStyle !== BLANK_BASEMAP_ID && (basemapsFailed || (basemaps && !entry));
+  const { mapStyle, failed, retry } = useRemoteBasemapStyle({
+    entry,
+    beforeSwap: () => {
+      if (mapRef.current) clearTerrainForStyleSwap(mapRef.current);
+      setBasemapTilesFailed(false);
+    },
+    onFetchStart: () => { basemapLoadedAtRef.current = null; },
+    onFetchSuccess: () => { basemapLoadedAtRef.current = Date.now(); },
   });
-  // Null for a style URL that MapLibre loads itself.
-  const basemapSourceIds = useMemo(
-    () => (typeof mapStyle === 'string' ? null : new Set(Object.keys(mapStyle.sources ?? {}))),
-    [mapStyle],
-  );
+  const basemapSourceIds = useMemo(() => new Set(Object.keys(mapStyle.sources)), [mapStyle]);
   const basemapSourceIdsRef = useRef(basemapSourceIds);
   basemapSourceIdsRef.current = basemapSourceIds;
 
@@ -609,14 +582,7 @@ export const BuilderMap = memo(function BuilderMap({
       };
       idleHandlerRef.current = () => {
         setTilesLoading(false);
-        // A load cycle finished without a hard tile error: the 'tiles' notice's
-        // condition has passed, so clear it (the 'style' notice has its own
-        // clearing path in the style-fetch effect). During an ongoing outage
-        // the errors that precede idle re-arm the flag, so the banner does not
-        // flap.
-        if (!sawTileErrorSinceLoadingRef.current) {
-          setBasemapNotice((notice) => (notice === 'tiles' ? null : notice));
-        }
+        if (!sawTileErrorSinceLoadingRef.current) setBasemapTilesFailed(false);
       };
       map.on('dataloading', dataLoadingHandlerRef.current);
       map.on('idle', idleHandlerRef.current);
@@ -758,12 +724,11 @@ export const BuilderMap = memo(function BuilderMap({
           // source (style, sprite, glyphs; status 0 when unreachable), are a
           // basemap outage. Data layers, terrain and a rejected expression are not.
           const basemapFailed = failingSourceId
-            ? basemapSourceIdsRef.current?.has(failingSourceId)
-              ?? (!failingLayer && failingSourceId !== TERRAIN_SOURCE_ID)
+            ? basemapSourceIdsRef.current.has(failingSourceId)
             : typeof status === 'number';
           if (basemapFailed) {
             sawTileErrorSinceLoadingRef.current = true;
-            setBasemapNotice('tiles');
+            setBasemapTilesFailed(true);
           }
           const failingName = failingLayer?.display_name || failingLayer?.dataset_name;
           toast.error(
@@ -1171,18 +1136,28 @@ export const BuilderMap = memo(function BuilderMap({
     const map = mapRef.current;
     if (!map) return;
     if (!tileConfigReady) return;
-    // Token gate (ViewerMap-style): wait for tokens before any sync.
     if (layers.length > 0 && tokenMap.size === 0) return;
-    // Defense in depth: also wait if any specific layer is still missing its
-    // token (e.g. a partial batch — one dataset cached, one still in flight).
-    if (layers.some((l) => l.dataset_id && !tokenMap.has(l.dataset_id))) return;
+    const tokensPending = layers.some((layer) => layer.dataset_id && !tokenMap.has(layer.dataset_id));
+    const styleReady = map.isStyleLoaded();
+    // A full sync refreshes each vector URL as it goes. Only describe sources
+    // separately when sync is deferred and existing tiles still need new signatures.
+    if (mapReady && (tokensPending || !styleReady)) {
+      const sources = describeBuilderSources(layers, tokenMap, syncInputsRef.current.tileConfig, clusterGeoJsonDataRef.current);
+      for (const layer of layers) {
+        if (tokenMap.get(layer.dataset_id)?.kind !== 'vector') continue;
+        const sourceId = getSourceIdForLayer(layer);
+        const spec = sources.get(sourceId);
+        if (spec?.type === 'vector' && spec.tiles?.[0]) refreshVectorSourceTiles(map, sourceId, spec.tiles[0]);
+      }
+    }
+    if (tokensPending) return;
 
     // Style gate. If the basemap style is transitioning, nothing in the dep
     // array would change later and the once-fired `style.load` listener already
     // ran with the pre-add state, so an early return would be a permanent miss.
     // Attach a one-shot `idle` listener to retry as soon as the map settles
     // (after style.load, tile loading and transitions).
-    if (!map.isStyleLoaded()) {
+    if (!styleReady) {
       const retry = () => runSync(map);
       map.once('idle', retry);
       return () => { map.off('idle', retry); };
@@ -1228,23 +1203,6 @@ export const BuilderMap = memo(function BuilderMap({
       reorderDataLayerIds: layersRef.current.map((l) => ({ id: l.id })),
     });
   }, [basemapConfig, showBasemapLabels, mapReady]);
-
-  // Re-sign vector sources in place when tokens refresh. refreshVectorSourceTiles
-  // re-tiles only when the signed URL changed, so an edit that keeps it does not refetch.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady || !tileConfigReady) return;
-    const sources = describeBuilderSources(layers, tokenMap, tileConfig, clusterGeoJsonDataRef.current);
-
-    for (const layer of layers) {
-      const token = tokenMap.get(layer.dataset_id) ?? null;
-      // Raster tile URLs use nginx auth-check subrequest — nothing to refresh.
-      if (!token || token.kind === 'raster') continue;
-      const sourceId = getSourceIdForLayer(layer);
-      const spec = sources.get(sourceId);
-      if (spec?.type === 'vector' && spec.tiles?.[0]) refreshVectorSourceTiles(map, sourceId, spec.tiles[0]);
-    }
-  }, [tokenMap, layers, mapReady, tileConfigReady, tileConfig]);
 
   // Track whether we've restored a saved view (skip auto-fit on initial load)
   const hasSavedView = !!(initialViewState?.center_lng != null && initialViewState?.center_lat != null);
@@ -1397,7 +1355,7 @@ export const BuilderMap = memo(function BuilderMap({
       {tilesLoading && (
         <div className="absolute inset-x-0 top-0 z-10 h-0.5 bg-primary/60 animate-pulse" />
       )}
-      {basemapNotice && (
+      {(failed || unavailable || basemapTilesFailed) && (
         <div
           role="status"
           aria-live="polite"
@@ -1411,6 +1369,11 @@ export const BuilderMap = memo(function BuilderMap({
               defaultValue: 'Your data layers are still editable. Check the basemap service or choose another basemap if the background stays blank.',
             })}
           </p>
+          {(failed || unavailable) && (
+            <Button type="button" variant="outline" size="sm" className="mt-2" onClick={failed ? retry : () => void reloadBasemaps()}>
+              {t('common:actions.retry')}
+            </Button>
+          )}
         </div>
       )}
       <MapGL

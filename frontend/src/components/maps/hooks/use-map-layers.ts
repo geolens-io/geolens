@@ -103,7 +103,7 @@ interface UseMapLayersOptions {
   /** Dataset extent; a DEM source without it requests empty neighbour tiles that break border backfill. */
   bounds?: number[] | null;
   tileVersion?: string | null;
-  /** Signs the vector tile URLs; without one they go unsigned. */
+  /** Required for vector previews with a dataset ID. */
   tileToken: VectorTileToken | null;
   /** Lowest zoom the raster source requests tiles at; 0 when unknown. */
   rasterMinzoom?: number;
@@ -126,6 +126,16 @@ interface UseMapLayersOptions {
 /** A failed refetch keeps the previous token as data, so its floor must not be used. */
 export function rasterMinzoomFromToken(token: { kind: string; minzoom?: number } | undefined, failed: boolean) {
   return token?.kind === 'raster' && !failed ? (token.minzoom ?? 0) : 0;
+}
+
+// A basemap switch rebuilds the style. Adding a source before it finishes throws.
+function installWhenReady(map: MaplibreMap, install: () => void) {
+  if (map.isStyleLoaded()) {
+    install();
+    return;
+  }
+  map.once('idle', install);
+  return () => { map.off('idle', install); };
 }
 
 export function useMapLayers({
@@ -153,8 +163,10 @@ export function useMapLayers({
   // MapLibre renders attribution as innerHTML. See lib/attribution-safety.
   const safeAttribution = toMapLibreAttribution(attribution);
 
-  // Describing needs the resolved tenant prefix for its MVT layer names.
+  // MapLibre starts fetching as soon as the source is added. Vector requests
+  // carry no bearer header, so the first URL must already be signed.
   const preview = useMemo(() => {
+    if (datasetId && !tileToken) return null;
     if (!mvtSourceLayerReady || mvtSourceLayerPrefix === null || !tableName || !geometryType) return null;
     return describePreview(
       { datasetId, tableName, geometryType, tileVersion, attribution, elevationColumn },
@@ -309,14 +321,12 @@ export function useMapLayers({
     [preview, elevationColumn],
   );
 
-  // DatasetMap's load event can precede the settings request. Re-run the
-  // vector setup when that request settles instead of leaving the map empty
-  // (or creating it early with the wrong immutable source-layer name).
+  // Map load can precede the tenant prefix or the token. Retry when either arrives.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mvtSourceLayerReady) return;
-    addVectorLayers(map);
-  }, [addVectorLayers, mapRef, mvtSourceLayerReady]);
+    if (!map || !preview || vectorLayersAdded.current) return;
+    return installWhenReady(map, () => addVectorLayers(map));
+  }, [addVectorLayers, mapRef, preview]);
 
   const addRasterLayers = useCallback(
     (map: MaplibreMap) => {
@@ -398,16 +408,7 @@ export function useMapLayers({
       }
       addRasterLayers(map);
     };
-    // A basemap or theme switch rebuilds the style, and adding a source
-    // before it finishes throws; wait for the map to go idle instead.
-    if (map.isStyleLoaded()) {
-      install();
-      return;
-    }
-    map.once('idle', install);
-    return () => {
-      map.off('idle', install);
-    };
+    return installWhenReady(map, install);
   }, [addRasterLayers, mapRef, rasterTileUrl, rasterTokenSettled, sourceMinzoom]);
 
   const addOverlaySource = useCallback((map: MaplibreMap) => {

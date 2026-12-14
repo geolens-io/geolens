@@ -184,7 +184,8 @@
   "workspaceTitle": "Search the GeoLens catalog",
   "typeahead": {
     "searching": "Searching...",
-    "error": "Failed to load results"
+    "error": "Failed to load results",
+    "noSuggestions": "No search suggestions found"
   },
   "quality": {
     "label": "Completeness: {{score}}%"

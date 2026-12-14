@@ -16,8 +16,6 @@ import {
   LIGHT_PRESET_ID,
   DARK_PRESET_ID,
   BLANK_BASEMAP_ID,
-  FALLBACK_BASEMAP_STYLE_URL,
-  FALLBACK_BASEMAP_STYLE_URL_DARK,
 } from '../basemap-utils';
 import type { BasemapEntry } from '@/api/settings';
 
@@ -518,6 +516,12 @@ describe('findBasemapById', () => {
     expect(findBasemapById(basemaps, 'carto-dark-matter')?.id).toBe('openfreemap-dark');
   });
 
+  it('never resolves disabled presets or redirects blank maps to a provider', () => {
+    const disabled = { ...basemaps[0], enabled: false };
+    expect(findBasemapById([disabled], 'positron')).toBeUndefined();
+    expect(findBasemapById([{ ...basemaps[0], id: 'blank' }], 'blank')).toBeUndefined();
+  });
+
   it('returns undefined for unknown id', () => {
     expect(findBasemapById(basemaps, 'nonexistent')).toBeUndefined();
   });
@@ -530,15 +534,6 @@ describe('preset IDs', () => {
 
   it('DARK_PRESET_ID is openfreemap-dark', () => {
     expect(DARK_PRESET_ID).toBe('openfreemap-dark');
-  });
-});
-
-// Every map surface must fall back to the same basemap provider.
-// A surface hardcoding its own style URL (e.g. CARTO) would diverge.
-describe('FALLBACK_BASEMAP_STYLE_URL', () => {
-  it('is the shared OpenFreeMap style, not a vendor-specific URL', () => {
-    expect(FALLBACK_BASEMAP_STYLE_URL).toBe('https://tiles.openfreemap.org/styles/positron');
-    expect(FALLBACK_BASEMAP_STYLE_URL_DARK).toBe('https://tiles.openfreemap.org/styles/dark');
   });
 });
 

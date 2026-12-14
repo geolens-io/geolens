@@ -1,4 +1,6 @@
-import { useEffect, useRef, useMemo } from 'react';
+import { useEffect, useRef } from 'react';
+import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
+import { BasemapNotice } from '@/components/map/BasemapNotice';
 import { Map as MapGL } from '@vis.gl/react-maplibre';
 import { TerraDraw, TerraDrawRectangleMode } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
@@ -7,12 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/components/theme-provider';
 import { useBasemaps } from '@/hooks/use-settings';
 import { useMapLocale } from '@/hooks/use-map-locale';
-import {
-  getThemeBasemap,
-  toMaplibreStyle,
-  FALLBACK_BASEMAP_STYLE_URL,
-  FALLBACK_BASEMAP_STYLE_URL_DARK,
-} from '@/lib/basemap-utils';
+import { getThemeBasemap, preserveDrawingLayers } from '@/lib/basemap-utils';
 import { normalizeBboxLongitudes } from '@/lib/bbox';
 import { MAP_COLORS } from '@/lib/map-colors';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -28,18 +25,14 @@ export function BboxMapPicker({ onBboxSelected }: BboxMapPickerProps) {
   const { t } = useTranslation('search');
   const mapLocale = useMapLocale();
   const { resolvedTheme } = useTheme();
-  const { data: basemaps } = useBasemaps();
+  const { data: basemaps, isError: basemapsFailed, refetch: reloadBasemaps } = useBasemaps();
   const drawRef = useRef<TerraDraw | null>(null);
   const onBboxSelectedRef = useRef(onBboxSelected);
   onBboxSelectedRef.current = onBboxSelected;
 
-  const basemapStyle = useMemo(() => {
-    const themeBasemap = getThemeBasemap(basemaps ?? [], resolvedTheme);
-    if (themeBasemap) return toMaplibreStyle(themeBasemap.url, themeBasemap.attribution);
-    return toMaplibreStyle(
-      resolvedTheme === 'dark' ? FALLBACK_BASEMAP_STYLE_URL_DARK : FALLBACK_BASEMAP_STYLE_URL,
-    );
-  }, [basemaps, resolvedTheme]);
+  const { mapStyle, failed, retry } = useRemoteBasemapStyle({
+    entry: getThemeBasemap(basemaps ?? [], resolvedTheme),
+  });
 
   useEffect(() => {
     return () => {
@@ -99,14 +92,16 @@ export function BboxMapPicker({ onBboxSelected }: BboxMapPickerProps) {
           forwards only id/ref/style; MapLibre labels its canvas "Map"), so
           the wrapper region is labelled, as in DatasetMap's shell. */}
       <div
-        className="overflow-hidden rounded-md"
+        className="relative overflow-hidden rounded-md"
         role="region"
         aria-label={t('bbox.mapAriaLabel', { defaultValue: 'Bounding box map' })}
       >
+        {(failed || basemapsFailed) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
         <MapGL
           initialViewState={{ longitude: 0, latitude: 20, zoom: 1 }}
           style={{ width: '100%', height: 250 }}
-          mapStyle={basemapStyle as string}
+          mapStyle={mapStyle}
+          transformStyle={preserveDrawingLayers}
           locale={mapLocale}
           onLoad={handleMapLoad}
         />
