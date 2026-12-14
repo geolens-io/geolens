@@ -2757,8 +2757,10 @@ grep '^GEOLENS_VERSION=' .env
 docker compose --project-directory . logs --tail 50 migrate
 ```
 
-If `backups/pre-upgrade/in-progress` exists, another upgrade may still be
-running. Confirm the original script has stopped and check the migration in
+The installer and upgrade script share the lock at
+`backups/pre-upgrade/in-progress`. Either script can leave it behind if
+Docker loses the connection while starting the stack. Confirm the original
+script has stopped and check the migration in
 the **same Compose project**. Wait for it to exit. A missing container or an
 unchanged revision cannot rule out an active transaction. If Docker lost the
 container, have the database operator verify that the migration has ended

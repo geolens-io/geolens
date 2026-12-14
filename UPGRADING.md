@@ -35,8 +35,11 @@ grep -E '^(COMPOSE_FILE|GEOLENS_VERSION)=' .env
 Before the first attempt on an older install, including 1.35 and 1.36,
 get a trusted copy of the release containing these instructions in a
 separate directory. Check that its upgrade script records `rollback.txt`.
-The installed helper does not update itself. The installer can delegate to
-that older helper or change the pin, so run the staged helper directly.
+The installed helper does not update itself. Run the staged helper directly
+so the installer cannot delegate to the older copy. The current installer
+refuses to restart or hand off an upgrade while the lock or rollback record
+exists. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+if a previous attempt left either one behind.
 
 From the install directory, set `release_dir` to the absolute path of that
 separate release. Copy all three files together. The private directory must

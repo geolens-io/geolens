@@ -210,7 +210,9 @@ branch from source.
 
 Re-running the installer keeps the version and Compose files saved in
 `.env`. If the image pull fails on an existing prebuilt install, the script
-stops. Use `./scripts/upgrade.sh` to change versions.
+stops. The installer also stops if it finds an open upgrade or a lock from
+an earlier run. Follow [the recovery steps](../RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before restarting. To change versions, [stage the upgrade helpers](../UPGRADING.md#stage-the-upgrade-helpers).
 
 The installer keeps existing `.env` values, including your
 `JWT_SECRET_KEY`. Only missing or empty values are

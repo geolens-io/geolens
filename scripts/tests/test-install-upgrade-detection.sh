@@ -28,7 +28,8 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 SHIM="$WORK/bin"
 mkdir -p "$SHIM"
 cp "$SCRIPT_DIR/installer-docker.sh" "$SHIM/docker"
-chmod +x "$SHIM/docker"
+printf '#!/bin/sh\nexit 0\n' > "$SHIM/sleep"
+chmod +x "$SHIM/docker" "$SHIM/sleep"
 # Make both prompt branches deterministic even when run from a terminal.
 sed 's|/dev/tty|/dev/null|g; s/^  HAS_TTY=true$/  HAS_TTY="${TEST_TTY:-false}"/' "$INSTALL_SH" > "$WORK/install.sh"
 INSTALL_SH="$WORK/install.sh"
@@ -57,6 +58,7 @@ ENV
   mkdir -p "$_dir/scripts"
   cat > "$_dir/scripts/upgrade.sh" <<'UPG'
 #!/bin/sh
+[ ! -e backups/pre-upgrade/in-progress ] || exit 1
 echo "UPGRADE_SH_INVOKED args=$*"
 exit 0
 UPG
@@ -87,7 +89,7 @@ run_install() {
   ( cd "$_dir" \
     && env "PATH=$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL="${REMOTE-file:///fake}" \
          TEST_TTY="${TEST_TTY:-false}" CHECKOUT_TAG="${TAG:-}" PULL_RC="${PULL_RC:-0}" CURL_RC="${CURL_RC:-0}" \
-         GEOLENS_VERSION=9.9.9 \
+         UP_RC="${UP_RC:-0}" TRY_UPGRADE="${TRY_UPGRADE:-}" UNREADY="${UNREADY:-}" GEOLENS_VERSION=9.9.9 \
          GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD=admin \
          sh "$INSTALL_SH" "$@" </dev/null > "$_dir/out.txt" 2>&1 )
   echo $? > "$_dir/code.txt"
@@ -227,6 +229,73 @@ if [ "$(cat "$dir/code.txt")" = 0 ] && ! grep -q ' pull ' "$dir/docker.log" &&
    grep -q 'compose -f docker-compose.yml up -d' "$dir/docker.log" && [ ! -e "$dir/requests" ]; then
   ok "a saved source build stays on source even at an exact tag"
 else bad "source build switched to images"; fi
+
+for state in lock both record; do
+  for mode in restart decline upgrade; do
+    dir="$WORK/$state-$mode"
+    make_install_dir "$dir" "1.35.0"
+    bk="$dir/backups/pre-upgrade"
+    mkdir -p "$bk"
+    if [ "$state" != record ]; then mkdir "$bk/in-progress"; fi
+    if [ "$state" != lock ]; then echo 'project=deployed' > "$bk/rollback.txt"; fi
+    cp "$dir/.env" "$dir/original"
+    case "$mode" in
+      restart) run_install "$dir" ;;
+      decline) ( TEST_TTY=true run_install "$dir" ) ;;
+      upgrade) run_install "$dir" --upgrade ;;
+    esac
+    if [ "$(cat "$dir/code.txt")" != 0 ] && cmp -s "$dir/.env" "$dir/original" &&
+       [ ! -e "$dir/docker.log" ] && ! grep -q UPGRADE_SH_INVOKED "$dir/out.txt" &&
+       grep -q 'staged' "$dir/out.txt" && grep -q 'RUNBOOK.md section 10' "$dir/out.txt" &&
+       { [ "$state" = record ] || [ -d "$bk/in-progress" ]; } &&
+       { [ "$state" != record ] || [ ! -e "$bk/in-progress" ]; } &&
+       { [ "$state" = lock ] || grep -qx 'project=deployed' "$bk/rollback.txt"; }; then
+      ok "recovery state $state blocks $mode before environment changes or handoff"
+    else bad "$state did not protect recovery during $mode"; fi
+  done
+done
+
+dir="$WORK/overlap"
+make_install_dir "$dir" "1.37.0"
+( TRY_UPGRADE=yes run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" = 0 ] && [ "$(cat "$dir/race.log")" = "$(printf 'blocked\nblocked')" ] &&
+   [ ! -e "$dir/backups/pre-upgrade/in-progress" ]; then
+  ok "a competing upgrade cannot enter during pull or startup"
+else bad "restart did not serialize with an upgrade"; fi
+( PULL_RC=1 run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/backups/pre-upgrade/in-progress" ]; then
+  ok "a failed pull releases the installer lock"
+else bad "failed pull left a stale lock"; fi
+
+( UP_RC=1 run_install "$dir" )
+if [ "$(cat "$dir/code.txt")" != 0 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
+   grep -q 'RUNBOOK.md section 10' "$dir/out.txt"; then
+  ok "an uncertain stack launch keeps the migration lock"
+else bad "an uncertain stack launch released the lock"; fi
+
+dir="$WORK/project identity"
+make_install_dir "$dir" "1.37.0"
+mkdir "$dir/site"
+touch "$dir/site/base.yml"
+files="site/base.yml:docker-compose.prod.yml"
+sed "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$files|" "$dir/.env" > "$dir/env.new"
+mv "$dir/env.new" "$dir/.env"
+run_install "$dir"
+if [ "$(cat "$dir/code.txt")" = 0 ] && [ "$(sort -u "$dir/projects.log" 2>/dev/null)" = "$dir" ] &&
+   [ "$(cat "$dir/files.log")" = "$(printf '%s\n%s' "$files" "$files")" ]; then
+  ok "subdirectory-first overrides use the installation root"
+else bad "the first file changed the Compose project"; fi
+
+for writer in api worker; do
+  dir="$WORK/unready-$writer"
+  make_install_dir "$dir" "1.37.0"
+  ( UNREADY="$writer" run_install "$dir" )
+  if [ "$(cat "$dir/code.txt")" != 0 ] && ! grep -q 'GeoLens is ready' "$dir/out.txt" &&
+     grep -q "$writer is not ready" "$dir/out.txt" &&
+     grep -qx api "$dir/readiness.log" && grep -qx worker "$dir/readiness.log"; then
+    ok "a live but unready $writer blocks installer success"
+  else bad "$writer liveness passed for readiness"; fi
+done
 
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"

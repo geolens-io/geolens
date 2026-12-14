@@ -27,8 +27,8 @@ done
 
 compose() {
   case "$COMPOSE_FILE" in
-    *:*) COMPOSE_FILE="$COMPOSE_FILE" docker compose "$@" ;;
-    *) docker compose -f "$COMPOSE_FILE" "$@" ;;
+    *:*) COMPOSE_FILE="$COMPOSE_FILE" docker compose --project-directory "$PROJECT_ROOT" "$@" ;;
+    *) docker compose --project-directory "$PROJECT_ROOT" -f "$COMPOSE_FILE" "$@" ;;
   esac
 }
 
@@ -77,6 +77,32 @@ fail() {
 
 need_command() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required but was not found"
+}
+
+release_install_lock() {
+  trap - EXIT
+  # An interrupted up can leave a migration running after Compose exits.
+  if [ "$install_starting" = true ]; then
+    warn "Keep $install_lock until you confirm the migration outcome. See RUNBOOK.md section 10."
+  else
+    rmdir "$install_lock" || fail "Could not release $install_lock. See RUNBOOK.md section 10."
+  fi
+}
+
+# Share the upgrade lock from before the first .env write through startup.
+# Check the rollback record under the lock, even if no migration is active.
+claim_install_lock() {
+  recovery="$PROJECT_ROOT/backups/pre-upgrade"
+  install_lock="$recovery/in-progress"
+  hint="Follow RUNBOOK.md section 10 and use the staged helper in UPGRADING.md for recovery."
+  [ ! -L "$recovery" ] || fail "Refusing a symlink at $recovery. $hint"
+  (umask 077 && mkdir -p "$recovery" && mkdir "$install_lock") \
+    || fail "Cannot claim $install_lock. Another install or upgrade may be running. $hint"
+  install_starting=false
+  trap release_install_lock EXIT
+  if [ -e "$recovery/rollback.txt" ] || [ -L "$recovery/rollback.txt" ]; then
+    fail "An upgrade is still open in $recovery/rollback.txt. $hint"
+  fi
 }
 
 # Detect a usable controlling terminal once. `[ -r /dev/tty ]` is not enough —
@@ -476,6 +502,33 @@ say_generated_admin_login() {
   fi
 }
 
+# Image health checks only test liveness. Both writers also need database access.
+writers_ready() {
+  _try=0
+  while [ "$_try" -lt 18 ]; do
+    _pending=""
+    for _writer in api worker; do
+      case "$_writer" in api) _port=8000 ;; worker) _port=8001 ;; esac
+      _cid="$(compose ps -q "$_writer" 2>/dev/null)" || _cid=""
+      if [ -z "$_cid" ] || ! _state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$_cid" 2>/dev/null)" \
+          || [ "$_state" != "running healthy" ] \
+          || ! docker exec "$_cid" python -B -c '
+import http.client, sys
+conn = http.client.HTTPConnection("localhost", int(sys.argv[1]), timeout=3)
+conn.request("GET", "/health/ready")
+sys.exit(conn.getresponse().status != 200)
+' "$_port" >/dev/null 2>&1; then
+        _pending="${_pending} $_writer"
+      fi
+    done
+    [ -n "$_pending" ] || return 0
+    _try=$((_try + 1))
+    sleep 5
+  done
+  for _writer in $_pending; do warn "$_writer is not ready after startup."; done
+  return 1
+}
+
 # config --services accounts for active profiles. Include stopped containers
 # but ignore one-off `compose run` jobs that share the service label.
 pending_services() {
@@ -554,7 +607,7 @@ wait_for_healthy() {
   warn "normal startup: on Apple Silicon and other ARM hosts the database image runs emulated"
   warn "and can take several more minutes on first boot. Current status:"
   compose ps 2>&1 | sed 's/^/  /' >&2
-  warn "Watch progress with: docker compose ps  /  docker compose logs <service>"
+  warn "Watch progress with docker compose --project-directory . ps or docker compose --project-directory . logs <service>"
   return 2
 }
 
@@ -603,12 +656,10 @@ main() {
   IN_PLACE=true
   if [ -f docker-compose.yml ] && [ -f .env.example ]; then
     say "Using current directory: $(pwd)"
-    [ -f .env ] && EXISTING_INSTALL=true
   elif [ -d "$INSTALL_DIR/.git" ]; then
     say "Using existing checkout: $INSTALL_DIR"
     cd "$INSTALL_DIR"
     PROJECT_HINT="$INSTALL_DIR"
-    [ -f .env ] && EXISTING_INSTALL=true
   elif [ -e "$INSTALL_DIR" ]; then
     fail "$INSTALL_DIR exists but is not a Git checkout. Move it or set GEOLENS_INSTALL_DIR."
   else
@@ -669,6 +720,10 @@ main() {
     cd "$INSTALL_DIR"
     PROJECT_HINT="$INSTALL_DIR"
   fi
+
+  PROJECT_ROOT="$(pwd)"
+  claim_install_lock
+  [ -f .env ] && EXISTING_INSTALL=true
 
   ENV_CREATED=false
   if [ ! -f .env ]; then
@@ -797,6 +852,7 @@ main() {
         if [ "$DO_UPGRADE" = "true" ]; then
           say "A newer GeoLens release (v${latest_version}) is available — upgrading from v${installed_version}."
           if [ -x scripts/upgrade.sh ]; then
+            release_install_lock
             exec sh scripts/upgrade.sh "$latest_version"
           else
             fail "scripts/upgrade.sh not found in this checkout; cannot --upgrade. Update the checkout first (git fetch --tags && git checkout v${latest_version})."
@@ -808,6 +864,7 @@ main() {
           case "$_ans" in
             y|Y|yes|YES)
               if [ -x scripts/upgrade.sh ]; then
+                release_install_lock
                 exec sh scripts/upgrade.sh "$latest_version"
               else
                 warn "scripts/upgrade.sh not found; update the checkout first (git fetch --tags && git checkout v${latest_version}), then re-run."
@@ -850,10 +907,9 @@ main() {
   fi
 
   say "Starting GeoLens..."
-  # Use the short `-d` flag, not `--detach`: `-d` is accepted by every Docker
-  # Compose version, while some older Compose builds reject the `--detach` long
-  # form with "unknown flag: --detach". `compose` adds -f "$COMPOSE_FILE".
+  install_starting=true
   compose up -d
+  install_starting=false
 
   # `set -eu` is active: capture the status without letting a non-zero return
   # abort the script. 1 = migrate failed or a service is stuck in a terminal
@@ -866,6 +922,7 @@ main() {
 
   say ""
   if [ "$health_rc" -eq 0 ]; then
+    writers_ready || fail "GeoLens did not come up cleanly. Check the API and worker logs."
     say "GeoLens is ready."
   else
     say "GeoLens is still starting. Give it a few more minutes, then open the UI."
@@ -875,9 +932,9 @@ main() {
   say ""
   say "Check service health with:"
   if [ -n "$PROJECT_HINT" ]; then
-    say "  cd $PROJECT_HINT && docker compose ps"
+    say "  cd $PROJECT_HINT && docker compose --project-directory . ps"
   else
-    say "  docker compose ps"
+    say "  docker compose --project-directory . ps"
   fi
 
   say_generated_admin_login
@@ -902,7 +959,7 @@ main() {
     say "  To also offload backups to S3/MinIO, set BACKUP_S3_ENABLED=true in .env."
   else
     warn "Automated backups: NOT RUNNING. Start the backup service with:"
-    warn "  docker compose up -d backup"
+    warn "  docker compose --project-directory . up -d backup"
   fi
 }
 

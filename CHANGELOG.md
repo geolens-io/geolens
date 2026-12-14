@@ -47,10 +47,10 @@ and releases use semantic versioning.
   verifying the upgrade or rollback.
 - Fresh installs and upgrades from the official repository now default to
   the latest stable GitHub Release. Re-running the installer keeps the saved
-  image version even when the checkout points to a different tag.
+  image version and Compose project. It stops if an upgrade is still open.
 - The installer and upgrade script check that the migration completed and
-  all services in the active Compose profiles are present. A stopped API or
-  an empty service list now fails the check.
+  all services in the active Compose profiles are present. Both the API and
+  worker must pass `/health/ready` before either script reports readiness.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
