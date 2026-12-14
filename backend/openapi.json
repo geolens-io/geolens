@@ -13822,6 +13822,19 @@
             "description": "The entry's job: the one apply queued, or the earlier apply's job it matched. An `error` names a job only when it waits for an earlier apply's job of the same key that is still queued or running (`A099`, `dataset_busy`).",
             "title": "Job Id"
           },
+          "unused_upload_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Staged upload this entry did not use and the caller can cancel.",
+            "title": "Unused Upload Id"
+          },
           "dataset_id": {
             "anyOf": [
               {
@@ -46508,6 +46521,20 @@
             "schema": {
               "title": "Column Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Number of quantile classes for numeric columns.",
+            "in": "query",
+            "name": "class_count",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "description": "Number of quantile classes for numeric columns.",
+              "maximum": 9,
+              "minimum": 1,
+              "title": "Class Count",
+              "type": "integer"
             }
           }
         ],

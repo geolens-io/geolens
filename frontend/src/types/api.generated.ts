@@ -12830,6 +12830,11 @@ export interface components {
              * @description The entry's job: the one apply queued, or the earlier apply's job it matched. An `error` names a job only when it waits for an earlier apply's job of the same key that is still queued or running (`A099`, `dataset_busy`).
              */
             job_id?: string | null;
+            /**
+             * Unused Upload Id
+             * @description Staged upload this entry did not use and the caller can cancel.
+             */
+            unused_upload_id?: string | null;
             /** Dataset Id */
             dataset_id?: string | null;
             /**
@@ -30916,7 +30921,10 @@ export interface operations {
     };
     get_column_stats_endpoint_datasets__dataset_id__columns__column_name__stats__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of quantile classes for numeric columns. */
+                class_count?: number;
+            };
             header?: never;
             path: {
                 dataset_id: string;

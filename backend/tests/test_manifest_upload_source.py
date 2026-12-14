@@ -296,6 +296,7 @@ class TestApply:
             str(second),
             str(dataset_id),
         )
+        assert "unused_upload_id" not in result
         task.defer_async.assert_awaited_once()
         kwargs = task.defer_async.await_args.kwargs
         assert (kwargs["job_id"], kwargs["file_path"]) == (str(second), staged)
@@ -331,6 +332,7 @@ class TestApply:
         )
 
         assert (result["action"], result["job_id"]) == ("skip", str(first))
+        assert result["unused_upload_id"] == str(again)
         assert "Cancel the unused upload" in result["message"]
         assert result["queued"] == 0
         job = await _row(test_db_session, again)
@@ -352,6 +354,7 @@ class TestApply:
             str(job_id),
             0,
         )
+        assert "unused_upload_id" not in result
         assert "already applied" in result["message"]
         assert "Cancel" not in result["message"]
 

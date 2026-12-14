@@ -41,6 +41,8 @@ These tools need a `map_author` API key in `GEOLENS_API_KEY`. Create one in Sett
 
 A style is a single colour, a colour per value of a text, boolean or integer column, or a colour per class of a numeric column (equal interval, quantile, natural breaks, standard deviation or your own breaks). Colours come from a named ramp or a list of hex colours, and the map builder opens the layer with the same settings.
 
+For numeric classes, the returned style includes `requested_count` and `effective_count`. Jenks estimates natural breaks from the minimum, quantiles and maximum. Ties, sparse data or an older server that returns only four quantiles can reduce the number of classes. Check `reduction_reason` when the counts differ. A constant column needs a single colour.
+
 ```text
 create_map(name="Street trees", basemap="blank")
 add_layer(map_id="<id>", dataset_id="<id>", style={"type": "categories", "column": "species"}, popup_fields=["species", "planted"])

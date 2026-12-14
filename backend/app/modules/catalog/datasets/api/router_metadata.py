@@ -390,6 +390,9 @@ async def get_column_values(
 async def get_column_stats_endpoint(
     dataset_id: uuid.UUID,
     column_name: str,
+    class_count: int = Query(
+        5, ge=1, le=9, description="Number of quantile classes for numeric columns."
+    ),
     user: Identity = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> ColumnStatsResponse:
@@ -406,7 +409,9 @@ async def get_column_stats_endpoint(
     await check_dataset_access(db, dataset, dataset_id, user)
 
     try:
-        stats = await get_column_stats(db, dataset.table_name, column_name)
+        stats = await get_column_stats(
+            db, dataset.table_name, column_name, class_count=class_count
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

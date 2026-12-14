@@ -181,7 +181,30 @@ def upload_local_sources(
     return staged
 
 
-_UNUSED_UPLOAD_MARKER = "cancel the unused upload"
+_LEGACY_UNUSED_MESSAGES = {
+    "skip": (
+        "Manifest dataset entry is unchanged: the uploaded file matches the last "
+        "apply. Cancel the unused upload."
+    ),
+    "update": (
+        "Manifest dataset sharing was updated. Its data is unchanged and was not "
+        "imported again. Cancel the unused upload."
+    ),
+}
+
+
+def _unused_upload(result: Mapping[str, Any], upload_id: UUID) -> bool:
+    action = result.get("action")
+    if action not in _LEGACY_UNUSED_MESSAGES or result.get("job_pending"):
+        return False
+    try:
+        if UUID(str(result.get("job_id"))) == upload_id:
+            return False
+    except ValueError:
+        return False
+    if "unused_upload_id" in result:
+        return result["unused_upload_id"] == str(upload_id)
+    return result.get("message") == _LEGACY_UNUSED_MESSAGES[action]
 
 
 def sort_uploads(
@@ -194,8 +217,8 @@ def sort_uploads(
     """Split the uploads this run made into (to cancel, to keep and report).
 
     An upload is cancelled only when the outcome proves the server never used
-    it: a dry run, or an entry answered `skip` with the server's unused-upload
-    message. An upload an entry queued is in use and is neither. Everything
+    it: a dry run, a completed replay or a sharing-only update that identifies
+    the spare upload. A queued upload is in use and is neither. Everything
     else, an `error` included, is kept and listed, since a lost queue
     acknowledgement can answer `error` for an upload a worker already runs.
     """
@@ -217,10 +240,7 @@ def sort_uploads(
             result.get("job_id")
         ) == str(job_id):
             continue
-        elif (
-            result.get("action") == "skip"
-            and _UNUSED_UPLOAD_MARKER in str(result.get("message", "")).lower()
-        ):
+        elif _unused_upload(result, job_id):
             cancel.append(job_id)
         else:
             keep.append(job_id)

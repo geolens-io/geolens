@@ -840,6 +840,10 @@ class ManifestApplyEntryResult(BaseModel):
             "running (`A099`, `dataset_busy`)."
         ),
     )
+    unused_upload_id: uuid.UUID | None = Field(
+        default=None,
+        description="Staged upload this entry did not use and the caller can cancel.",
+    )
     dataset_id: uuid.UUID | None = None
     run_id: uuid.UUID | None = Field(
         default=None,
@@ -976,9 +980,11 @@ class ManifestApplyEntryResult(BaseModel):
     def _leave_out_absent_version_2_fields(
         self, handler: SerializerFunctionWrapHandler
     ):
-        # A version 1 response stays as it was. A version 2 entry sets all of
-        # them, null included, so a client can tell "none" from "not sent".
+        # Omit version 2 fields on version 1 responses and identify a spare
+        # upload only when this entry left one unused.
         data = handler(self)
+        if self.unused_upload_id is None:
+            data.pop("unused_upload_id", None)
         if self.messages is None:
             data.pop("messages", None)
         for name in ("visibility", "links", "groups", "job_pending"):

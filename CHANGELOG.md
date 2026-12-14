@@ -72,7 +72,17 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
-
+- If `geolens apply --wait` loses contact with the server or you interrupt
+  it after the manifest was accepted, the CLI still prints the job IDs and
+  new share links. Save those links before retrying. The server only returns
+  them once. JSON reports include `failed_stage` and `exit_code`.
+- `POST /api/ingest/manifest/apply` identifies a spare upload by
+  `unused_upload_id` when a dataset is unchanged or only its sharing changes.
+  The CLI cancels that upload and lists uncertain ones under `kept_uploads`.
+- MCP can now estimate up to nine Jenks classes from column quantiles.
+  `add_layer` and `update_layer_style` report the requested and effective
+  counts and explain any reduction. The column stats endpoint accepts an
+  optional `class_count` from 1 to 9 and still defaults to 5.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

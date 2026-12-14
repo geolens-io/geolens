@@ -8037,6 +8037,12 @@ export type ManifestApplyEntryResult = {
      */
     job_id?: string | null;
     /**
+     * Unused Upload Id
+     *
+     * Staged upload this entry did not use and the caller can cancel.
+     */
+    unused_upload_id?: string | null;
+    /**
      * Dataset Id
      */
     dataset_id?: string | null;
@@ -24090,7 +24096,14 @@ export type GetColumnStatsEndpointDatasetsDatasetIdColumnsColumnNameStatsGetData
          */
         column_name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Class Count
+         *
+         * Number of quantile classes for numeric columns.
+         */
+        class_count?: number;
+    };
     url: '/datasets/{dataset_id}/columns/{column_name}/stats/';
 };
 

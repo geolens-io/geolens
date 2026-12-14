@@ -278,6 +278,8 @@ async def test_a_publish_key_cannot_widen_through_a_sharing_change(
         "update",
         f"{SHARING_CHANGED} Cancel the unused upload.",
     ), result
+    assert f"upload:{result.unused_upload_id}" == sent["sources"][0]["uri"]
+    assert result.unused_upload_id != result.job_id
     assert _codes(result) == ["A056"]
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == ("private", "published")
