@@ -280,3 +280,23 @@ class TestGap022SharedStagingContract:
                 f"{svc} UPLOAD_STAGING_DIR must be pinned to /app/staging "
                 f"(got {env.get('UPLOAD_STAGING_DIR')!r})"
             )
+
+
+def test_dev_api_can_run_release_workflow_tests(services):
+    api = services["api"]
+    mounts = api["volumes"]
+    assert all(mount.split(":")[1] != "/app/scripts" for mount in mounts)
+    for path in (
+        ".github",
+        "Makefile",
+        "scripts/check_version_coherence.py",
+        "scripts/release_images.py",
+        "scripts/release_tag.py",
+    ):
+        assert f"./{path}:/app/{path}:ro" in mounts
+
+    build = api["build"]
+    dockerfile = (REPO_ROOT / build["dockerfile"]).read_text()
+    _, header, stage = dockerfile.partition(f"FROM api AS {build['target']}\n")
+    assert header
+    assert "jq" in stage.split("\nFROM ", 1)[0].split()

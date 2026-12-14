@@ -261,6 +261,14 @@ RUN chmod +x /scripts/backup-entrypoint.sh /scripts/restore.sh /scripts/init-db.
 
 ENTRYPOINT ["/scripts/backup-entrypoint.sh"]
 
+# make test executes the release workflows' shell steps inside the dev API.
+FROM api AS api-dev
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends jq && \
+    rm -rf /var/lib/apt/lists/*
+USER appuser
+
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-build
 
 WORKDIR /app

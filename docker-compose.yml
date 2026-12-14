@@ -247,7 +247,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: api
+      target: api-dev
     # Root only to fix volume ownership; the entrypoint setprivs to uid 1001.
     user: "0:0"
     init: true
@@ -270,6 +270,7 @@ services:
       - ./CHANGELOG.md:/app/CHANGELOG.md:ro
       - ./CODE_OF_CONDUCT.md:/app/CODE_OF_CONDUCT.md:ro
       - ./Dockerfile:/app/Dockerfile:ro
+      - ./Makefile:/app/Makefile:ro
       - ./README.de.md:/app/README.de.md:ro
       - ./README.es.md:/app/README.es.md:ro
       - ./README.fr.md:/app/README.fr.md:ro
@@ -292,10 +293,13 @@ services:
       # Single files, never all of ./scripts: a directory mount at /app/scripts would
       # shadow the entrypoints baked from backend/scripts. scripts/lib and
       # scripts/tests have no baked counterpart.
+      - ./scripts/check_version_coherence.py:/app/scripts/check_version_coherence.py:ro
       - ./scripts/flatten_openapi_defs.py:/app/scripts/flatten_openapi_defs.py:ro
       - ./scripts/init-db.sh:/app/scripts/init-db.sh:ro
       - ./scripts/lib:/app/scripts/lib:ro
       - ./scripts/prepare-showcase-tiles3d.py:/app/scripts/prepare-showcase-tiles3d.py:ro
+      - ./scripts/release_images.py:/app/scripts/release_images.py:ro
+      - ./scripts/release_tag.py:/app/scripts/release_tag.py:ro
       - ./scripts/restore.sh:/app/scripts/restore.sh:ro
       - ./scripts/seed-showcase.py:/app/scripts/seed-showcase.py:ro
       - ./scripts/seed_showcase_cambridge.py:/app/scripts/seed_showcase_cambridge.py:ro
