@@ -1192,11 +1192,50 @@ def test_malformed_deferred_map_preserves_accepted_and_retry_links(
         assert "A052" in result.stdout
 
 
-@pytest.mark.parametrize("flags", [{"accepted": False}, {"dry_run": True}])
-def test_rejected_or_dry_run_retry_keeps_deferred_map_and_links(
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_live_retry_reports_map_rejection_and_keeps_existing_share(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, json_mode
+):
+    published = {**MAP_RESULT, "map_key": "published", "visibility": "public"}
+    first = _response(maps=[published, A052_MAP])
+    message = "The maps could not be checked. Try again."
+    rejected = {
+        **A052_MAP,
+        "messages": [{"code": "A099", "severity": "error", "message": message}],
+    }
+    retry = _response(accepted=False, results=[], maps=[rejected])
+    _wait_setup(monkeypatch, [first, retry])
+    path = _write_manifest(tmp_path, _document_with_map())
+
+    args = ["apply", "--wait", str(path)]
+    result = runner.invoke(app, ["--json", *args] if json_mode else args)
+
+    assert result.exit_code == 1
+    assert "A099" in result.stdout and message in result.stdout
+    assert "A052" not in result.stdout
+    assert result.stdout.count(published["links"]["share"]) == 1
+    assert published["links"]["share"] not in result.stderr
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["accepted"] and not report["ok"]
+        assert report["maps"] == [published, rejected]
+        assert report["results"][0]["final_status"] == "complete"
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"accepted": False, "dry_run": False},
+        {"accepted": True, "dry_run": True},
+        {"accepted": True},
+        {"dry_run": False},
+    ],
+)
+def test_unconfirmed_create_keeps_deferred_map_and_links(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, flags
 ):
-    _wait_setup(monkeypatch, [_response(maps=[A052_MAP]), {**SECOND, **flags}])
+    retry = {**flags, "results": [], "maps": [FINAL_MAP]}
+    _wait_setup(monkeypatch, [_response(maps=[A052_MAP]), retry])
     path = _write_manifest(tmp_path, _document_with_map())
 
     result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
