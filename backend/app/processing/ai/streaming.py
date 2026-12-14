@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from datetime import datetime, timedelta, timezone
 
+import httpx2
 import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -383,7 +384,7 @@ async def _stream_anthropic_chat(
                     if event.type == "message_stop":
                         # The SDK already assembled the message. Waiting for
                         # transport EOF here can lose both answer and usage.
-                        final_message = event.message
+                        reply = event.message
                         break
                     if (
                         event.type == "content_block_start"
@@ -404,26 +405,31 @@ async def _stream_anthropic_chat(
                     ):
                         timing.delta()
                 else:
-                    final_message = await stream.get_final_message()
-                if final_message.usage:
-                    usage = final_message.usage
+                    reply = await stream.get_final_message()
+                if reply.usage:
+                    usage = reply.usage
                     total_input += usage.input_tokens
                     total_output += usage.output_tokens
                     timing.account(
                         user, model, (usage.input_tokens, usage.output_tokens)
                     )
 
+                # The SDK can return a partial snapshot on EOF without message_stop.
+                if not reply.stop_reason:
+                    raise RuntimeError(
+                        "Anthropic chat stream ended without a stop reason"
+                    )
+                final_message = reply
+
         try:
             await _wait_for_provider(read(), deadline)
-        except TimeoutError:
-            # A stalled close cannot invalidate an already completed message.
+        except (OSError, httpx2.TransportError) as exc:
+            # Once the message is complete, only transport cleanup remains.
             if final_message is None:
+                if not isinstance(exc, TimeoutError):
+                    raise
                 yield _TIMEOUT_EVENT
                 return
-
-        # The SDK can return a partial snapshot on EOF without message_stop.
-        if not final_message.stop_reason:
-            raise RuntimeError("Anthropic chat stream ended without a stop reason")
 
         # A tool may follow the last text delta. Only the final message
         # identifies a text-only round. The SDK already assembled its text.
@@ -561,9 +567,9 @@ async def _read_openai_round(
 
     try:
         await _wait_for_provider(read(), deadline)
-    except TimeoutError:
-        # Only closing the transport can time out after the final round.
-        if result is None:
+    except (OSError, httpx2.TransportError):
+        # Both APIs yield the final round immediately before closing the stream.
+        if result is None or not result.finish_reason:
             raise
     finally:
         # A failed or interrupted response may already have reported usage.

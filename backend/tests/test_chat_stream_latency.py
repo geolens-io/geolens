@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx2
 import pytest
 
 from app.processing.ai import streaming
@@ -189,6 +190,13 @@ async def test_deadline_stops_a_stalled_provider_without_releasing_partial_text(
     reply.write.assert_not_awaited()
 
 
+async def test_transport_failure_before_completion_propagates(reply, monkeypatch):
+    monkeypatch.setattr(reply.tail, "wait", AsyncMock(side_effect=OSError("reset")))
+    with pytest.raises(OSError, match="reset"):
+        await anext(reply.events)
+    reply.write.assert_not_awaited()
+
+
 async def test_cancellation_during_the_provider_read_propagates(reply):
     task = asyncio.create_task(anext(reply.events))
     await asyncio.wait_for(reply.first.wait(), timeout=2)
@@ -243,9 +251,27 @@ def _provider_events(style, incomplete):
     return events
 
 
+async def _close_transport(stall, release):
+    if stall == "close_os_error":
+        raise OSError("connection reset")
+    if stall == "close_http_error":
+        raise httpx2.CloseError("connection reset")
+    if stall != "eof":
+        await release.wait()
+
+
 @pytest.mark.parametrize("style", ["anthropic", "responses", "chat_completions"])
 @pytest.mark.parametrize(
-    "stall", ["eof", "close", "disconnect", "read_and_close", "cancel_read_and_close"]
+    "stall",
+    [
+        "eof",
+        "close",
+        "close_os_error",
+        "close_http_error",
+        "disconnect",
+        "read_and_close",
+        "cancel_read_and_close",
+    ],
 )
 async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall):
     from app.processing.ai import openai_conversation
@@ -277,8 +303,7 @@ async def test_stream_bounds_provider_read_and_cleanup(monkeypatch, style, stall
         async def close(self):
             closing.set()
             try:
-                if stall != "eof":
-                    await release.wait()
+                await _close_transport(stall, release)
             finally:
                 closed.set()
 
