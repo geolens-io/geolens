@@ -231,6 +231,35 @@ def check_host_db(env, db_port):
         sys.exit("Check POSTGRES_PASSWORD in .env.test against the selected dev stack.")
 
 
+def stream_redacted(stream, secrets):
+    """Forward browser output while retaining possible credential prefixes."""
+    pending = b""
+    longest = max(map(len, secrets))
+    pattern = re.compile(
+        b"|".join(map(re.escape, sorted(secrets, key=len, reverse=True)))
+    )
+    while chunk := stream.read1(16384):
+        data = pending + chunk
+        output = bytearray()
+        pos = 0
+        while pos < len(data):
+            if len(data) - pos < longest and any(
+                s.startswith(data[pos:]) for s in secrets
+            ):
+                break
+            if match := pattern.match(data, pos):
+                output.extend(b"[redacted]")
+                pos = match.end()
+            else:
+                output.append(data[pos])
+                pos += 1
+        pending = data[pos:]
+        sys.stdout.buffer.write(output)
+        sys.stdout.buffer.flush()
+    if pending:
+        sys.stdout.buffer.write(b"[redacted]")
+
+
 def run_browser(stack, mode, origin):
     if os.getenv("E2E_BASE_URL", origin) != origin:
         sys.exit(f"E2E_BASE_URL mismatch. Expected {origin}.")
@@ -273,17 +302,22 @@ def run_browser(stack, mode, origin):
             script += f":smoke:{group}"
         cmd = ["npm", "run", script, "--"]
     # A failed Playwright fill can include its value in the diagnostic.
-    result = subprocess.run(
+    secrets = (
+        env["GEOLENS_ADMIN_PASSWORD"].encode(),
+        env["GEOLENS_ADMIN_USERNAME"].encode(),
+    )
+    with subprocess.Popen(
         [*cmd, "--reporter=line"],
         env={**os.environ, **env},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-    )
-    output = result.stdout
-    for key in ("GEOLENS_ADMIN_PASSWORD", "GEOLENS_ADMIN_USERNAME"):
-        output = output.replace(env[key].encode(), b"[redacted]")
-    sys.stdout.buffer.write(output)
-    sys.exit(result.returncode)
+    ) as runner:
+        try:
+            stream_redacted(runner.stdout, secrets)
+            sys.exit(runner.wait())
+        except KeyboardInterrupt:
+            runner.terminate()
+            sys.exit(130)
 
 
 def main(mode):

@@ -56,6 +56,28 @@ touch "$FIXTURE/launched"
 [ "$E2E_BASE_URL" = "${EXPECT_URL:-http://localhost:18180}" ]
 [ "$GEOLENS_ADMIN_USERNAME" = 'test user' ]
 [ "$GEOLENS_ADMIN_PASSWORD" = "$EXPECTED" ]
+if [ -n "${STREAM:-}" ]; then
+  exec python3 - <<'STREAM'
+import os, signal, sys, time
+from pathlib import Path
+
+log = Path(os.environ["FIXTURE"]) / "log"
+password = os.environ["GEOLENS_ADMIN_PASSWORD"].encode()
+split = password.index(b"\n") + 4
+os.write(1, b"first failure\n" + password[:split])
+for _ in range(200):
+    if b"first failure" in log.read_bytes():
+        break
+    time.sleep(0.01)  # test-wait: the launcher must forward progress before the runner exits.
+else:
+    sys.exit(9)
+if os.environ["STREAM"] == "interrupt":
+    os.kill(os.getppid(), signal.SIGINT)
+    sys.exit(0)
+os.write(2, password[split:] + b"\nfinished\n")
+sys.exit(7)
+STREAM
+fi
 printf '%s\n' "$GEOLENS_ADMIN_USERNAME" "$GEOLENS_ADMIN_PASSWORD"
 [ "${E2E_ALLOW_WORKTREE:-}" = "${ACK:-}" ]
 printf '%s\n' "$*" > "$FIXTURE/args"
@@ -125,6 +147,14 @@ grep -qx 'POSTGRES_PORT=15432' .env.test
 run make smoke
 [ "$rc" = 0 ] || { echo 'core smoke failed'; exit 1; }
 grep -q 'e2e:smoke:core' "$tmp/args"
+run STREAM=finish EXPECTED="$shared_pw" GEOLENS_ADMIN_PASSWORD="$shared_pw" python3 scripts/dev-test.py e2e
+[ "$rc" = 7 ] || { echo "runner progress delayed or exit code lost"; exit 1; }
+grep -Fqx '[redacted]' "$tmp/log"
+grep -qx 'finished' "$tmp/log"
+run STREAM=interrupt EXPECTED="$shared_pw" GEOLENS_ADMIN_PASSWORD="$shared_pw" python3 scripts/dev-test.py smoke-auth
+[ "$rc" = 130 ] || { echo "runner interrupt status lost"; exit 1; }
+grep -qx 'first failure' "$tmp/log"
+if grep -q 'Traceback' "$tmp/log"; then echo 'launcher traceback on interrupt'; exit 1; fi
 refuse 'Docker context' ENDPOINT=ssh://example.invalid make smoke
 run EXIT_CODE=7 make smoke-auth
 [ "$rc" != 0 ]
