@@ -64,6 +64,29 @@ describe('useDashboardDraft', () => {
     expect(onConflict).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['A', 'B', 0],
+    ['A', 'Other', 1],
+    ['Mine', 'A', 1],
+  ] as const)('keeps a newer title %s and reports only external changes on an immediate read of %s', (edit, read, conflicts) => {
+    const config = (title: string) => saved('right', [{ ...first, title }]);
+    const { result, rerender, onConflict } = renderDraft(config('A'));
+    const rename = (title: string) => act(() => result.current.setDashboard({
+      panel: 'right', widgets: [{ ...first, title }],
+    }));
+    rename('B');
+    const finish = result.current.beginSave(result.current.dashboard);
+    rename(edit);
+    act(() => {
+      finish(true, config('B'));
+      rerender({ config: config(read), mapId: 'map-1', layerIds: both });
+    });
+
+    expect(result.current.dashboard.widgets[0].title).toBe(edit);
+    expect(result.current.dashboardEdited).toBe(true);
+    expect(onConflict).toHaveBeenCalledTimes(conflicts);
+  });
+
   it('keeps the edit when a save that stored only the layers prunes the saved dashboard', () => {
     const { result, rerender, onConflict } = renderDraft(saved('right', [first, second]));
     act(() => result.current.setDashboard({ ...result.current.dashboard, panel: 'bottom' }));

@@ -106,6 +106,26 @@ it.each(['single', 'bulk', 'partial', 'renamed', 'newly created', 'refreshed'])(
   },
 );
 
+function entry(title: string, version: number, panel: 'right' | 'bottom' = 'right') {
+  const layer = makeBuilderLayer({
+    id: '0b7d2f4e-3c1a-4e8b-9f6d-5a2c7e1b9d34',
+    dataset_record_type: 'vector_dataset',
+  });
+  const widget = {
+    id: '6f1c3a52-8d1e-4a57-9b1f-2c4e7a9d0b11',
+    type: 'indicator',
+    v: 1,
+    layer_id: layer.id,
+    scope: 'layer',
+    config: { stat: 'count', column: null },
+  } as const;
+  return makeBuilderMap([layer], {
+    updated_at: `2026-01-01T00:00:0${version}Z`,
+    bookmarks: [],
+    dashboard_config: { version: 1, panel, theme: 'follow', map_hidden: false, widgets: [{ ...widget, title }] },
+  });
+}
+
 const arrivals = ['before the PUT', 'after the PUT', 'after resuming'];
 it.each([
   ...arrivals.flatMap((arrival) => [
@@ -118,23 +138,6 @@ it.each([
 ])(
   'keeps the confirmed %s through an old read %s (dashboard %s, %s map name)',
   async (edit, arrival, refreshedTitle, mapName) => {
-    const layer = makeBuilderLayer({
-      id: '0b7d2f4e-3c1a-4e8b-9f6d-5a2c7e1b9d34',
-      dataset_record_type: 'vector_dataset',
-    });
-    const widget = {
-      id: '6f1c3a52-8d1e-4a57-9b1f-2c4e7a9d0b11',
-      type: 'indicator',
-      v: 1,
-      layer_id: layer.id,
-      scope: 'layer',
-      config: { stat: 'count', column: null },
-    } as const;
-    const entry = (title: string, version: number, panel: 'right' | 'bottom' = 'right') => makeBuilderMap([layer], {
-      updated_at: `2026-01-01T00:00:0${version}Z`,
-      bookmarks: [],
-      dashboard_config: { version: 1, panel, theme: 'follow', map_hidden: false, widgets: [{ ...widget, title }] },
-    });
     const initial = entry('Original', 0);
     const a = entry('A', 1);
     const b = entry(edit === 'dashboard' ? 'B' : 'A', 2);
@@ -250,5 +253,84 @@ it.each([
       expected_updated_at: mapName === 'changed' ? bottom.updated_at : refreshed.updated_at,
       dashboard_config: { panel: 'bottom', widgets: [{ title: refreshedTitle }] },
     });
+  },
+);
+
+it.each(['dashboard', 'bookmark'])(
+  'keeps the %s reverted during a save when another observer reads the save before resume',
+  async (field) => {
+    const initial = entry('A', 0);
+    const isDashboard = field === 'dashboard';
+    const saved = entry(isDashboard ? 'B' : 'A', 1);
+    const reverted = entry('A', 2);
+    const bookmark: MapBookmark = { name: 'B', extent: [0, 0, 1, 1] };
+    if (!isDashboard) saved.bookmarks = [bookmark];
+    let finishPut!: (response: Response) => void;
+    const put = new Promise<Response>((resolve) => { finishPut = resolve; });
+    const puts: MapUpdateRequest[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method !== 'PUT') throw new Error('Unexpected request');
+      puts.push(JSON.parse(String(init.body)));
+      return puts.length === 1 ? put : Response.json(reverted);
+    }));
+
+    let finishRead!: (map: MapResponse) => void;
+    const refresh = new Promise<MapResponse>((resolve) => { finishRead = resolve; });
+    const detail = {
+      queryKey: queryKeys.maps.detail(initial.id),
+      queryFn: async () => puts.length === 1 ? refresh : reverted,
+      initialData: initial,
+      staleTime: Infinity,
+    };
+    let editor!: ReturnType<typeof useEditor>;
+    function Editor() {
+      const current = useEditor(useQuery(detail).data);
+      useEffect(() => { editor = current; });
+      return null;
+    }
+    function Page({ mode }: { mode: 'visible' | 'hidden' }) {
+      const { data } = useQuery(detail);
+      return <>
+        <output>{data.updated_at}</output>
+        <Activity mode={mode}><Editor /></Activity>
+      </>;
+    }
+    const { rerender } = render(<Page mode="visible" />);
+    const edit = (title: 'A' | 'B') => act(() => {
+      const state = editor.state;
+      if (isDashboard) state.handleDashboardChange({
+        ...state.dashboard,
+        widgets: [{ ...state.dashboard.widgets[0], title }],
+      });
+      else state.handleBookmarksChange(title === 'A' ? [] : [bookmark]);
+    });
+    edit('B');
+    let saving!: Promise<void>;
+    await act(async () => { saving = editor.actions.handleSave(); });
+    expect(puts[0]).toMatchObject(isDashboard
+      ? { dashboard_config: { widgets: [{ title: 'B' }] } }
+      : { bookmarks: [bookmark] });
+
+    edit('A');
+    rerender(<Page mode="hidden" />);
+    await act(async () => {
+      finishPut(Response.json(saved));
+      await saving;
+    });
+    await act(async () => finishRead(saved));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(saved.updated_at));
+    rerender(<Page mode="visible" />);
+
+    expect(editor.state.bookmarks).toEqual([]);
+    expect(editor.state.bookmarksEdited).toBe(!isDashboard);
+    expect(editor.state.dashboard.widgets[0].title).toBe('A');
+    expect(editor.state.dashboardEdited).toBe(isDashboard);
+    expect(editor.state.hasUnsavedEdits).toBe(true);
+    await act(() => editor.actions.handleSave());
+    expect(puts[1]).toMatchObject({
+      expected_updated_at: saved.updated_at,
+      ...(isDashboard ? { dashboard_config: { widgets: [{ title: 'A' }] } } : { bookmarks: [] }),
+    });
+    expect(editor.state.hasUnsavedEdits).toBe(false);
   },
 );

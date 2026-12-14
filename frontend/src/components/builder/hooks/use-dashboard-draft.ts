@@ -73,8 +73,10 @@ export function useDashboardDraft(
       return;
     }
     if (ack && !stored) setAck(null);
-    // Both are server responses, so compared as they stand.
-    if (!dashboardChanged(before.savedDraft, savedDraft)) return;
+    // A refetch can finish before the editor renders the PUT response.
+    // Measure that read and newer edits against what the PUT actually stored.
+    const baseline = ack && !stored ? ack.draft : before.savedDraft;
+    if (!dashboardChanged(baseline, savedDraft)) return;
     const draft = latestEdited.current;
     if (!draft) return;
     if (!dashboardChanged(draft, savedDraft, editorLayers)) {
@@ -86,11 +88,11 @@ export function useDashboardDraft(
     const ourSave = stored !== null || (sent !== null && !dashboardChanged(sent, savedDraft, savedLayers ?? []));
     // An edit put back to the old saved dashboard is no edit: take the new
     // one, unless it is our own save and the edit was put back after sending.
-    if (!ourSave && !dashboardChanged(draft, before.savedDraft, editorLayers)) {
+    if (!ourSave && !dashboardChanged(draft, baseline, editorLayers)) {
       setEdit(null);
       return;
     }
-    if (!ourSave && dashboardChanged(before.savedDraft, savedDraft, savedLayers ?? [])) {
+    if (!ourSave && dashboardChanged(baseline, savedDraft, savedLayers ?? [])) {
       onConflictRef.current();
     }
     // The edit stays, without the widgets a save drops, so none is shown stale.
