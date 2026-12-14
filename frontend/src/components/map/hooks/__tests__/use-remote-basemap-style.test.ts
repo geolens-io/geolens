@@ -58,6 +58,20 @@ describe('useRemoteBasemapStyle', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves a custom style’s sprite-backed fill pattern under /styles/', async () => {
+    const entry = { ...preset, url: '/styles/woods.json', is_preset: false };
+    const woods = {
+      ...style,
+      sprite: '/sprites/woods',
+      sources: { area: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } } },
+      layers: [{ id: 'fill', type: 'fill', source: 'area', paint: { 'fill-pattern': 'forest' } }],
+    };
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => woods });
+    const { result } = renderHook(() => useRemoteBasemapStyle({ entry }));
+    await waitFor(() => expect(result.current.mapStyle.sprite).toBe(woods.sprite));
+    expect(result.current.mapStyle.layers[0]).toMatchObject({ paint: { 'fill-pattern': 'forest' } });
+  });
+
   it.each([
     { version: 8 },
     { ...style, layers: [{ id: 'bad', type: 'fill', source: 'missing' }] },

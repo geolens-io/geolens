@@ -1,6 +1,7 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import { toast } from 'sonner';
 import { render, screen, fireEvent, act, within, waitFor } from '@/test/test-utils';
+import type { VectorTileToken } from '@/api/tiles';
 import type { BasemapEntry } from '@/api/settings';
 import { DatasetMap } from '@/components/dataset/DatasetMap';
 import { previewSourceId } from '@/components/maps/hooks/use-map-layers';
@@ -129,7 +130,9 @@ vi.mock('@/hooks/use-settings', () => ({
 
 // A spy (not a plain stub) so a test can assert what datasetId it was
 // called with — undefined means the record type never asked for a token.
-const useTileTokenSpy = vi.hoisted(() => vi.fn(() => ({ data: null })));
+const useTileTokenSpy = vi.hoisted(() => vi.fn(
+  (): { data: VectorTileToken | null; isError?: boolean; refetch?: () => void } => ({ data: null }),
+));
 vi.mock('@/hooks/use-tile-token', () => ({
   useInvalidateTileTokens: () => vi.fn(),
   useTileToken: useTileTokenSpy,
@@ -2346,6 +2349,10 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
 });
 
 describe('DatasetMap record types', () => {
+  const token: VectorTileToken = {
+    kind: 'vector', sig: 'signed', exp: 2000000000, scope: 'preview', expires_in: 900, tile_url_template: null,
+  };
+
   beforeEach(() => {
     drawingState.isDrawing = false;
     drawingState.activeMode = null;
@@ -2358,10 +2365,56 @@ describe('DatasetMap record types', () => {
   afterEach(() => {
     mapSpy.reset();
     tileConfigState.data = null;
+    useTileTokenSpy.mockReset();
+  });
+
+  function loadBeforeToken() {
+    mapSpy.attachMapInstance = false;
+    tileConfigState.data = { mvt_source_layer_prefix: '' };
+    const props = {
+      bbox: [-10, -10, 10, 10] as [number, number, number, number],
+      tableName: 'cloud',
+      geometryType: 'Point',
+      datasetId: 'dataset-1',
+      recordType: 'vector_dataset',
+    };
+    const { rerender } = render(<DatasetMap {...props} />);
+    expect(mapSpy.initialStyle?.glyphs).toContain(window.location.origin);
+    act(() => mapSpy.onLoad?.({ target: fakeMap }));
+    return () => rerender(<DatasetMap {...props} bbox={[...props.bbox]} />);
+  }
+
+  it('waits for the vector token and signs the first source when the local style loads first', () => {
+    const rerender = loadBeforeToken();
+    expect(fakeMap.addSource).not.toHaveBeenCalledWith(previewSourceId('cloud'), expect.anything());
+    expect(screen.queryByText('Preview unavailable')).not.toBeInTheDocument();
+
+    useTileTokenSpy.mockReturnValue({ data: token });
+    rerender();
+    expect(fakeMap.addSource).toHaveBeenCalledWith(previewSourceId('cloud'), expect.objectContaining({
+      tiles: [expect.stringContaining('?sig=signed&exp=2000000000&scope=preview')],
+    }));
+  });
+
+  it('retries a failed vector token without installing unsigned tiles', () => {
+    const rerender = loadBeforeToken();
+    const refetch = vi.fn();
+    useTileTokenSpy.mockReturnValue({ data: null, isError: true, refetch });
+    rerender();
+    expect(fakeMap.addSource).not.toHaveBeenCalledWith(previewSourceId('cloud'), expect.anything());
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+
+    useTileTokenSpy.mockReturnValue({ data: token });
+    rerender();
+    expect(screen.queryByText('Preview unavailable')).not.toBeInTheDocument();
+    expect(fakeMap.addSource).toHaveBeenCalledWith(previewSourceId('cloud'), expect.anything());
   });
 
   // The map loads first; the re-render stands in for the tile-config query settling.
   function loadThenSettleTileConfig(recordType: string) {
+    useTileTokenSpy.mockReturnValue({ data: token });
     const props = {
       bbox: [-10, -10, 10, 10] as [number, number, number, number],
       tableName: 'cloud',

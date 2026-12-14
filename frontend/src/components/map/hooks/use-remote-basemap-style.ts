@@ -19,6 +19,7 @@ interface RemoteBasemapStyleOptions {
 export function useRemoteBasemapStyle({ entry, ...callbacks }: RemoteBasemapStyleOptions) {
   const url = entry?.enabled ? entry.url : undefined;
   const attribution = entry?.attribution;
+  const isPreset = entry?.is_preset;
   const blank = useMemo(() => toMaplibreStyle(BLANK_BASEMAP_ID), []);
   const style = useMemo(
     () => url && url !== BLANK_BASEMAP_ID ? toMaplibreStyle(url, attribution) : blank,
@@ -57,7 +58,7 @@ export function useRemoteBasemapStyle({ entry, ...callbacks }: RemoteBasemapStyl
         if (controller.signal.aborted) return;
         // MapLibre rejects an invalid style after replacing the working one.
         // Validate first, after removing missing sprite references from presets.
-        const ready = style.includes('/styles/') ? sanitizeMaplibreStyle(next) : next;
+        const ready = isPreset ? sanitizeMaplibreStyle(next) : next;
         if (validateStyleMin(ready).some((issue) => issue.severity !== 'warning')) {
           throw new Error('Invalid basemap style');
         }
@@ -68,7 +69,7 @@ export function useRemoteBasemapStyle({ entry, ...callbacks }: RemoteBasemapStyl
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, [style, blank, attempt]);
+  }, [style, blank, attempt, isPreset]);
 
   return { mapStyle, failed, retry: () => setAttempt((value) => value + 1) };
 }

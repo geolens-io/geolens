@@ -44,6 +44,9 @@ and releases use semantic versioning.
 - Maps wait for the site's basemap settings before contacting a provider.
   When a provider is missing or its style fails to load, data layers still
   appear against a blank background. Readers can retry the basemap.
+  Custom basemaps keep their fill patterns.
+- Dataset previews wait for a signed URL before requesting vector tiles.
+  If the token request fails, readers can retry the preview.
 - Signed-in readers start loading the map viewer during the access check.
   Maps with many distinct sources spend less time preparing tile requests.
 - Tenant ownership adoption now accepts a reader with table access and no

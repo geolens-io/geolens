@@ -187,7 +187,9 @@ export const DatasetMap = memo(function DatasetMap({
   const tileConfigRef = useRef(tileConfig);
   tileConfigRef.current = tileConfig;
   const tileKind = recordTypeCapabilities(recordType).tileToken;
-  const { data: rawTileToken, isError: tileTokenFailed } = useTileToken(tileKind ? datasetId : undefined);
+  const {
+    data: rawTileToken, isError: tileTokenFailed, refetch: retryTileToken,
+  } = useTileToken(tileKind ? datasetId : undefined);
   // Raster tokens are a separate payload (preformatted tile_url) consumed via
   // the rasterTileUrl prop; the hooks downstream expect the vector shape.
   const tileToken = rawTileToken?.kind === 'vector' ? rawTileToken : null;
@@ -1184,7 +1186,16 @@ export const DatasetMap = memo(function DatasetMap({
         </div>
       )}
 
-      {(failed || basemapsFailed) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
+      {/* A failed first token leaves no vector source to emit a tile error.
+          Retry the query in place so the map keeps any unsaved edits. */}
+      {datasetId && vectorSourceId && drawGeometryType && tileTokenFailed && !tileToken ? (
+        <div role="alert" className="absolute inset-0 z-10 m-auto flex h-fit w-fit items-center gap-2 rounded-md border bg-background p-2 text-sm shadow-sm">
+          {t('raster.previewUnavailable')}
+          <Button type="button" variant="outline" size="sm" onClick={() => void retryTileToken()}>
+            {t('raster.retry')}
+          </Button>
+        </div>
+      ) : (failed || basemapsFailed) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
 
       {/* Basemap toggle */}
       <BasemapToggle

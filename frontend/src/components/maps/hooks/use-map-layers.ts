@@ -103,7 +103,7 @@ interface UseMapLayersOptions {
   /** Dataset extent; a DEM source without it requests empty neighbour tiles that break border backfill. */
   bounds?: number[] | null;
   tileVersion?: string | null;
-  /** Signs the vector tile URLs; without one they go unsigned. */
+  /** Required for vector previews with a dataset ID. */
   tileToken: VectorTileToken | null;
   /** Lowest zoom the raster source requests tiles at; 0 when unknown. */
   rasterMinzoom?: number;
@@ -153,8 +153,10 @@ export function useMapLayers({
   // MapLibre renders attribution as innerHTML. See lib/attribution-safety.
   const safeAttribution = toMapLibreAttribution(attribution);
 
-  // Describing needs the resolved tenant prefix for its MVT layer names.
+  // MapLibre starts fetching as soon as the source is added. Vector requests
+  // carry no bearer header, so the first URL must already be signed.
   const preview = useMemo(() => {
+    if (datasetId && !tileToken) return null;
     if (!mvtSourceLayerReady || mvtSourceLayerPrefix === null || !tableName || !geometryType) return null;
     return describePreview(
       { datasetId, tableName, geometryType, tileVersion, attribution, elevationColumn },
@@ -309,9 +311,7 @@ export function useMapLayers({
     [preview, elevationColumn],
   );
 
-  // DatasetMap's load event can precede the settings request. Re-run the
-  // vector setup when that request settles instead of leaving the map empty
-  // (or creating it early with the wrong immutable source-layer name).
+  // Map load can precede the tenant prefix or the token. Retry when either arrives.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mvtSourceLayerReady) return;
