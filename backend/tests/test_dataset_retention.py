@@ -1995,6 +1995,76 @@ class TestColumnIdentity:
         assert response.status_code == 200
         assert await retention.prune_expired_rows(now=NOW) == {dataset.id: 1}
 
+    @pytest.mark.parametrize(
+        "before_window", [True, False], ids=["initial-read", "locked-read"]
+    )
+    @pytest.mark.parametrize("reconfirm", [False, True], ids=["no-save", "new-save"])
+    async def test_a_type_round_trip_before_pause_requires_a_new_confirmation(
+        self,
+        client,
+        admin_auth_header,
+        seed,
+        test_db_session,
+        monkeypatch,
+        before_window,
+        reconfirm,
+    ):
+        session = test_db_session
+        dataset = await seed(
+            created_by=await get_user_id(session, "admin"),
+            rows=[{"name": "recent", "seen_at": NOW}],
+        )
+        await self._save(client, admin_auth_header, dataset.id)
+        await session.rollback()
+        alter = f"ALTER TABLE data.{dataset.table_name} ALTER COLUMN seen_at TYPE "
+        to_date = alter + "date USING seen_at::date"
+        read_window = retention._window
+        pause = retention._turn_off_lost_retention
+        lock = retention.lock_catalog_rows
+        restored = confirmed = False
+
+        async def retype_after_read(*args, **kwargs):
+            window = await read_window(*args, **kwargs)
+            await _commit_elsewhere(to_date, {})
+            return window
+
+        async def restore_then_pause(*args, **kwargs):
+            nonlocal restored
+            await _commit_elsewhere(
+                alter + "timestamptz USING '2001-01-01 00:00:00+00'::timestamptz", {}
+            )
+            restored = True
+            return await pause(*args, **kwargs)
+
+        async def confirm_before_catalog_lock(*args, **kwargs):
+            nonlocal confirmed
+            await self._save(client, admin_auth_header, dataset.id)
+            confirmed = True
+            return await lock(*args, **kwargs)
+
+        with monkeypatch.context() as patched:
+            if before_window:
+                await _commit_elsewhere(to_date, {})
+            else:
+                patched.setattr(retention, "_window", retype_after_read)
+            patched.setattr(retention, "_turn_off_lost_retention", restore_then_pause)
+            if reconfirm:
+                patched.setattr(
+                    retention, "lock_catalog_rows", confirm_before_catalog_lock
+                )
+            assert await retention.prune_dataset(dataset.id, now=NOW) == 0
+
+        assert restored and confirmed == reconfirm
+        assert await retention.prune_dataset(dataset.id, now=NOW) == int(reconfirm)
+        assert await _names(session, dataset) == (set() if reconfirm else {"recent"})
+        assert await _retention_clears(session, dataset.id) == (
+            [] if reconfirm else [_cleared("retention_column_retyped")]
+        )
+        detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
+        assert detail.json()["paused_retention"] == (
+            None if reconfirm else {"column": "seen_at", "days": 30}
+        )
+
     async def test_a_column_retyped_to_another_temporal_type_turns_retention_off(
         self, client: AsyncClient, admin_auth_header, seed, test_db_session
     ):
