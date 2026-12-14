@@ -234,17 +234,15 @@ def build_preview_sql(
         # A selection keeps whole geometries, so the row filter IS
         # the operation; the identity lateral keeps the query shape (and
         # NOT_EMPTY_PREDICATE) common with every other branch.
-        cte = ""
         lateral = "(SELECT geom_4326 AS geom_out OFFSET 0)"
         where = render_select_by_location_where(mask_table_ref, src="_src")
     elif mask_table_ref is not None:
-        # Layer-sourced clip previews subdivide the mask once and
-        # join it per row instead of unioning the whole layer per request;
-        # see render_clip_layer_join for the measured rationale.
-        cte, lateral, where = render_clip_layer_join(mask_table_ref, src="_src")
-        cte = f"{cte} "
+        clipped = render_clip_layer_join(table_ref, mask_table_ref, bbox=request.bbox)
+        return (
+            f"SELECT gid, ST_AsGeoJSON(geom, {_GEOJSON_PRECISION}) AS geometry_json"
+            f" FROM ({clipped}) AS _clipped ORDER BY gid"
+        )
     else:
-        cte = ""
         expr, where = render_geometry_expr(
             request.operation,
             distance_meters=request.distance_meters,
@@ -263,7 +261,7 @@ def build_preview_sql(
         f"{where} AND {extra_predicates}" if where else f" WHERE {extra_predicates}"
     )
     return (
-        f"{cte}SELECT gid,"
+        "SELECT gid,"
         f" ST_AsGeoJSON(_op.geom_out, {_GEOJSON_PRECISION}) AS geometry_json"
         f"{extra_cols}"
         f" FROM {table_ref} AS _src"

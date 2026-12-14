@@ -25,9 +25,8 @@ from shapely.geometry import shape
 MAX_BUFFER_METERS = 100_000.0
 MAX_MASK_VERTICES = 5_000
 
-# The materialize path unions the mask layer WHOLE, and the
-# preview pays a per-request subdivide pass over every mask row — both scale
-# with the layer, and neither is bounded by any row limit.
+# Both preview and materialization subdivide the entire mask before clipping.
+# A limit on returned features cannot bound that work.
 MAX_MASK_LAYER_FEATURES = 1_000
 
 # Per-operation source-size ceilings, keyed by amplification shape.
@@ -78,18 +77,11 @@ MAX_SOURCE_FEATURES = {
 
 _CLIP_MASK_TYPES = ("Polygon", "MultiPolygon")
 
-# Alias both callers give the lateral subquery. Qualifying against it is not
-# cosmetic: a source dataset can carry an ordinary attribute column named
-# "geom_out", and an unqualified reference then becomes a planner-level
-# "column reference \"geom_out\" is ambiguous" error that fails the whole
-# clip. The preview needs it too: it selects no carry columns but still
-# joins _src.
+# A source can carry an attribute called geom_out, so qualify references to
+# the preview's computed geometry.
 LATERAL_ALIAS = "_op"
 
-# Rows an analysis produced nothing for. Both consumers of the lateral shape
-# filter on this: the preview because the sandbox row cap counts raw rows,
-# the materialize worker because the output-size ceiling is checked against
-# the CTAS before the NULL/EMPTY cleanup runs.
+# The sandbox row cap counts raw rows, including empty results.
 NOT_EMPTY_PREDICATE = (
     f"{LATERAL_ALIAS}.geom_out IS NOT NULL AND NOT ST_IsEmpty({LATERAL_ALIAS}.geom_out)"
 )

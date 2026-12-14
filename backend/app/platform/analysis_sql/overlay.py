@@ -25,68 +25,54 @@ from .shared import render_bbox_predicate, render_mask_expr
 MASK_SUBDIVIDE_MAX_VERTICES = 256
 
 
-def render_clip_layer_join(mask_table_ref: str, *, src: str) -> tuple[str, str, str]:
-    """Clip against a mask LAYER; used by preview AND materialize.
+def render_clip_layer_join(
+    src_table_ref: str,
+    mask_table_ref: str,
+    *,
+    src_columns: Sequence[str] = (),
+    bbox: list[float] | None = None,
+) -> str:
+    """One clipped geometry per source row, with already quoted attributes.
 
-    Returns ``(cte, lateral_subquery, where_clause)`` for a source table
-    aliased ``src``.
+    Join pieces to the source before deduplicating. PostgreSQL can probe a
+    spatial index or materialize an unindexed source once. Join the clipped
+    shapes back by exact geometry equality to preserve repeated or null gids
+    and identical shapes with different attributes, including json and xml.
+    A volatile source view stays materialized even with NOT MATERIALIZED.
 
-    Per-row ``ST_Intersection`` against subdivided mask pieces beats one
-    whole-layer ``ST_Union``: intersecting against a giant union is
-    superlinear in mask complexity (33.2s vs 3.4s on a 250k-vertex mask), and
-    at the union rate a ~250k-row source exceeds the 300s CTAS timeout.
-
-    Three parts:
-
-    - ``_mask_pieces`` subdivides the mask's polygonal parts into bounded
-      chunks ONCE (MATERIALIZED). Polygonal-only: the catalog's
-      ``geometry_type`` is classified from the first feature, so a "POLYGON"
-      mask can still hold
-      point/line rows, and ``ST_MakeValid`` can shed line remnants from
-      degenerate polygons — either would let point/line source features
-      outside every polygon survive the clip. No usable polygonal geometry
-      means no pieces, so nothing intersects and callers see an empty
-      result.
-    - The lateral aggregates piece intersections per source row (once per
-      row; aggregate subqueries cannot be pulled up, so this needs no
-      OFFSET 0 fence — the inner one only pins extract/makevalid to once
-      per mask row). ``ST_LineMerge`` on single-part LineString sources
-      ONLY: ``ST_Union`` re-dissolves adjacent polygons but does not sew
-      line segments, so a LineString crossing a piece or
-      mask-row seam fragments where the whole-mask intersection stayed one
-      continuous LineString. The test is ``GeometryType(...) = 'LINESTRING'``,
-      NOT ``ST_Dimension(...) = 1``: over two touching mask polygons, a
-      MultiLineString whose parts only touch at a point wrongly merges to
-      LINESTRING under a dimension test but stays MULTILINE (matching the
-      whole-mask reference) under GeometryType. Polygons and points can't
-      fragment this way.
-    - The EXISTS row filter probes the RAW mask table, not the CTE: the
-      union CTE reaches the outer query as an InitPlan Param and blinds the
-      selectivity estimator; the un-indexed piece CTE costs a linear scan
-      per source row.
+    Repair both inputs, discard nonpolygonal mask remnants and extract only
+    intersections of the source dimension. ST_Union dissolves polygon seams
+    but leaves adjacent lines fragmented. Sew single LineStrings only, since
+    touching components of a MultiLineString must remain separate.
     """
-    cte = (
-        f"WITH _mask_pieces AS MATERIALIZED ("
+    cols = "".join(f", _src.{col}" for col in src_columns)
+    viewport = f" WHERE {render_bbox_predicate(bbox, src='_src')}" if bbox else ""
+    return (
+        f"WITH _source AS NOT MATERIALIZED ("
+        f"SELECT _src.gid, _src.geom_4326{cols} FROM {src_table_ref} AS _src{viewport}),"
+        f" _mask_pieces AS MATERIALIZED ("
         f"SELECT ST_Subdivide(geom, {MASK_SUBDIVIDE_MAX_VERTICES}) AS geom"
         f" FROM (SELECT ST_CollectionExtract(ST_MakeValid(geom_4326), 3) AS geom"
         f" FROM {mask_table_ref} AS _mk WHERE geom_4326 IS NOT NULL OFFSET 0) AS _p"
-        f" WHERE NOT ST_IsEmpty(geom))"
+        f" WHERE NOT ST_IsEmpty(geom)),"
+        # Keep mask order inside the union so multipart components keep
+        # their order across the sort. Sort only the cut, never a copy of
+        # the entire mask piece for every hit.
+        f" _clips AS ("
+        f"SELECT geom_4326, ST_Union(part ORDER BY n) AS clipped"
+        f" FROM (SELECT DISTINCT _s.geom_4326, _m.n, ST_CollectionExtract("
+        f"ST_Intersection(_valid.g, _m.geom), ST_Dimension(_s.geom_4326) + 1) AS part"
+        f" FROM (SELECT geom, row_number() OVER () AS n FROM _mask_pieces) AS _m"
+        f" JOIN _source AS _s ON _s.geom_4326 && _m.geom"
+        f" CROSS JOIN LATERAL (SELECT ST_MakeValid(_s.geom_4326) AS g OFFSET 0) AS _valid"
+        f" WHERE ST_Intersects(_m.geom, _valid.g) OFFSET 0) AS _parts"
+        f" GROUP BY geom_4326)"
+        f" SELECT * FROM (SELECT _src.gid{cols},"
+        f" CASE WHEN GeometryType(_src.geom_4326) = 'LINESTRING'"
+        f" THEN ST_LineMerge(_clips.clipped) ELSE _clips.clipped END AS geom"
+        f" FROM _source AS _src JOIN _clips USING (geom_4326) OFFSET 0) AS _out"
+        f" WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)"
     )
-    lateral = (
-        f"(SELECT CASE WHEN GeometryType({src}.geom_4326) = 'LINESTRING'"
-        f" THEN ST_LineMerge(_agg.geom) ELSE _agg.geom END AS geom_out"
-        f" FROM (SELECT ST_Union(ST_CollectionExtract("
-        f"ST_Intersection(ST_MakeValid({src}.geom_4326), _m.geom),"
-        f" ST_Dimension({src}.geom_4326) + 1)) AS geom"
-        f" FROM _mask_pieces AS _m"
-        f" WHERE _m.geom && {src}.geom_4326"
-        f" AND ST_Intersects(_m.geom, ST_MakeValid({src}.geom_4326))) AS _agg)"
-    )
-    where = (
-        f" WHERE EXISTS (SELECT 1 FROM {mask_table_ref} AS _mk"
-        f" WHERE _mk.geom_4326 && {src}.geom_4326)"
-    )
-    return cte, lateral, where
 
 
 # Overlay rows don't map 1:1 to source rows, so the CTAS uses a
@@ -240,20 +226,15 @@ def render_select_by_location_where(mask_table_ref: str, *, src: str) -> str:
     downstream — so this EXISTS is the entire operation and has to be exact
     on its own.
 
-    Clip's ``&&``-only filter works there because rows missing the true
-    predicate intersect to NULL/EMPTY and get dropped downstream; copied
-    verbatim into a selection (no downstream filter), an L-shaped or concave
-    mask would select features sitting in its notch. So ``&&`` stays as the
-    index-drivable prefilter and a real ``ST_Intersects`` is added beside it.
+    The bounding box alone would select features sitting in the notch
+    of an L-shaped mask. Keep ``&&`` as the index prefilter alongside
+    ``ST_Intersects``.
 
     Both operands are RAW columns: ``ST_Intersects`` accepts invalid geometry
     (unlike ``ST_Intersection``) and agrees with the repaired answer, so no
     ``ST_MakeValid`` is needed. Adding one would hurt: inside a correlated
     subquery it re-evaluates per candidate pair (28.4s vs 0.2s measured), and
     there is nothing here to hoist it to.
-
-    Like clip, the probe targets the RAW mask table rather than a subdivided
-    CTE, for the same indexing/statistics reason.
 
     ``ST_Dimension(...) = 2`` keeps the mask polygonal per ROW. Though
     ``_load_mask_dataset`` already rejects a non-polygonal mask DATASET, the
