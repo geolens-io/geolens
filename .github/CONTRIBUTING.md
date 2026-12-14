@@ -66,9 +66,11 @@ make test   # Full test suite (wraps the writable uv environment below)
 # The API runs as appuser and mounts /tmp with noexec. Keep executable test
 # fixtures in the writable test environment. Tests live under /app/tests.
 docker compose exec --user appuser api env UV_CACHE_DIR=/app/staging/uv-cache \
+  PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache \
   UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv TMPDIR=/app/staging/geolens-api-test-venv \
   uv run pytest -o cache_dir=/app/staging/.pytest_cache -v -k "<pattern>"
 docker compose exec --user appuser api env UV_CACHE_DIR=/app/staging/uv-cache \
+  PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache \
   UV_PROJECT_ENVIRONMENT=/app/staging/geolens-api-test-venv TMPDIR=/app/staging/geolens-api-test-venv \
   uv run pytest -o cache_dir=/app/staging/.pytest_cache tests/test_auth.py
 ```

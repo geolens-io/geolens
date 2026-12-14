@@ -28,6 +28,12 @@ if args[:2] == ["context", "inspect"]:
 elif args[:3] == ["compose", "ps", "-q"]:
     if os.path.isfile(".env"):
         print(args[-1])
+elif args[:2] == ["compose", "exec"]:
+    open(os.path.join(os.environ["FIXTURE"], "launched"), "w").close()
+    assert args[2:6] == ["--user", "appuser", "api", "env"]
+    env = args[6:args.index("uv")]
+    assert "TMPDIR=/app/staging/geolens-api-test-venv" in env
+    assert "PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache" in env
 elif args[0] == "inspect":
     service = args[-1]
     path, dest, port, host = {
@@ -127,6 +133,10 @@ refuse() {
     exit 1
   fi
 }
+for target in test test-sequential test-cov; do
+  run make "$target"
+  [ "$rc" = 0 ] && [ -f "$tmp/launched" ] || { echo "wrong backend test layout for $target"; exit 1; }
+done
 run make env-test
 grep -qx 'POSTGRES_PORT=15433' .env.test || { echo "wrong host DB port"; exit 1; }
 # shellcheck disable=SC1091 # The generated shell file lives in this fixture.
