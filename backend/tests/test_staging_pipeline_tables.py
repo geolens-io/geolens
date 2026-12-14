@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import text
@@ -156,6 +156,17 @@ async def test_the_staged_table_is_granted_to_the_tenant_reader(session) -> None
         )
 
     grant.assert_awaited_once_with(session, table, schema="data", role="geolens_reader")
+
+
+@pytest.mark.parametrize("schema, table", [("data\n", "points"), ("data", "points\n")])
+async def test_staged_points_reject_invalid_names_before_sql(schema, table):
+    session = AsyncMock()
+    session.scalar.side_effect = AssertionError("Unexpected table probe")
+    with pytest.raises(ValueError, match="Invalid table name"):
+        await ingest_metadata.add_4326_column(
+            session, table, 4326, schema=schema, staging=True
+        )
+    assert not session.mock_calls
 
 
 @pytest.mark.parametrize("xy", [False, True], ids=["loaded", "constructed"])

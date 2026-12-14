@@ -13,7 +13,7 @@ table the ``gid`` readers identify its features by.
 
 from typing import NamedTuple
 
-from sqlalchemy import text
+from sqlalchemy import DDL, Column, MetaData, Table, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.feature_ids import GID_UNUSABLE_SQL
@@ -42,8 +42,11 @@ def _geom_4326_expr(source_srid: int) -> str:
     return "ST_Force2D(ST_Transform(ST_CurveToLine(geom), 4326))"
 
 
-async def _stage_wgs84_points(session: AsyncSession, tref: str) -> bool:
+async def _stage_wgs84_points(
+    session: AsyncSession, table_name: str, *, schema: str
+) -> bool:
     """Fill editable render geometry for a typed 2D WGS84 point table."""
+    tref = _qtable(table_name, schema=schema)
     has_render = await session.scalar(
         text(
             "SELECT EXISTS (SELECT FROM pg_attribute r WHERE r.attrelid = a.attrelid "
@@ -57,24 +60,35 @@ async def _stage_wgs84_points(session: AsyncSession, tref: str) -> bool:
     )
     if has_render is None:
         return False
+    table = Table(
+        table_name,
+        MetaData(),
+        Column("geom"),
+        Column("geom_4326"),
+        schema=schema,
+        quote=True,
+        quote_schema=True,
+    )
     if has_render:
         # The x/y builder filled both columns before the Mercator clip.
         await session.execute(
-            text(
-                # codeql[py/sql-injection] table validated by _qtable in add_4326_column
-                f"UPDATE {tref} SET geom_4326 = geom "
-                "WHERE ST_AsEWKB(geom_4326) IS DISTINCT FROM ST_AsEWKB(geom)"
+            table.update()
+            .values(geom_4326=table.c.geom)
+            .where(
+                func.ST_AsEWKB(table.c.geom_4326).is_distinct_from(
+                    func.ST_AsEWKB(table.c.geom)
+                )
             )
         )
     else:
-        # codeql[py/sql-injection] table validated by _qtable in add_4326_column
-        await session.execute(text(f"ALTER TABLE {tref} ADD COLUMN geom_4326 geometry"))
         await session.execute(
-            text(
-                # codeql[py/sql-injection] table validated by _qtable in add_4326_column
-                f"ALTER TABLE {tref} ALTER COLUMN geom_4326 "
+            DDL("ALTER TABLE %(fullname)s ADD COLUMN geom_4326 geometry").against(table)
+        )
+        await session.execute(
+            DDL(
+                "ALTER TABLE %(fullname)s ALTER COLUMN geom_4326 "
                 "TYPE geometry(Geometry, 4326) USING geom"
-            )
+            ).against(table)
         )
     return True
 
@@ -126,16 +140,19 @@ async def add_4326_column(
     a caller that fills it conditionally itself. Staging permits a heap
     rewrite on a privately loaded WGS84 point table before publication.
     """
-    tref = _qtable(table_name, schema=schema)
+    if (
+        staging
+        and source_srid == 4326
+        and await _stage_wgs84_points(session, table_name, schema=schema)
+    ):
+        await ensure_geom_4326_gist_index(session, table_name, schema=schema)
+        return
 
+    tref = _qtable(table_name, schema=schema)
     # The expression, and why it linearizes before it reprojects, live on
     # _geom_4326_expr: the repair path writes the same column and must write
     # it the same way.
     rewrite_expr = _geom_4326_expr(source_srid)
-
-    if staging and source_srid == 4326 and await _stage_wgs84_points(session, tref):
-        await ensure_geom_4326_gist_index(session, table_name, schema=schema)
-        return
 
     write_generated = generated
     if generated:
