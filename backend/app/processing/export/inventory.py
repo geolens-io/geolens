@@ -12,6 +12,32 @@ _RESERVATION_BYTES = 16 * 1024 * 1024
 
 
 @dataclass
+class SweepReservation:
+    """Local writes against one complete sweep, including writes during its walk."""
+
+    storage: StorageProvider
+    expires_at: float
+    remaining: int
+    complete: bool = False
+    added: int = 0
+    reserved: int = 0
+
+    def fits(self, size: int, now: float) -> bool:
+        return (
+            self.complete
+            and now < self.expires_at
+            and size <= self.remaining
+            and self.added < _MAX_OBJECTS
+            and self.reserved + size <= _RESERVATION_BYTES
+        )
+
+    def charge(self, size: int) -> None:
+        self.added += 1
+        self.reserved += size
+        self.remaining -= size
+
+
+@dataclass
 class Inventory:
     storage: StorageProvider
     measured_at: float
@@ -20,21 +46,35 @@ class Inventory:
     reserved: int = 0
     cacheable: bool = False
     oldest: float = 0
+    capped: bool = False
 
     def reusable(self, storage: StorageProvider, now: float, size: int) -> bool:
         """Limit how much this process can add without seeing other writers."""
         return (
             storage is self.storage
             and now - self.measured_at < _MAX_AGE_SECONDS
-            and (self.remaining <= 0 or self.reserved + size <= _RESERVATION_BYTES)
+            and (
+                self.capped
+                or self.remaining <= 0
+                or self.reserved + size <= _RESERVATION_BYTES
+            )
         )
 
     def fits(self, size: int) -> bool:
-        return self.objects < _MAX_OBJECTS and size <= self.remaining
+        return (
+            not self.capped and self.objects < _MAX_OBJECTS and size <= self.remaining
+        )
 
-    def reserve(self, size: int) -> bool:
-        if not self.fits(size):
+    def reserve(self, size: int, sweep: SweepReservation | None, now: float) -> bool:
+        if size > self.remaining:
             return False
+        if sweep and sweep.storage is not self.storage:
+            sweep = None
+        if not self.fits(size) and not (sweep and sweep.fits(size, now)):
+            return False
+        # Debit even ordinary admissions so a later capped scan cannot reuse them.
+        if sweep:
+            sweep.charge(size)
         self.remaining -= size
         self.reserved += size
         self.objects += 1
@@ -54,7 +94,7 @@ class Inventory:
                         stamp = max(parsed[0], obj.last_modified.timestamp())
                         self.oldest = min(self.oldest or stamp, stamp)
                 if self.objects >= _MAX_OBJECTS or pages >= _MAX_PAGES:
-                    self.remaining = -1
+                    self.capped = True
                     self.cacheable = True
                     return
                 if size > self.remaining:

@@ -1724,6 +1724,19 @@ only for direct image runs). Recycling caps the blast radius — it does not
 explain what grows. That
 investigation is tracked in #643.
 
+### Repeated export conversions
+
+If logs show `export_cache_budget_exhausted`, downloads still work but repeat
+requests can rebuild the file. The cache has an 8 GiB soft limit. A budget
+check stops after 1,000 objects or eight storage pages. At that point each
+API process can use the last complete cleanup pass to reserve up to 16 MiB
+and 1,000 new files for up to 15 minutes. Concurrent processes can overshoot
+the byte limit.
+
+Check for `export_cache_sweep_list_failed` if caching stops despite free space.
+New builds trigger periodic cleanup. A cached file stays fresh for 60 seconds.
+Cleanup keeps it for four hours to protect active downloads.
+
 ### Database temp-file ceiling (`temp_file_limit`)
 
 The bundled Postgres config sets `temp_file_limit = 4GB` (`db/postgresql.conf`).

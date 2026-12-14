@@ -21,7 +21,11 @@ import structlog
 from app.core.db.tenant_session import current_tenant_var
 from app.core.runtime.staging import EXPORTS_PERIODIC_SWEEP_AGE_SECONDS
 from app.platform.storage import get_storage
-from app.processing.export.inventory import Inventory, parse_artifact_key
+from app.processing.export.inventory import (
+    Inventory,
+    SweepReservation,
+    parse_artifact_key,
+)
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -46,13 +50,14 @@ _CLOCK_SLACK_SECONDS = 5
 # artifact's publish may land (`_published_at`).
 _MAX_PUBLISH_SECONDS = 600
 
-# Cache ceiling; `_ROOT` shares the staging volume with every conversion/ingest
-# and the provider reports no capacity, so this is absolute.
+# The staging volume also serves conversion and ingest. Without atomic
+# reservations across processes, concurrent publishers can overshoot.
 _BUDGET_BYTES = 8 * 1024 * 1024 * 1024
 
 
 _last_sweep_at = 0.0
 _inventory: Inventory | None = None
+_swept: SweepReservation | None = None
 
 
 def _ttl_seconds() -> int:
@@ -472,6 +477,8 @@ async def _put_with_reclaim(
             await _discard(attempted)
             await sweep()
             _last_sweep_at = time.time()
+            if _swept:
+                _swept.charge(size)
             return await _write()
     except BaseException:
         await _discard(attempted)
@@ -500,7 +507,7 @@ async def _fits_in_budget(size: int) -> bool:
         return False
     storage = get_storage()
     if _inventory and _inventory.reusable(storage, time.monotonic(), size):
-        return _inventory.reserve(size)
+        return _inventory.reserve(size, _swept, time.monotonic())
 
     inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
     await inventory.measure(f"{_ROOT}/", size)
@@ -513,7 +520,7 @@ async def _fits_in_budget(size: int) -> bool:
         inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
         await inventory.measure(f"{_ROOT}/", size)
     _inventory = inventory if inventory.cacheable else None
-    return inventory.reserve(size)
+    return inventory.reserve(size, _swept, time.monotonic())
 
 
 async def digest_and_size(file_path: str) -> tuple[str, int]:
@@ -538,11 +545,7 @@ async def digest_and_size(file_path: str) -> tuple[str, int]:
 
 
 async def _sweep_occasionally() -> None:
-    """Run the sweep at most once every ``_SWEEP_INTERVAL_SECONDS`` per process.
-
-    Rides a build rather than a startup hook, since the worker's export sweep
-    runs before ``init_storage``. Failures are swallowed.
-    """
+    """Sweep on a build because the worker starts cleanup before storage."""
     global _last_sweep_at
     now = time.time()
     if now - _last_sweep_at < _SWEEP_INTERVAL_SECONDS:
@@ -555,44 +558,41 @@ async def _sweep_occasionally() -> None:
 
 
 async def sweep(*, age_threshold_seconds: int = _SWEEP_AGE_SECONDS) -> int:
-    """Reclaim what nothing can still be reading. Returns keys removed.
-
-    An object goes when its publication, floored at its own key's stamp and
-    raised by ``last_modified``, is past the horizon. An aged key can never
-    become fresh, so no judgement depends on a read another worker can
-    invalidate. Paged, so the cache is never materialized in memory.
-    """
-    global _inventory
-    _inventory = None
+    """Reclaim objects past the reader horizon. Returns keys removed."""
+    global _inventory, _swept
+    _inventory = _swept = None
     cutoff = time.time() - age_threshold_seconds
     removed = 0
     storage = None
     try:
         storage = get_storage()
+        expires = time.monotonic() + _SWEEP_INTERVAL_SECONDS
+        _swept = tally = SweepReservation(storage, expires, _BUDGET_BYTES)
         async for page in storage.iter_object_pages(f"{_ROOT}/"):
             for obj in page:
                 parsed = parse_artifact_key(obj.key)
                 built_at = parsed[0] if parsed is not None else parse_tmp_key(obj.key)
                 if built_at is None:
                     continue
-                # Ages from the later clock, via the bound freshness uses, so a
-                # store clock ahead can't push it out.
-                published_at = _published_at(obj.last_modified.timestamp(), built_at)
-                if published_at >= cutoff:
-                    continue
-                try:
-                    await storage.delete(obj.key)
-                    removed += 1
-                except Exception:  # broad: leave it for the next sweep
-                    logger.warning(
-                        "export_cache_sweep_delete_failed", key=obj.key, exc_info=True
-                    )
+                if _published_at(obj.last_modified.timestamp(), built_at) < cutoff:
+                    try:
+                        await storage.delete(obj.key)
+                        removed += 1
+                        continue
+                    except Exception:  # broad: leave it for the next sweep
+                        logger.warning(
+                            "export_cache_sweep_delete_failed",
+                            key=obj.key,
+                            exc_info=True,
+                        )
+                if parsed is not None:
+                    tally.remaining -= parsed[1]
+        tally.complete = True
     except Exception:  # broad: a sweep that cannot list is a no-op, not an error
         logger.warning("export_cache_sweep_list_failed", exc_info=True)
 
-    # Pruned here, not in the generic delete, where an unrelated writer's
-    # `mkdir` could race the `rmdir`. Duck-typed because object stores have no
-    # directories; `storage` is None if get_storage() raised.
+    # Generic deletion could race an unrelated writer's mkdir. Only local
+    # storage has directories to prune.
     prune = getattr(storage, "prune_empty_dirs", None)
     if prune is not None:
         try:

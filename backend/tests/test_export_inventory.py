@@ -84,3 +84,115 @@ async def test_partial_listing_cannot_be_reused_as_free_space(monkeypatch):
     assert not await cache._fits_in_budget(128)
     assert await cache._fits_in_budget(128)
     assert calls == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("count,page_size", [(1000, 1000), (5000, 1000), (8, 1)])
+async def test_sweep_supplies_bounded_room_past_inventory_limit(
+    monkeypatch, count, page_size
+):
+    pages = 0
+    now = 0.0
+
+    async def listing(prefix):
+        nonlocal pages
+        for start in range(0, count, page_size):
+            pages += 1
+            yield [_entry(i) for i in range(start, start + page_size)]
+
+    storage = SimpleNamespace(iter_object_pages=listing)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    monkeypatch.setattr(
+        cache, "time", SimpleNamespace(time=time.time, monotonic=lambda: now)
+    )
+    await cache.sweep()
+    assert pages == count // page_size
+    pages = 0
+    assert await cache._fits_in_budget(128)
+    now += 61
+    assert await cache._fits_in_budget(16 * 1024 * 1024 - 128)
+    assert not await cache._fits_in_budget(1)
+    assert pages <= 2 * (1 if page_size == 1000 else 8)
+
+
+@pytest.mark.anyio
+async def test_sweep_accounts_for_unseen_tail_and_failed_deletes(monkeypatch):
+    async def listing(prefix):
+        yield [_entry(i) for i in range(1000)]
+        yield [
+            StoredObject(
+                "export-cache/1-128-abc-old.bin", datetime.fromtimestamp(1, UTC)
+            )
+        ]
+
+    async def delete(key):
+        raise OSError("busy")
+
+    storage = SimpleNamespace(iter_object_pages=listing, delete=delete)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    monkeypatch.setattr(cache, "_BUDGET_BYTES", 1001 * 128 + 1)
+    assert await cache.sweep() == 0
+    assert await cache._fits_in_budget(1)
+    assert not await cache._fits_in_budget(1)
+
+
+@pytest.mark.anyio
+async def test_partial_listings_cannot_spend_a_sweep_reservation(monkeypatch):
+    broken = False
+
+    async def listing(prefix):
+        yield [_entry(0)]
+        if broken:
+            raise OSError("lost continuation")
+        yield [_entry(i) for i in range(1, 1000)]
+
+    storage = SimpleNamespace(iter_object_pages=listing)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    await cache.sweep()
+    broken = True
+    assert not await cache._fits_in_budget(1)
+    broken = False
+    assert await cache._fits_in_budget(1)
+    broken = True
+    await cache.sweep()
+    broken = False
+    assert not await cache._fits_in_budget(1)
+
+
+@pytest.mark.anyio
+async def test_ordinary_publications_count_toward_later_sweep_reservations(monkeypatch):
+    count = 999
+    now = 0.0
+
+    async def listing(prefix):
+        yield [_entry(i) for i in range(count)]
+
+    storage = SimpleNamespace(iter_object_pages=listing)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    monkeypatch.setattr(cache, "_BUDGET_BYTES", count * 128 + 257)
+    monkeypatch.setattr(
+        cache, "time", SimpleNamespace(time=time.time, monotonic=lambda: now)
+    )
+    await cache.sweep()
+    assert await cache._fits_in_budget(256)
+    # Another worker crosses the limit before our own upload is visible.
+    now += 31
+    count += 1
+    assert not await cache._fits_in_budget(2)
+    assert await cache._fits_in_budget(1)
+    await cache.sweep()
+    now += 901
+    assert not await cache._fits_in_budget(1)
+
+
+@pytest.mark.anyio
+async def test_sweep_reservation_limits_even_zero_byte_objects(monkeypatch):
+    async def listing(prefix):
+        yield [_entry(i) for i in range(1000)]
+
+    storage = SimpleNamespace(iter_object_pages=listing)
+    monkeypatch.setattr(cache, "get_storage", lambda: storage)
+    await cache.sweep()
+    for _ in range(1000):
+        assert await cache._fits_in_budget(0)
+    assert not await cache._fits_in_budget(0)

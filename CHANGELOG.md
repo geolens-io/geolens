@@ -61,8 +61,9 @@ and releases use semantic versioning.
   picker that supports streaming write the download directly to the chosen file.
 - When all export slots are busy, uncached GET and HEAD requests return 429
   with `Retry-After` before counting rows or planning a GeoParquet export.
-  Cached files remain available. The cache skips new files when its inventory
-  reaches 1,000 objects or eight storage pages.
+  Cached files remain available. Each cache budget check reads at most
+  1,000 objects or eight storage pages. For larger caches, a complete cleanup
+  pass lets each process keep caching small exports within a limited allowance.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
