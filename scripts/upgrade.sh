@@ -222,21 +222,13 @@ fi
 # Published image tags are bare semver (1.2.4); accept either v1.2.4 or 1.2.4.
 TARGET_VERSION="${TARGET_RAW#v}"
 
-case "$TARGET_VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) : ;;
-  *) fail "Target '$TARGET_RAW' is not a vX.Y.Z release version." ;;
-esac
-
-# The exact release to roll back to. A `latest` (or missing) pin names whatever
-# release the registry holds now, which is the new one, so read the version off
-# the running api container's image label, which also works with the container
-# stopped. Asked for or refused before anything changes when the label is
-# unreadable.
 valid_release() {
   case "$1" in *'
 '*) return 1 ;; esac
   printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 }
+valid_release "$TARGET_VERSION" || fail "Target '$TARGET_RAW' is not a vX.Y.Z release version."
+
 # One-off `compose run` containers share the service name; skip them.
 service_container() {
   for _sc_cid in $(compose ps -aq "$1" 2>/dev/null); do
@@ -246,6 +238,8 @@ service_container() {
   done
   return 0
 }
+# The floating pin can move during the pull. Resolve the running release
+# once for both rollback and comparison with the installed files.
 if [ "$ROLLBACK_VERSION" = "latest" ]; then
   _rb_cid="$(service_container api)"
   _rb_label=""
@@ -303,6 +297,7 @@ env_value_into POSTGRES_DB POSTGRES_DB .env || true
 [ -n "$POSTGRES_DB" ] || POSTGRES_DB="geolens"
 
 TARGET_TAG="v${TARGET_VERSION}"
+TARGET_REF="refs/tags/$TARGET_TAG"
 
 # --- Step 2.5: refuse to cross a PostgreSQL major --------------
 # A PG N data volume cannot be opened by a PG N+1 server ("database files are
@@ -368,13 +363,17 @@ if [ -n "$RUNTIME_DB_ROLE_VALUE" ] \
 fi
 target_pg_major=""
 current_pg_major=""
+fetch_release_ref() {
+  git fetch --depth 1 --quiet "$REPO_URL" "$1:$1" 2>/dev/null ||
+    git fetch --quiet "$REPO_URL" "$1:$1" 2>/dev/null
+}
+
 # One fetch of the exact target tag serves this check and the Step 4 sync.
 IS_GIT_CHECKOUT=0
 TARGET_TAG_FETCHED=0
 if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
   IS_GIT_CHECKOUT=1
-  if git fetch --depth 1 --quiet "$REPO_URL" "refs/tags/${TARGET_TAG}:refs/tags/${TARGET_TAG}" 2>/dev/null \
-     || git fetch --quiet "$REPO_URL" "refs/tags/${TARGET_TAG}:refs/tags/${TARGET_TAG}" 2>/dev/null; then
+  if fetch_release_ref "$TARGET_REF"; then
     TARGET_TAG_FETCHED=1
   fi
 fi
@@ -384,7 +383,7 @@ if [ -n "$DATABASE_URL_OVERRIDE_VALUE" ] \
 else
   if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     # A tag already present locally answers this even when the fetch failed.
-    target_pg_major="$(git show "${TARGET_TAG}:db/Dockerfile" 2>/dev/null \
+    target_pg_major="$(git show "${TARGET_REF}:db/Dockerfile" 2>/dev/null \
       | sed -n 's|^FROM .*postgis/postgis:\([0-9][0-9]*\)-.*|\1|p' | head -n 1)"
   fi
   # server_version_num is major*10000 + minor for every version we support (>= 13).
@@ -640,7 +639,7 @@ export GEOLENS_VERSION="$TARGET_VERSION"
 checkout_mount() (
   # Git replaces changed files. Container UIDs need to read the new inode
   # even when the operator runs the upgrade under umask 077.
-  umask 022 && git checkout --quiet "refs/tags/$TARGET_TAG" -- "$1" 2>/dev/null
+  umask 022 && git checkout --quiet "$TARGET_REF" -- "$1" 2>/dev/null
 )
 
 say "Step 1/5: syncing release files to ${TARGET_TAG}, then pulling prebuilt images"
@@ -651,7 +650,7 @@ DB_DOCKERFILE="db/Dockerfile"
 if [ "$IS_GIT_CHECKOUT" = "1" ]; then
   if [ "$TARGET_TAG_FETCHED" = "1" ]; then
     # Compose files are the critical part (image tags + services/mounts/env).
-    if git checkout --quiet "$TARGET_TAG" -- \
+    if git checkout --quiet "$TARGET_REF" -- \
          docker-compose.prod.yml docker-compose.yml .env.example 2>/dev/null; then
       say "  compose files synced to ${TARGET_TAG}"
     else
@@ -660,23 +659,23 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     fi
     # Keep the caller's mask for host-only helpers. Releases can omit
     # individual mounts, so one missing file must not block the others.
-    git checkout --quiet "refs/tags/$TARGET_TAG" -- scripts/lib \
+    git checkout --quiet "$TARGET_REF" -- scripts/lib \
       ':(exclude)scripts/lib/configure-runtime-db-role.sh' 2>/dev/null \
       || warn "Could not sync host helpers from ${TARGET_TAG}."
     for _helper in scripts/lib/configure-runtime-db-role.sh \
       scripts/minio-setup.sh scripts/backup-entrypoint.sh; do
-      git cat-file -e "refs/tags/$TARGET_TAG:$_helper" 2>/dev/null || continue
+      git cat-file -e "$TARGET_REF:$_helper" 2>/dev/null || continue
       checkout_mount "$_helper" || warn "Could not sync $_helper from ${TARGET_TAG}."
     done
-    if [ -n "${CURRENT_VERSION:-}" ] && [ "$CURRENT_VERSION" != "latest" ]; then
-      git fetch --depth 1 --quiet "$REPO_URL" \
-        "refs/tags/v${CURRENT_VERSION}:refs/tags/v${CURRENT_VERSION}" 2>/dev/null || true
+    SOURCE_REF="refs/tags/v$ROLLBACK_VERSION"
+    if ! valid_release "$ROLLBACK_VERSION" || ! fetch_release_ref "$SOURCE_REF"; then
+      SOURCE_REF=""
     fi
     # Sites can customize first-boot SQL. Only replace a known release copy.
-    if git cat-file -e "refs/tags/$TARGET_TAG:scripts/init-db.sh" 2>/dev/null &&
-       ! git diff --quiet "refs/tags/$TARGET_TAG" -- scripts/init-db.sh 2>/dev/null; then
-      if git cat-file -e "refs/tags/v$CURRENT_VERSION:scripts/init-db.sh" 2>/dev/null &&
-         git diff --quiet "refs/tags/v$CURRENT_VERSION" -- scripts/init-db.sh 2>/dev/null; then
+    if git cat-file -e "$TARGET_REF:scripts/init-db.sh" 2>/dev/null &&
+       ! git diff --quiet "$TARGET_REF" -- scripts/init-db.sh 2>/dev/null; then
+      if [ -n "$SOURCE_REF" ] && git cat-file -e "$SOURCE_REF:scripts/init-db.sh" 2>/dev/null &&
+         git diff --quiet "$SOURCE_REF" -- scripts/init-db.sh 2>/dev/null; then
         checkout_mount scripts/init-db.sh || warn "Could not sync scripts/init-db.sh from ${TARGET_TAG}."
       else
         warn "Keeping your scripts/init-db.sh. Review it against ${TARGET_TAG}."
@@ -699,13 +698,13 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     #   "needs changing"  = worktree differs from the TARGET tag's blob
     #   "operator edited" = worktree differs from the CURRENT release's blob
     # Unresolvable current tag => treated as edited, i.e. never clobbered.
-    if git cat-file -e "${TARGET_TAG}:${DB_CONF}" 2>/dev/null; then
+    if git cat-file -e "${TARGET_REF}:${DB_CONF}" 2>/dev/null; then
       _db_conf_target="$(mktemp)"
       _db_conf_installed="$(mktemp)"
-      if git show "${TARGET_TAG}:${DB_CONF}" > "$_db_conf_target" 2>/dev/null; then
+      if git show "${TARGET_REF}:${DB_CONF}" > "$_db_conf_target" 2>/dev/null; then
         if cmp -s "$_db_conf_target" "$DB_CONF"; then
           DB_CONF_AT_TARGET=1   # already the release's file on disk
-        elif git show "v${CURRENT_VERSION:-}:${DB_CONF}" > "$_db_conf_installed" 2>/dev/null \
+        elif [ -n "$SOURCE_REF" ] && git show "${SOURCE_REF}:${DB_CONF}" > "$_db_conf_installed" 2>/dev/null \
              && cmp -s "$_db_conf_installed" "$DB_CONF"; then
           if checkout_mount "$DB_CONF"; then
             DB_CONF_AT_TARGET=1
@@ -729,15 +728,15 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
     # comparison as ${DB_CONF} above: sync only when the file still
     # matches the installed release's blob, so an operator's own
     # Dockerfile edit is left alone.
-    if git cat-file -e "${TARGET_TAG}:${DB_DOCKERFILE}" 2>/dev/null; then
+    if git cat-file -e "${TARGET_REF}:${DB_DOCKERFILE}" 2>/dev/null; then
       _db_dockerfile_target="$(mktemp)"
       _db_dockerfile_installed="$(mktemp)"
-      if git show "${TARGET_TAG}:${DB_DOCKERFILE}" > "$_db_dockerfile_target" 2>/dev/null; then
+      if git show "${TARGET_REF}:${DB_DOCKERFILE}" > "$_db_dockerfile_target" 2>/dev/null; then
         if cmp -s "$_db_dockerfile_target" "$DB_DOCKERFILE"; then
           : # already the release's file on disk — nothing to rebuild for
-        elif git show "v${CURRENT_VERSION:-}:${DB_DOCKERFILE}" > "$_db_dockerfile_installed" 2>/dev/null \
+        elif [ -n "$SOURCE_REF" ] && git show "${SOURCE_REF}:${DB_DOCKERFILE}" > "$_db_dockerfile_installed" 2>/dev/null \
              && cmp -s "$_db_dockerfile_installed" "$DB_DOCKERFILE"; then
-          if git checkout --quiet "$TARGET_TAG" -- "$DB_DOCKERFILE" db/.dockerignore 2>/dev/null; then
+          if git checkout --quiet "$TARGET_REF" -- "$DB_DOCKERFILE" db/.dockerignore 2>/dev/null; then
             say "  ${DB_DOCKERFILE} synced to ${TARGET_TAG}"
           fi
         else

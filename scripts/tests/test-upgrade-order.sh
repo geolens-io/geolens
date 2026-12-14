@@ -406,13 +406,13 @@ case "$1" in
     case "$2" in
       *:db/postgresql.conf)
         case "$2" in
-          v1.2.4:*) printf '%s' "$DB_CONF_TARGET" ;;
+          refs/tags/v1.2.4:*) printf '%s' "$DB_CONF_TARGET" ;;
           *)        printf '%s' "$DB_CONF_INSTALLED" ;;
         esac ;;
       *:db/Dockerfile)
         if [ -n "${GIT_DOCKERFILE_SYNC_TEST:-}" ]; then
           case "$2" in
-            v1.2.4:*) printf '%s' "$DOCKERFILE_TARGET" ;;
+            refs/tags/v1.2.4:*) printf '%s' "$DOCKERFILE_TARGET" ;;
             *)        printf '%s' "$DOCKERFILE_INSTALLED" ;;
           esac
         else
@@ -1864,6 +1864,7 @@ sed 's/^GEOLENS_VERSION=.*/GEOLENS_VERSION=latest/' "$FAKE/.env" > "$FAKE/.env.t
 API_LABEL=1.2.0
 run_upgrade fail 1.2.4
 if grep -q 'GEOLENS_VERSION=1.2.0$' "$WORK/out.txt" \
+   && grep -q 'refs/tags/v1.2.0:refs/tags/v1.2.0$' "$WORK/git.log.args" \
    && [ ! -s "$CALLLOG.restore" ] \
    && [ "$(cat "$CALLLOG.tags")" = "tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0
 tag sha256:img-api registry.example:5000/geolens/geolens-api:1.2.0" ]; then

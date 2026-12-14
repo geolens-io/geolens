@@ -429,12 +429,24 @@ done
   echo legacy > scripts/init-db.sh
   g add scripts/init-db.sh
   g update-ref refs/tags/v1.41.0 "$(g write-tree)"
+  touch db/.dockerignore
+  for release in 1.42.0 1.43.0; do
+    for path in db/postgresql.conf db/Dockerfile scripts/init-db.sh; do
+      echo "$release" > "$path"
+    done
+    g add db scripts/init-db.sh
+    g update-ref "refs/tags/v$release" "$(g write-tree)"
+  done
 ) || exit 1
 
 sync_release() (
   umask 077
   cd "$official" || exit 1
   : > docker.log
+  if [ -n "${2:-}" ]; then
+    export GEOLENS_UPGRADE_TTY="$WORK/source-version"
+    printf '%s\n' "$2" > "$GEOLENS_UPGRADE_TTY"
+  fi
   env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="$OFFICIAL" PULL_RC=1 \
     sh scripts/upgrade.sh "$1" </dev/null > upgrade.out 2>&1 && exit 1
   grep -q "^$1 .* pull " docker.log
@@ -466,6 +478,32 @@ if sync_release 1.41.0 && grep -qx customized "$official/scripts/init-db.sh" &&
    has_mode "$official/scripts/init-db.sh" 700; then
   ok "a local initialization script keeps its contents and mode"
 else bad "upgrade replaced a local initialization script"; fi
+
+# The running release differs from HEAD and is absent from the local tags.
+for pin in missing latest customized unknown; do
+  echo COMPOSE_FILE=docker-compose.prod.yml > "$official/.env"
+  [ "$pin" = missing ] || echo GEOLENS_VERSION=latest >> "$official/.env"
+  source_version=1.42.0
+  expected=1.43.0
+  if [ "$pin" = unknown ]; then source_version=1.42.1; expected=1.42.0; fi
+  for path in db/postgresql.conf db/Dockerfile scripts/init-db.sh; do
+    echo 1.42.0 > "$official/$path"
+  done
+  chmod 755 "$official/scripts/init-db.sh"
+  expected_config=$expected
+  if [ "$pin" = customized ]; then
+    expected_config=tuned
+    echo tuned > "$official/db/postgresql.conf"
+    chmod 600 "$official/db/postgresql.conf"
+  fi
+  if sync_release 1.43.0 "$source_version" &&
+     grep -qxF "$expected" "$official/scripts/init-db.sh" &&
+     grep -qxF "$expected" "$official/db/Dockerfile" &&
+     grep -qxF "$expected_config" "$official/db/postgresql.conf" &&
+     { [ "$pin" != customized ] || has_mode "$official/db/postgresql.conf" 600; }; then
+    ok "$pin upgrade syncs only verified source files"
+  else bad "$pin upgrade used the wrong source release"; fi
+done
 
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"
