@@ -92,6 +92,10 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The story reader's chapter tab strip keeps a thin horizontal scrollbar below
+  the tabs instead of drawing it over the chapter titles or focus outline when
+  the tabs overflow; the fade masks at the strip ends still show there are
+  more chapters.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first
