@@ -47,35 +47,7 @@ def _make_op_error(msg: str) -> OperationalError:
 
 
 def test_lifecycle_retries_on_transient_too_many_clients():
-    """Regression pin: transient TooManyConnections during
-    per-worker DB CREATE must be retried, NOT silently swallowed.
-
-    Pre-fix HEAD shape (conftest.py:275-278 before the retry fix):
-        try:
-            with dev_engine.connect() as conn:
-                ... DROP + CREATE ...
-            should_drop_db = True
-        except Exception:
-            yield   # ← SILENT SWALLOW
-            return  #   per-worker test DB never created → 407 downstream
-                    #   InvalidCatalogNameError on this worker's tests.
-
-    Post-fix HEAD shape: `_create_test_db_with_retry` retries on
-    OperationalError("too many clients already") up to len(backoffs) times
-    with the supplied sleep_fn, and only re-raises if every attempt fails.
-
-    This test simulates one transient failure followed by a success and
-    asserts: (1) the engine factory was called at least twice (retry path
-    taken), (2) DROP DATABASE + CREATE DATABASE were executed against a
-    fresh connection (post-fix code path), (3) the helper returned without
-    propagating the OperationalError.
-
-    Against the pre-fix silent-swallow shape this test fails because the
-    helper does not exist; against the post-fix shape it passes because the
-    retry succeeds on the 2nd attempt.
-    """
-    # First engine factory call raises "too many clients already"; second
-    # succeeds with a context-manager that records the SQL it executed.
+    """A refused connection must retry CREATE on a fresh connection."""
     first_engine = MagicMock(name="first_engine")
     first_engine.connect.side_effect = _make_op_error(
         "FATAL:  sorry, too many clients already"
@@ -107,47 +79,17 @@ def test_lifecycle_retries_on_transient_too_many_clients():
         # wait the backoff window during the regression check.
         sleep_calls.append(seconds)
 
-    # Exercise the helper. Post-fix HEAD: this returns cleanly after retry.
-    # Pre-fix HEAD: this test fails to import _create_test_db_with_retry.
     _create_test_db_with_retry(
         make_engine_fn,
         '"geolens_test_gw15_deadbeef"',
         sleep_fn=fake_sleep,
     )
 
-    # Assertion 1: the factory was called >=2 times (retry path taken).
-    assert factory_call_count["n"] >= 2, (
-        f"Expected at least 2 engine factory calls (1 fail + 1 retry); "
-        f"got {factory_call_count['n']}. The retry path was NOT taken — "
-        "this likely means the pre-fix silent-swallow shape was restored."
-    )
-
-    # Assertion 2: the post-retry connection ran both DROP + CREATE.
-    drop_seen = any("DROP DATABASE IF EXISTS" in sql for sql in executed_sql)
-    create_seen = any(
-        "CREATE DATABASE" in sql and "DROP" not in sql for sql in executed_sql
-    )
-    assert drop_seen, (
-        f"DROP DATABASE not executed on retry attempt; got SQL={executed_sql!r}. "
-        "The per-worker test DB was never recreated — same symptom as the "
-        "pre-fix silent-swallow."
-    )
-    assert create_seen, (
-        f"CREATE DATABASE not executed on retry attempt; got SQL={executed_sql!r}. "
-        "The per-worker test DB was never created — downstream tests would "
-        "fail with InvalidCatalogNameError, the exact 407-failure cascade."
-    )
-
-    # Assertion 3: the first engine was disposed (no leaked connection).
+    assert factory_call_count["n"] == 2
+    assert executed_sql == ['CREATE DATABASE "geolens_test_gw15_deadbeef"']
     first_engine.dispose.assert_called_once()
-
-    # Assertion 4: the helper slept exactly once between the failure and
-    # the retry attempt, using the configured 1.0s first-backoff budget.
-    assert sleep_calls == [1.0], (
-        f"Expected exactly one 1.0s backoff sleep between attempts; "
-        f"got {sleep_calls!r}. Backoff timing drift may indicate the "
-        "retry-budget shape changed unexpectedly."
-    )
+    second_engine.dispose.assert_called_once()
+    assert sleep_calls == [1.0]
 
 
 def test_lifecycle_propagates_non_contention_operational_error():

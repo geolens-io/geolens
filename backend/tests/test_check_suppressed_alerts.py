@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
-from pathlib import Path
 
 import pytest
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_suppressed_alerts.py"
+from tests.repo_paths import repo_root
+
+_SCRIPT = repo_root(__file__) / "scripts" / "check_suppressed_alerts.py"
 _spec = importlib.util.spec_from_file_location("check_suppressed_alerts", _SCRIPT)
 assert _spec and _spec.loader
 checker = importlib.util.module_from_spec(_spec)

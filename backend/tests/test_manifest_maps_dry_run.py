@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.identity import IdentitySnapshot
+from app.core.public_urls import invalidate_public_url_cache
 from app.modules.auth.models import User
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.schemas import _MAX_LAYERS_PER_MAP
@@ -523,6 +524,9 @@ class _Statements:
 
 
 async def _answer_and_statements(session, user, layer: dict):
+    # A public URL cache miss adds a savepoint around the settings read
+    # when building manifest links. Start both runs with a cold cache.
+    invalidate_public_url_cache()
     statements = _Statements()
     event.listen(Engine, "before_cursor_execute", statements)
     try:
@@ -541,8 +545,6 @@ async def test_an_unreadable_dataset_answers_exactly_like_a_missing_one(
     private_id = await _dataset(test_db_session, admin.id, visibility="private")
     await _published_under(test_db_session, admin.id, "admin-private", private_id)
 
-    # Settings the first check reads are cached afterwards.
-    await _answer_and_statements(test_db_session, editor, _layer(dataset_key="warm"))
     for unreadable, missing in (
         (
             _layer(dataset_id=str(private_id)),

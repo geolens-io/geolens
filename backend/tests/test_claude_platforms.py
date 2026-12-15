@@ -62,6 +62,7 @@ def _fresh_client(monkeypatch):
     for name in (
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_FOUNDRY_BASE_URL",
+        "ANTHROPIC_FOUNDRY_RESOURCE",
         "ANTHROPIC_BEDROCK_BASE_URL",
         "ANTHROPIC_VERTEX_BASE_URL",
         "AWS_BEARER_TOKEN_BEDROCK",
