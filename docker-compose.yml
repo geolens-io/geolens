@@ -34,6 +34,7 @@ x-auth-env: &auth-env
   GEOLENS_TENANCY_MODE: "${GEOLENS_TENANCY_MODE:-single_tenant}"
   TENANT_BASE_DOMAIN:
   TENANT_TRUSTED_HOSTS: "${TENANT_TRUSTED_HOSTS:-localhost,127.0.0.1,::1,api,testserver}"
+  GEOLENS_E2E_ALLOW_PRIVATE_OAUTH_ENDPOINTS: "${GEOLENS_E2E_ALLOW_PRIVATE_OAUTH_ENDPOINTS:-false}"
 
 x-db-ssl-env: &db-ssl-env
   DATABASE_URL_OVERRIDE: "${DATABASE_URL_OVERRIDE:-}"
@@ -149,6 +150,19 @@ x-hardened-base: &hardened-base
   read_only: true
 
 services:
+  mock-oauth:
+    image: python:3.12-alpine
+    profiles: [mock-oauth]
+    command: python /e2e/mock-oauth-provider.py
+    environment:
+      MOCK_OAUTH_CLIENT_ID: ${MOCK_OAUTH_CLIENT_ID:?MOCK_OAUTH_CLIENT_ID is required}
+      MOCK_OAUTH_CLIENT_SECRET: ${MOCK_OAUTH_CLIENT_SECRET:?MOCK_OAUTH_CLIENT_SECRET is required}
+      MOCKATOO_TEST_EMAIL: ${MOCKATOO_TEST_EMAIL:-e2e-local@example.invalid}
+    volumes:
+      - ./e2e/mock-oauth-provider.py:/e2e/mock-oauth-provider.py:ro
+    ports:
+      - "127.0.0.1:9000:9000"
+
   db:
     build:
       context: ./db
