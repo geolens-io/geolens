@@ -39,12 +39,11 @@ elif args[:2] == ["compose", "exec"]:
     effective = subprocess.check_output(["env", *env], env=inherited, text=True)
     assert not any(line.partition("=")[0] in inherited for line in effective.splitlines())
     options = args[args.index("pytest") + 1:]
-    restarts = [arg for arg in options if arg.startswith("--max-worker-restart")]
     if os.environ["TEST_TARGET"] == "test":
         assert options[options.index("-n") + 1] == "4"
-        assert restarts == ["--max-worker-restart=0"]
+        assert options[options.index("-p") + 1] == "tests.fail_on_worker_loss"
     else:
-        assert "-n" not in options and not restarts
+        assert "-n" not in options and "tests.fail_on_worker_loss" not in options
     sys.exit(int(os.getenv("EXIT_CODE", "0")))
 elif args[0] == "inspect":
     service = args[-1]
