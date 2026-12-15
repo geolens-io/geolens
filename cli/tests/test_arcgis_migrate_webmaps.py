@@ -1237,6 +1237,8 @@ def test_a_layer_removed_and_added_back_in_the_portal_keeps_one_map_layer(
         "layer_sources": ["parcels_0"],
     }
     rerun(without_view)
+    assert set(puts[-1]["expected_layer_ids"]) == set(rows.values())
+    assert [layer.get("id") for layer in puts[-1]["layers"]] == [rows["parcels_0"]]
     assert "view_0" not in _state(plan_file)["items"][B1]["layer_ids"]
     if stale:
         # As an earlier version left it: the deleted row's id still recorded.

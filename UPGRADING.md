@@ -158,7 +158,15 @@ an original file that a newer worker has just archived. The standard
 that span the upgrade, reopen the map after all API instances have upgraded
 and check the layers before saving. Older API instances cannot record which
 layers an editor saw. A client that sends only `expected_updated_at` can get
-409 when the server cannot tell whether a missing layer was visible.
+409 `stale_write` when the server cannot tell whether a missing layer was
+visible. If access changed without a change to the map timestamp, reopening
+the map can still leave that conflict in place.
+
+Review the latest map before retrying. Use a client that sends all layer IDs
+from that read in `expected_layer_ids`, including any you intend to remove.
+To remove only a layer, you can also list its ID in `removed` on
+`PATCH /api/maps/{map_id}/layers`. To clear terrain, send the source dataset
+ID from the latest read in `expected_terrain_dataset_id`.
 
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced

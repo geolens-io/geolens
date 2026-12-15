@@ -1201,6 +1201,23 @@ export function useBuilderSave(state: SaveState) {
     [enabledPluginsQuery.data, enabledPluginsQuery.isLoading],
   );
 
+  // Activity disconnects effects while retaining the draft. A new visit to
+  // the same map must never receive the previous visit's late conflict.
+  const visit = useMemo(() => ({
+    mapId: state.mapId,
+    epoch: useAuthStore.getState().sessionEpoch,
+  }), [state.mapId]);
+  const activeVisit = useRef<typeof visit | null>(null);
+  const pendingConflict = useRef<typeof visit | null>(null);
+  useEffect(() => {
+    activeVisit.current = visit;
+    if (pendingConflict.current === visit && visit.epoch === useAuthStore.getState().sessionEpoch) {
+      toastMapWriteConflict(t('toasts.saveConflictReload'), visit.mapId);
+    }
+    pendingConflict.current = null;
+    return () => { activeVisit.current = null; };
+  }, [visit, t]);
+
   const baselineLayersRef = useRef<MapLayerResponse[]>([]);
   // Restore the clean baseline before a resumed editor registers any layer
   // mutations that completed while hidden.
@@ -1587,7 +1604,11 @@ export function useBuilderSave(state: SaveState) {
         // takes it.
         conflicted = true;
         void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
-        toastMapWriteConflict(t('toasts.saveConflictReload'), id);
+        if (activeVisit.current === visit && visit.epoch === useAuthStore.getState().sessionEpoch) {
+          toastMapWriteConflict(t('toasts.saveConflictReload'), id);
+        } else if (!activeVisit.current) {
+          pendingConflict.current = visit;
+        }
         return;
       }
       // Surface a FastAPI 422 popup_config rejection as a structured toast.

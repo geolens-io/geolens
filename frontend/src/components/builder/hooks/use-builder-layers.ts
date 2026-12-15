@@ -1296,24 +1296,6 @@ export function useBuilderLayers(
     return paused?.visit === visit ? paused.camera : readMapCamera(mapInstanceRef.current);
   }, [visit, mapInstanceRef]);
 
-  // BuilderMap positions the map in a child effect before this one. A
-  // resumed camera keeps the original entry view for the dirty check.
-  useEffect(() => {
-    const paused = pausedCamera.current;
-    if (paused?.visit === visit) {
-      const map = mapInstanceRef.current;
-      if (!map) return;
-      const { center_lng, center_lat, zoom, bearing, pitch } = paused.camera;
-      pausedCamera.current = null;
-      if (center_lng != null && center_lat != null && zoom != null) {
-        map.jumpTo({ center: [center_lng, center_lat], zoom, bearing, pitch });
-      }
-      return;
-    }
-    const map = mapInstance ?? mapInstanceRef.current;
-    cameraEntryRef.current = { mapId: currentMapId, camera: readMapCamera(map) };
-  }, [currentMapId, mapInstance, mapInstanceRef, visit]);
-
   // moveend is the canonical camera-settled signal (once per gesture, so no
   // debounce). Read through the reactive mapInstance, since a ref flipping
   // non-null doesn't re-run an effect.
@@ -1343,6 +1325,24 @@ export function useBuilderLayers(
     map.on('moveend', handleMoveEnd);
     return () => { map.off?.('moveend', handleMoveEnd); };
   }, [currentMapId, mapInstance, mapInstanceRef]);
+
+  // Subscribe before restoring because jumpTo fires moveend synchronously.
+  // Only a fresh visit takes the view positioned by BuilderMap as its entry.
+  useEffect(() => {
+    const paused = pausedCamera.current;
+    if (paused?.visit === visit) {
+      const map = mapInstanceRef.current;
+      if (!map) return;
+      const { center_lng, center_lat, zoom, bearing, pitch } = paused.camera;
+      pausedCamera.current = null;
+      if (center_lng != null && center_lat != null && zoom != null) {
+        map.jumpTo({ center: [center_lng, center_lat], zoom, bearing, pitch });
+      }
+      return;
+    }
+    const map = mapInstance ?? mapInstanceRef.current;
+    cameraEntryRef.current = { mapId: currentMapId, camera: readMapCamera(map) };
+  }, [currentMapId, mapInstance, mapInstanceRef, visit]);
 
   // A save publishes the camera it stored into mapData, and a map switch
   // replaces mapData, so the last sample is judged again against the new one.

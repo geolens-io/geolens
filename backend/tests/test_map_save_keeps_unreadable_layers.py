@@ -18,7 +18,7 @@ from app.modules.catalog.maps import (
     service_layer_reads,
     service_layer_revision,
 )
-from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.models import Map, MapLayer, MapLayerRead
 
 from tests.factories import create_dataset, create_user, get_user_id
 from tests.test_api_key_map_author_scope import _key_header, _mint
@@ -739,6 +739,73 @@ async def test_membership_race_preserves_unseen_layer_widgets_and_terrain(
     assert dashboard["widgets"][0]["id"] == widget["id"]
 
 
+@pytest.mark.parametrize(
+    "terrain_only", [False, True], ids=["map-lock-layer", "receipt-lock-terrain"]
+)
+async def test_editor_refetch_only_waits_when_the_saved_view_must_narrow(
+    client, admin_auth_header, test_db_session, terrain_only
+):
+    db = test_db_session
+    owner, map_id, ids, datasets = await _map_with_hidden_middle_layer(
+        client, admin_auth_header, db
+    )
+    path = f"/maps/{map_id}"
+    mid = uuid.UUID(map_id)
+    source = datasets["hidden" if terrain_only else "b"]
+    record = select(Dataset.record_id).where(Dataset.id == source).scalar_subquery()
+    visibility = update(Record).where(Record.id == record)
+    if terrain_only:
+        await db.execute(
+            delete(MapLayer).where(MapLayer.id == uuid.UUID(ids["hidden"]))
+        )
+        await db.execute(visibility.values(visibility="public"))
+        await db.commit()
+    saved = await client.put(path, headers=owner, json={"name": "Edited"})
+    assert saved.status_code == 200, saved.text
+    stamp = saved.json()["updated_at"]
+    parent = select(Map.id).where(Map.id == mid)
+    child = select(MapLayerRead.map_id).where(MapLayerRead.map_id == mid)
+    lock = (child if terrain_only else parent).with_for_update()
+    assert await db.scalar(lock) == mid
+    refetch = await client.get(path, headers=owner)
+    assert refetch.status_code == 200, refetch.text
+    assert refetch.json()["updated_at"] == stamp
+    await db.rollback()
+
+    await db.execute(visibility.values(visibility="private"))
+    await db.commit()
+    assert await db.scalar(lock) == mid
+    # test-wait: bound a regression that loses the database lock timeout.
+    async with asyncio.timeout(10):
+        blocked = await client.get(path, headers=owner)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "catalog_lock_conflict"
+    # A failed child write must have released its key share on the parent.
+    assert await db.scalar(parent.with_for_update(nowait=True)) == mid
+    await db.rollback()
+
+    retry = await client.get(path, headers=owner)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["updated_at"] == stamp
+    assert retry.json()["terrain_config"] is None
+    assert len(retry.json()["layers"]) == (2 if terrain_only else 1)
+    await db.execute(visibility.values(visibility="public"))
+    await db.commit()
+    assert await db.scalar(lock) == mid
+    restored = await client.get(path, headers=owner)
+    assert restored.status_code == 200, restored.text
+    assert [layer["id"] for layer in restored.json()["layers"]] == [ids["a"], ids["b"]]
+    if terrain_only:
+        assert restored.json()["terrain_config"]["source_dataset_id"] == str(source)
+    await db.rollback()
+    clear = {"terrain_config": None} if terrain_only else {"layers": []}
+    refused = await client.put(
+        path, headers=owner, json={"expected_updated_at": stamp, **clear}
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "stale_write"
+
+
 async def test_a_delayed_read_cannot_replace_the_editors_newer_view(
     client, admin_auth_header, test_db_session, monkeypatch
 ):
@@ -1239,7 +1306,9 @@ async def test_group_timestamp_protects_the_draft_that_changed_sharing(
         },
     )
     assert saved.status_code == 200, saved.text
+    stored = await db.scalar(select(Map.dashboard_config).where(Map.id == mid))
     if scenario == "unchanged":
+        assert stored is None
         assert await _stored_stack(db, map_id) == []
         assert await _stored_terrain(db, map_id) is None
     else:
@@ -1247,3 +1316,4 @@ async def test_group_timestamp_protects_the_draft_that_changed_sharing(
         assert (await _stored_terrain(db, map_id))["source_dataset_id"] == str(
             datasets["hidden"]
         )
+        assert stored["widgets"] == [widget]

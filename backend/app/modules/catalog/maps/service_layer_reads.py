@@ -120,15 +120,28 @@ async def remember_layer_read(
     db: AsyncSession, response: MapResponse, editor_id: uuid.UUID
 ) -> None:
     """Record the snapshot before sending it, only if that version still exists."""
-    ids = [layer.id for layer in response.layers]
+    ids = literal([layer.id for layer in response.layers], ARRAY(UUID()))
+    saw_dem = literal(_saw_dem(response))
+    # A same-version view can only shrink. If it already fits, skip both
+    # the parent's key lock and the upsert's lock on the editor's row.
+    old = MapLayerRead
+    covered = select(old.map_id).where(
+        old.map_id == Map.id,
+        old.editor_id == editor_id,
+        old.map_version == Map.updated_at,
+        old.layer_ids.contained_by(ids),
+        or_(~old.saw_dem, saw_dem),
+    )
     source = select(
         Map.id,
         literal(editor_id),
         Map.updated_at,
-        literal(ids, ARRAY(UUID())),
-        literal(_saw_dem(response)),
+        ids,
+        saw_dem,
         literal(False),
-    ).where(Map.id == response.id, Map.updated_at == response.updated_at)
+    ).where(
+        Map.id == response.id, Map.updated_at == response.updated_at, ~covered.exists()
+    )
     # Hold the parent's key before touching its child, in delete order.
     statement = insert(MapLayerRead).from_select(
         ["map_id", "editor_id", "map_version", "layer_ids", "saw_dem", "partial"],

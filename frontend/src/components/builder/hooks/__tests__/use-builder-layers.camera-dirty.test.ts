@@ -399,6 +399,7 @@ describe('a map that fits its layers as it loads', () => {
       gate: (mode: 'visible' | 'hidden') => void;
       load: () => void;
       moveTo: (next: Partial<Camera>) => void;
+      panWithoutMoveEnd: (next: Partial<Camera>) => void;
       camera: () => Camera;
     };
 
@@ -416,6 +417,7 @@ describe('a map that fits its layers as it loads', () => {
           onMapRef(movable.map);
         };
         page.moveTo = movable.moveTo;
+        page.panWithoutMoveEnd = (next) => { Object.assign(movable.camera, next); };
         page.camera = () => ({ ...movable.camera });
         return () => {
           setLoaded(null);
@@ -464,15 +466,35 @@ describe('a map that fits its layers as it loads', () => {
     act(() => page.gate('hidden'));
     act(() => page.gate('visible'));
     act(() => { page.load(); });
-    page.moveTo({});
 
     expect(page.camera()).toMatchObject(view);
+    expect(page.latest.hasUnsavedChanges).toBe(panned);
+    page.moveTo({});
     expect(page.latest.hasUnsavedChanges).toBe(panned);
     act(() => { page.latest.handleToggleVisibility('layer-1', false); });
     await act(() => page.latest.handleSave());
     expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).toMatchObject({
       center_lng: view.lng, center_lat: view.lat, zoom: view.zoom, bearing: view.bearing ?? 0, pitch: view.pitch ?? 0,
     });
+  });
+
+  it('enables Save when the access gate interrupts a pan before moveend', async () => {
+    const page = renderBuilder([withoutView('map-1')]);
+    act(() => { page.load(); });
+    const pan = { lng: -71.1, lat: 42.4 };
+    page.panWithoutMoveEnd(pan);
+    expectClean(page);
+
+    act(() => page.gate('hidden'));
+    act(() => page.gate('visible'));
+    act(() => { page.load(); });
+
+    expect(page.camera()).toMatchObject(pan);
+    expectLeaveGuard(page.latest, { saveEnabled: true, asksBeforeLeaving: false });
+    await act(() => page.latest.handleSave());
+    expectClean(page);
+    page.moveTo(FITTED);
+    expect(page.latest.hasUnsavedChanges).toBe(true);
   });
 
   it('saves the last view even before the replacement canvas has loaded', async () => {

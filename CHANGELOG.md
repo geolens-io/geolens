@@ -130,6 +130,10 @@ and releases use semantic versioning.
   access checks pass and the readable layers have changed, a layer or
   dashboard replacement with these IDs returns 409 `stale_write`. The builder
   sends the IDs for dashboard edits and ArcGIS migration sends them on updates.
+- When a concurrent edit prevents GeoLens from recording which layers or
+  terrain an editor saw, `GET /api/maps/{id}` returns 409
+  `catalog_lock_conflict`. Retry the read. Reopening an unchanged view
+  skips this write.
 - Older clients can still remove visible layers and widgets with only
   `expected_updated_at`. GeoLens remembers which layers and terrain source
   it showed each editor at that map timestamp. Send `expected_updated_at`
