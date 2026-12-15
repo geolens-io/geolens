@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 from app.core.pointcloud import POINTCLOUD_MEDIA_TYPE, pointcloud_path
 from app.core.record_types import is_raster_family
-from app.core.tile_scope import republished_tile_url, tile_template_query
+from app.core.tile_scope import republished_tile_url, versioned_raster_tile_template
 from app.core.tiles3d import TILESET_MEDIA_TYPE, tileset_path
 from app.standards.ogc.schemas import OGCLink
 
@@ -96,8 +96,8 @@ def raster_tiles_path(dataset: Dataset) -> str:
     shared tile cache. Kept identical to ``build_assets``: a client that reads
     both the STAC asset and the DCAT distribution must get the same URL.
     """
-    path = f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-    return path + tile_template_query(
+    return versioned_raster_tile_template(
+        dataset.id,
         getattr(dataset, "tile_cache_version", None),
         getattr(dataset, "publication_version", None),
     )

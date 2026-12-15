@@ -7,6 +7,7 @@ Uses SimpleNamespace mocks for Dataset and Record objects.
 from types import SimpleNamespace
 
 from app.modules.catalog.search.service import build_assets
+from app.standards.distributions import published_distributions
 
 
 def _make_dataset(
@@ -17,22 +18,29 @@ def _make_dataset(
 ) -> SimpleNamespace:
     """Create a minimal mock Dataset with nested record."""
     record = SimpleNamespace(record_type=record_type)
-    return SimpleNamespace(id=dataset_id, table_name=table_name, record=record)
+    return SimpleNamespace(
+        id=dataset_id, table_name=table_name, record=record, geometry_type="Polygon"
+    )
 
 
 API_URL = "http://localhost:8080/api"
 
 
 class TestRasterTilesAssetVersion:
-    def test_raster_tiles_href_carries_tile_cache_version(self):
-        """The advertised template is versioned so a
-        refetching STAC/OGC client stops sharing the unversioned nginx cache
-        entry after a replace."""
+    def test_raster_tile_asset_and_distribution_share_the_versioned_app_url(self):
         ds = _make_dataset(record_type="raster_dataset", table_name=None)
+        ds.record.distributions = []
         ds.tile_cache_version = 7
         ds.publication_version = 3
-        assets = build_assets(ds, API_URL)
-        assert assets["raster_tiles"]["href"].endswith(".png?v=7&pv=3")
+        app_url = "https://gis.example.com"
+        assets = build_assets(ds, API_URL, public_app_url=app_url)
+        (distribution,) = published_distributions(
+            ds, api_base_url=API_URL, app_base_url=app_url
+        )
+        expected = (
+            f"{app_url}/raster-tiles/{ds.id}/tiles/{{z}}/{{x}}/{{y}}.png?v=7&pv=3"
+        )
+        assert assets["raster_tiles"]["href"] == distribution.url == expected
 
     def test_raster_tiles_href_carries_pv_without_a_version(self):
         ds = _make_dataset(record_type="raster_dataset", table_name=None)
@@ -153,6 +161,7 @@ class TestModalityAssets:
         ds = SimpleNamespace(
             id="00000000-0000-0000-0000-000000000001",
             table_name="test_table",
+            geometry_type="Polygon",
             record=record,
         )
         assets = build_assets(ds, API_URL)

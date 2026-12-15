@@ -77,3 +77,37 @@ async def test_failed_conversion_releases_its_slot(
     resp = await client.get(f"/datasets/{ds.id}/export", params={"format": "gpkg"})
     assert resp.status_code == 500
     assert not slots.locked()
+
+
+@pytest.mark.anyio
+async def test_overload_skips_planning_for_both_verbs_but_serves_hits(
+    client, test_db_session, monkeypatch, tmp_path
+):
+    from unittest.mock import AsyncMock
+
+    from app.processing.export import selection
+
+    ds = await _dataset(test_db_session, "ExportAdmission")
+    url = f"/datasets/{ds.id}/export"
+    monkeypatch.setattr(selection, "export_dataset", _fake_export(tmp_path))
+    warm = await client.get(url, params={"format": "gpkg"})
+    assert warm.status_code == 200
+
+    check = AsyncMock(wraps=selection.check_selection)
+    monkeypatch.setattr(selection, "check_selection", check)
+    monkeypatch.setattr(
+        "app.processing.export.router._conversion_slots", asyncio.Semaphore(0)
+    )
+
+    for method in ("GET", "HEAD"):
+        hit = await client.request(
+            method, url, params={"format": "gpkg"}, headers={"Range": "bytes=0-3"}
+        )
+        assert hit.status_code == (206 if method == "GET" else 200)
+        assert hit.headers["etag"] == warm.headers["etag"]
+        for params in ({"format": "gpkg", "where": "1=1"}, {"format": "parquet"}):
+            busy = await client.request(method, url, params=params)
+            check.assert_not_awaited()
+            assert busy.status_code == 429
+            assert int(busy.headers["retry-after"]) > 0
+    assert (await client.get(f"/collections/datasets/items/{ds.id}")).status_code == 200

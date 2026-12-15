@@ -57,6 +57,14 @@ and releases use semantic versioning.
 - Separate Prometheus alerts report audit table and extension failures.
   [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
   reconcile a partial prune and handle fallback logs.
+- The dataset download menu lets you cancel an export. Browsers with a file
+  picker that supports streaming write the download directly to the chosen file.
+- Fresh cached exports remain available when all export slots are busy.
+  GET and HEAD requests for missing or expired exports return 429 with
+  `Retry-After` before counting rows or planning a GeoParquet export.
+  Each inventory scan stops at 1,000 objects or eight storage pages.
+  A small, full cache can trigger cleanup and another scan. Larger caches
+  use a limited allowance from the last full cleanup.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -126,6 +134,12 @@ and releases use semantic versioning.
   numbered image tags after an interrupted release or move stable aliases
   backward.
 
+- OGC Records identifies Shapefile downloads as `application/zip`. Tables
+  list CSV as their only bulk download. OGC API Features still serves table
+  rows as GeoJSON.
+  Existing download URLs and format parameters still work.
+- The map builder reduces oversized PNGs to fit the legend and source credits
+  and tells you when it reduced the image.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.

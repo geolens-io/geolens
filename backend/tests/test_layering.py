@@ -1246,7 +1246,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them.
         "backend/app/modules/catalog/maps/service_public.py": 1195,
         # Record assembly keeps one format and asset branch per record type.
-        "backend/app/modules/catalog/search/service_records.py": 666,
+        "backend/app/modules/catalog/search/service_records.py": 649,
         # Embedding resolution (and its connection release), the vector arm and the RRF
         # merge share one semantic-mode decision.
         "backend/app/modules/catalog/search/service_semantic.py": 606,
@@ -1524,26 +1524,26 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1803,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1502,
+    "backend/app/modules/catalog/search/router.py": 1500,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3356,
+    "backend/app/processing/tiles/router.py": 3345,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
     # release and truncated-reply refusal around provider calls and SSE failures.
     "backend/app/processing/ai/service.py": 1016,
     # Record children share ownership, ordering and publication-version invariants.
-    "backend/app/modules/catalog/records/service.py": 875,
+    "backend/app/modules/catalog/records/service.py": 801,
     # Export formats and catalog feeds share visibility, lineage, raster-asset
     # presence and private-artifact authorization.
     "backend/app/modules/catalog/datasets/api/router_export.py": 1644,
     # Artifact selection, atomic publication, range reads and eviction share one cache
     # protocol.
-    "backend/app/processing/export/artifact_cache.py": 624,
+    "backend/app/processing/export/artifact_cache.py": 602,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
     "backend/app/modules/embed_tokens/service.py": 1239,

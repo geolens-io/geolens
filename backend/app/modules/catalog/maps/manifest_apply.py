@@ -380,7 +380,7 @@ async def _lock_map_key(session: AsyncSession, key: str) -> None:
 
 
 def _known_keys(
-    value: dict[str, Any] | None, known: frozenset[str]
+    value: dict[str, Any] | None, known: Collection[str]
 ) -> tuple[dict[str, Any] | None, list[str]]:
     if value is None:
         return None, []

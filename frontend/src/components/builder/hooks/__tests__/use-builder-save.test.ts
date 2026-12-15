@@ -4379,7 +4379,7 @@ describe('SHARE-09 export PNG composition', () => {
   let offscreenCanvas: {
     width: number;
     height: number;
-    getContext: ReturnType<typeof vi.fn>;
+    getContext: () => { font: string; measureText: (text: string) => { width: number } };
     toBlob: ReturnType<typeof vi.fn>;
   };
 
@@ -4711,7 +4711,7 @@ describe('SHARE-09 export PNG composition', () => {
     });
 
     it('gives a classified layer a swatch and a count when the canvas has no room for its classes', () => {
-      const mockMap = makeExportMap();
+      const mockMap = createMockMap({ loaded: true, attribution: null });
       const tall = createMockCanvas();
       // Room for the legend header, one layer row and the footer, and no class row.
       tall.height = EXPORT_CANVAS_MAX_DIMENSION - 12 - 32 - 22 - 12 - 32;
@@ -5105,6 +5105,75 @@ describe('SHARE-09 export PNG composition', () => {
     expect(rendered).toBeGreaterThan(0);
     expect(markerLine).toBeDefined();
     expect(rendered + Number(/\+(\d+)/.exec(markerLine!)![1])).toBe(credits.length);
+  });
+
+  it('fits 200 legend rows and readable credits on a high-DPR tablet', async () => {
+    const { toast } = await import('sonner');
+    vi.stubGlobal('devicePixelRatio', 2);
+    try {
+      const mockMap = makeExportMap();
+      const canvas = createMockCanvas();
+      canvas.width = 2048;
+      canvas.height = 2732;
+      mockMap.getCanvas = vi.fn(() => canvas);
+      const state = makeSaveState({
+        localLayers: Array.from({ length: 200 }, (_, i) =>
+          makeLayer({ id: `row-${i}`, display_name: `Layer ${i}`, visible: true, show_in_legend: true }),
+        ),
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHook(() => useBuilderSave(state));
+
+      act(() => { result.current.handleExportPNG(); });
+      act(() => { fireRenderCallback(mockMap); });
+
+      expect(offscreenCanvas.width * offscreenCanvas.height).toBeLessThanOrEqual(4096 ** 2);
+      expect(encodedBlobs).toEqual([expect.any(Blob)]);
+      const rows = fillTextSpy.mock.calls.filter(([name]) => /^Layer \d+$/.test(name));
+      expect(rows).toHaveLength(200);
+      expect(rows[1][2] - rows[0][2]).toBeGreaterThanOrEqual(22);
+      const credit = fillTextSpy.mock.calls.find(([text]) => text === MOCK_ATTRIBUTION);
+      expect(credit?.[2]).toBeGreaterThan(rows[199][2]);
+      expect(credit?.[2]).toBeLessThan(offscreenCanvas.height - 12);
+      expect(toast.success).toHaveBeenCalledWith('toasts.exportScaled');
+      expect(toast.error).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the whole wrapped provider credit below a tall tablet legend', () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    try {
+      const attribution = maxedCredit(1).slice(0, 4739).trimEnd();
+      const mockMap = createMockMap({ loaded: true, attribution });
+      const canvas = createMockCanvas();
+      canvas.width = 2048;
+      canvas.height = 2732;
+      mockMap.getCanvas = vi.fn(() => canvas);
+      const ctx = offscreenCanvas.getContext();
+      ctx.measureText = (text) => ({
+        width: text.length * 0.56 * parseFloat(ctx.font.split(' ')[1]),
+      });
+      const state = makeSaveState({
+        localLayers: Array.from({ length: 200 }, (_, i) =>
+          makeLayer({ id: `row-${i}`, display_name: `Layer ${i}`, visible: true, show_in_legend: true }),
+        ),
+        mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+      });
+      const { result } = renderHook(() => useBuilderSave(state));
+
+      act(() => { result.current.handleExportPNG(); });
+      act(() => { fireRenderCallback(mockMap); });
+
+      expect(encodedBlobs).toEqual([expect.any(Blob)]);
+      const drawn = fillTextSpy.mock.calls.map(([text]) => text).join(' ');
+      expect(drawn).toContain('© Provider 1');
+      expect(drawn).toContain(attribution);
+      expect(drawn).not.toMatch(/more credit/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('leaves an ordinary multi-credit export growing and complete (#1541)', () => {

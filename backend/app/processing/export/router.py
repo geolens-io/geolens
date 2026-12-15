@@ -33,7 +33,7 @@ from app.platform.http.ranges import (
 from app.platform.storage import get_storage
 from app.processing.export import artifact_cache, artifact_response, selection
 from app.processing.export.artifact_cache import ExportArtifact
-from app.processing.export.ogr import FORMAT_MAP, PARQUET_MEDIA_TYPE, ExportError
+from app.processing.export.ogr import ExportError
 from app.processing.export.schemas import ExportFormat
 from app.processing.export.service import (
     export_descriptor,
@@ -62,15 +62,13 @@ router = APIRouter(
     },
 )
 
-# Bytes per format, so sync()/asyncio() return a File, not None. Derived from
-# FORMAT_MAP/PARQUET_MEDIA_TYPE. Excludes "application/geo+json" (geojson):
+# Bytes per format, so sync()/asyncio() return a File, not None.
+# Excludes "application/geo+json" (geojson):
 # it also names unrelated GeoJSON model responses elsewhere in the API.
 _EXPORT_BODY = {
-    media_type: {"schema": {"type": "string", "format": "binary"}}
-    for media_type in (
-        [fmt["media"] for fmt in FORMAT_MAP.values()] + [PARQUET_MEDIA_TYPE]
-    )
-    if media_type != "application/geo+json"
+    fmt.media_type: {"schema": {"type": "string", "format": "binary"}}
+    for fmt in ExportFormat
+    if fmt != ExportFormat.geojson
 }
 
 # Each cold conversion spawns ogr2ogr or streams rows into a temp file, so
@@ -238,16 +236,7 @@ def _validated_bbox(
             ),
         )
 
-    if dataset.geometry_type is None and format in (
-        "gpkg",
-        "geojson",
-        "shp",
-        "parquet",
-        "fgb",
-        "pmtiles",
-        "kml",
-        "kmz",
-    ):
+    if not format.available_for(dataset.geometry_type):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot export non-spatial dataset as {format}. Use csv format.",
@@ -352,6 +341,18 @@ async def _answer_unbuilt(
     return None
 
 
+def _available_conversion_slot() -> asyncio.Semaphore:
+    # Never queue for a slot while holding a pool connection. Semaphore
+    # acquisition on the same event loop cannot suspend after this check.
+    if _conversion_slots.locked():
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Export service busy, please retry",
+            headers={"Retry-After": "5", "Cache-Control": "no-store"},
+        )
+    return _conversion_slots
+
+
 async def _convert(
     db: AsyncSession,
     source: selection.ExportSource,
@@ -360,18 +361,11 @@ async def _convert(
     dataset_id: uuid.UUID,
     **options,
 ) -> tuple[str, str, str, float]:
-    """Run the conversion in a slot; returns its file, name, type and start time.
+    """Run the admitted conversion; returns its file, name, type and start time.
 
     The start time is when conversion begins reading, not publication, so the
     artifact ages from before build+upload+TTL.
     """
-    if _conversion_slots.locked():
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Export service busy, please retry",
-            headers={"Retry-After": "5", "Cache-Control": "no-store"},
-        )
-    await _conversion_slots.acquire()
     snapshot_at = time.time()
     try:
         file_path, filename, media_type = await selection.convert(
@@ -398,8 +392,6 @@ async def _convert(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Export temporarily unavailable",
         )
-    finally:
-        _conversion_slots.release()
     return file_path, filename, media_type, snapshot_at
 
 
@@ -658,70 +650,71 @@ async def export_dataset_endpoint(
             await db.commit()
         return response
 
-    # Remaining status-deciding checks, above the HEAD return so HEAD does not
-    # answer 200 for a request the GET refuses.
-    try:
-        parquet_plan = await selection.check_selection(
-            db,
-            dataset,
+    async with _available_conversion_slot():
+        # Remaining status-deciding checks, above the HEAD return so HEAD does not
+        # answer 200 for a request the GET refuses.
+        try:
+            parquet_plan = await selection.check_selection(
+                db,
+                dataset,
+                format=format,
+                bbox=bbox_parsed,
+                where=where,
+                schema=data_schema,
+            )
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e),
+            )
+        except selection.SelectionTooLargeError as e:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=str(e),
+            )
+
+        # Hand the pooled connection back before conversion. Rollback expires the
+        # ORM instances, so every value needed later is copied out first; dropping
+        # the name turns a stray read into a NameError rather than MissingGreenlet.
+        source = selection.ExportSource.of(dataset)
+        built_from_version = dataset.tile_cache_version
+        bytes_follow_key = selection.bytes_follow_key(
+            dataset, where=where, parquet_plan=parquet_plan
+        )
+        del dataset
+        # Detached first, so the build's re-check judges the caller as loaded
+        # before it, not as reloaded after.
+        state = sa_inspect(user, raiseerr=False) if user is not None else None
+        if state is not None and state.session is db.sync_session:
+            db.expunge(user)
+        await db.rollback()
+
+        unbuilt = await _answer_unbuilt(
+            request,
+            dataset_id=dataset_id,
+            chosen=chosen,
+            bytes_follow_key=bytes_follow_key,
+            gzipped=gzipped,
+            dataset_title=source.title,
             format=format,
+        )
+        if unbuilt is not None:
+            return unbuilt
+
+        file_path, filename, media_type, snapshot_at = await _convert(
+            db,
+            source,
+            format,
+            dataset_id=dataset_id,
+            schema=data_schema,
+            target_crs=target_crs,
             bbox=bbox_parsed,
             where=where,
-            schema=data_schema,
+            parquet_plan=parquet_plan,
+            ordered=bytes_follow_key,
+            xy=with_xy,
+            deadline=request_deadline,
         )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except selection.SelectionTooLargeError as e:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=str(e),
-        )
-
-    # Hand the pooled connection back before conversion. Rollback expires the
-    # ORM instances, so every value needed later is copied out first; dropping
-    # the name turns a stray read into a NameError rather than MissingGreenlet.
-    source = selection.ExportSource.of(dataset)
-    built_from_version = dataset.tile_cache_version
-    bytes_follow_key = selection.bytes_follow_key(
-        dataset, where=where, parquet_plan=parquet_plan
-    )
-    del dataset
-    # Detached first, so the build's re-check judges the caller as loaded
-    # before it, not as reloaded after.
-    state = sa_inspect(user, raiseerr=False) if user is not None else None
-    if state is not None and state.session is db.sync_session:
-        db.expunge(user)
-    await db.rollback()
-
-    unbuilt = await _answer_unbuilt(
-        request,
-        dataset_id=dataset_id,
-        chosen=chosen,
-        bytes_follow_key=bytes_follow_key,
-        gzipped=gzipped,
-        dataset_title=source.title,
-        format=format,
-    )
-    if unbuilt is not None:
-        return unbuilt
-
-    file_path, filename, media_type, snapshot_at = await _convert(
-        db,
-        source,
-        format,
-        dataset_id=dataset_id,
-        schema=data_schema,
-        target_crs=target_crs,
-        bbox=bbox_parsed,
-        where=where,
-        parquet_plan=parquet_plan,
-        ordered=bytes_follow_key,
-        xy=with_xy,
-        deadline=request_deadline,
-    )
     # Nothing owns the export file until the response attaches background
     # cleanup, and a disconnect's CancelledError is a BaseException.
     temp_dir = os.path.dirname(file_path)

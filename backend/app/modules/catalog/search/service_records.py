@@ -24,8 +24,8 @@ from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.core.tile_scope import (
     republished_tile_url,
     tile_template_params,
-    tile_template_query,
     vector_tile_template,
+    versioned_raster_tile_template,
 )
 from app.core.tiles3d import TILESET_MEDIA_TYPE, tileset_path
 from app.modules.catalog.datasets.domain.models import Dataset
@@ -42,33 +42,15 @@ from app.modules.catalog.search.record_metadata import (
 )
 from app.modules.catalog.sources.provenance import derive_last_edited
 from app.platform.dataset_origin import classify_origin, project_unknown
+from app.platform.export_formats import ExportFormat
 from app.standards.distributions import cog_download_path, is_publishable_url
 from app.standards.ogc.utils import build_url
 
 logger = structlog.stdlib.get_logger(__name__)
 
-_FORMAT_MEDIA = {
-    "gpkg": "application/geopackage+sqlite3",
-    "geojson": "application/geo+json",
-    "shp": "application/x-shapefile",
-    "csv": "text/csv",
-    "parquet": "application/vnd.apache.parquet",
-    "fgb": "application/vnd.flatgeobuf",
-    "pmtiles": "application/vnd.pmtiles",
-    "kml": "application/vnd.google-earth.kml+xml",
-    "kmz": "application/vnd.google-earth.kmz",
-}
-
 _RASTER_FORMAT_MEDIA = {
     "geotiff": "image/tiff; application=geotiff",
     "cog": "image/tiff; application=geotiff; profile=cloud-optimized",
-}
-
-# Non-spatial table formats -- shapefile excluded (geometry-specific)
-_TABLE_FORMAT_MEDIA = {
-    "csv": "text/csv",
-    "gpkg": "application/geopackage+sqlite3",
-    "geojson": "application/geo+json",
 }
 
 
@@ -79,19 +61,19 @@ def _quicklook_version(uri: str | None) -> str | None:
     return hashlib.sha256(uri.encode()).hexdigest()[:12]
 
 
-def _record_formats(record_type: str) -> list[str]:
+def _record_formats(record_type: str, geometry_type: str | None) -> list[str]:
     """Media types a record advertises; the vector exports need a feature table."""
     if record_type in RASTER_FAMILY_RECORD_TYPES:
         return list(_RASTER_FORMAT_MEDIA.values())
-    if record_type == "table":
-        return list(_TABLE_FORMAT_MEDIA.values())
     if record_type == "tiles3d_dataset":
         # Tile content types vary by tileset; its tileset.json is always JSON.
         return [TILESET_MEDIA_TYPE]
     if record_type == "pointcloud_dataset":
         return [POINTCLOUD_MEDIA_TYPE]
     if capabilities(record_type).feature_table:
-        return list(_FORMAT_MEDIA.values())
+        return [
+            fmt.media_type for fmt in ExportFormat if fmt.available_for(geometry_type)
+        ]
     return []
 
 
@@ -128,19 +110,20 @@ def build_assets(
 
     assets: dict = {}
 
-    if record_type == "vector_dataset":
-        for fmt, media_type in _FORMAT_MEDIA.items():
+    if record_type in ("vector_dataset", "table"):
+        for fmt in ExportFormat:
+            if not fmt.available_for(dataset.geometry_type):
+                continue
             assets[f"download_{fmt}"] = {
                 "href": build_url(
                     f"/datasets/{dataset.id}/export?format={fmt}",
                     base_url=public_api_url,
                 ),
-                "type": media_type,
+                "type": fmt.media_type,
                 "title": f"Download as {fmt.upper()}",
                 "roles": ["data"],
             }
-        # Vector tiles and OGC features (require table_name)
-        if dataset.table_name is not None:
+        if dataset.table_name is not None and dataset.geometry_type is not None:
             assets["vector_tiles"] = {
                 "href": build_url(
                     vector_tile_template(
@@ -165,17 +148,11 @@ def build_assets(
             }
 
     elif record_type in RASTER_FAMILY_RECORD_TYPES:
-        # Public APP origin, not /api. Versioned so a
-        # refetching STAC/OGC client stops sharing the unversioned entry, and
-        # a publication transition rolls what it may share.
-        raster_tiles_path = (
-            f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-            + (
-                tile_template_query(
-                    getattr(dataset, "tile_cache_version", None),
-                    getattr(dataset, "publication_version", None),
-                )
-            )
+        # The app origin serves raster tiles outside the API prefix.
+        raster_tiles_path = versioned_raster_tile_template(
+            dataset.id,
+            getattr(dataset, "tile_cache_version", None),
+            getattr(dataset, "publication_version", None),
         )
         assets["raster_tiles"] = {
             "href": build_url(
@@ -477,7 +454,7 @@ def dataset_to_ogc_record(
             # types read it off raster_meta (RasterAsset.quicklook_256_uri).
             "has_quicklook": quicklook_uri is not None,
             "quicklook_version": _quicklook_version(quicklook_uri),
-            "formats": _record_formats(record_type),
+            "formats": _record_formats(record_type, dataset.geometry_type),
             "language": localized.language,
             "externalIds": build_external_ids(dataset),
             "themes": build_themes(record.theme_category, record.keywords),

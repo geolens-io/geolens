@@ -931,6 +931,7 @@
     "layerSyncFailed": "Layer-Synchronisation für \"{{name}}\" fehlgeschlagen",
     "renderModeSwitchFailed": "Darstellungsmodus konnte nicht gewechselt werden",
     "exportFailed": "Kartenbild konnte nicht exportiert werden",
+    "exportScaled": "Die Karte wurde als kleineres PNG exportiert, damit Legende und Quellenangaben Platz haben",
     "exportSuccess": "Karte als PNG exportiert",
     "mapNowPublic": "Karte ist jetzt öffentlich",
     "mapNowPrivate": "Karte ist jetzt privat",

@@ -880,49 +880,15 @@ export function drawAttributionOverlay(
 
 /* ── Band: the full-resolution PNG export ──────────────────────────────── */
 
-/** Unscaled band metrics; every one is multiplied by `dpr` at use, because
- *  `handleExportPNG` works entirely in srcCanvas pixel space. */
 const BAND_FONT_PX = 12;
 const BAND_LINE_HEIGHT = 16;
 const BAND_GAP = 12;
 
-/*
- * The export canvas's own ceiling. The band's measured height is assigned
- * straight to the export canvas, and browsers cap a canvas per side and by total
- * area; past either, `toBlob` returns null with nothing raised, the export
- * toasts a failure and no image is produced. At the contract's maximum (200
- * layers, 5,000 characters each) the band alone asks for tens of thousands of
- * pixels. A bounded band with a counted marker loses some provider names; an
- * unencodable canvas loses every one along with the map.
- *
- * The figures are the smallest measured for any engine in canvas-size's table
- * (jhildenbiddle/canvas-size, src/test-sizes.js):
- *
- *   per side  Chrome 83 65,535 · Chrome 70 and Firefox 63 32,767 · Edge 17 and
- *             IE 11 16,384. We take 16,384, half the floor of any engine this
- *             app supports.
- *   area      Chrome 70 / Edge 17 / Safari 7-12 (Mac) 16,384² = 268,435,456 ·
- *             Firefox 63 11,180² = 124,992,400 · Safari on iOS 4,096² =
- *             16,777,216. We take iOS Safari's.
- *
- * A bound is worth only the worst environment it has to hold in: an iPad's
- * 2048x2732 canvas is valid, and enough credits grew it past 8,192px high for
- * `toBlob` to return null when budgeting against the desktop figure. We neither
- * probe the engine nor sniff the user agent, so the cap is the floor of what
- * every supported engine can do.
- *
- * A desktop export loses nothing until the map canvas alone is around
- * 4,096x4,096 device pixels: the measured 1056px-wide export still gets 951 band
- * lines, and a 4400x2400 canvas (a maximized builder on a 5K display at dpr 2)
- * gets 41. Past that the fixed blocks take the ceiling and the band gets what is
- * left, down to nothing; see `attributionBandHeightBudget`.
- */
+// Stay inside iOS Safari's 4096² pixel budget and the independent side
+// limit even on engines that would allocate a larger canvas.
 export const EXPORT_CANVAS_MAX_DIMENSION = 16_384;
 export const EXPORT_CANVAS_MAX_AREA = 16_777_216;
 
-/** The tallest export canvas a browser will still encode at `canvasWidth`,
- *  in device pixels. Area-limited for a very wide canvas, side-limited for the
- *  ordinary ones (anything narrower than ~7,600px). */
 export function exportCanvasHeightCeiling(canvasWidth: number): number {
   if (!(canvasWidth > 0)) return 0;
   return Math.min(
@@ -931,23 +897,51 @@ export function exportCanvasHeightCeiling(canvasWidth: number): number {
   );
 }
 
-/**
- * How much of that ceiling is left for the band once the fixed blocks (title,
- * map, legend, footer) have taken theirs. The legend's class rows are the only
- * other elastic term, and they get what the band leaves.
- *
- * Actual positive headroom, never more: a minimum-band floor would push a
- * canvas past the very limit the ceiling holds (width 2048, dpr 2 and 8,140px
- * reserved leaves 52px under an 8,192 ceiling, and an 80px floor gives 8,220).
- * Under one line's worth the band declines entirely, as
- * `drawAttributionOverlay` does at `capacity < 1`.
- *
- * Residual: in that window the export carries no credit and no marker, because
- * there is nowhere to put either. It is reachable only when the fixed blocks are
- * within one band-height of the cap (the 200-layer legend at dpr 2 on an
- * iPad-sized canvas is already past the ceiling before the band is measured),
- * where the alternative is an image that cannot be encoded at all.
- */
+interface ExportLayout {
+  width: number;
+  height: number;
+  dpr: number;
+  reduced: boolean;
+  pad: number;
+  attributionBand: MeasuredAttributionBand;
+}
+
+/** Fit the map, every layer label and the wrapped credits before sizing the PNG. */
+export function fitExportCanvas(
+  ctx: CanvasRenderingContext2D,
+  source: { width: number; height: number },
+  pixelRatio: number,
+  fixedHeight: number,
+  credits: string[],
+): ExportLayout {
+  const creditLines = Math.min(64, Math.max(4, credits.length));
+  let fallback: ExportLayout | undefined;
+  for (let scale = 1; scale > 0; scale *= 0.9) {
+    const width = Math.floor(source.width * scale);
+    const height = Math.floor(source.height * scale);
+    if (!width || !height) break;
+    // Keep the legend at least 13px and the credits at least 12px.
+    const dpr = Math.max(1, pixelRatio * scale);
+    const pad = 20 * dpr;
+    const reserved = height + fixedHeight * dpr;
+    if (width > EXPORT_CANVAS_MAX_DIMENSION || reserved > exportCanvasHeightCeiling(width)) continue;
+    const maxWidth = width - pad * 2;
+    if (credits.length && maxWidth <= 0) break;
+    const maxHeight = attributionBandHeightBudget(width, reserved);
+    const capacity = attributionBandLineCapacity(maxHeight, dpr);
+    if (credits.length && capacity < 1) continue;
+    const attributionBand = measureAttributionBand(ctx, credits, { maxWidth, dpr, maxHeight });
+    // Reserve extra lines only on overflow, so a short first credit cannot crowd out the rest.
+    if (attributionBand.truncated && capacity < creditLines) continue;
+    const layout = { width, height, dpr, reduced: scale < 1, pad, attributionBand };
+    if (!attributionBand.markerOnly) return layout;
+    // Keep the largest encodable image if no scale fits even one whole credit.
+    fallback ??= layout;
+  }
+  if (fallback) return fallback;
+  throw new RangeError('Cannot fit export canvas');
+}
+
 export function attributionBandHeightBudget(
   canvasWidth: number,
   reservedHeight: number,
@@ -965,6 +959,8 @@ export function attributionBandLineCapacity(maxHeight: number, dpr: number): num
 }
 
 interface MeasuredAttributionBand {
+  markerOnly?: boolean;
+  truncated?: boolean;
   lines: string[];
   /** Already dpr-scaled: the caller draws with it directly. */
   fontPx: number;
@@ -1004,15 +1000,19 @@ export function measureAttributionBand(
 
   // Past the budget, the same counted marker the OG card uses.
   let lines = fitted.lines;
+  let markerOnly = false;
   if (lines.length > capacity) {
     // No room for even a marker; see `attributionBandHeightBudget`.
     if (capacity < 1) return fallback;
     const kept = fitEntryPrefix(ctx, credits, opts.maxWidth, capacity - 1);
+    markerOnly = kept.count === 0;
     const omitted = credits.length - kept.count;
     lines = [...kept.lines, i18n.t('builder:export.moreCredits', { count: omitted })];
   }
 
   return {
+    markerOnly,
+    truncated: fitted.lines.length > capacity,
     lines,
     fontPx: fitted.fontPx,
     height: Math.round(
