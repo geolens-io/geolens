@@ -1834,29 +1834,15 @@ async def test_an_exhausted_budget_reclaims_and_then_publishes(
 
 
 async def test_two_publishers_may_overshoot_and_the_horizon_reclaims_it(
-    test_db_session, monkeypatch
+    test_db_session, monkeypatch, tmp_path
 ):
-    """The budget's contract: a soft ceiling with bounded, expiring overshoot.
+    """Both writers must keep their published keys until the sweep horizon.
 
-    `StorageProvider` offers no way to claim space, so two workers list the same
-    total, both pass the pre-check and both write. The excess is bounded by
-    concurrent publishers times one artifact each and lasts at most one
-    reclamation horizon.
-
-    A post-write re-check that drops the writer's own artifact would be wrong:
-    once `put` returns,
-    `lookup` can hand that key to another request, which has already declared a
-    Content-Length and is about to open its stream — so the delete truncates a
-    download. An overshoot that expires is a better failure than a truncated
-    file, and making the ceiling hard would need publication to become visible
-    only after a check, which needs a rename primitive S3 and Azure do not have
-    short of a server-side copy.
-
-    So the assertions are the contract, not a count: both requests complete, and
-    the horizon takes the excess.
+    Two workers can measure the same free space before either writes. Deleting
+    either key to enforce the budget after publication could truncate a download
+    that already declared its length.
     """
     import asyncio
-    import tempfile
 
     from app.platform.storage import get_storage
     from app.processing.export import artifact_cache as cache
@@ -1868,28 +1854,26 @@ async def test_two_publishers_may_overshoot_and_the_horizon_reclaims_it(
 
     arrived = asyncio.Event()
     waiting = 0
-    real_digest = cache.digest_and_size
+    real_measure = cache.Inventory.measure
 
-    async def _barriered(file_path):
+    async def _barriered(*args, **kwargs):
         nonlocal waiting
-        result = await real_digest(file_path)
-        if waiting < 2:
-            waiting += 1
-            if waiting == 2:
-                arrived.set()
-            await asyncio.wait_for(arrived.wait(), timeout=5)
-        return result
+        await real_measure(*args, **kwargs)
+        waiting += 1
+        if waiting == 2:
+            arrived.set()
+        # test-wait: both workers must measure before either shares its reservation
+        await asyncio.wait_for(arrived.wait(), timeout=5)
 
-    monkeypatch.setattr(cache, "digest_and_size", _barriered)
+    monkeypatch.setattr(cache.Inventory, "measure", _barriered)
 
     async def _publish(tag: bytes):
-        with tempfile.NamedTemporaryFile(delete=False) as handle:
-            handle.write(payload + tag)
-            path = handle.name
+        path = tmp_path / tag.hex()
+        path.write_bytes(payload + tag)
         return await cache.store(
             dataset.id,
             "contended",
-            file_path=path,
+            file_path=str(path),
             filename="x.geojson",
             media_type="application/geo+json",
         )
@@ -1904,6 +1888,7 @@ async def test_two_publishers_may_overshoot_and_the_horizon_reclaims_it(
         "both publications must complete; the ceiling is soft, and a writer that "
         "measured room for itself is not asked to give it back"
     )
+    assert results[0].key != results[1].key, "a cache hit skips the overshoot"
     for artifact in results:
         assert await storage.exists(artifact.key), (
             f"{artifact.key} was deleted after publication. A key `lookup` can "
