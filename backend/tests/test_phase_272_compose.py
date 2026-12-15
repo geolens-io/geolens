@@ -287,7 +287,8 @@ def test_dev_api_can_run_repository_tests(services):
     mounts = api["volumes"]
     assert all(mount.split(":")[1] != "/app/scripts" for mount in mounts)
     assert "./backend/tests:/app/tests:ro" in mounts
-    assert "./scripts:/app/repo-files/scripts:ro" in mounts
+    for path in ("scripts", "tests/load/tasks/search.py"):
+        assert f"./{path}:/app/repo-files/{path}:ro" in mounts
     for path in (
         ".github",
         ".pre-commit-config.yaml",
