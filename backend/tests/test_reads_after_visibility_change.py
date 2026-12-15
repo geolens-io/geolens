@@ -19,6 +19,7 @@ import app.core.db as db_module
 import app.platform.cache.provider as provider_module
 from app.core.config import settings
 from app.core.persistent_config import EMBEDDING_MODEL, SEMANTIC_SEARCH_ENABLED
+from app.core.public_urls import invalidate_public_url_cache
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -587,6 +588,7 @@ def _empty_the_cache(monkeypatch) -> None:
     setting and builds its response; none cached by an earlier request
     answers it."""
     monkeypatch.setattr(provider_module, "_cache_provider", InMemoryCacheProvider())
+    invalidate_public_url_cache()
 
 
 def _path(template: str, marker: str, dataset: Dataset, salt: int) -> str:
@@ -632,6 +634,9 @@ async def test_a_save_at_any_point_of_the_request_stays_out_of_it(
                 json={"ids": [str(probe.id)]},
             )
         )
+        # Keep one new public row per request. Accumulating probes can push
+        # a mosaic off the first STAC page and remove its extent query.
+        _commit_private_edit(writer, probe, f"canary{uuid.uuid4().hex[:12]}")
     statements = min(counts[1:])
     assert statements > 2
     for position in range(2, statements + 1):
