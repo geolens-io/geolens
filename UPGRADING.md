@@ -171,12 +171,19 @@ ID from the latest read in `expected_terrain_dataset_id`.
 If you monitor tile cache hits or misses, remove `table_name` filters and
 groupings from custom dashboards and alerts before rollout. The counter names
 stay the same. A query like `sum(rate(geolens_tile_cache_hits_total[30m]))`
-includes both versions during the upgrade. Once all API processes have
-restarted, you can group by `provider` (`redis` or `in_memory`). For a table
-name, check the API's `tile_cache_lookup` debug logs, which sample 1% of
-lookups. Reimport the [Grafana dashboard](infra/monitoring/grafana-dashboard.json)
-for the new lookup rate panel. The ratio panels show no data when traffic
-stops.
+includes both versions. Older samples have no `provider` label. After the
+last API process restarts, wait for the longest query window to pass before
+filtering or grouping by `provider` (`redis` or `in_memory`). For the example
+above, wait 30 minutes. Reimport the [Grafana dashboard](infra/monitoring/grafana-dashboard.json)
+for the new lookup rate panel. The ratio panels show no data when traffic stops.
+
+For table-level diagnostics, temporarily set **Log Level** to `DEBUG` under
+**Admin > Settings > General** and save. On installations that already use
+`ENV_ONLY_CONFIG=true`, set `LOG_LEVEL=DEBUG` and recreate the API containers.
+Look for `tile_cache_lookup` in the API logs, then restore the previous log
+level. The logs sample 1% of lookups with a table name matching
+`[a-z][a-z0-9_]{0,62}`. They omit names starting with an underscore, including
+those generated from dataset titles that start with a digit.
 
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
