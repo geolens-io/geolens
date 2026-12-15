@@ -38,6 +38,14 @@ elif args[:2] == ["compose", "exec"]:
     inherited = {"PROMETHEUS_MULTIPROC_DIR": "/api/metrics", "prometheus_multiproc_dir": "/api/metrics"}
     effective = subprocess.check_output(["env", *env], env=inherited, text=True)
     assert not any(line.partition("=")[0] in inherited for line in effective.splitlines())
+    options = args[args.index("pytest") + 1:]
+    restarts = [arg for arg in options if arg.startswith("--max-worker-restart")]
+    if os.environ["TEST_TARGET"] == "test":
+        assert options[options.index("-n") + 1] == "4"
+        assert restarts == ["--max-worker-restart=0"]
+    else:
+        assert "-n" not in options and not restarts
+    sys.exit(int(os.getenv("EXIT_CODE", "0")))
 elif args[0] == "inspect":
     service = args[-1]
     path, dest, port, host = {
@@ -142,9 +150,11 @@ refuse() {
 }
 refuse '/app/backend' WRONG=backend make test
 for target in test test-sequential test-cov; do
-  run make "$target"
+  run TEST_TARGET="$target" make "$target"
   [ "$rc" = 0 ] && [ -f "$tmp/launched" ] || { echo "wrong backend test layout for $target"; exit 1; }
 done
+run TEST_TARGET=test EXIT_CODE=1 make test
+[ "$rc" != 0 ] && [ -f "$tmp/launched" ] || { echo "make test lost pytest failure"; exit 1; }
 run make env-test
 grep -qx 'POSTGRES_PORT=15433' .env.test || { echo "wrong host DB port"; exit 1; }
 # shellcheck disable=SC1091 # The generated shell file lives in this fixture.

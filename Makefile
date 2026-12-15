@@ -95,10 +95,10 @@ API_TEST_ENV := -u PROMETHEUS_MULTIPROC_DIR -u prometheus_multiproc_dir \
 	PYTHONPATH=/app/backend PYTHONPYCACHEPREFIX=$(API_TEST_VENV)/pycache \
 	UV_CACHE_DIR=/app/staging/uv-cache UV_PROJECT_ENVIRONMENT=$(API_TEST_VENV) TMPDIR=$(API_TEST_VENV)
 
-# Defaults to parallel execution.
+# Restarting a crashed worker can leave xdist's loadgroup scheduler waiting forever.
 # Use `make test-sequential` to opt into sequential debugging mode.
 test: check-api
-	docker compose exec --user appuser --workdir /app/backend api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -n 4 -v --tb=short
+	docker compose exec --user appuser --workdir /app/backend api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -n 4 --max-worker-restart=0 -v --tb=short
 
 test-sequential: check-api
 	docker compose exec --user appuser --workdir /app/backend api env $(API_TEST_ENV) uv run pytest -o cache_dir=/app/staging/.pytest_cache -v --tb=short
