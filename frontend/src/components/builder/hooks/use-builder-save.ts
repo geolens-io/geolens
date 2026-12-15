@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { queryKeys } from '@/lib/query-keys';
 import { useNavigate } from 'react-router';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard';
@@ -1113,10 +1113,11 @@ interface SaveState {
    * Told what a save sends, so the saved dashboard coming back isn't taken for
    * another editor's; the returned callback hears whether the server stored it.
    */
-  onDashboardSave?: (draft: DashboardDraft) => (stored: boolean) => void;
+  onDashboardSave?: (draft: DashboardDraft) => (stored: boolean, config?: MapResponse['dashboard_config']) => void;
   /** Told the bookmarks a save sends; the returned callback hears whether the server stored them. */
   onBookmarksSave?: (sent: MapBookmark[]) => (stored: boolean) => void;
   mapInstanceRef: React.RefObject<MaplibreMap | null>;
+  readCamera?: () => BuilderCamera;
   setHasUnsavedChanges: (v: boolean) => void;
   hasUnsavedChanges: boolean;
   /** Unsaved changes other than a camera-only move; these ask before leaving. */
@@ -1200,8 +1201,27 @@ export function useBuilderSave(state: SaveState) {
     [enabledPluginsQuery.data, enabledPluginsQuery.isLoading],
   );
 
-  const baselineLayersRef = useRef<MapLayerResponse[]>([]);
+  // Activity disconnects effects while retaining the draft. A new visit to
+  // the same map must never receive the previous visit's late conflict.
+  const visit = useMemo(() => ({
+    mapId: state.mapId,
+    epoch: useAuthStore.getState().sessionEpoch,
+  }), [state.mapId]);
+  const activeVisit = useRef<typeof visit | null>(null);
+  const pendingConflict = useRef<typeof visit | null>(null);
   useEffect(() => {
+    activeVisit.current = visit;
+    if (pendingConflict.current === visit && visit.epoch === useAuthStore.getState().sessionEpoch) {
+      toastMapWriteConflict(t('toasts.saveConflictReload'), visit.mapId);
+    }
+    pendingConflict.current = null;
+    return () => { activeVisit.current = null; };
+  }, [visit, t]);
+
+  const baselineLayersRef = useRef<MapLayerResponse[]>([]);
+  // Restore the clean baseline before a resumed editor registers any layer
+  // mutations that completed while hidden.
+  useLayoutEffect(() => {
     if (!state.hasUnsavedChanges) {
       // Stamp the live groupMeta expansion into the snapshot's persisted
       // markers. After a save clears the dirty flag, localLayers' markers still
@@ -1237,7 +1257,7 @@ export function useBuilderSave(state: SaveState) {
     // trip changes none of the fields below. Any view on screen other than
     // sentCamera is unsaved; clearing the flag would hide it until a refetch
     // that may fail.
-    if (!sameMapCamera(sentCamera, readMapCamera(latest.mapInstanceRef.current))) return true;
+    if (!sameMapCamera(sentCamera, latest.readCamera?.() ?? readMapCamera(latest.mapInstanceRef.current))) return true;
     // The plugins payload reads usePluginStore, not SaveState, so compare the
     // store's Set identity too (every toggle produces a new Set).
     if (usePluginStore.getState().activePlugins !== sentPluginSet) return true;
@@ -1343,7 +1363,7 @@ export function useBuilderSave(state: SaveState) {
     // The persisted camera goes through the normalizer the builder's dirty
     // check also reads, so a pan that would change the stored view is exactly
     // the pan that marks the map unsaved.
-    const camera = readMapCamera(map);
+    const camera = state.readCamera?.() ?? readMapCamera(map);
     const registrations: BaselineRegistration[] = [];
     // Rows the map held before this save, as last read; none is a row it creates.
     const existingIds = new Set(
@@ -1393,6 +1413,9 @@ export function useBuilderSave(state: SaveState) {
     // pre-save updated_at as a read made after the save.
     const commitSaved = () => {
       const key = queryKeys.maps.detail(id);
+      // Invalidation only replaces active refetches. A read left running
+      // while hidden could roll back the map version after any save.
+      void queryClient.cancelQueries({ queryKey: key, exact: true, type: 'inactive' });
       queryClient.setQueryData<MapResponse>(
         key,
         (prev) => (prev ? { ...prev, ...camera } : prev),
@@ -1446,6 +1469,9 @@ export function useBuilderSave(state: SaveState) {
       show_basemap_labels: sendIf('show_basemap_labels', showBasemapLabels),
       basemap_config: sendIf('basemap_config', basemapConfig),
       terrain_config: sendIf('terrain_config', terrainConfig),
+      ...(fieldsVisit?.terrain_config?.source_dataset_id && !terrainConfig?.source_dataset_id
+        ? { expected_terrain_dataset_id: fieldsVisit.terrain_config.source_dataset_id }
+        : {}),
       ...(edited('camera') ? camera : {}),
       plugins: sendIf('plugins', sentPlugins),
       // Empty/null clears the custom legend title server-side.
@@ -1464,12 +1490,19 @@ export function useBuilderSave(state: SaveState) {
     const settleBookmarks = sendBookmarks && bookmarks ? state.onBookmarksSave?.(bookmarks) : undefined;
     // Set once a PUT carrying the dashboard and bookmarks succeeds; every PUT below does.
     let dashboardStored = false;
+    let savedDashboardConfig: MapResponse['dashboard_config'];
     // Leaving the builder mid-save stops it tracking the map, so the save's
     // later writes take their version from what it showed when the save began.
     const writeBasis = captureMapWriteBasis(id);
     const putMap = async (data: MapUpdateRequest) => {
-      const saved = await updateMap.mutateAsync({ id, data, ...(writeBasis && { basis: writeBasis }) });
+      // A PATCH response can include a newly shared layer whose widgets the
+      // draft never saw. Only adopt new IDs for layers this save created.
+      const payload = sendDashboard
+        ? { ...data, expected_layer_ids: persistableLayers.map((layer) => layerRenames.get(layer.id) ?? layer.id) }
+        : data;
+      const saved = await updateMap.mutateAsync({ id, data: payload, ...(writeBasis && { basis: writeBasis }) });
       dashboardStored = true;
+      savedDashboardConfig = saved?.dashboard_config;
       if (fieldsVisit && savedFieldsRef?.current === fieldsVisit) {
         Object.assign(fieldsVisit, current);
       }
@@ -1571,7 +1604,11 @@ export function useBuilderSave(state: SaveState) {
         // takes it.
         conflicted = true;
         void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
-        toastMapWriteConflict(t('toasts.saveConflictReload'), id);
+        if (activeVisit.current === visit && visit.epoch === useAuthStore.getState().sessionEpoch) {
+          toastMapWriteConflict(t('toasts.saveConflictReload'), id);
+        } else if (!activeVisit.current) {
+          pendingConflict.current = visit;
+        }
         return;
       }
       // Surface a FastAPI 422 popup_config rejection as a structured toast.
@@ -1599,7 +1636,7 @@ export function useBuilderSave(state: SaveState) {
       }
       toast.error(t('toasts.saveFailed'));
     } finally {
-      settleDashboard?.(dashboardStored);
+      settleDashboard?.(dashboardStored, savedDashboardConfig);
       settleBookmarks?.(dashboardStored);
       inFlightRegistrationsRef.current.delete(registrations);
       saveFence.settle(id, { refetch: !conflicted });

@@ -33,7 +33,7 @@ const AUTOSAVE_DELAY_MS = 2000;
 
 type Sent = Pick<StoryDraftResponse['document'], 'chapters' | 'settings'>;
 
-export type EditorBusy = 'save' | 'publish' | 'discard' | 'reload' | null;
+export type EditorBusy = 'save' | 'publish' | 'sync' | 'discard' | 'reload' | null;
 
 /**
  * The editor's working copy of a story draft. Edits are saved a moment after
@@ -51,6 +51,7 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   const [chapters, setChapters] = useState(initial.document.chapters);
   const [settings, setSettings] = useState<StorySettings | null | undefined>(initial.document.settings);
   const [conflict, setConflict] = useState<StoryConflict | null>(null);
+  const [pendingRead, setPendingRead] = useState<{ revision: number; expected: Sent } | null>(null);
   const [busy, setBusy] = useState<EditorBusy>(null);
   // Set when a save fails; the next edit clears it and so lets autosave try again.
   const [failed, setFailed] = useState(false);
@@ -173,7 +174,7 @@ export function useStoryEditor(initial: StoryDraftResponse) {
   };
 
   const autosave = useEffectEvent(() => void save());
-  const canAutosave = dirty && busy === null && !unsaveable && !uploads.uploading && !stale && !failed;
+  const canAutosave = dirty && !pendingRead && busy === null && !unsaveable && !uploads.uploading && !stale && !failed;
 
   useEffect(() => {
     if (!canAutosave) return;
@@ -202,6 +203,35 @@ export function useStoryEditor(initial: StoryDraftResponse) {
       await persist(conflict.revision, same);
     });
 
+  // Publishing can remove scenes without advancing the revision. Until the
+  // draft is read back, autosaving could put those scenes back.
+  async function readPublishedDraft(revision: number, expected: Sent, same: () => boolean) {
+    let draft: StoryDraftResponse;
+    try {
+      draft = await getStoryDraft(id);
+    } catch {
+      if (same()) setPendingRead({ revision, expected });
+      return;
+    }
+    if (!same()) return;
+    setPendingRead(null);
+    // Adopting a newer revision under a local edit would let autosave
+    // overwrite another tab's changes.
+    if (
+      draft.revision > revision &&
+      (working.current.chapters !== expected.chapters || working.current.settings !== expected.settings)
+    ) {
+      setConflict({ code: 'stale_revision', revision: draft.revision });
+      return;
+    }
+    adopt(draft, expected);
+  }
+
+  const retryRead = () =>
+    run('sync', async (same) => {
+      if (pendingRead) await readPublishedDraft(pendingRead.revision, pendingRead.expected, same);
+    });
+
   /** Publishes the draft; with `share_maps`, first shares the author's maps that block the story's groups. */
   const publish = (confirm?: ShareBlockingMaps) =>
     run('publish', async (same) => {
@@ -215,32 +245,21 @@ export function useStoryEditor(initial: StoryDraftResponse) {
         revision = draft.revision;
         expected = draft.document;
       }
+      let story: StoryResponse;
       try {
-        const story = await publishStory(id, revision, confirm);
-        if (!same()) return;
-        applyStory(story);
-        if (confirm) {
-          qc.invalidateQueries({ queryKey: queryKeys.maps.all });
-          qc.invalidateQueries({ queryKey: queryKeys.maps.detailRoot });
-        }
-        // Publishing drops scenes on deleted maps from the draft without a new
-        // revision, so read the draft back.
-        const draft = await getStoryDraft(id);
-        if (!same()) return;
-        toast.success(i18n.t(confirm ? 'stories:editor.publishedSharingMaps' : 'stories:editor.published'));
-        // Another tab saved since the publish, and this one has typed on:
-        // adopting its revision would let the next autosave overwrite it.
-        if (
-          draft.revision > revision &&
-          (working.current.chapters !== expected.chapters || working.current.settings !== expected.settings)
-        ) {
-          setConflict({ code: 'stale_revision', revision: draft.revision });
-          return;
-        }
-        adopt(draft, expected);
+        story = await publishStory(id, revision, confirm);
       } catch (err) {
         fail(err, 'stories:editor.publishFailed', same);
+        return;
       }
+      if (!same()) return;
+      applyStory(story);
+      if (confirm) {
+        qc.invalidateQueries({ queryKey: queryKeys.maps.all });
+        qc.invalidateQueries({ queryKey: queryKeys.maps.detailRoot });
+      }
+      toast.success(i18n.t(confirm ? 'stories:editor.publishedSharingMaps' : 'stories:editor.published'));
+      await readPublishedDraft(revision, expected, same);
     });
 
   /** Replaces the working copy with a draft from the server, dropping unsaved edits. */
@@ -318,6 +337,8 @@ export function useStoryEditor(initial: StoryDraftResponse) {
     leaving,
     overwrite,
     publish,
+    readFailed: pendingRead !== null,
+    retryRead,
     discard,
     reload,
     applyStory,

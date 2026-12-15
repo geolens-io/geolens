@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -68,6 +68,8 @@ function applyStyleExcludingFillCollisions(
 // only handleBulkDelete calls the per-layer DELETE endpoint. The hook owns the
 // in-flight isDeleting state.
 interface UseBulkLayerActionsParams {
+  visitActive: () => boolean;
+  whenActive: (finish: () => void) => void;
   layersRef: React.RefObject<MapLayerResponse[]>;
   setLocalLayers: React.Dispatch<React.SetStateAction<MapLayerResponse[]>>;
   setHasUnsavedChanges: React.Dispatch<React.SetStateAction<boolean>>;
@@ -90,35 +92,26 @@ interface UseBulkLayerActionsParams {
   deletedFoldersRef: React.RefObject<Set<string>>;
 }
 
-// Failure-path restore that doesn't clobber concurrent edits. Restoring the
-// pre-delete snapshot wholesale would discard anything that landed during the
-// await (e.g. a handleAddDataset onSuccess), and the next save's removed
-// computation would ask the server to DELETE the just-added layer. Instead,
-// recompute from current state: re-insert only the rows whose deletes failed
-// (at their old relative positions when cheap), plus any pruned group container
-// a failed child still points at, and leave every other row untouched.
-/** What a refused removal puts back: the rows as `previous` held them, unless
- *  a detail was accepted since it started (`latest`, no longer `since`). Then
- *  it is that detail's rows, so another session's changes to them stand, and
- *  only those it still lists; those go into the save baseline, which it now
- *  stands for. */
+/** Restore local edits unless a newer accepted detail superseded them.
+ *  Optimistic removal may have dropped these rows from Save's clean snapshot.
+ *  Register the server rows, including recent additions absent from the last
+ *  detail, so Save still diffs any local edits against their persisted values. */
 export function layersStillOnServer(
   ids: Set<string>,
   previous: MapLayerResponse[],
   since: MapLayerResponse[],
   latest: MapLayerResponse[],
+  saved: MapLayerResponse[],
   saveBaseline: SaveBaselineSync | undefined,
 ): { ids: Set<string>; from: MapLayerResponse[] } {
-  if (latest === since) return { ids, from: previous };
-  const rows = new Map(latest.map((l) => [l.id, l] as const));
+  const refreshed = latest !== since;
   const kept = new Set<string>();
-  for (const id of ids) {
-    const row = rows.get(id);
-    if (!row) continue;
-    kept.add(id);
+  for (const row of refreshed ? latest : saved) {
+    if (!ids.has(row.id)) continue;
+    kept.add(row.id);
     saveBaseline?.add(row);
   }
-  return { ids: kept, from: latest };
+  return refreshed ? { ids: kept, from: latest } : { ids, from: previous };
 }
 
 /** `current` with the failed rows of `previous` put back, and any folder of
@@ -182,6 +175,8 @@ export function restoreFailedLayers(
 }
 
 export function useBulkLayerActions({
+  visitActive,
+  whenActive,
   layersRef,
   setLocalLayers,
   setHasUnsavedChanges,
@@ -200,18 +195,6 @@ export function useBulkLayerActions({
 }: UseBulkLayerActionsParams) {
   const { t } = useTranslation('builder');
   const queryClient = useQueryClient();
-  // A new object per map visit, so a delete that settles after the builder
-  // left its map, or left and came back, leaves the draft alone.
-  const visit = useMemo(() => ({ mapId }), [mapId]);
-  const visitRef = useRef(visit);
-  visitRef.current = visit;
-  // Leaving the builder ends the visit too, so a Retry toast that outlives it
-  // sends nothing.
-  useEffect(() => {
-    visitRef.current = visit;
-    return () => { visitRef.current = { mapId: undefined }; };
-  }, [visit]);
-
   // Tracks in-flight bulk-delete to gate BulkActionBar spinner
   const [isDeleting, setIsDeleting] = useState(false);
   // Batch size captured synchronously in handleBulkDelete before the optimistic
@@ -489,10 +472,12 @@ export function useBulkLayerActions({
     // removal already emptied the selection-derived count.
     setDeletingCount(idsToDelete.length);
     setIsDeleting(true);
-    const issuedIn = visitRef.current;
     const acceptedAtStart = acceptedLayersRef.current;
     const stillOnServer = (ids: Set<string>) =>
-      layersStillOnServer(ids, previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current);
+      layersStillOnServer(
+        ids, previousLayers, acceptedAtStart, acceptedLayersRef.current,
+        savedLayerBaselineRef.current, saveBaselineSyncRef.current,
+      );
     for (const id of idsToDelete) pendingRemovalsRef.current.add(id);
     try {
       let result: Awaited<ReturnType<typeof bulkDeleteLayersApi>> | null = null;
@@ -501,7 +486,7 @@ export function useBulkLayerActions({
       } catch (err) {
         // Nothing was deleted, whatever the error; the rollback below shows
         // the rows again, including any a refetch kept hidden meanwhile.
-        toastMapWriteFailed(err, 'builder:bulkActions.deleteRollback', mapId);
+        whenActive(() => toastMapWriteFailed(err, 'builder:bulkActions.deleteRollback', mapId));
       }
 
       if (result && result.failed.length === 0) {
@@ -516,22 +501,21 @@ export function useBulkLayerActions({
         // rows the server already dropped.
         saveBaselineSyncRef.current?.remove(idsToDeleteSet);
         await queryClient.invalidateQueries({ queryKey: ['map', mapId] });
-        toast.success(t('bulkActions.deleteSuccess', { count: idsToDelete.length }));
+        whenActive(() => toast.success(t('bulkActions.deleteSuccess', { count: idsToDelete.length })));
         return true;
       }
 
-      if (visitRef.current !== issuedIn) {
-        // The builder left this map, or left and came back, so the draft on
-        // screen isn't the one this delete started from: refetch instead of
-        // restoring layers into it. Rows the server confirmed deleted still
-        // leave the draft and both baselines; ids are unique across maps, so
-        // this is safe whichever map is open now.
-        const deletedIds = new Set(result?.deleted ?? []);
-        if (deletedIds.size > 0) {
-          savedLayerBaselineRef.current = pruneEmptyFolderGroups(
-            savedLayerBaselineRef.current.filter((l) => !deletedIds.has(l.id)),
-          );
-          saveBaselineSyncRef.current?.remove(deletedIds);
+      // Confirmed deletes leave both baselines even if the map has reopened.
+      // Only the original visit can restore refused rows or offer a retry.
+      const deletedIds = new Set(result?.deleted);
+      if (deletedIds.size) {
+        savedLayerBaselineRef.current = pruneEmptyFolderGroups(
+          savedLayerBaselineRef.current.filter((l) => !deletedIds.has(l.id)),
+        );
+        saveBaselineSyncRef.current?.remove(deletedIds);
+      }
+      if (!visitActive()) {
+        if (deletedIds.size) {
           setLocalLayers((current) =>
             current.some((l) => deletedIds.has(l.id))
               ? pruneEmptyFolderGroups(current.filter((l) => !deletedIds.has(l.id))).map((l, i) => ({ ...l, sort_order: i }))
@@ -539,82 +523,52 @@ export function useBulkLayerActions({
           );
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
-        if (result) toast.error(t('bulkActions.deleteRollback'));
-        return false;
       }
 
-      if (!result) {
-        const restore = stillOnServer(idsToDeleteSet);
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
-        if (clearedTerrainOnBulk) restoreTerrain();
-        return false;
-      }
+      whenActive(() => {
+        if (!result || !deletedIds.size) {
+          const restore = stillOnServer(idsToDeleteSet);
+          setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
+          if (clearedTerrainOnBulk) restoreTerrain();
+          if (result) toast.error(t('bulkActions.deleteRollback'));
+          return;
+        }
 
-      if (result.deleted.length === 0) {
-        // Full failure: restore the failed batch, not a wholesale snapshot
-        // write; a concurrent edit (e.g. handleAddDataset during the await) must
-        // survive, or the next save diff would DELETE the just-added layer.
-        const restore = stillOnServer(idsToDeleteSet);
+        const failedIds = new Set(result.failed.map((f) => f.id));
+        const restore = stillOnServer(failedIds);
         setLocalLayers((current) =>
-          restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current),
+          restoreFailedLayers(
+            current.filter((l) => !deletedIds.has(l.id)),
+            restore.from,
+            restore.ids,
+            deletedFoldersRef.current,
+          ),
         );
-        // Nothing was actually deleted, so restore terrain_config too.
-        if (clearedTerrainOnBulk) restoreTerrain();
-        toast.error(t('bulkActions.deleteRollback'));
-        return false;
-      }
-
-      // Partial failure: keep deleted layers removed, restore failed ones.
-      // Recompute from current state, not a stale previousLayers array, so a
-      // concurrent edit during the await survives; only the rows whose deletes
-      // failed are re-inserted and confirmed-deleted rows are dropped. Empty
-      // groups stay pruned as on the optimistic path, since restoreFailedLayers
-      // revives a group container only when a failed child is returning.
-      const deletedIds = new Set(result.deleted);
-      const failedIds = new Set(result.failed.map((f) => f.id));
-      // Confirmed-deleted rows leave local state as on the full-success path, so
-      // both baselines need the same prune; otherwise the next Save re-emits them
-      // in diff.removed, trips the stale-conflict recovery and fails outright
-      // when the refetch is unavailable. Only groups whose every child was
-      // deleted are pruned: a failed child isn't in deletedIds, so its
-      // container survives.
-      savedLayerBaselineRef.current = pruneEmptyFolderGroups(
-        savedLayerBaselineRef.current.filter((l) => !deletedIds.has(l.id)),
-      );
-      saveBaselineSyncRef.current?.remove(deletedIds);
-      const restore = stillOnServer(failedIds);
-      setLocalLayers((current) =>
-        restoreFailedLayers(
-          current.filter((l) => !deletedIds.has(l.id)),
-          restore.from,
-          restore.ids,
-          deletedFoldersRef.current,
-        ),
-      );
-      // The optimistic terrain clear assumed the whole batch was deleted.
-      // Re-evaluate against the layers that actually remain; if terrain is still
-      // backed (its source DEM was among the failures), restore terrain_config.
-      if (clearedTerrainOnBulk) {
-        const remainingAfterPartial = previousLayers.filter((l) => !deletedIds.has(l.id));
-        if (!shouldClearTerrainOnDelete(remainingAfterPartial, previousTerrainConfig)) restoreTerrain();
-      }
-      // Partial state differs from the server: prevent a silent refetch wipe
-      setHasUnsavedChanges(true);
-      toast.error(
-        t('bulkActions.deletePartialFailure', {
-          deleted: result.deleted.length,
-          count: idsToDelete.length,
-          failed: result.failed.length,
-        }),
-        {
-          action: {
-            label: t('bulkActions.retryAction'),
-            onClick: () => {
-              if (visitRef.current === issuedIn) void handleBulkDeleteRef.current(failedIds);
+        // The optimistic terrain clear assumed the whole batch was deleted.
+        // Re-evaluate against the layers that actually remain; if terrain is still
+        // backed (its source DEM was among the failures), restore terrain_config.
+        if (clearedTerrainOnBulk) {
+          const remainingAfterPartial = previousLayers.filter((l) => !deletedIds.has(l.id));
+          if (!shouldClearTerrainOnDelete(remainingAfterPartial, previousTerrainConfig)) restoreTerrain();
+        }
+        // Partial state differs from the server: prevent a silent refetch wipe
+        setHasUnsavedChanges(true);
+        toast.error(
+          t('bulkActions.deletePartialFailure', {
+            deleted: result.deleted.length,
+            count: idsToDelete.length,
+            failed: result.failed.length,
+          }),
+          {
+            action: {
+              label: t('bulkActions.retryAction'),
+              onClick: () => {
+                if (visitActive()) void handleBulkDeleteRef.current(failedIds);
+              },
             },
           },
-        },
-      );
+        );
+      });
       return false;
     } finally {
       for (const id of idsToDelete) pendingRemovalsRef.current.delete(id);
@@ -622,6 +576,8 @@ export function useBulkLayerActions({
     }
   }, [
     mapId,
+    visitActive,
+    whenActive,
     layersRef,
     setExpandedLayerId,
     setLocalLayers,

@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render as renderComponent, renderHook } from '@testing-library/react';
-import { useEffect, useRef, useState } from 'react';
+import { Activity, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { createElement, type ReactNode } from 'react';
@@ -126,6 +126,8 @@ function makeMovableMap(initial: Camera) {
     getZoom: () => camera.zoom,
     getBearing: () => camera.bearing,
     getPitch: () => camera.pitch,
+    jumpTo: ({ center: [lng, lat], ...view }: { center: [number, number] } & Partial<Camera>) =>
+      jumpTo({ lng, lat, ...view }),
     on: (event: string, handler: () => void) => {
       if (!handlers.has(event)) handlers.set(event, new Set());
       handlers.get(event)!.add(handler);
@@ -204,6 +206,7 @@ function useCombinedBuilder(
     savedDashboard: layers.savedDashboard,
     dashboardEdited: layers.dashboardEdited,
     mapInstanceRef,
+    readCamera: layers.readCamera,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
@@ -393,30 +396,39 @@ describe('a map that fits its layers as it loads', () => {
     const page = {} as {
       latest: ReturnType<typeof useCombinedBuilder>;
       show: (mapId: string) => void;
+      gate: (mode: 'visible' | 'hidden') => void;
       load: () => void;
       moveTo: (next: Partial<Camera>) => void;
+      panWithoutMoveEnd: (next: Partial<Camera>) => void;
       camera: () => Camera;
     };
 
     /** Stands in for BuilderMap: a new map per mount, fitted on load when there is no saved view. */
     function FakeBuilderMap({ data, onMapRef }: { data: MapResponse; onMapRef: (map: MaplibreMap | null) => void }) {
       const hasView = data.center_lng != null && data.center_lat != null;
-      const [movable] = useState(() =>
-        makeMovableMap(hasView ? { lng: data.center_lng!, lat: data.center_lat!, zoom: data.zoom! } : WORLD),
-      );
-      const [ready, setReady] = useState(false);
+      const fitted = useRef(false);
+      const [loaded, setLoaded] = useState<ReturnType<typeof makeMovableMap> | null>(null);
       useEffect(() => {
+        const movable = makeMovableMap(
+          hasView ? { lng: data.center_lng!, lat: data.center_lat!, zoom: data.zoom! } : WORLD,
+        );
         page.load = () => {
-          setReady(true);
+          setLoaded(movable);
           onMapRef(movable.map);
         };
         page.moveTo = movable.moveTo;
+        page.panWithoutMoveEnd = (next) => { Object.assign(movable.camera, next); };
         page.camera = () => ({ ...movable.camera });
-      });
+        return () => {
+          setLoaded(null);
+          onMapRef(null);
+        };
+      }, [data, hasView, onMapRef]);
       useEffect(() => {
-        if (ready && !hasView) movable.jumpTo(FITTED);
-      }, [ready, hasView, movable]);
-      useEffect(() => () => onMapRef(null), [onMapRef]);
+        if (!loaded || fitted.current) return;
+        if (!hasView) loaded.jumpTo(FITTED);
+        fitted.current = true;
+      }, [loaded, hasView]);
       return null;
     }
 
@@ -432,14 +444,70 @@ describe('a map that fits its layers as it loads', () => {
       return createElement(FakeBuilderMap, { key: mapId, data, onMapRef: setInstance });
     }
 
+    function Gate() {
+      const [mode, setMode] = useState<'visible' | 'hidden'>('visible');
+      useEffect(() => { page.gate = setMode; }, []);
+      return createElement(Activity, { mode, children: createElement(Page) });
+    }
     renderComponent(
-      createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(Page))),
+      createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(Gate))),
     );
     return page;
   }
 
   const expectClean = (page: ReturnType<typeof renderBuilder>) =>
     expectLeaveGuard(page.latest, { saveEnabled: false, asksBeforeLeaving: false });
+
+  it.each([false, true])('restores and saves the last camera across an access retry (panned: %s)', async (panned) => {
+    const page = renderBuilder([withoutView('map-1')]);
+    act(() => { page.load(); });
+    const view = panned ? { lng: -71.1, lat: 42.4, zoom: 14, pitch: 25, bearing: 10 } : FITTED;
+    if (panned) page.moveTo(view);
+    act(() => page.gate('hidden'));
+    act(() => page.gate('visible'));
+    act(() => { page.load(); });
+
+    expect(page.camera()).toMatchObject(view);
+    expect(page.latest.hasUnsavedChanges).toBe(panned);
+    page.moveTo({});
+    expect(page.latest.hasUnsavedChanges).toBe(panned);
+    act(() => { page.latest.handleToggleVisibility('layer-1', false); });
+    await act(() => page.latest.handleSave());
+    expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).toMatchObject({
+      center_lng: view.lng, center_lat: view.lat, zoom: view.zoom, bearing: view.bearing ?? 0, pitch: view.pitch ?? 0,
+    });
+  });
+
+  it('enables Save when the access gate interrupts a pan before moveend', async () => {
+    const page = renderBuilder([withoutView('map-1')]);
+    act(() => { page.load(); });
+    const pan = { lng: -71.1, lat: 42.4 };
+    page.panWithoutMoveEnd(pan);
+    expectClean(page);
+
+    act(() => page.gate('hidden'));
+    act(() => page.gate('visible'));
+    act(() => { page.load(); });
+
+    expect(page.camera()).toMatchObject(pan);
+    expectLeaveGuard(page.latest, { saveEnabled: true, asksBeforeLeaving: false });
+    await act(() => page.latest.handleSave());
+    expectClean(page);
+    page.moveTo(FITTED);
+    expect(page.latest.hasUnsavedChanges).toBe(true);
+  });
+
+  it('saves the last view even before the replacement canvas has loaded', async () => {
+    const page = renderBuilder([withoutView('map-1')]);
+    act(() => { page.load(); });
+    page.moveTo({ zoom: 14 });
+    act(() => page.gate('hidden'));
+    act(() => page.gate('visible'));
+    await act(() => page.latest.handleSave());
+    expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).toMatchObject({
+      center_lng: FITTED.lng, center_lat: FITTED.lat, zoom: 14,
+    });
+  });
 
   it('stays clean after the first fit', () => {
     const page = renderBuilder([withoutView('map-1')]);

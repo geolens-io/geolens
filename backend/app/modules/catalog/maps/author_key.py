@@ -32,6 +32,7 @@ MAP_AUTHOR_SETTABLE_FIELDS: dict[type[BaseModel], frozenset[str]] = {
             "basemap_style",
             "basemap_config",
             "expected_updated_at",
+            "expected_layer_ids",
         }
     ),
     MapLayerInput: frozenset({"dataset_id"}) | _LAYER_STYLE_FIELDS,

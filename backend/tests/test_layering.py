@@ -1234,7 +1234,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset
         # lifecycle, and the asset key carries the image's dataset stamp.
-        "backend/app/modules/catalog/maps/service_crud.py": 914,
+        "backend/app/modules/catalog/maps/service_crud.py": 908,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 400,
@@ -1244,7 +1244,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
         # stated grants, without writing them.
-        "backend/app/modules/catalog/maps/service_public.py": 1195,
+        "backend/app/modules/catalog/maps/service_public.py": 1187,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 649,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1253,16 +1253,16 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
-        "backend/app/modules/catalog/maps/service_diff.py": 573,
+        "backend/app/modules/catalog/maps/service_diff.py": 562,
         # A layer write takes the map row, checks the version its caller read,
         # then takes the datasets it adds layers on or moves them from, before
         # any layer row, refusing a move when a layer went during that wait.
-        "backend/app/modules/catalog/maps/service_layers.py": 491,
+        "backend/app/modules/catalog/maps/service_layers.py": 445,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
         # beyond the builder's rounding.
-        "backend/app/modules/catalog/maps/service_update.py": 497,
+        "backend/app/modules/catalog/maps/service_update.py": 496,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
         "backend/app/modules/catalog/datasets/domain/service_relationships.py": 666,
@@ -1405,9 +1405,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
     "backend/app/api/main.py": 1298,
-    # Map request validation and published response contracts share this module,
-    # including the visibility a client that hasn't opted in reads.
-    "backend/app/modules/catalog/maps/schemas.py": 1669,
+    # Map requests and responses share visibility rules. Full saves can name
+    # the readable layers on which the client based its changes.
+    "backend/app/modules/catalog/maps/schemas.py": 1665,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,

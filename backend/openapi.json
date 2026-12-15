@@ -17860,7 +17860,7 @@
                 "type": "null"
               }
             ],
-            "description": "Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.",
+            "description": "Replace layers (max 200, including hidden layers). Omitted readable layers are deleted. Naming an unreadable dataset returns 403. An ambiguous omission returns 409. Review a fresh read and send all its IDs in `expected_layer_ids` or use `removed` in PATCH /maps/{map_id}/layers.",
             "title": "Layers"
           },
           "plugins": {
@@ -17904,6 +17904,36 @@
             ],
             "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
             "title": "Expected Updated At"
+          },
+          "expected_layer_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 5000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "All layer IDs from the last read, in any order. After access checks, changes to the readable set return 409 `stale_write` with `layers` or `dashboard_config`.",
+            "title": "Expected Layer Ids"
+          },
+          "expected_terrain_dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Confirm the DEM to clear. A different visible DEM returns 409.",
+            "title": "Expected Terrain Dataset Id"
           }
         },
         "title": "MapUpdate",
@@ -62403,7 +62433,7 @@
         ]
       },
       "get": {
-        "description": "Get a single map with its layers.",
+        "description": "Get a single map with its layers.\n\nFor owners and admins, the server remembers which layers it returned\nat this map timestamp so an older client can omit layers to delete them.",
         "operationId": "get_map_endpoint_maps__map_id__get",
         "parameters": [
           {
@@ -62698,7 +62728,7 @@
         ]
       },
       "put": {
-        "description": "Update a map's metadata and/or replace its layers.\n\nA ``layers`` list replaces the map's layers: every stored layer the caller\ncan read when the update runs and doesn't name is deleted, so one that\nbecame readable after the caller's last read goes too. Layers hidden from\nthe caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``\ndeletes only the layers it names.",
+        "description": "Update a map's metadata and/or replace its layers.\n\nResending a dataset you can no longer read returns 403. Otherwise\n``expected_layer_ids`` rejects a replacement or dashboard edit with 409\n``stale_write`` if the readable layers changed. With only\n``expected_updated_at``, an ambiguous omission returns 409, including\nafter an unversioned layer edit. Review a fresh read and retry with\nall its layer IDs, or name the layers to delete in ``removed`` in\n``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.",
         "operationId": "update_map_endpoint_maps__map_id__put",
         "parameters": [
           {

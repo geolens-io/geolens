@@ -106,6 +106,9 @@ def sync_detailed(
 
      Get a single map with its layers.
 
+    For owners and admins, the server remembers which layers it returned
+    at this map timestamp so an older client can omit layers to delete them.
+
     Args:
         map_id (UUID):
 
@@ -137,6 +140,9 @@ def sync(
 
      Get a single map with its layers.
 
+    For owners and admins, the server remembers which layers it returned
+    at this map timestamp so an older client can omit layers to delete them.
+
     Args:
         map_id (UUID):
 
@@ -162,6 +168,9 @@ async def asyncio_detailed(
     """Get a map
 
      Get a single map with its layers.
+
+    For owners and admins, the server remembers which layers it returned
+    at this map timestamp so an older client can omit layers to delete them.
 
     Args:
         map_id (UUID):
@@ -191,6 +200,9 @@ async def asyncio(
     """Get a map
 
      Get a single map with its layers.
+
+    For owners and admins, the server remembers which layers it returned
+    at this map timestamp so an older client can omit layers to delete them.
 
     Args:
         map_id (UUID):

@@ -1,6 +1,6 @@
 import type { FilterSpecification } from 'maplibre-gl';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createElement, type ReactNode } from 'react';
+import { Activity, createElement, useEffect, useState, type ReactNode } from 'react';
 import { dashboardReadableTypes } from '@/components/widgets/registry';
 import { MAP_COLORS } from '@/lib/map-colors';
 import {
@@ -13,16 +13,18 @@ import { renderHook as baseRenderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { renderHook } from '@/test/test-utils';
+import { render, renderHook } from '@/test/test-utils';
 import { buildLayerDiff, reconcileLayerDiffWithServer, useBuilderSave, shouldAutoCapture, __resetThumbnailDebounceForTests, type SavedMapFields } from '@/components/builder/hooks/use-builder-save';
 import { readMapCamera } from '@/components/builder/builder-camera';
 import { stampPersistedFolderGroupExpanded } from '@/components/builder/folder-groups';
+import { useAuthStore } from '@/stores/auth-store';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import type { MapLayerResponse, MapTerrainConfig } from '@/types/api';
 import { SAVED_LAYERS } from '@/test/fixtures/saved-layers';
 import { demChipGlyph } from '@/components/map/layer-icons';
 import { queryKeys } from '@/lib/query-keys';
 import { ApiError } from '@/api/client';
+import { useDismissMapWriteConflict } from '@/lib/builder/use-dismiss-map-write-conflict';
 import { adoptMapWriteVersion, forgetMapWriteVersion, resetMapWriteVersions, runMapWrite } from '@/lib/builder/map-write-version';
 
 /* ── Mocks ─────────────────────────────────────────── */
@@ -73,6 +75,7 @@ vi.mock('sonner', () => ({
     success: vi.fn(),
     error: vi.fn(),
     warning: vi.fn(),
+    dismiss: vi.fn(),
   },
 }));
 
@@ -837,6 +840,40 @@ describe('useBuilderSave', () => {
     expect(sent).toEqual(['2026-12-03T10:00:00Z', '2026-12-03T10:00:05Z']);
   });
 
+  it('does not add an already created layer again when saving after recovery', async () => {
+    const existing = makeLayer();
+    const created = makeLayer({ id: 'created', dataset_id: 'ds-new' });
+    const initial = makeSaveState({ localLayers: [existing] });
+    let ready = false;
+    let save!: ReturnType<typeof useBuilderSave>;
+    function Builder() {
+      const [added, setAdded] = useState(false);
+      // The layer hook registers completions on resume before the save hook runs.
+      useEffect(() => {
+        if (!ready) return;
+        initial.saveBaselineSyncRef.current.add(created);
+        setAdded(true);
+      }, []);
+      const result = useBuilderSave(added ? {
+        ...initial,
+        localLayers: [created, { ...existing, sort_order: 1 }],
+        hasUnsavedChanges: true,
+      } : initial);
+      useEffect(() => { save = result; });
+      return null;
+    }
+    const gate = (mode: 'visible' | 'hidden') => createElement(Activity, { mode, children: createElement(Builder) });
+    const { rerender } = render(gate('visible'));
+    rerender(gate('hidden'));
+    ready = true;
+    rerender(gate('visible'));
+    await act(async () => { await save.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync).toHaveBeenCalledOnce();
+    const { diff } = mockPatchMapLayersMutateAsync.mock.calls[0][0];
+    expect(diff.added ?? []).toEqual([]);
+    expect(diff.updated).toContainEqual({ id: existing.id, sort_order: 1 });
+  });
+
   it('uses layer PATCH for meaningful layer changes and saves metadata separately', async () => {
     const baseline = makeLayer({ paint: { 'fill-color': '#000000' } });
     let state = makeSaveState({ localLayers: [baseline] });
@@ -949,6 +986,21 @@ describe('useBuilderSave', () => {
     });
 
     expect(setHasUnsavedChanges).toHaveBeenCalledWith(false);
+  });
+
+  it('confirms the terrain source this visit showed when clearing a standalone DEM', async () => {
+    const state = makeSaveState({
+      terrainConfig: null,
+      savedFieldsRef: { current: { terrain_config: { enabled: true, source_dataset_id: 'dem-1', exaggeration: 1 } } },
+    });
+    const { result } = renderHook(() => useBuilderSave(state));
+
+    await act(async () => { await result.current.handleSave(); });
+
+    expect(mockUpdateMapMutateAsync.mock.calls[0][0].data).toMatchObject({
+      terrain_config: null,
+      expected_terrain_dataset_id: 'dem-1',
+    });
   });
 
   it('persists terrain config in metadata saves without forcing layer replacement', async () => {
@@ -1391,6 +1443,54 @@ describe('useBuilderSave', () => {
     expect(state.saveFence.settle).toHaveBeenCalledWith(state.mapId, { refetch: false });
     expect(state.setHasUnsavedChanges).not.toHaveBeenCalledWith(false);
     expect(result.current.saveStatus).toBe('failed');
+  });
+
+  describe('conflict notifications during an access check', () => {
+    afterEach(resetMapWriteVersions);
+
+    it.each(['resume', 'reopen', 'new session', 'reopen before response'])(
+      'only offers Reload to the originating visit (%s)',
+      async (outcome) => {
+        const { toast } = await import('sonner');
+        const state = makeSaveState({ hasUnsavedChanges: true });
+        let save!: ReturnType<typeof useBuilderSave>;
+        function Builder() {
+          useDismissMapWriteConflict(state.mapId);
+          const result = useBuilderSave(state);
+          useEffect(() => { save = result; });
+          return null;
+        }
+        const gate = (mode: 'visible' | 'hidden', key = 1) =>
+          createElement(Activity, { mode, children: createElement(Builder, { key }) });
+        let reject!: (error: ApiError) => void;
+        mockUpdateMapMutateAsync.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+        const { rerender } = render(gate('visible'));
+        let saving!: Promise<void>;
+        act(() => { saving = save.handleSave(); });
+        rerender(gate('hidden'));
+        if (outcome === 'reopen before response') rerender(gate('visible', 2));
+        await act(async () => {
+          reject(new ApiError('Conflict', 409, { code: 'stale_write' }));
+          await saving;
+        });
+        expect(toast.error).not.toHaveBeenCalled();
+
+        if (outcome === 'new session') useAuthStore.setState((s) => ({ sessionEpoch: s.sessionEpoch + 1 }));
+        rerender(gate('visible', outcome.startsWith('reopen') ? 2 : 1));
+        if (outcome !== 'resume') {
+          expect(toast.error).not.toHaveBeenCalled();
+          return;
+        }
+        expect(save.saveStatus).toBe('failed');
+        expect(toast.error).toHaveBeenCalledWith('toasts.saveConflictReload', expect.objectContaining({
+          id: 'map-write-conflict',
+          action: { label: 'Reload page', onClick: expect.any(Function) },
+        }));
+        rerender(gate('hidden'));
+        rerender(gate('visible'));
+        expect(toast.error).toHaveBeenCalledOnce();
+      },
+    );
   });
 
   it('keeps the draft from a detail fetch already in flight when a metadata save is refused', async () => {

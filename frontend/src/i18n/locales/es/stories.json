@@ -124,6 +124,7 @@
     "published": "Historia publicada",
     "discarded": "Borrador descartado",
     "saveFailed": "No se pudo guardar el borrador",
+    "publishedReadFailed": "Historia publicada. No se pudo actualizar el borrador. Vuelve a intentarlo para reanudar el guardado automático.",
     "publishFailed": "No se pudo publicar la historia",
     "discardFailed": "No se pudo descartar el borrador",
     "reloadFailed": "No se pudo cargar el borrador más reciente",

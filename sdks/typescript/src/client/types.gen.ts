@@ -10133,7 +10133,7 @@ export type MapUpdate = {
     /**
      * Layers
      *
-     * Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
+     * Replace layers (max 200, including hidden layers). Omitted readable layers are deleted. Naming an unreadable dataset returns 403. An ambiguous omission returns 409. Review a fresh read and send all its IDs in `expected_layer_ids` or use `removed` in PATCH /maps/{map_id}/layers.
      */
     layers?: Array<MapLayerInput> | null;
     /**
@@ -10154,6 +10154,18 @@ export type MapUpdate = {
      * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
      */
     expected_updated_at?: string | null;
+    /**
+     * Expected Layer Ids
+     *
+     * All layer IDs from the last read, in any order. After access checks, changes to the readable set return 409 `stale_write` with `layers` or `dashboard_config`.
+     */
+    expected_layer_ids?: Array<string> | null;
+    /**
+     * Expected Terrain Dataset Id
+     *
+     * Confirm the DEM to clear. A different visible DEM returns 409.
+     */
+    expected_terrain_dataset_id?: string | null;
 };
 
 /**

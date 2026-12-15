@@ -674,6 +674,12 @@ def _translate_again(
             ),
         ],
         "expected_updated_at": seen["updated_at"],
+        # Without it, a layer whose dataset was shared with the operator
+        # after the read above is neither resent nor kept hidden, so the
+        # save would delete it.
+        "expected_layer_ids": [
+            str(row.id) for row in getattr(found, "layers", None) or []
+        ],
     }
     skipped = sorted(set(matches) - set(readable))
     after = {
@@ -999,7 +1005,8 @@ def _write_fingerprint(
     sent = {
         key: value
         for key, value in update.items()
-        if key not in ("layers", "expected_updated_at") and value is not None
+        if key not in ("layers", "expected_updated_at", "expected_layer_ids")
+        and value is not None
     }
     sent.update(
         (key, value)
