@@ -1,5 +1,6 @@
 """Bounded inventory of the export cache, shared only within one process."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import islice
 
@@ -80,7 +81,13 @@ class Inventory:
         self.objects += 1
         return True
 
-    async def measure(self, prefix: str, size: int, cutoff: float) -> None:
+    async def measure(
+        self,
+        prefix: str,
+        size: int,
+        cutoff: float,
+        published_at: Callable[[float, float], float],
+    ) -> None:
         """Stop at either limit. A truncated scan never grants free space."""
         pages = 0
         has_expired = False
@@ -92,7 +99,7 @@ class Inventory:
                     parsed = parse_artifact_key(obj.key)
                     if parsed is not None:
                         self.remaining -= parsed[1]
-                        stamp = max(parsed[0], obj.last_modified.timestamp())
+                        stamp = published_at(obj.last_modified.timestamp(), parsed[0])
                         has_expired |= 0 < stamp < cutoff
                 if self.objects >= _MAX_OBJECTS or pages >= _MAX_PAGES:
                     self.capped = True

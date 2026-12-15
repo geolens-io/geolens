@@ -914,10 +914,7 @@ export function fitExportCanvas(
   fixedHeight: number,
   credits: string[],
 ): ExportLayout {
-  // Reserve space for lists before measuring, so a short first credit
-  // cannot crowd out all the others on a nearly full canvas.
   const creditLines = Math.min(64, Math.max(4, credits.length));
-  const minBand = credits.length ? 2 * BAND_GAP + creditLines * BAND_LINE_HEIGHT : 0;
   let fallback: ExportLayout | undefined;
   for (let scale = 1; scale > 0; scale *= 0.9) {
     const width = Math.floor(source.width * scale);
@@ -927,11 +924,15 @@ export function fitExportCanvas(
     const dpr = Math.max(1, pixelRatio * scale);
     const pad = 20 * dpr;
     const reserved = height + fixedHeight * dpr;
-    if (width > EXPORT_CANVAS_MAX_DIMENSION || reserved + minBand * dpr > exportCanvasHeightCeiling(width)) continue;
+    if (width > EXPORT_CANVAS_MAX_DIMENSION || reserved > exportCanvasHeightCeiling(width)) continue;
     const maxWidth = width - pad * 2;
     if (credits.length && maxWidth <= 0) break;
     const maxHeight = attributionBandHeightBudget(width, reserved);
+    const capacity = attributionBandLineCapacity(maxHeight, dpr);
+    if (credits.length && capacity < 1) continue;
     const attributionBand = measureAttributionBand(ctx, credits, { maxWidth, dpr, maxHeight });
+    // Reserve extra lines only on overflow, so a short first credit cannot crowd out the rest.
+    if (attributionBand.truncated && capacity < creditLines) continue;
     const layout = { width, height, dpr, reduced: scale < 1, pad, attributionBand };
     if (!attributionBand.markerOnly) return layout;
     // Keep the largest encodable image if no scale fits even one whole credit.
@@ -959,6 +960,7 @@ export function attributionBandLineCapacity(maxHeight: number, dpr: number): num
 
 interface MeasuredAttributionBand {
   markerOnly?: boolean;
+  truncated?: boolean;
   lines: string[];
   /** Already dpr-scaled: the caller draws with it directly. */
   fontPx: number;
@@ -1010,6 +1012,7 @@ export function measureAttributionBand(
 
   return {
     markerOnly,
+    truncated: fitted.lines.length > capacity,
     lines,
     fontPx: fitted.fontPx,
     height: Math.round(

@@ -322,7 +322,8 @@ describe('streamed file exports', () => {
     const response = streamingResponse(['parks']);
     mockFetch.mockResolvedValueOnce(response);
     const transfer = new AbortController();
-    const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal);
+    const onCommit = vi.fn();
+    const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal, onCommit);
 
     await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
     if (action === 'cancel') transfer.abort();
@@ -331,9 +332,33 @@ describe('streamed file exports', () => {
 
     await expect(done).rejects.toMatchObject({ name: 'AbortError' });
     expect(abort).toHaveBeenCalledOnce();
+    expect(onCommit).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
     expect(writable.locked).toBe(false);
     expect(response.body?.locked).toBe(false);
+  });
+
+  it.each(['cancel', 'sign-in'])('ignores %s while the file is closing', async (action) => {
+    let finishClose!: () => void;
+    const close = vi.fn(() => new Promise<void>((resolve) => { finishClose = resolve; }));
+    const abort = vi.fn();
+    const writable = new WritableStream({ close, abort });
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable: async () => writable }));
+    mockFetch.mockResolvedValueOnce(streamingResponse(['parks']));
+    const transfer = new AbortController();
+    const onCommit = vi.fn();
+    const done = downloadExport('ds-1', 'csv', 'parks.csv', transfer.signal, onCommit);
+
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    if (action === 'cancel') transfer.abort();
+    else useAuthStore.getState().setAuth('replacement', 'r2', 900, null);
+    finishClose();
+    await done;
+
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(onCommit).toHaveBeenCalledBefore(close);
+    expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(false);
+    expect(abort).not.toHaveBeenCalled();
   });
 
   it.each(['cancel', 'logout', 'finish'])('writes chunks before the response ends, then handles %s', async (action) => {

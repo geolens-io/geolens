@@ -217,6 +217,7 @@
     "kml": "KML",
     "kmz": "KMZ",
     "downloading": "Téléchargement en cours…",
+    "savingFile": "Enregistrement du fichier…",
     "cancelDownload": "Annuler le téléchargement",
     "duckdbHint": "Interroger avec DuckDB",
     "failed": "Échec de l'exportation"

@@ -158,13 +158,29 @@ async def test_expiry_in_capped_inventory_does_not_renew_sweep_allowance(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("count,admitted", [(1, True), (20, False)])
-async def test_byte_exhaustion_reclaims_only_a_small_listing(
-    monkeypatch, count, admitted
+@pytest.mark.parametrize(
+    "count,built_offset,modified_offset,admitted",
+    [
+        (1, -1, -1, True),
+        (20, -1, -1, False),
+        (1, -601, 3600, True),
+        (1, 3600, -601, True),
+        (1, -600, 3600, False),
+        (1, 3600, -600, False),
+    ],
+)
+async def test_byte_exhaustion_reclaims_only_a_small_expired_listing(
+    monkeypatch, count, built_offset, modified_offset, admitted
 ):
+    now = 1_800_000_000
+    monkeypatch.setattr(
+        cache, "time", SimpleNamespace(time=lambda: now, monotonic=time.monotonic)
+    )
+    cutoff = now - cache._SWEEP_AGE_SECONDS
+    built_at = cutoff + built_offset
+    modified = datetime.fromtimestamp(cutoff + modified_offset, UTC)
     entries = {
-        f"export-cache/1-128-abc-{i}.bin": datetime.fromtimestamp(1, UTC)
-        for i in range(count)
+        f"export-cache/{built_at}-128-abc-{i}.bin": modified for i in range(count)
     }
     pages = 0
 

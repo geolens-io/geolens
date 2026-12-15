@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Download } from 'lucide-react';
@@ -23,23 +24,39 @@ export function DatasetDownloadMenu({ datasetId, datasetName, geometryType }: Da
   const { t } = useTranslation('dataset');
 
   const active = useRef<AbortController | null>(null);
-  const [pending, setPending] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const [phase, setPhase] = useState<'idle' | 'downloading' | 'committing'>('idle');
+  const pending = phase !== 'idle';
+  const status = phase === 'committing' ? t('export.savingFile') : t('export.downloading');
 
-  useEffect(() => () => active.current?.abort(), [datasetId]);
+  useEffect(() => () => {
+    restoreFocus.current = false;
+    active.current?.abort();
+  }, [datasetId]);
+
+  useEffect(() => {
+    if (pending || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (document.activeElement === document.body) trigger.current?.focus();
+  }, [pending]);
 
   const handleSelect = async (format: ExportFormat) => {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setPending(true);
+    setPhase('downloading');
     try {
-      await downloadExport(datasetId, format, exportFilename(datasetName, format), controller.signal);
+      await downloadExport(datasetId, format, exportFilename(datasetName, format), controller.signal, () => {
+        // Remove Cancel before the browser starts the irreversible close.
+        flushSync(() => setPhase('committing'));
+      });
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       toast.error(err instanceof Error && !(err instanceof DOMException) && err.message ? err.message : t('export.failed'));
     } finally {
       active.current = null;
-      setPending(false);
+      setPhase('idle');
     }
   };
 
@@ -47,9 +64,9 @@ export function DatasetDownloadMenu({ datasetId, datasetName, geometryType }: Da
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild disabled={pending}>
-          <Button type="button" variant="outline" size="sm" data-testid="dataset-header-download">
+          <Button ref={trigger} type="button" variant="outline" size="sm" data-testid="dataset-header-download">
             <Download className="h-4 w-4" />
-            {pending ? t('export.downloading') : t('actions.download')}
+            {pending ? status : t('actions.download')}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -63,9 +80,18 @@ export function DatasetDownloadMenu({ datasetId, datasetName, geometryType }: Da
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      <span role="status" className="sr-only">{pending && t('export.downloading')}</span>
-      {pending && (
-        <Button type="button" variant="outline" size="sm" onClick={() => active.current?.abort()}>
+      <span role="status" className="sr-only">{pending && status}</span>
+      {phase === 'downloading' && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={(event) => {
+            restoreFocus.current = event.currentTarget === document.activeElement;
+            active.current?.abort();
+          }}
+          onBlur={() => { restoreFocus.current = false; }}
+        >
           {t('export.cancelDownload')}
         </Button>
       )}

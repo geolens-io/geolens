@@ -151,11 +151,13 @@ async function downloadResponse(url: string, signal?: AbortSignal): Promise<Resp
 
 type SavePicker = (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
 
+/** Streamed exports accept cancellation until onCommit, just before close starts. */
 export async function downloadExport(
   id: string,
   format: string,
   filename: string,
   signal?: AbortSignal,
+  onCommit?: () => void,
 ): Promise<void> {
   signal?.throwIfAborted();
   // The picker can outlive a sign-in, and the response body can outlive
@@ -167,15 +169,28 @@ export async function downloadExport(
   const unsubscribe = useAuthStore.subscribe((state) => {
     if (state.sessionEpoch !== epoch) transfer.abort();
   });
+  let writable: FileSystemWritableFileStream | void;
   try {
-    await saveExport(getExportUrl(id, format), filename, transfer.signal);
+    writable = await writeExport(getExportUrl(id, format), filename, transfer.signal);
+    if (!writable) return;
+    // Once the response ends, pipeTo can ignore an abort while the last write drains.
+    if (transfer.signal.aborted) {
+      await writable.abort(transfer.signal.reason);
+      throw transfer.signal.reason;
+    }
   } finally {
     unsubscribe();
     signal?.removeEventListener('abort', cancel);
   }
+  onCommit?.();
+  await writable.close();
 }
 
-async function saveExport(url: string, filename: string, signal: AbortSignal): Promise<void> {
+async function writeExport(
+  url: string,
+  filename: string,
+  signal: AbortSignal,
+): Promise<FileSystemWritableFileStream | void> {
   const browser = window as Window & { showSaveFilePicker?: SavePicker };
   if (!browser.showSaveFilePicker) return authenticatedDownload(url, filename, signal);
 
@@ -205,14 +220,8 @@ async function saveExport(url: string, filename: string, signal: AbortSignal): P
     });
     throw error;
   }
-  // Once the response ends, pipeTo can ignore an abort while the last
-  // write drains. Check again before close commits the file.
   await response.body.pipeTo(writable, { signal, preventClose: true });
-  if (signal.aborted) {
-    await writable.abort(signal.reason);
-    throw signal.reason;
-  }
-  await writable.close();
+  return writable;
 }
 
 /**
