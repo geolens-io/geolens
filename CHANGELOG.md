@@ -51,6 +51,27 @@ and releases use semantic versioning.
 - Importing 2D WGS84 points uses less PostgreSQL storage and writes less to
   the transaction log. Multi-layer S3 imports can now copy a verified upload
   within the bucket for each dataset's original, saving a worker upload per layer.
+- The installer gives the API and worker a dedicated database login on new
+  prebuilt installs with the stock bundled database. Existing installs keep
+  their login. See the [adoption steps](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+- Separate Prometheus alerts report audit table and extension failures.
+  [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
+  reconcile a partial prune and handle fallback logs.
+- The dataset download menu lets you cancel an export. Browsers with a file
+  picker that supports streaming write the download directly to the chosen file.
+- Fresh cached exports remain available when all export slots are busy.
+  GET and HEAD requests for missing or expired exports return 429 with
+  `Retry-After` before counting rows or planning a GeoParquet export.
+  Each inventory scan stops at 1,000 objects or eight storage pages.
+  A small, full cache can trigger cleanup and another scan. Larger caches
+  use a limited allowance from the last full cleanup.
+- Tile cache hit and miss counters now group lookups by `provider` instead of
+  `table_name`. [Update custom queries](UPGRADING.md#upgrade) before rollout.
+  Grafana shows the actual error and hit ratios even below one request per
+  second. An idle API process can no longer hide another process's database
+  pool overflow.
+- Two indexes let the refresh metrics collector read the last hour of claims
+  and completions without scanning months of history.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission
@@ -91,13 +112,27 @@ and releases use semantic versioning.
   Duplicate errors now name all four matching fields, including the URL.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
+- Restoring a database with `scripts/restore.sh` isolates its cached tiles and
+  downloads from earlier edits, even when the same version numbers recur.
+  For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage),
+  use `--keep-stopped` to keep workers from processing pending deletions
+  before you restore the files.
+- The worker retries storage cleanup if a dataset deletion commits and the
+  API exits or the object store fails.
 - A missing or emptied staging volume can no longer displace the last backup
-  with files. Backups also fail if the archive lacks a local file the catalog
-  references. They keep the remaining files in a partial archive for
+  with files, even if cached downloads remain. Backups also fail if the
+  archive lacks a local file the catalog references. They keep the remaining
+  files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Dev stack checks start faster with long `.env` files, especially on macOS.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
+- Under `umask 077`, fresh installs and prebuilt upgrades now give containers
+  read access to the release files they mount. See
+  [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
+- API key descriptions now list the read-only POST routes and explain how
+  a publish key can update a map through a version 2 manifest. Permissions
+  are unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
   stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
@@ -112,7 +147,44 @@ and releases use semantic versioning.
   images passed the production smoke test. A retry can no longer replace
   numbered image tags after an interrupted release or move stable aliases
   backward.
+- `PUT /api/maps/{id}` accepts `expected_layer_ids` from the last map read.
+  Resending a layer whose dataset you can no longer read returns 403. If
+  access checks pass and the readable layers have changed, a layer or
+  dashboard replacement with these IDs returns 409 `stale_write`. The builder
+  sends the IDs for dashboard edits and ArcGIS migration sends them on updates.
+- When a concurrent edit prevents GeoLens from recording which layers or
+  terrain an editor saw, `GET /api/maps/{id}` returns 409
+  `catalog_lock_conflict`. Retry the read. Reopening an unchanged view
+  skips this write.
+- Older clients can still remove visible layers and widgets with only
+  `expected_updated_at`. GeoLens remembers which layers and terrain source
+  it showed each editor at that map timestamp. Send `expected_updated_at`
+  when adding or removing layers or setting sharing groups to carry that
+  information forward. Without it, only a newly added layer counts as seen,
+  even if the group list stays the same or a bulk delete finds no matches.
+  If a later save could remove something the draft never showed, it returns
+  409. Review the map detail response and send all its layer IDs in
+  `expected_layer_ids`. A map list shows when a map changed but cannot
+  tell you which layers a draft contains.
+  To confirm a terrain removal, send its `source_dataset_id` in
+  `expected_terrain_dataset_id`, as the builder does. A layer list alone
+  cannot confirm a standalone terrain source. Hidden layers keep their
+  widgets and terrain binding. Unconditional saves still work.
+- MapLibre style imports now insert layers in one batch. Shared maps read
+  map settings once and leave private builder notes out of the query.
+- After a temporary access check failure, the map builder keeps unsaved edits
+  hidden until it confirms you can still edit the map.
+- Saving a dashboard twice in quick succession now stores a panel moved back
+  to its original position, even if the first refresh is still pending.
+- If a story publishes but its draft fails to refresh, the editor confirms
+  publication and lets you retry the refresh without publishing again.
 
+- OGC Records identifies Shapefile downloads as `application/zip`. Tables
+  list CSV as their only bulk download. OGC API Features still serves table
+  rows as GeoJSON.
+  Existing download URLs and format parameters still work.
+- The map builder reduces oversized PNGs to fit the legend and source credits
+  and tells you when it reduced the image.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
