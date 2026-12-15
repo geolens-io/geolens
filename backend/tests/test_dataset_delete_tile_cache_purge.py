@@ -32,6 +32,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.platform.cache import provider as cache_provider
 from app.platform.cache.tile_cache import TileCacheProvider
@@ -81,14 +83,12 @@ async def _seed(provider: TileCacheProvider, table: str) -> None:
 async def _run_delete(dataset: MagicMock) -> str:
     from app.modules.catalog.datasets.domain.service import delete_dataset
 
-    session = AsyncMock()
-    # AsyncSession.add is synchronous — leaving it an AsyncMock makes
-    # delete_dataset's retired-name write (#1443) leak an un-awaited
-    # coroutine instead of recording anything.
-    session.add = MagicMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.sync_session = Session()
+    session.info = session.sync_session.info
     no_dependents = MagicMock()
     no_dependents.all.return_value = []
-    session.execute = AsyncMock(return_value=no_dependents)
+    session.execute.return_value = no_dependents
 
     with (
         patch(

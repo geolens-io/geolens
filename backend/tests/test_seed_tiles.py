@@ -175,15 +175,21 @@ class TestMainOutput:
 
         secret = uuid.uuid4().hex
         url = f"redis://seeder:{secret}@cache.internal:6379/0"
+        prefix = "geolens:12345:"
         pool = MagicMock()
         pool.fetch = AsyncMock(return_value=[])
+        cache_factory = MagicMock()
         monkeypatch.setattr(settings, "redis_url", url)
         monkeypatch.setattr(
             "app.processing.tiles.pool.init_tile_pool", AsyncMock(return_value=pool)
         )
         monkeypatch.setattr("app.processing.tiles.pool.close_tile_pool", AsyncMock())
         monkeypatch.setattr(
-            "app.platform.cache.tile_cache.TileCacheProvider", MagicMock()
+            "app.platform.cache.provider.shared_cache_prefix",
+            AsyncMock(return_value=prefix),
+        )
+        monkeypatch.setattr(
+            "app.platform.cache.tile_cache.TileCacheProvider", cache_factory
         )
         monkeypatch.setattr(sys, "argv", ["seed_tiles.py", "--dry-run"])
 
@@ -193,3 +199,4 @@ class TestMainOutput:
         assert "Redis cache ready" in out.out
         assert secret not in out.out + out.err
         assert "cache.internal" not in out.out + out.err
+        cache_factory.assert_called_once_with(url=url, prefix=prefix)

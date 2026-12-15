@@ -335,6 +335,35 @@ async def _registered_tenant_ids_for_recovery() -> list[str]:
         return [str(tenant_id) for tenant_id in result.scalars()]
 
 
+async def run_storage_cleanup() -> None:
+    """Run on startup and every minute, independent of queue progress."""
+    from app.core.db.tenant_session import tenant_job_context
+    from app.core.tenancy import is_multi_tenant
+    from app.platform.jobs.deleted_storage import sweep_deleted_storage
+
+    while True:
+        try:
+            tenants = (
+                await _registered_tenant_ids_for_recovery()
+                if is_multi_tenant()
+                else [None]
+            )
+            for tenant in tenants:
+                try:
+                    with tenant_job_context(tenant):
+                        await sweep_deleted_storage()
+                except Exception as exc:  # broad: isolate failures to this tenant
+                    log.warning(
+                        "dataset_storage_cleanup_sweep_failed",
+                        error_type=type(exc).__name__,
+                    )
+        except Exception as exc:  # broad: a registry outage must not stop future passes
+            log.warning(
+                "dataset_storage_cleanup_registry_failed", error_type=type(exc).__name__
+            )
+        await asyncio.sleep(60)
+
+
 async def recover_stale_jobs() -> None:
     """Recover stale jobs once globally or once per hosted tenant.
 
@@ -621,6 +650,7 @@ async def main() -> None:
     # startup sweep could cross tenants.
     await recover_stale_jobs()
 
+    storage_cleanup_task = asyncio.create_task(run_storage_cleanup())
     health_task = asyncio.create_task(run_health_server())
     metrics_task = asyncio.create_task(update_job_metrics())
 
@@ -720,6 +750,7 @@ async def main() -> None:
         pool_metrics_task.cancel()
         credential_renewal_task.cancel()
         log_level_task.cancel()
+        storage_cleanup_task.cancel()
         health_task.cancel()
         try:
             await asyncio.gather(
@@ -728,6 +759,7 @@ async def main() -> None:
                 pool_metrics_task,
                 credential_renewal_task,
                 log_level_task,
+                storage_cleanup_task,
                 health_task,
                 return_exceptions=True,
             )

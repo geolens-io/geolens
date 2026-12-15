@@ -647,14 +647,7 @@ _reaps_in_flight: set[asyncio.Task] = set()
 
 
 async def _reap_after_commit(*deletions) -> None:
-    """Remove deleted datasets' objects, once their rows are gone for good.
-
-    Runs after the commit because it's irreversible and the delete's FK
-    cascades can still lose a lock race. A failure orphans objects and
-    can't resurrect a dataset, so it's logged rather than raised. The reap
-    runs in its own shielded task, so cancelling the request doesn't stop
-    it; a worker that dies mid-reap still leaves the rest behind.
-    """
+    """Try immediately. The worker retries if the process exits or storage fails."""
     task = asyncio.create_task(_reap(deletions))
     _reaps_in_flight.add(task)
     task.add_done_callback(_reaps_in_flight.discard)
@@ -662,18 +655,16 @@ async def _reap_after_commit(*deletions) -> None:
 
 
 async def _reap(deletions) -> None:
-    from app.modules.catalog.datasets.domain.service import reap_managed_storage
+    from app.platform.jobs.deleted_storage import reap_dataset_storage
 
     for deletion in deletions:
         try:
-            await reap_managed_storage(
-                list(deletion.storage_prefixes), deletion.tenant_id
-            )
-        except Exception:  # broad: the rows are already gone, so no failure here can be raised at a caller that could act on it
-            logger.exception(
-                "Dataset rows are deleted but their storage was not reaped",
-                table_name=deletion.table_name,
-                prefixes=list(deletion.storage_prefixes),
+            await reap_dataset_storage(deletion.dataset_id)
+        except (
+            Exception
+        ) as exc:  # broad: the delete has committed and the worker will retry
+            logger.warning(
+                "dataset_storage_cleanup_failed", error_type=type(exc).__name__
             )
 
 

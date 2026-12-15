@@ -825,6 +825,15 @@ of `story_group_grants` turns restricted stories private, and the downgrade of
 
 ## Backups and disaster recovery
 
+Migration 0116 adds pending dataset cleanup and a deployment cache namespace.
+Start the upgraded worker to retry interrupted deletions. Before downgrading
+past 0116, let the worker drain `catalog.dataset_storage_cleanup` or the
+downgrade will discard pending retries. After a manual database restore,
+[rotate the cache namespace](RUNBOOK.md#rotate-the-cache-namespace-after-a-manual-restore)
+before restarting the API and workers. For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage)
+with bundled Postgres, run `scripts/restore.sh --keep-stopped <dump-file>`
+and restore the files before starting either service.
+
 The `backup` service runs by default. The
 [Backups & Restore guide](https://docs.getgeolens.com/guides/admin/backups/)
 covers its settings, retention, offsite upload and routine restores.

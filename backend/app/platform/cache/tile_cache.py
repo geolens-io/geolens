@@ -16,9 +16,9 @@ bounds cardinality by collapsing anything not matching the documented
 The ``table`` argument is the tile router's composite segment
 (tenant id, dataset id, cluster params) and never matches ``_safe_label``'s
 shape, so readers pass the bare table name separately as ``label``.
-Invalidation still works: the dataset id sits AFTER the table segment, so
-``tile:{table}:*`` still matches every key for a table regardless of which
-dataset wrote it.
+Inside the deployment namespace the dataset id follows the table segment,
+so a table purge reaches every dataset version and leaves other deployments
+alone.
 """
 
 import re
@@ -92,11 +92,14 @@ def _generation_key(table: str) -> str:
 class TileCacheProvider:
     """Binary tile cache backed by Redis.
 
-    Cache key format: ``tile:{table}:{z}:{x}:{y}``, where ``table`` is the
-    composite table segment the tile router builds — see the module docstring.
+    The deployment prefix precedes ``tile:{table}:{z}:{x}:{y}``. The tile
+    router builds the composite table segment.
     """
 
-    def __init__(self, url: str) -> None:
+    _prefix = ""
+
+    def __init__(self, url: str, *, prefix: str = "") -> None:
+        self._prefix = prefix
         self._client = redis_async.from_url(
             url, decode_responses=False, protocol=REDIS_PROTOCOL
         )
@@ -121,7 +124,7 @@ class TileCacheProvider:
         suffix = f":{cols_key}" if cols_key else ""
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
         try:
-            data = await self._client.get(key)
+            data = await self._client.get(self._prefix + key)
         except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache miss is non-fatal
             logger.warning("tile_cache_get_failed", key=key, exc_info=True)
             data = None
@@ -146,7 +149,7 @@ class TileCacheProvider:
         suffix = f":{cols_key}" if cols_key else ""
         key = f"tile:{table}:{z}:{x}:{y}{suffix}"
         try:
-            await self._client.set(key, data, ex=ttl)
+            await self._client.set(self._prefix + key, data, ex=ttl)
         except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; cache write is non-fatal
             logger.warning("tile_cache_set_failed", key=key, exc_info=True)
 
@@ -157,7 +160,7 @@ class TileCacheProvider:
         """
         key = _generation_key(table)
         try:
-            token = await self._client.get(key)
+            token = await self._client.get(self._prefix + key)
             return "" if token is None else token.decode("ascii")
         except Exception:  # broad: redis client surfaces pool/timeout/io errors as varied types; an unreadable generation is reported, not raised
             logger.warning("tile_cache_generation_get_failed", key=key, exc_info=True)
@@ -180,7 +183,9 @@ class TileCacheProvider:
         rolled = True
         try:
             await self._client.set(
-                _generation_key(table), uuid.uuid4().hex, ex=_GENERATION_TTL_SECONDS
+                self._prefix + _generation_key(table),
+                uuid.uuid4().hex,
+                ex=_GENERATION_TTL_SECONDS,
             )
         except Exception:  # broad: redis client surfaces pool/timeout/io/OOM errors as varied types; the byte purge below still runs
             logger.warning(
@@ -192,7 +197,7 @@ class TileCacheProvider:
             cursor = 0
             while True:
                 cursor, keys = await self._client.scan(
-                    cursor=cursor, match=pattern, count=500
+                    cursor=cursor, match=self._prefix + pattern, count=500
                 )
                 if keys:
                     await self._client.delete(*keys)

@@ -539,6 +539,14 @@ import gzip, os, re, sqlite3, sys, tarfile
 
 external = os.environ.get("STORAGE_PROVIDER") in ("s3", "azure")
 
+uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+# Match the entire key from processing/export/artifact_cache.py. Other files
+# under export-cache/ can be operator-owned manifest sources.
+cached_export = re.compile(
+    rf"export-cache/(?:shared|{uuid})/{uuid}/"
+    r"[0-9a-f]{20}/[0-9a-f]{20}/[0-9]+-[0-9]+-[0-9a-f]{64}-[0-9a-f]{12}\.bin"
+)
+
 def scratch(path):
     # Operators can keep local manifest sources on any provider. Only
     # exclude generated names, even when the catalog has no local keys.
@@ -548,9 +556,12 @@ def scratch(path):
         if re.fullmatch(r"pointcloud-probe-[a-z0-9_]{8}\.laz|tileset-probe-[a-z0-9_]{8}\.zip", path):
             return True
         # Upload names from local_staging_reconcile.py.
-        if re.fullmatch(r"(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-                        r"|manifest_[0-9a-f]{32})_[^/]+", path):
+        if re.fullmatch(rf"(?:{uuid}|manifest_[0-9a-f]{{32}})_[^/]+", path):
             return True
+    if (cached_export.fullmatch(path)
+            or re.fullmatch(r"\.geolens-write-probe-[0-9a-f]{32}", path)
+            or re.fullmatch(r"geolens-tds-[a-z0-9_]{8}/freetds\.conf", path)):
+        return True
     # The reserved paths swept by app/core/runtime/staging.py.
     return (path.startswith("exports/")
             or re.search(r"\.[0-9a-f]{32}\.tmp$", path)

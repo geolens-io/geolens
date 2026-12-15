@@ -90,9 +90,17 @@ and releases use semantic versioning.
   Duplicate errors now name all four matching fields, including the URL.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
+- Restoring a database with `scripts/restore.sh` isolates its cached tiles and
+  downloads from earlier edits, even when the same version numbers recur.
+  For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage),
+  use `--keep-stopped` to keep workers from processing pending deletions
+  before you restore the files.
+- The worker retries storage cleanup if a dataset deletion commits and the
+  API exits or the object store fails.
 - A missing or emptied staging volume can no longer displace the last backup
-  with files. Backups also fail if the archive lacks a local file the catalog
-  references. They keep the remaining files in a partial archive for
+  with files, even if cached downloads remain. Backups also fail if the
+  archive lacks a local file the catalog references. They keep the remaining
+  files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Dev stack checks start faster with long `.env` files, especially on macOS.
 - Prometheus alerts when all worker targets disappear from discovery for two

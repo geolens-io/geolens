@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator, BinaryIO
@@ -28,7 +29,7 @@ class LocalStorageProvider:
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
-    def _resolve_contained(self, key: str) -> Path:
+    def _resolve_contained(self, key: str, *, follow_symlinks: bool = True) -> Path:
         """Return the resolved path for *key*, asserting it stays inside base_dir.
 
         Rejects absolute keys, null bytes, and path-traversal that escapes
@@ -49,6 +50,8 @@ class LocalStorageProvider:
                 f"Storage key {key!r} escapes base directory "
                 f"({resolved_base}): resolved to {candidate}"
             )
+        if not follow_symlinks and candidate != resolved_base / key:
+            raise ValueError("Storage cleanup cannot follow a symlink")
         return candidate
 
     async def put(self, key: str, data: BinaryIO | bytes) -> str:
@@ -204,8 +207,27 @@ class LocalStorageProvider:
         pruning here would race a concurrent writer's mkdir/open. Pruning belongs
         to the subsystem that owns the prefix — see ``prune_empty_dirs``.
         """
-        path = self._resolve_contained(key)
-        await asyncio.to_thread(path.unlink, True)  # missing_ok=True
+        base = self.base_dir.resolve()
+        path = self._resolve_contained(key, follow_symlinks=False).relative_to(base)
+        if not path.name:
+            raise ValueError("Storage deletion requires an object key")
+
+        def _unlink() -> None:
+            # A directory can be swapped for a link between listing and deletion.
+            # Pin each parent before descending. unlink itself never follows a link.
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            with ExitStack() as stack:
+                parent = os.open(base, flags)
+                stack.callback(os.close, parent)
+                for part in path.parts[:-1]:
+                    parent = os.open(part, flags, dir_fd=parent)
+                    stack.callback(os.close, parent)
+                os.unlink(path.name, dir_fd=parent)
+
+        try:
+            await asyncio.to_thread(_unlink)
+        except FileNotFoundError:
+            pass
 
     async def prune_empty_dirs(self, prefix: str) -> int:
         """Remove empty directories under ``prefix``. Returns how many went.
@@ -303,7 +325,7 @@ class LocalStorageProvider:
                         e.name + "/" if e.is_dir(follow_symlinks=False) else e.name
                     ),
                 )
-        except (FileNotFoundError, NotADirectoryError, PermissionError):
+        except FileNotFoundError:
             return
         for entry in ordered:
             path = Path(entry.path)
@@ -358,7 +380,7 @@ class LocalStorageProvider:
         service-side paging to mirror. The walk is lazy, so stopping after
         one page doesn't pay for the rest of the tree.
         """
-        resolved_prefix = self._resolve_contained(prefix)
+        resolved_prefix = self._resolve_contained(prefix, follow_symlinks=False)
         resolved_base = self.base_dir.resolve()
         walker = self._keys_in_order(
             prefix, resolved_prefix, resolved_base, start_after
@@ -368,10 +390,9 @@ class LocalStorageProvider:
             page: list[StoredObject] = []
             for path, key in walker:
                 try:
-                    mtime = path.stat().st_mtime
-                except OSError:
-                    # Deleted between walk and stat; an undatable entry must
-                    # never reach the caller.
+                    mtime = path.stat(follow_symlinks=False).st_mtime
+                except FileNotFoundError:
+                    # Only a concurrent removal can count as cleanup success.
                     continue
                 page.append(
                     StoredObject(

@@ -2258,6 +2258,46 @@ DATE
     external_seed_case s3 tmp-parcels.geojson
     external_seed_case azure pointcloud-probe-city.laz
 
+    cache_loss_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/cache" REMOTE="$REMOTE/cache"
+        local -x STAGING_DIR="$WORKDIR/cache-objects-$BACKUP_S3_ENABLED" NOW=20261206_180000
+        local tier="$BACKUP_DIR/daily" good="$NOW" legacy=20261206_190000
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        local id=00000000-0000-4000-8000-000000000001
+        local dir="export-cache/shared/$id/0123456789abcdef0123/abcdef0123456789abcd"
+        local key="$dir/1796574000-5-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-123456789abc.bin"
+        mkdir -p "$BACKUP_DIR" "$STAGING_DIR/$dir"
+        printf seed > "$STAGING_DIR/$dir/parcels.bin"
+        cycle --run-backup || fail "operator file under export-cache blocked a backup"
+        rm "$STAGING_DIR/$dir/parcels.bin"
+        printf cache > "$STAGING_DIR/$key"
+
+        # Simulate a newer cache-only set without a marker pinning the real seed.
+        echo "$legacy" > "$BACKUP_DIR/.last-good-dump"
+        cp "$tier/${LOSS_DB}_$good.dump" "$tier/${LOSS_DB}_$legacy.dump"
+        cp "$tier/globals-$good.sql" "$tier/globals-$legacy.sql"
+        tar czf "$tier/staging-$legacy.tar.gz" -C "$STAGING_DIR" .
+        NOW=20261213_020000
+        if cycle --run-backup; then fail "cached export hid the loss of a local seed"; fi
+        grep -q 'expected staging files are missing' "$BACKUP_DIR/log" || fail "seed loss was not detected"
+        [ "$(tar xOzf "$tier/staging-$good.tar.gz" "./$dir/parcels.bin")" = seed ] \
+            || fail "a cache-only archive displaced the last local seed"
+
+        touch "$BACKUP_DIR/.allow-empty-staging"
+        mkdir -p "$STAGING_DIR/geolens-tds-abc12_34"
+        touch "$STAGING_DIR/geolens-tds-abc12_34/freetds.conf" \
+            "$STAGING_DIR/.geolens-write-probe-0123456789abcdef0123456789abcdef"
+        NOW=20261213_030000
+        cycle --run-backup || fail "acknowledged cache-only staging failed"
+        [ -e "$BACKUP_DIR/.allow-empty-staging" ] || fail "cached export cleared the acknowledgment"
+        loss_db_sql "CREATE TABLE catalog.story_assets (storage_key text); INSERT INTO catalog.story_assets VALUES ('$key');"
+        NOW=20261213_040000
+        cycle --run-backup || fail "cataloged file under export-cache blocked a backup"
+        [ -s "$tier/staging-$NOW.tar.gz" ] || fail "cataloged file mistaken for a cached export"
+        loss_db_sql 'DROP TABLE catalog.story_assets'
+    }
+    cache_loss_case
+
     NOW=20261213_020000
     mkdir -p "$STAGING_DIR/assets"
     printf 'durable' > "$STAGING_DIR/assets/photo"

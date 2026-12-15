@@ -356,6 +356,7 @@ async def main() -> None:
     from app.processing.tiles.cache_key import effective_tile_ttl
     from app.core.tenancy import is_multi_tenant
     from app.processing.tiles.pool import close_tile_pool, init_tile_pool
+    from app.platform.cache.provider import shared_cache_prefix
     from app.platform.cache.tile_cache import TileCacheProvider
 
     if is_multi_tenant():
@@ -377,7 +378,9 @@ async def main() -> None:
     print("Initializing tile pool...")
     pool = await init_tile_pool()
 
-    cache = TileCacheProvider(url=settings.redis_url)
+    cache = TileCacheProvider(
+        url=settings.redis_url, prefix=await shared_cache_prefix()
+    )
     print("Redis cache ready.")
 
     # Query datasets

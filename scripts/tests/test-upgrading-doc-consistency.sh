@@ -40,7 +40,7 @@ grep -q './scripts/upgrade.sh' "$DOC" \
   && ok "doc presents ./scripts/upgrade.sh as the primary path" \
   || bad "doc does not present ./scripts/upgrade.sh"
 
-# restore.sh takes exactly one arg: <backup-file>. The doc must invoke it that way.
+# A database-only rollback uses the single-argument form of restore.sh.
 grep -Fqx '"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"' "$DOC" \
   && ok "doc invokes restore.sh with a dump-file argument" \
   || bad "doc does not show restore.sh <backup-file> usage"

@@ -72,8 +72,9 @@ caveats below.
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
 a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
-Empty directories, temporary exports and known scratch files alone do not
-require an archive. On S3 and Azure installations, backups still include local
+Empty directories, cached downloads and temporary files alone do not require
+an archive. A cached download cannot replace the last backup of your source
+files. On S3 and Azure installations, backups still include local
 manifest sources such as `seeds/parcels.geojson`. Keep these in a dedicated
 subdirectory so their names cannot collide with temporary uploads or probes
 in the staging root. Those temporary files can disappear between backups
@@ -654,6 +655,10 @@ script can restart workers without pausing row retention after a logical
 restore. For dumps that include migration 0114, this can delete rows from
 a different table that inherited the saved table identifier.
 
+For a database-only restore, use the command below. If you also need to
+restore files, follow the [full restore procedure](#step-by-step-full-restore-db--object-storage)
+and pass `--keep-stopped` from the start.
+
 ```bash
 ./scripts/restore.sh <dump-file>
 ```
@@ -684,6 +689,11 @@ a different table that inherited the saved table identifier.
    and `ALTER DATABASE` and `ALTER ROLE ... IN DATABASE` settings. Then it
    creates the required extensions and schemas there.
 5. Runs `pg_restore --clean --if-exists --no-owner` into that new database.
+   It assigns the restored database a fresh cache namespace. Redis and Valkey
+   keep unrelated keys, and old entries expire normally. If rotation fails,
+   the script stops before the swap. Dumps without the cache table get a
+   namespace when you migrate them. AI request slots and health alert claims
+   keep their existing Redis keys so replicas share them during an upgrade.
    For dumps that include migration 0114, it pauses row retention there
    before the swap. A logical restore can assign a table's old identifier
    to another table and renumber columns. Earlier dumps get the same
@@ -701,7 +711,9 @@ a different table that inherited the saved table identifier.
    `--no-owner` makes the restore login own every restored relation, so this
    post-restore step is mandatory. It runs after the swap because the runtime
    role's marker names the database it serves.
-8. Restarts `api` and `worker` on exit, but only after steps 5 to 7 succeed.
+8. After steps 5 to 7 succeed, the script restarts only the services that
+   were running before the restore. With `--keep-stopped`, it leaves both
+   `api` and `worker` stopped even on success.
    On any failure (a nonzero `pg_restore` exit, a killed or interrupted
    `docker compose exec`, a Docker CLI failure, a failed reconciliation or
    check, an interrupt or a closed terminal) the script leaves `api` and
@@ -731,10 +743,10 @@ a different table that inherited the saved table identifier.
 9. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
 10. Prints the name and size of the kept `<db>_before_restore_<UTC timestamp>`
     database and the command that drops it.
-11. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
-    prints the exact manual object-storage extract command.
+11. With `--keep-stopped`, prints an extraction command only for a sibling
+    `staging-<timestamp>.tar.gz` matching the dump timestamp.
 
-Every command the script prints carries the same `-f` and
+Every Compose command the script prints carries the same `-f` and
 `--project-directory` arguments as its own Compose calls, so it works from any
 directory. Run one restore of a database at a time: two at once can each take
 the other's database for the original.
@@ -864,13 +876,12 @@ $$;
 **Step 2 — restore the dump.**
 
 If `TILE_DATABASE_URL_OVERRIDE` names a separate tile login, admit it to the
-database first. `restore.sh` restarts `api` and `worker` when it exits, the
-reconciler revokes `PUBLIC CONNECT` in every path, and the database on a new
-cluster holds no named grant for that login. The revoke keeps explicit
+database first. The reconciler revokes `PUBLIC CONNECT` in every path,
+and a new cluster has no named grant for that login. The revoke keeps explicit
 per-login grants, so this one survives the restore. The login itself comes back
 with the globals replay in step 1; without one, create it first as a plain
 `LOGIN` role with the password in `TILE_DATABASE_URL_OVERRIDE`. `ON_ERROR_STOP`
-makes a missing login fail here, before `restore.sh` starts the API. With
+makes a missing login fail here, before the restore. With
 `$POSTGRES_USER` and `$POSTGRES_DB` set as in step 1:
 
 ```bash
@@ -882,56 +893,57 @@ SQL
 
 Then run `scripts/restore.sh` as in
 [Step-by-step: full restore](#step-by-step-full-restore-db--object-storage).
-Step 6 of the [canonical entry point](#canonical-restore-entry-point) rebuilds
-the grants and `data.*` ownership a restored dump lacks, and step 7 starts
-`api` and `worker` only after that succeeds.
+Step 7 of the [canonical entry point](#canonical-restore-entry-point) rebuilds
+the grants and `data.*` ownership a restored dump lacks.
 
 ### Step-by-step: full restore (DB + object storage)
 
-With the default backup service, dumps are written to the **`backup_data` named
-volume** at `/backups/daily`, **not** to a host directory. `restore.sh` takes a
-**host file path**, so first copy the chosen dump and its two paired artifacts
-(`staging-<timestamp>.tar.gz`, `globals-<timestamp>.sql`) out of the volume,
-then restore from that copy. Copying all three keeps them siblings on the host,
-which is how `restore.sh` finds them.
+Keep every API replica and worker stopped through extraction. A backup can
+contain both a pending deletion and the files it covers. A worker that starts
+against an empty volume can mark the deletion complete, leaving those files
+behind when you extract the archive.
+
+The default backup service writes to `/backups/daily` in the `backup_data`
+volume. Set `project` to the Compose project name from `docker volume ls` and
+`stamp` to the timestamp you chose in [Finding the dump to restore](#finding-the-dump-to-restore).
+Use an empty host directory. Stop if any command fails.
 
 ```bash
-# 0. Copy the chosen backup out of the backup_data volume to the host.
-#    Replace <project> with your Compose project name (see `docker volume ls`;
-#    the volume is <project>_backup_data) and the timestamp with the one you
-#    picked from "Finding the dump to restore" below.
-#    umask 077: the globals file holds role password verifiers, so the copy
-#    must not be readable by other users on the host either.
-mkdir -p ./restore && chmod 700 ./restore
-docker run --rm \
-  -v <project>_backup_data:/backups:ro \
+# 0. Copy the complete backup set to the host.
+project='<project>'
+stamp='<YYYYmmdd_HHMMSS>'
+# The globals file contains role password verifiers.
+mkdir -m 700 ./restore &&
+docker run --rm -e stamp="$stamp" -e owner="$(id -u):$(id -g)" \
+  -v "${project:?}_backup_data:/backups:ro" \
   -v "$(pwd)/restore":/out \
-  alpine sh -c 'umask 077; \
-                cp /backups/daily/geolens_<YYYYmmdd_HHMMSS>.dump /out/ && \
-                cp /backups/daily/staging-<YYYYmmdd_HHMMSS>.tar.gz /out/ 2>/dev/null; \
-                cp /backups/daily/globals-<YYYYmmdd_HHMMSS>.sql /out/ 2>/dev/null; \
-                ls -lh /out'
-
-# 1. Restore the database from the extracted dump.
-./scripts/restore.sh ./restore/geolens_<YYYYmmdd_HHMMSS>.dump
-
-# 2. Restore the matching object-storage archive into the upload_staging volume.
-#    This step is MANUAL — restore.sh prints the exact command from step 1 output.
-#    Replace <project> with your Compose project name.
-docker run --rm \
-  -v <project>_upload_staging:/staging \
-  -v "$(pwd)/restore":/restore:ro \
-  alpine sh -c 'cd /staging && tar xzf /restore/staging-<YYYYmmdd_HHMMSS>.tar.gz'
+  alpine sh -ec 'umask 077
+                 cd /backups/daily
+                 cp "geolens_${stamp}.dump" "staging-${stamp}.tar.gz" "globals-${stamp}.sql" /out/
+                 chown "$owner" /out/*' &&
+tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
 ```
 
-`restore.sh` auto-detects both siblings (matched by timestamp, in the same
-directory as the dump — here `./restore`). For the staging archive it prints the
-`docker run` line above with the real paths filled in; copy the printed command
-from the restore output rather than hand-editing it. For the globals dump it
-reports, **before** anything destructive runs, which roles the target cluster is
-missing — replay it first if that list is non-empty, following
-[Role reconstruction after a fresh-cluster restore](#role-reconstruction-after-a-fresh-cluster-restore)
-earlier in this section.
+On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
+before restoring the database. Check the target volume name first. Docker
+can create a new volume if you mistype it.
+
+```bash
+docker volume inspect "${project:?}_upload_staging" &&
+./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump" &&
+docker run --rm -i -v "${project:?}_upload_staging:/staging" alpine tar xzf - -C /staging \
+  < "./restore/staging-${stamp:?}.tar.gz"
+```
+
+Verify the extracted files and finish any separate bucket recovery before
+starting services. If the archive is missing or extraction fails, leave the
+writers stopped. Use the matching archive from a complete backup set.
+
+After verification, run the `docker compose start` command printed by
+`restore.sh`. It lists only services that were running before the restore.
+If Compose could not report the previous state, start only the services
+you confirmed were running. On a fresh installation, bring up the stack with
+`docker compose up -d api worker frontend`.
 
 ### Finding the dump to restore
 
@@ -969,9 +981,31 @@ container. **Do not run `restore.sh` when the database is external** — there i
 bundled `db` container to exec into. Restore the database using the provider's
 native tooling.
 
+### Rotate the cache namespace after a manual restore
+
+For a provider restore, clone or manual `pg_restore`, stop every API and worker
+replica and tile seeder. After migrations, run this on the recovered database
+before starting any of them. The bundled `restore.sh` does this automatically.
+
+```sql
+INSERT INTO catalog.cache_generations (name, generation)
+VALUES ('deployment', (floor(random() * 4611686018427387904))::bigint)
+ON CONFLICT (name) DO UPDATE SET generation = EXCLUDED.generation
+RETURNING generation;
+```
+
+Wait for one returned row and a successful commit. A restored counter can
+repeat an earlier version, so skipping rotation can serve another edit's
+tiles or cached downloads. Purge affected public URLs from any external CDN
+separately. Give a test restore its own object storage before running workers.
+
 ### Step-by-step: full restore (managed DB mode)
 
 **Step 1: Restore the database from a provider snapshot or PITR.**
+
+Stop the API, workers and tile seeders first. Keep them stopped until you
+verify the restored files in step 2. Once the database is back,
+[rotate its cache namespace](#rotate-the-cache-namespace-after-a-manual-restore).
 
 | Provider | Documentation entry point |
 |---|---|
@@ -1468,6 +1502,21 @@ Behind the bundled Nginx all three live under `/api/`. A bare `/health` or
 it with HTML `200`, which an uptime monitor will happily (and wrongly) accept.
 The bundled Compose healthchecks already probe `/health/live` inside the
 container.
+
+### Pending dataset storage cleanup
+
+A dataset deletion records its cleanup in the same transaction. The API tries
+to remove managed objects after commit. At startup and once a minute the
+worker checks up to 50 due deletions per tenant. A failed or interrupted
+attempt becomes eligible again five minutes after it started. A live reference
+keeps the objects and the pending row.
+
+The worker logs `dataset_storage_cleanup_pending` with the count, oldest age
+in seconds and estimated bytes. The estimate sums known asset sizes at
+deletion. It can omit unmeasured files and include files already removed
+during a partial attempt. If the backlog grows, check worker health and
+storage permissions. A `dataset_storage_cleanup_still_referenced` warning
+means a catalog entry or job still refers to the dataset or its files.
 
 ### Metrics & alerting (Prometheus / Grafana)
 
@@ -1988,28 +2037,23 @@ Determine what was lost:
 # Replace <project> with your Compose project name (see `docker volume ls`).
 docker run --rm -v <project>_backup_data:/backups:ro \
   alpine sh -c 'ls -lt /backups/daily/*.dump'
+```
 
-# Copy the chosen dump and BOTH its paired artifacts out of the volume — the
-# globals dump included, or a fresh-cluster restore has no roles to replay and
-# restore.sh cannot report which ones are missing.
-# umask 077: globals-*.sql holds role password verifiers.
-mkdir -p ./restore && chmod 700 ./restore
-docker run --rm \
-  -v <project>_backup_data:/backups:ro \
-  -v "$(pwd)/restore":/out \
-  alpine sh -c 'umask 077; \
-                cp /backups/daily/geolens_<YYYYmmdd_HHMMSS>.dump /out/ && \
-                cp /backups/daily/staging-<YYYYmmdd_HHMMSS>.tar.gz /out/ 2>/dev/null; \
-                cp /backups/daily/globals-<YYYYmmdd_HHMMSS>.sql /out/ 2>/dev/null; \
-                ls -lh /out'
+Copy the backup set to the host using step 0 of the
+[full restore procedure](#step-by-step-full-restore-db--object-storage).
+For a database-only backup without a staging archive, omit the
+`staging-${stamp}.tar.gz` argument to `cp` and the final `&& tar tzf` check.
+On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
+before restoring the database.
 
+```bash
 # Validate the candidate dump before restoring. Omit the filename to read
 # stdin: PG 18 rejects the literal `-` with `could not open input file "-"`,
 # which reads like a corrupt backup when the dump is fine.
 # `-f /dev/null` reads every data block; `--list` alone would pass a dump
 # truncated after its table of contents.
 docker compose exec -T db \
-  pg_restore -f /dev/null < ./restore/geolens_<YYYYmmdd_HHMMSS>.dump \
+  pg_restore -f /dev/null < "./restore/geolens_${stamp:?}.dump" \
   && echo "candidate dump reads end-to-end"
 ```
 
@@ -2019,8 +2063,7 @@ replace that day's good dump with a dump of the damaged or half-restored
 database, and could prune files while you copy them. Retention keeps the dump named
 in `/backups/.last-good-dump` until a database holding at least half of its
 sampled catalog records replaces it, but a half-restored database can reach
-that. `restore.sh` restarts only
-`api` and `worker`, so it leaves the backup service stopped. Copy out that day's
+that. `restore.sh` leaves the backup service stopped. Copy out that day's
 whole backup set too if the one you plan to restore is older.
 
 If the daily dump is corrupt, fall back to a weekly backup under
@@ -2028,26 +2071,23 @@ If the daily dump is corrupt, fall back to a weekly backup under
 
 ### 3. Restore the database
 
-**Bundled Postgres:** (restore from the copy extracted in step 2 above)
+For bundled Postgres, use the timestamp from step 2.
+If you only need the database, use the [database-only procedure](#canonical-restore-entry-point)
+and skip step 4.
 
 ```bash
-./scripts/restore.sh ./restore/geolens_<YYYYmmdd_HHMMSS>.dump
+./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump"
 ```
 
-**Managed / external Postgres:** restore via the provider snapshot or PITR — see
-[§3](#3-restore--managed--external-postgres-mode).
+For managed Postgres, follow the [provider recovery steps](#step-by-step-full-restore-managed-db-mode).
 
 ### 4. Restore object storage
 
-Extract the matching staging archive (copy the `docker run` command printed by
-`restore.sh`, or construct it from the timestamp):
-
-```bash
-docker run --rm \
-  -v <project>_upload_staging:/staging \
-  -v "$(pwd)/restore":/restore:ro \
-  alpine sh -c 'cd /staging && tar xzf /restore/staging-<YYYYmmdd_HHMMSS>.tar.gz'
-```
+Keep workers and the API stopped. For bundled Postgres, follow the
+[full restore procedure](#step-by-step-full-restore-db--object-storage)
+from archive extraction onward. Verify the restored files before running
+the restart command printed by `restore.sh`. If extraction fails, leave
+the services stopped.
 
 ### 5. Verify row counts and application boot
 

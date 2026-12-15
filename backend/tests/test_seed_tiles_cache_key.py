@@ -61,7 +61,7 @@ async def _run_seeder(monkeypatch, cache, table: str) -> None:
     )
     monkeypatch.setattr(pool_module, "close_tile_pool", AsyncMock())
     monkeypatch.setattr(
-        "app.platform.cache.tile_cache.TileCacheProvider", lambda url: cache
+        "app.platform.cache.tile_cache.TileCacheProvider", lambda url, prefix: cache
     )
     monkeypatch.setattr(
         sys,
