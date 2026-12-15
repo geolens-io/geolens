@@ -151,7 +151,7 @@ async def import_configuration(
         )
     except ConfigValidationError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(e),
         )
     except ConfigPreviewError as e:
@@ -220,7 +220,7 @@ async def dry_run_configuration(
         )
     except ConfigValidationError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(e),
         )
     return result

@@ -768,14 +768,14 @@ async def _preview_raster(
             pass
     except CodedRefusal as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=refusal_detail(exc),
         ) from None
     except Exception as exc:  # broad: any failed probe is a failed preview
         kind = exc.kind if isinstance(exc, probe.RasterProbeError) else None
         logger.warning("raster_preview failed", job_id=str(job.id), kind=kind)
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "raster_preview_failed",
                 "message": str(exc)
