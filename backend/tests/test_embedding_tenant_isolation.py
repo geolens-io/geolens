@@ -159,6 +159,11 @@ async def test_admin_stats_and_force_delete_are_record_scoped(monkeypatch):
         get_records_without_embeddings=AsyncMock(return_value=[record]),
     )
     monkeypatch.setattr(backfill_module, "get_processing_port", lambda: port)
+    # The cached flag can open a separate database session even with a mock session.
+    monkeypatch.setattr(backfill_module.AI_ENABLED, "get", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        backfill_module.AI_ENABLED, "get_uncached", AsyncMock(return_value=True)
+    )
     # A mocked session cannot answer the re-read that checks the record is
     # unchanged, and this test is about the delete's record scope.
     monkeypatch.setattr(
