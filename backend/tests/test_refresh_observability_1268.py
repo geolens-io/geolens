@@ -443,3 +443,57 @@ class TestDerivedGaugeCycle:
 
         monkeypatch.setattr(core_db, "engine", _Boom(), raising=False)
         await refresh_metrics._refresh_run_metrics_once()  # must not raise
+
+
+async def test_refresh_windows_have_valid_partial_indexes(test_db_session):
+    from sqlalchemy import text
+
+    indexes = await test_db_session.execute(
+        text("""
+            SELECT i.relname, pg_get_indexdef(i.oid)
+            FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+            WHERE x.indrelid = 'catalog.dataset_refresh_runs'::regclass
+              AND x.indisvalid AND x.indisready
+        """)
+    )
+    definitions = dict(indexes.all())
+    for column in ("claimed_at", "finished_at"):
+        assert definitions[f"ix_dataset_refresh_runs_{column}"].endswith(
+            f"USING btree ({column}) WHERE ({column} IS NOT NULL)"
+        )
+
+
+async def test_refresh_cycle_zeroes_disappearing_label_sets(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    import app.core.db as core_db
+
+    engine = MagicMock()
+    connection = engine.connect.return_value.__aenter__.return_value
+    results = [
+        [("service", 1)],
+        [("service", "api", "succeeded", 2)],
+        [("service", 1, 3)],
+        [("service", "succeeded", 4, 7)],
+        [],
+        [],
+        [],
+        [],
+    ]
+    connection.execute = AsyncMock(
+        side_effect=[MagicMock(**{"fetchall.return_value": rows}) for rows in results]
+    )
+    monkeypatch.setattr(core_db, "engine", engine)
+
+    gauges = (
+        refresh_metrics.refresh_runs_active.labels("service"),
+        refresh_metrics.refresh_runs_recent.labels("service", "api", "succeeded"),
+        refresh_metrics.refresh_run_queue_wait_seconds.labels("service", "0.95"),
+        refresh_metrics.refresh_run_duration_seconds.labels(
+            "service", "succeeded", "0.95"
+        ),
+    )
+    await refresh_metrics._refresh_run_metrics_once()
+    assert [g._value.get() for g in gauges] == [1, 2, 3, 7]
+    await refresh_metrics._refresh_run_metrics_once()
+    assert [g._value.get() for g in gauges] == [0, 0, 0, 0]

@@ -8,7 +8,7 @@
 // click can resolve a hit, and FeaturePopup stubbed so what the pipeline
 // produced is readable from the DOM.
 
-import type { ReactNode } from 'react';
+import { Activity, type ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@/test/test-utils';
 import type { MapLayerResponse } from '@/types/api';
 import type { VectorTileToken } from '@/api/tiles';
@@ -242,6 +242,27 @@ describe('BuilderMap popup pipeline (fix #943)', () => {
 
     cleanup();
     expect(selection()).toBeNull();
+  });
+
+  it('restores the selected feature and popup only on the same builder after an access retry', () => {
+    const layers = [makeLayer()];
+    const gate = (mode: 'visible' | 'hidden', key = 'one') => (
+      <Activity mode={mode} key={key}><BuilderMap layers={layers} basemapStyle="openfreemap-positron" /></Activity>
+    );
+    const { rerender } = render(gate('visible'));
+    mapState.hits.features = [{ ...featureHit(), id: 7 }];
+    clickMap();
+    const picked = useMapSelectionStore.getState().selection;
+    expect(picked?.featureId).toBe(7);
+    rerender(gate('hidden'));
+    expect(useMapSelectionStore.getState().selection).toBeNull();
+    rerender(gate('visible'));
+    expect(useMapSelectionStore.getState().selection).toEqual(picked);
+    expect(screen.getByTestId('feature-popup')).toBeVisible();
+    rerender(gate('hidden'));
+    rerender(gate('visible', 'other'));
+    expect(useMapSelectionStore.getState().selection).toBeNull();
+    expect(screen.queryByTestId('feature-popup')).toBeNull();
   });
 
   it('opens no popup when the layer has popups disabled', async () => {

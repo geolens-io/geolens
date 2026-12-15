@@ -1975,26 +1975,19 @@ class TestBuildPreviewSql:
             assert sql.endswith("ORDER BY gid")
 
     def test_clip_by_layer_sql_subdivides_instead_of_unioning(self):
-        """A layer-sourced clip preview must not union the whole
-        mask layer per request — that shape makes realistic masks time out
-        inside the 10s sandbox budget. The preview subdivides the mask into
-        bounded pieces once per statement, joins the pieces per source row,
-        and row-filters via an EXISTS probe of the raw (GIST-indexed) mask
-        table; the whole-layer union remains materialize-only."""
+        """Reuse subdivided pieces across source rows without a whole-mask union."""
         req = AnalysisPreviewRequest(operation="clip", mask_dataset_id=uuid.uuid4())
         sql = build_preview_sql('"data"."t1"', req, '"data"."m1"')
         assert "ST_Subdivide" in sql
         assert "AS MATERIALIZED" in sql
-        # The layer union shape must be gone...
+        # Union only the intersections, never the entire mask.
         assert "ST_Union(ST_CollectionExtract(ST_MakeValid" not in sql
-        # ...replaced by one per-row aggregate over the intersected pieces:
-        # one output row per gid however many mask rows intersect it.
         assert sql.count("ST_Union") == 1
         assert sql.count("ST_Intersection") == 1
-        # Mask table referenced twice: the pieces CTE and the EXISTS probe.
-        assert sql.count('"data"."m1"') == 2
-        assert "EXISTS" in sql
+        assert sql.count('"data"."m1"') == 1
         assert "CROSS JOIN LATERAL" in sql
+        assert "geom_4326 && _m.geom" in sql
+        assert "ST_Intersects" in sql
         assert sql.endswith("ORDER BY gid")
 
     def test_clip_mask_injection_rejected(self):

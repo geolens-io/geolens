@@ -195,6 +195,25 @@ async def test_column_stats_endpoint_numeric_column_has_min_max(
     assert data["data_type"] is None
     assert data["min"] == 1.0
     assert data["max"] == 5.0
+    assert data["quantiles"] == pytest.approx([1.8, 2.6, 3.4, 4.2])
+
+
+@pytest.mark.parametrize("count", range(11))
+async def test_column_stats_quantile_count(
+    client: AsyncClient, admin_auth_header: dict, stats_dataset, count
+):
+    response = await client.get(
+        f"/datasets/{stats_dataset.id}/columns/value/stats/",
+        params={"class_count": count},
+        headers=admin_auth_header,
+    )
+    if count in (0, 10):
+        assert response.status_code == 422
+        return
+    assert response.status_code == 200
+    assert response.json()["quantiles"] == pytest.approx(
+        [1 + 4 * i / count for i in range(1, count)], abs=0.0002
+    )
 
 
 async def test_column_stats_endpoint_nonexistent_column_returns_400(

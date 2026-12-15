@@ -585,6 +585,73 @@ tests:
                 than 2 minutes — the API or worker process may be down."
 
   - interval: 1m
+    name: "failed worker scrapes still page per instance"
+    input_series:
+      - series: 'up{job="geolens-worker", instance="worker:8001"}'
+        values: "1 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: GeoLensTargetDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: GeoLensTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: geolens-worker
+              instance: "worker:8001"
+            exp_annotations:
+              summary: "geolens-worker scrape target is down"
+              description: >-
+                Prometheus has failed to scrape geolens-worker (worker:8001) for more
+                than 2 minutes — the API or worker process may be down.
+      - eval_time: 3m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+
+  - interval: 1m
+    name: "worker replacement and scale down leave one healthy replica"
+    input_series:
+      - series: 'up{job="geolens-worker", instance="old:8001"}'
+        values: "1 stale"
+      - series: 'up{job="geolens-worker", instance="new:8001"}'
+        values: "_ _ 1 1 1 1 1 1 1"
+      - series: 'up{job="geolens-worker", instance="extra:8001"}'
+        values: "_ _ 1 stale"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+
+  - interval: 1m
+    name: "all worker targets disappear while the API stays up"
+    input_series:
+      - series: 'up{job="geolens-api", instance="api:8000"}'
+        values: "1+0x10"
+      - series: 'up{job="geolens-worker", instance="first:8001"}'
+        values: "1 stale"
+      - series: 'up{job="geolens-worker", instance="last:8001"}'
+        values: "1 1 stale"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GeoLensWorkersMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GeoLensWorkersMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: geolens-worker
+            exp_annotations:
+              summary: "No GeoLens workers discovered"
+              description: >-
+                Prometheus has seen no worker targets for 2 minutes. Check worker
+                replicas and DNS discovery. Queued jobs may be waiting.
+
+  - interval: 1m
     name: "5xx ratio over 5%"
     input_series:
       - series: 'http_requests_total{status="200", handler="/datasets/{dataset_id}", method="GET"}'
@@ -705,12 +772,12 @@ tests:
     name: "db pool overflow in sustained use"
     input_series:
       - series: "geolens_db_pool_overflow"
-        values: "0 0 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3"
+        values: "0 0 2+0x10 0"
     alert_rule_test:
-      - eval_time: 8m
+      - eval_time: 11m
         alertname: GeoLensDbPoolSaturated
         exp_alerts: []
-      - eval_time: 15m
+      - eval_time: 12m
         alertname: GeoLensDbPoolSaturated
         exp_alerts:
           - exp_labels:
@@ -721,3 +788,85 @@ tests:
                 "The base connection pool has been full and using overflow
                 connections for more than 10 minutes. Consider raising the pool
                 size or investigating slow queries."
+      - eval_time: 13m
+        alertname: GeoLensDbPoolSaturated
+        exp_alerts: []
+
+  - interval: 1m
+    name: "dashboard ratios with no traffic, 0.1/s, then 2/s across a cache upgrade"
+    input_series:
+      - series: 'http_requests_total{status="500"}'
+        values: "0+0x30 6+6x29 240+60x29"
+      - series: 'http_requests_total{status="200"}'
+        values: "0+0x60 60+60x29"
+      - series: 'geolens_tile_cache_hits_total{table_name="roads"}'
+        values: "0+0x30 6+6x29 180+0x29"
+      - series: 'geolens_tile_cache_hits_total{provider="redis"}'
+        values: "0+0x60 60+60x29"
+      - series: 'geolens_tile_cache_misses_total{provider="redis"}'
+        values: "0+0x60 60+60x29"
+    promql_expr_test:
+      - expr: &api_ratio '(sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0)) / (sum(rate(http_requests_total[5m])) > 0)'
+        eval_time: 30m
+        exp_samples: []
+      - expr: &cache_ratio '(sum(rate(geolens_tile_cache_hits_total[30m])) or vector(0)) / (((sum(rate(geolens_tile_cache_hits_total[30m])) or vector(0)) + (sum(rate(geolens_tile_cache_misses_total[30m])) or vector(0))) > 0)'
+        eval_time: 30m
+        exp_samples: []
+      - expr: *api_ratio
+        eval_time: 60m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: *cache_ratio
+        eval_time: 60m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: *api_ratio
+        eval_time: 90m
+        exp_samples: [{labels: "{}", value: 0.5}]
+      - expr: *cache_ratio
+        eval_time: 90m
+        exp_samples: [{labels: "{}", value: 0.5}]
+
+  - interval: 1m
+    name: "dashboard ratios before any errors or cache hits"
+    input_series:
+      - series: 'http_requests_total{status="200"}'
+        values: "0+6x30"
+      - series: 'geolens_tile_cache_misses_total{provider="in_memory"}'
+        values: "0+6x30"
+    promql_expr_test:
+      - expr: *api_ratio
+        eval_time: 30m
+        exp_samples: [{labels: "{}", value: 0}]
+      - expr: *cache_ratio
+        eval_time: 30m
+        exp_samples: [{labels: "{}", value: 0}]
+
+  - name: Audit failures alert independently for the database and extensions
+    interval: 1m
+    input_series:
+      - series: 'geolens_audit_sink_failures_total{job="geolens-api",sink_role="secondary"}'
+        values: "0 1 1 1 1 1 1 1"
+      - series: 'geolens_audit_sink_failures_total{job="geolens-worker",sink_role="primary"}'
+        values: "0 0 0 0 0 0 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: GeoLensPrimaryAuditFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: GeoLensSecondaryAuditFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A GeoLens audit extension failed"
+              description: "Check the failing sink in the protected logs. Verify the primary audit row before replaying the event."
+      - eval_time: 7m
+        alertname: GeoLensPrimaryAuditFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "GeoLens could not write to the audit table"
+              description: "Check the protected API and worker logs for sink_role=primary. A business action may have committed without its audit row."
+      - eval_time: 7m
+        alertname: GeoLensSecondaryAuditFailed
+        exp_alerts: []

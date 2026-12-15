@@ -33,11 +33,11 @@ RUN rm -rf /usr/local/lib/python3*/site-packages/pip \
 # ==============================================================================
 # Build-time artifacts (uv cache and intermediate sync state) remain confined
 # to this stage. The runtime later copies only the resolved /app environment.
-FROM backend-system AS backend-builder
+# A shared FROM pin lets Dependabot update both copies of uv together.
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 
-# uv is build-time + runtime: see runtime-stage comment below for runtime rationale.
-# Aligned uv installer pin across builder + runtime stages.
-COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /uvx /bin/
+FROM backend-system AS backend-builder
+COPY --from=uv /uv /uvx /bin/
 
 WORKDIR /app
 
@@ -136,7 +136,7 @@ FROM backend-system AS backend-base
 
 # uv kept for `uv run --no-dev` launch pattern (entrypoints + CMD).
 # Aligned uv installer pin across builder + runtime stages.
-COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /uvx /bin/
+COPY --from=uv /uv /uvx /bin/
 
 # Create non-root user (shared by api and worker runtime targets).
 RUN groupadd --system --gid 1001 appgroup && \
@@ -261,7 +261,15 @@ RUN chmod +x /scripts/backup-entrypoint.sh /scripts/restore.sh /scripts/init-db.
 
 ENTRYPOINT ["/scripts/backup-entrypoint.sh"]
 
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-build
+# The dev API runs the release shell checks and the frontend readiness probe.
+FROM api AS api-dev
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends jq nodejs && \
+    rm -rf /var/lib/apt/lists/*
+USER appuser
+
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS frontend-build
 
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
@@ -307,7 +315,7 @@ RUN set -e; \
 
 RUN GEOLENS_FRONTEND_EDITION=${GEOLENS_FRONTEND_EDITION} npm run build:app
 
-FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS frontend
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7 AS frontend
 
 LABEL org.opencontainers.image.title="geolens-frontend"
 LABEL org.opencontainers.image.description="PostGIS-native GIS data catalog frontend"
@@ -332,7 +340,7 @@ USER nginx
 # read-only production root filesystem without mutating image layers.
 COPY --from=frontend-build --chown=nginx:nginx /app/dist /opt/geolens/html
 COPY --from=frontend-build --chown=nginx:nginx /app/public/env-config.template.js /opt/geolens/html/env-config.template.js
-COPY frontend/nginx.conf /opt/geolens/default.conf.template
+COPY --chmod=644 frontend/nginx.conf /opt/geolens/default.conf.template
 COPY --chmod=755 frontend/docker-entrypoint.sh /docker-entrypoint.sh
 
 ENTRYPOINT ["/docker-entrypoint.sh"]

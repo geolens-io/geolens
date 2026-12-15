@@ -8,6 +8,12 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.distribution_update_distribution_type_type_0 import (
+    check_distribution_update_distribution_type_type_0,
+)
+from ..models.distribution_update_distribution_type_type_0 import (
+    DistributionUpdateDistributionTypeType0,
+)
 from typing import cast
 
 
@@ -18,7 +24,7 @@ T = TypeVar("T", bound="DistributionUpdate")
 class DistributionUpdate:
     """
     Attributes:
-        distribution_type (None | str | Unset):
+        distribution_type (DistributionUpdateDistributionTypeType0 | None | Unset):
         format_ (None | str | Unset):
         url (None | str | Unset):
         title (None | str | Unset):
@@ -28,7 +34,7 @@ class DistributionUpdate:
         is_primary (bool | None | Unset):
     """
 
-    distribution_type: None | str | Unset = UNSET
+    distribution_type: DistributionUpdateDistributionTypeType0 | None | Unset = UNSET
     format_: None | str | Unset = UNSET
     url: None | str | Unset = UNSET
     title: None | str | Unset = UNSET
@@ -42,6 +48,8 @@ class DistributionUpdate:
         distribution_type: None | str | Unset
         if isinstance(self.distribution_type, Unset):
             distribution_type = UNSET
+        elif isinstance(self.distribution_type, str):
+            distribution_type = self.distribution_type
         else:
             distribution_type = self.distribution_type
 
@@ -113,12 +121,24 @@ class DistributionUpdate:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
 
-        def _parse_distribution_type(data: object) -> None | str | Unset:
+        def _parse_distribution_type(
+            data: object,
+        ) -> DistributionUpdateDistributionTypeType0 | None | Unset:
             if data is None:
                 return data
             if isinstance(data, Unset):
                 return data
-            return cast(None | str | Unset, data)
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                distribution_type_type_0 = (
+                    check_distribution_update_distribution_type_type_0(data)
+                )
+
+                return distribution_type_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(DistributionUpdateDistributionTypeType0 | None | Unset, data)
 
         distribution_type = _parse_distribution_type(d.pop("distribution_type", UNSET))
 

@@ -59,6 +59,7 @@ RLS_TABLES: tuple[str, ...] = (
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
 )
 
 #: Policy names for the complete current tenant boundary.
@@ -86,7 +87,12 @@ async def assert_multi_tenant_runtime_role(conn) -> None:
     if not multi_tenant and expected_runtime_role is None:
         logger.warning(
             "Single-tenant database runtime role guard is disabled",
-            remediation="Set GEOLENS_RUNTIME_DB_ROLE to adopt the opt-in least-privilege login",
+            login_source=(
+                "DATABASE_URL_OVERRIDE"
+                if settings.database_url_override
+                else "POSTGRES_USER"
+            ),
+            remediation="Follow RUNBOOK.md section 2 to adopt the dedicated runtime login",
         )
         return
 

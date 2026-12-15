@@ -93,5 +93,10 @@ describe('LoginPage after a failed SSO redirect', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     const message = vi.mocked(toast.error).mock.calls.at(-1)?.[0];
     expect(message).not.toBe('Sign-in failed. Please try again.');
+    if (code === 'email_not_verified') {
+      // A domain allowlist can require verification even without a matching account.
+      expect(message).toContain('Verify your email with your identity provider');
+      expect(message).not.toContain('already exists');
+    }
   });
 });

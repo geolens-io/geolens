@@ -5,14 +5,17 @@ import { create } from 'zustand';
 // ReportProblemHost owns the wizard.
 interface ReportDialogState {
   open: boolean;
-  setOpen: (open: boolean) => void;
+  openedFromFloatingButton: boolean;
+  setOpen: (open: boolean, source?: 'floating') => void;
   openReport: () => void;
   closeReport: () => void;
 }
 
-export const useReportDialog = create<ReportDialogState>((set) => ({
+export const useReportDialog = create<ReportDialogState>((set, get) => ({
   open: false,
-  setOpen: (open) => set({ open }),
-  openReport: () => set({ open: true }),
-  closeReport: () => set({ open: false }),
+  openedFromFloatingButton: false,
+  // Closing keeps the source until the sheet's close autofocus runs.
+  setOpen: (open, source) => set(open ? { open, openedFromFloatingButton: source === 'floating' } : { open }),
+  openReport: () => get().setOpen(true),
+  closeReport: () => get().setOpen(false),
 }));

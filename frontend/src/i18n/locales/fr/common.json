@@ -149,6 +149,7 @@
   "errors": {
     "unexpected": "Une erreur inattendue s'est produite",
     "internalFailureReason": "La tâche a échoué pour une raison que le serveur n'a pas pu signaler en toute sécurité. Demandez à un opérateur de consulter le journal du serveur pour cette tâche.",
+    "jobFailureAnalysisInputUnreadable": "Une des couches d’entrée n’est plus lisible.",
     "jobFailureAnalysisWorkerShutdown": "Le processus de travail s'est arrêté avant la fin de cette analyse. Relancez-la.",
     "jobFailureBackfillFailed": "Le remplissage des embeddings a échoué. Consultez les journaux du serveur pour plus de détails.",
     "jobFailureBackfillNotQueued": "Le remplissage des embeddings a été annulé avant d'être mis en file d'attente. Rien n'a été supprimé ; relancez le remplissage.",
@@ -196,6 +197,8 @@
     "storageUploadMissingEtag": "La partie {{part}} a été envoyée, mais le bucket de stockage n'a pas renvoyé d'ETag. La politique CORS du bucket doit exposer l'en-tête ETag.",
     "storageQuotaExceeded": "Quota de stockage dépassé : {{used}} octets utilisés sur {{limit}} (ajout de {{adding}} octets).",
     "datasetQuotaExceeded": "Quota de jeux de données dépassé : {{used}} utilisés sur {{limit}}.",
+    "sharedDatasetQuotaExceeded": "Cette opération dépasserait le quota partagé de jeux de données.",
+    "sharedStorageQuotaExceeded": "Cette opération dépasserait le quota de stockage partagé.",
     "analysisSourceTooLarge": "Cette couche est trop volumineuse pour cette analyse (limite : {{limit}} entités). Il faut d'abord la filtrer vers un jeu de données plus petit.",
     "analysisMaskTooLarge": "La couche de masque contient trop d’entités pour le découpage (limite : {{limit}}). Il faut choisir une couche de masque plus petite ou dessiner le masque sur la carte.",
     "analysisJobAlreadyRunning": "Votre analyse précédente est encore en cours. Attendez qu’elle se termine avant d’en lancer une autre.",
@@ -420,6 +423,7 @@
     "unauthorized": "Votre session a expiré. Reconnectez-vous.",
     "retentionUnsupportedRelation": "La rétention exige que les données du jeu soient dans une table ordinaire. Ce jeu les lit depuis une vue, une table partitionnée ou un autre type de relation ; la rétention ne peut donc pas être activée ici.",
     "retentionHasChildren": "La rétention ne peut pas s’exécuter sur une table dont d’autres tables héritent, car une suppression pourrait atteindre leurs lignes. Retirez les tables héritières pour utiliser la rétention.",
+    "retentionPreviewChanged": "L’aperçu de la conservation n’est plus valide. Vérifiez à nouveau les paramètres avant de les enregistrer.",
     "retentionReferenced": "Une clé étrangère pointe vers cette table : supprimer ses anciennes lignes modifierait aussi les lignes qui y font référence. Retirez la clé étrangère pour utiliser la rétention.",
     "retentionDeleteRule": "Cette table a une règle DELETE qui change l’effet d’une suppression. Retirez la règle pour utiliser la rétention.",
     "retentionNotFeatureDataset": "La rétention ne fonctionne que sur les jeux de données dont les entités ont une géométrie.",
@@ -899,6 +903,7 @@
   },
   "map": {
     "ariaLabel": "Carte du jeu de données",
+    "basemapUnavailable": "Fond de carte indisponible. Les données s’affichent sans fond de carte.",
     "changeBasemap": "Changer le fond de carte",
     "deleteFeatureTitle": "Supprimer l'élément",
     "deleteFeatureDescription": "Supprimer cet élément ? Cette action est irréversible.",

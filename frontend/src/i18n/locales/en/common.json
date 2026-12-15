@@ -286,6 +286,7 @@
   },
   "map": {
     "ariaLabel": "Dataset map",
+    "basemapUnavailable": "Basemap unavailable. Showing data without a basemap.",
     "changeBasemap": "Change basemap",
     "deleteFeatureTitle": "Delete Feature",
     "deleteFeatureDescription": "Delete this feature? This cannot be undone.",
@@ -308,6 +309,7 @@
   "errors": {
     "unexpected": "An unexpected error occurred",
     "internalFailureReason": "The job failed for a reason the server could not report safely. Ask an operator to check the server log for this job.",
+    "jobFailureAnalysisInputUnreadable": "An input layer is no longer readable.",
     "jobFailureAnalysisWorkerShutdown": "The worker shut down before this analysis finished. Run it again.",
     "jobFailureBackfillFailed": "Embedding backfill failed. See server logs for details.",
     "jobFailureBackfillNotQueued": "Embedding backfill was cancelled before it could be queued. Nothing was deleted; start the backfill again.",
@@ -355,6 +357,8 @@
     "storageUploadMissingEtag": "Upload part {{part}} completed but the storage bucket did not return an ETag. The bucket's CORS policy must expose the ETag header.",
     "storageQuotaExceeded": "Storage quota exceeded: {{used}} of {{limit}} bytes used (adding {{adding}} bytes).",
     "datasetQuotaExceeded": "Dataset quota exceeded: {{used}} of {{limit}} datasets used.",
+    "sharedDatasetQuotaExceeded": "This would exceed the shared dataset limit.",
+    "sharedStorageQuotaExceeded": "This would exceed the shared storage limit.",
     "analysisSourceTooLarge": "This layer is too large for that analysis (limit {{limit}} features). Filter it to a smaller dataset first.",
     "analysisMaskTooLarge": "The mask layer has too many features to clip with (limit {{limit}}). Choose a smaller mask layer, or draw the mask on the map.",
     "analysisJobAlreadyRunning": "Your previous analysis is still running. Wait for it to finish before starting another.",
@@ -579,6 +583,7 @@
     "unauthorized": "Your session has expired. Sign in again.",
     "retentionUnsupportedRelation": "Retention needs the dataset's data in an ordinary table. This dataset reads it from a view, a partitioned table or another kind of relation, so retention can't be turned on here.",
     "retentionHasChildren": "Retention can't run on a table that other tables inherit from, because deleting from it could reach their rows. Remove the inheriting tables to use retention.",
+    "retentionPreviewChanged": "The retention preview is no longer valid. Preview the setting again before saving.",
     "retentionReferenced": "A foreign key points at this table, so deleting its old rows would also change the rows that refer to them. Remove the foreign key to use retention.",
     "retentionDeleteRule": "This table has a DELETE rule that changes what a delete does. Remove the rule to use retention.",
     "retentionNotFeatureDataset": "Retention works only on datasets whose features have geometry.",

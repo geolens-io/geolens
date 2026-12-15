@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     Float,
@@ -437,4 +438,25 @@ def needs_staged_input():
     return or_(
         IngestJob.status.in_(STATUSES_NEEDING_STAGED_INPUT),
         holds_unarchived_original(),
+    )
+
+
+class DatasetStorageCleanup(Base):
+    """A dataset UUID is never reissued. No foreign key survives the delete."""
+
+    __tablename__ = "dataset_storage_cleanup"
+    __table_args__ = (
+        Index("ix_dataset_storage_cleanup_due", "tenant_id", "retry_at"),
+        {"schema": "catalog"},
+    )
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column()
+    record_type: Mapped[str] = mapped_column(Text)
+    estimated_bytes: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    retry_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )

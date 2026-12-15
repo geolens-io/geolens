@@ -91,6 +91,17 @@ class DatasetRefreshRun(Base):
         ),
         # The history query: newest-first for one dataset.
         Index("ix_dataset_refresh_runs_dataset_started", "dataset_id", "started_at"),
+        # A claim and its completion can fall in different metrics windows.
+        Index(
+            "ix_dataset_refresh_runs_claimed_at",
+            "claimed_at",
+            postgresql_where=text("claimed_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_dataset_refresh_runs_finished_at",
+            "finished_at",
+            postgresql_where=text("finished_at IS NOT NULL"),
+        ),
         # The three remaining FKs need their own leading index or a parent
         # delete degrades to a full child scan
         # (`test_every_catalog_fk_has_a_valid_leading_index`). Partial on

@@ -5,6 +5,7 @@ import { API_BASE } from '@/lib/constants';
 import { describeUploadRefusal, UPLOAD_REFUSAL_FALLBACK_KEYS } from '@/lib/error-map';
 import i18n from '@/i18n/i18n';
 import { reportNetworkError } from '@/lib/report';
+import { captureReportSession } from '@/lib/report/session';
 import type {
   UploadResponse,
   JobCancelResponse,
@@ -82,6 +83,7 @@ export async function xhrUpload<T>(
   onProgress?: UploadProgress,
   signal?: AbortSignal,
 ): Promise<T> {
+  const canReport = captureReportSession();
   // uploadFile runs from a plain try/catch in UploadForm, not a TanStack
   // mutation, so the MutationCache.onError tap in main.tsx never sees it. Report
   // metadata only (status, error text, filename), never the multipart body.
@@ -143,7 +145,7 @@ export async function xhrUpload<T>(
       xhr.send(formData);
     }).catch((err: unknown) => {
       // A caller's own cancellation is not a failure worth reporting.
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (canReport() && !(err instanceof DOMException && err.name === 'AbortError')) {
         reportNetworkError({ status: 0, url: reportUrl, detail: err instanceof Error ? err.message : undefined });
       }
       throw err;
@@ -175,7 +177,7 @@ export async function xhrUpload<T>(
     } catch {
       // Non-JSON failures use the localized status category below.
     }
-    reportNetworkError({ status: res.status, url: reportUrl, detail });
+    if (canReport()) reportNetworkError({ status: res.status, url: reportUrl, detail });
     const failure = new ApiError(describeUploadRefusal(detail, res.status), res.status, detail);
     // Same flag as authenticatedRawFetch: only a 401 that ended the session is
     // evidence the credential was rejected.
@@ -188,11 +190,13 @@ export async function xhrUpload<T>(
   try {
     return JSON.parse(res.body) as T;
   } catch (err) {
-    reportNetworkError({
-      status: res.status,
-      url: reportUrl,
-      detail: err instanceof Error ? `Malformed response body: ${err.message}` : undefined,
-    });
+    if (canReport()) {
+      reportNetworkError({
+        status: res.status,
+        url: reportUrl,
+        detail: err instanceof Error ? `Malformed response body: ${err.message}` : undefined,
+      });
+    }
     throw err;
   }
 }
@@ -232,6 +236,7 @@ export async function uploadFromUrl(
   filename?: string,
   kind?: UrlUploadKind | null,
 ): Promise<UploadResponse> {
+  const canReport = captureReportSession();
   try {
     return await apiFetch<UploadResponse>('/ingest/upload/url', {
       method: 'POST',
@@ -241,7 +246,7 @@ export async function uploadFromUrl(
   } catch (err) {
     // Direct call from UrlImportForm's try/catch (not a TanStack mutation),
     // so report here — metadata only, same reasoning as uploadFile above.
-    reportApiCallFailure('/ingest/upload/url', err);
+    if (canReport()) reportApiCallFailure('/ingest/upload/url', err);
     rethrowAsUploadRefusal(err);
   }
 }
@@ -275,6 +280,7 @@ export async function previewFile(
   // Withdraws the preview while it waits for a place or a busy retry.
   signal?: AbortSignal,
 ): Promise<FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse> {
+  const canReport = captureReportSession();
   const url = layerName
     ? `/ingest/preview/${encodeURIComponent(jobId)}?layer_name=${encodeURIComponent(layerName)}`
     : `/ingest/preview/${encodeURIComponent(jobId)}`;
@@ -289,7 +295,7 @@ export async function previewFile(
     // here. Drop the job id from the reported path: an id isn't reliably
     // distinguishable from a secret by shape. Not gated on `instanceof ApiError`:
     // apiFetch throws a raw SyntaxError on a malformed 2xx body.
-    reportApiCallFailure('/ingest/preview', err);
+    if (canReport()) reportApiCallFailure('/ingest/preview', err);
     rethrowAsUploadRefusal(err);
   }
 }
@@ -298,6 +304,7 @@ export async function commitImport(
   jobId: string,
   request: CommitImportRequest,
 ): Promise<CommitImportResponse> {
+  const canReport = captureReportSession();
   // Reached from UploadForm's commit handlers, which aren't TanStack mutations,
   // so a failure must be reported here.
   try {
@@ -306,7 +313,7 @@ export async function commitImport(
       body: JSON.stringify(request),
     });
   } catch (err) {
-    reportApiCallFailure('/ingest/commit', err);
+    if (canReport()) reportApiCallFailure('/ingest/commit', err);
     rethrowAsUploadRefusal(err);
   }
 }
@@ -493,6 +500,7 @@ export async function uploadPresigned(
   onProgress?: UploadProgress,
   kind?: UploadKind | null,
 ): Promise<UploadResponse> {
+  const canReport = captureReportSession();
   // The presigned PUT URL is signed for this content type, and fetch sends no
   // Content-Type for a Blob whose type is empty, so both sides name it.
   const contentType = file.type || 'application/octet-stream';
@@ -505,7 +513,7 @@ export async function uploadPresigned(
       kind,
     ));
   } catch (err) {
-    reportPresignFailure('request', file.name, err);
+    if (canReport()) reportPresignFailure('request', file.name, err);
     throw err;
   }
 
@@ -517,11 +525,11 @@ export async function uploadPresigned(
     try {
       resp = await fetch(urls[0], { method: 'PUT', headers: { 'Content-Type': contentType }, body: file });
     } catch (err) {
-      reportPresignFailure('put', file.name, err);
+      if (canReport()) reportPresignFailure('put', file.name, err);
       throw err;
     }
     if (!resp.ok) {
-      reportNetworkError({ status: resp.status, url: `presigned:put (${file.name})` });
+      if (canReport()) reportNetworkError({ status: resp.status, url: `presigned:put (${file.name})` });
       throw new Error(
         i18n.t('common:errors.storageUploadFailed', { status: resp.status }),
       );
@@ -530,7 +538,7 @@ export async function uploadPresigned(
     try {
       return await completePresignedUpload(job_id);
     } catch (err) {
-      reportPresignFailure('complete', file.name, err);
+      if (canReport()) reportPresignFailure('complete', file.name, err);
       throw err;
     }
   }
@@ -538,6 +546,7 @@ export async function uploadPresigned(
   // Multipart upload — progress reported per completed chunk. uploadChunks
   // reports its own per-part failures.
   const etags = await uploadChunks(urls, file, part_size!, onProgress, {
+    canReport,
     // Abort the multipart upload if a part comes back with no ETag; otherwise S3
     // keeps it open (consuming storage) with nothing left to complete it.
     onMissingEtag: () => completePresignedUpload(job_id),
@@ -547,7 +556,7 @@ export async function uploadPresigned(
   try {
     return await completePresignedUpload(job_id, completedParts);
   } catch (err) {
-    reportPresignFailure('complete', file.name, err);
+    if (canReport()) reportPresignFailure('complete', file.name, err);
     throw err;
   }
 }

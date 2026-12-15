@@ -20,6 +20,14 @@ geolens status DATASET_ID        # the UUID at the end of the URL publish printe
 
 The CLI wraps the [`geolens`](https://pypi.org/project/geolens/) Python SDK package.
 
+## Applying a manifest
+
+If `geolens apply --wait` stops after the server accepts a manifest, save the share links from stdout. The server returns each new link only once. Check the job IDs before retrying. Jobs can keep running after you interrupt the CLI.
+
+With `--json`, the report shows `accepted: true` and `ok: false` if a job fails or the CLI stops during a follow-up step. A failed job has `final_status: "failed"` in its `results` entry. Only a failed or interrupted follow-up step adds `failed_stage` and `exit_code` to the report. For example, if you interrupt upload cleanup, `failed_stage` is `cleanup` and `exit_code` is `130`.
+
+After a sharing change or an unchanged import, the CLI asks the server to cancel spare uploads. The server checks that each upload is still unclaimed. The report lists uploads the server may still need under `kept_uploads`. The CLI lists cancellations it couldn't confirm under `uncancelled_uploads`. An older server may lack the cleanup endpoint, or the server may refuse cancellation if another apply has claimed the upload. Check each job before cancelling it yourself.
+
 ## Migrate from ArcGIS
 
 Three commands move an ArcGIS Online organization or a self-hosted ArcGIS portal into GeoLens. They are written for an ArcGIS organization administrator, because a portal search only returns items shared with the caller and a non-admin never sees other people's private items. On the GeoLens side the session must be an admin (`geolens login` as one), since the run reads the user list and hands ownership to the people the plan names. The exception is one person moving their own content: when the plan maps every item to the account you are signed in as, an editor can run `migrate`. Nothing is transferred and no user list is read; the items stay with you. A plan that maps any item to someone else, or a role that lacks the permission the selected items need (`upload` for datasets, `edit_metadata` for maps), still needs an admin and exits 2. What an editor can't do degrades and is reported rather than refused: a public item under `restrict_public_visibility` becomes internal (`public_blocked_by_policy` in the report), collections are skipped without `manage_collections`, and an item shared only with ArcGIS groups is shared with the GeoLens groups you already belong to whose name matches the ArcGIS group's title (or the plan's `geolens_group`), or becomes private (`private_no_matching_group`), never internal or public. An editor creates no groups and can't read a group's members, so the report and `--cutover` flag every matched group's members as unread; check them in GeoLens.

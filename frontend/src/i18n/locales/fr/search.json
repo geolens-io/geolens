@@ -164,7 +164,8 @@
   },
   "typeahead": {
     "searching": "Recherche en cours...",
-    "error": "Impossible de charger les résultats"
+    "error": "Impossible de charger les résultats",
+    "noSuggestions": "Aucune suggestion de recherche trouvée"
   },
   "quality": {
     "label": "Qualité : {{score}} %"

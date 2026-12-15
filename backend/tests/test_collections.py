@@ -12,7 +12,7 @@ Requirements:
 import uuid
 
 import pytest
-from datetime import date
+from datetime import UTC, date, datetime
 
 from httpx import AsyncClient
 
@@ -995,3 +995,93 @@ class TestCollectionAudit:
         assert resp.status_code == 200
         actions = [log["action"] for log in resp.json()["logs"]]
         assert "collection.create" in actions
+
+
+async def test_collection_search_orders_and_pages_visible_members(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    from app.modules.catalog.collections.models import Collection, CollectionDataset
+
+    admin = await get_user_id(test_db_session, "admin")
+    public = await create_dataset(
+        test_db_session,
+        created_by=admin,
+        temporal_start=date(2020, 1, 1),
+        temporal_end=date(2020, 12, 31),
+    )
+    private = await create_dataset(
+        test_db_session,
+        created_by=admin,
+        visibility="private",
+        temporal_start=date(2024, 1, 1),
+        spatial_extent_wkt="POLYGON((-74 40, -74 41, -73 41, -73 40, -74 40))",
+    )
+    undated = await create_dataset(test_db_session, created_by=admin)
+    prefix = uuid.uuid4().hex
+    rows = [
+        Collection(
+            id=uuid.uuid4(),
+            name=f"{prefix}%_{i:03}",
+            created_at=datetime(2020, 1, 1 + i % 3, tzinfo=UTC),
+            updated_at=datetime(2020, 1, 6 - i % 3, tzinfo=UTC),
+        )
+        for i in range(201)
+    ]
+    test_db_session.add_all([*rows, Collection(name=f"{prefix}ab000")])
+    await test_db_session.flush()
+    for row, members in [
+        (rows[0], [public, private, undated]),
+        (rows[1], [private]),
+        (rows[2], [undated]),
+    ]:
+        test_db_session.add_all(
+            [
+                CollectionDataset(collection_id=row.id, dataset_id=ds.id)
+                for ds in members
+            ]
+        )
+    await test_db_session.commit()
+
+    async def page(search, headers=admin_auth_header, **params):
+        resp = await client.get(
+            "/catalog/collections/",
+            headers=headers,
+            params={"search": search, **params},
+        )
+        assert resp.status_code == 200
+        return resp.json()
+
+    needle = f"{prefix.upper()}%_"
+    for order in ("asc", "desc"):
+        for sort_by in ("name", "created_at", "updated_at"):
+            ordered = sorted(
+                rows,
+                key=lambda row: (getattr(row, sort_by), row.id),
+                reverse=order == "desc",
+            )
+            expected = [str(row.id) for row in ordered]
+            ids = []
+            for offset in (0, 100, 200):
+                result = await page(
+                    needle, sort_by=sort_by, sort_dir=order, skip=offset, limit=100
+                )
+                assert result["total"] == 201
+                ids.extend(c["id"] for c in result["collections"])
+            assert ids == expected
+
+    last = await page(needle + "200")
+    assert last["total"] == 1
+    assert last["collections"][0]["name"] == rows[-1].name
+    anon = (await page(needle + "000", headers={}))["collections"][0]
+    assert anon["dataset_count"] == 2
+    assert anon["extent_bbox"] is None
+    assert anon["temporal_end"] == "2020-12-31"
+    admin_rows = (await page(needle, sort_by="name", sort_dir="asc"))["collections"]
+    mixed, ongoing, unknown = admin_rows[:3]
+    assert mixed["dataset_count"] == 3
+    assert mixed["extent_bbox"] == [-74, 40, -73, 41]
+    assert mixed["temporal_start"] == "2020-01-01"
+    assert mixed["temporal_end"] is None
+    assert ongoing["temporal_start"] == "2024-01-01"
+    assert ongoing["temporal_end"] is None
+    assert unknown["temporal_start"] is unknown["temporal_end"] is None

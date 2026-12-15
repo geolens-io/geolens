@@ -56,7 +56,9 @@ or Microsoft to use the map builder. Demo data may be wiped at any time.
 
 ## Quick start
 
-You need Git, curl and Docker with the Compose plugin, with 8 GB of memory available to Docker.
+You need Git, curl and Docker with the Compose plugin.
+For installation, make 8 GB of memory available to Docker. Before running in production,
+[check capacity](RUNBOOK.md#sizing-a-deployment) for your maps and imports.
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
@@ -211,7 +213,7 @@ the API, and an MCP server lets AI agents search the catalog and, with a `map_au
 create and style maps. The [API reference](https://docs.getgeolens.com/guides/api/) and
 [SDK guides](https://docs.getgeolens.com/guides/sdk/) document them, and the
 [examples gallery](https://geolens-io.github.io/geolens-examples/) has runnable code for
-MapLibre, Leaflet, OpenLayers, the ArcGIS Maps SDK, QGIS and DuckDB.
+MapLibre, deck.gl, Leaflet, OpenLayers, the ArcGIS Maps SDK, QGIS, Rasterio and DuckDB.
 
 ## Optional AI
 

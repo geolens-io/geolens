@@ -20,7 +20,13 @@ import structlog
 
 from app.core.db.tenant_session import current_tenant_var
 from app.core.runtime.staging import EXPORTS_PERIODIC_SWEEP_AGE_SECONDS
+from app.platform.cache.provider import cache_namespace
 from app.platform.storage import get_storage
+from app.processing.export.inventory import (
+    Inventory,
+    SweepReservation,
+    parse_artifact_key,
+)
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -45,12 +51,14 @@ _CLOCK_SLACK_SECONDS = 5
 # artifact's publish may land (`_published_at`).
 _MAX_PUBLISH_SECONDS = 600
 
-# Cache ceiling; `_ROOT` shares the staging volume with every conversion/ingest
-# and the provider reports no capacity, so this is absolute.
+# The staging volume also serves conversion and ingest. Without atomic
+# reservations across processes, concurrent publishers can overshoot.
 _BUDGET_BYTES = 8 * 1024 * 1024 * 1024
 
 
 _last_sweep_at = 0.0
+_inventory: Inventory | None = None
+_swept: SweepReservation | None = None
 
 
 def _ttl_seconds() -> int:
@@ -115,28 +123,27 @@ def selection_key(
     xy: bool = False,
     xy_requested: bool = False,
 ) -> str:
-    """Identity of the requested bytes, as a storage path segment.
+    """Hash the URL separately from the version of the bytes it returns.
 
-    ``xy_requested`` (a CSV request for coordinate columns) joins the URL
-    identity and ``xy`` (whether they were added) the version, each only when
-    it changes something, so every key written without them stays as it was.
-    A replace that adds a longitude or latitude column turns ``xy`` off under
-    the same URL, and the splice guard reads only that URL's prefix.
-
-    Includes ``table_name`` (a replace swaps the physical table) and
-    ``dataset_title`` (names the file ogr2ogr writes). ``tile_cache_version`` is
-    keyed here rather than checked at freshness time: a missed bump then only
-    costs bounded staleness, not a wrong download. ``exporter_version`` is
-    the running app's version: an upgrade can write different bytes for the
-    same selection, and nothing built before it may vouch for them.
-    ``None``/``""`` stay distinct through the JSON encoding.
+    A CSV request keeps its URL when a replacement prevents adding coordinate
+    columns. The version changes when the actual columns change. The title
+    names the file ogr2ogr writes, and an upgrade can change the export format.
+    The dataset counter limits stale reuse after an edit. The TTL still
+    bounds freshness if a write misses the counter.
+    JSON distinguishes an absent filter from an empty one.
     """
-    # Two segments (URL identity, then version) so every artifact of one URL
-    # shares a prefix for `url_answered_other_bytes_recently`.
     url_fields = [str(dataset_id), str(format_key), target_crs, bbox, where]
     if xy or xy_requested:
         url_fields.append("xy")
-    version_fields = [table_name, dataset_title, tile_cache_version, exporter_version]
+    # Keep the URL history across restores so an in-flight range request
+    # cannot splice pre-restore and post-restore bytes.
+    version_fields = [
+        cache_namespace(),
+        table_name,
+        dataset_title,
+        tile_cache_version,
+        exporter_version,
+    ]
     if xy_requested and not xy:
         version_fields.append("xy-not-added")
     url_payload = json.dumps(url_fields, separators=(",", ":"))
@@ -248,24 +255,6 @@ def _artifact_key(
         f"{_selection_prefix(dataset_id, selection)}"
         f"{int(built_at)}-{size}-{digest}-{nonce}.bin"
     )
-
-
-def parse_artifact_key(key: str) -> tuple[float, int, str] | None:
-    """``(built_at, size, digest)`` from a key, or None if not one of ours.
-
-    Callers must leave a None alone: acting on a parse failure is how a
-    naming change turns into data loss.
-    """
-    name = key.rsplit("/", 1)[-1]
-    if not name.endswith(".bin"):
-        return None
-    parts = name[: -len(".bin")].split("-")
-    if len(parts) != 4:
-        return None
-    stamp, size, digest, nonce = parts
-    if not stamp.isdigit() or not size.isdigit() or not digest or not nonce:
-        return None
-    return float(stamp), int(size), digest
 
 
 def parse_tmp_key(key: str) -> float | None:
@@ -413,15 +402,11 @@ async def store(
         # sweep call, so an early exit above it would deadlock a full store.
         await _sweep_occasionally()
         if not await _fits_in_budget(size):
-            # Cadence guard may have skipped sweeping; force one and recheck.
-            await sweep()
-            _last_sweep_at = time.time()
-            if not await _fits_in_budget(size):
-                logger.warning("export_cache_budget_exhausted", size=size)
-                # A publisher may have landed since the re-check above.
-                return await lookup(
-                    dataset_id, selection, filename=filename, media_type=media_type
-                )
+            logger.warning("export_cache_budget_exhausted", size=size)
+            # A publisher may have landed since the re-check above.
+            return await lookup(
+                dataset_id, selection, filename=filename, media_type=media_type
+            )
         built_at, key = await _put_with_reclaim(
             dataset_id,
             selection,
@@ -492,6 +477,8 @@ async def _put_with_reclaim(
             await _discard(attempted)
             await sweep()
             _last_sweep_at = time.time()
+            if _swept:
+                _swept.charge(size)
             return await _write()
     except BaseException:
         await _discard(attempted)
@@ -514,30 +501,26 @@ async def _discard(keys: list[str]) -> None:
 
 
 async def _fits_in_budget(size: int) -> bool:
-    """Would publishing ``size`` more bytes keep the cache under budget?
-
-    A soft ceiling: ``StorageProvider`` can't claim space, so concurrent
-    publishers may each overshoot by one artifact for up to one horizon. Fails
-    open on an unreadable listing.
-    """
-    # Checked before the listing (outside fail-open) because an empty prefix
-    # yields no page, letting any size through on a cold cache.
+    """Charge a publication against a short-lived, per-process soft budget."""
+    global _inventory
     if size > _BUDGET_BYTES:
         return False
-    # Paged, stopping at the first overrun, so work is bounded by the budget
-    # rather than by a caller-controlled object count.
-    total = 0
-    try:
-        async for page in get_storage().iter_object_pages(f"{_ROOT}/"):
-            for obj in page:
-                parsed = parse_artifact_key(obj.key)
-                if parsed is not None:
-                    total += parsed[1]
-            if total + size > _BUDGET_BYTES:
-                return False
-    except Exception:  # broad: cannot measure means do not block
-        return True
-    return True
+    storage = get_storage()
+    if _inventory and _inventory.reusable(storage, time.monotonic(), size):
+        return _inventory.reserve(size, _swept, time.monotonic())
+
+    inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
+    prefix = f"{_ROOT}/"
+    cutoff = time.time() - _SWEEP_AGE_SECONDS
+    await inventory.measure(prefix, size, cutoff, _published_at)
+    # Only a complete listing can justify early cleanup. A capped sample
+    # must spend the existing sweep allowance until the periodic sweep.
+    if inventory.reclaimable:
+        await sweep()
+        inventory = Inventory(storage, time.monotonic(), _BUDGET_BYTES)
+        await inventory.measure(prefix, size, cutoff, _published_at)
+    _inventory = inventory if inventory.cacheable else None
+    return inventory.reserve(size, _swept, time.monotonic())
 
 
 async def digest_and_size(file_path: str) -> tuple[str, int]:
@@ -562,11 +545,7 @@ async def digest_and_size(file_path: str) -> tuple[str, int]:
 
 
 async def _sweep_occasionally() -> None:
-    """Run the sweep at most once every ``_SWEEP_INTERVAL_SECONDS`` per process.
-
-    Rides a build rather than a startup hook, since the worker's export sweep
-    runs before ``init_storage``. Failures are swallowed.
-    """
+    """Sweep on a build because the worker starts cleanup before storage."""
     global _last_sweep_at
     now = time.time()
     if now - _last_sweep_at < _SWEEP_INTERVAL_SECONDS:
@@ -579,42 +558,41 @@ async def _sweep_occasionally() -> None:
 
 
 async def sweep(*, age_threshold_seconds: int = _SWEEP_AGE_SECONDS) -> int:
-    """Reclaim what nothing can still be reading. Returns keys removed.
-
-    An object goes when its publication, floored at its own key's stamp and
-    raised by ``last_modified``, is past the horizon. An aged key can never
-    become fresh, so no judgement depends on a read another worker can
-    invalidate. Paged, so the cache is never materialized in memory.
-    """
+    """Reclaim objects past the reader horizon. Returns keys removed."""
+    global _inventory, _swept
+    _inventory = _swept = None
     cutoff = time.time() - age_threshold_seconds
     removed = 0
     storage = None
     try:
         storage = get_storage()
+        expires = time.monotonic() + _SWEEP_INTERVAL_SECONDS
+        _swept = tally = SweepReservation(storage, expires, _BUDGET_BYTES)
         async for page in storage.iter_object_pages(f"{_ROOT}/"):
             for obj in page:
                 parsed = parse_artifact_key(obj.key)
                 built_at = parsed[0] if parsed is not None else parse_tmp_key(obj.key)
                 if built_at is None:
                     continue
-                # Ages from the later clock, via the bound freshness uses, so a
-                # store clock ahead can't push it out.
-                published_at = _published_at(obj.last_modified.timestamp(), built_at)
-                if published_at >= cutoff:
-                    continue
-                try:
-                    await storage.delete(obj.key)
-                    removed += 1
-                except Exception:  # broad: leave it for the next sweep
-                    logger.warning(
-                        "export_cache_sweep_delete_failed", key=obj.key, exc_info=True
-                    )
+                if _published_at(obj.last_modified.timestamp(), built_at) < cutoff:
+                    try:
+                        await storage.delete(obj.key)
+                        removed += 1
+                        continue
+                    except Exception:  # broad: leave it for the next sweep
+                        logger.warning(
+                            "export_cache_sweep_delete_failed",
+                            key=obj.key,
+                            exc_info=True,
+                        )
+                if parsed is not None:
+                    tally.remaining -= parsed[1]
+        tally.complete = True
     except Exception:  # broad: a sweep that cannot list is a no-op, not an error
         logger.warning("export_cache_sweep_list_failed", exc_info=True)
 
-    # Pruned here, not in the generic delete, where an unrelated writer's
-    # `mkdir` could race the `rmdir`. Duck-typed because object stores have no
-    # directories; `storage` is None if get_storage() raised.
+    # Generic deletion could race an unrelated writer's mkdir. Only local
+    # storage has directories to prune.
     prune = getattr(storage, "prune_empty_dirs", None)
     if prune is not None:
         try:

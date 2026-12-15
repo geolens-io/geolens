@@ -63,6 +63,7 @@ _RLS_TABLES = [
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
 ]
 
 _POLICY_NAMES = [f"tenant_isolation_{t}" for t in _RLS_TABLES]
@@ -135,7 +136,8 @@ async def _reflect_rls_flags(db_url: str) -> dict[str, dict[str, bool]]:
                             'catalog.stories'::regclass,
                             'catalog.story_maps'::regclass,
                             'catalog.story_assets'::regclass,
-                            'catalog.story_group_grants'::regclass
+                            'catalog.story_group_grants'::regclass,
+                            'catalog.dataset_storage_cleanup'::regclass
                         ]
                     )
                     ORDER BY relname

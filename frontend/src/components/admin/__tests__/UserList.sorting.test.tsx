@@ -1,3 +1,4 @@
+import { changeTestLanguage } from '@/test/i18n';
 import { render, screen, within } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router';
@@ -260,4 +261,32 @@ describe('UserList pinned actions', () => {
     // The list is empty here, so only the pinned header cell can trigger the padding.
     expect(screen.getByRole('region', { name: 'Users' })).toHaveClass('has-[.sticky.end-0]:scroll-pe-32');
   });
+});
+
+it.each([
+  ['en', 'Viewer', 'Editor', 'Unlimited'],
+  ['de', 'Betrachter', 'Bearbeiter', 'Unbegrenzt'],
+  ['es', 'Lector', 'Editor', 'Ilimitado'],
+  ['fr', 'Lecteur', 'Éditeur', 'Illimité'],
+  ['zh', '查看者', '编辑者', '无限制'],
+] as const)('displays roles and quotas in %s', async (lng, viewer, editor, unlimited) => {
+  await changeTestLanguage(lng);
+  const base = { status: 'active', is_active: true, created_at: '2026-01-01' };
+  mockUseUserList.mockReturnValue({
+    data: {
+      total: 2,
+      users: [
+        { ...base, id: '1', username: 'Alice', roles: ['viewer', 'custom.role'], quota_usage: { bytes_used: 0, storage_cap: 0 } },
+        { ...base, id: '2', username: 'Bob', roles: ['editor'], quota_usage: { bytes_used: 32, storage_cap: 1024 } },
+      ],
+    },
+  });
+  renderList();
+  const alice = within(screen.getByRole('row', { name: /Alice/ }));
+  expect(alice.getByText(viewer)).toBeVisible();
+  expect(alice.getByText('custom.role')).toBeVisible();
+  expect(alice.getByText(`0 B / ${unlimited}`)).toBeVisible();
+  const bob = within(screen.getByRole('row', { name: /Bob/ }));
+  expect(bob.getByText(editor)).toBeVisible();
+  expect(bob.getByText('32 B / 1 KB')).toBeVisible();
 });

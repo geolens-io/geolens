@@ -125,15 +125,8 @@ class Record(Base):
                 "lower(catalog.immutable_unaccent(coalesce(summary, '')))": "gin_trgm_ops"
             },
         ),
-        # Functional GIN on the simple-regconfig tsvector for non-English
-        # search; migration 0001_baseline is the DDL source of truth,
-        # declared here so alembic check doesn't propose dropping it.
-        #
-        # The text() must byte-match what SQLAlchemy *reflects* for this
-        # index (what autogenerate compares) -- NOT pg_get_indexdef output
-        # and NOT the migration's raw SQL; they differ in canonicalization.
-        # To regenerate: run `alembic check` and copy the expression from the
-        # diff error. No postgresql_ops -- this index has no operator class.
+        # Expression indexes must match SQLAlchemy's reflected form for
+        # Alembic's drift check. PostgreSQL prints different parentheses.
         Index(
             "ix_records_simple_search_vector",
             text(
@@ -390,7 +383,6 @@ class Dataset(Base):
             "('feature_ids_repeat', 'feature_ids_unverified')",
             name="chk_datasets_feature_id_issue",
         ),
-        # Migration 0085 is the source of truth.
         CheckConstraint(
             "(retention_column IS NULL) = (retention_days IS NULL) "
             "AND (retention_days IS NULL OR retention_days BETWEEN 1 AND 3650)",
@@ -588,7 +580,6 @@ class Dataset(Base):
     # Per-dataset tile cache TTL override (null = use global settings.tile_cache_ttl)
     tile_cache_ttl: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Per-dataset tile column allowlist.
     # NULL  -> per-zoom defaults (no attrs z<10, all attrs z>=10).
     # []    -> no attribute columns at any zoom (geometry-only tiles).
     # [...] -> admin-curated allowlist; only these columns flow into MVT.
@@ -596,11 +587,13 @@ class Dataset(Base):
         ARRAY(String()), nullable=True
     )
 
-    # Keep the last ``retention_days`` days of rows, judged by this temporal
-    # column of the live table. Both NULL keeps every row.
-    retention_column: Mapped[str | None] = mapped_column(String(63), nullable=True)
-    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # A retention batch committed deletions its run has not settled yet.
+    retention_column: Mapped[str | None] = mapped_column(String(63))
+    retention_days: Mapped[int | None]
+    retention_confirmation_id: Mapped[uuid.UUID | None]
+    retention_table_oid: Mapped[int | None] = mapped_column(BigInteger)
+    retention_column_attnum: Mapped[int | None]
+    retention_column_type: Mapped[str | None] = mapped_column(String(63))
+    paused_retention: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     retention_settle_pending: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
     )
@@ -632,6 +625,10 @@ class Dataset(Base):
 
 class RecordContact(Base):
     __tablename__ = "record_contacts"
+    _CONTACT = (
+        "(COALESCE(name, ''::text) || ' '::text) || COALESCE(organization, ''::text)"
+    )
+    _NORMALIZED = f"lower(catalog.immutable_unaccent({_CONTACT}))"
     __table_args__ = (
         CheckConstraint(
             "role IN ('resourceProvider', 'custodian', 'owner', 'user', 'distributor', "
@@ -640,16 +637,19 @@ class RecordContact(Base):
             "'mediator', 'rightsHolder', 'contributor', 'funder', 'stakeholder')",
             name="chk_contact_role",
         ),
-        # Functional GIN over (name, organization) tsvector for FTS; mirrors
-        # the literal CREATE INDEX in the baseline migration.
         Index(
-            "ix_record_contacts_fts",
+            "ix_record_contacts_search_vector",
             text(
-                "to_tsvector('english'::regconfig, "
-                "(COALESCE(name, ''::text) || ' '::text) || "
-                "COALESCE(organization, ''::text))"
+                f"(to_tsvector('english'::regconfig, {_CONTACT}) || "
+                f"to_tsvector('simple'::regconfig, {_CONTACT}))"
             ),
             postgresql_using="gin",
+        ),
+        Index(
+            "ix_record_contacts_trgm",
+            text(_NORMALIZED),
+            postgresql_using="gin",
+            postgresql_ops={_NORMALIZED: "gin_trgm_ops"},
         ),
         {"schema": "catalog"},
     )
@@ -682,14 +682,14 @@ class RecordKeyword(Base):
             "'product', 'project', 'service', 'subTopicCategory', 'taxon')",
             name="chk_keyword_type",
         ),
-        # Functional GIN for keyword full-text lookup
         Index(
-            "ix_record_keywords_fts",
-            text("to_tsvector('english'::regconfig, keyword)"),
+            "ix_record_keywords_search_vector",
+            text(
+                "(to_tsvector('english'::regconfig, keyword) || "
+                "to_tsvector('simple'::regconfig, keyword))"
+            ),
             postgresql_using="gin",
         ),
-        # Trigram GIN added in migration 0010 — declared on the model
-        # so alembic check sees it; the migration is the source of truth.
         Index(
             "ix_record_keywords_keyword_trgm",
             text("lower(catalog.immutable_unaccent(keyword))"),

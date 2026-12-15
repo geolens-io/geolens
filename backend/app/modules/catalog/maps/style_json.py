@@ -42,7 +42,7 @@ from app.core.public_urls import join_public_url
 from app.core.tile_scope import (
     tile_signature_scope,
     tile_template_params,
-    tile_template_query,
+    versioned_raster_tile_template,
 )
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
 
@@ -298,13 +298,11 @@ def _tile_url_for_layer(
         layer.layer_type == "raster_geolens"
         or layer.dataset_record_type in RASTER_FAMILY_RECORD_TYPES
     ):
-        # Version the raster template so nginx's $arg_v and $arg_pv cache-key
-        # segments roll the shared tile cache when a replace or a publication
-        # transition bumps either counter.
         return _absolute(
             app_url,
-            f"/raster-tiles/{layer.dataset_id}/tiles/{{z}}/{{x}}/{{y}}.png"
-            + tile_template_query(layer.tile_version, layer.publication_version),
+            versioned_raster_tile_template(
+                layer.dataset_id, layer.tile_version, layer.publication_version
+            ),
         )
     port = get_catalog_port()
     exp = port.round_tile_expiry()

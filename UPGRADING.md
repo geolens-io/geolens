@@ -15,6 +15,10 @@ full procedure, the manual and source-build flows, and the notes for each releas
 > instead. `scripts/upgrade.sh` compares the running server's major with the
 > target release's and stops before changing anything when they differ.
 
+Upgrades keep the existing database login. To switch the API and worker to
+the dedicated login used by new bundled prebuilt installs, schedule a separate
+maintenance window and follow the [runtime role adoption steps](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+
 ## Which install do you have?
 
 ```bash
@@ -28,20 +32,90 @@ grep -E '^(COMPOSE_FILE|GEOLENS_VERSION)=' .env
   checkout and rebuild, following the guide's
   [source-build steps](https://docs.getgeolens.com/guides/quickstart/upgrade/#source-build-upgrade-alternative).
 
+### Unreadable bind mounts
+
+If the database logs show `Permission denied` for `/etc/postgresql/custom.conf`
+or `/docker-entrypoint-initdb.d/10-init.sh`, check the host files. A checkout
+made under `umask 077` can leave them readable only by the host user. The
+installer leaves existing checkouts alone. A prebuilt upgrade sets permissions
+when Git replaces a mounted file. It keeps local changes to
+`db/postgresql.conf` and `scripts/init-db.sh`. Check unchanged files by hand.
+
+For a private checkout, verify that the paths below are unmodified release
+files, contain no local secrets and have no symlinks in their paths. Set
+`db/postgresql.conf` to mode `0644` and both `scripts/init-db.sh` and
+`scripts/lib/configure-runtime-db-role.sh` (if present) to `0755`. Keep
+`.env` at `0600`. For a source build, the container users also need read
+access to the tracked files in `backend/app`, `backend/alembic` and
+`frontend`. They need to traverse the mounted directories, including
+`scripts`. Give the backup container read and execute access to
+`scripts/backup-entrypoint.sh` (mode `0755`). Avoid recursive permission changes.
+
+Check the [startup lock and migration status](RUNBOOK.md#if-the-script-itself-dies-mid-way)
+before retrying. PostgreSQL skips initialization scripts when the data
+directory already contains a cluster. If the first startup failed during
+initialization, preserve the volume. For a disposable first install, start
+again in a fresh directory with a distinct Compose project name and new
+volumes. If the volume may contain data, have the database operator verify
+the schemas, extensions and roles before restarting the application.
+
 ## Upgrade
 
-From your install directory:
+If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
+`s3:GetObject` on `backups/daily/staging-*.tar.gz` and
+`backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
+reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
+An unreadable archive fails that check.
+
+### Stage the upgrade helpers
+
+Before the first attempt on an older install, including 1.35 and 1.36,
+get a trusted copy of the release containing these instructions in a
+separate directory. Check that its upgrade script records `rollback.txt`.
+The installed helper does not update itself. Run the staged helper directly
+so the installer cannot delegate to the older copy. The current installer
+refuses to restart or hand off an upgrade while the lock or rollback record
+exists. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+if a previous attempt left either one behind.
+
+From the install directory, set `release_dir` to the absolute path of that
+separate release. Copy all three files together. The private directory must
+sit beside `scripts/` so that the helpers find the installation's `.env` and
+the release sync can replace `scripts/lib` without changing the staged copy.
 
 ```bash
-./scripts/upgrade.sh            # newest published release
-./scripts/upgrade.sh 1.2.4      # or an explicit target version
+helpers="$(mktemp -d "$PWD/.upgrade.XXXXXX")" &&
+  mkdir "$helpers/lib" &&
+  cp "${release_dir:?}/scripts/upgrade.sh" "$release_dir/scripts/restore.sh" "$helpers/" &&
+  cp "$release_dir/scripts/lib/common.sh" "$helpers/lib/" &&
+  chmod 700 "$helpers/upgrade.sh" "$helpers/restore.sh" &&
+  printf 'Staged helpers in %s\n' "$helpers"
 ```
+
+Continue only if the command prints the directory. Keep that path through
+all retries and any rollback. Set `helpers` to it again in a new shell.
+Set `target` to the exact version you want, without the leading `v`. For a
+bundled database run the following command.
+
+```bash
+"$helpers/upgrade.sh" "${target:?}"
+```
+
+For an external database, first follow the backup procedure below and pass
+`--external-db-backup-taken` to the same helper. If the installed scripts
+already match this release, you can use `./scripts/upgrade.sh` instead and
+set `helpers="$PWD/scripts"` for the rollback commands.
+
+Without a version, the script uses `curl` to look up the latest stable
+GitHub Release. If the lookup fails, pass a version you have verified.
+For an internal mirror, set `GEOLENS_REPO_URL` to its Git URL. The script
+then uses the mirror's highest `vX.Y.Z` tag unless you pass a version.
 
 In a git checkout the script first fetches the target release tag so the
 compose files and mounted scripts match it. If that fetch fails, the script
 stops before changing anything; retry once the network is back. To upgrade with
 the compose files, scripts and `db/postgresql.conf` already on disk instead, add
-`--keep-current-files` (`./scripts/upgrade.sh --keep-current-files 1.2.4`) and
+`--keep-current-files` (`"$helpers/upgrade.sh" --keep-current-files "$target"`) and
 review those files against the release afterwards.
 
 The script pulls the images while the app keeps serving, stops `api` and
@@ -51,12 +125,20 @@ migrations, pins the new `GEOLENS_VERSION` in `.env`, and starts the stack. Thos
 last steps are an outage. [RUNBOOK.md § 10](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 covers how long it lasts and what to do if the script dies part-way.
 
+Keep `backups/pre-upgrade/rollback.txt` and the original dump through all
+retries. The record identifies the source release and database revision.
+If the migration fails or Docker loses its exit status, the script leaves
+both writers stopped. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before retrying. After you verify the upgrade or rollback,
+[archive the record](RUNBOOK.md#close-the-upgrade) to close the upgrade.
+
 That dump reads only `POSTGRES_DB` in the bundled `db` container. When
 `MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE`, from your shell or
 `.env`, points the migration at another server or database, the script takes no
 dump and stops before changing anything. Stop `api` and `worker`, back that
 database up (or rely on your provider's point-in-time recovery), then rerun with
-`--external-db-backup-taken`; a rollback restores from that backup. The API
+`"$helpers/upgrade.sh" --external-db-backup-taken "$target"`. A rollback
+restores from that original backup. The API
 also migrates `DATABASE_URL_OVERRIDE` when it starts, unless
 `GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set, so the
 script stops when that names a different database from the migration URL. When
@@ -65,6 +147,43 @@ and a direct connection, it says so without printing either: if they are in
 fact two databases, both are migrated, and `GEOLENS_API_RUN_MIGRATIONS=false`
 leaves the migration to the migrate step. The script does not see these variables when a Compose
 override file sets them.
+
+**Rolling upgrades with raster workers.** Pause raster replacements and let
+all old workers finish their jobs, including cleanup. Stop those workers
+before resuming replacements on the new version. An old worker can delete
+an original file that a newer worker has just archived. The standard
+`scripts/upgrade.sh` procedure already stops the worker.
+
+**Open map drafts.** Before the upgrade, ask editors to finish any open map edits. For drafts
+that span the upgrade, reopen the map after all API instances have upgraded
+and check the layers before saving. Older API instances cannot record which
+layers an editor saw. A client that sends only `expected_updated_at` can get
+409 `stale_write` when the server cannot tell whether a missing layer was
+visible. If access changed without a change to the map timestamp, reopening
+the map can still leave that conflict in place.
+
+Review the latest map before retrying. Use a client that sends all layer IDs
+from that read in `expected_layer_ids`, including any you intend to remove.
+To remove only a layer, you can also list its ID in `removed` on
+`PATCH /api/maps/{map_id}/layers`. To clear terrain, send the source dataset
+ID from the latest read in `expected_terrain_dataset_id`.
+
+If you monitor tile cache hits or misses, remove `table_name` filters and
+groupings from custom dashboards and alerts before rollout. The counter names
+stay the same. A query like `sum(rate(geolens_tile_cache_hits_total[30m]))`
+includes both versions. Older samples have no `provider` label. After the
+last API process restarts, wait for the longest query window to pass before
+filtering or grouping by `provider` (`redis` or `in_memory`). For the example
+above, wait 30 minutes. Reimport the [Grafana dashboard](infra/monitoring/grafana-dashboard.json)
+for the new lookup rate panel. The ratio panels show no data when traffic stops.
+
+For table-level diagnostics, temporarily set **Log Level** to `DEBUG` under
+**Admin > Settings > General** and save. On installations that already use
+`ENV_ONLY_CONFIG=true`, set `LOG_LEVEL=DEBUG` and recreate the API containers.
+Look for `tile_cache_lookup` in the API logs, then restore the previous log
+level. The logs sample 1% of lookups with a table name matching
+`[a-z][a-z0-9_]{0,62}`. They omit names starting with an underscore, including
+those generated from dataset titles that start with a digit.
 
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
@@ -112,6 +231,14 @@ otherwise it leaves the layers as they are. Don't delete a migrated map to
 redo it: a rerun reports it as gone and doesn't create it again. A
 `style.json` exported earlier lists layers in the reverse of their draw order;
 export it again.
+
+The default number of simultaneous tile renders falls from ten to four per
+API process for each of the separate vector and raster budgets. An explicit
+`TILE_POOL_MAX_SIZE` still sets both limits. If you set only
+`TILE_POOL_MIN_SIZE` to a value from five through ten, the pool keeps that
+many connections and admits four renders at a time. Count those connections
+when [sizing the deployment](RUNBOOK.md#sizing-a-deployment). To use the
+smaller pool, remove the minimum override or set it to four or less.
 
 Every existing map starts with "Readers can open the attribute table" on. While
 it is on, the map's embed tokens can page its layers' rows through
@@ -403,9 +530,8 @@ previews run without the limit.
 From 1.36, `scripts/restore.sh` restores into a new database and swaps it in
 only once the restore succeeds, keeping the database it replaced as
 `<db>_before_restore_<timestamp>`. A restore with that script needs free disk
-for a second copy of the database. `scripts/upgrade.sh` doesn't replace
-`restore.sh`, so an install upgraded with it keeps the `restore.sh` it already
-had; see Rollback.
+for a second copy of the database. The release sync leaves the installed
+`restore.sh` in place. Use the [staged copy](#stage-the-upgrade-helpers) for rollback.
 
 From 1.36, overlay authors: `EXTENSION_API_VERSION` is 29. `ProcessingPort` gains the
 required `manifest_publication_refusal`, `apply_manifest_maps` takes
@@ -462,13 +588,13 @@ stays held by another change past the request's lock wait.
 
 From 1.37, user names and emails are unique regardless of letter case.
 Migration 0113 adds four unique indexes on `catalog.users` and changes no
-account. 1.36 already refuses every write they refuse, so instances still on
-1.36 keep serving while it runs. Before 1.36, two sign-ups at the same moment
-could store names or emails that differ only in case, such as `Alice` and
-`alice`; neither account can sign in. When the migration finds such accounts it
-stops, lists them and changes nothing, and `scripts/upgrade.sh` starts 1.36
-again. Fix them as below, then run the upgrade again. You can check before you
-upgrade with the query in the next section.
+account. The 1.36 API already enforces these rules. Before 1.36, simultaneous
+sign-ups could store names or emails that differ only in case, such as
+`Alice` and `alice`. Neither account can sign in. The migration lists these
+accounts and stops without changing them. Earlier migrations may already
+have committed. Keep the writers stopped, fix the duplicates as
+described below and retry the same target version. You can check for
+duplicates before upgrading with the query in the next section.
 
 If you ran `configure-runtime-db-role.sh` before 1.37 on Amazon RDS with
 PostgreSQL 16 or later, the master user may still be a member of the runtime
@@ -480,6 +606,34 @@ no glibc arena cap. Remove it from `.env`. To keep a cap, set
 `MALLOC_ARENA_MAX` on the `titiler` service in a Compose override file. When
 `.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
 that list after the base file, separated by a colon, or Compose ignores it.
+
+## Review paused row retention
+
+Before migration 0114, stop all workers. Older workers can delete rows by
+column name alone. Keep them stopped until you replace them, and wait until
+all API instances run the new version before saving retention settings.
+`scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0114 pauses every existing row retention policy. The old setting
+names a date column but cannot identify which table and column the owner
+chose. On each affected dataset, an owner or admin with `edit_metadata`
+can check the date column and days under **Structure → Retention**, then
+choose **Save** to resume or **Turn off** to discard the setting. Review
+the count of expired rows before confirming a save. Rows can accumulate
+while retention is paused.
+
+A managed re-upload or refresh carries an active policy forward only if
+GeoLens can verify the outgoing column and the new table keeps its name
+and base type. A refresh that detects an incompatible column pauses the
+policy even if the old type returns before the refresh finishes. Restoring
+a previous version also pauses retention because someone could have changed
+the archived table. Check the date column and save again to resume.
+
+Before a logical database restore, replace `scripts/restore.sh` and
+`scripts/lib/common.sh` with the target release's copies.
+`scripts/upgrade.sh` leaves the old restore script in place. Older scripts
+can restart workers with retention still active. Follow
+[the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
 
 ## Accounts whose names differ only in case
 
@@ -511,7 +665,8 @@ SQL
 
 No rows means the upgrade won't stop for this. For each set, decide which
 account keeps the name, usually the one its person signs in with, and change
-the others:
+the others. Use SQL if the upgrade has already stopped the API. The admin
+page is an option when you check before upgrading.
 
 - **Email.** With 1.36 running, open the account on the admin Users page and
   give it a different email, or clear it. Or use SQL:
@@ -532,8 +687,21 @@ Run the query again until it returns no rows, then run the upgrade again.
 
 While the upgrade checks for these sets and builds the new indexes it locks
 the accounts table, so sign-ups and changes to accounts wait until it
-finishes. If it can't take the lock within five seconds it stops without
-changing anything; run it again when the deployment is quieter.
+finishes. If it can't take the lock within five seconds, this revision stops
+before it creates the indexes. Retry when the deployment is quieter.
+
+## Check reader privileges on tenant sequences
+
+If `catalog.tenants` has rows, check reader privileges even if you never ran
+the tenant ownership adoption command. An earlier migration could also give
+tenant readers permission to advance sequences. An upgrade alone leaves
+those grants in place. Single-organization installations need no action.
+
+From the backend environment, connect to the intended database with the
+migration login and run `python -m app.core.db.tenant_adoption`. Review all
+reported differences before running `python -m app.core.db.tenant_adoption --apply`.
+It removes reader grants on sequences as part of the full ownership repair.
+Run the check again without `--apply` to verify the result.
 
 ## Change the published default database password
 
@@ -595,6 +763,13 @@ rollback. An upgrade of an external database took no dump, and the script said
 so: in place of step 3, stop anything else that writes to that database and
 restore the backup you took before the upgrade, then carry on with step 4.
 
+Confirm the migration has stopped before removing containers or restoring
+data. Use the same [staged helpers](#stage-the-upgrade-helpers) as the upgrade.
+An older installed `scripts/restore.sh` can overwrite your live database.
+For the bundled database, use the original `dump=` filename from
+`backups/pre-upgrade/rollback.txt`. A newer `_retry_` snapshot may contain
+revisions the old release cannot read.
+
 Run these from the install directory with the Compose files the install uses
 (`-f` flags, or `COMPOSE_FILE` in `.env`). `--project-directory .` keeps Compose
 on the install's project when `COMPOSE_FILE` lists a file in another directory,
@@ -607,6 +782,7 @@ all of this.
 # 1. Set GEOLENS_VERSION in .env back to the version you upgraded from. Compose
 #    reads an exported value ahead of .env, so clear it in this shell.
 unset GEOLENS_VERSION
+unset COMPOSE_FILE  # use the complete file list in .env
 
 # 2. Remove the new release's migrate, api, worker and backup containers.
 #    restore.sh restarts api and worker, which starts any of them it finds
@@ -614,13 +790,19 @@ unset GEOLENS_VERSION
 #    forward. A scheduled backup during the restore would dump the upgraded
 #    database as the newest backup.
 docker compose --project-directory . rm -sf migrate api worker backup
+```
 
-# 3. Restore the dump the upgrade took. restore.sh validates it and restores it.
-#    The 1.36 script does that into a new database it swaps in, keeping the
-#    upgraded database; older ones restore over it (see below).
-./scripts/restore.sh backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump
+For step 3 on a bundled database, set `dump` to the original filename after
+`dump=` in `rollback.txt` and run the staged restore helper.
 
-# 4. Bring the previous version up.
+```bash
+"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"
+```
+
+For an external database, restore your own backup instead. Only after the
+restore succeeds, bring the previous version up in step 4.
+
+```bash
 docker compose --project-directory . up -d
 ```
 
@@ -649,11 +831,9 @@ data, drop it with the command `restore.sh` prints:
 docker compose --project-directory . exec -T db dropdb -U <POSTGRES_USER> <db>_before_restore_<timestamp>
 ```
 
-`scripts/upgrade.sh` doesn't replace `restore.sh`, so an install upgraded with
-it rolls back with the `restore.sh` it already had. Before 1.36 that script
-restores over the upgraded database: it needs no second copy, keeps nothing and
-prints no `dropdb` command, and a failed restore leaves the database part old
-and part new.
+Before 1.36, `restore.sh` overwrites the database in place. A failed restore
+can leave a mix of old and new data. Use the staged helper for the swap and
+keep the original dump until you verify the previous release.
 
 If you downgrade the schema anyway, the downgrade of
 `0087_publish_api_keys` stops while any active API key has the Publish scope,
@@ -675,6 +855,15 @@ of `story_group_grants` turns restricted stories private, and the downgrade of
 `map_show_attribute_table` drops the `show_attribute_table` column from maps.
 
 ## Backups and disaster recovery
+
+Migration 0116 adds pending dataset cleanup and a deployment cache namespace.
+Start the upgraded worker to retry interrupted deletions. Before downgrading
+past 0116, let the worker drain `catalog.dataset_storage_cleanup` or the
+downgrade will discard pending retries. After a manual database restore,
+[rotate the cache namespace](RUNBOOK.md#rotate-the-cache-namespace-after-a-manual-restore)
+before restarting the API and workers. For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage)
+with bundled Postgres, run `scripts/restore.sh --keep-stopped <dump-file>`
+and restore the files before starting either service.
 
 The `backup` service runs by default. The
 [Backups & Restore guide](https://docs.getgeolens.com/guides/admin/backups/)

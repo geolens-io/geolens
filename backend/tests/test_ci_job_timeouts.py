@@ -135,7 +135,36 @@ _APT_GET_TIMEOUT_WRAPPED = re.compile(
 
 
 def _workflow(path: pathlib.Path = CI) -> dict:
-    return yaml.safe_load(path.read_text())
+    """Check runner jobs and the install commands behind local workflow calls."""
+    workflow = yaml.safe_load(path.read_text())
+    jobs = workflow["jobs"]
+    root = CI.parents[2]
+    for name, job in list(jobs.items()):
+        if "uses" in job:
+            # A reusable workflow call has no runner or timeout of its own.
+            assert job["uses"].startswith("./.github/workflows/")
+            children = yaml.safe_load((root / job["uses"]).read_text())["jobs"]
+            assert children
+            del jobs[name]
+            jobs.update({f"{name}/{key}": value for key, value in children.items()})
+        for step in list(job.get("steps", [])):
+            if step.get("uses") != "./.github/actions/setup-browser":
+                continue
+            action = root / step["uses"]
+            steps = yaml.safe_load((action / "action.yml").read_text())["runs"]["steps"]
+            (install,) = [s for s in steps if "install-browsers.sh" in s.get("run", "")]
+            # Composite steps use coreutils for the outer cap. Keep the same
+            # inner apt, retry and cleanup checks as for inline installs.
+            cap = re.fullmatch(
+                r'timeout -k 10 (\d+) bash "\$GITHUB_ACTION_PATH/install-browsers.sh"',
+                install["run"],
+            )
+            assert cap and int(cap[1]) <= 780
+            install["timeout-minutes"] = int(cap[1]) / 60
+            install["run"] = (action / "install-browsers.sh").read_text()
+            assert _PLAYWRIGHT_INSTALL.search(_without_comment_lines(install["run"]))
+            job["steps"].extend(steps)
+    return workflow
 
 
 def _without_comment_lines(run: str) -> str:

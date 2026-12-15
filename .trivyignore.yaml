@@ -1,17 +1,6 @@
 # Trivy ignore policy (enforcing config + image scans in .github/workflows/dep-audit.yml and the
 # release image scans in .github/workflows/publish.yml).
 # Scoped, justified suppressions only. Everything not listed here is still enforced.
-vulnerabilities:
-  - id: CVE-2026-59873
-    statement: >-
-      node-tar Denial of Service via a crafted gzip bomb. Fixed upstream in
-      tar 7.5.19, but no node:*-alpine image ships tar >= 7.5.19 yet (node
-      26.5.0 bundles npm's tar 7.5.16), so no tag bump can clear it. node is a
-      BUILD stage only (frontend-build in Dockerfile / frontend/Dockerfile.dev);
-      the runtime image is nginx serving static files, so the vulnerable tar
-      never reaches production, and the DoS requires feeding a crafted archive
-      to `tar` — not a surface in our controlled build. Scoped to this single
-      CVE. REMOVE once a node alpine base ships tar >= 7.5.19.
 misconfigurations:
   - id: AVD-DS-0002
     paths:
@@ -19,7 +8,7 @@ misconfigurations:
     statement: >-
       PostGIS DB image. The official postgis/postgres entrypoint must start as
       root to run initdb and chown the data directory on first boot, then drops
-      privileges to the unprivileged `postgres` user via gosu for the server
+      privileges to the unprivileged `postgres` user via setpriv for the server
       process. A Dockerfile-level `USER postgres` would break first-boot
       initialization; the running database is non-root. Accepted as
       postgres-family by design. DS-0002 stays enforced on all other Dockerfiles.

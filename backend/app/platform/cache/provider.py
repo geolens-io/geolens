@@ -116,17 +116,41 @@ class CacheProvider(Protocol):
 
 
 _cache_provider: CacheProvider | None = None
+_cache_prefix = ""
 
 
-def init_cache() -> None:
+def cache_namespace() -> str:
+    """The deployment prefix for shared stores, including cached export files."""
+    return _cache_prefix
+
+
+async def shared_cache_prefix() -> str:
+    """Read once per process. Restores rotate the seed while all writers are stopped."""
+    from sqlalchemy import text
+
+    from app.core.db import engine
+
+    async with engine.connect() as conn:
+        seed = await conn.scalar(
+            text(
+                "SELECT generation FROM catalog.cache_generations WHERE name = 'deployment'"
+            )
+        )
+    if seed is None:
+        raise RuntimeError("Missing deployment cache namespace")
+    return f"geolens:{int(seed)}:"
+
+
+def init_cache(*, prefix: str = "") -> None:
     """Initialize the cache provider singleton. Called once at startup."""
-    global _cache_provider
+    global _cache_provider, _cache_prefix
+    _cache_prefix = prefix
     from app.core.config import settings
 
     if settings.redis_url:
         from app.platform.cache.redis import RedisCacheProvider
 
-        _cache_provider = RedisCacheProvider(url=settings.redis_url)
+        _cache_provider = RedisCacheProvider(url=settings.redis_url, prefix=prefix)
     else:
         from app.platform.cache.memory import InMemoryCacheProvider
 
@@ -143,7 +167,7 @@ def get_cache() -> CacheProvider:
 _tile_cache: "TileCacheProvider | InMemoryTileCacheProvider | None" = None
 
 
-def init_tile_cache(*, in_memory_fallback: bool = True) -> None:
+def init_tile_cache(*, in_memory_fallback: bool = True, prefix: str = "") -> None:
     """Initialize the tile cache singleton.
 
     Uses the Redis-backed provider when ``REDIS_URL`` is set, else an
@@ -164,7 +188,7 @@ def init_tile_cache(*, in_memory_fallback: bool = True) -> None:
             TileCacheProvider as _TileCacheProvider,
         )
 
-        _tile_cache = _TileCacheProvider(url=settings.redis_url)
+        _tile_cache = _TileCacheProvider(url=settings.redis_url, prefix=prefix)
         return
 
     if not in_memory_fallback:

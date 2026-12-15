@@ -472,16 +472,15 @@ async def resolve_semantic_arm(
     try:
         # A failed statement aborts the transaction the lexical fallback reuses.
         async with session.begin_nested():
-            # The row gate is measured under the same predicate the ranks and
-            # counts use, so foreign-configuration rows cannot trip it.
-            emb_rows = (
-                await session.execute(
-                    select(func.count())
-                    .select_from(RecordEmbedding)
-                    .join(Record, RecordEmbedding.record_id == Record.id)
-                    .where(usable)
-                )
-            ).scalar_one()
+            # One extra usable row distinguishes the approximate arm.
+            probe = (
+                select(RecordEmbedding.record_id)
+                .join(Record, RecordEmbedding.record_id == Record.id)
+                .where(usable)
+                .limit(_EXACT_SEMANTIC_COUNT_MAX_ROWS + 1)
+            )
+            count = select(func.count()).select_from(probe.subquery())
+            emb_rows = (await session.execute(count)).scalar_one()
             exact = emb_rows <= _EXACT_SEMANTIC_COUNT_MAX_ROWS
             # Above the gate the window ignores the page, so every page ranks
             # the same candidates.

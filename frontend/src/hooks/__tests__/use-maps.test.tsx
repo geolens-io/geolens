@@ -13,6 +13,7 @@ vi.mock('@/api/maps', async (importOriginal) => {
     ...actual,
     listMaps: vi.fn(),
     getMap: vi.fn(),
+    getMapAccess: vi.fn(),
     deleteMap: vi.fn(),
     createMap: vi.fn(),
     publishMap: vi.fn(),
@@ -22,8 +23,9 @@ vi.mock('@/api/maps', async (importOriginal) => {
 });
 
 import { ApiError } from '@/api/client';
-import { listMaps, getMap, deleteMap, createMap, publishMap, setMapGroups, checkMapVisibility } from '@/api/maps';
-import { useMaps, useMap, useDeleteMap, useCreateMap, usePublishMap, useSetMapGroups, useLayersHiddenFromMapGroups } from '@/hooks/use-maps';
+import { useAuthStore } from '@/stores/auth-store';
+import { listMaps, getMapAccess, getMap, deleteMap, createMap, publishMap, setMapGroups, checkMapVisibility } from '@/api/maps';
+import { useMaps, useMapAccess, useMap, useDeleteMap, useCreateMap, usePublishMap, useSetMapGroups, useLayersHiddenFromMapGroups } from '@/hooks/use-maps';
 import { queryKeys } from '@/lib/query-keys';
 import type { MapVisibility } from '@/types/api';
 
@@ -58,6 +60,16 @@ describe('useMaps', () => {
 
     await waitFor(() => expect(mockListMaps).toHaveBeenCalledWith(params));
   });
+});
+
+it('requires a fresh access check for a new session on the same map', async () => {
+  const access = vi.mocked(getMapAccess);
+  access.mockResolvedValueOnce({ can_view: true, can_edit: true }).mockResolvedValueOnce({ can_view: true, can_edit: false });
+  const { result } = renderHook(() => useMapAccess('m1'));
+  await waitFor(() => expect(result.current.data?.can_edit).toBe(true));
+  act(() => useAuthStore.setState((s) => ({ sessionEpoch: s.sessionEpoch + 1 })));
+  expect(result.current.data).toBeUndefined();
+  await waitFor(() => expect(result.current.data?.can_edit).toBe(false));
 });
 
 describe('useMap', () => {

@@ -23,7 +23,7 @@ async def one_connection_tile_pool(monkeypatch):
             tile_database_url_override=None,
             database_connect_args={},
             tile_pool_min_size=1,
-            tile_pool_max_size=1,
+            tile_render_limit=1,
             db_use_external_pooler=False,
         ),
     )

@@ -49,7 +49,7 @@ interface SearchState {
   setPage: (offset: number) => void;
   setSortBy: (sort_by: string) => void;
   setSpatialPanelOpen: (open: boolean) => void;
-  toParams: () => Record<string, string>;
+  toParams: (scope?: 'facets') => Record<string, string>;
   restoreParams: (params: Record<string, string>) => void;
   /**
    * Clear every query-shaping field when identity changes.
@@ -122,7 +122,7 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
       resetEpoch: s.resetEpoch + 1,
     })),
 
-  toParams: () => {
+  toParams: (scope) => {
     const state = get();
     const params: Record<string, string> = {};
 
@@ -133,19 +133,22 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
     if (state.geometry_type) params.geometry_type = state.geometry_type;
     if (state.srid) params.srid = state.srid;
     if (state.source_organization) params.source_organization = state.source_organization;
+    if (state.datetime) params.datetime = state.datetime;
+    if (state.spatial_predicate && state.spatial_predicate !== 'intersects') params.spatial_predicate = state.spatial_predicate;
+    if (!state.exclude_synthetic) params.exclude_synthetic = 'false';
+    // Facets span all types and collections, independently of the result page.
+    if (scope === 'facets') return params;
+
     if (state.record_type) params.record_type = state.record_type;
     if (state.collection_id) params.collection_id = state.collection_id;
-    if (state.datetime) params.datetime = state.datetime;
     if (state.date_from) params.date_from = state.date_from;
     if (state.date_to) params.date_to = state.date_to;
     if (state.vintage_start) params.vintage_start = state.vintage_start;
     if (state.vintage_end) params.vintage_end = state.vintage_end;
-    if (state.spatial_predicate && state.spatial_predicate !== 'intersects') params.spatial_predicate = state.spatial_predicate;
     if (state.sort_by && state.sort_by !== 'relevance') params.sort_by = state.sort_by;
     if (state.offset > 0) params.offset = String(state.offset);
     // A compact view always writes its limit so a shared or reloaded link keeps the page size.
     if (state.limit !== DEFAULT_PAGE_SIZE || storedPageSize() !== DEFAULT_PAGE_SIZE) params.limit = String(state.limit);
-    if (!state.exclude_synthetic) params.exclude_synthetic = 'false';
 
     return params;
   },

@@ -6,6 +6,7 @@ from typing import Any, TypeVar, TYPE_CHECKING
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
 
 from typing import cast
 
@@ -18,13 +19,15 @@ T = TypeVar("T", bound="DatasetRetentionUpdate")
 
 @_attrs_define
 class DatasetRetentionUpdate:
-    """The retention setting to store; null turns retention off.
+    """Send a dry run's optional binding_token to save only the previewed column and window.
 
     Attributes:
         retention (DatasetRetention | None):
+        binding_token (None | str | Unset):
     """
 
     retention: DatasetRetention | None
+    binding_token: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +39,12 @@ class DatasetRetentionUpdate:
         else:
             retention = self.retention
 
+        binding_token: None | str | Unset
+        if isinstance(self.binding_token, Unset):
+            binding_token = UNSET
+        else:
+            binding_token = self.binding_token
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -43,6 +52,8 @@ class DatasetRetentionUpdate:
                 "retention": retention,
             }
         )
+        if binding_token is not UNSET:
+            field_dict["binding_token"] = binding_token
 
         return field_dict
 
@@ -67,8 +78,18 @@ class DatasetRetentionUpdate:
 
         retention = _parse_retention(d.pop("retention"))
 
+        def _parse_binding_token(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        binding_token = _parse_binding_token(d.pop("binding_token", UNSET))
+
         dataset_retention_update = cls(
             retention=retention,
+            binding_token=binding_token,
         )
 
         dataset_retention_update.additional_properties = d

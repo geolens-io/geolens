@@ -221,7 +221,7 @@
           },
           "scope": {
             "default": "full",
-            "description": "Privilege scope. 'full' impersonates the owner completely. 'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. A service-account key minted for an application is the usual case for 'read_only'. 'publish' also allows uploads, manifest apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on the maps it created.",
+            "description": "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.\n[Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)",
             "enum": [
               "full",
               "read_only",
@@ -289,7 +289,7 @@
             "title": "Expires At"
           },
           "scope": {
-            "description": "Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset).",
+            "description": "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.\n[Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)\n'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.",
             "title": "Scope",
             "type": "string"
           },
@@ -1390,7 +1390,7 @@
           },
           "scope": {
             "default": "full",
-            "description": "Privilege scope. 'full' impersonates the owner completely. 'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. 'publish' also allows uploads, manifest apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on the maps it created.",
+            "description": "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.\n[Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)",
             "enum": [
               "full",
               "read_only",
@@ -1442,7 +1442,7 @@
             "title": "Expires At"
           },
           "scope": {
-            "description": "Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)",
+            "description": "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.\n[Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)\n'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.",
             "title": "Scope",
             "type": "string"
           },
@@ -1517,7 +1517,7 @@
             "title": "Expires At"
           },
           "scope": {
-            "description": "Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)",
+            "description": "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.\n[Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)\n'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.",
             "title": "Scope",
             "type": "string"
           },
@@ -5163,7 +5163,7 @@
                 "type": "null"
               }
             ],
-            "description": "Updated description",
+            "description": "Omit to keep the description or send null to clear it",
             "title": "Description"
           }
         },
@@ -7239,7 +7239,7 @@
             "title": "Expires At"
           },
           "scope": {
-            "description": "Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)",
+            "description": "'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.\n[Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)\n'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.",
             "title": "Scope",
             "type": "string"
           },
@@ -8524,6 +8524,17 @@
             ],
             "description": "How long rows are kept; null keeps every row."
           },
+          "paused_retention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetRetention"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inactive setting awaiting owner or admin review."
+          },
           "original_srid": {
             "anyOf": [
               {
@@ -9082,6 +9093,18 @@
               }
             ]
           },
+          "binding_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Token"
+          },
           "rows_past_cutoff": {
             "anyOf": [
               {
@@ -9116,7 +9139,7 @@
         "type": "object"
       },
       "DatasetRetentionUpdate": {
-        "description": "The retention setting to store; null turns retention off.",
+        "description": "Send a dry run's optional binding_token to save only the previewed column and window.",
         "properties": {
           "retention": {
             "anyOf": [
@@ -9127,6 +9150,18 @@
                 "type": "null"
               }
             ]
+          },
+          "binding_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Token"
           }
         },
         "required": [
@@ -9589,8 +9624,18 @@
       "DistributionCreate": {
         "properties": {
           "distribution_type": {
-            "description": "e.g. download, api, ogc_wms, ogc_wfs",
-            "maxLength": 30,
+            "description": "ogc_wms and ogc_wfs are accepted as aliases for ogcService.",
+            "enum": [
+              "download",
+              "api",
+              "ogcService",
+              "ogc_features",
+              "webApp",
+              "offlineAccess",
+              "vector_tiles",
+              "ogc_wms",
+              "ogc_wfs"
+            ],
             "title": "Distribution Type",
             "type": "string"
           },
@@ -9798,7 +9843,18 @@
           "distribution_type": {
             "anyOf": [
               {
-                "maxLength": 30,
+                "description": "ogc_wms and ogc_wfs are accepted as aliases for ogcService.",
+                "enum": [
+                  "download",
+                  "api",
+                  "ogcService",
+                  "ogc_features",
+                  "webApp",
+                  "offlineAccess",
+                  "vector_tiles",
+                  "ogc_wms",
+                  "ogc_wfs"
+                ],
                 "type": "string"
               },
               {
@@ -10919,7 +10975,7 @@
             "title": "Dataset Id"
           },
           "status": {
-            "description": "'queued' if the task was dispatched; 'failed' if an error occurred.",
+            "description": "'queued' for a job to poll, 'failed' if the layer could not be queued.",
             "enum": [
               "queued",
               "failed"
@@ -10936,7 +10992,7 @@
                 "type": "null"
               }
             ],
-            "description": "User-safe error description when status='failed'. Never contains internal file paths.",
+            "description": "A safe error description on failure, or dispatch_unconfirmed when the queue outcome is unknown. Poll new_job_id before retrying.",
             "title": "Error"
           }
         },
@@ -12692,7 +12748,7 @@
         "type": "object"
       },
       "JobCancelResponse": {
-        "description": "Outcome of ``POST /jobs/{id}/cancel``.\n\n``run_id`` is the ``dataset_refresh_runs`` row this cancel finalized, when\nthe job had one bound (refreshes and reuploads do; plain imports don't).\n``already`` is True when the job was cancelled before this request \u2014 the\nrepeat is idempotent and nothing was written.",
+        "description": "Outcome of cancelling a job or an unclaimed upload.\n\n``run_id`` is the ``dataset_refresh_runs`` row this cancel finalized, when\nthe job had one bound (refreshes and reuploads do; plain imports don't).\n``already`` is True when the job was cancelled before this request \u2014 the\nrepeat is idempotent and nothing was written.",
         "properties": {
           "id": {
             "format": "uuid",
@@ -13895,6 +13951,19 @@
             ],
             "description": "True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.",
             "title": "Job Pending"
+          },
+          "unused_upload_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-upload, which checks it is still unclaimed.",
+            "title": "Unused Upload Id"
           }
         },
         "required": [
@@ -17791,7 +17860,7 @@
                 "type": "null"
               }
             ],
-            "description": "Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.",
+            "description": "Replace layers (max 200, including hidden layers). Omitted readable layers are deleted. Naming an unreadable dataset returns 403. An ambiguous omission returns 409. Review a fresh read and send all its IDs in `expected_layer_ids` or use `removed` in PATCH /maps/{map_id}/layers.",
             "title": "Layers"
           },
           "plugins": {
@@ -17835,6 +17904,36 @@
             ],
             "description": "The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
             "title": "Expected Updated At"
+          },
+          "expected_layer_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 5000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "All layer IDs from the last read, in any order. After access checks, changes to the readable set return 409 `stale_write` with `layers` or `dashboard_config`.",
+            "title": "Expected Layer Ids"
+          },
+          "expected_terrain_dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Confirm the DEM to clear. A different visible DEM returns 409.",
+            "title": "Expected Terrain Dataset Id"
           }
         },
         "title": "MapUpdate",
@@ -39100,7 +39199,7 @@
     },
     "/catalog/collections/": {
       "get": {
-        "description": "List all collections with dataset_count and extent computed per-user.",
+        "description": "Match names by case-insensitive substring and count only visible members.",
         "operationId": "list_collections_endpoint_catalog_collections__get",
         "parameters": [
           {
@@ -39124,6 +39223,52 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "updated_at",
+                "name"
+              ],
+              "title": "Sort By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort_dir",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Sort Dir",
+              "type": "string"
             }
           }
         ],
@@ -41565,26 +41710,26 @@
             }
           },
           {
-            "description": "Page size for bulk GeoJSON export. The maximum is an admin-configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`) rather than the 200 used by offset-paged list endpoints, because this route pages via the constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-response-1(C) a value above the ceiling is clamped to it, not rejected.",
+            "description": "Maximum features per page. Values above the admin-configured ceiling (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning skipped rows on indexed unique ids. Sorting and counting matches can still require a full scan.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 10,
-              "description": "Page size for bulk GeoJSON export. The maximum is an admin-configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`) rather than the 200 used by offset-paged list endpoints, because this route pages via the constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-response-1(C) a value above the ceiling is clamped to it, not rejected.",
+              "description": "Maximum features per page. Values above the admin-configured ceiling (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning skipped rows on indexed unique ids. Sorting and counting matches can still require a full scan.",
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
           },
           {
-            "description": "Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) \u2014 offset is retained for backward compatibility but is O(N) at high values.",
+            "description": "Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available.",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
-              "description": "Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) \u2014 offset is retained for backward compatibility but is O(N) at high values.",
+              "description": "Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available.",
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -41610,7 +41755,7 @@
             }
           },
           {
-            "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.",
+            "description": "Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`.",
             "in": "query",
             "name": "after_gid",
             "required": false,
@@ -41623,7 +41768,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.",
+              "description": "Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`.",
               "title": "After Gid"
             }
           },
@@ -41814,7 +41959,7 @@
                       "type": "string"
                     },
                     "numberMatched": {
-                      "description": "Total number of features matching the query (across all pages).",
+                      "description": "Exact number of features matching the query across all pages.",
                       "title": "Numbermatched",
                       "type": "integer"
                     },
@@ -46474,6 +46619,20 @@
               "title": "Column Name",
               "type": "string"
             }
+          },
+          {
+            "description": "Number of quantile classes for numeric columns.",
+            "in": "query",
+            "name": "class_count",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "description": "Number of quantile classes for numeric columns.",
+              "maximum": 9,
+              "minimum": 1,
+              "title": "Class Count",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -48110,7 +48269,7 @@
     },
     "/datasets/{dataset_id}/features/": {
       "get": {
-        "description": "Get paginated GeoJSON features for a dataset.\n\nOffset pagination can skip or duplicate rows during concurrent writes,\nthough feature ids remain stable because rows are ordered by the primary\nkey. Clients that need stable\ncursoring should use the OGC API Features endpoint, which supports keyset\npagination via ``after_gid``.",
+        "description": "Get paginated GeoJSON features for a dataset.\n\nOffset pagination can skip or duplicate rows during concurrent writes.\nFor tables with unique feature ids, OGC API Features also supports keyset\npagination via ``after_gid``.",
         "operationId": "list_features_datasets__dataset_id__features__get",
         "parameters": [
           {
@@ -48193,6 +48352,7 @@
                       "type": "string"
                     },
                     "numberMatched": {
+                      "description": "Total matches across all pages. Approximate when the X-GeoLens-Number-Matched response header is estimated.",
                       "title": "Numbermatched",
                       "type": "integer"
                     },
@@ -48356,7 +48516,18 @@
                 "schema": {}
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-GeoLens-Number-Matched": {
+                "description": "Present when numberMatched is a planner estimate.",
+                "schema": {
+                  "enum": [
+                    "estimated"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -53071,7 +53242,7 @@
     },
     "/datasets/{dataset_id}/retention/": {
       "put": {
-        "description": "Set or clear how many days of rows a feature dataset keeps.\n\nHourly worker runs delete rows whose retention column is older than the\ncutoff, in batches, so a large backlog can take several runs; rows where\nit is null are kept. A dry run counts the rows past the cutoff now in\n`rows_past_cutoff`; a save skips that scan and returns null. The\ninstance's dataset editing switch does not apply: this is the owner's\nsetting, not an edit.",
+        "description": "Set or clear how many days of rows a feature dataset keeps.\n\nHourly worker runs delete rows whose retention column is older than the\ncutoff, in batches, so a large backlog can take several runs; rows where\nit is null are kept. A dry run counts the rows past the cutoff now in\n`rows_past_cutoff`; a save skips that scan and returns null. The\ndry run also returns a `binding_token` for a non-null setting. Pass\nit back on save to check the requested rule and the physical column.\nAn invalid rule still returns 422. A valid rule that no longer matches\nthe preview returns 409. The token does not track edits to the saved rule.\nA save without the token binds the current column. Dataset editing\ncan be off when the owner sets retention.",
         "operationId": "set_dataset_retention_datasets__dataset_id__retention__put",
         "parameters": [
           {
@@ -56301,7 +56472,7 @@
     },
     "/ingest/commit-fan-out/{job_id}": {
       "post": {
-        "description": "Convert a single pending IngestJob into N independent per-layer ingest tasks.\n\nFor multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint\nfans out the original upload into one Procrastinate task per requested\nlayer, each becoming a separate dataset. The original job is marked\n'fanned_out' (a terminal state).\n\nRequired: original job must be in status='pending'. Each layer_name in\nthe request body must appear in job.user_metadata['all_layers']. Unknown\nlayer names return HTTP 422 with the list of unrecognized names.\n\nReturns HTTP 202 with per-layer outcomes. Partial success is possible:\neach layer result carries status='queued' or status='failed' with a\nuser-safe error message. An account at its dataset-count cap gets a 422\nand nothing is queued.\n\nPermission: same as POST /ingest/commit/{job_id} \u2014 'upload' capability.",
+        "description": "Queue one import per requested layer of a pending upload.\n\nA 202 lists each accepted job ID and any layers that failed to queue.\nPoll the job ID if a queue acknowledgement is lost. An exact repeat of\na completed dispatch returns its child IDs without queuing new work.\nIf no layer could be queued, the upload stays pending for another try.\nUnknown layers and a full dataset quota return 422. Requires upload permission.",
         "operationId": "commit_fan_out_ingest_commit_fan_out__job_id__post",
         "parameters": [
           {
@@ -59273,6 +59444,150 @@
         ]
       }
     },
+    "/jobs/{job_id}/cancel-upload": {
+      "post": {
+        "description": "Cancel the caller's pending upload only if it is still unclaimed.\n\nReturns 409 if an import has taken the upload. Use this route for\nautomated cleanup after applying a manifest.",
+        "operationId": "cancel_upload_jobs__job_id__cancel_upload_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Bad request \u2014 invalid query parameters or payload"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Forbidden \u2014 caller lacks access to this resource"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Conflict \u2014 resource state prevents the operation"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service unavailable \u2014 the database could not serve the request"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ],
+        "summary": "Cancel an unclaimed upload",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/jobs/{job_id}/retry": {
       "post": {
         "description": "Retry a failed ingestion job by re-queuing.\n\nOnly callable on jobs with status 'failed'. The staging file must\nstill exist (preserved on failure for retry). A retry imports a new\ndataset, so an account at its dataset-count cap gets a 422 and the job\nstays failed.",
@@ -62118,7 +62433,7 @@
         ]
       },
       "get": {
-        "description": "Get a single map with its layers.",
+        "description": "Get a single map with its layers.\n\nFor owners and admins, the server remembers which layers it returned\nat this map timestamp so an older client can omit layers to delete them.",
         "operationId": "get_map_endpoint_maps__map_id__get",
         "parameters": [
           {
@@ -62413,7 +62728,7 @@
         ]
       },
       "put": {
-        "description": "Update a map's metadata and/or replace its layers.\n\nA ``layers`` list replaces the map's layers: every stored layer the caller\ncan read when the update runs and doesn't name is deleted, so one that\nbecame readable after the caller's last read goes too. Layers hidden from\nthe caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``\ndeletes only the layers it names.",
+        "description": "Update a map's metadata and/or replace its layers.\n\nResending a dataset you can no longer read returns 403. Otherwise\n``expected_layer_ids`` rejects a replacement or dashboard edit with 409\n``stale_write`` if the readable layers changed. With only\n``expected_updated_at``, an ambiguous omission returns 409, including\nafter an unversioned layer edit. Review a fresh read and retry with\nall its layer IDs, or name the layers to delete in ``removed`` in\n``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.",
         "operationId": "update_map_endpoint_maps__map_id__put",
         "parameters": [
           {

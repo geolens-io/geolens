@@ -4,6 +4,7 @@ import { AIStatusCard } from '@/components/admin/AIStatusCard';
 const mocks = vi.hoisted(() => ({
   capabilities: new Set<string>(),
   isMultiTenant: false,
+  editionState: 'resolved',
   useAIStatus: vi.fn(),
   useEmbeddingStats: vi.fn(),
 }));
@@ -22,8 +23,8 @@ vi.mock('@/hooks/use-edition', () => ({
     features: [],
     isEnterprise: false,
     isMultiTenant: mocks.isMultiTenant,
-    isLoading: false,
-    isResolved: true,
+    isLoading: mocks.editionState === 'loading',
+    isResolved: mocks.editionState === 'resolved',
   }),
 }));
 
@@ -38,6 +39,7 @@ describe('AIStatusCard capability gates', () => {
     vi.clearAllMocks();
     mocks.capabilities = new Set(['manage_users']);
     mocks.isMultiTenant = false;
+    mocks.editionState = 'resolved';
     mocks.useAIStatus.mockReturnValue({
       data: {
         configured: true,
@@ -57,6 +59,15 @@ describe('AIStatusCard capability gates', () => {
     expect(mocks.useEmbeddingStats).toHaveBeenCalledWith({ enabled: true });
     expect(screen.getByText('AI Status')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Manage AI settings' })).not.toBeInTheDocument();
+  });
+
+  it.each(['loading', 'failed'])('withholds cached status and probes while the mode is %s', (state) => {
+    mocks.editionState = state;
+    render(<AIStatusCard />);
+
+    expect(mocks.useAIStatus).toHaveBeenCalledWith({ enabled: false });
+    expect(mocks.useEmbeddingStats).toHaveBeenCalledWith({ enabled: false });
+    expect(screen.queryByText('AI Status')).not.toBeInTheDocument();
   });
 
   it('shows disabled optional AI features with neutral status badges', () => {

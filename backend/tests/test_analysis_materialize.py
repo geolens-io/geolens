@@ -538,15 +538,10 @@ class TestMaterializeEndpoint:
         admin_auth_header: dict,
         test_db_session: AsyncSession,
     ):
-        """Elapsed time is NOT a liveness signal — a 45-minute job
-        whose worker is still renewing its heartbeat keeps the slot.
+        """A fresh heartbeat keeps a long-running job's slot.
 
-        The 300s statement_timeout bounds each statement, not the job — a
-        materialize runs a CTAS, a DELETE, an EXISTS probe, two ALTERs, a
-        primary key, add_4326_column and registration in sequence, so a
-        legitimate run over a large dataset can outlive any elapsed-time
-        window. The lease keys on heartbeat freshness
-        instead.
+        The timeout covers each statement independently. Building the output,
+        rewriting geometry and registering the table can take longer in total.
         """
         from datetime import datetime, timedelta, timezone
 
@@ -610,10 +605,7 @@ class TestMaterializeEndpoint:
         admin_auth_header: dict,
         test_db_session: AsyncSession,
     ):
-        """The coalesce(heartbeat_at, started_at) leg — a running
-        row with no heartbeat yet but a fresh started_at (the pre-migration
-        row shape, or the instant between claim stamping the pair) must keep
-        blocking rather than being dropped by a NULL comparison."""
+        """A fresh start time keeps the slot until the first heartbeat."""
         from datetime import datetime, timedelta, timezone
 
         admin_id = await get_user_id(test_db_session, "admin")
@@ -1668,18 +1660,11 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """NULL/EMPTY-geometry rows are excluded in the CTAS
-        itself — a DELETE cannot shrink pg_total_relation_size (dead tuples
-        keep their pages until a rewrite), so the early ceiling probe would
-        measure rows the cleanup removes and could fail a small analysis
-        as oversized. Same shape as the clip-by-layer case, extended to the
-        render_geometry_expr operations."""
+        """Exclude empty results before insertion. A later DELETE leaves dead tuples
+        on disk that still count toward the output limit."""
         admin_id = await get_user_id(test_db_session, "admin")
         ds = await _create_polygon_dataset(test_db_session, created_by=admin_id)
-        # 2,025 NULL-geometry decoys: centroid maps them to NULL and the
-        # cleanup removes them, but before the in-CTAS filter they inflated
-        # the measured relation well past the 64 KB ceiling below, while
-        # the 2 real centroids fit comfortably.
+        # Only the two real centroids fit under the 64 KiB limit.
         await test_db_session.execute(
             text(
                 f"INSERT INTO data.{ds.table_name} (name) "  # noqa: S608
@@ -1714,7 +1699,7 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """Graceful worker shutdown cancels the task mid-CTAS. The
+        """Graceful worker shutdown cancels the task mid-insert. The
         job must fail immediately with a comprehensible message — not strand
         in 'running' holding the slot until the 60-minute sweep — and the
         CancelledError must propagate so the queue records the abort."""
@@ -1740,8 +1725,7 @@ class TestMaterializeWorker:
                 )
             )
             # Cancel only once the worker owns the row (claim committed), so
-            # the cancellation lands inside the guarded body, then give the
-            # CTAS a beat to start.
+            # the cancellation lands inside the guarded body.
             for _ in range(100):
                 # test-wait: poll interval until the worker's claim commits and the job is running
                 await asyncio.sleep(0.1)
@@ -1749,7 +1733,7 @@ class TestMaterializeWorker:
                 if job.status == "running":
                     break
             assert job.status == "running"
-            # test-wait: gives the CTAS a moment to start before the test cancels the run
+            # test-wait: gives the insert a moment to start before the test cancels the run
             await asyncio.sleep(0.3)
             run.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -2456,21 +2440,10 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """NULL rows must not be measured as output.
+        """A bounding-box match alone must never count toward the output limit.
 
-        The row filter admits a source row on a bounding-box overlap, so a
-        concave mask lets through rows that never actually intersect it; their
-        lateral aggregates over zero pieces and yields geom_out = NULL.
-        ``_enforce_output_size`` runs against the CTAS BEFORE the NULL/EMPTY
-        cleanup, so those rows would count toward the ceiling — and clip has
-        no source-feature cap bounding how many of them there are.
-
-        The mask is the lower-right triangle of a 0..40 box (hypotenuse along
-        y = x), so its bbox covers the whole box while its interior is only
-        y < x. Every decoy sits just above the hypotenuse: inside the bbox,
-        outside the polygon. Measured sizes for this shape — 1 row = 16 KB,
-        2025 rows = 270 KB — so the ceiling below passes the real feature and
-        fails the decoys by 4x.
+        The decoys sit inside the mask's bounding box but above the triangle's
+        hypotenuse. Inserting them would exceed the limit before cleanup.
         """
         admin_id = await get_user_id(test_db_session, "admin")
         table_name = f"ds_{uuid.uuid4().hex[:12]}"
@@ -2545,13 +2518,7 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """ "geom_out" is a legal attribute name.
-
-        The CTAS selects the carry columns from _src alongside the lateral's
-        own geom_out, so an unqualified predicate is rejected outright:
-        `column reference "geom_out" is ambiguous`. A dataset that happens to use
-        the name must still work.
-        """
+        """A source attribute named geom_out must survive clipping."""
         admin_id = await get_user_id(test_db_session, "admin")
         table_name = f"ds_{uuid.uuid4().hex[:12]}"
         await test_db_session.execute(
@@ -2627,24 +2594,31 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """The output table is ANALYZEd before the mid-task commit
-        (tile queries land before autovacuum's pass), and registration gets a
-        fresh statement_timeout (SET LOCAL died with that commit). Pin both
-        by inspecting the statements the worker actually ran."""
-        executed: list[str] = []
-        from sqlalchemy.ext.asyncio import AsyncSession as _AS
+        """Guard each write, then check the inserted and indexed output before ANALYZE."""
+        from app.modules.catalog.datasets.domain.models import Dataset
 
-        real_execute = _AS.execute
+        executed: list[str] = []
+        probes: list[tuple[int, str, str]] = []
+        real_execute = AsyncSession.execute
 
         async def spying_execute(self, statement, *args, **kwargs):
-            executed.append(str(statement))
+            sql = str(statement)
+            if sql.startswith(
+                "SELECT pg_total_relation_size(c.oid) FROM pg_catalog.pg_class "
+            ):
+                params = statement.compile().params
+                if "schema" in params and "table_name" in params:
+                    probes.append(
+                        (len(executed), params["schema"], params["table_name"])
+                    )
+            executed.append(sql)
             return await real_execute(self, statement, *args, **kwargs)
 
         admin_id = await get_user_id(test_db_session, "admin")
         ds = await _create_polygon_dataset(test_db_session, created_by=admin_id)
         job = await _create_job(test_db_session, admin_id)
 
-        with patch.object(_AS, "execute", spying_execute):
+        with patch.object(AsyncSession, "execute", spying_execute):
             await _materialize(
                 job_id=str(job.id),
                 dataset_id=str(ds.id),
@@ -2655,42 +2629,60 @@ class TestMaterializeWorker:
 
         await test_db_session.refresh(job)
         assert job.status == "complete", job.error_message
-        analyzes = [s for s in executed if s.startswith("ANALYZE ")]
-        assert len(analyzes) == 1
-        timeouts = [s for s in executed if "SET LOCAL statement_timeout" in s]
-        # One budget for the build transaction, one re-armed for registration.
-        assert len(timeouts) == 2
-        # The registration budget is set after the ANALYZE (i.e. in the new
-        # transaction), not before.
-        assert executed.index(timeouts[1]) > executed.index(analyzes[0])
-        # Only dissolve flips the aggregation strategy.
-        assert not [s for s in executed if "enable_hashagg" in s]
-        # The size ceiling is probed twice — a cheap early
-        # exit after the CTAS, and the authoritative check on the finished
-        # relation (post-4326-rewrite, so heap + TOAST + GIST all count),
-        # which must land before the ANALYZE that precedes the commit.
-        # Positions, not values: both probes stringify identically, so
-        # list.index() would find the first one twice.
-        size_pos = [i for i, s in enumerate(executed) if "pg_total_relation_size" in s]
-        assert len(size_pos) == 2
-        # Registration runs the linearize-enforcement UPDATE
-        # (uniquely marked by ST_HasArc) AFTER the probes; the position under
-        # test is the BUILD's last geom_4326 write, so exclude the enforcer.
-        rewrite_pos = max(
+        output = await test_db_session.get(Dataset, job.dataset_id)
+        assert output is not None
+        ref = f'"data"."{output.table_name}"'
+
+        def position(prefix: str) -> int:
+            matches = [i for i, sql in enumerate(executed) if sql.startswith(prefix)]
+            assert len(matches) == 1, (prefix, matches)
+            return matches[0]
+
+        timeouts = [
             i
-            for i, s in enumerate(executed)
-            if "geom_4326" in s and "UPDATE" in s and "ST_HasArc" not in s
+            for i, sql in enumerate(executed)
+            if sql.startswith("SET LOCAL statement_timeout")
+        ]
+        assert len(timeouts) == 2
+        assert not [s for s in executed if "enable_hashagg" in s]
+        create = position(f"CREATE TABLE {ref} AS ")
+        assert executed[create].endswith(" WITH NO DATA")
+        guard = position(
+            f"ALTER TABLE {ref} ADD CONSTRAINT analysis_output_budget CHECK "
         )
-        assert size_pos[1] > rewrite_pos
-        assert size_pos[1] < executed.index(analyzes[0])
+        assert "pg_total_relation_size(tableoid)" in executed[guard]
+        insert = position(f"INSERT INTO {ref} ")
+        drop = position(f"ALTER TABLE {ref} DROP CONSTRAINT analysis_output_budget")
+        assert timeouts[0] < create < guard < insert < drop
+
+        # The exact SELECTs have identical SQL. Match their bound relation
+        # and keep both positions, apart from the inline CHECK expression.
+        sizes = [
+            i
+            for i, schema, name in probes
+            if (schema, name) == ("data", output.table_name)
+        ]
+        assert len(sizes) == 2
+        cleanup = position(f"DELETE FROM {ref} WHERE geom IS NULL")
+        # Registration separately linearizes curves with ST_HasArc.
+        rewrite = max(
+            i
+            for i, sql in enumerate(executed)
+            if sql.startswith(f"UPDATE {ref} SET geom_4326 = ")
+            and "ST_HasArc" not in sql
+        )
+        index = position(f"CREATE INDEX ON {ref} USING GIST (geom_4326)")
+        analyze = position("ANALYZE ")
+        assert executed[analyze] == f"ANALYZE {ref}"
+        assert drop < sizes[0] < cleanup < rewrite < index < sizes[1]
+        # SET LOCAL expires at the commit after ANALYZE.
+        assert sizes[1] < analyze < timeouts[1]
 
     async def test_dissolve_ctas_disables_hashagg(
         self,
         test_db_session: AsyncSession,
     ):
-        """Hash aggregation holds every group's union state in
-        memory simultaneously; the dissolve CTAS transaction must switch to
-        sorted aggregation, which bounds memory to one group at a time."""
+        """Sorted aggregation keeps only one group's union state in memory."""
         executed: list[str] = []
         from sqlalchemy.ext.asyncio import AsyncSession as _AS
 
@@ -2718,20 +2710,14 @@ class TestMaterializeWorker:
         hashaggs = [s for s in executed if "enable_hashagg" in s]
         assert len(hashaggs) == 1
         ctas = [s for s in executed if s.startswith("CREATE TABLE")]
-        # Same transaction, ahead of the CTAS it protects.
+        # Apply the setting before creating and filling the output table.
         assert executed.index(hashaggs[0]) < executed.index(ctas[0])
 
     async def test_ctas_scopes_work_mem_to_its_transaction(
         self,
         test_db_session: AsyncSession,
     ):
-        """The CTAS gets a raised work_mem, SET LOCAL so it reverts
-        with the transaction and the other connections keep the 8MB default.
-
-        Paired with the dissolve case below, which is the shape that most needs
-        it: `enable_hashagg = off` forces sorted aggregation, and sorting
-        is exactly what work_mem governs.
-        """
+        """The sort budget applies only to the transaction building the output."""
         executed: list[str] = []
         from sqlalchemy.ext.asyncio import AsyncSession as _AS
 
@@ -2768,13 +2754,10 @@ class TestMaterializeWorker:
 
         ctas = [s for s in executed if s.startswith("CREATE TABLE")]
         hashaggs = [s for s in executed if "enable_hashagg" in s]
-        # Ahead of the CTAS it is meant to serve, and in the same transaction as
-        # the hashagg flip whose sort it pays for.
+        # Both settings must precede the output build.
         assert executed.index(work_mems[0]) < executed.index(ctas[0])
         assert executed.index(hashaggs[0]) < executed.index(ctas[0])
-        # Parallelism is pinned alongside it, so the "x2
-        # backends" the budget is sized for is guaranteed rather than assumed
-        # from db/postgresql.conf — which says nothing about an external server.
+        # An external database can allow more workers than the bundled one.
         par = [s for s in executed if "max_parallel_workers_per_gather" in s]
         assert len(par) == 1, par
         # LEAST, never a plain assignment: an operator who set 0 has disabled
@@ -2834,11 +2817,7 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """The enqueue gate's count can go stale while the
-        job waits in the queue (a source or mask can be re-uploaded past its
-        cap), and the post-CTAS size check is too late to protect the
-        dissolve/mask union itself from OOM — the worker re-counts the live
-        tables immediately before building the SQL."""
+        """Recheck live sizes before a union can exhaust database memory."""
         admin_id = await get_user_id(test_db_session, "admin")
         ds = await _create_polygon_dataset(test_db_session, created_by=admin_id)
 
@@ -2885,10 +2864,7 @@ class TestMaterializeWorker:
         self,
         test_db_session: AsyncSession,
     ):
-        """The enqueue gates read a cached feature_count snapshot;
-        the post-CTAS pg_total_relation_size backstop is the enforcement that
-        can't go stale. The job fails with an actionable message, no dataset
-        is registered, and the cleanup path drops the built table."""
+        """A job that exceeds its output budget must fail before registration."""
         admin_id = await get_user_id(test_db_session, "admin")
         ds = await _create_polygon_dataset(test_db_session, created_by=admin_id)
         job = await _create_job(test_db_session, admin_id)
@@ -4132,10 +4108,8 @@ class TestMaterializeSourceShapeEdges:
         self,
         test_db_session: AsyncSession,
     ):
-        """Dissolve without a GROUP BY is an aggregate, so an empty source
-        still yields exactly one row — with a NULL geometry. The in-CTAS
-        filter plus the post-CTAS DELETE are what keep that row from being
-        registered as a dataset.
+        """An ungrouped aggregate on an empty source returns one NULL geometry.
+        That row must never become a saved dataset.
         """
         admin_id = await get_user_id(test_db_session, "admin")
         ds = await _create_empty_dataset(test_db_session, created_by=admin_id)

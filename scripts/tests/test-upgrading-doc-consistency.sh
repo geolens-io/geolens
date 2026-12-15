@@ -2,7 +2,7 @@
 # Consistency test for UPGRADING.md: the documented commands/paths must
 # match the actual tooling (scripts/upgrade.sh, scripts/restore.sh, the compose
 # files), and the doc must never tell anyone to `psql < dump` a -Fc custom-format
-# dump. Pure text checks; no stack.
+# dump. Commands run in a temporary installation with a fake Docker CLI.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -40,8 +40,8 @@ grep -q './scripts/upgrade.sh' "$DOC" \
   && ok "doc presents ./scripts/upgrade.sh as the primary path" \
   || bad "doc does not present ./scripts/upgrade.sh"
 
-# restore.sh takes exactly one arg: <backup-file>. The doc must invoke it that way.
-grep -Eq 'scripts/restore\.sh [^ ]+\.dump|scripts/restore\.sh backups' "$DOC" \
+# A database-only rollback uses the single-argument form of restore.sh.
+grep -Fqx '"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"' "$DOC" \
   && ok "doc invokes restore.sh with a dump-file argument" \
   || bad "doc does not show restore.sh <backup-file> usage"
 
@@ -106,6 +106,50 @@ grep -q 'UPGRADING.md' "$ROOT/README.md" \
 grep -Fq 'docs.getgeolens.com/guides/quickstart/upgrade/' "$DOC" \
   && ok "doc links the docs-site upgrade guide" \
   || bad "doc does not link the docs-site upgrade guide"
+
+# Exercise the two recovery snippets against a checkout whose installed
+# scripts cannot be used. Neither the installer nor the sync may select them.
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/install/scripts" "$work/bin"
+printf 'exit 91\n' > "$work/install/scripts/upgrade.sh"
+printf 'GEOLENS_VERSION=latest\nCOMPOSE_FILE=docker-compose.prod.yml:override.yml\n' > "$work/install/.env"
+sed -n '/^helpers="$(mktemp /,/^```/p' "$DOC" | sed '/^```/d' > "$work/stage"
+if (
+  cd "$work/install" || exit 1
+  export release_dir="$ROOT"
+  . "$work/stage" >/dev/null || exit 1
+  [ -n "${helpers:-}" ] && [ "$(dirname "$helpers")" = "$PWD" ] &&
+    cmp "$helpers/upgrade.sh" "$ROOT/scripts/upgrade.sh" &&
+    cmp "$helpers/lib/common.sh" "$ROOT/scripts/lib/common.sh" &&
+    cmp "$helpers/restore.sh" "$ROOT/scripts/restore.sh" &&
+    [ -x "$helpers/restore.sh" ] && "$helpers/upgrade.sh" --help >/dev/null &&
+    grep -qx 'exit 91' scripts/upgrade.sh && grep -qx 'GEOLENS_VERSION=latest' .env
+); then
+  ok "staging keeps the installed helper and pin intact and copies a matching set"
+else
+  bad "the documented helper staging procedure did not produce a usable set"
+fi
+
+cat > "$work/bin/docker" <<'SH'
+#!/bin/sh
+printf '%s %s %s\n' "${GEOLENS_VERSION:-}" "${COMPOSE_FILE:-from-dotenv}" "$*" >> "$DOCKER_LOG"
+SH
+chmod +x "$work/bin/docker"
+sed -n '/^unset GEOLENS_VERSION COMPOSE_FILE$/,/^```/p' "$ROOT/RUNBOOK.md" | sed '/^```/d' > "$work/restart"
+if (
+  cd "$work/install" || exit 1
+  export PATH="$work/bin:$PATH" DOCKER_LOG="$work/commands" GEOLENS_VERSION=9.9.9 COMPOSE_FILE=wrong.yml
+  for source_version in latest '' 1.35.0 1.36.0; do
+    printf '%s\n' "$source_version" | bash "$work/restart" >/dev/null 2>&1 || true
+  done
+  [ "$(cat "$DOCKER_LOG" 2>/dev/null)" = "1.35.0 from-dotenv compose --project-directory . up -d --no-deps api worker
+1.36.0 from-dotenv compose --project-directory . up -d --no-deps api worker" ]
+); then
+  ok "manual writer restart rejects missing and floating pins and ignores conflicting exports"
+else
+  bad "manual restart did not require the exact source and installed Compose files"
+fi
 
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"

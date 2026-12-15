@@ -1,9 +1,8 @@
 """Publish-scoped API keys: what a desktop or browser publishing client may do.
 
 A ``publish`` key may read, upload, apply manifests, write dataset metadata and
-create maps, because each of those adds something or can be undone. It may
-not update a map, delete anything, write features, make anything public, or
-reach admin and key routes, since none of those can be undone.
+create maps. A version 2 manifest can update a keyed map. Direct map updates,
+deletes, feature writes, public visibility and admin or key routes stay out.
 """
 
 from __future__ import annotations

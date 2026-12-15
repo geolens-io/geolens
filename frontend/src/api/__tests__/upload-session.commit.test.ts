@@ -130,9 +130,29 @@ describe('upload commit policy', () => {
       { layer_name: 'stations', title: 'survey: stations' },
     ]);
     expect(peekUploadBatch()).toMatchObject({ canTrack: false });
-    expect(peekUploadBatch()?.entries.find((e) => e.jobId === 'child-1')?.submitted).toEqual({ title: 'survey: roads', visibility: 'private', kind: 'table' });
+    expect(peekUploadBatch()?.entries.find((e) => e.jobId === 'child-1')?.submitted).toEqual({
+      title: 'survey: roads', visibility: 'private', kind: 'table', dispatchUnconfirmed: false,
+    });
     dismissUploadFanOutResults();
     expect(peekUploadBatch()?.canTrack).toBe(true);
+  });
+
+  test('an unconfirmed child prevents resubmitting a partially failed parent', async () => {
+    await startMultiLayerEntry();
+    mockCommitFanOut.mockResolvedValueOnce({ results: [
+      { layer_name: 'roads', status: 'queued', new_job_id: 'child-1', error: 'dispatch_unconfirmed' },
+      { layer_name: 'stations', status: 'failed', new_job_id: null, error: 'queue_unavailable' },
+    ] });
+    await commitUploadFanOut('multi');
+    dismissUploadFanOutResults();
+    expect(peekUploadBatch()?.canTrack).toBe(true);
+    await expect(commitUploadFanOut('multi')).resolves.toBeNull();
+    await expect(commitUploadEntry('multi', { title: 'Retry' })).resolves.toBe(false);
+    expect(mockCommitFanOut).toHaveBeenCalledTimes(1);
+    expect(mockCommitImport).not.toHaveBeenCalled();
+    expect(peekUploadBatch()?.entries.filter((e) => e.jobId === 'child-1')).toMatchObject([
+      { status: 'committed', submitted: { dispatchUnconfirmed: true } },
+    ]);
   });
 
   test('all-failed fan-out remains reviewable after results are dismissed', async () => {

@@ -184,7 +184,8 @@
   "workspaceTitle": "搜索 GeoLens 目录",
   "typeahead": {
     "searching": "正在搜索...",
-    "error": "加载结果失败"
+    "error": "加载结果失败",
+    "noSuggestions": "未找到搜索建议"
   },
   "quality": {
     "label": "完整度：{{score}}%"

@@ -47,6 +47,41 @@ def test_egress_default_posture_does_not_overclaim_no_outbound_calls() -> None:
     assert _doc_mentions_host(body, "tiles.openfreemap.org")
 
 
+def test_egress_covers_server_and_browser_for_every_storage_provider() -> None:
+    from typing import get_args
+
+    from app.core.config import Settings
+
+    body = _read("EGRESS.md")
+    providers = get_args(Settings.model_fields["storage_provider"].annotation)
+    assert providers
+    for provider in providers:
+        [row] = [
+            line
+            for line in body.splitlines()
+            if line.startswith("| Object storage")
+            and f"STORAGE_PROVIDER={provider}" in line
+        ]
+        assert "Server" in row and "Browser" in row
+        if provider == "s3":
+            assert "S3_ENDPOINT" in row and "S3_PUBLIC_ENDPOINT" in row
+            assert "S3_PRESIGNED_DOWNLOADS" in row
+            checklist = body.split("## Air-gap checklist")[1]
+            for section in (row, checklist):
+                assert (
+                    "STAC" in section
+                    and "thumbnail" in section
+                    and "data links" in section
+                )
+                assert "S3_PRESIGNED_DOWNLOADS=false" in section
+        if provider == "azure":
+            assert (
+                "AZURE_STORAGE_CONNECTION_STRING" in row
+                and "AZURE_STORAGE_ACCOUNT_URL" in row
+            )
+    assert "GeoLens does not run any of the above" not in body
+
+
 def test_egress_basemaps_row_is_default_on_not_optional() -> None:
     body = _read("EGRESS.md")
     matrix_lines = [line for line in body.splitlines() if line.startswith("| Basemaps")]

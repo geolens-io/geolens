@@ -812,6 +812,13 @@ class MapLayerPatch(BaseModel):
         return data
 
 
+_EXPECTED_MAP_VERSION = (
+    "The map's `updated_at` the caller read. When set and the map has "
+    "changed since, nothing is written and the answer is 409 with "
+    "`detail.code` `stale_write`. Omit it to write unconditionally."
+)
+
+
 class MapLayerDiffRequest(BaseModel):
     added: list[MapLayerInput] = Field(
         default_factory=list,
@@ -830,11 +837,7 @@ class MapLayerDiffRequest(BaseModel):
     )
     expected_updated_at: datetime | None = Field(
         default=None,
-        description=(
-            "The map's `updated_at` the caller read. When set and the map has "
-            "changed since, nothing is written and the answer is 409 with "
-            "`detail.code` `stale_write`. Omit it to write unconditionally."
-        ),
+        description=_EXPECTED_MAP_VERSION,
     )
 
     @model_validator(mode="after")
@@ -957,13 +960,11 @@ class MapUpdate(BaseModel):
         default=None,
         max_length=_MAX_LAYERS_PER_MAP,
         description=(
-            f"Full replacement layer list (max {_MAX_LAYERS_PER_MAP} layers, "
-            "counting the hidden layers the save keeps). Every stored layer the "
-            "caller can read when the update runs and doesn't name is deleted, "
-            "including one that became readable after the caller last read the "
-            "map; layers hidden from the caller are kept. PATCH "
-            "/maps/{map_id}/layers changes only the layers it names and deletes "
-            "only the ids in `removed`."
+            f"Replace layers (max {_MAX_LAYERS_PER_MAP}, including hidden layers). "
+            "Omitted readable layers are deleted. Naming an unreadable dataset "
+            "returns 403. An ambiguous omission returns 409. Review a fresh "
+            "read and send all its IDs in `expected_layer_ids` or use `removed` "
+            "in PATCH /maps/{map_id}/layers."
         ),
     )
     plugins: list[str] | None = Field(
@@ -979,15 +980,24 @@ class MapUpdate(BaseModel):
             "without a heading override. At most 120 characters."
         ),
     )
-    # Excluded from model_dump: a precondition, not a field the save writes.
+    # Keep preconditions out of model_dump and the map history.
     expected_updated_at: datetime | None = Field(
+        default=None, exclude=True, description=_EXPECTED_MAP_VERSION
+    )
+    expected_layer_ids: list[uuid.UUID] | None = Field(
         default=None,
         exclude=True,
+        max_length=5000,
         description=(
-            "The map's `updated_at` the caller read. When set and the map has "
-            "changed since, nothing is written and the answer is 409 with "
-            "`detail.code` `stale_write`. Omit it to write unconditionally."
+            "All layer IDs from the last read, in any order. After access "
+            "checks, changes to the readable set return 409 `stale_write` "
+            "with `layers` or `dashboard_config`."
         ),
+    )
+    expected_terrain_dataset_id: uuid.UUID | None = Field(
+        default=None,
+        exclude=True,
+        description="Confirm the DEM to clear. A different visible DEM returns 409.",
     )
 
     @field_validator("legend_title", mode="before")
@@ -997,9 +1007,7 @@ class MapUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _validate_unique_layer_ids(self) -> "MapUpdate":
-        # A repeated id would silently collapse entries in the by-id
-        # reconcile (the second overwrites the first); mirrors PATCH's
-        # duplicate-id rejection.
+        # Reconciliation by ID would silently collapse duplicate entries.
         if self.layers is not None:
             ids = [layer.id for layer in self.layers if layer.id is not None]
             if len(set(ids)) != len(ids):
@@ -1569,11 +1577,7 @@ class ThumbnailUploadRequest(BaseModel):
     data_uri: str = Field(min_length=22, max_length=100_000)
     expected_updated_at: datetime | None = Field(
         default=None,
-        description=(
-            "The map's `updated_at` the caller read. When set and the map has "
-            "changed since, nothing is written and the answer is 409 with "
-            "`detail.code` `stale_write`. Omit it to write unconditionally."
-        ),
+        description=_EXPECTED_MAP_VERSION,
     )
 
 
@@ -1594,11 +1598,7 @@ class OgImageUploadRequest(BaseModel):
     data_uri: str = Field(min_length=22, max_length=750_000)
     expected_updated_at: datetime | None = Field(
         default=None,
-        description=(
-            "The map's `updated_at` the caller read. When set and the map has "
-            "changed since, nothing is written and the answer is 409 with "
-            "`detail.code` `stale_write`. Omit it to write unconditionally."
-        ),
+        description=_EXPECTED_MAP_VERSION,
     )
 
 
@@ -1633,11 +1633,7 @@ class BulkDeleteLayersRequest(BaseModel):
     )
     expected_updated_at: datetime | None = Field(
         default=None,
-        description=(
-            "The map's `updated_at` the caller read. When set and the map has "
-            "changed since, nothing is written and the answer is 409 with "
-            "`detail.code` `stale_write`. Omit it to write unconditionally."
-        ),
+        description=_EXPECTED_MAP_VERSION,
     )
 
     @field_validator("layer_ids")

@@ -160,9 +160,10 @@ def get_features(
 ) -> Any:
     """Get GeoJSON features for a dataset (bounded).
 
-    Returns an OGC-API FeatureCollection. Raster datasets have no features and
-    will error. Results are capped by `limit`; page with `offset`. Only the arguments
-    listed below are supported; anything else is rejected.
+    Returns an OGC API FeatureCollection. `numberMatched` is exact. When an
+    older server estimates the count, it appears as `numberMatchedEstimate`.
+    Raster datasets have no features and will error. Page with `offset` and
+    `limit`. Only the listed arguments are supported.
 
     Args:
         dataset_id: Dataset id.
@@ -331,9 +332,11 @@ _STYLE_DOC = """`style` is one of:
   of a text, boolean or integer column (at most 100 values).
 - `{"type": "classes", "column", "method", "count", "colors"}`: a colour per
   range of a numeric column. `method` is equal_interval (default), quantile
-  (always five classes, no `count`), jenks or std_dev; `count` is 3-9
-  (default 5). Or give `"breaks": [10, 50, 100]` instead of `method` and
-  `count`.
+  (targets five classes, no `count`), jenks or std_dev. `count` is 3-9
+  (default 5). Jenks estimates breaks from the minimum, column quantiles
+  and maximum. The style reports `requested_count`, `effective_count` and
+  a `reduction_reason` when fewer classes fit. Or give
+  `"breaks": [10, 50, 100]` instead of `method` and `count`.
 `colors` is optional: a ramp name (Set2 for categories and YlOrRd for classes
 by default; also Blues, Viridis, RdBu, Paired and the other ColorBrewer names)
 or a list of hex colours, one per value or class. `popup_fields` are column

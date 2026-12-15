@@ -1181,13 +1181,9 @@ _SWAP_RETRY_SLEEP_MS = 200
 
 async def _install_reupload_table(
     session, *, dataset, staging_table: str, measurement: "Measurement"
-) -> None:
-    """Rename the staging table over the dataset's live table, in the caller's transaction.
-
-    The replaced table is kept as one of the dataset's previous versions. The caller
-    takes the catalog rows next, then calls :func:`_write_reupload_catalog`.
-    """
-    await install_candidate_table(
+) -> str | None:
+    """Install the staging table and return the locked outgoing table's kept name."""
+    return await install_candidate_table(
         session, dataset=dataset, candidate=staging_table, measurement=measurement
     )
 
@@ -1199,8 +1195,8 @@ async def install_candidate_table(
     candidate: str,
     measurement: "Measurement",
     restoring: int | None = None,
-) -> None:
-    """Make ``candidate`` the dataset's live table and keep the live one as a previous version.
+) -> str | None:
+    """Install ``candidate`` and return the old table's new name if the swap kept it.
 
     ``restoring`` is the kept version ``candidate`` holds when the swap
     publishes it again. Past ``PREVIOUS_VERSIONS_KEPT`` kept versions, the
@@ -1349,13 +1345,12 @@ async def install_candidate_table(
         {"value": pre_swap_lock_timeout},
     )
 
-    # Belt-and-braces after the swap: the staging pipeline is responsible for
-    # the GIST index, but a re-ingest of a table that already lost its index
-    # must self-heal here rather than serve full-scan tiles.
+    # A re-ingest must repair a missing index to avoid full scans for tiles.
     if measurement.geometry_type is not None:
         from app.processing.ingest.metadata import ensure_geom_4326_gist_index
 
         await ensure_geom_4326_gist_index(session, table_name, schema=_tenant_schema)
+    return keep if keeps_live else None
 
 
 async def _write_reupload_catalog(
@@ -1363,6 +1358,7 @@ async def _write_reupload_catalog(
     *,
     dataset,
     measurement: "Measurement",
+    outgoing_table: str | None,
     user_id: str,
     source_filename: str | None,
     source_format: str | None,
@@ -1411,7 +1407,11 @@ async def _write_reupload_catalog(
 
     await record_live_version(session, dataset)
     schema_diff = await project(
-        session, dataset, measurement, field_labels=field_labels
+        session,
+        dataset,
+        measurement,
+        field_labels=field_labels,
+        outgoing_table=outgoing_table,
     )
     await stamp_kept_versions(session, dataset, dataset.current_version)
 

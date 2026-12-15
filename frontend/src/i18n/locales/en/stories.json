@@ -124,6 +124,7 @@
     "published": "Story published",
     "discarded": "Draft discarded",
     "saveFailed": "Couldn't save the draft",
+    "publishedReadFailed": "Story published. Couldn't refresh the draft. Retry to resume autosave.",
     "publishFailed": "Couldn't publish the story",
     "discardFailed": "Couldn't discard the draft",
     "reloadFailed": "Couldn't load the latest draft",

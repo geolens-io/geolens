@@ -1,9 +1,11 @@
+import { lazy, Suspense } from 'react';
 import { render, screen, fireEvent } from '@/test/test-utils';
 import { AppErrorBoundary } from '../AppErrorBoundary';
 import { MapErrorBoundary } from '../MapErrorBoundary';
 import { LazyLoadErrorBoundary } from '../LazyLoadErrorBoundary';
 import { RouteErrorBoundary } from '../RouteErrorBoundary';
 import { PluginErrorBoundary } from '@/components/map-plugins/PluginErrorBoundary';
+import { installStaleAssetReload } from '@/lib/stale-asset-reload';
 import { GEOLENS_BUG_REPORT_URL } from '@/lib/external-links';
 import { getReportEntries, clearReportEntries } from '@/lib/report';
 
@@ -98,19 +100,55 @@ describe('MapErrorBoundary', () => {
     expect(screen.queryByText(/unsaved changes/i)).not.toBeInTheDocument();
   });
 
-  it('reset button triggers state reset attempt', () => {
+  it('reloads the document on manual retry of a rejected canvas import', async () => {
+    const reload = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload });
+    const Canvas = lazy(async () => { throw new TypeError('Failed to fetch dynamically imported module'); });
     render(
       <MapErrorBoundary>
-        <ThrowingChild />
+        <Suspense><Canvas /></Suspense>
       </MapErrorBoundary>,
     );
+    await screen.findByText('Map failed to load');
+    expect(reload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /reload/i }));
+    expect(reload).toHaveBeenCalledOnce();
+  });
 
+  it('recognizes a failed Vite preload even with an unfamiliar browser message', () => {
+    const reload = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload });
+    const listeners = vi.spyOn(window, 'addEventListener');
+    installStaleAssetReload();
+    const [listener] = listeners.mock.calls;
+    listeners.mockRestore();
+    const payload = new TypeError('Download failed');
+    sessionStorage.setItem('geolens-startup-asset-reload', '1');
+    try {
+      window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload }));
+      render(<MapErrorBoundary><ThrowingChild error={payload} /></MapErrorBoundary>);
+      expect(reload).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: /reload page/i }));
+      expect(reload).toHaveBeenCalledOnce();
+      expect(sessionStorage.getItem('geolens-startup-asset-reload')).toBe('1');
+    } finally {
+      window.removeEventListener(...listener);
+      sessionStorage.removeItem('geolens-startup-asset-reload');
+    }
+  });
+
+  it('remounts the map in place after a runtime error', () => {
+    let failed = true;
+    function Canvas() {
+      if (failed) throw new Error('WebGL context lost');
+      return <div>Restored map</div>;
+    }
+    render(<MapErrorBoundary><Canvas /></MapErrorBoundary>);
+    fireEvent.click(screen.getByRole('button', { name: /reload map/i }));
     expect(screen.getByText('Map failed to load')).toBeInTheDocument();
-    const reloadBtn = screen.getByRole('button', { name: /reload map/i });
-    // Click triggers setState({ hasError: false }) which attempts re-mount.
-    // Since ThrowingChild always throws, it re-catches and shows fallback again.
-    fireEvent.click(reloadBtn);
-    expect(screen.getByText('Map failed to load')).toBeInTheDocument();
+    failed = false;
+    fireEvent.click(screen.getByRole('button', { name: /reload map/i }));
+    expect(screen.getByText('Restored map')).toBeInTheDocument();
   });
 });
 

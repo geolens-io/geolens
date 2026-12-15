@@ -3,7 +3,7 @@
 import gzip
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, call
 
 import fakeredis.aioredis
 import pytest
@@ -12,21 +12,6 @@ from app.platform.cache.tile_cache import TileCacheProvider
 
 
 # --- Fixtures ---
-
-
-def _read_label_counter(counter, label_value: str) -> float:
-    """Read the per-label-set value of a labeled Prometheus Counter.
-
-    Labeled Counters do not expose ``._value`` at the parent level —
-    each label combination has its own underlying child. ``.labels(...)``
-    returns the child, whose ``._value.get()`` gives the cumulative tally.
-    """
-    return counter.labels(table_name=label_value)._value.get()
-
-
-def _reset_label_counter(counter, label_value: str) -> None:
-    """Zero a per-label-set Counter for test isolation."""
-    counter.labels(table_name=label_value)._value.set(0)
 
 
 @pytest.fixture
@@ -39,14 +24,10 @@ async def tile_cache():
     """
     provider = TileCacheProvider.__new__(TileCacheProvider)
     provider._client = fakeredis.aioredis.FakeRedis(decode_responses=False)
-    # Reset Prometheus counters for isolation. Counters are
-    # labeled by table_name; reset the labels we use in this fixture's
-    # downstream tests.
     from app.platform.cache.tile_cache import tile_cache_hits, tile_cache_misses
 
-    for label in ("test_table", "t", "_other"):
-        _reset_label_counter(tile_cache_hits, label)
-        _reset_label_counter(tile_cache_misses, label)
+    for counter in (tile_cache_hits, tile_cache_misses):
+        counter.labels(provider="redis").reset()
     try:
         yield provider
     finally:
@@ -62,7 +43,7 @@ async def test_tile_cache_get_miss(tile_cache):
 
     result = await tile_cache.get("test_table", 5, 10, 15)
     assert result is None
-    assert _read_label_counter(tile_cache_misses, "test_table") == 1
+    assert tile_cache_misses.labels(provider="redis")._value.get() == 1
 
 
 async def test_tile_cache_set_and_get(tile_cache):
@@ -74,7 +55,7 @@ async def test_tile_cache_set_and_get(tile_cache):
     await tile_cache.set("test_table", 5, 10, 15, compressed, ttl=60)
     result = await tile_cache.get("test_table", 5, 10, 15)
     assert result == compressed
-    assert _read_label_counter(tile_cache_hits, "test_table") == 1
+    assert tile_cache_hits.labels(provider="redis")._value.get() == 1
 
 
 async def test_tile_cache_hit_increments_counter(tile_cache):
@@ -85,7 +66,7 @@ async def test_tile_cache_hit_increments_counter(tile_cache):
     await tile_cache.set("t", 1, 2, 3, data, ttl=60)
     await tile_cache.get("t", 1, 2, 3)
     await tile_cache.get("t", 1, 2, 3)
-    assert _read_label_counter(tile_cache_hits, "t") == 2
+    assert tile_cache_hits.labels(provider="redis")._value.get() == 2
 
 
 async def test_tile_cache_miss_increments_counter(tile_cache):
@@ -94,17 +75,55 @@ async def test_tile_cache_miss_increments_counter(tile_cache):
 
     await tile_cache.get("t", 1, 2, 3)
     await tile_cache.get("t", 4, 5, 6)
-    assert _read_label_counter(tile_cache_misses, "t") == 2
+    assert tile_cache_misses.labels(provider="redis")._value.get() == 2
 
 
 # --- Graceful degradation tests ---
+
+
+async def test_redis_failure_logs_omit_keys_and_exception_details(monkeypatch):
+    from app.core.db.tenant_session import current_tenant_var
+
+    logger = Mock()
+    monkeypatch.setattr("app.platform.cache.tile_cache.logger", logger)
+    monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+    tenant = str(uuid.uuid4())
+    composite = f"{tenant}:roads:{uuid.uuid4()}"
+    provider = TileCacheProvider.__new__(TileCacheProvider)
+    provider._client = AsyncMock()
+    for operation in (
+        provider._client.get,
+        provider._client.set,
+        provider._client.scan,
+    ):
+        operation.side_effect = TimeoutError(f"timeout on tile:{composite}:1:2:3")
+
+    token = current_tenant_var.set(tenant)
+    try:
+        assert await provider.get(composite, 1, 2, 3) is None
+        await provider.set(composite, 1, 2, 3, b"tile")
+        assert await provider.generation("roads") is None
+        assert await provider.invalidate_table("roads") is False
+        current_tenant_var.set("invalid-tenant")
+        assert await provider.invalidate_table("roads") is False
+    finally:
+        current_tenant_var.reset(token)
+
+    assert logger.mock_calls == [
+        call.warning("tile_cache_get_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_set_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_generation_get_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_generation_set_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_invalidate_failed", error_type="TimeoutError"),
+        call.warning("tile_cache_invalidate_failed", error_type="ValueError"),
+    ]
 
 
 async def test_tile_cache_get_returns_none_on_redis_failure():
     """Redis failure on get returns None (graceful degradation)."""
     from app.platform.cache.tile_cache import tile_cache_misses
 
-    _reset_label_counter(tile_cache_misses, "t")
+    tile_cache_misses.labels(provider="redis").reset()
 
     provider = TileCacheProvider.__new__(TileCacheProvider)
     mock_client = AsyncMock()
@@ -113,7 +132,7 @@ async def test_tile_cache_get_returns_none_on_redis_failure():
 
     result = await provider.get("t", 1, 2, 3)
     assert result is None
-    assert _read_label_counter(tile_cache_misses, "t") == 1
+    assert tile_cache_misses.labels(provider="redis")._value.get() == 1
 
 
 async def test_tile_cache_set_silent_on_redis_failure():
@@ -223,10 +242,10 @@ def test_settings_db_pool_size_default():
 
 
 def test_settings_tile_pool_max_size_default():
-    """Settings.tile_pool_max_size defaults to 10."""
+    """Four slots per process keep the default pair of APIs at eight renders."""
     from app.core.config import settings
 
-    assert settings.tile_pool_max_size == 10
+    assert settings.tile_render_limit == 4
 
 
 def test_settings_db_pool_size_env_override(monkeypatch):
@@ -558,6 +577,14 @@ async def any_tile_cache(request, tile_cache):
     from app.platform.cache.tile_cache import InMemoryTileCacheProvider
 
     return InMemoryTileCacheProvider()
+
+
+async def test_invalidation_logs_only_the_provider(any_tile_cache, monkeypatch):
+    logger = Mock()
+    monkeypatch.setattr("app.platform.cache.tile_cache.logger", logger)
+    assert await any_tile_cache.invalidate_table("private_table")
+    kind = "redis" if isinstance(any_tile_cache, TileCacheProvider) else "in_memory"
+    assert logger.mock_calls == [call.info("tile_cache_invalidated", provider=kind)]
 
 
 async def test_each_purge_leaves_a_new_generation(any_tile_cache):

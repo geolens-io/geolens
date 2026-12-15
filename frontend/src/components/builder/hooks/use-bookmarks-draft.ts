@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { sameBookmarks } from '@/lib/bookmarks';
 import type { MapBookmark } from '@/types/api';
+import { useSaveConfirmation, type SaveConfirmation } from './use-save-confirmation';
 
 interface Edit {
   mapId?: string;
@@ -13,7 +14,7 @@ interface Ahead {
   /** The list of a save not yet answered. */
   sending: MapBookmark[] | null;
   /** The list of the last stored save, and the read count when it was stored. */
-  stored: { list: MapBookmark[]; readAt: number } | null;
+  stored: (SaveConfirmation<MapBookmark[]> & { list: MapBookmark[] }) | null;
 }
 
 const NOTHING_AHEAD: Ahead = { sending: null, stored: null };
@@ -38,21 +39,18 @@ export function useBookmarksDraft(
   mapId: string | undefined,
   reads: number,
   countReads: () => number,
+  readCache = () => savedBookmarks,
 ) {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [aheadState, setAhead] = useState<Ahead>(NOTHING_AHEAD);
   const ahead = aheadState.mapId === mapId ? aheadState : NOTHING_AHEAD;
-  const countReadsRef = useRef(countReads);
-  countReadsRef.current = countReads;
-
-  // A read that completes after a save was stored shows what that save left,
-  // or what someone else saved after it, even when the list comes back
-  // unchanged; so does a saved list that changes by any other route. A save
-  // still unanswered is not answered by either.
+  const { atSave, unread } = useSaveConfirmation(savedBookmarks, reads, countReads, readCache);
+  const storedUnread = ahead.stored && unread(ahead.stored) ? ahead.stored.list : null;
   useEffect(() => {
-    setAhead((current) => (current.stored ? { ...current, stored: null } : current));
-  }, [savedBookmarks]);
-  const storedUnread = ahead.stored && reads <= ahead.stored.readAt ? ahead.stored.list : null;
+    if (ahead.stored && !storedUnread) {
+      setAhead((current) => current.stored === ahead.stored ? { ...current, stored: null } : current);
+    }
+  }, [ahead.stored, storedUnread]);
   const measure = ahead.sending ?? storedUnread ?? savedBookmarks;
   const edited = edit && edit.mapId === mapId && !sameBookmarks(edit.list, measure) ? edit.list : null;
 
@@ -75,17 +73,20 @@ export function useBookmarksDraft(
         stored: current.mapId === mapId ? current.stored : null,
       }));
       return (stored: boolean) => {
+        const confirmed = stored ? { list, ...atSave() } : null;
+        // A later read can arrive before the editor renders the confirmation.
+        if (stored) setEdit((current) => current === edit ? null : current);
         setAhead((current) => {
           if (current.mapId !== mapId || current.sending !== list) return current;
           return {
             ...current,
             sending: null,
-            stored: stored ? { list, readAt: countReadsRef.current() } : current.stored,
+            stored: confirmed ?? current.stored,
           };
         });
       };
     },
-    [mapId],
+    [mapId, atSave, edit],
   );
 
   return {

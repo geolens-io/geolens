@@ -14,7 +14,13 @@ from pydantic import (
 )
 
 from app.core.text import normalize_nfc
-from app.modules.auth.schemas import VALID_ROLES, UserResponse, validate_future_expiry
+from app.modules.auth.schemas import (
+    ALL_API_KEY_SCOPE_DESCRIPTION,
+    API_KEY_SCOPE_DESCRIPTION,
+    VALID_ROLES,
+    UserResponse,
+    validate_future_expiry,
+)
 from app.processing.ai.schemas import AIProbeReport
 
 
@@ -632,17 +638,7 @@ class AdminApiKeyCreateRequest(BaseModel):
     )
     scope: Literal["full", "read_only", "publish", "map_author"] = Field(
         default="full",
-        description=(
-            "Privilege scope. 'full' impersonates the owner completely. "
-            "'read_only' authenticates GET, HEAD and "
-            "OPTIONS requests only; any other method is refused with 403. A "
-            "service-account key minted for an application is the usual case "
-            "for 'read_only'. 'publish' also allows uploads, manifest apply, "
-            "dataset metadata edits and new maps, but no map update, delete, "
-            "feature write, public visibility, admin or key route. "
-            "'map_author' reads, creates private maps and sets the camera, "
-            "basemap, layers' style and popups on the maps it created."
-        ),
+        description=API_KEY_SCOPE_DESCRIPTION,
     )
 
     _expires_at_future = field_validator("expires_at")(validate_future_expiry)
@@ -662,17 +658,7 @@ class AdminApiKeyListItem(BaseModel):
         default=None,
         description="Expiry timestamp; null means the key does not expire.",
     )
-    scope: str = Field(
-        description=(
-            "Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, "
-            "manifest apply, dataset metadata edits and new maps, but no map "
-            "updates, deletes, feature writes or public visibility), "
-            "'map_author' (reads, creates maps and styles the maps it "
-            "created), 'dataset_write' (reads and writes the features of "
-            "the dataset in dataset_id, and nothing else), or 'dataset_append' "
-            "(only creates features in that dataset)."
-        )
-    )
+    scope: str = Field(description=ALL_API_KEY_SCOPE_DESCRIPTION)
     dataset_id: uuid.UUID | None = Field(
         default=None,
         description=(

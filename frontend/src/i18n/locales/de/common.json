@@ -149,6 +149,7 @@
   "errors": {
     "unexpected": "Ein unerwarteter Fehler ist aufgetreten",
     "internalFailureReason": "Der Auftrag ist aus einem Grund fehlgeschlagen, den der Server nicht sicher melden konnte. Bitten Sie einen Betreiber, das Server-Protokoll für diesen Auftrag zu prüfen.",
+    "jobFailureAnalysisInputUnreadable": "Eine Eingabeebene kann nicht mehr gelesen werden.",
     "jobFailureAnalysisWorkerShutdown": "Der Worker wurde beendet, bevor diese Analyse abgeschlossen war. Führen Sie sie erneut aus.",
     "jobFailureBackfillFailed": "Der Einbettungs-Backfill ist fehlgeschlagen. Details finden Sie in den Serverprotokollen.",
     "jobFailureBackfillNotQueued": "Der Einbettungs-Backfill wurde abgebrochen, bevor er eingereiht werden konnte. Es wurde nichts gelöscht; starten Sie den Backfill erneut.",
@@ -196,6 +197,8 @@
     "storageUploadMissingEtag": "Teil {{part}} wurde hochgeladen, aber der Speicher-Bucket hat kein ETag zurückgegeben. Die CORS-Richtlinie des Buckets muss den ETag-Header freigeben.",
     "storageQuotaExceeded": "Speicherkontingent überschritten: {{used}} von {{limit}} Byte belegt (zusätzlich {{adding}} Byte).",
     "datasetQuotaExceeded": "Datensatzkontingent überschritten: {{used}} von {{limit}} Datensätzen belegt.",
+    "sharedDatasetQuotaExceeded": "Damit würde das gemeinsame Datensatzkontingent überschritten.",
+    "sharedStorageQuotaExceeded": "Damit würde das gemeinsame Speicherkontingent überschritten.",
     "analysisSourceTooLarge": "Diese Ebene ist für diese Analyse zu groß (Grenzwert: {{limit}} Objekte). Sie muss zuerst auf einen kleineren Datensatz gefiltert werden.",
     "analysisMaskTooLarge": "Die Maskenebene hat zu viele Objekte zum Zuschneiden (Grenzwert: {{limit}}). Es muss eine kleinere Maskenebene gewählt oder die Maske auf der Karte gezeichnet werden.",
     "analysisJobAlreadyRunning": "Deine vorherige Analyse läuft noch. Warte, bis sie abgeschlossen ist, bevor du eine neue startest.",
@@ -420,6 +423,7 @@
     "unauthorized": "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
     "retentionUnsupportedRelation": "Die Aufbewahrung braucht die Daten des Datensatzes in einer gewöhnlichen Tabelle. Dieser Datensatz liest sie aus einer Sicht, einer partitionierten Tabelle oder einer anderen Relation, daher lässt sie sich hier nicht einschalten.",
     "retentionHasChildren": "Die Aufbewahrung kann nicht auf einer Tabelle laufen, von der andere Tabellen erben, weil ein Löschen deren Zeilen erreichen könnte. Entfernen Sie die erbenden Tabellen, um die Aufbewahrung zu nutzen.",
+    "retentionPreviewChanged": "Die Vorschau für die Aufbewahrung ist nicht mehr gültig. Prüfen Sie die Einstellungen vor dem Speichern erneut.",
     "retentionReferenced": "Ein Fremdschlüssel verweist auf diese Tabelle, daher würde das Löschen alter Zeilen auch die verweisenden Zeilen ändern. Entfernen Sie den Fremdschlüssel, um die Aufbewahrung zu nutzen.",
     "retentionDeleteRule": "Diese Tabelle hat eine DELETE-Regel, die ändert, was ein Löschen bewirkt. Entfernen Sie die Regel, um die Aufbewahrung zu nutzen.",
     "retentionNotFeatureDataset": "Die Aufbewahrung funktioniert nur bei Datensätzen, deren Features eine Geometrie haben.",
@@ -899,6 +903,7 @@
   },
   "map": {
     "ariaLabel": "Datensatzkarte",
+    "basemapUnavailable": "Grundkarte nicht verfügbar. Die Daten werden ohne Grundkarte angezeigt.",
     "changeBasemap": "Basiskarte ändern",
     "deleteFeatureTitle": "Element löschen",
     "deleteFeatureDescription": "Dieses Element löschen? Das kann nicht rückgängig gemacht werden.",

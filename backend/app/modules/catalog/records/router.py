@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.db.sqlstate import unique_constraint_name
 from app.core.identity import Identity
 from app.core.tile_scope import republished_tile_url
 from app.modules.audit.service import AuditEvent, audit_emit
@@ -311,8 +312,8 @@ async def upsert_translation_endpoint(
         },
     )
     await db.commit()
-    await db.refresh(translation)
     await _propagate_record_write(record_id, reembed=True)
+    await db.refresh(translation)
     return TranslationResponse.model_validate(translation)
 
 
@@ -412,7 +413,6 @@ async def create_contact_endpoint(
             details={"resource": "contact", "op": "create", "role": body.role},
         )
         await db.commit()
-        await db.refresh(contact)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Record not found"
@@ -424,6 +424,7 @@ async def create_contact_endpoint(
             detail="Invalid contact data (check role value against ISO CI_RoleCode codelist)",
         )
     await _propagate_record_write(record_id, reembed=False)
+    await db.refresh(contact)
     return ContactResponse.model_validate(contact)
 
 
@@ -460,7 +461,6 @@ async def update_contact_endpoint(
             },
         )
         await db.commit()
-        await db.refresh(contact)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found"
@@ -472,6 +472,7 @@ async def update_contact_endpoint(
             detail="Invalid contact data (check role value against ISO CI_RoleCode codelist)",
         )
     await _propagate_record_write(record_id, reembed=False)
+    await db.refresh(contact)
     return ContactResponse.model_validate(contact)
 
 
@@ -635,7 +636,6 @@ async def create_keyword_endpoint(
             details={"resource": "keyword", "op": "create", "keyword": body.keyword},
         )
         await db.commit()
-        await db.refresh(kw)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Record not found"
@@ -647,6 +647,7 @@ async def create_keyword_endpoint(
             detail="Duplicate keyword for this record",
         )
     await _propagate_record_write(record_id, reembed=True)
+    await db.refresh(kw)
     return KeywordResponse.model_validate(kw)
 
 
@@ -725,15 +726,13 @@ _PRIMARY_CONFLICT_DETAIL = "Another distribution was concurrently marked primary
 
 
 def _distribution_conflict_detail(exc: IntegrityError) -> str:
-    """Name the unique index the write actually hit.
-
-    ``uq_record_distribution_primary`` allows one primary row per record, and
-    "same record, type, and format" would send a caller who tripped it hunting
-    for a duplicate that does not exist.
-    """
-    if "uq_record_distribution_primary" in str(getattr(exc, "orig", exc)):
+    """Translate only the two distribution uniqueness conflicts."""
+    constraint = unique_constraint_name(exc)
+    if constraint == "uq_record_distribution_primary":
         return _PRIMARY_CONFLICT_DETAIL
-    return "Duplicate distribution (same record, type, and format)"
+    if constraint == "uq_record_distribution":
+        return "Duplicate distribution (same record, type, format, and URL)"
+    raise exc
 
 
 @router.post(
@@ -776,7 +775,6 @@ async def create_distribution_endpoint(
             },
         )
         await db.commit()
-        await db.refresh(dist)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Record not found"
@@ -788,6 +786,7 @@ async def create_distribution_endpoint(
             detail=_distribution_conflict_detail(exc),
         )
     await _propagate_record_write(record_id, reembed=False)
+    await db.refresh(dist)
     return DistributionResponse.model_validate(dist)
 
 
@@ -822,7 +821,6 @@ async def update_distribution_endpoint(
             },
         )
         await db.commit()
-        await db.refresh(dist)
     except ValueError as e:
         if "auto-generated" in str(e).lower():
             raise HTTPException(
@@ -839,6 +837,7 @@ async def update_distribution_endpoint(
             detail=_distribution_conflict_detail(exc),
         )
     await _propagate_record_write(record_id, reembed=False)
+    await db.refresh(dist)
     return DistributionResponse.model_validate(dist)
 
 

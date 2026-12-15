@@ -239,6 +239,7 @@ def _without_edit_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
         # A source change was admitted under upload.
         (True, "viewer", False),
         (True, "deactivate", False),
+        (True, "deactivate_during_quota", False),
         (True, "upload_only", True),
         # A plain regenerate needs ownership and an active account only.
         (False, "viewer", True),
@@ -265,6 +266,14 @@ async def test_a_vrt_regeneration_rechecks_its_submitter_before_it_publishes(
         await _commit(_demote_to_viewer(owner_id))
     elif change == "deactivate":
         await _commit(_deactivate(owner_id))
+    elif change == "deactivate_during_quota":
+        from app.processing.ingest import tasks_vrt
+
+        monkeypatch.setattr(
+            tasks_vrt,
+            "record_vrt_overview",
+            _then(tasks_vrt.record_vrt_overview, _deactivate(owner_id)),
+        )
     elif change == "transfer":
         # The members go too, so the VRT's audience check still passes.
         await _hand_vrt_records_to(vrt_db_state, people["target"])

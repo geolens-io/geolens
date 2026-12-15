@@ -301,6 +301,7 @@ async def set_map_groups(
         added,
     )
     if not (added or removed) and visibility == previous:
+        await recheck_after_locks(session)
         return MapShareResult(previous=None, group_ids=sorted(wanted))
 
     result = MapShareResult(previous=previous, group_ids=sorted(wanted))

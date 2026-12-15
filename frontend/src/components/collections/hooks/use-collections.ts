@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { queryKeys } from '@/lib/query-keys';
 import { formatMutationError } from '@/lib/error-map';
 import {
+  type CollectionFilters,
   listCollections,
   getCollection,
   getCollectionDatasets,
@@ -20,11 +21,20 @@ import i18n from '@/i18n/i18n';
 // changes from other tabs within a reasonable window.
 const COLLECTIONS_STALE_TIME = 60_000;
 
-export function useCollections(skip = 0, limit = 50) {
+export function useCollections(skip = 0, limit = 50, filters?: CollectionFilters) {
   return useQuery({
-    queryKey: queryKeys.collections.list(skip, limit),
-    queryFn: () => listCollections({ skip, limit }),
-    placeholderData: keepPreviousData,
+    queryKey: queryKeys.collections.list(skip, limit, filters),
+    queryFn: () => listCollections({ skip, limit, ...filters }),
+    placeholderData: (previousData, previousQuery) => {
+      const [, , previousLimit, previousFilters] = previousQuery?.queryKey ?? [];
+      // The pager can reuse the total across pages of the same results.
+      return previousLimit === limit &&
+        previousFilters?.search === filters?.search &&
+        previousFilters?.sort_by === filters?.sort_by &&
+        previousFilters?.sort_dir === filters?.sort_dir
+        ? previousData
+        : undefined;
+    },
     staleTime: COLLECTIONS_STALE_TIME,
   });
 }

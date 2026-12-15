@@ -125,7 +125,7 @@ async def test_download_assets_have_correct_media_types(
 
     assert assets["download_gpkg"]["type"] == "application/geopackage+sqlite3"
     assert assets["download_geojson"]["type"] == "application/geo+json"
-    assert assets["download_shp"]["type"] == "application/x-shapefile"
+    assert assets["download_shp"]["type"] == "application/zip"
     assert assets["download_csv"]["type"] == "text/csv"
 
 

@@ -14,7 +14,7 @@ from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.pg_ranges import INT8_MAX
-from app.core.temporal import temporal_interval
+from app.core.temporal import rollup_temporal_columns, temporal_interval
 from app.core.identity import Identity
 from app.core.record_types import (
     RASTER_FAMILY_RECORD_TYPES,
@@ -59,7 +59,7 @@ from app.standards.ogc.desktop import desktop_entry_gate
 from app.standards.ogc.errors import BAD_REQUEST_RESPONSE, ERROR_RESPONSES_PUBLIC
 from app.core.geo import extent_to_bbox, rollup_bbox, rollup_bbox_columns, shown_extent
 from app.core.public_urls import get_public_api_url, get_public_app_url
-from app.core.tile_scope import tile_template_query
+from app.core.tile_scope import versioned_raster_tile_template
 from app.modules.catalog.search.schemas import (
     FacetCountResponse,
     OGCCollectionMetadataResponse,
@@ -701,8 +701,7 @@ async def _build_collection_metadata(
     extent_stmt = (
         select(
             *rollup_bbox_columns(visible_extent_column(user, user_roles)),
-            func.min(Record.temporal_start).label("temporal_start"),
-            func.max(Record.temporal_end).label("temporal_end"),
+            *rollup_temporal_columns(Record.temporal_start, Record.temporal_end),
         )
         .select_from(Dataset)
         .join(Record, Dataset.record_id == Record.id)
@@ -969,10 +968,8 @@ async def list_collections(
                 }
             )
         else:
-            # Versioned like every rendered template, so a refetching client
-            # stops sharing the unversioned cache entry.
-            raster_tiles_path = f"/raster-tiles/{ds.id}/tiles/{{z}}/{{x}}/{{y}}.png" + (
-                tile_template_query(ds.tile_cache_version, ds.publication_version)
+            raster_tiles_path = versioned_raster_tile_template(
+                ds.id, ds.tile_cache_version, ds.publication_version
             )
             links.append(
                 {

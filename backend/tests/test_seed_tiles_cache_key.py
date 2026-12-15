@@ -61,7 +61,7 @@ async def _run_seeder(monkeypatch, cache, table: str) -> None:
     )
     monkeypatch.setattr(pool_module, "close_tile_pool", AsyncMock())
     monkeypatch.setattr(
-        "app.platform.cache.tile_cache.TileCacheProvider", lambda url: cache
+        "app.platform.cache.tile_cache.TileCacheProvider", lambda url, prefix: cache
     )
     monkeypatch.setattr(
         sys,
@@ -292,3 +292,104 @@ async def test_a_seeded_tile_renders_as_the_tile_reader_role(
         assert render_roles == ["geolens_reader"]
     finally:
         await _drop_table(test_db_session, dataset.table_name)
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+@pytest.mark.parametrize("fail_advance", [False, True])
+async def test_zero_lifetime_bypasses_warm_and_cold_tiles(
+    client, admin_auth_header, test_db_session, monkeypatch, prefix, fail_advance
+):
+    from app.core.persistent_config import TILE_CACHE_TTL
+    from app.platform.cache import fenced_cache_key
+    from app.platform.cache.memory import InMemoryCacheProvider
+
+    tile_worker = InMemoryCacheProvider()
+
+    async def get_from_other_worker(url):
+        with patch(
+            "app.core.persistent_config._get_cache_safe", return_value=tile_worker
+        ):
+            return await client.get(url)
+
+    dataset = await _public_point_dataset(test_db_session)
+    table = dataset.table_name
+    cache = InMemoryTileCacheProvider()
+    monkeypatch.setattr(tile_router, "get_tile_cache", lambda: cache)
+    monkeypatch.setattr(cache, "get", AsyncMock(wraps=cache.get))
+    monkeypatch.setattr(cache, "set", AsyncMock(wraps=cache.set))
+    path = f"/tiles/{prefix}data.{table}/0/0/0.pbf"
+
+    async def set_ttl(value):
+        updated = await client.put(
+            "/settings/",
+            json={"settings": {"tile_cache_ttl": value}},
+            headers=admin_auth_header,
+        )
+        assert updated.status_code == 200, updated.text
+
+    try:
+        await set_ttl(17)
+        assert (await get_from_other_worker(path)).status_code == 200
+        assert cache.set.await_args.kwargs["ttl"] == 17
+        if fail_advance:
+            # The writer's fallback eviction cannot reach a different worker's memory.
+            key = await fenced_cache_key(
+                test_db_session,
+                "settings",
+                "config:tile_cache_ttl",
+                tenant_scoped=False,
+            )
+            assert key is not None
+            await tile_worker.set(key, 17, ttl=60)
+            with patch(
+                "app.core.persistent_config.advance_cache_generation",
+                return_value=False,
+            ) as advance:
+                await set_ttl(0)
+            advance.assert_awaited_once_with("settings")
+        else:
+            await set_ttl(0)
+        cache.get.reset_mock()
+        cache.set.reset_mock()
+        for url in [path, f"/tiles/{prefix}data.{table}/12/0/0.pbf"]:
+            response = await get_from_other_worker(url)
+            assert response.status_code in (200, 204)
+            assert response.headers["cache-control"] == "no-store"
+        if not prefix:
+            await _run_seeder(monkeypatch, cache, table)
+        cache.get.assert_not_awaited()
+        cache.set.assert_not_awaited()
+        state = await client.get("/admin/infrastructure/", headers=admin_auth_header)
+        assert state.json()["config"]["tile_cache_ttl"] == 0
+    finally:
+        await TILE_CACHE_TTL.reset(test_db_session)
+        tile_router._evict_dataset_meta(table)
+        await _drop_table(test_db_session, table)
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+@pytest.mark.parametrize("ttl", [0, 13])
+async def test_dataset_lifetime_precedes_global(
+    client, test_db_session, monkeypatch, prefix, ttl
+):
+    dataset = await _public_point_dataset(test_db_session)
+    dataset.tile_cache_ttl = ttl
+    await test_db_session.commit()
+    table = dataset.table_name
+    cache = InMemoryTileCacheProvider()
+    monkeypatch.setattr(tile_router, "get_tile_cache", lambda: cache)
+    monkeypatch.setattr(cache, "get", AsyncMock(wraps=cache.get))
+    monkeypatch.setattr(cache, "set", AsyncMock(wraps=cache.set))
+    try:
+        response = await client.get(f"/tiles/{prefix}data.{table}/0/0/0.pbf")
+        assert response.status_code == 200
+        if ttl:
+            assert cache.set.await_args.kwargs["ttl"] == ttl
+            assert f"max-age={ttl}" in response.headers["cache-control"]
+        else:
+            assert response.headers["cache-control"] == "no-store"
+            cache.get.assert_not_awaited()
+            cache.set.assert_not_awaited()
+    finally:
+        tile_router._evict_dataset_meta(table)
+        await _drop_table(test_db_session, table)

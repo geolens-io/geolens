@@ -2,7 +2,8 @@
   "button": {
     "tooltip": "Informar de un problema",
     "aria": "Informar de un problema",
-    "ariaWithCount": "Informar de un problema ({{count}} errores detectados)"
+    "errors_one": "{{count}} error detectado",
+    "errors_other": "{{count}} errores detectados"
   },
   "title": "Informar de un problema",
   "description": "Cuéntanos qué ha fallado: adjuntaremos los detalles técnicos por ti.",

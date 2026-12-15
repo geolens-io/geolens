@@ -40,6 +40,11 @@ describe('API error localization boundary', () => {
     expect(translateApiErrorDetail(detail, 502)).toContain('took too long to preview');
   });
 
+  it('explains a stale retention preview on save', () => {
+    const detail = { code: 'retention_preview_changed', message: 'English diagnostic' };
+    expect(translateApiErrorDetail(detail, 409)).toContain('Preview the setting again');
+  });
+
   it('maps known backend details to stable keys', () => {
     expect(classifyApiError('Dataset not found', 404)).toEqual({
       key: 'errors.datasetNotFound',
@@ -171,6 +176,13 @@ describe('API error localization boundary', () => {
     expect(translateApiErrorDetail('SQL connection pool exhausted', 503)).toBe(
       'The service is temporarily unavailable. Try again later.',
     );
+  });
+
+  it.each([
+    ['Dataset quota exceeded', 422, 'This would exceed the shared dataset limit.'],
+    ['Storage quota exceeded', 413, 'This would exceed the shared storage limit.'],
+  ] as const)('localizes a shared refusal without usage totals for %s', (message, status, expected) => {
+    expect(translateApiErrorDetail(message, status)).toBe(expected);
   });
 
   it('localizes storage quotas while preserving and formatting every number', () => {

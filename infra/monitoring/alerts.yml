@@ -23,6 +23,18 @@ groups:
             ({{ $labels.instance }}) for more than 2 minutes — the API or worker
             process may be down.
 
+      # DNS discovery drops the series entirely when the last replica stops.
+      - alert: GeoLensWorkersMissing
+        expr: absent(up{job="geolens-worker"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No GeoLens workers discovered"
+          description: >-
+            Prometheus has seen no worker targets for 2 minutes. Check worker
+            replicas and DNS discovery. Queued jobs may be waiting.
+
   - name: geolens-api
     rules:
       - alert: GeoLensApiHigh5xxRate
@@ -269,3 +281,21 @@ groups:
             The base connection pool has been full and using overflow connections
             for more than 10 minutes. Consider raising the pool size or
             investigating slow queries.
+
+  - name: geolens-audit
+    rules:
+      - alert: GeoLensPrimaryAuditFailed
+        expr: sum(increase(geolens_audit_sink_failures_total{sink_role="primary"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "GeoLens could not write to the audit table"
+          description: "Check the protected API and worker logs for sink_role=primary. A business action may have committed without its audit row."
+
+      - alert: GeoLensSecondaryAuditFailed
+        expr: sum(increase(geolens_audit_sink_failures_total{sink_role="secondary"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A GeoLens audit extension failed"
+          description: "Check the failing sink in the protected logs. Verify the primary audit row before replaying the event."

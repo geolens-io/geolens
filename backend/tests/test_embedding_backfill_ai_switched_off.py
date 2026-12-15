@@ -15,7 +15,7 @@ from app.modules.admin.backfill_jobs import (
 )
 from app.platform.jobs.models import IngestJob
 from tests.test_embedding_backfill import (
-    _make_query_result,
+    _backfill_session,
     _make_record,
     _patch_backfill_gates,
 )
@@ -33,8 +33,7 @@ async def test_switching_ai_off_between_batches_stops_the_provider_calls():
     )
 
     records = [_make_record(title=f"Dataset {i}") for i in range(3)]
-    session = AsyncMock()
-    session.execute = AsyncMock(return_value=_make_query_result(records))
+    session = _backfill_session(records)
     ai = {"enabled": True}
 
     async def _ai_enabled(_session) -> bool:
@@ -123,8 +122,7 @@ async def test_ai_switched_off_during_endpoint_resolution_sends_nothing(dispatch
     )
 
     records = [_make_record(title=f"Dataset {i}") for i in range(2)]
-    session = AsyncMock()
-    session.execute = AsyncMock(return_value=_make_query_result(records))
+    session = _backfill_session(records)
     ai = {"enabled": True}
     in_drift_check = {"now": False}
     real_drift = backfill_module._pinned_config_drift
@@ -186,8 +184,7 @@ async def test_ai_switched_off_during_the_call_keeps_that_batch():
     )
 
     records = [_make_record(title=f"Dataset {i}") for i in range(2)]
-    session = AsyncMock()
-    session.execute = AsyncMock(return_value=_make_query_result(records))
+    session = _backfill_session(records)
     ai = {"enabled": True}
 
     async def _ai_enabled(_session) -> bool:

@@ -64,6 +64,55 @@ describe('RetentionCard', () => {
     );
   });
 
+  it('keeps a paused rule editable and previews deletions before resuming', async () => {
+    const user = userEvent.setup();
+    const setting = { column: 'seen_at', days: 7 };
+    vi.mocked(setDatasetRetention).mockResolvedValue({
+      binding_token: 'reviewed', retention: setting, rows_past_cutoff: 2, cutoff: '2026-10-10T12:00:00Z',
+    });
+    render(<RetentionCard dataset={feed({ retention: null, paused_retention: setting })} canEdit />);
+
+    expect(screen.getByTestId('retention-status')).toHaveTextContent(/paused.*seen_at/i);
+    expect(screen.getByLabelText('Days to keep')).toHaveValue(7);
+    expect(setDatasetRetention).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('2 rows are older');
+    expect(setDatasetRetention).toHaveBeenCalledTimes(1);
+    expect(setDatasetRetention).toHaveBeenCalledWith('ds-1', setting, { dryRun: true });
+    await user.click(screen.getByRole('button', { name: 'Delete and save' }));
+    await waitFor(() => expect(setDatasetRetention).toHaveBeenLastCalledWith('ds-1', setting, { dryRun: undefined, bindingToken: 'reviewed' }));
+  });
+
+  it('previews only the saved domain column before resuming a paused rule', async () => {
+    const user = userEvent.setup();
+    const setting = { column: 'seen_at', days: 7 };
+    vi.mocked(setDatasetRetention).mockResolvedValue({
+      binding_token: 'reviewed', retention: setting, rows_past_cutoff: 0, cutoff: null,
+    });
+    render(
+      <RetentionCard
+        dataset={feed({
+          retention: null,
+          paused_retention: setting,
+          column_info: [
+            { name: 'seen_at', type: 'USER-DEFINED' },
+            { name: 'other', type: 'USER-DEFINED' },
+          ],
+        })}
+        canEdit
+      />,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Date column' }));
+    expect(screen.queryByRole('option', { name: 'other' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'seen_at' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(setDatasetRetention).toHaveBeenCalledWith('ds-1', setting, { dryRun: true });
+    await waitFor(() => expect(setDatasetRetention).toHaveBeenLastCalledWith(
+      'ds-1', setting, { dryRun: undefined, bindingToken: 'reviewed' },
+    ));
+  });
+
   it('offers only temporal columns whose names the API accepts', async () => {
     const user = userEvent.setup();
     render(
@@ -172,7 +221,7 @@ describe('RetentionCard', () => {
     };
     vi.mocked(setDatasetRetention)
       .mockRejectedValueOnce(refused())
-      .mockResolvedValueOnce({ retention: { column: 'seen_at', days: 7 }, rows_past_cutoff: 0, cutoff: null })
+      .mockResolvedValueOnce({ binding_token: 'reviewed', retention: { column: 'seen_at', days: 7 }, rows_past_cutoff: 0, cutoff: null })
       .mockRejectedValueOnce(refused());
     render(<RetentionCard dataset={feed()} canEdit />);
 
@@ -194,6 +243,7 @@ describe('RetentionCard', () => {
     vi.mocked(setDatasetRetention)
       .mockResolvedValueOnce({
         retention: { column: 'seen_at', days: 7 },
+        binding_token: 'reviewed',
         rows_past_cutoff: 12345,
         cutoff: '2026-10-10T12:00:00Z',
       })
@@ -222,7 +272,7 @@ describe('RetentionCard', () => {
     expect(setDatasetRetention).toHaveBeenLastCalledWith(
       'ds-1',
       { column: 'seen_at', days: 7 },
-      { dryRun: undefined },
+      { dryRun: undefined, bindingToken: 'reviewed' },
     );
   });
 
@@ -235,6 +285,7 @@ describe('RetentionCard', () => {
       const user = userEvent.setup();
       vi.mocked(setDatasetRetention).mockResolvedValue({
         retention: { column: 'seen_at', days: 7 },
+        binding_token: 'reviewed',
         rows_past_cutoff: 2,
         cutoff: '2026-10-10T12:00:00Z',
       });
@@ -254,6 +305,7 @@ describe('RetentionCard', () => {
       expect(new Date('2026-09-17T00:00:00Z').getDate()).toBe(16);
       vi.mocked(setDatasetRetention).mockResolvedValue({
         retention: { column: 'seen_on', days: 30 },
+        binding_token: 'reviewed',
         rows_past_cutoff: 6,
         cutoff: '2026-09-17T00:00:00Z',
       });
@@ -282,6 +334,7 @@ describe('RetentionCard', () => {
     vi.mocked(setDatasetRetention).mockResolvedValue({
       retention: { column: 'seen_at', days: 60 },
       rows_past_cutoff: 0,
+      binding_token: 'no-expired-rows',
       cutoff: '2026-08-18T12:00:00Z',
     });
     render(<RetentionCard dataset={feed()} canEdit />);
@@ -293,12 +346,27 @@ describe('RetentionCard', () => {
 
     await waitFor(() => expect(setDatasetRetention).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(setDatasetRetention).toHaveBeenLastCalledWith(
+      'ds-1', { column: 'seen_at', days: 60 }, { dryRun: undefined, bindingToken: 'no-expired-rows' },
+    );
+  });
+
+  it('does not resume when the server cannot bind the preview', async () => {
+    const user = userEvent.setup();
+    vi.mocked(setDatasetRetention).mockResolvedValue({
+      retention: { column: 'seen_at', days: 30 }, rows_past_cutoff: 0, cutoff: null,
+    });
+    render(<RetentionCard dataset={feed()} canEdit />);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/preview/i)));
+    expect(setDatasetRetention).toHaveBeenCalledTimes(1);
   });
 
   it('cancelling the confirmation saves nothing', async () => {
     const user = userEvent.setup();
     vi.mocked(setDatasetRetention).mockResolvedValue({
       retention: { column: 'seen_at', days: 7 },
+      binding_token: 'reviewed',
       rows_past_cutoff: 1,
       cutoff: '2026-10-10T12:00:00Z',
     });

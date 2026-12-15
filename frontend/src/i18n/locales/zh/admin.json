@@ -717,7 +717,7 @@
       "allowedExtensions": "允许的扩展名",
       "allowedExtensionsDescription": "允许的文件扩展名列表，以逗号分隔（例如 .zip,.gpkg,.geojson,.json,.csv,.tif,.tiff,.xlsx,.xls）。",
       "tileCacheTtl": "瓦片缓存 TTL（秒）",
-      "tileCacheTtlDescription": "瓦片缓存条目过期前的秒数（0 = 不缓存）。",
+      "tileCacheTtlDescription": "矢量瓦片和聚合瓦片的默认缓存时长（秒）。设为 0 可禁用缓存，单独设置了缓存时长的数据集除外。",
       "previousVersionsKept": "每个数据集保留的上一版本数",
       "previousVersionsKeptDescription": "每个数据集可恢复的已替换版本数量，范围 1 到 50。调低后，存储空间会在各数据集下次替换或恢复时释放。",
       "invalidPreviousVersionsKept": "请输入 1 到 50 之间的整数。",

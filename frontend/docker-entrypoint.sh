@@ -153,5 +153,8 @@ envsubst '$API_UPSTREAM $NGINX_RESOLVER $CLIENT_MAX_BODY_SIZE $TRUSTED_PROXY_CON
   < /opt/geolens/default.conf.template \
   > /tmp/geolens-nginx/default.conf
 
-# Replace shell with nginx (PID 1).
+# Validate the rendered vhost with the same nginx binary and includes as startup.
+if [ "${1:-}" = "-T" ]; then
+  exec nginx -T
+fi
 exec nginx -g 'daemon off;'

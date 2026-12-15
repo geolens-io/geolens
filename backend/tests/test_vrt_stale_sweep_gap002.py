@@ -877,6 +877,42 @@ async def _make_vrt_with_generation(
     return vrt_dataset, generation, asset
 
 
+@pytest.mark.parametrize("newer_owner", [False, True])
+async def test_task_clears_current_generation_id_on_failure(
+    test_db_session, newer_owner
+):
+    """A failed attempt releases its own asset and leaves a newer generation alone."""
+    from app.modules.catalog.datasets.domain.models import Dataset, Record
+    from app.processing.ingest.tasks_vrt import _settle_failed_vrt_asset
+    from tests.factories import get_user_id
+
+    db = test_db_session
+    dataset, generation, asset = await _make_vrt_with_generation(
+        db,
+        admin_id=await get_user_id(db, "admin"),
+        built_from_dataset_ids=[],
+        linked_dataset_ids=[],
+        started_hours_ago=0,
+    )
+    dataset_id, record_id = dataset.id, dataset.record_id
+    try:
+        failed_id = uuid4() if newer_owner else generation.id
+        assert await _settle_failed_vrt_asset(
+            dataset_id, failed_id, job_id=str(uuid4())
+        )
+        await db.refresh(asset)
+        if newer_owner:
+            assert asset.status == "regenerating"
+            assert asset.current_generation_id == generation.id
+        else:
+            assert asset.status == "failed"
+            assert asset.current_generation_id is None
+    finally:
+        await db.execute(sa.delete(Dataset).where(Dataset.id == dataset_id))
+        await db.execute(sa.delete(Record).where(Record.id == record_id))
+        await db.commit()
+
+
 async def test_sweep_restores_ready_when_composition_unchanged(test_db_session):
     """A pure dead regenerate (regenerate_vrt_endpoint never touches
     vrt_source_links) restores 'ready' — the existing, correct behavior."""

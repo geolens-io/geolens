@@ -8,7 +8,7 @@ INSTALL_DIR="${GEOLENS_INSTALL_DIR:-geolens}"
 # docker-compose.prod.yml pulls the prebuilt, version-pinned release images
 # (api/worker/frontend) and only builds the small db layer. We switch to the
 # prod file below when installing a release tag whose checkout ships it, and
-# fall back to the source build if the pull fails. `compose` wraps every call
+# allow source fallback only on a fresh install. `compose` wraps every call
 # so the selected file is used consistently (up, pull, ps, logs).
 COMPOSE_FILE="docker-compose.yml"
 RELEASE_VERSION=""
@@ -26,7 +26,37 @@ for _arg in "$@"; do
 done
 
 compose() {
-  docker compose -f "$COMPOSE_FILE" "$@"
+  case "$COMPOSE_FILE" in
+    *:*) COMPOSE_FILE="$COMPOSE_FILE" docker compose --project-directory "$PROJECT_ROOT" "$@" ;;
+    *) docker compose --project-directory "$PROJECT_ROOT" -f "$COMPOSE_FILE" "$@" ;;
+  esac
+}
+
+# GitHub publishes the latest release only after verification. Ask for its
+# redirect without following it, so no JSON parser or API token is needed.
+# A mirror defines its own releases through top-level stable tags.
+resolve_latest_remote_tag() {
+  _repo=$(printf '%s' "${1%/}" | tr '[:upper:]' '[:lower:]')
+  case "${_repo%.git}" in
+    https://github.com/geolens-io/geolens|git@github.com:geolens-io/geolens|ssh://git@github.com/geolens-io/geolens)
+      _releases=https://github.com/geolens-io/geolens/releases
+      _location=$(curl -q -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$_releases/latest") || return 1
+      case "$_location" in
+        "$_releases"/tag/v*) _tag="${_location#"$_releases"/tag/}" ;;
+        *) return 1 ;;
+      esac
+      case "$_tag" in *[!v0-9.]*) return 1 ;; esac
+      printf '%s\n' "$_tag" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      ;;
+    *)
+      _tags=$(git ls-remote --tags --refs "$1" 2>/dev/null) || return 1
+      printf '%s\n' "$_tags" | awk '{print $2}' \
+        | grep -E '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+        | sed 's#^refs/tags/##' \
+        | sort -t. -k1.2,1n -k2,2n -k3,3n \
+        | tail -n 1
+      ;;
+  esac
 }
 
 # Restore terminal echo if interrupted between stty -echo / stty echo.
@@ -47,6 +77,74 @@ fail() {
 
 need_command() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required but was not found"
+}
+
+# Populate only a new, private staging directory. A failed fetch must never
+# leave a partial checkout that a retry treats as an installed project.
+fresh_checkout() (
+  if [ "$ref_is_tag" = true ]; then
+    # clone --branch prefers a same-named branch over the release tag.
+    git init -q "$1" &&
+      git -C "$1" remote add origin "$REPO_URL" &&
+      git -C "$1" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref" &&
+      git -C "$1" update-ref --no-deref HEAD "refs/tags/$ref^{commit}" || exit 1
+  elif [ -n "$ref" ]; then
+    git clone --no-checkout --depth 1 --branch "$ref" "$REPO_URL" "$1" || exit 1
+  else
+    git clone --no-checkout --depth 1 "$REPO_URL" "$1" || exit 1
+  fi
+  cd "$1" || exit 1
+  git read-tree HEAD || exit 1
+
+  # Containers run as different UIDs. Let Git create just the tracked
+  # runtime mounts with normal read/execute bits, including the source
+  # fallback if an image pull fails. Keep the caller's mask elsewhere.
+  set -- db/postgresql.conf scripts/init-db.sh scripts/lib/configure-runtime-db-role.sh \
+    scripts/minio-setup.sh scripts/backup-entrypoint.sh backend/app backend/alembic frontend
+  git ls-files -z -- "$@" ':(exclude)**/.env*' > .git/mounts || exit 1
+  (umask 022 && git checkout-index -u -z --stdin < .git/mounts) || exit 1
+  rm .git/mounts || exit 1
+  git checkout-index -u -a || exit 1
+
+  for path in db scripts scripts/lib backend "$@" scripts/lib/common.sh .env .env.example backups; do
+    [ ! -L "$path" ] || fail "Refusing a symlink at $path."
+  done
+)
+
+release_install_lock() {
+  trap - EXIT
+  # An interrupted up can leave a migration running after Compose exits.
+  if [ "$install_starting" = true ]; then
+    warn "A migration may still be running. Keep $install_lock until you confirm the outcome."
+    warn "From $PROJECT_ROOT, use the same Compose project and database settings to check status."
+    # Older installs may omit COMPOSE_FILE. Read custom file lists from .env.
+    case "$COMPOSE_FILE" in
+      docker-compose.yml|docker-compose.prod.yml) status_file=" -f $COMPOSE_FILE" ;;
+      *) status_file="" ;;
+    esac
+    warn "  (unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory .$status_file ps -a migrate api worker)"
+    warn "A missing container is inconclusive. Ask the database operator to verify the migration has stopped. See RUNBOOK.md section 10."
+    warn "Only after confirming no installer, upgrade or migration is running, run this from the install directory."
+    warn "  rmdir backups/pre-upgrade/in-progress"
+  else
+    rmdir "$install_lock" || fail "Could not release $install_lock. See RUNBOOK.md section 10."
+  fi
+}
+
+# Share the upgrade lock from before the first .env write through startup.
+# Check the rollback record under the lock, even if no migration is active.
+claim_install_lock() {
+  recovery="$PROJECT_ROOT/backups/pre-upgrade"
+  install_lock="$recovery/in-progress"
+  hint="Follow RUNBOOK.md section 10 and use the staged helper in UPGRADING.md for recovery."
+  [ ! -L "$recovery" ] || fail "Refusing a symlink at $recovery. $hint"
+  (umask 077 && mkdir -p "$recovery" && mkdir "$install_lock") \
+    || fail "Cannot claim $install_lock. Another install or upgrade may be running. $hint"
+  install_starting=false
+  trap release_install_lock EXIT
+  if [ -e "$recovery/rollback.txt" ] || [ -L "$recovery/rollback.txt" ]; then
+    fail "An upgrade is still open in $recovery/rollback.txt. $hint"
+  fi
 }
 
 # Detect a usable controlling terminal once. `[ -r /dev/tty ]` is not enough —
@@ -182,6 +280,21 @@ case $? in
 esac' sh "$1"
 }
 
+# A rerun follows the saved installation, even when the shell exports a
+# different version or compose file. Older checkouts lack the Compose reader.
+saved_install_value() {
+  unset GEOLENS_VERSION COMPOSE_FILE
+  if _saved=$(compose_env_value "$1"); then
+    printf '%s' "${_saved%x}"
+  else
+    case $? in
+      3) return 0 ;;
+      4) get_env_value_decoded "$1" ;;
+      *) fail "Could not read $1 from .env." ;;
+    esac
+  fi
+}
+
 # POSTGRES_PASSWORD is written only into a .env this run created from the
 # template; an existing .env may belong to a live database, so it is never
 # rewritten. A value exported in this shell wins over .env, as in Compose.
@@ -219,6 +332,79 @@ ensure_postgres_password() {
   elif [ "$existing_pg_pw" = "geolens" ]; then
     warn "POSTGRES_PASSWORD is still the public default 'geolens'. A later release refuses to start with it; UPGRADING.md shows how to change it on a running install."
   fi
+}
+
+# A streamed installer may have checked out an older release. Only configure
+# the complete split on a stock, fresh bundled database with a compatible stack.
+ensure_bundled_runtime_role() {
+  [ "$ENV_CREATED" = true ] && [ "${GEOLENS_DEV_INSTALL:-0}" != 1 ] || return 0
+  [ -f scripts/lib/configure-runtime-db-role.sh ] && \
+    grep -q 'GEOLENS_RUNTIME_DB_ROLE' docker-compose.prod.yml || return 0
+
+  for setting in POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD GEOLENS_TENANCY_MODE \
+      DATABASE_URL_OVERRIDE MIGRATION_DATABASE_URL_OVERRIDE TILE_DATABASE_URL_OVERRIDE \
+      GEOLENS_RUNTIME_DB_ROLE GEOLENS_RUNTIME_DB_PASSWORD GEOLENS_RUNTIME_DB_ROLE_ADOPT_EXISTING \
+      GEOLENS_MIGRATION_DB_ROLE GEOLENS_MIGRATION_DB_LOCAL GEOLENS_API_RUN_MIGRATIONS; do
+    # Even an empty exported value takes precedence over the generated .env.
+    if printenv "$setting" >/dev/null; then
+      warn "Keeping custom database settings ($setting in the shell). See RUNBOOK.md section 2 for the runtime login."
+      return 0
+    fi
+    case "$setting" in
+      POSTGRES_USER|POSTGRES_DB|POSTGRES_PASSWORD) ;;
+      *) [ -z "$(get_env_value_decoded "$setting")" ] || return 0 ;;
+    esac
+  done
+
+  # A deleted .env doesn't mean init-db.sh will run again.
+  # Compose quotes numeric names in YAML. Trust only one valid project
+  # name from a successful render, even if a failed render prints a name.
+  if ! project="$(
+    config="$(compose config 2>/dev/null)" || exit 1
+    printf '%s\n' "$config" | LC_ALL=C awk '
+      /^name:/ {
+        if (seen++ || NF != 2) exit 1
+        name = $2
+        if (name ~ /^".*"$/ || name ~ /^\047.*\047$/) name = substr(name, 2, length(name) - 2)
+        if (name !~ /^[a-z0-9][a-z0-9_-]*$/) exit 1
+        print name
+      }
+    '
+  )" || [ -z "$project" ] || ! volumes="$(docker volume ls -q)" || \
+      ! printf '%s\n' "$volumes" | awk -v db="${project}_pgdata" '$0 == db { exit 1 }'; then
+    warn "Could not confirm an empty database volume. Keeping the existing login. See RUNBOOK.md section 2 for adoption."
+    return 0
+  fi
+
+  db_user="$(get_env_value_decoded POSTGRES_USER)"
+  db_name="$(get_env_value_decoded POSTGRES_DB)"
+  bootstrap_pw="$(get_env_value_decoded POSTGRES_PASSWORD)"
+  [ "$db_user" = geolens ] && [ "$db_name" = geolens ] || return 0
+  case "$bootstrap_pw" in ''|*[!a-zA-Z0-9._~-]*) return 0 ;; esac
+  runtime_pw="$(generate_jwt_secret)"
+  [ "${#runtime_pw}" -ge 32 ] && [ "$runtime_pw" != "$bootstrap_pw" ] \
+    || fail "Could not generate a distinct runtime database password."
+
+  # A retry treats .env as an existing install. Publish the two logins
+  # together so it can never inherit a role without its credentials.
+  (
+    umask 077
+    stage="$(mktemp -d ./.env.tmp.XXXXXX)" || exit 1
+    trap 'rm -rf "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp .env "$stage/.env" || exit 1
+    (
+      cd "$stage" || exit 1
+      update_env_value GEOLENS_RUNTIME_DB_ROLE geolens_app || exit 1
+      update_env_value GEOLENS_RUNTIME_DB_PASSWORD "$runtime_pw" || exit 1
+      update_env_value DATABASE_URL_OVERRIDE "postgresql://geolens_app:$runtime_pw@db:5432/$db_name" || exit 1
+      update_env_value GEOLENS_MIGRATION_DB_ROLE "$db_user" || exit 1
+      update_env_value MIGRATION_DATABASE_URL_OVERRIDE "postgresql://$db_user:$bootstrap_pw@db:5432/$db_name" || exit 1
+      update_env_value GEOLENS_API_RUN_MIGRATIONS false || exit 1
+    ) || exit 1
+    mv "$stage/.env" .env
+  ) || fail "Could not save the database settings."
+  say "Configured a dedicated database login for the API and worker."
 }
 
 # TILE_SIGNING_SECRET and SESSION_SECRET_KEY are written only into a .env this
@@ -431,42 +617,112 @@ say_generated_admin_login() {
   fi
 }
 
+# Include stopped replicas, but exclude one-off Compose jobs. Image health
+# checks only test liveness, so each replica must also pass the database probe.
+writer_ready() {
+  _ids=$(compose ps --all -q "$1" 2>/dev/null) || return 1
+  _found=false
+  while IFS= read -r _cid; do
+    [ -n "$_cid" ] || continue
+    _state=$(docker inspect --format \
+      '{{index .Config.Labels "com.docker.compose.oneoff"}} {{.State.Status}} {{with .State.Health}}{{.Status}}{{end}}' \
+      "$_cid" 2>/dev/null) || return 1
+    case "$_state" in
+      [Tt]rue' '*) continue ;;
+      [Ff]alse' running healthy') ;;
+      *) return 1 ;;
+    esac
+    docker exec "$_cid" python -B -c '
+import http.client, sys
+conn = http.client.HTTPConnection("localhost", int(sys.argv[1]), timeout=3)
+conn.request("GET", "/health/ready")
+sys.exit(conn.getresponse().status != 200)
+' "$2" >/dev/null 2>&1 || return 1
+    _found=true
+  done <<EOF
+$_ids
+EOF
+  [ "$_found" = true ]
+}
+
+writers_ready() {
+  _try=0
+  while [ "$_try" -lt 18 ]; do
+    _pending=""
+    for _writer in api worker; do
+      case "$_writer" in api) _port=8000 ;; worker) _port=8001 ;; esac
+      writer_ready "$_writer" "$_port" || _pending="${_pending} $_writer"
+    done
+    [ -n "$_pending" ] || return 0
+    _try=$((_try + 1))
+    sleep 5
+  done
+  for _writer in $_pending; do warn "$_writer is not ready after startup."; done
+  return 1
+}
+
+# config --services accounts for active profiles. Include stopped containers
+# but ignore one-off `compose run` jobs that share the service label.
+pending_services() {
+  # Older Compose v2 releases reject custom ps templates.
+  _ids=$(compose ps -aq) || {
+    warn "Could not enumerate Compose containers."
+    return 1
+  }
+  _rows=""
+  if [ -n "$_ids" ]; then
+    _rows=$(
+      set -f
+      # shellcheck disable=SC2086 # Pass each container ID as a separate argument.
+      docker inspect --type container --format \
+        '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|{{with .State.Health}}{{.Status}}{{end}}|{{.State.ExitCode}}|{{index .Config.Labels "com.docker.compose.oneoff"}}' -- $_ids
+    ) || {
+      warn "Could not inspect Compose containers."
+      return 1
+    }
+  fi
+  printf '%s\n' "$_rows" | SERVICES="$1" awk -F'|' '
+    BEGIN {
+      n = split(ENVIRON["SERVICES"], names, "\n")
+      for (j = 1; j <= n; j++) required[names[j]] = 1
+      required["migrate"] = required["api"] = required["worker"] = required["frontend"] = 1
+    }
+    !($1 in required) || tolower($5) == "true" { next }
+    {
+      seen[$1] = 1
+      if ($1 == "migrate" || $1 == "minio-setup") {
+        if ($2 != "exited" || $4 != "0") print $1 "|" $2 "|exit code " $4
+      } else if ($2 != "running" || $3 != "healthy") print
+    }
+    END { for (svc in required) if (!(svc in seen)) print svc "|missing" }
+  '
+}
+
 # Wait up to 300s for the stack to become healthy. The migrate one-shot must
-# exit 0; every healthcheck-having service must report (healthy). A migrate
-# failure is a real failure (return 1, with its log tail). A timeout is not
-# (return 2): on hosts that emulate amd64 (Apple Silicon and other ARM
+# exit 0. Only running services with health checks still starting can
+# time out without failing (return 2). On hosts emulating amd64 (ARM
 # machines) the database image runs under QEMU and first boot can outlast any
 # reasonable budget while still converging, so a timeout gets "still starting"
 # guidance instead of a dead-stack alarm.
 wait_for_healthy() {
   attempts=60
   sleep_s=5
+  expected=$(compose config --services) && [ -n "$expected" ] || {
+    warn "Could not determine which Compose services should be running."
+    return 1
+  }
   i=0
   while [ "$i" -lt "$attempts" ]; do
     i=$((i + 1))
-
-    migrate_cid=$(compose ps -aq migrate 2>/dev/null | head -n 1)
-    if [ -n "$migrate_cid" ]; then
-      migrate_state=$(docker inspect --format '{{.State.Status}}' "$migrate_cid" 2>/dev/null || printf '')
-      if [ "$migrate_state" = "exited" ]; then
-        migrate_exit=$(docker inspect --format '{{.State.ExitCode}}' "$migrate_cid" 2>/dev/null || printf '?')
-        if [ "$migrate_exit" != "0" ]; then
-          printf '\n' >&2
-          warn "migrate one-shot exited with code $migrate_exit. Last 30 log lines:"
-          compose logs --tail 30 migrate 2>&1 | sed 's/^/  /' >&2
-          return 1
-        fi
-      fi
-    fi
-
-    # Treat as unhealthy any service that is neither reporting (healthy) nor a
-    # successfully-exited one-shot. The migrate one-shot exits 0 (its failure is
-    # caught above); some Compose versions list exited containers in `ps` without
-    # `-a`, so exclude `Exited (0)` explicitly rather than relying on that.
-    unhealthy=$(compose ps --format '{{.Service}}|{{.Status}}' 2>/dev/null | grep -v '|.*(healthy)' | grep -v '|Exited (0)' | grep -v '^$' || true)
-    if [ -z "$unhealthy" ]; then
+    remaining=$(pending_services "$expected") || return 1
+    if [ -z "$remaining" ]; then
       printf '\n'
       return 0
+    fi
+    if printf '%s\n' "$remaining" | grep -q '^migrate|exited|'; then
+      warn "Migration failed. Last 30 log lines:"
+      compose logs --tail 30 migrate 2>&1 | sed 's/^/  /' >&2
+      return 1
     fi
 
     if [ "$i" -eq 1 ]; then
@@ -479,16 +735,11 @@ wait_for_healthy() {
 
   printf '\n' >&2
 
-  # Distinguish genuinely-still-starting from stuck. A service that is
-  # crash-looping (Restarting) or sitting in a non-zero Exited state after the full
-  # timeout is not converging (bad image, OOM-kill, broken config) — fail with its
-  # logs like the migrate path, instead of the exit-0 "still starting" guidance
-  # below. `Exited (0)` and `starting`/`health: starting` are excluded, so the
-  # ARM/QEMU first-boot case stays non-fatal (return 2).
-  stuck=$(compose ps --format '{{.Service}}|{{.Status}}' 2>/dev/null \
-    | grep -E '\|(Restarting|Exited \([1-9])' || true)
+  remaining=$(pending_services "$expected") || return 1
+  [ -n "$remaining" ] || return 0
+  stuck=$(printf '%s\n' "$remaining" | grep -v '|running|starting|' || true)
   if [ -n "$stuck" ]; then
-    warn "services failed to start after $((attempts * sleep_s))s (crash-looping or exited non-zero):"
+    warn "Services missing or failed after $((attempts * sleep_s))s:"
     printf '%s\n' "$stuck" | sed 's/^/  /' >&2
     for svc in $(printf '%s\n' "$stuck" | cut -d'|' -f1); do
       warn "last 30 log lines for $svc:"
@@ -501,7 +752,7 @@ wait_for_healthy() {
   warn "normal startup: on Apple Silicon and other ARM hosts the database image runs emulated"
   warn "and can take several more minutes on first boot. Current status:"
   compose ps 2>&1 | sed 's/^/  /' >&2
-  warn "Watch progress with: docker compose ps  /  docker compose logs <service>"
+  warn "Watch progress with docker compose --project-directory . ps or docker compose --project-directory . logs <service>"
   return 2
 }
 
@@ -513,6 +764,11 @@ wait_for_healthy() {
 # partially-fetched checkout. All function and constant definitions above are
 # parse-only (no side effects), so they are safe to stream.
 main() {
+  # A trailing slash dereferences a symlink and moves the staging path
+  # inside the destination instead of beside it.
+  while [ "$INSTALL_DIR" != / ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
+    INSTALL_DIR="${INSTALL_DIR%/}"
+  done
   say "GeoLens installer"
   say "Repository: $REPO_URL"
   say "Install directory: $INSTALL_DIR"
@@ -547,34 +803,24 @@ main() {
   # If the user already cd'd into a checkout, use it. Otherwise honor INSTALL_DIR.
   PROJECT_HINT=""
   EXISTING_INSTALL=false
+  IN_PLACE=true
   if [ -f docker-compose.yml ] && [ -f .env.example ]; then
     say "Using current directory: $(pwd)"
-    [ -f .env ] && EXISTING_INSTALL=true
+  elif [ -L "$INSTALL_DIR" ]; then
+    fail "Refusing a symlink at $INSTALL_DIR."
   elif [ -d "$INSTALL_DIR/.git" ]; then
     say "Using existing checkout: $INSTALL_DIR"
     cd "$INSTALL_DIR"
     PROJECT_HINT="$INSTALL_DIR"
-    [ -f .env ] && EXISTING_INSTALL=true
   elif [ -e "$INSTALL_DIR" ]; then
     fail "$INSTALL_DIR exists but is not a Git checkout. Move it or set GEOLENS_INSTALL_DIR."
   else
-    # Install the latest published release tag for a reproducible build. Resolve it
-    # from the remote so no full clone is needed first; semver tags are sorted
-    # numerically (not lexically, so v1.10.0 > v1.9.0). Fall back to the default
-    # branch when no release tag resolves (offline, or a fork with no releases).
-    # Override with GEOLENS_REF=<tag|branch> to pin a specific ref or track main.
+    IN_PLACE=false
     ref="${GEOLENS_REF:-}"
     ref_is_tag=false
     if [ -z "$ref" ]; then
-      # Auto-resolve the highest semver release tag. Match the FULL refs/tags/<name>
-      # ref (via `awk '{print $2}'`), not just the basename, so a nested decoy tag
-      # like refs/tags/evil/v9.9.9 cannot masquerade as a top-level v9.9.9 release.
-      ref="$(git ls-remote --tags --refs "$REPO_URL" 2>/dev/null \
-        | awk '{print $2}' \
-        | grep -E '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-        | sed 's#^refs/tags/##' \
-        | sort -t. -k1.2,1n -k2,2n -k3,3n \
-        | tail -n 1)"
+      ref="$(resolve_latest_remote_tag "$REPO_URL")" \
+        || fail "Could not resolve a published stable release from $REPO_URL. Check curl and network access or set GEOLENS_REF to an explicit tag or branch."
       if [ -n "$ref" ]; then
         ref_is_tag=true
       fi
@@ -589,43 +835,29 @@ main() {
         ref_is_tag=true
       fi
     fi
-    if [ "$ref_is_tag" = "true" ]; then
+    if [ "$ref_is_tag" = true ]; then
       say "Installing release $ref"
-      # Strip the leading v: published image tags are bare semver (1.2.3), matching
-      # publish.yml's type=semver,pattern={{version}}.
       RELEASE_VERSION="${ref#v}"
-      # Check out the tag via an explicit refs/tags/ fetch into a detached HEAD,
-      # NOT `git clone --branch "$ref"`. Git resolves `--branch <name>` as a branch
-      # first and only falls back to a tag, so a malicious refs/heads/<tag> pushed
-      # to the remote would shadow the real refs/tags/<tag> and get built in place
-      # of the release. A fully-qualified refs/tags/ fetch cannot be shadowed.
-      #
-      # Build into a temp dir and move into place only after checkout succeeds, so a
-      # failed or interrupted fetch never leaves a half-initialized INSTALL_DIR that
-      # the next run would mistake for a valid checkout (git clone is atomic this
-      # way). The earlier `[ -e "$INSTALL_DIR" ]` guard guarantees INSTALL_DIR does
-      # not exist yet, so building a sibling temp dir and moving it in is safe.
-      tmp="${INSTALL_DIR}.tmp.$$"
-      rm -rf "$tmp"
-      if ! { git init -q "$tmp" \
-          && git -C "$tmp" remote add origin "$REPO_URL" \
-          && git -C "$tmp" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref" \
-          && git -C "$tmp" checkout -q --detach "refs/tags/$ref"; }; then
-        rm -rf "$tmp"
-        fail "Could not fetch release $ref from $REPO_URL"
-      fi
-      mv "$tmp" "$INSTALL_DIR"
     elif [ -n "$ref" ]; then
-      # A GEOLENS_REF that is not a release tag (e.g. a branch like main) — track it.
       say "Installing ref $ref"
-      git clone --depth 1 --branch "$ref" "$REPO_URL" "$INSTALL_DIR"
     else
-      warn "Could not resolve a release tag; cloning the default branch."
-      git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+      warn "Mirror has no stable tags. Cloning its default branch for a source build."
     fi
+    mkdir -p "$(dirname "$INSTALL_DIR")" || fail "Cannot create parent directory for $INSTALL_DIR."
+    tmp="$(mktemp -d "${INSTALL_DIR}.tmp.XXXXXXXX")" || fail "Cannot stage $INSTALL_DIR."
+    if ! fresh_checkout "$tmp"; then
+      rm -rf "$tmp"
+      fail "Could not check out ${ref:-the default branch} from $REPO_URL"
+    fi
+    [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] || fail "$INSTALL_DIR appeared during checkout."
+    mv "$tmp" "$INSTALL_DIR"
     cd "$INSTALL_DIR"
     PROJECT_HINT="$INSTALL_DIR"
   fi
+
+  PROJECT_ROOT="$(pwd)"
+  claim_install_lock
+  [ -f .env ] && EXISTING_INSTALL=true
 
   ENV_CREATED=false
   if [ ! -f .env ]; then
@@ -705,33 +937,40 @@ main() {
   check_port "$api_port"
   check_port "$fe_port"
 
-  # If we're sitting on an exact release tag (an in-place install, or a re-run in
-  # an existing vX.Y.Z checkout) but RELEASE_VERSION wasn't set by the
-  # fresh-clone-by-tag path above, detect it now — otherwise an in-place or repeat
-  # install silently rebuilds from source instead of reusing the prebuilt images.
-  if [ -z "$RELEASE_VERSION" ]; then
+  # Upgrades sync selected files without moving HEAD. A checkout tag
+  # therefore describes only a new, in-place install on a detached HEAD.
+  if [ "$EXISTING_INSTALL" = true ]; then
+    installed_version="$(saved_install_value GEOLENS_VERSION)"
+    saved_files="$(saved_install_value COMPOSE_FILE)"
+    if [ -n "$saved_files" ]; then
+      COMPOSE_FILE="$saved_files"
+    elif [ -n "$installed_version" ] && [ -f docker-compose.prod.yml ]; then
+      COMPOSE_FILE=docker-compose.prod.yml
+    fi
+    case ":$COMPOSE_FILE:" in
+      *:docker-compose.prod.yml:*|*/docker-compose.prod.yml:*)
+        [ -f docker-compose.prod.yml ] || fail "The installed docker-compose.prod.yml is missing. Restore it before restarting."
+        RELEASE_VERSION="${installed_version#v}"
+        [ -n "$RELEASE_VERSION" ] && [ "$RELEASE_VERSION" != latest ] \
+          || fail "Set GEOLENS_VERSION in .env to the installed version before restarting, or run scripts/upgrade.sh."
+        ;;
+    esac
+  elif [ "$IN_PLACE" = true ] && ! git symbolic-ref -q HEAD >/dev/null 2>&1; then
     detected_tag="$(git describe --exact-match --tags HEAD 2>/dev/null || true)"
     case "$detected_tag" in
       v[0-9]*.[0-9]*.[0-9]*) RELEASE_VERSION="${detected_tag#v}" ;;
     esac
   fi
 
-  # On a RE-RUN of an existing install, check whether a newer release
-  # tag exists upstream and offer / route to the upgrade. Fresh installs (just
-  # cloned at the latest tag) skip this — there is nothing newer to detect.
-  if [ "$EXISTING_INSTALL" = "true" ]; then
-    installed_version="$(get_env_value GEOLENS_VERSION)"
-    latest_tag="$(git ls-remote --tags --refs "$REPO_URL" 2>/dev/null \
-      | awk '{print $2}' \
-      | grep -E '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-      | sed 's#^refs/tags/##' \
-      | sort -t. -k1.2,1n -k2,2n -k3,3n \
-      | tail -n 1)"
+  if [ "$EXISTING_INSTALL" = true ] && [ -n "$RELEASE_VERSION" ]; then
+    installed_version="$RELEASE_VERSION"
+    latest_tag="$(resolve_latest_remote_tag "$REPO_URL")" || latest_tag=""
+    if [ -z "$latest_tag" ]; then
+      [ "$DO_UPGRADE" = false ] || fail "Could not resolve a stable release. Run scripts/upgrade.sh with an explicit version."
+      warn "Could not check for new releases. Keeping GeoLens $installed_version."
+    fi
     latest_version="${latest_tag#v}"
-
-    # Compare only when we know both the installed pin and a remote tag. A blank
-    # installed_version means a source/branch install with no pin — don't nag.
-    if [ -n "$installed_version" ] && [ "$installed_version" != "latest" ] && [ -n "$latest_version" ]; then
+    if [ -n "$latest_version" ]; then
       newer="$(__A="$latest_version" __B="$installed_version" awk '
         BEGIN {
           n = split(ENVIRON["__A"], a, "."); m = split(ENVIRON["__B"], b, ".")
@@ -747,6 +986,7 @@ main() {
         if [ "$DO_UPGRADE" = "true" ]; then
           say "A newer GeoLens release (v${latest_version}) is available — upgrading from v${installed_version}."
           if [ -x scripts/upgrade.sh ]; then
+            release_install_lock
             exec sh scripts/upgrade.sh "$latest_version"
           else
             fail "scripts/upgrade.sh not found in this checkout; cannot --upgrade. Update the checkout first (git fetch --tags && git checkout v${latest_version})."
@@ -758,6 +998,7 @@ main() {
           case "$_ans" in
             y|Y|yes|YES)
               if [ -x scripts/upgrade.sh ]; then
+                release_install_lock
                 exec sh scripts/upgrade.sh "$latest_version"
               else
                 warn "scripts/upgrade.sh not found; update the checkout first (git fetch --tags && git checkout v${latest_version}), then re-run."
@@ -776,40 +1017,34 @@ main() {
     fi
   fi
 
-  # Prefer prebuilt release images: when installing a release tag whose checkout
-  # ships docker-compose.prod.yml, pull the version-pinned images instead of
-  # building from source. Falls back to the source build for dev checkouts, branch
-  # installs, older releases without the prod compose, or when the pull fails
-  # (private/unavailable registry, offline, or a Compose too old for
-  # --ignore-buildable). The db layer always builds locally (no published image).
   if [ -n "$RELEASE_VERSION" ] && [ -f docker-compose.prod.yml ]; then
-    COMPOSE_FILE="docker-compose.prod.yml"
+    if [ "$EXISTING_INSTALL" = false ]; then
+      COMPOSE_FILE="docker-compose.prod.yml"
+    fi
     export GEOLENS_VERSION="$RELEASE_VERSION"
     say "Pulling prebuilt images for GeoLens ${RELEASE_VERSION} (skips the source build)..."
     if compose pull --ignore-buildable; then
-      # Persist BOTH the pin and the compose file so the operator's later bare
-      # `docker compose ...` in this dir targets the prod (prebuilt-image) file at
-      # the same version. Without COMPOSE_FILE in .env, bare compose auto-discovers
-      # docker-compose.yml (the dev source-build file) and silently rebuilds.
-      update_env_value GEOLENS_VERSION "$RELEASE_VERSION"
-      update_env_value COMPOSE_FILE "docker-compose.prod.yml"
+      if [ "$EXISTING_INSTALL" = false ]; then
+        update_env_value GEOLENS_VERSION "$RELEASE_VERSION"
+        update_env_value COMPOSE_FILE "$COMPOSE_FILE"
+        ensure_bundled_runtime_role
+      fi
       enable_bundled_cache
+    elif [ "$EXISTING_INSTALL" = true ]; then
+      fail "Could not pull GeoLens $RELEASE_VERSION. Keeping the installed version and Compose files. Retry when the images are available."
     else
-      warn "Could not pull prebuilt images; building from source instead."
+      warn "Could not pull prebuilt images for $RELEASE_VERSION. Building the checked-out release from source."
       COMPOSE_FILE="docker-compose.yml"
-      unset GEOLENS_VERSION 2>/dev/null || true
-      # Overwrite any stale prod pin from a previous run so bare `docker compose`
-      # matches the source build we actually ran.
-      update_env_value COMPOSE_FILE "docker-compose.yml"
+      unset GEOLENS_VERSION
+      update_env_value COMPOSE_FILE "$COMPOSE_FILE"
       drop_bundled_cache_url
     fi
   fi
 
   say "Starting GeoLens..."
-  # Use the short `-d` flag, not `--detach`: `-d` is accepted by every Docker
-  # Compose version, while some older Compose builds reject the `--detach` long
-  # form with "unknown flag: --detach". `compose` adds -f "$COMPOSE_FILE".
+  install_starting=true
   compose up -d
+  install_starting=false
 
   # `set -eu` is active: capture the status without letting a non-zero return
   # abort the script. 1 = migrate failed or a service is stuck in a terminal
@@ -822,6 +1057,7 @@ main() {
 
   say ""
   if [ "$health_rc" -eq 0 ]; then
+    writers_ready || fail "GeoLens did not come up cleanly. Check the API and worker logs."
     say "GeoLens is ready."
   else
     say "GeoLens is still starting. Give it a few more minutes, then open the UI."
@@ -831,9 +1067,9 @@ main() {
   say ""
   say "Check service health with:"
   if [ -n "$PROJECT_HINT" ]; then
-    say "  cd $PROJECT_HINT && docker compose ps"
+    say "  cd $PROJECT_HINT && docker compose --project-directory . ps"
   else
-    say "  docker compose ps"
+    say "  docker compose --project-directory . ps"
   fi
 
   say_generated_admin_login
@@ -858,7 +1094,7 @@ main() {
     say "  To also offload backups to S3/MinIO, set BACKUP_S3_ENABLED=true in .env."
   else
     warn "Automated backups: NOT RUNNING. Start the backup service with:"
-    warn "  docker compose up -d backup"
+    warn "  docker compose --project-directory . up -d backup"
   fi
 }
 

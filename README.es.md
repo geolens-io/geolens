@@ -58,7 +58,9 @@ pueden borrarse en cualquier momento.
 
 ## Inicio rápido
 
-Necesitas Git, curl y Docker con el plugin Compose, con 8 GB de memoria disponibles para Docker.
+Necesitas Git, curl y Docker con el plugin Compose.
+Para instalar GeoLens, reserva 8 GB de memoria para Docker. Antes de pasar a producción,
+[comprueba la capacidad](RUNBOOK.md#sizing-a-deployment) para tus mapas e importaciones.
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
@@ -235,7 +237,7 @@ cubren la API, y un servidor MCP permite a los agentes de IA buscar en el
 catálogo y, con una clave de API `map_author`, crear mapas y darles estilo. La [referencia de la API](https://docs.getgeolens.com/guides/api/) y las
 [guías de los SDK](https://docs.getgeolens.com/guides/sdk/) los documentan, y la
 [galería de ejemplos](https://geolens-io.github.io/geolens-examples/) incluye código
-ejecutable para MapLibre, Leaflet, OpenLayers, el ArcGIS Maps SDK, QGIS y DuckDB.
+ejecutable para MapLibre, deck.gl, Leaflet, OpenLayers, el ArcGIS Maps SDK, QGIS, Rasterio y DuckDB.
 
 ## IA opcional
 

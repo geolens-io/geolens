@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from uuid import UUID
 
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -643,3 +644,32 @@ class EntitlementPort(Protocol):
     async def has_feature(self, feature: str) -> bool: ...
 
     async def enforce_limit(self, dimension: str, n: int) -> None: ...
+
+
+QuotaDimension = Literal["dataset_count", "storage_bytes"]
+
+
+@runtime_checkable
+class QuotaReservationProvider(Protocol):
+    """Optional capability of the registered entitlement provider.
+
+    The early ``enforce_limit`` calls carry projected per-user totals. Here
+    ``delta`` is one new dataset or additional retained bytes. The owner can
+    be absent even when the request or worker has a verified tenant.
+
+    For shared limits take one transaction lock per scope across both
+    dimensions, then recount live usage in a separate READ COMMITTED
+    statement on ``db``. Core takes its per-user lock afterwards. A caller
+    may roll back a probe or retry a job, so leave the transaction open and
+    avoid external side effects. Return False only for a quota refusal.
+    """
+
+    async def check_quota_reservation(
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: UUID | None,
+        owner_id: UUID | None,
+        dimension: QuotaDimension,
+        delta: int,
+    ) -> bool: ...

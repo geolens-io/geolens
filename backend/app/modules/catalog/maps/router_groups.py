@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_client_ip, get_db
@@ -14,7 +13,7 @@ from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.auth.dependencies import require_permission
 from app.modules.catalog.datasets.domain.helpers import DatasetInSharedMapsError
 from app.modules.catalog.group_sharing import GroupNotJoinedError, UnknownGroupsError
-from app.modules.catalog.maps.models import Map
+from app.modules.catalog.maps import service_layer_reads
 from app.modules.catalog.maps.schemas import MapGroupsResponse, MapGroupsUpdate
 from app.modules.catalog.maps.service import (
     DatasetGroupNotJoinedError,
@@ -22,6 +21,7 @@ from app.modules.catalog.maps.service import (
     check_map_ownership,
     get_map,
     map_groups,
+    map_updated_at,
     record_map_groups_change,
     set_map_groups,
 )
@@ -154,7 +154,10 @@ async def set_map_groups_endpoint(
             ip_address=get_client_ip(request),
         )
     groups = await map_groups(db, map_id)
-    updated_at = await db.scalar(select(Map.updated_at).where(Map.id == map_id))
+    updated_at = await map_updated_at(db, map_id)
+    await service_layer_reads.record_partial_response(
+        db, map_id, body.expected_updated_at, updated_at=updated_at
+    )
     await db.commit()
     if result.shared_datasets:
         await invalidate_catalog_cache()

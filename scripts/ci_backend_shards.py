@@ -13,15 +13,17 @@ weighs its test-function count times the recorded seconds per test. Paths are
 printed relative to backend/, one per line.
 
 ``--timings`` rewrites ci_backend_timings.json from the JUnit reports the
-Backend Tests shards upload as ``backend-junit-shard-*``. Refresh it when the
-shards' run times drift apart; a stale file still splits correctly, only less
-evenly.
+Backend Tests shards upload as ``backend-junit-shard-*``. Supply all four
+reports from each of several comparable successful queue runs. Each file
+belongs to one shard per run, so the median of its report totals gives
+every run the same weight.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import statistics
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -84,8 +86,9 @@ def _file_of(classname: str) -> str | None:
 
 
 def collect_timings(reports: list[str]) -> dict[str, float]:
-    totals: dict[str, float] = {}
+    samples: dict[str, list[float]] = {}
     for report in reports:
+        totals: dict[str, float] = {}
         # Our own CI's pytest output, read by a maintainer; expat resolves no
         # external entities and caps entity expansion.
         # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse
@@ -93,7 +96,12 @@ def collect_timings(reports: list[str]) -> dict[str, float]:
             path = _file_of(case.get("classname", ""))
             if path:
                 totals[path] = totals.get(path, 0.0) + float(case.get("time") or 0)
-    return {path: round(seconds, 1) for path, seconds in sorted(totals.items())}
+        for path, seconds in totals.items():
+            samples.setdefault(path, []).append(seconds)
+    return {
+        path: round(statistics.median(times), 1)
+        for path, times in sorted(samples.items())
+    }
 
 
 def main(argv: list[str]) -> int:

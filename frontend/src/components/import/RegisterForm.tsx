@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { CheckCircle2, XCircle, Database, Search } from 'lucide-react';
 import { getGeometryTypeLabel } from '@/i18n/labels';
 import { formatNumber } from '@/lib/format';
+import { describeUploadRefusal } from '@/lib/error-map';
 import { describeFailureReason } from '@/lib/failure-reason';
 
 // `restricted` is not offered at import time: a non-admin owner who picked it
@@ -164,7 +165,10 @@ export function RegisterForm() {
                   <span className="text-xs text-muted-foreground ms-auto">
                     {r.refusal_code && FAILURE_CODES.has(r.refusal_code)
                       ? t(`register.failure.${r.refusal_code}`, { table: r.table_name })
-                      : describeFailureReason(r.error, t('register.internalFailure'))}
+                      : describeFailureReason(
+                          describeUploadRefusal(r.error, 422),
+                          t('register.internalFailure'),
+                        )}
                     {r.refusal_code && DETAIL_CODES.has(r.refusal_code) &&
                       ` ${describeFailureReason(r.error, t('register.internalFailure'))}`}
                   </span>

@@ -931,6 +931,7 @@
     "layerSyncFailed": "Error de sincronización de capa para \"{{name}}\"",
     "renderModeSwitchFailed": "Error al cambiar el modo de renderizado",
     "exportFailed": "Error al exportar la imagen del mapa",
+    "exportScaled": "Se redujo el tamaño del PNG para incluir la leyenda y los créditos",
     "exportSuccess": "Mapa exportado como PNG",
     "mapNowPublic": "El mapa ahora es público",
     "mapNowPrivate": "El mapa ahora es privado",

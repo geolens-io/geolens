@@ -189,6 +189,37 @@ def original_archive_key(
     return f"originals/{dataset_id}/{archive_name or Path(file_path).name}"
 
 
+async def _copy_layer_upload(storage, job, file_path: str, archive_key: str) -> bool:
+    """Copy a fan-out parent's managed upload while the child holds its job row."""
+    from app.platform.storage.s3 import S3StorageProvider
+    from app.platform.storage.titiler_url import resolve_current_storage_key
+    from app.processing.ingest.presigned import frozen_staging_key
+
+    metadata = job.user_metadata or {}
+    parent = metadata.get("fan_out_parent_id")
+    if not parent or not isinstance(storage, S3StorageProvider):
+        return False
+    key = job.file_path
+    if not key or key == file_path:
+        return False
+    managed = f"staging/{parent}/{Path(key).name}"
+    # A presigned PUT can still replace its target. Only the server's
+    # snapshot of that key is immutable. Direct uploads have no client key.
+    if metadata.get("s3_key"):
+        managed = frozen_staging_key(managed)
+    if key != managed:
+        return False
+    try:
+        return await storage.copy_matching_upload(
+            resolve_current_storage_key(key), archive_key, Path(file_path)
+        )
+    except (
+        Exception
+    ):  # broad: incompatible stores and failed preconditions fall back to PUT
+        structlog.get_logger().warning("layer_archive_copy_unavailable")
+        return False
+
+
 async def _archive_original_file(
     session,
     *,
@@ -226,8 +257,9 @@ async def _archive_original_file(
         physical_archive_key = resolve_storage_key(
             archive_key, tenant_id=current_tenant_var.get()
         )
-        with open(file_path, "rb") as fobj:
-            await storage.put(physical_archive_key, fobj)
+        if not await _copy_layer_upload(storage, job, file_path, physical_archive_key):
+            with open(file_path, "rb") as fobj:
+                await storage.put(physical_archive_key, fobj)
     except Exception as archive_exc:  # broad: archive is best-effort; S3/local I/O can fail for any reason
         logger.warning(
             log_message,
@@ -388,7 +420,9 @@ async def _run_staging_pipeline(
         mercator_clip = await clip_to_mercator_bounds(
             session, table_name, schema=_schema
         )
-        await add_4326_column(session, table_name, effective_srid, schema=_schema)
+        await add_4326_column(
+            session, table_name, effective_srid, schema=_schema, staging=True
+        )
 
     await grant_reader_access(
         session,
@@ -435,7 +469,7 @@ async def _cleanup_staging_on_failure(
     ``redact_failure_reason`` backstop, the ``pending``-inclusive attempt
     fence (a failure that raises before the claim must still finalize the
     job it owns rather than leave it for the stale sweep), and
-    the ``ingest_failed`` notification.
+    the ``ingest_failed`` notification only for a committed transition.
 
     ``staging_table`` is "" for paths with none (the VRT tail reaps its
     object keys in its own ``finally``); an empty name skips the DROP.
@@ -470,10 +504,7 @@ async def _cleanup_staging_on_failure(
     error_message = redact_failure_reason(exc)
     await session.rollback()
 
-    # An expired budget must not become the task's outcome. Swallowed and
-    # logged as its own event, so the caller re-raises the ingest failure and
-    # the report below still runs; `written` gates what the write earned.
-    written = landed = False
+    committed_failure = False
     try:
         # Armed after the rollback that would discard it and before the
         # UPDATE, the statement that blocks on a contended job row; inside the
@@ -490,7 +521,7 @@ async def _cleanup_staging_on_failure(
             mirror=job,
         )
         await session.commit()
-        written = True
+        committed_failure = landed
     except DBAPIError as write_failure:
         # The caller re-raises the ingest failure, and a rollback that raised
         # would take its place.
@@ -498,8 +529,7 @@ async def _cleanup_staging_on_failure(
             await session.rollback()
         log_job_error_write_failure(write_failure, job_id=str(job_id), task=task_name)
 
-    # Before the `landed` return, so this attempt's (attempt-scoped) table is
-    # dropped even when a newer attempt already owns the job row.
+    # This attempt owns the table even if it has lost the job row.
     if staging_table:
         try:
             await session.execute(
@@ -512,8 +542,8 @@ async def _cleanup_staging_on_failure(
             structlog.get_logger().warning(
                 f"Staging-table cleanup failed during {task_name} failure",
                 staging_table=staging_table,
-                cleanup_error=str(cleanup_exc),
-                original_error=str(exc),
+                cleanup_error=redact_failure_reason(cleanup_exc),
+                original_error=error_message,
             )
             try:
                 await session.rollback()
@@ -524,17 +554,16 @@ async def _cleanup_staging_on_failure(
                     task=task_name,
                 )
 
-    if written and not landed:
-        return
-    structlog.get_logger().exception(
+    structlog.get_logger().error(
         "Ingest task failed",
         job_id=str(job_id),
         task=task_name,
+        reason=error_message,
+        error_type=type(exc).__name__,
     )
+    if not committed_failure:
+        return
 
-    # After the attempted terminal write, so a notification error cannot roll
-    # back a committed failed status; if that write raised DBAPIError, the
-    # job may still be active.
     from app.platform.notifications.events import (
         build_event_notification,
         emit_event_safe,

@@ -6,6 +6,7 @@ write scopes belong on the job that uses them.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -22,13 +23,6 @@ from tests.repo_paths import repo_root
 
 REPO_ROOT = repo_root(__file__)
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
-
-# Existing top-level grants. Shrink this map; never add to it.
-_TOP_LEVEL_WRITE_ALLOWED = {
-    "publish-cli.yml": {"id-token"},
-    "publish-mcp.yml": {"id-token"},
-    "publish-sdks.yml": {"id-token"},
-}
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -50,16 +44,16 @@ def test_top_level_permissions_grant_no_write_scope():
         workflow = _load(path)
         assert "permissions" in workflow, f"{path.name} has no top-level permissions"
         writes = _write_scopes(workflow["permissions"])
-        assert writes == _TOP_LEVEL_WRITE_ALLOWED.get(path.name, set()), (
+        assert not writes, (
             f"{path.name} grants {sorted(writes)} at the top level; "
             "grant write scopes on the jobs that need them"
         )
 
 
 def test_publish_job_holds_the_image_push_and_attestation_scopes():
-    publish = _load(WORKFLOWS / "publish.yml")["jobs"]["publish"]
-
-    assert publish["permissions"] == {
+    jobs = _load(WORKFLOWS / "publish.yml")["jobs"]
+    assert jobs["publish"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert jobs["scan"]["permissions"] == {
         "contents": "read",
         "packages": "write",
         "id-token": "write",
@@ -140,7 +134,16 @@ def test_install_script_provenance_cannot_stop_a_release():
 
     # A runner fetches every action a job uses before its first step, so an
     # attest action here could stop the release before it was created.
-    assert list(jobs) == ["release"]
+    assert set(jobs) == {"classify", "promote", "release", "aliases", "verify"}
+    assert jobs["classify"]["permissions"] == {"actions": "read", "contents": "write"}
+    assert jobs["promote"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert jobs["aliases"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert "permissions" not in jobs["verify"]
+    assert all(
+        "attestations" not in job.get("permissions", {})
+        for key, job in jobs.items()
+        if key != "release"
+    )
     assert not [s["uses"] for s in steps if "attest" in s.get("uses", "")]
     attach = _step(steps, "Attach the install script's provenance")
     assert _step(steps, "Upload install script") < attach
@@ -207,11 +210,15 @@ def test_release_refuses_a_tag_that_moved_after_its_smoke(tmp_path, smoked, rele
         assert "refusing to release" in proc.stdout
 
 
-def _attach(tmp_path: Path, verify_body: str, **env: str):
+def _require_jq():
     if shutil.which("jq") is None:
         if os.environ.get("CI"):
             raise RuntimeError("jq missing on a CI runner")
         pytest.skip("jq is not installed")
+
+
+def _attach(tmp_path: Path, verify_body: str, **env: str):
+    _require_jq()
     step = _named_step(
         "release.yml", "release", "Attach the install script's provenance"
     )
@@ -252,16 +259,23 @@ def test_release_reports_a_missing_attestation_without_uploading(tmp_path):
     assert not (tmp_path / "uploaded").exists()
 
 
-def _verify(tmp_path: Path, assets: str, verify_body: str = "exit 0"):
+def _verify(
+    tmp_path: Path, assets: str, verify_body: str = "exit 0", *, evidence="legacy"
+):
+    _require_jq()
     step = _named_step(
         "verify-published.yml",
-        "verify-github-release",
+        "verify",
         "Verify the install script's provenance",
     )
-    assert step["if"] == "${{ steps.release_guard.outputs.hollow != 'true' }}"
+    assert "steps.resolve.outcome == 'success'" in step["if"]
+    assert "env.SCOPE == 'release'" in step["if"]
+    assert step["env"]["EVIDENCE"] == "${{ steps.images.outputs.evidence }}"
+    (tmp_path / "release.json").write_text(
+        json.dumps({"assets": [{"name": name} for name in assets.split()]})
+    )
     stubs = {
         "gh": f"""case "$1 $2" in
-  "release view") printf '%s\n' {assets} ;;
   "release download") echo "$@" >> "{tmp_path}/download-args" ;;
   "attestation verify")
     echo "$@" >> "{tmp_path}/verify-args"
@@ -270,12 +284,25 @@ def _verify(tmp_path: Path, assets: str, verify_body: str = "exit 0"):
     {verify_body} ;;
 esac""",
     }
-    env = {"VERSION": "v1.2.3", "REPOSITORY": REPO, "VERIFY_DELAY": "0"}
+    env = {
+        "VERSION": "v1.2.3",
+        "EVIDENCE": evidence,
+        "REPOSITORY": REPO,
+        "VERIFY_DELAY": "0",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+    }
     return _run_step(step, tmp_path, stubs, **env)
 
 
 def test_verify_published_checks_the_attached_bundle_for_the_tag(tmp_path):
-    proc = _verify(tmp_path, "install.sh SHA256SUMS install.sh.intoto.jsonl")
+    (tmp_path / "image-digests.json").write_text(
+        json.dumps({"tag": "v1.2.3", "sha": SHA})
+    )
+    proc = _verify(
+        tmp_path,
+        "install.sh SHA256SUMS install.sh.intoto.jsonl image-digests.json",
+        evidence="recorded",
+    )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     download = (tmp_path / "download-args").read_text().split()
@@ -284,9 +311,30 @@ def test_verify_published_checks_the_attached_bundle_for_the_tag(tmp_path):
     pairs = {args[i]: args[i + 1] for i in range(len(args) - 1)}
     assert args[2] == "provenance/install.sh"
     assert pairs["--bundle"] == "provenance/install.sh.intoto.jsonl"
+    assert pairs["--source-digest"] == SHA
     assert pairs["--source-ref"] == "refs/tags/v1.2.3"
     assert pairs["--signer-workflow"] == SIGNER
     assert pairs["--repo"] == REPO
+
+
+@pytest.mark.parametrize(
+    ("evidence", "record"),
+    [
+        ("", None),
+        ("", {"tag": "v1.2.3", "sha": SHA}),
+        ("recorded", {"tag": "v1.2.3"}),
+        ("recorded", {"tag": "v1.2.3", "sha": "bad"}),
+        ("recorded", {"tag": "v1.2.4", "sha": SHA}),
+    ],
+)
+def test_provenance_requires_the_advertised_commit(tmp_path, evidence, record):
+    if record is not None:
+        (tmp_path / "image-digests.json").write_text(json.dumps(record))
+    proc = _verify(
+        tmp_path, "install.sh.intoto.jsonl image-digests.json", evidence=evidence
+    )
+    assert proc.returncode != 0
+    assert not (tmp_path / "verify-args").exists()
 
 
 def test_verify_published_warns_when_a_release_has_no_bundle(tmp_path):
@@ -304,6 +352,9 @@ def test_verify_published_retries_then_fails_a_bundle_that_does_not_verify(tmp_p
     )
     assert flaky.returncode == 0, flaky.stdout + flaky.stderr
     assert (tmp_path / "flaky" / "count").read_text().strip() == "2"
+    args = (tmp_path / "flaky" / "verify-args").read_text()
+    assert "--source-ref refs/tags/v1.2.3" in args
+    assert "--source-digest" not in args
 
     (tmp_path / "bad").mkdir()
     bad = _verify(tmp_path / "bad", "install.sh.intoto.jsonl", "exit 1")
@@ -320,3 +371,69 @@ def test_pre_commit_job_installs_the_locked_group():
     assert "uv sync --project backend --locked --only-group pre-commit" in runs
     pyproject = tomllib.loads((REPO_ROOT / "backend" / "pyproject.toml").read_text())
     assert "pre-commit" in pyproject["dependency-groups"]
+
+
+@pytest.mark.parametrize(("promoted", "created"), [("1", False), ("2", True)])
+def test_release_retry_must_recheck_for_newer_releases(tmp_path, promoted, created):
+    step = _named_step("release.yml", "release", "Create release")
+    proc = _run_step(
+        step,
+        tmp_path,
+        {"gh": 'echo "$@" >> calls'},
+        TAG="v1.9.0",
+        GITHUB_OUTPUT=str(tmp_path / "output"),
+        GITHUB_RUN_ATTEMPT="2",
+        PROMOTED_ATTEMPT=promoted,
+        RELEASE_STATE="new",
+    )
+    assert (proc.returncode == 0) == created
+    assert (tmp_path / "calls").exists() == created
+    if created:
+        assert (
+            "release create v1.9.0 image-digests.json"
+            in (tmp_path / "calls").read_text()
+        )
+
+
+def test_smoke_is_bound_to_the_successful_publish_attempt():
+    publisher = _load(WORKFLOWS / "publish.yml")["jobs"]
+    build = next(s for s in publisher["publish"]["steps"] if s.get("id") == "push")
+    assert "tags" not in build["with"]
+    assert "push-by-digest=true" in build["with"]["outputs"]
+    assert "publish" in publisher["scan"]["needs"]
+    assert "scan" in publisher["smoke"]["needs"]
+    assert publisher["smoke"]["with"]["candidate"] is True
+    assert publisher["smoke"]["uses"] == "./.github/workflows/prod-smoke.yml"
+    smoke = _load(WORKFLOWS / "prod-smoke.yml")["jobs"]["prod-smoke"]
+    assert smoke["env"]["COMPOSE_FILE"] == "docker-compose.prod.yml:pinned.json"
+    steps = smoke["steps"]
+    assert _step(steps, "Run E2E audit suite through prod proxy") < _step(
+        steps, "Record the successful smoke for this attempt"
+    )
+    assert steps[-1]["with"]["name"] == "smoked-${{ github.run_attempt }}"
+    for label, suffix in (("test results", "test-results"), ("report", "report")):
+        upload = steps[_step(steps, f"Upload Playwright {label}")]
+        assert upload["with"]["name"] == (
+            f"prod-smoke-playwright-{suffix}-" + "${{ github.run_attempt }}"
+        )
+    assert steps[-1]["if"] == "inputs.candidate"
+    workflow = _load(WORKFLOWS / "release.yml")
+    assert workflow[True]["workflow_run"]["workflows"] == ["Publish Images"]
+    assert workflow["concurrency"]["group"] == "geolens-release"
+    jobs = workflow["jobs"]
+    assert jobs["release"]["needs"] == "promote"
+    assert set(jobs["aliases"]["needs"]) == {"release", "promote"}
+    assert jobs["promote"]["needs"] == "classify"
+    assert "github.event.workflow_run.event == 'push'" in jobs["classify"]["if"]
+    for key in ("classify", "promote"):
+        checkout = next(
+            step for step in jobs[key]["steps"] if "checkout@" in step.get("uses", "")
+        )
+        assert checkout["with"] == {"persist-credentials": False}
+    artifact = next(
+        s["with"]
+        for s in jobs["classify"]["steps"]
+        if "download-artifact@" in s.get("uses", "")
+    )
+    assert artifact["run-id"] == "${{ env.SMOKE_RUN }}"
+    assert artifact["name"] == "smoked-${{ env.SMOKE_ATTEMPT }}"

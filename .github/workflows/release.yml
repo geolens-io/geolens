@@ -1,68 +1,114 @@
 name: Release
 
-# Gated on the prod-smoke E2E. This workflow creates / updates the GitHub
-# Release (the "latest" pointer the website archive link + GitHub's release API
-# follow) ONLY AFTER the "Prod Compose Smoke" workflow — which boots the
-# published images and runs the Playwright audit suite through the prod reverse
-# proxy — succeeds for the tag. A failing tag E2E therefore never advances the
-# latest GitHub Release.
-#
-# Note: publish.yml still pushes the GHCR images on the tag push itself (the
-# smoke pulls + tests them), so the *images* for a failing tag can exist on
-# GHCR; only the GitHub Release is withheld. Fully withholding the images until
-# E2E passes is a larger publish-ordering redesign tracked separately.
+# Only the tag push can supply a release. A manual scan or smoke never promotes.
 on:
   workflow_run:
-    workflows: ["Prod Compose Smoke"]
-    types:
-      - completed
+    workflows: ["Publish Images"]
+    types: [completed]
 
 permissions:
   contents: read
 
+# Serialize the version check, release creation and alias writes across tags.
+concurrency:
+  group: geolens-release
+  queue: max
+
+env:
+  TAG: ${{ github.event.workflow_run.head_branch }}
+  SMOKED_SHA: ${{ github.event.workflow_run.head_sha }}
+  SMOKE_RUN: ${{ github.event.workflow_run.id }}
+  SMOKE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+
 jobs:
-  release:
-    name: Create GitHub Release
-    # Only for a SUCCESSFUL smoke that a vX.Y.Z tag push started. A
-    # workflow_dispatch smoke also sets head_branch to the dispatched ref's
-    # name, so `--ref v1.18.0` passes the startsWith check exactly like a
-    # tag push does; the event check keeps a dispatch from starting the job
-    # at all, before anything checks out the smoked commit.
+  classify:
+    name: Check the smoked digests against published and draft releases
     if: >
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.path == '.github/workflows/publish.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      # GitHub omits draft releases from the list without push access.
+      contents: write
+    outputs:
+      manifest: ${{ steps.classify.outputs.manifest }}
+      state: ${{ steps.classify.outputs.state }}
+      attempt: ${{ steps.classify.outputs.attempt }}
+    steps:
+      # Run the default branch's code. The artifact is data only.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: smoked-${{ env.SMOKE_ATTEMPT }}
+          run-id: ${{ env.SMOKE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/smoke
+
+      - id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$RUNNER_TEMP/smoke/image-digests.json" .
+          python3 scripts/release_images.py classify
+
+  promote:
+    name: Publish exact image versions
+    needs: classify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      manifest: ${{ needs.classify.outputs.manifest }}
+      state: ${{ needs.classify.outputs.state }}
+      attempt: ${{ needs.classify.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check and publish numbered tags
+        env:
+          MANIFEST: ${{ needs.classify.outputs.manifest }}
+          RELEASE_STATE: ${{ needs.classify.outputs.state }}
+          CLASSIFIED_ATTEMPT: ${{ needs.classify.outputs.attempt }}
+        run: |
+          printf '%s\n' "$MANIFEST" > image-digests.json
+          python3 scripts/release_images.py version
+
+  release:
+    name: Create GitHub Release
+    needs: promote
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      needs.promote.result == 'success'
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
-    # attestations: read lets the provenance step fetch install.sh's bundle.
     permissions:
       contents: write
       attestations: read
     env:
-      TAG: ${{ github.event.workflow_run.head_branch }}
+      CLOBBER: ${{ needs.promote.outputs.state != 'repair' }}
+    outputs:
+      tag: ${{ steps.created.outputs.tag }}
     steps:
-      # Only a smoke that itself ran because of a tag push proves the
-      # artifact under test is bound to this tag; an on-demand smoke tests
-      # whatever image version its dispatch input carried. The job-level `if:`
-      # already requires a push and a `v` prefix, which a branch like
-      # `video-fix` also has. This step repeats the event check and requires
-      # a semver tag, so anything else that reaches the job fails loudly
-      # rather than releasing.
-      - name: Assert semver-shaped tag
-        env:
-          SMOKE_EVENT: ${{ github.event.workflow_run.event }}
-        run: |
-          if [ "${SMOKE_EVENT}" != "push" ]; then
-            echo "::error::triggering smoke run was a '${SMOKE_EVENT}', not a tag push; refusing to release"
-            exit 1
-          fi
-          if ! printf '%s' "${TAG}" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::head_branch '${TAG}' is not a semver tag; refusing to release"
-            exit 1
-          fi
-
-      # The tag, checked against the commit the smoke tested: a tag moved
-      # after its smoke stops the release here, before anything is published.
+      # Never execute scripts from the tagged checkout with contents: write.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -79,7 +125,15 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare the release digest asset
+        env:
+          MANIFEST: ${{ needs.promote.outputs.manifest }}
+        run: |
+          printf '%s\n' "$MANIFEST" | jq -e --arg tag "$TAG" --arg sha "$SMOKED_SHA" \
+            'select(.tag == $tag and .sha == $sha)' > image-digests.json
+
       - name: Get previous tag
+        if: needs.promote.outputs.state != 'repair'
         id: prev
         run: |
           # Filter to strict semver (vMAJOR.MINOR.PATCH) before selection so that
@@ -89,6 +143,7 @@ jobs:
           echo "tag=${PREV}" >> "$GITHUB_OUTPUT"
 
       - name: Generate release notes
+        if: needs.promote.outputs.state != 'repair'
         id: notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -157,48 +212,66 @@ jobs:
           fi
 
       - name: Create release
+        id: created
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROMOTED_ATTEMPT: ${{ needs.promote.outputs.attempt }}
+          RELEASE_STATE: ${{ needs.promote.outputs.state }}
         run: |
-          # Semver pre-release tags carry a hyphenated suffix (e.g. v1.4.0-rc.1).
-          # Mark those as a GitHub pre-release so they are NEVER promoted to the
-          # "latest" pointer that the website archive link + install script follow.
-          # GA tags (vX.Y.Z, no suffix) stay full releases and become latest.
+          # A partial retry can reuse a promotion from before a newer release.
+          if [ "$PROMOTED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::Re-run all jobs in Release to recheck the smoked digests under the release lock."
+            exit 1
+          fi
           case "${TAG}" in
             *-*) IS_PRERELEASE=true ;;
             *)   IS_PRERELEASE=false ;;
           esac
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release edit "${TAG}" \
-              --title "${TAG}" \
-              --notes-file release-notes.md \
-              --prerelease="${IS_PRERELEASE}"
-          elif [ "${IS_PRERELEASE}" = true ]; then
-            gh release create "${TAG}" \
-              --title "${TAG}" \
-              --notes-file release-notes.md \
-              --verify-tag \
-              --prerelease
-          else
-            gh release create "${TAG}" \
-              --title "${TAG}" \
-              --notes-file release-notes.md \
-              --verify-tag
-          fi
+          case "$RELEASE_STATE" in
+            new)
+              gh release create "$TAG" image-digests.json --verify-tag \
+                --title "$TAG" --notes-file release-notes.md --prerelease="$IS_PRERELEASE"
+              ;;
+            draft|published)
+              gh release edit "$TAG" --verify-tag --draft=false \
+                --title "$TAG" --notes-file release-notes.md --prerelease="$IS_PRERELEASE"
+              ;;
+            repair)
+              # Never edit an older release or overwrite an asset on a retry.
+              set -o pipefail
+              assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+              grep -Fqx image-digests.json <<< "$assets" || exit 1
+              ( cd scripts && sha256sum install.sh ) > SHA256SUMS
+              for asset in install.sh SHA256SUMS install.sh.intoto.jsonl; do
+                if grep -Fqx "$asset" <<< "$assets"; then
+                  case "$asset" in
+                    install.sh) gh release download "$TAG" -p "$asset" -O - | cmp - scripts/install.sh ;;
+                    SHA256SUMS) gh release download "$TAG" -p "$asset" -O - | cmp - SHA256SUMS ;;
+                  esac
+                  echo "has_${asset//./_}=true" >> "$GITHUB_OUTPUT"
+                fi
+              done
+              ;;
+            *) exit 1 ;;
+          esac
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload install script
+        if: steps.created.outputs.has_install_sh != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${TAG}" scripts/install.sh --clobber
+        run: gh release upload "${TAG}" scripts/install.sh --clobber="$CLOBBER"
 
       - name: Generate + upload SHA256SUMS
+        if: steps.created.outputs.has_SHA256SUMS != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Compute checksums by basename so `sha256sum -c SHA256SUMS` works when
           # install.sh and SHA256SUMS are downloaded into the same directory.
           ( cd scripts && sha256sum install.sh ) > SHA256SUMS
-          gh release upload "${TAG}" SHA256SUMS --clobber
+          gh release upload "${TAG}" SHA256SUMS --clobber="$CLOBBER"
 
       # publish.yml's attest-installer job attests install.sh on the tag push.
       # This step looks that attestation up by the digest of the script it
@@ -215,6 +288,7 @@ jobs:
       # the job's conclusion, which verify-published.yml reads, on the release
       # itself.
       - name: Attach the install script's provenance
+        if: steps.created.outputs.has_install_sh_intoto_jsonl != 'true'
         continue-on-error: true
         timeout-minutes: 8
         env:
@@ -251,7 +325,7 @@ jobs:
           done
           jq -ce 'select(type == "object")' bundle.json > install.sh.intoto.jsonl \
             || missing "The verified attestation had no bundle."
-          gh release upload "${TAG}" install.sh.intoto.jsonl --clobber \
+          gh release upload "${TAG}" install.sh.intoto.jsonl --clobber="$CLOBBER" \
             || missing "Uploading the bundle failed."
           report "attached install.sh.intoto.jsonl for ${TAG}"
 
@@ -263,7 +337,7 @@ jobs:
       # reports that.
       - name: Token for the marketplace image rebuild
         id: deploy-token
-        if: ${{ !contains(env.TAG, '-') && vars.DEPLOY_DISPATCH_APP_CLIENT_ID != '' }}
+        if: ${{ needs.promote.outputs.state != 'repair' && !contains(env.TAG, '-') && vars.DEPLOY_DISPATCH_APP_CLIENT_ID != '' }}
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
@@ -303,7 +377,7 @@ jobs:
         # Running the step and having it log a ::notice::/::warning:: and a
         # step-summary line keeps the same "never fail the release over
         # this" behavior visible instead of silent.
-        if: ${{ !contains(env.TAG, '-') }}
+        if: ${{ needs.promote.outputs.state != 'repair' && !contains(env.TAG, '-') }}
         env:
           # Reading THIS repo's latest release needs only the default
           # GITHUB_TOKEN, and each dispatch target needs a token scoped to that
@@ -349,12 +423,9 @@ jobs:
             echo "- $1" >> "$GITHUB_STEP_SUMMARY"
           }
 
-          # prod-smoke.yml runs tag smokes in parallel and this workflow has
-          # no concurrency group, so an older tag's smoke can finish after a
-          # newer one's (or a re-run replays an old tag's smoke) and reach
-          # this step after a newer release already published. Dispatching
-          # then would tell the downstream repos to sync backwards. Only the
-          # actual latest release may dispatch.
+          # Release runs are serialized, but tag builds can finish out of
+          # version order and reruns can replay an older tag. Dispatch only
+          # for GitHub's latest release so downstream repos stay current.
           if ! LATEST="$(GH_TOKEN="$DEFAULT_TOKEN" gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"; then
             echo "::warning title=Release dispatch failed::Could not read the latest release for ${TAG}, so no release dispatch ran."
             summary "FAILED for ${TAG} (could not read the latest release)"
@@ -629,3 +700,39 @@ jobs:
           fi
 
           exit "$failed"
+
+  aliases:
+    name: Update stable image aliases
+    needs: [promote, release]
+    if: needs.promote.outputs.state != 'repair' && !contains(github.event.workflow_run.head_branch, '-')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Require the latest release and copy the verified indexes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.promote.outputs.manifest }}
+        run: |
+          printf '%s\n' "$MANIFEST" > image-digests.json
+          python3 scripts/release_images.py aliases
+
+  verify:
+    needs: [release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ needs.release.outputs.tag }}
+      scope: release

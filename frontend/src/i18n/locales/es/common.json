@@ -149,6 +149,7 @@
   "errors": {
     "unexpected": "Ocurrió un error inesperado",
     "internalFailureReason": "El trabajo falló por un motivo que el servidor no pudo comunicar de forma segura. Pide a un operador que revise el registro del servidor para este trabajo.",
+    "jobFailureAnalysisInputUnreadable": "Ya no se puede leer una de las capas de entrada.",
     "jobFailureAnalysisWorkerShutdown": "El proceso de trabajo se detuvo antes de que terminara este análisis. Vuelve a ejecutarlo.",
     "jobFailureBackfillFailed": "El relleno de embeddings falló. Consulta los registros del servidor para ver los detalles.",
     "jobFailureBackfillNotQueued": "El relleno de embeddings se canceló antes de que pudiera ponerse en cola. No se eliminó nada; inicia el relleno de nuevo.",
@@ -196,6 +197,8 @@
     "storageUploadMissingEtag": "La parte {{part}} se subió, pero el bucket de almacenamiento no devolvió un ETag. La política CORS del bucket debe exponer el encabezado ETag.",
     "storageQuotaExceeded": "Cuota de almacenamiento superada: se han usado {{used}} de {{limit}} bytes (se añadirían {{adding}} bytes).",
     "datasetQuotaExceeded": "Cuota de conjuntos de datos superada: se han usado {{used}} de {{limit}}.",
+    "sharedDatasetQuotaExceeded": "Se superaría el límite compartido de conjuntos de datos.",
+    "sharedStorageQuotaExceeded": "Se superaría el límite de almacenamiento compartido.",
     "analysisSourceTooLarge": "Esta capa es demasiado grande para ese análisis (límite: {{limit}} entidades). Es necesario filtrarla primero a un conjunto de datos más pequeño.",
     "analysisMaskTooLarge": "La capa de máscara tiene demasiadas entidades para recortar (límite: {{limit}}). Se debe elegir una capa de máscara más pequeña o dibujar la máscara en el mapa.",
     "analysisJobAlreadyRunning": "Tu análisis anterior sigue en curso. Espera a que termine antes de iniciar otro.",
@@ -420,6 +423,7 @@
     "unauthorized": "Tu sesión ha expirado. Inicia sesión de nuevo.",
     "retentionUnsupportedRelation": "La retención necesita que los datos del conjunto estén en una tabla normal. Este conjunto los lee de una vista, una tabla particionada u otro tipo de relación, así que aquí no se puede activar.",
     "retentionHasChildren": "La retención no puede ejecutarse en una tabla de la que heredan otras tablas, porque al borrar en ella podría alcanzar sus filas. Quita las tablas que heredan para usar la retención.",
+    "retentionPreviewChanged": "La vista previa de la retención ya no es válida. Vuelve a revisar la configuración antes de guardarla.",
     "retentionReferenced": "Una clave foránea apunta a esta tabla, así que borrar sus filas antiguas cambiaría también las filas que las referencian. Quita la clave foránea para usar la retención.",
     "retentionDeleteRule": "Esta tabla tiene una regla DELETE que cambia lo que hace un borrado. Quita la regla para usar la retención.",
     "retentionNotFeatureDataset": "La retención solo funciona en conjuntos de datos cuyas entidades tienen geometría.",
@@ -899,6 +903,7 @@
   },
   "map": {
     "ariaLabel": "Mapa del conjunto de datos",
+    "basemapUnavailable": "Mapa base no disponible. Se muestran los datos sin mapa base.",
     "changeBasemap": "Cambiar mapa base",
     "deleteFeatureTitle": "Eliminar elemento",
     "deleteFeatureDescription": "¿Eliminar este elemento? No se puede deshacer.",

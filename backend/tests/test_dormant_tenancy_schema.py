@@ -45,6 +45,7 @@ _SHARED_TABLES = [
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
 ]
 
 _TENANT_TABLES = [

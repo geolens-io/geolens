@@ -8,8 +8,8 @@ vi.mock('@/hooks/use-debounce', () => ({
   useDebouncedValue: <T,>(value: T) => value,
 }));
 
-vi.mock('../SearchTypeahead', () => ({
-  SearchTypeahead: () => null,
+vi.mock('@/api/search', () => ({
+  searchDatasets: async () => ({ features: [] }),
 }));
 
 const initialState = useSearchStore.getState();

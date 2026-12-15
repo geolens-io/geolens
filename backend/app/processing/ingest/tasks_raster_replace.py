@@ -1,24 +1,11 @@
-"""Procrastinate task: replace the COG behind an existing raster dataset.
+"""Replace the COG behind a raster dataset without changing its identity.
 
-Replaces a raster's ``RasterAsset`` pointer in place rather than deleting
-and re-importing (which loses the dataset id, grants, and every map layer
-pointing at it). The raster peer of ``tasks_reupload.reupload_file``: same
-door, same admission gate, same refresh-run bookkeeping, but no staging
-table to rename.
+Each attempt writes and verifies its own objects. The pointer and tile cache
+version change together. Cleanup reaps superseded objects only after commit,
+so a failed replacement keeps serving the previous COG.
 
-**Invariant 10, last-known-good is sacred.** The previous COG is not
-deleted or overwritten until the replacement is written to storage AND
-read back successfully. The new asset lands under keys derived from this
-attempt's id and content hash (colliding with neither the live asset's nor
-another attempt's; see ``attempt_scoped_raster_base_key``); the pointer
-moves in one transaction alongside the tile-cache bump; superseded
-objects are reaped only after that commit. Every failure before the
-commit leaves the old COG serving tiles.
-
-**ADR-002 Decision 7** governs the *incoming* file: the pre-conversion
-upload is deleted once conversion succeeds, retained (bounded by the
-retention purge) when it fails, since a failed conversion makes those bytes
-the operator's only diagnostic copy. See ``RUNBOOK.md`` section 9.
+Keep failed uploads for diagnosis until the retention purge. A successful
+conversion must preserve or archive the source before cleanup (RUNBOOK.md §9).
 """
 
 import asyncio
@@ -36,7 +23,10 @@ from app.core.failure_reason import FixedReason, failure_code, redact_failure_re
 from app.core.runtime.staging import RASTER_SCRATCH_PREFIX
 from app.platform.catalog_locks import CATALOG_LOCK_CONFLICT_CODE, CatalogLockConflict
 from app.platform.jobs.heartbeat import StaleIngestAttempt
-from app.platform.jobs.models import owned_presigned_staging_key
+from app.platform.jobs.models import (
+    ADMITTED_CAPABILITY_METADATA_KEY,
+    owned_presigned_staging_key,
+)
 from app.processing.ingest.uploaded_source import UploadedSource
 from app.processing.raster.cog import (
     MissingRasterCrsError,
@@ -60,15 +50,14 @@ from app.processing.ingest.tasks_common import (
     _job_phase_session,
     task_app,
 )
-from app.processing.ingest.tasks_staging import (
-    _validate_upload_file_safety,
-)
+from app.processing.ingest.tasks_staging import _validate_upload_file_safety
 from app.processing.ingest.publication import (
     PUBLISH,
     Failure,
     PublicationCommit,
     Published,
     Verdict,
+    require_submitter_can_write,
     settle_replacement,
 )
 from app.processing.ingest.tasks_raster_common import (
@@ -83,6 +72,8 @@ from app.processing.ingest.tasks_raster_swap import (
     _prior_asset_keys_to_reap,
     archive_lossy_original,
     archived_original_asset_key,
+    lock_replacement_archive,
+    reap_unpublished_archive,
     upsert_archived_original_row,
     reserve_replacement_bytes,
     _upsert_managed_asset_rows,
@@ -223,9 +214,9 @@ class _RasterReplace:
         self.refused = False
         self.owned_staging_key: str | None = None
         self.tmp_dir: str | None = None
-        # Each reap takes one list minus the other, so no path deletes a key
-        # the live asset names. Attempt-scoped keys never overlap the live
-        # ones, so this is a second guard.
+        # Archives can be adopted by another attempt. Keep them out of the
+        # unconditional cleanup of attempt-scoped COGs and quicklooks.
+        self.new_archive_keys: list[str] = []
         self.written_storage_keys: list[str] = []
         self.prior_physical_keys: list[str] = []
         self.prior_asset_keys: list[str] = []
@@ -387,7 +378,8 @@ class _RasterReplace:
         self.written_storage_keys.append(_storage_ql512_key)
         await storage.put(_storage_ql512_key, io.BytesIO(self.ql512))
 
-        # The kept original's bytes are part of what `write` reserves.
+        if not self.source_preserved_in_cog:
+            await lock_replacement_archive(session, dataset.id, self.source_sha256)
         (
             self.lossy_original_archived,
             self.archived_key,
@@ -400,12 +392,9 @@ class _RasterReplace:
             file_path=self.file_path,
             source_sha256=self.source_sha256,
             filename=self.source_filename,
-            log_message=(
-                "Failed to archive the lossy replacement original; the "
-                "staged upload will be retained in place instead"
-            ),
+            log_message="Could not archive the replacement. Keeping the staged upload.",
             needed=not self.source_preserved_in_cog,
-            written_storage_keys=self.written_storage_keys,
+            written_storage_keys=self.new_archive_keys,
         )
 
     async def write(self, session, dataset) -> Published:
@@ -418,19 +407,6 @@ class _RasterReplace:
                 select(RasterAsset).where(RasterAsset.dataset_id == dataset.id)
             )
         ).scalar_one()
-        new_version = _write_swapped_fields(
-            raster_asset,
-            dataset,
-            cog_meta=self.cog_meta,
-            **self.catalog_keys,
-            asset_sha256=self.asset_sha256,
-            source_sha256=self.source_sha256,
-            source_meta=self.source_meta,
-            cog_size=self.cog_size,
-            cog_status=self.cog_status,
-            source_filename=self.source_filename,
-            user_id=self.user_id,
-        )
         archived_asset_key = (
             archived_original_asset_key(self.source_sha256)
             if self.archived_key
@@ -455,6 +431,28 @@ class _RasterReplace:
             archived_bytes=self.archived_bytes,
             archived_asset_key=archived_asset_key,
             credit_superseded=not kept,
+        )
+        # The submitter's role can change while a shared reservation waits.
+        await require_submitter_can_write(
+            session,
+            dataset,
+            self.job,
+            capability=(self.job.user_metadata or {}).get(
+                ADMITTED_CAPABILITY_METADATA_KEY
+            ),
+        )
+        new_version = _write_swapped_fields(
+            raster_asset,
+            dataset,
+            cog_meta=self.cog_meta,
+            **self.catalog_keys,
+            asset_sha256=self.asset_sha256,
+            source_sha256=self.source_sha256,
+            source_meta=self.source_meta,
+            cog_size=self.cog_size,
+            cog_status=self.cog_status,
+            source_filename=self.source_filename,
+            user_id=self.user_id,
         )
         if kept:
             await retain_cog(
@@ -544,9 +542,7 @@ class _RasterReplace:
     async def release(
         self, *, publication: PublicationCommit | None, failed: bool
     ) -> None:
-        # A cancelled reap must not skip the cleanup after it. What a publish
-        # superseded is left to its follow-ups, which delete it once the job
-        # row shows the publish landed, whether or not this task could tell.
+        # Only the durable follow-ups may delete superseded objects.
         try:
             if publication is None:
                 async with cleanup_step(
@@ -560,6 +556,10 @@ class _RasterReplace:
                     if orphans:
                         await _cleanup_orphaned_storage_keys(
                             orphans, job_id=self.job_id
+                        )
+                    if self.new_archive_keys:
+                        await reap_unpublished_archive(
+                            self.dataset_uuid, self.source_sha256, job_id=self.job_id
                         )
         finally:
             async with cleanup_step("reupload_raster temp dir", job_id=self.job_id):

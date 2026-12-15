@@ -36,10 +36,11 @@ from app.modules.catalog.maps.dashboard_filters import (
     refuse_layer_filter_past_limits,
     widget_filter_refusals,
 )
-from app.modules.catalog.maps.service_diff import (
-    _coerce_uuid,
-    _replace_layers,
-    _unreadable_layer_ids,
+from app.modules.catalog.maps.service_diff import _replace_layers
+from app.modules.catalog.maps.service_layer_revision import (
+    LayerRevision,
+    stored_layers,
+    with_created_layer_ids,
 )
 from app.modules.catalog.maps.removed_layer_ids import refuse_removed_layer_ids
 from app.modules.catalog.maps.sharing import readable_thumbnail_urls
@@ -472,18 +473,6 @@ async def list_maps(
     return maps, total
 
 
-async def _keeps_hidden_terrain(
-    session: AsyncSession, stored: object, requested: object, user: Identity | None
-) -> bool:
-    """Whether a request naming no DEM keeps a stored DEM ``user`` can't read."""
-    if not isinstance(stored, dict) or stored.get("source_dataset_id") is None:
-        return False
-    if isinstance(requested, dict) and requested.get("source_dataset_id") is not None:
-        return False
-    visible = await terrain_dataset_ids_visible_to(session, stored, (), user)
-    return str(stored["source_dataset_id"]) not in visible
-
-
 def _set_sent(map_obj: Map, **fields: object) -> None:
     """Set each field whose value is not ``_UNSET``; ``None`` is a value."""
     for key, value in fields.items():
@@ -516,6 +505,8 @@ async def update_map(
     layers: list[dict] | None = None,
     user: Identity | None = None,
     expected_updated_at: datetime | None = None,
+    expected_layer_ids: Collection[uuid.UUID] | None = None,
+    expected_terrain_dataset_id: uuid.UUID | None = None,
     keep_layer_ids: Sequence[uuid.UUID] = (),
     keep_widgets_of: Collection[uuid.UUID] = (),
 ) -> tuple[Map, list[LayerRow], str | None, str | None]:
@@ -542,14 +533,13 @@ async def update_map(
 
     With ``expected_updated_at``, the map is locked first and a map changed
     since that value raises 409 ``stale_write`` before anything is written.
-    So does a ``layers`` id a publish removed (``refuse_removed_layer_ids``).
+    So does a ``layers`` id a publish removed (``refuse_removed_layer_ids``),
+    and a save with ``layers`` or ``dashboard_config`` whose
+    ``expected_layer_ids`` aren't the stored layers ``user`` can read
+    (``_replace_layers``, ``_saved_dashboard``).
 
-    Raises ValueError if not found. Flushes but does NOT commit --
-    callers must own the commit lifecycle.
-
-    Returns the same 4-tuple shape as ``get_map_with_layers``:
-    ``(Map, layer_rows, forked_from_name, owner_username)``. Built from
-    in-session ORM state so callers don't need a post-save re-fetch.
+    Raises ValueError if not found. Returns the same tuple as
+    ``get_map_with_layers``. The caller commits.
     """
     if layers is not None and user is None:
         raise TypeError("A layer replacement needs the caller it acts for")
@@ -568,6 +558,14 @@ async def update_map(
     if layers is not None:
         await refuse_removed_layer_ids(session, map_id, layers)
     refuse_stale_write(map_obj.updated_at, expected_updated_at)
+    revision = await LayerRevision.for_save(
+        session,
+        map_obj,
+        user,
+        expected_layer_ids,
+        expected_updated_at,
+        check_terrain=terrain_config is not _UNSET,
+    )
     stored_visibility = None
     if visibility is not None:
         from app.modules.catalog.maps.service_groups import prepare_map_visibility
@@ -604,10 +602,6 @@ async def update_map(
         # An empty list reads as no bookmarks, as a map that never had any.
         bookmarks=bookmarks or None if bookmarks is not _UNSET else _UNSET,
     )
-    if terrain_config is not _UNSET and not await _keeps_hidden_terrain(
-        session, map_obj.terrain_config, terrain_config, user
-    ):
-        map_obj.terrain_config = cast(dict | None, terrain_config)
     if legend_title is not _UNSET:
         # Treat empty/whitespace-only titles as "no custom title" so the
         # legend falls back to the default heading on the read path.
@@ -619,16 +613,24 @@ async def update_map(
     if layers is not None:
         before = {}
         if map_obj.dashboard_config is not None or isinstance(dashboard_config, dict):
-            before = await _stored_layers(session, map_id)
+            before = await stored_layers(session, map_id)
         created_ids = await _replace_layers(
-            session, map_id, layers, user, keep_layer_ids
+            session, map_id, layers, user, revision, keep_layer_ids
         )
         await touch_map(session, map_id)
-        dashboard_config = _with_created_layer_ids(dashboard_config, created_ids)
+        dashboard_config = with_created_layer_ids(dashboard_config, created_ids)
     if dashboard_config is not _UNSET or before:
         map_obj.dashboard_config = await _saved_dashboard(
-            session, map_obj, dashboard_config, user, before, keep_widgets_of
+            session, map_obj, dashboard_config, user, before, revision, keep_widgets_of
         )
+    if terrain_config is not _UNSET and not await revision.keeps_hidden_terrain(
+        session,
+        map_obj.terrain_config,
+        terrain_config,
+        user,
+        expected_terrain_dataset_id,
+    ):
+        map_obj.terrain_config = cast(dict | None, terrain_config)
 
     await session.flush()
     if stored_visibility is not None and visibility is not None:
@@ -647,49 +649,21 @@ async def update_map(
     return map_obj, layer_rows, forked_name, owner_username
 
 
-def _with_created_layer_ids(
-    dashboard: object, created_ids: dict[uuid.UUID, uuid.UUID]
-) -> object:
-    """``dashboard`` with each widget's layer id swapped for the id the server
-    gave the layer this request created under it."""
-    if not created_ids or not isinstance(dashboard, dict):
-        return dashboard
-    widgets = dashboard.get("widgets")
-    if not isinstance(widgets, list):
-        return dashboard
-    remapped = []
-    for widget in widgets:
-        sent_id = (
-            _coerce_uuid(widget.get("layer_id")) if isinstance(widget, dict) else None
-        )
-        if sent_id in created_ids:
-            widget = {**widget, "layer_id": str(created_ids[sent_id])}
-        remapped.append(widget)
-    return {**dashboard, "widgets": remapped}
-
-
-async def _stored_layers(
-    session: AsyncSession, map_id: uuid.UUID
-) -> dict[uuid.UUID, tuple[uuid.UUID, object]]:
-    """Each stored layer's dataset and filter, by layer id."""
-    rows = await session.execute(
-        select(MapLayer.id, MapLayer.dataset_id, MapLayer.filter).where(
-            MapLayer.map_id == map_id
-        )
-    )
-    return {layer_id: (dataset_id, flt) for layer_id, dataset_id, flt in rows.all()}
-
-
 async def _saved_dashboard(
     session: AsyncSession,
     map_obj: Map,
     sent: object,
     user: Identity | None,
     before: dict[uuid.UUID, tuple[uuid.UUID, object]] | None,
+    revision: LayerRevision,
     keep_widgets_of: Collection[uuid.UUID] = (),
 ) -> dict | None:
     """The dashboard after a save that sent one (``sent`` is a dict or None),
     or that replaced the layers (``sent`` is ``_UNSET``).
+
+    Widgets stay on layers hidden during the replacement even if a grant
+    has since made them readable. A dashboard-only save checks its own
+    ``expected_layer_ids`` against the same read that protects hidden widgets.
 
     ``before`` holds each layer's dataset and filter before a replacement, and
     is None when the save left the layers alone. Widgets on a layer moved to
@@ -718,7 +692,9 @@ async def _saved_dashboard(
     saved = drop_repointed(map_obj.dashboard_config, repointed)
     if sent is not _UNSET:
         config = None if sent is None else DashboardConfigInput.model_validate(sent)
-        hidden = await _unreadable_layer_ids(session, layers, user)
+        hidden = await revision.check(
+            session, layers, user, after_replacement=before is not None
+        )
         saved = merge_dashboard(
             config,
             saved,
@@ -728,6 +704,10 @@ async def _saved_dashboard(
                 session, config, layers, hidden, saved, before
             ),
         )
+        # A replacement already accounted for every original layer, including
+        # those moved to another dataset and those whose widgets stay hidden.
+        if before is None:
+            revision.check_dashboard(map_obj.dashboard_config, saved, layers, config)
     if before is not None:
         await refuse_layer_filter_past_limits(session, saved, layers, before)
     return saved

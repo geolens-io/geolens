@@ -16,6 +16,7 @@
  */
 
 import type { AggregateRequest } from '@/api/aggregate';
+import type { CollectionFilters } from '@/api/collections';
 import type { DatasetRowsSort } from '@/api/datasets';
 import type { MapBrowseParams } from '@/types/api';
 
@@ -90,7 +91,8 @@ export const queryKeys = {
     detailRoot: ['map'] as const,
     // Under the detail key, so whatever refetches the map refetches its gaps.
     groupGaps: (id: string | undefined) => ['map', id, 'group-gaps'] as const,
-    access: (id: string | undefined) => ['map-access', id] as const,
+    access: (id: string | undefined, userId: string | undefined, sessionEpoch: number) =>
+      ['map-access', id, userId, sessionEpoch] as const,
     stories: (id: string | undefined) => ['map', id, 'stories'] as const,
     history: (mapId: string | undefined, skip: number, limit: number) =>
       ['map-history', mapId, skip, limit] as const,
@@ -119,7 +121,8 @@ export const queryKeys = {
 
   collections: {
     all: ['collections'] as const,
-    list: (skip: number, limit: number) => ['collections', skip, limit] as const,
+    list: (skip: number, limit: number, filters?: CollectionFilters) =>
+      ['collections', skip, limit, filters] as const,
     detailAll: ['collection'] as const,
     detail: (id: string) => ['collection', id] as const,
     datasets: (collectionId: string, skip: number, limit: number) =>

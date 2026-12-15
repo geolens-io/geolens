@@ -14,6 +14,8 @@ interface ApiErrorDescriptor {
  */
 const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Dataset not found': 'errors.datasetNotFound',
+  'Dataset quota exceeded': 'errors.sharedDatasetQuotaExceeded',
+  'Storage quota exceeded': 'errors.sharedStorageQuotaExceeded',
   'Collection not found': 'errors.collectionNotFound',
   'Map not found': 'errors.mapNotFound',
   'Story not found': 'errors.storyNotFound',
@@ -263,6 +265,7 @@ const RETENTION_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   retention_gid_unusable: 'errors.retentionGidUnusable',
   retention_has_children: 'errors.retentionHasChildren',
   retention_not_feature_dataset: 'errors.retentionNotFeatureDataset',
+  retention_preview_changed: 'errors.retentionPreviewChanged',
   retention_referenced: 'errors.retentionReferenced',
   retention_unsupported_relation: 'errors.retentionUnsupportedRelation',
 };

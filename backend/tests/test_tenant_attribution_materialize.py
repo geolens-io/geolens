@@ -1,49 +1,15 @@
-"""#1010: analysis materialize carries tenant attribution end to end.
+"""Analysis workers must register outputs under the tenant that started the job.
 
-What this pins
---------------
-``Dataset.tenant_id`` / ``Record.tenant_id`` are stamped by a database
-trigger, not by application code: migration ``0018_tenant_insert_stamping``
-installs ``catalog.stamp_current_tenant_on_insert()`` as a BEFORE INSERT
-trigger that reads ``current_setting('app.current_tenant', true)``.  The
-application deliberately never passes ``tenant_id`` — ``create_dataset``
-constructs ``Record(...)`` and ``Dataset(...)`` with no tenant field.
+The database stamps datasets and records from the transaction's tenant
+setting. Materialization commits the output table before registration, so
+the engine must bind the tenant again on the next transaction. Read the
+stored columns through an unrestricted connection and check tile visibility
+as each tenant. Exercise the reservation check and the database trigger
+independently when that binding is absent.
 
-So the invariant worth testing is **the analysis worker's connection has
-``app.current_tenant`` set at the moment it inserts**.  Nothing else in the
-chain can be observed by reading the source: ``_materialize`` commits the CTAS
-transaction immediately before registration, ``SET LOCAL`` does not survive a
-commit (which is why the statement timeout is re-issued by hand on the next
-line), and the tenant GUC survives only because the engine's ``"begin"`` event
-listener ``_on_begin`` re-issues ``set_config('app.current_tenant', ...)`` at
-the start of every connection-level transaction.
-
-A refactor that installs the hook on a different engine, or a job that loses
-``current_tenant_var``, produces a dataset with a NULL ``tenant_id`` and no
-error anywhere — and then the user's own analysis output 404s on tiles,
-because the vector tile lookup filters ``DatasetORM.tenant_id == tid``.
-
-Deliberately NOT a grep guard over ``tasks.py``: ``tenant_id`` already appears
-there in ``_output_table_adopted``'s tenant-scoped read probe, so a grep passes
-whether or not the stamp works.
-
-Fixture decision (option B)
----------------------------
-The ``multi_tenant_rls`` harness's ``tenant_session()`` issues
-``SET LOCAL ROLE geolens_reader`` so FORCE RLS applies to a superuser test
-login.  A reader role cannot run the materialize CTAS, the
-``ALTER TABLE ... ALTER COLUMN geom TYPE``, or the ``ADD PRIMARY KEY (gid)``.
-This module therefore takes option B: it drives the worker on its own
-writer-capable session factory (built here exactly the way
-``app/core/db/session.py`` builds the shared one) and reads the stamped rows
-back through an RLS-free admin connection, asserting the column value rather
-than inferring it from a lookup that merely succeeded.  The harness itself is
-untouched, so its eleven existing consumers keep their current setup cost —
-notably the cluster-global role churn this module needs and they do not.
-
-Run:
-    cd backend && set -a && source ../.env.test && set +a
-    uv run pytest tests/test_tenant_attribution_materialize.py -x -q
+A reader role cannot create or alter the output table. The fixture gives
+the worker its own writer-capable session factory and leaves the shared
+multi-tenant harness unchanged.
 """
 
 from __future__ import annotations
@@ -170,6 +136,7 @@ _TENANT_SCOPED_CATALOG_TABLES = (
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
     "groups",
 )
 
@@ -487,33 +454,10 @@ class TestMaterializeStampsTenantAttribution:
         # And the shared schema must not appear anywhere in it.
         assert not row.origin_uri.startswith("postgis://data.")
 
-    async def test_stamp_is_lost_when_the_guc_is_absent_at_registration(
+    async def test_registration_refuses_a_transaction_missing_its_tenant(
         self, tenant_analysis, monkeypatch
     ):
-        """Non-vacuity: break only the GUC at registration and the stamp goes NULL.
-
-        ``_materialize`` commits the CTAS transaction and then re-opens one for
-        registration; the tenant GUC is present in that second transaction only
-        because the engine begin-hook re-issues ``set_config`` with
-        ``current_tenant_var``.  Here the registration transaction is re-opened
-        with the var momentarily cleared, so the begin-hook issues nothing —
-        exactly the state a lost worker context or a hook installed on another
-        engine produces.
-
-        The var is restored before ``register_existing_table`` runs, because
-        that function resolves the physical tenant schema from it and would
-        otherwise raise instead of writing an unstamped row.  Clearing the var
-        outright is a LOUD failure, not this silent one; the case below covers
-        that direction.
-
-        The stamped values are read from INSIDE the registration transaction,
-        because a second guard downstream refuses to link a tenant-A job to a
-        NULL-tenant dataset (the ``catalog.ingest_jobs`` cross-tenant trigger
-        from ``0022_tenant_audit_job_isolation``) and takes the whole
-        registration down with it.  That is defense in depth working, and it
-        is asserted below — but it also means the unstamped rows never reach
-        a committed state where the outer query could see them.
-        """
+        """The worker knows the schema, but the transaction cannot stamp the rows."""
         from app.core.db.tenant_session import current_tenant_var
         from app.processing.ingest import service as ingest_service
 
@@ -522,7 +466,7 @@ class TestMaterializeStampsTenantAttribution:
         job_id = await _create_job(env, env.tenant_a)
 
         real_register = ingest_service.register_existing_table
-        stamped: dict[str, object] = {}
+        refusals = []
 
         async def _register_without_tenant_guc(session, request, user, **kwargs):
             # End the transaction the registration statement_timeout opened,
@@ -533,21 +477,11 @@ class TestMaterializeStampsTenantAttribution:
                 await session.execute(sa.text("SELECT 1"))
             finally:
                 current_tenant_var.reset(token)
-            dataset = await real_register(session, request, user, **kwargs)
-            row = (
-                await session.execute(
-                    sa.text(
-                        "SELECT d.tenant_id AS dataset_tenant_id,"
-                        "       r.tenant_id AS record_tenant_id"
-                        " FROM catalog.datasets d"
-                        " JOIN catalog.records r ON r.id = d.record_id"
-                        " WHERE d.id = :dataset_id"
-                    ).bindparams(dataset_id=dataset.id)
-                )
-            ).one()
-            stamped["dataset"] = row.dataset_tenant_id
-            stamped["record"] = row.record_tenant_id
-            return dataset
+            try:
+                return await real_register(session, request, user, **kwargs)
+            except RuntimeError as exc:
+                refusals.append(str(exc))
+                raise
 
         monkeypatch.setattr(
             ingest_service, "register_existing_table", _register_without_tenant_guc
@@ -564,27 +498,51 @@ class TestMaterializeStampsTenantAttribution:
             title=f"Centroids {uuid.uuid4().hex[:6]}",
         )
 
-        # The rows the positive case asserts on: written with no tenant.
-        assert stamped["dataset"] is None, (
-            "expected an unstamped dataset with the GUC absent, got "
-            f"{stamped['dataset']!r} — the positive assertion would be vacuous"
-        )
-        assert stamped["record"] is None, (
-            "expected an unstamped record with the GUC absent, got "
-            f"{stamped['record']!r} — the positive assertion would be vacuous"
-        )
-
-        # ...and the job cannot complete against them.
+        assert refusals == ["Quota reservation requires a matching tenant context"]
         job = await _job_row(env.db_url, job_id)
         assert job.status == "failed"
         assert job.dataset_id is None
 
-    async def test_missing_worker_tenant_context_fails_loudly(self, tenant_analysis):
-        """A task with no tenant kwarg is refused before it can write anything.
+    async def test_job_trigger_rejects_an_unstamped_dataset(self, tenant_analysis):
+        """The database still protects a job when a writer inserts rows directly."""
+        from app.modules.catalog.datasets.domain.models import Dataset, Record
 
-        The silent-NULL risk is specific to the GUC; losing the worker context
-        entirely is caught at the task boundary by ``tenant_task``.
-        """
+        env = tenant_analysis
+        job_id = await _create_job(env, env.tenant_a)
+        async with env.session_factory() as session:
+            record = Record(
+                title="Centroids",
+                record_type="vector_dataset",
+                created_by=env.user_a_id,
+            )
+            session.add(record)
+            await session.flush()
+            dataset = Dataset(
+                record_id=record.id, table_name=f"ds_{uuid.uuid4().hex[:12]}"
+            )
+            session.add(dataset)
+            await session.flush()
+            row = (
+                await session.execute(
+                    sa.select(Dataset.tenant_id, Record.tenant_id)
+                    .join(Record, Record.id == Dataset.record_id)
+                    .where(Dataset.id == dataset.id)
+                )
+            ).one()
+            assert tuple(row) == (None, None)
+
+            with pytest.raises(sa.exc.DBAPIError) as refused:
+                await session.execute(
+                    sa.text(
+                        "UPDATE catalog.ingest_jobs SET dataset_id = :dataset WHERE id = :job"
+                    ),
+                    {"dataset": dataset.id, "job": job_id},
+                )
+            assert refused.value.orig.sqlstate == "42501"
+        assert (await _job_row(env.db_url, job_id)).dataset_id is None
+
+    async def test_missing_worker_tenant_context_fails_loudly(self, tenant_analysis):
+        """A task without a tenant is refused before it can write anything."""
         env = tenant_analysis
         src = await _seed_source_dataset(env, env.tenant_a)
         job_id = await _create_job(env, env.tenant_a)
@@ -751,20 +709,10 @@ def test_shared_engine_carries_the_tenant_begin_hook():
 
 
 def test_worker_session_factory_is_bound_to_a_hooked_engine():
-    """The assertion above does not imply this one.
+    """Check the factory the worker imports, which the database fixtures replace.
 
-    Every DB test in this module monkeypatches ``app.core.db.async_session``
-    onto a factory it built itself, so none of them can observe the production
-    factory at all. And asserting the hook on ``app.core.db.session.engine``
-    proves nothing about what the factory is bound to: rebuild
-    ``async_session`` from a second, unhooked engine and the engine assertion
-    still passes while every materialize silently stops stamping.
-
-    So resolve the factory exactly the way ``_materialize`` does — ``from
-    app.core.db import async_session`` at call time, through the package
-    façade — and follow it to the engine its sessions would actually run on.
-    Constructing a session opens no connection, so this stays DB-free; the
-    bind it reports is the sync ``Engine`` the event listener lives on.
+    A second engine without the begin hook would leave the registration
+    transaction unscoped even if the shared engine had the hook.
     """
     from sqlalchemy import event
 
@@ -774,6 +722,5 @@ def test_worker_session_factory_is_bound_to_a_hooked_engine():
     bind = async_session().sync_session.get_bind()
     assert event.contains(bind, "begin", _on_begin), (
         "the session factory the analysis worker imports is bound to an engine "
-        "with no tenant begin-hook, so every insert it makes lands with a NULL "
-        f"tenant_id.\n  factory bind={bind!r}"
+        f"without a tenant begin hook. Factory bind={bind!r}"
     )

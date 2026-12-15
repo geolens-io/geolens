@@ -80,7 +80,7 @@ async def construct_point_geometry(
     *,
     schema: str = "data",
 ) -> int:
-    """Add geometry column from x/y coordinate columns.
+    """Build point geometry and, in WGS84, its render column from x/y columns.
 
     Returns count of rows with valid geometry.
     """
@@ -115,33 +115,37 @@ async def construct_point_geometry(
             f"{x_col}::double precision BETWEEN {finite_floor} AND {finite_ceiling} "
             f"AND {y_col}::double precision BETWEEN {finite_floor} AND {finite_ceiling}"
         )
-    invalid = await session.execute(
-        text(
-            f"SELECT COUNT(*) FROM {tref} "
-            f"WHERE {x_col} IS NOT NULL AND {y_col} IS NOT NULL "
-            f"AND NOT ({valid_coordinates})"
+    present = f"{x_col} IS NOT NULL AND {y_col} IS NOT NULL"
+    count, invalid_count = (
+        await session.execute(
+            text(
+                f"SELECT COUNT(*), COUNT(*) FILTER (WHERE NOT ({valid_coordinates})) "
+                f"FROM {tref} WHERE {present}"
+            )
         )
-    )
-    invalid_count = int(invalid.scalar_one())
+    ).one()
     if invalid_count:
         raise geometry_build_errors.xy_out_of_range(invalid_count, wgs84=srid == 4326)
-    await session.execute(
-        text(f"ALTER TABLE {tref} ADD COLUMN geom geometry(Point, {srid})")
+
+    # ALTER TYPE evaluates both USING expressions in one heap rewrite. The
+    # columns stay plain so edits can move a point independently of its
+    # imported attributes. A missing partner must guard even the other cast.
+    point = (
+        f"CASE WHEN {present} THEN ST_SetSRID("
+        f"ST_MakePoint({x_col}::double precision, {y_col}::double precision), "
+        f"{int(srid)}) END"
     )
-    result = await session.execute(
-        text(
-            f"UPDATE {tref} SET geom = ST_SetSRID("
-            f"  ST_MakePoint({x_col}::double precision, {y_col}::double precision), "
-            f"  {srid}) "
-            f"WHERE {x_col} IS NOT NULL AND {y_col} IS NOT NULL "
-            f"AND {valid_coordinates}"
-        )
-    )
+    columns = "ADD COLUMN geom geometry"
+    fill = f"ALTER COLUMN geom TYPE geometry(Point, {int(srid)}) USING {point}"
+    if srid == 4326:
+        columns += ", ADD COLUMN geom_4326 geometry"
+        fill += f", ALTER COLUMN geom_4326 TYPE geometry(Geometry, 4326) USING {point}"
+    await session.execute(text(f"ALTER TABLE {tref} {columns}"))
+    await session.execute(text(f"ALTER TABLE {tref} {fill}"))
     await session.execute(
         text(f"CREATE INDEX idx_{table_name}_geom ON {tref} USING GIST (geom)")
     )
-    # Async Result's type stub doesn't narrow to CursorResult, which has rowcount.
-    return result.rowcount  # type: ignore[attr-defined]
+    return count
 
 
 _ZM_SUFFIX = {1: "M", 2: "Z", 3: "ZM"}
@@ -268,7 +272,8 @@ async def ensure_geom_column(
     result = await session.execute(
         text(
             "SELECT f_geometry_column FROM geometry_columns "
-            "WHERE f_table_schema = :schema AND f_table_name = :table_name"
+            "WHERE f_table_schema = :schema AND f_table_name = :table_name "
+            "ORDER BY (f_geometry_column = 'geom') DESC"
         ),
         {"schema": schema, "table_name": table_name},
     )

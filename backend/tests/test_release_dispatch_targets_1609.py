@@ -21,13 +21,14 @@ Reads the workflow off disk and parses it as YAML. No database, no network.
 
 from __future__ import annotations
 
-import pathlib
 import re
 from typing import Any
 
 import yaml
 
-REPO_ROOT = pathlib.Path(__file__).parent.parent.parent
+from tests.repo_paths import repo_root
+
+REPO_ROOT = repo_root(__file__)
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 

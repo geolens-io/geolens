@@ -2,7 +2,8 @@
   "button": {
     "tooltip": "报告问题",
     "aria": "报告问题",
-    "ariaWithCount": "报告问题（检测到 {{count}} 个错误）"
+    "errors_one": "检测到 {{count}} 个错误",
+    "errors_other": "检测到 {{count}} 个错误"
   },
   "title": "报告问题",
   "description": "告诉我们出了什么问题——我们会为您附上技术细节。",

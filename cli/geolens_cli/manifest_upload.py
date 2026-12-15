@@ -181,7 +181,30 @@ def upload_local_sources(
     return staged
 
 
-_UNUSED_UPLOAD_MARKER = "cancel the unused upload"
+_LEGACY_UNUSED_MESSAGES = {
+    "skip": (
+        "Manifest dataset entry is unchanged: the uploaded file matches the last "
+        "apply. Cancel the unused upload."
+    ),
+    "update": (
+        "Manifest dataset sharing was updated. Its data is unchanged and was not "
+        "imported again. Cancel the unused upload."
+    ),
+}
+
+
+def _unused_upload(result: Mapping[str, Any], upload_id: UUID) -> bool:
+    action = result.get("action")
+    if action not in _LEGACY_UNUSED_MESSAGES or result.get("job_pending"):
+        return False
+    try:
+        if UUID(str(result.get("job_id"))) == upload_id:
+            return False
+    except ValueError:
+        return False
+    if "unused_upload_id" in result:
+        return result["unused_upload_id"] == str(upload_id)
+    return result.get("message") == _LEGACY_UNUSED_MESSAGES[action]
 
 
 def sort_uploads(
@@ -194,8 +217,8 @@ def sort_uploads(
     """Split the uploads this run made into (to cancel, to keep and report).
 
     An upload is cancelled only when the outcome proves the server never used
-    it: a dry run, or an entry answered `skip` with the server's unused-upload
-    message. An upload an entry queued is in use and is neither. Everything
+    it: a dry run, a completed replay or a sharing-only update that identifies
+    the spare upload. A queued upload is in use and is neither. Everything
     else, an `error` included, is kept and listed, since a lost queue
     acknowledgement can answer `error` for an upload a worker already runs.
     """
@@ -217,30 +240,22 @@ def sort_uploads(
             result.get("job_id")
         ) == str(job_id):
             continue
-        elif (
-            result.get("action") == "skip"
-            and _UNUSED_UPLOAD_MARKER in str(result.get("message", "")).lower()
-        ):
+        elif _unused_upload(result, job_id):
             cancel.append(job_id)
         else:
             keep.append(job_id)
     return cancel, keep
 
 
-def cancel_uploads(client: Any, job_ids: list[UUID]) -> tuple[list[UUID], list[UUID]]:
-    """Cancel unused uploads. Returns (cancelled, failed); never raises."""
-
-    from geolens.api.admin import cancel_job_jobs_job_id_cancel_post as _cancel
-
-    cancelled: list[UUID] = []
-    failed: list[UUID] = []
-    for job_id in job_ids:
-        try:
-            response = call_sdk(_cancel.sync_detailed, client=client, job_id=job_id)
-            ok = int(response.status_code) == 200
-        except (
-            Exception
-        ):  # broad: cleanup is best-effort and must not change the apply outcome
-            ok = False
-        (cancelled if ok else failed).append(job_id)
-    return cancelled, failed
+def cancel_upload(*, client: Any, job_id: UUID) -> bool:
+    """Cancel only an upload that the server confirms is still unclaimed."""
+    # An older server ignores unknown query parameters on /cancel. A separate
+    # route lets it refuse cleanup without risking a job another apply claimed.
+    try:
+        response = client.get_httpx_client().post(f"/jobs/{job_id}/cancel-upload")
+        if response.status_code != 200:
+            return False
+        body = response.json()
+        return body.get("status") == "cancelled" and body.get("id") == str(job_id)
+    except Exception:  # broad: cleanup is best-effort and errors may contain links
+        return False

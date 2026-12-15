@@ -19,7 +19,7 @@ class CollectionUpdate:
     """
     Attributes:
         name (None | str | Unset): Updated display name
-        description (None | str | Unset): Updated description
+        description (None | str | Unset): Omit to keep the description or send null to clear it
     """
 
     name: None | str | Unset = UNSET

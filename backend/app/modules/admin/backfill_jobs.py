@@ -267,9 +267,10 @@ async def _emit_outcome_audit(
                 ip_address=ip_address,
             ),
         )
-    except Exception:  # broad: the audit write must not change the job outcome
-        logger.exception(
+    except Exception as exc:  # broad: the audit write must not change the job outcome
+        logger.error(
             "embedding_backfill_outcome_audit_failed",
+            error_type=type(exc).__name__,
             job_id=job_id,
             outcome=outcome,
         )

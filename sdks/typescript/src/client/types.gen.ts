@@ -161,7 +161,8 @@ export type AdminApiKeyCreateRequest = {
     /**
      * Scope
      *
-     * Privilege scope. 'full' impersonates the owner completely. 'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. A service-account key minted for an application is the usual case for 'read_only'. 'publish' also allows uploads, manifest apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on the maps it created.
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
      */
     scope?: 'full' | 'read_only' | 'publish' | 'map_author';
 };
@@ -209,7 +210,9 @@ export type AdminApiKeyListItem = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset).
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -821,7 +824,8 @@ export type ApiKeyCreateRequest = {
     /**
      * Scope
      *
-     * Privilege scope. 'full' impersonates the owner completely. 'read_only' authenticates GET, HEAD and OPTIONS requests only; any other method is refused with 403. 'publish' also allows uploads, manifest apply, dataset metadata edits and new maps, but no map update, delete, feature write, public visibility, admin or key route. 'map_author' reads, creates private maps and sets the camera, basemap, layers' style and popups on the maps it created.
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
      */
     scope?: 'full' | 'read_only' | 'publish' | 'map_author';
 };
@@ -859,7 +863,9 @@ export type ApiKeyCreateResponse = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -905,7 +911,9 @@ export type ApiKeyListItem = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -3069,7 +3077,7 @@ export type CollectionUpdate = {
     /**
      * Description
      *
-     * Updated description
+     * Omit to keep the description or send null to clear it
      */
     description?: string | null;
 };
@@ -4330,7 +4338,9 @@ export type DatasetApiKeyListItem = {
     /**
      * Scope
      *
-     * Privilege scope: 'full', 'read_only', 'publish' (reads, uploads, manifest apply, dataset metadata edits and new maps, but no map updates, deletes, feature writes or public visibility), 'map_author' (reads, creates maps and styles the maps it created), 'dataset_write' (reads and writes the features of the dataset in dataset_id, and nothing else), or 'dataset_append' (only creates features in that dataset)
+     * 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed maps via manifest version 2, but cannot use PUT /maps/{map_id}, delete, edit features, make content public or use admin or key routes. 'map_author' reads without admin rights, creates private maps and styles only maps it created.
+     * [Route rules](https://github.com/geolens-io/geolens/blob/main/backend/app/modules/auth/dependencies.py)
+     * 'dataset_write' reads and writes features only in dataset_id. 'dataset_append' only creates features in that dataset.
      */
     scope: string;
     /**
@@ -5044,6 +5054,10 @@ export type DatasetResponse = {
      */
     retention?: DatasetRetention | null;
     /**
+     * Inactive setting awaiting owner or admin review.
+     */
+    paused_retention?: DatasetRetention | null;
+    /**
      * Original Srid
      *
      * EPSG SRID of the uploaded source file
@@ -5313,6 +5327,10 @@ export type DatasetRetention = {
 export type DatasetRetentionResponse = {
     retention: DatasetRetention | null;
     /**
+     * Binding Token
+     */
+    binding_token?: string | null;
+    /**
      * Rows Past Cutoff
      *
      * On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -5329,10 +5347,14 @@ export type DatasetRetentionResponse = {
 /**
  * DatasetRetentionUpdate
  *
- * The retention setting to store; null turns retention off.
+ * Send a dry run's optional binding_token to save only the previewed column and window.
  */
 export type DatasetRetentionUpdate = {
     retention: DatasetRetention | null;
+    /**
+     * Binding Token
+     */
+    binding_token?: string | null;
 };
 
 /**
@@ -5610,9 +5632,9 @@ export type DistributionCreate = {
     /**
      * Distribution Type
      *
-     * e.g. download, api, ogc_wms, ogc_wfs
+     * ogc_wms and ogc_wfs are accepted as aliases for ogcService.
      */
-    distribution_type: string;
+    distribution_type: 'download' | 'api' | 'ogcService' | 'ogc_features' | 'webApp' | 'offlineAccess' | 'vector_tiles' | 'ogc_wms' | 'ogc_wfs';
     /**
      * Format
      *
@@ -5726,7 +5748,7 @@ export type DistributionUpdate = {
     /**
      * Distribution Type
      */
-    distribution_type?: string | null;
+    distribution_type?: 'download' | 'api' | 'ogcService' | 'ogc_features' | 'webApp' | 'offlineAccess' | 'vector_tiles' | 'ogc_wms' | 'ogc_wfs' | null;
     /**
      * Format
      */
@@ -6367,13 +6389,13 @@ export type FanOutLayerResult = {
     /**
      * Status
      *
-     * 'queued' if the task was dispatched; 'failed' if an error occurred.
+     * 'queued' for a job to poll, 'failed' if the layer could not be queued.
      */
     status: 'queued' | 'failed';
     /**
      * Error
      *
-     * User-safe error description when status='failed'. Never contains internal file paths.
+     * A safe error description on failure, or dispatch_unconfirmed when the queue outcome is unknown. Poll new_job_id before retrying.
      */
     error?: string | null;
 };
@@ -7464,7 +7486,7 @@ export type InfrastructureResponse = {
 /**
  * JobCancelResponse
  *
- * Outcome of ``POST /jobs/{id}/cancel``.
+ * Outcome of cancelling a job or an unclaimed upload.
  *
  * ``run_id`` is the ``dataset_refresh_runs`` row this cancel finalized, when
  * the job had one bound (refreshes and reuploads do; plain imports don't).
@@ -8076,6 +8098,12 @@ export type ManifestApplyEntryResult = {
      * True when the entry matched an earlier apply's job that is still queued or running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out in manifest version 1.
      */
     job_pending?: boolean | null;
+    /**
+     * Unused Upload Id
+     *
+     * Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-upload, which checks it is still unclaimed.
+     */
+    unused_upload_id?: string | null;
 };
 
 /**
@@ -10105,7 +10133,7 @@ export type MapUpdate = {
     /**
      * Layers
      *
-     * Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
+     * Replace layers (max 200, including hidden layers). Omitted readable layers are deleted. Naming an unreadable dataset returns 403. An ambiguous omission returns 409. Review a fresh read and send all its IDs in `expected_layer_ids` or use `removed` in PATCH /maps/{map_id}/layers.
      */
     layers?: Array<MapLayerInput> | null;
     /**
@@ -10126,6 +10154,18 @@ export type MapUpdate = {
      * The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
      */
     expected_updated_at?: string | null;
+    /**
+     * Expected Layer Ids
+     *
+     * All layer IDs from the last read, in any order. After access checks, changes to the readable set return 409 `stale_write` with `layers` or `dashboard_config`.
+     */
+    expected_layer_ids?: Array<string> | null;
+    /**
+     * Expected Terrain Dataset Id
+     *
+     * Confirm the DEM to clear. A different visible DEM returns 409.
+     */
+    expected_terrain_dataset_id?: string | null;
 };
 
 /**
@@ -20974,6 +21014,18 @@ export type ListCollectionsEndpointCatalogCollectionsGetData = {
          * Limit
          */
         limit?: number;
+        /**
+         * Search
+         */
+        search?: string | null;
+        /**
+         * Sort By
+         */
+        sort_by?: 'created_at' | 'updated_at' | 'name';
+        /**
+         * Sort Dir
+         */
+        sort_dir?: 'asc' | 'desc';
     };
     url: '/catalog/collections/';
 };
@@ -21977,13 +22029,13 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetData = {
         /**
          * Limit
          *
-         * Page size for bulk GeoJSON export. The maximum is an admin-configurable ceiling (default 5000; Network settings tab, `ogc_items_max_page_size`) rather than the 200 used by offset-paged list endpoints, because this route pages via the constant-time `after_gid` keyset cursor. Per OGC API Features Core /req/core/fc-limit-response-1(C) a value above the ceiling is clamped to it, not rejected.
+         * Maximum features per page. Values above the admin-configured ceiling (`ogc_items_max_page_size`, default 5000) are clamped. Keyset pagination avoids scanning skipped rows on indexed unique ids. Sorting and counting matches can still require a full scan.
          */
         limit?: number;
         /**
          * Offset
          *
-         * Legacy offset-based pagination. Prefer `after_gid` keyset cursor (via the `next` link) — offset is retained for backward compatibility but is O(N) at high values.
+         * Rows to skip. Sorted pages and sources without a guaranteed unique feature id use offsets. Follow the `next` link to use keyset pagination where available.
          */
         offset?: number;
         /**
@@ -21995,7 +22047,7 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetData = {
         /**
          * After Gid
          *
-         * Keyset cursor: returns features with gid > after_gid. The preferred pagination path; use the rel=next link for follow-up pages. Not accepted with `sortby`, whose pages use `offset`.
+         * Return features with gid > after_gid. Follow the rel=next link for subsequent pages. This parameter cannot be combined with `sortby`.
          */
         after_gid?: number | null;
         /**
@@ -22111,7 +22163,7 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetResponses = {
         /**
          * Numbermatched
          *
-         * Total number of features matching the query (across all pages).
+         * Exact number of features matching the query across all pages.
          */
         numberMatched: number;
         /**
@@ -24078,7 +24130,14 @@ export type GetColumnStatsEndpointDatasetsDatasetIdColumnsColumnNameStatsGetData
          */
         column_name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Class Count
+         *
+         * Number of quantile classes for numeric columns.
+         */
+        class_count?: number;
+    };
     url: '/datasets/{dataset_id}/columns/{column_name}/stats/';
 };
 
@@ -24799,6 +24858,8 @@ export type ListFeaturesDatasetsDatasetIdFeaturesGetResponses = {
         type?: 'FeatureCollection';
         /**
          * Numbermatched
+         *
+         * Total matches across all pages. Approximate when the X-GeoLens-Number-Matched response header is estimated.
          */
         numberMatched: number;
         /**
@@ -29388,6 +29449,68 @@ export type CancelJobJobsJobIdCancelPostResponses = {
 };
 
 export type CancelJobJobsJobIdCancelPostResponse = CancelJobJobsJobIdCancelPostResponses[keyof CancelJobJobsJobIdCancelPostResponses];
+
+export type CancelUploadJobsJobIdCancelUploadPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/jobs/{job_id}/cancel-upload';
+};
+
+export type CancelUploadJobsJobIdCancelUploadPostErrors = {
+    /**
+     * Bad request — invalid query parameters or payload
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Conflict — resource state prevents the operation
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type CancelUploadJobsJobIdCancelUploadPostError = CancelUploadJobsJobIdCancelUploadPostErrors[keyof CancelUploadJobsJobIdCancelUploadPostErrors];
+
+export type CancelUploadJobsJobIdCancelUploadPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobCancelResponse;
+};
+
+export type CancelUploadJobsJobIdCancelUploadPostResponse = CancelUploadJobsJobIdCancelUploadPostResponses[keyof CancelUploadJobsJobIdCancelUploadPostResponses];
 
 export type RetryJobJobsJobIdRetryPostData = {
     body?: never;

@@ -6,7 +6,9 @@ import { uploadChunks } from './_presignedUpload';
 import { runPreview } from './preview-gate';
 import { rethrowAsUploadRefusal, SERVICE_PREVIEW_TIMEOUT_MS } from './ingest';
 import { triggerDownload } from '@/lib/download';
+import { useAuthStore } from '@/stores/auth-store';
 import { pushReportEntry, reportNetworkError } from '@/lib/report';
+import { captureReportSession } from '@/lib/report/session';
 import type {
   CreateDatasetRequest,
   DatasetOrigin,
@@ -122,6 +124,13 @@ export async function authenticatedDownload(
   filename: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  const response = await downloadResponse(url, signal);
+  const blob = await response.blob();
+  signal?.throwIfAborted();
+  triggerDownload(blob, filename);
+}
+
+async function downloadResponse(url: string, signal?: AbortSignal): Promise<Response> {
   // Refresh-aware raw fetch so a download issued as the first request after a
   // long idle transparently refreshes the JWT instead of 401-ing.
   const response = await authenticatedRawFetch(url, { signal });
@@ -137,16 +146,82 @@ export async function authenticatedDownload(
     throw new Error(translateApiErrorDetail(detail, response.status));
   }
 
-  const blob = await response.blob();
-  triggerDownload(blob, filename);
+  return response;
 }
 
+type SavePicker = (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
+
+/** Streamed exports accept cancellation until onCommit, just before close starts. */
 export async function downloadExport(
   id: string,
   format: string,
   filename: string,
+  signal?: AbortSignal,
+  onCommit?: () => void,
 ): Promise<void> {
-  return authenticatedDownload(getExportUrl(id, format), filename);
+  signal?.throwIfAborted();
+  // The picker can outlive a sign-in, and the response body can outlive
+  // the request's session check. Token rotation keeps the same epoch.
+  const epoch = useAuthStore.getState().sessionEpoch;
+  const transfer = new AbortController();
+  const cancel = () => transfer.abort(signal?.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  const unsubscribe = useAuthStore.subscribe((state) => {
+    if (state.sessionEpoch !== epoch) transfer.abort();
+  });
+  let writable: FileSystemWritableFileStream | void;
+  try {
+    writable = await writeExport(getExportUrl(id, format), filename, transfer.signal);
+    if (!writable) return;
+    // Once the response ends, pipeTo can ignore an abort while the last write drains.
+    if (transfer.signal.aborted) {
+      await writable.abort(transfer.signal.reason);
+      throw transfer.signal.reason;
+    }
+  } finally {
+    unsubscribe();
+    signal?.removeEventListener('abort', cancel);
+  }
+  onCommit?.();
+  await writable.close();
+}
+
+async function writeExport(
+  url: string,
+  filename: string,
+  signal: AbortSignal,
+): Promise<FileSystemWritableFileStream | void> {
+  const browser = window as Window & { showSaveFilePicker?: SavePicker };
+  if (!browser.showSaveFilePicker) return authenticatedDownload(url, filename, signal);
+
+  // The picker needs the original click's user activation. Only open the
+  // writable after authorization, so an HTTP error never replaces a file.
+  let file: FileSystemFileHandle;
+  try {
+    file = await browser.showSaveFilePicker({ suggestedName: filename });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotSupportedError')) {
+      signal.throwIfAborted();
+      return authenticatedDownload(url, filename, signal);
+    }
+    throw error;
+  }
+  signal.throwIfAborted();
+  const response = await downloadResponse(url, signal);
+  if (!response.body) throw new Error(i18n.t('dataset:export.failed'));
+  let writable: FileSystemWritableFileStream;
+  try {
+    signal.throwIfAborted();
+    writable = await file.createWritable();
+  } catch (error) {
+    // Until pipeTo starts, a failed file open leaves the fetch running.
+    await response.body.cancel(error).catch(() => {
+      // A concurrent abort can already have errored the stream.
+    });
+    throw error;
+  }
+  await response.body.pipeTo(writable, { signal, preventClose: true });
+  return writable;
 }
 
 /**
@@ -202,12 +277,12 @@ export async function setDatasetGroups(
 export async function setDatasetRetention(
   id: string,
   retention: DatasetRetention | null,
-  { dryRun = false }: { dryRun?: boolean } = {},
+  { dryRun = false, bindingToken }: { dryRun?: boolean; bindingToken?: string } = {},
 ): Promise<DatasetRetentionResponse> {
   const query = dryRun ? '?dry_run=true' : '';
   return apiFetch<DatasetRetentionResponse>(`/datasets/${encodeURIComponent(id)}/retention/${query}`, {
     method: 'PUT',
-    body: JSON.stringify({ retention }),
+    body: JSON.stringify({ retention, binding_token: bindingToken }),
   });
 }
 
@@ -512,6 +587,7 @@ export async function reuploadPresigned(
   datasetId: string,
   file: File,
 ): Promise<UploadResponse> {
+  const canReport = captureReportSession();
   // The presigned PUT URL is signed for this content type, and fetch sends no
   // Content-Type for a Blob whose type is empty, so both sides name it.
   const contentType = file.type || 'application/octet-stream';
@@ -533,6 +609,7 @@ export async function reuploadPresigned(
   }
 
   const etags = await uploadChunks(urls, file, part_size!, undefined, {
+    canReport,
     // Tell the backend to abort the multipart upload if a part comes back with
     // no ETag; otherwise S3 keeps it open, consuming storage, with nothing left
     // to complete it.
@@ -593,6 +670,7 @@ export async function commitFanOut(
   jobId: string,
   layers: { layer_name: string; title?: string }[],
 ): Promise<FanOutCommitResponse> {
+  const canReport = captureReportSession();
   // A direct apiFetch call rather than a TanStack mutation, so network and HTTP
   // failures are captured for the report buffer here.
   try {
@@ -605,7 +683,7 @@ export async function commitFanOut(
     // needs one entry per failed layer: it dedups on message text alone, which
     // would merge layers failing with identical text.
     for (const result of response.results) {
-      if (result.status === 'failed') {
+      if (result.status === 'failed' && canReport()) {
         pushReportEntry({
           severity: 'error',
           source: 'network',
@@ -616,6 +694,7 @@ export async function commitFanOut(
     }
     return response;
   } catch (err) {
+    if (!canReport()) throw err;
     if (err instanceof ApiError) {
       reportNetworkError({ status: err.status, url: '/ingest/commit-fan-out', detail: err.body ?? err.message });
     } else {

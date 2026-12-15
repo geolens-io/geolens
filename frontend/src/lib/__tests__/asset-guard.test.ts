@@ -1,3 +1,8 @@
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { supportedLngs } from '@/i18n/config';
+import { loadLocaleResources } from '@/i18n/resources';
+import { reloadOnceForStaleAssets } from '../stale-asset-reload';
 // public/asset-guard.js ships in the shell as a plain <script>, so
 // nothing imports it and no other test covers it. Under an opaque origin
 // `sessionStorage` THROWS, and reloading from the catch would bypass the latch
@@ -75,6 +80,7 @@ function failAsset(url = '/assets/index-abc123.js'): void {
 }
 
 beforeEach(() => {
+  delete document.documentElement.dataset.assetRecovery;
   sessionStorage.clear();
   reload.mockClear();
   Object.defineProperty(window, 'location', {
@@ -90,6 +96,7 @@ afterEach(() => {
     window.removeEventListener(...installed);
     installed = null;
   }
+  vi.useRealTimers();
 });
 
 describe('asset-guard.js', () => {
@@ -98,6 +105,22 @@ describe('asset-guard.js', () => {
     failAsset();
     failAsset();
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops automatic reloads when startup fails slowly across documents', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    failAsset();
+    expect(reload).toHaveBeenCalledOnce();
+
+    // A reload replaces the listener, but the tab keeps its session storage.
+    if (installed) window.removeEventListener(...installed);
+    delete document.documentElement.dataset.assetRecovery;
+    installGuard();
+    vi.setSystemTime(1_031_000);
+    failAsset();
+    expect(reloadOnceForStaleAssets()).toBe(false);
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it('ignores failures that are not hashed assets', () => {
@@ -116,4 +139,25 @@ describe('asset-guard.js', () => {
       restore();
     }
   });
+});
+
+it.each(supportedLngs)('offers a keyboard retry in %s when the entry module cannot load', async (lng) => {
+  const user = userEvent.setup();
+  document.documentElement.lang = lng;
+  document.body.innerHTML = '<div id="root"><div id="no-script"></div></div>';
+  failAsset('/assets/i18n-en-abc.js');
+  failAsset();
+  expect(reload).toHaveBeenCalledTimes(1);
+  const { common } = await loadLocaleResources(lng);
+  const labels = common.actions as { retry: string };
+  const errors = common.errors as { loadFailed: string };
+  expect(screen.getByRole('alert')).toHaveTextContent(errors.loadFailed);
+  const retry = screen.getByRole('button', { name: labels.retry });
+  await user.tab();
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(reload).toHaveBeenCalledTimes(2);
+  delete document.documentElement.dataset.assetRecovery;
+  failAsset();
+  expect(reload).toHaveBeenCalledTimes(3);
 });

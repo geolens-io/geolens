@@ -2110,15 +2110,15 @@ GOOD_TS="$(loss_dump_ts)"
 [ -f "${LOSS_BACKUPS}/daily/staging-${GOOD_TS}.tar.gz" ] \
     || fail "the populated cycle produced no staging archive to protect"
 
-# The database comes back with no schema, the upload volume with no files.
+# Keep staging intact to isolate loss of the database volume.
 dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$LOSS_DB"
 createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$LOSS_DB"
 sleep 1
-loss_cycle empty "${WORKDIR}/loss-empty-staging"
+loss_cycle empty "$CYCLE_STAGING"
 # Migrations ran, so the schema exists, but it holds no records yet.
 loss_db_sql "$LOSS_RECORDS_DDL"
 sleep 1
-loss_cycle "freshly initialised" "${WORKDIR}/loss-empty-staging"
+loss_cycle "freshly initialised" "$CYCLE_STAGING"
 EMPTY_TS="$(loss_dump_ts)"
 [ "$EMPTY_TS" != "$GOOD_TS" ] || fail "the empty-database cycles produced no dump of their own"
 
@@ -2127,7 +2127,7 @@ grep -q "has 0 catalog records.*retention keeps ${GOOD_TS}" "$LOSS_LOG" \
 # A first upload into the re-created database is not a restore.
 loss_db_sql "INSERT INTO catalog.records (name) VALUES ('first upload');"
 sleep 1
-loss_cycle "re-created" "${WORKDIR}/loss-empty-staging"
+loss_cycle "re-created" "$CYCLE_STAGING"
 for artifact in "${LOSS_DB}_${GOOD_TS}.dump" "globals-${GOOD_TS}.sql" "staging-${GOOD_TS}.tar.gz"; do
     [ -f "${LOSS_BACKUPS}/daily/${artifact}" ] \
         || fail "${artifact} was pruned by cycles over an emptied database"
@@ -2146,6 +2146,316 @@ loss_cycle restored "$CYCLE_STAGING"
     || fail "the old good dump outlived a newer dump of the restored database"
 echo "      lost-database restart OK — the last dump with catalog records and its companions survived."
 echo ""
+
+# Drive a scheduled cycle and a same-day startup against the same catalog.
+# The fake CLI stores actual bytes so the surviving remote set can be restored.
+storage_loss_case() (
+    export BACKUP_DIR="$WORKDIR/storage-$1" STAGING_DIR="$WORKDIR/objects-$1"
+    export BACKUP_S3_ENABLED="$1" STORAGE_PROVIDER=local BACKUP_RETENTION_DAILY=1 BACKUP_RETENTION_WEEKLY=1
+    export S3_BUCKET=fixture AWS_USE_INSTANCE_PROFILE=true REMOTE="$WORKDIR/remote"
+    unset S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
+    export POSTGRES_HOST="$PGHOST" PGPORT POSTGRES_USER="$PGUSER" POSTGRES_PASSWORD="$PGPASSWORD" POSTGRES_DB="$LOSS_DB"
+    export PATH="$BACKUP_DIR/bin:$PATH"
+    mkdir -p "$BACKUP_DIR/bin" "$STAGING_DIR"
+    cat > "$BACKUP_DIR/bin/aws" <<'AWS'
+#!/usr/bin/env python3
+import json, os, pathlib, shutil, sys
+root = pathlib.Path(os.environ["REMOTE"])
+args = sys.argv[1:]
+if args[0] == "configure":
+    sys.exit(0)
+if args[:2] == ["s3api", "list-objects-v2"]:
+    path = root / args[args.index("--prefix") + 1]
+    print(json.dumps({"Contents": [{"Key": str(k.relative_to(root))} for k in path.glob("*")]}))
+elif args[:2] == ["s3", "cp"] and args[3] == "-":
+    if args[2].endswith("/" + os.environ.get("DENY_GET", "")):
+        sys.exit("AccessDenied: GetObject")
+    with (root / args[2].split("fixture/", 1)[1]).open("rb") as archive:
+        shutil.copyfileobj(archive, sys.stdout.buffer)
+elif args[:2] == ["s3", "cp"]:
+    dest = root / args[3].split("fixture/", 1)[1]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(args[2], dest)
+elif args[:2] == ["s3", "rm"]:
+    (root / args[2].split("fixture/", 1)[1]).unlink()
+else:
+    sys.exit(2)
+AWS
+    cat > "$BACKUP_DIR/bin/date" <<'DATE'
+#!/bin/sh
+case "$1" in
+    +%Y%m%d_%H%M%S) echo "$NOW" ;;
+    +%u) echo 7 ;;
+    *) exec /bin/date "$@" ;;
+esac
+DATE
+    # Stop startup safely at the scheduler boundary, before any real cron runs.
+    printf '#!/bin/sh\ncat >/dev/null\n' > "$BACKUP_DIR/bin/crontab"
+    printf '#!/bin/sh\nexit 0\n' > "$BACKUP_DIR/bin/crond"
+    chmod +x "$BACKUP_DIR"/bin/*
+    cycle() { bash "$REPO_ROOT/scripts/backup-entrypoint.sh" "$@" > "$BACKUP_DIR/log" 2>&1; }
+    export NOW=20261206_020000
+    cycle --run-backup || fail "fresh install with empty storage failed"
+    # Older versions archived an empty exports directory and transient exports.
+    local history="$BACKUP_DIR/daily"
+    if [ "$1" = true ]; then history="$REMOTE/backups/daily"; fi
+    mkdir -p "$STAGING_DIR/exports"
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    NOW=20261206_110000
+    cycle --run-backup || fail "directory-only archive blocked an upgrade"
+    echo scratch > "$STAGING_DIR/exports/temp.csv"
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    NOW=20261206_120000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "temporary exports blocked a backup"
+    rm "$STAGING_DIR/exports/temp.csv"
+    NOW=20261206_130000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "expired export treated as data loss"
+    rmdir "$STAGING_DIR/exports"
+    local upload="00000000-0000-4000-8000-000000000001_source.zip"
+    echo uploading > "$STAGING_DIR/$upload"
+    NOW=20261206_140000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "in-flight upload blocked a backup"
+    [ ! -e "$history/staging-$NOW.tar.gz" ] || fail "in-flight upload counted as durable"
+    # A legacy archive can survive only in the bucket after a host replacement.
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    rm "$STAGING_DIR/$upload"
+    NOW=20261206_150000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "finished upload treated as data loss"
+    touch "$BACKUP_DIR/.allow-empty-staging"
+    touch "$STAGING_DIR/tmp8e6h9mh1" "$STAGING_DIR/tmp_qc1yh2e.probe" \
+        "$STAGING_DIR/pointcloud-probe-a8k4pqb1.laz" "$STAGING_DIR/tileset-probe-yym8g1k2.zip"
+    NOW=20261206_160000
+    STORAGE_PROVIDER=azure cycle --run-backup || fail "external storage probes blocked a backup"
+    [ -e "$BACKUP_DIR/.allow-empty-staging" ] || fail "temporary files cleared the acknowledgment"
+    tar czf "$history/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+    rm "$STAGING_DIR"/tmp* "$STAGING_DIR"/*-probe-*
+    rm -f "$BACKUP_DIR/.allow-empty-staging"
+    NOW=20261206_170000
+    STORAGE_PROVIDER=azure cycle --run-backup || fail "expired probes treated as data loss"
+
+    # Operators can keep local manifest sources even with external storage.
+    external_seed_case() {
+        local -x STORAGE_PROVIDER="$1" BACKUP_DIR="$BACKUP_DIR/$1" REMOTE="$REMOTE/$1"
+        local -x STAGING_DIR="$WORKDIR/manifest-$BACKUP_S3_ENABLED-$1" NOW=20261206_170000
+        local seed="$2" probe="tileset-probe-yym8g1k2.zip" tier="$BACKUP_DIR/daily"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        mkdir -p "$BACKUP_DIR" "$tier" "$STAGING_DIR"
+        printf 'operator seed' > "$STAGING_DIR/$seed"
+        tar czf "$tier/staging-$NOW.tar.gz" -C "$STAGING_DIR" .
+        touch "$STAGING_DIR/$probe"
+        NOW=20261206_180000
+        cycle --run-backup || fail "$1 upgrade rejected a local manifest seed"
+        [ -s "$tier/staging-$NOW.tar.gz" ] || fail "$1 upgrade dropped a local seed alongside a probe"
+        rm "$STAGING_DIR/$probe"
+        NOW=20261206_190000
+        cycle --run-backup || fail "$1 probe expiry blocked a backup"
+        [ "$(tar xOzf "$tier/staging-$NOW.tar.gz" "./$seed")" = 'operator seed' ] \
+            || fail "$1 backup discarded a persistent local seed"
+        rm "$STAGING_DIR/$seed"
+        NOW=20261206_200000
+        if cycle --run-backup; then fail "$1 ignored the loss of a local seed"; fi
+    }
+    external_seed_case s3 tmp-parcels.geojson
+    external_seed_case azure pointcloud-probe-city.laz
+
+    cache_loss_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/cache" REMOTE="$REMOTE/cache"
+        local -x STAGING_DIR="$WORKDIR/cache-objects-$BACKUP_S3_ENABLED" NOW=20261206_180000
+        local tier="$BACKUP_DIR/daily" good="$NOW" legacy=20261206_190000
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        local id=00000000-0000-4000-8000-000000000001
+        local dir="export-cache/shared/$id/0123456789abcdef0123/abcdef0123456789abcd"
+        local key="$dir/1796574000-5-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-123456789abc.bin"
+        mkdir -p "$BACKUP_DIR" "$STAGING_DIR/$dir"
+        printf seed > "$STAGING_DIR/$dir/parcels.bin"
+        cycle --run-backup || fail "operator file under export-cache blocked a backup"
+        rm "$STAGING_DIR/$dir/parcels.bin"
+        printf cache > "$STAGING_DIR/$key"
+
+        # Simulate a newer cache-only set without a marker pinning the real seed.
+        echo "$legacy" > "$BACKUP_DIR/.last-good-dump"
+        cp "$tier/${LOSS_DB}_$good.dump" "$tier/${LOSS_DB}_$legacy.dump"
+        cp "$tier/globals-$good.sql" "$tier/globals-$legacy.sql"
+        tar czf "$tier/staging-$legacy.tar.gz" -C "$STAGING_DIR" .
+        NOW=20261213_020000
+        if cycle --run-backup; then fail "cached export hid the loss of a local seed"; fi
+        grep -q 'expected staging files are missing' "$BACKUP_DIR/log" || fail "seed loss was not detected"
+        [ "$(tar xOzf "$tier/staging-$good.tar.gz" "./$dir/parcels.bin")" = seed ] \
+            || fail "a cache-only archive displaced the last local seed"
+
+        touch "$BACKUP_DIR/.allow-empty-staging"
+        mkdir -p "$STAGING_DIR/geolens-tds-abc12_34"
+        touch "$STAGING_DIR/geolens-tds-abc12_34/freetds.conf" \
+            "$STAGING_DIR/.geolens-write-probe-0123456789abcdef0123456789abcdef"
+        NOW=20261213_030000
+        cycle --run-backup || fail "acknowledged cache-only staging failed"
+        [ -e "$BACKUP_DIR/.allow-empty-staging" ] || fail "cached export cleared the acknowledgment"
+        loss_db_sql "CREATE TABLE catalog.story_assets (storage_key text); INSERT INTO catalog.story_assets VALUES ('$key');"
+        NOW=20261213_040000
+        cycle --run-backup || fail "cataloged file under export-cache blocked a backup"
+        [ -s "$tier/staging-$NOW.tar.gz" ] || fail "cataloged file mistaken for a cached export"
+        loss_db_sql 'DROP TABLE catalog.story_assets'
+    }
+    cache_loss_case
+
+    NOW=20261213_020000
+    mkdir -p "$STAGING_DIR/assets"
+    printf 'durable' > "$STAGING_DIR/assets/photo"
+    loss_db_sql "CREATE TABLE catalog.story_assets (storage_key text); INSERT INTO catalog.story_assets VALUES ('assets/photo');"
+    cycle --run-backup || fail "scheduled backup failed"
+    local good="$NOW" store tier marker
+    cp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected"
+    touch -t 202601010001 "$BACKUP_DIR/expected"
+    [ -f "$BACKUP_DIR/.last-success" ] || fail "successful cycle left no freshness marker"
+    touch -t 202601010000 "$BACKUP_DIR/.last-success"
+    if [ "$1" = true ]; then
+        [ -f "$BACKUP_DIR/.last-offsite-success" ] || fail "successful upload left no freshness marker"
+        touch -t 202601010000 "$BACKUP_DIR/.last-offsite-success"
+    fi
+    # Replace the file after the dump closes, before tar sees the mount.
+    export REAL_RESTORE
+    REAL_RESTORE="$(command -v pg_restore)"
+    cat > "$BACKUP_DIR/bin/pg_restore" <<'REPLACE'
+#!/bin/sh
+set -eu
+"$REAL_RESTORE" "$@"
+psql -Xq -v ON_ERROR_STOP=1 -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+    -c "UPDATE catalog.story_assets SET storage_key='assets/new'"
+mv "$STAGING_DIR/assets/photo" "$STAGING_DIR/assets/new"
+REPLACE
+    chmod +x "$BACKUP_DIR/bin/pg_restore"
+    NOW=20261213_090000
+    if cycle --run-backup; then fail "accepted a replacement absent from the dump"; fi
+    [ -f "$STAGING_DIR/assets/new" ] || fail "replacement did not run"
+    grep -q 'lacks 1 referenced file' "$BACKUP_DIR/log" || fail "replacement did not fail on the missing key"
+    rm "$BACKUP_DIR/bin/pg_restore"
+    local stores=("$BACKUP_DIR")
+    if [ "$1" = true ]; then stores+=("$REMOTE/backups"); fi
+    check_partial() {
+        for store in "${stores[@]}"; do
+            for tier in daily weekly; do
+                local dir="$store/$tier"
+                [ ! -e "$dir/staging-$NOW.tar.gz" ] || fail "incomplete archive published as verified"
+                [ "$(tar xOzf "$dir/partial-staging-$NOW.tar.gz" "./$1")" = "$2" ] \
+                    || fail "partial cycle lost recoverable files in $dir"
+            done
+        done
+    }
+    check_partial assets/new durable
+    rm "$STAGING_DIR/assets/new"
+    loss_db_sql 'DROP TABLE catalog.story_assets'
+    NOW=20261213_110000
+    cycle || fail "startup did not reach the scheduler"
+    grep -q 'Initial backup failed' "$BACKUP_DIR/log" || fail "restart accepted empty staging"
+    rmdir "$STAGING_DIR/assets" "$STAGING_DIR"
+    NOW=20261220_020000
+    if cycle --run-backup; then fail "missing volume passed"; fi
+    mkdir -p "$STAGING_DIR"
+    printf 'unrelated' > "$STAGING_DIR/other"
+    loss_db_sql "CREATE TABLE catalog.story_assets (storage_key text); INSERT INTO catalog.story_assets VALUES ('assets/photo');"
+    NOW=20261227_020000
+    if cycle --run-backup; then fail "partial loss passed"; fi
+    cmp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected" || fail "loss moved the catalog marker"
+    check_partial other unrelated
+    # Repeat the failure without a marker, as on a host restored from the bucket.
+    rm "$BACKUP_DIR/.last-good-dump"
+    local partial="$NOW"
+    NOW=20261227_110000
+    cycle || fail "startup after partial loss did not reach the scheduler"
+    grep -q 'Initial backup failed' "$BACKUP_DIR/log" || fail "restart accepted a dangling reference"
+    check_partial other unrelated
+    for store in "${stores[@]}"; do
+        for tier in daily weekly; do
+            [ ! -e "$store/$tier/partial-staging-$partial.tar.gz" ] || fail "expired partial archive survived rotation"
+            pg_restore -f /dev/null "$store/$tier/${LOSS_DB}_$good.dump" || fail "lost the complete dump"
+            grep -q '^CREATE ROLE' "$store/$tier/globals-$good.sql" || fail "lost the globals"
+            [ "$(tar xOzf "$store/$tier/staging-$good.tar.gz" ./assets/photo)" = durable ] || fail "lost the staged file"
+        done
+    done
+    for marker in "$BACKUP_DIR"/.last*success; do
+        [ ! "$marker" -nt "$BACKUP_DIR/expected" ] || fail "loss advanced freshness"
+    done
+    rm "$STAGING_DIR/other"
+    NOW=20261227_120000
+    if STORAGE_PROVIDER=s3 cycle --run-backup; then fail "provider switch hid local history"; fi
+    touch "$BACKUP_DIR/.allow-empty-staging"
+    NOW=20270103_020000
+    if cycle --run-backup; then fail "acknowledgment hid a missing catalog file"; fi
+    NOW=20270103_110000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "acknowledged migration to external storage failed"
+    mkdir -p "$STAGING_DIR/exports"
+    echo scratch > "$STAGING_DIR/exports/temp.csv"
+    NOW=20270103_120000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "transient export blocked an acknowledged move"
+    rm "$STAGING_DIR/exports/temp.csv"
+    NOW=20270103_130000
+    STORAGE_PROVIDER=s3 cycle --run-backup || fail "export cleared the acknowledgment"
+    mkdir -p "$STAGING_DIR/assets"
+    printf 'restored' > "$STAGING_DIR/assets/photo"
+    NOW=20270110_020000
+    cycle --run-backup || fail "restored staging failed"
+    loss_db_sql 'DROP TABLE catalog.story_assets'
+    rm "$STAGING_DIR/assets/photo"
+    NOW=20270110_110000
+    if cycle --run-backup; then fail "old acknowledgment allowed a second loss"; fi
+
+    # When only offsite history survives, allow list, upload and deletion while
+    # denying GET for just the newer archive. No catalog marker protects the old set.
+    uncertain_history() (
+        local artifact source="$BACKUP_DIR/daily" old=20270110_020000 newer=20270111_020000
+        export BACKUP_DIR="$WORKDIR/history-$BACKUP_S3_ENABLED-$1" BACKUP_RETENTION_DAILY=2
+        export REMOTE="$BACKUP_DIR/bucket"
+        local tier="$BACKUP_DIR/daily"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        mkdir -p "$tier"
+        cp "$source/"*"$old".* "$tier/"
+        cp "$tier/${LOSS_DB}_$old.dump" "$tier/${LOSS_DB}_$newer.dump"
+        cp "$tier/globals-$old.sql" "$tier/globals-$newer.sql"
+        local archive="$tier/staging-$newer.tar.gz"
+        echo temporary > "$STAGING_DIR/exports/report"
+        tar czf "$archive" -C "$STAGING_DIR" .
+        rm "$STAGING_DIR/exports/report"
+        if [ "$1" = denied ]; then
+            export DENY_GET="staging-$newer.tar.gz"
+        else
+            # Damage the trailer after an ordinary file header.
+            cp "$archive" "$BACKUP_DIR/intact"
+            cp "$tier/staging-$old.tar.gz" "$archive"
+            python3 -c 'import os, sys; p = sys.argv[1]; os.truncate(p, os.path.getsize(p) - 4)' "$archive"
+        fi
+        for NOW in 20270112_020000 20270113_020000; do
+            if cycle --run-backup; then fail "unreadable $1 history passed"; fi
+        done
+        [ ! -e "$BACKUP_DIR/.last-success" ] || fail "unreadable history advanced freshness"
+        for artifact in "$source/"*"$old".*; do
+            cmp "$artifact" "$tier/${artifact##*/}" || fail "$1 history displaced ${artifact##*/}"
+        done
+        [ -s "$archive" ] || fail "unreadable archive was pruned"
+
+        unset DENY_GET
+        if [ "$1" = corrupt ]; then mv "$BACKUP_DIR/intact" "$archive"; fi
+        NOW=20270114_020000
+        if cycle --run-backup; then fail "missing staging passed after history recovered"; fi
+        [ ! -e "$archive" ] || fail "retention did not resume after history recovered"
+        [ -s "$tier/staging-$old.tar.gz" ] || fail "history recovery displaced the usable set"
+        echo restored > "$STAGING_DIR/assets/photo"
+        NOW=20270115_020000
+        cycle --run-backup || fail "restored staging did not recover"
+        rm "$STAGING_DIR/assets/photo"
+        [ ! -e "$tier/staging-$old.tar.gz" ] || fail "old set stayed pinned after recovery"
+    )
+
+    if [ "$1" = true ]; then
+        uncertain_history denied
+        uncertain_history corrupt
+    else
+        uncertain_history corrupt
+    fi
+)
+
+storage_loss_case false
+storage_loss_case true
+echo "      staging loss OK — local and offsite sets survived a restart and rotation."
 
 echo "=== PASS: backup+restore round-trip verified (bundled + managed modes) ==="
 echo "    bundled DB: records=${SRC_RECORDS}==${DST_RECORDS}, datasets=${SRC_DATASETS}==${DST_DATASETS}"

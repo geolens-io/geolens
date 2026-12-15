@@ -136,6 +136,10 @@ function renderPage(route = '/m/share-token') {
 }
 
 describe('PublicViewerPage', () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.assetRecovery;
+  });
+
   beforeEach(() => {
     viewerMapMock.props = null;
     legendMock.props = null;
@@ -212,6 +216,7 @@ describe('PublicViewerPage', () => {
     } as ReturnType<typeof useSharedMap>);
     renderPage();
     expect(screen.getByRole('main')).toBeInTheDocument();
+    expect(document.documentElement.dataset.assetRecovery).toBeUndefined();
   });
 
   it('wraps the error branch in a main landmark and announces it as an alert', () => {
@@ -222,6 +227,7 @@ describe('PublicViewerPage', () => {
       error: null,
     } as unknown as ReturnType<typeof useSharedMap>);
     renderPage();
+    expect(document.documentElement.dataset.assetRecovery).toBe('ready');
     const main = screen.getByRole('main');
     expect(within(main).getByRole('alert')).toHaveTextContent(/map not found/i);
   });
@@ -390,6 +396,7 @@ describe('PublicViewerPage', () => {
       expect(screen.getByRole('region', { name: 'Dashboard' })).toBeInTheDocument();
       expect(screen.queryByTestId('viewer-map')).not.toBeInTheDocument();
       expect(screen.queryByTestId('layer-legend')).not.toBeInTheDocument();
+      expect(document.documentElement.dataset.assetRecovery).toBe('ready');
       expect(viewerMapMock.props).toBeNull();
       expect(screen.getAllByRole('main')).toHaveLength(1);
     },

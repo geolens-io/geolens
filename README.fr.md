@@ -59,8 +59,9 @@ démonstration peuvent être effacées à tout moment.
 
 ## Démarrage rapide
 
-Il vous faut Git, curl et Docker avec le plugin Compose, avec 8 Go de mémoire disponibles pour
-Docker.
+Il vous faut Git, curl et Docker avec le plugin Compose.
+Prévoyez 8 Go de mémoire pour Docker lors de l’installation. Avant la mise en production,
+[vérifiez la capacité](RUNBOOK.md#sizing-a-deployment) pour vos cartes et vos imports.
 
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
@@ -239,7 +240,7 @@ TypeScript couvrent l’API, et un serveur MCP permet aux agents IA de chercher 
 le catalogue et, avec une clé d’API `map_author`, de créer et styliser des cartes. La [référence de l’API](https://docs.getgeolens.com/guides/api/) et les
 [guides des SDK](https://docs.getgeolens.com/guides/sdk/) les documentent, et la
 [galerie d’exemples](https://geolens-io.github.io/geolens-examples/) propose du code exécutable
-pour MapLibre, Leaflet, OpenLayers, l’ArcGIS Maps SDK, QGIS et DuckDB.
+pour MapLibre, deck.gl, Leaflet, OpenLayers, l’ArcGIS Maps SDK, QGIS, Rasterio et DuckDB.
 
 ## IA facultative
 

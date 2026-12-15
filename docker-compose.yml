@@ -177,7 +177,8 @@ services:
       - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
       - ./scripts/lib/configure-runtime-db-role.sh:/usr/local/bin/configure-runtime-db-role:ro
       - ./db/postgresql.conf:/etc/postgresql/custom.conf:ro
-    # 2g covers shared_buffers (512 MB) plus work_mem headroom.
+    # Each concurrent render can run several sorts alongside shared_buffers.
+    # Check the aggregate render budget in RUNBOOK.md before lowering this cap.
     mem_limit: "${DB_MEM_LIMIT:-2g}"
     # Parallel queries allocate in /dev/shm, and Docker's 64 MB default runs out
     # under concurrent dashboard load. The tmpfs counts toward mem_limit, so keep
@@ -192,7 +193,7 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges=true
-    # initdb chowns the data dir, then gosu drops to postgres; these caps cover only
+    # initdb chowns the data dir, then setpriv drops to postgres; these caps cover only
     # that, and no-new-privileges still allows the drop.
     cap_drop:
       - ALL
@@ -247,7 +248,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: api
+      target: api-dev
     # Root only to fix volume ownership; the entrypoint setprivs to uid 1001.
     user: "0:0"
     init: true
@@ -266,10 +267,16 @@ services:
     volumes:
       - ./.dockerignore:/app/.dockerignore:ro
       - ./.env.example:/app/.env.example:ro
+      - ./.env.test.example:/app/.env.test.example:ro
       - ./.github:/app/.github:ro
+      - ./.gitignore:/app/.gitignore:ro
+      - ./.gitleaks.toml:/app/.gitleaks.toml:ro
+      - ./.pre-commit-config.yaml:/app/.pre-commit-config.yaml:ro
       - ./CHANGELOG.md:/app/CHANGELOG.md:ro
       - ./CODE_OF_CONDUCT.md:/app/CODE_OF_CONDUCT.md:ro
       - ./Dockerfile:/app/Dockerfile:ro
+      - ./EGRESS.md:/app/EGRESS.md:ro
+      - ./Makefile:/app/Makefile:ro
       - ./README.de.md:/app/README.de.md:ro
       - ./README.es.md:/app/README.es.md:ro
       - ./README.fr.md:/app/README.fr.md:ro
@@ -279,7 +286,7 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
       - ./backend:/app/backend:ro
-      - ./backend/tests:/app/tests
+      - ./backend/tests:/app/tests:ro
       - ./cli:/app/cli:ro
       - ./db:/app/db:ro
       - ./deployment:/app/deployment:ro
@@ -289,20 +296,44 @@ services:
       - ./examples:/app/examples:ro
       - ./frontend:/app/frontend:ro
       - ./frontend/src/types/api.ts:/app/frontend/src/types/api.ts:ro
-      # Single files, never all of ./scripts: a directory mount at /app/scripts would
-      # shadow the entrypoints baked from backend/scripts. scripts/lib and
-      # scripts/tests have no baked counterpart.
+      - ./infra/monitoring:/app/infra/monitoring:ro
+      - ./mcp/tests:/app/mcp/tests:ro
+      - ./mcp/uv.lock:/app/mcp/uv.lock:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+      - ./package.json:/app/package.json:ro
+      # CI path checks need the repository's scripts tree on its own.
+      # /app/scripts also holds the image's backend entrypoints, so overlay
+      # only the files and subdirectories the other tests use there.
+      - ./scripts:/app/repo-files/scripts:ro
+      - ./scripts/audit_python.py:/app/scripts/audit_python.py:ro
+      - ./scripts/audit_retention.sh:/app/scripts/audit_retention.sh:ro
+      - ./scripts/backup-entrypoint.sh:/app/scripts/backup-entrypoint.sh:ro
+      - ./scripts/benchmark-shard-capacity.py:/app/scripts/benchmark-shard-capacity.py:ro
+      - ./scripts/check_prod_compose.py:/app/scripts/check_prod_compose.py:ro
+      - ./scripts/check_suppressed_alerts.py:/app/scripts/check_suppressed_alerts.py:ro
+      - ./scripts/check_version_coherence.py:/app/scripts/check_version_coherence.py:ro
+      - ./scripts/ci_backend_shards.py:/app/scripts/ci_backend_shards.py:ro
+      - ./scripts/dev-test.py:/app/scripts/dev-test.py:ro
+      - ./scripts/env-value.sh:/app/scripts/env-value.sh:ro
       - ./scripts/flatten_openapi_defs.py:/app/scripts/flatten_openapi_defs.py:ro
       - ./scripts/init-db.sh:/app/scripts/init-db.sh:ro
+      - ./scripts/init-test-db.sh:/app/scripts/init-test-db.sh:ro
+      - ./scripts/install.sh:/app/scripts/install.sh:ro
       - ./scripts/lib:/app/scripts/lib:ro
+      - ./scripts/minio-setup.sh:/app/scripts/minio-setup.sh:ro
       - ./scripts/prepare-showcase-tiles3d.py:/app/scripts/prepare-showcase-tiles3d.py:ro
+      - ./scripts/release_images.py:/app/scripts/release_images.py:ro
+      - ./scripts/release_tag.py:/app/scripts/release_tag.py:ro
       - ./scripts/restore.sh:/app/scripts/restore.sh:ro
       - ./scripts/seed-showcase.py:/app/scripts/seed-showcase.py:ro
       - ./scripts/seed_showcase_cambridge.py:/app/scripts/seed_showcase_cambridge.py:ro
       - ./scripts/cambridge_trees_webmap.json:/app/scripts/cambridge_trees_webmap.json:ro
       - ./scripts/cambridge_story_assets:/app/scripts/cambridge_story_assets:ro
+      - ./scripts/showcase-121-state.py:/app/scripts/showcase-121-state.py:ro
       - ./scripts/tests:/app/scripts/tests:ro
       - ./sdks:/app/sdks:ro
+      # /app/tests already holds the backend test suite.
+      - ./tests/load/tasks/search.py:/app/repo-files/tests/load/tasks/search.py:ro
       # api, worker and titiler must see the same files at the fixed /app/staging.
       # Change all three mounts, the migrate tmpfs and the Settings default together.
       - upload_staging:/app/staging
@@ -354,7 +385,7 @@ services:
       LOGIN_RATE_LIMIT: "${LOGIN_RATE_LIMIT:-5}"
       ALLOWED_EMAIL_DOMAINS:
       TILE_POOL_MIN_SIZE: "${TILE_POOL_MIN_SIZE:-2}"
-      TILE_POOL_MAX_SIZE: "${TILE_POOL_MAX_SIZE:-10}"
+      TILE_POOL_MAX_SIZE:
       RASTER_TIMEOUT_SLOT_GRACE_SECONDS: "${RASTER_TIMEOUT_SLOT_GRACE_SECONDS:-5}"
       ENV_ONLY_CONFIG: "${ENV_ONLY_CONFIG:-false}"
       CORS_ALLOWED_ORIGINS:
@@ -458,7 +489,7 @@ services:
     # Held at 2.x without contract testing. Upstream ships security fixes as plain
     # bugfix releases with no advisory, so only a deliberate bump is a control. The
     # rasterio wheel, not this tag, pins GDAL (3.12.4 on 2.4.0).
-    image: ghcr.io/developmentseed/titiler:2.5.1
+    image: ghcr.io/developmentseed/titiler:2.5.1@sha256:c71447aad4d9fe3ad3917863c840f619cf70ca0fc9df9307a59e1989807fa576
     init: true
     restart: unless-stopped
     stop_grace_period: 15s
@@ -501,7 +532,7 @@ services:
         # Past this many connections or running requests a worker answers a bare 503
         # and the proxy sheds it as 429. Default: the raster slots of all API processes split
         # across TiTiler workers (rounded up) plus 2 of headroom per worker.
-        limit="$${TITILER_LIMIT_CONCURRENCY:-$$(( ($${TILE_POOL_MAX_SIZE:-10} * $${UVICORN_WORKERS:-1} + $${TITILER_WORKERS:-1} - 1) / $${TITILER_WORKERS:-1} + 2 ))}"
+        limit="$${TITILER_LIMIT_CONCURRENCY:-$$(( ($${TILE_POOL_MAX_SIZE:-4} * $${UVICORN_WORKERS:-1} + $${TITILER_WORKERS:-1} - 1) / $${TITILER_WORKERS:-1} + 2 ))}"
         exec uvicorn titiler.application.main:app --host 0.0.0.0 --port 8000 --workers $${TITILER_WORKERS:-1} --limit-concurrency "$$limit"
     environment:
       # Inputs for the AWS endpoint derivation in the command.
@@ -514,7 +545,7 @@ services:
       TITILER_WORKERS: "${TITILER_WORKERS:-1}"
       TITILER_LIMIT_CONCURRENCY: "${TITILER_LIMIT_CONCURRENCY:-}"
       # Sizes the default concurrency cap to the API's raster render slots.
-      TILE_POOL_MAX_SIZE: "${TILE_POOL_MAX_SIZE:-10}"
+      TILE_POOL_MAX_SIZE:
       UVICORN_WORKERS: "${UVICORN_WORKERS:-1}"
       # No glibc arena cap: measured, MALLOC_ARENA_MAX=2 grows TiTiler's RSS faster.
       # Size TITILER_MEM_LIMIT for the catalog.
@@ -624,6 +655,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-geolens}
       POSTGRES_HOST: db
+      STORAGE_PROVIDER: "${STORAGE_PROVIDER:-local}"
       BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-0 2 * * *}
       BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-7}
       BACKUP_RETENTION_WEEKLY: ${BACKUP_RETENTION_WEEKLY:-4}
@@ -744,7 +776,7 @@ services:
       start_period: 5s
 
   valkey:
-    image: valkey/valkey:9.2.0-alpine
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     profiles: ["cloud-dev"]
     # cap_drop ALL breaks the entrypoint's setpriv; a non-root user skips it.
     user: "valkey"

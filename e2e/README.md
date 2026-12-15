@@ -8,13 +8,31 @@ React source (`frontend/src/**/__tests__/`, Vitest).
 
 ## Running
 
-```bash
-npm ci                   # install Playwright (from the repo root)
-npx playwright install   # one-time browser download
-make dev                 # bring up the stack the specs run against
+Install Git, Make, Bash, Docker with Compose v2, Python 3.9+ and Node.js 22
+with npm. From the repository root in a fresh clone, run the following commands.
 
-npm run e2e              # all specs
-npm run e2e:smoke        # the smoke subset (core + builder + fixtures)
+```bash
+make dev-init                  # generate credentials and start the dev stack
+npm ci
+npx playwright install chromium
+make check-stack               # verify the checkout, mounts and published ports
+make smoke                     # core smoke group
+make e2e                       # full default suite
+```
+
+Both test commands repeat the stack check and read the admin credentials
+from the selected stack’s `.env`. In a linked worktree, verify the target
+first, then use `E2E_ALLOW_WORKTREE=1 make smoke` or `E2E_ALLOW_WORKTREE=1 make e2e`.
+See the [contributor guide](../.github/CONTRIBUTING.md#running-tests) for
+Linux browser dependencies, shared stacks and audit fixtures.
+
+If you supply `E2E_BASE_URL`, `GEOLENS_ADMIN_USERNAME` and
+`GEOLENS_ADMIN_PASSWORD` through your environment, you can run Playwright
+directly. These commands skip the Compose checks and keep the worktree guard.
+
+```bash
+npm run e2e              # all specs in the default config
+npm run e2e:smoke        # core + builder + fixtures
 ```
 
 ## Configs

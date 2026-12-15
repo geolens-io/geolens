@@ -478,6 +478,67 @@ def test_quantile_classes_use_the_server_quantiles():
     assert _patched_layer(stack)["style_config"]["breaks"] == [2.5, 7.25, 19.0, 44.0]
 
 
+def test_tied_quantiles_explain_the_saved_class_count():
+    stats = {"min": 0, "max": 1, "count": 10, "quantiles": [0, 0, 0, 0]}
+    stack = Stack(_layer_routes(stats={"density": stats}))
+
+    summary = stack.api().add_layer(
+        MAP, DS, style={"type": "classes", "column": "density", "method": "quantile"}
+    )["style"]
+
+    config = _patched_layer(stack)["style_config"]
+    assert summary["requested_count"] == 5
+    assert summary["effective_count"] == config["classCount"] == 2
+    assert summary["breaks"] == config["breaks"] == [0]
+    assert summary["reduction_reason"] == "Some class boundaries have the same value."
+
+
+@pytest.mark.parametrize("count", range(3, 10))
+@pytest.mark.parametrize("sample", ["varied", "tied", "constant", "older", "sparse"])
+def test_jenks_reports_the_classes_it_saves(count, sample):
+    n = max(count, 5)
+    stats = {"min": 0, "max": n, "count": 100, "quantiles": list(range(1, n))}
+    expected = count
+    if sample == "older":
+        stats.update(max=5, quantiles=[1, 2, 3, 4])
+        expected = min(count, 6)
+    elif sample == "tied":
+        stats.update(max=2, quantiles=[0, 0, 1, 1, 2])
+        expected = 3
+    elif sample == "constant":
+        stats.update(max=0, quantiles=[0] * (n - 1))
+    elif sample == "sparse":
+        stats.update(count=2)
+        expected = 2
+    stack = Stack(_layer_routes(stats={"population": stats}))
+    style = {
+        "type": "classes",
+        "column": "population",
+        "method": "jenks",
+        "count": count,
+    }
+    if sample == "constant":
+        with pytest.raises(ValueError, match="too little spread"):
+            stack.api().add_layer(MAP, DS, style=style)
+        assert not stack.writes()
+        return
+
+    summary = stack.api().add_layer(MAP, DS, style=style)["style"]
+    stats_call = next(r for r in stack.requests if r.url.path.endswith("/stats/"))
+    assert stats_call.url.params["class_count"] == str(n)
+    config = _patched_layer(stack)["style_config"]
+    assert summary["requested_count"] == count
+    assert summary["effective_count"] == config["classCount"] == expected
+    assert "quantile" in summary["estimate"]
+    if expected < count:
+        assert summary["reduction_reason"]
+    assert summary["colors"] == config["colors"]
+    assert len(summary["colors"]) == expected
+    assert summary["breaks"] == config["breaks"] == sorted(set(config["breaks"]))
+    assert len(config["breaks"]) == expected - 1
+    assert stats["min"] < config["breaks"][0] <= config["breaks"][-1] <= stats["max"]
+
+
 def test_manual_breaks_need_no_column_stats():
     stack = Stack(_layer_routes())
 

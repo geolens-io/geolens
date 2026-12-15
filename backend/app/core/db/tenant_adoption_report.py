@@ -461,8 +461,8 @@ def _format_tenants(report: AdoptionReport) -> list[str]:
             f"{after.unsafe_statistics} statistics object(s) not owned by the writer",
             f"{after.foreign_grantors} privilege(s) granted by a third party",
             f"{after.relations_not_owned_by_writer} not owned by the writer",
-            f"{after.relations_without_reader_select} without reader SELECT",
-            f"{after.relations_with_unsafe_acl} with an ACL beyond reader SELECT",
+            f"{after.relations_without_reader_select} without required table SELECT",
+            f"{after.relations_with_unsafe_acl} with unsafe relation grants",
         ]
         if after.unexpected_default_acls:
             detail.append(

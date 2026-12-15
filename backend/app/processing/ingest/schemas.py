@@ -916,11 +916,14 @@ class FanOutLayerResult(BaseModel):
         description="ID of the new Dataset record created for this layer. Null on failure.",
     )
     status: Literal["queued", "failed"] = Field(
-        description="'queued' if the task was dispatched; 'failed' if an error occurred."
+        description="'queued' for a job to poll, 'failed' if the layer could not be queued."
     )
     error: str | None = Field(
         default=None,
-        description="User-safe error description when status='failed'. Never contains internal file paths.",
+        description=(
+            "A safe error description on failure, or dispatch_unconfirmed when "
+            "the queue outcome is unknown. Poll new_job_id before retrying."
+        ),
     )
 
 

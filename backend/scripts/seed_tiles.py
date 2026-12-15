@@ -134,6 +134,7 @@ _DATASET_QUERY = """
         d.table_name,
         d.column_info,
         d.tile_cache_ttl,
+        d.feature_count,
         d.tile_columns,
         d.publication_version,
         d.tile_cache_version,
@@ -171,6 +172,8 @@ async def _seed_dataset(
     all_tiles,
     concurrency: int,
     dry_run: bool,
+    feature_count: int | None = None,
+    bounds: list[float] | None = None,
 ) -> tuple[int, int]:
     """Seed all tiles for a single dataset.
 
@@ -236,6 +239,8 @@ async def _seed_dataset(
                         x,
                         y,
                         columns,
+                        feature_count=feature_count,
+                        bounds=bounds,
                         tile_columns=tile_columns,
                         additional_columns=additional_columns,
                         conn=conn,
@@ -347,8 +352,11 @@ async def main() -> None:
     args = parser.parse_args()
 
     from app.core.config import settings
+    from app.core.db import async_session
+    from app.processing.tiles.cache_key import effective_tile_ttl
     from app.core.tenancy import is_multi_tenant
     from app.processing.tiles.pool import close_tile_pool, init_tile_pool
+    from app.platform.cache.provider import shared_cache_prefix
     from app.platform.cache.tile_cache import TileCacheProvider
 
     if is_multi_tenant():
@@ -370,7 +378,9 @@ async def main() -> None:
     print("Initializing tile pool...")
     pool = await init_tile_pool()
 
-    cache = TileCacheProvider(url=settings.redis_url)
+    cache = TileCacheProvider(
+        url=settings.redis_url, prefix=await shared_cache_prefix()
+    )
     print("Redis cache ready.")
 
     # Query datasets
@@ -409,7 +419,11 @@ async def main() -> None:
         else:
             columns = column_info or []
 
-        cache_ttl = row["tile_cache_ttl"] or settings.tile_cache_ttl
+        async with async_session() as db:
+            cache_ttl = await effective_tile_ttl(db, row["tile_cache_ttl"])
+        if cache_ttl <= 0:
+            print(f"  Skipping {table_name}: tile caching disabled")
+            continue
 
         # Read the extent in spec form (west > east when it crosses
         # the antimeridian) so a Pacific dataset seeds its two lobes instead
@@ -439,6 +453,8 @@ async def main() -> None:
             publication_version=row["publication_version"] or 0,
             tile_cache_version=row["tile_cache_version"] or 1,
             columns=columns,
+            feature_count=row["feature_count"],
+            bounds=bbox,
             tile_columns=row["tile_columns"],
             cache_ttl=cache_ttl,
             all_tiles=all_tiles,

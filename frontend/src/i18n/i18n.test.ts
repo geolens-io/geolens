@@ -40,13 +40,48 @@ describe('changeAppLanguage (English-initial session)', () => {
     window.localStorage.removeItem('i18nextLng');
   });
 
-  it('loads and applies a locale switched to for the first time', async () => {
+  async function loadFreshI18n() {
     window.localStorage.removeItem('i18nextLng');
     const standalone = i18next.createInstance();
     vi.doMock('i18next', () => ({ default: standalone }));
     vi.resetModules();
 
-    const fresh = await import('./i18n');
+    return import('./i18n');
+  }
+
+  it('falls back without overwriting a requested language and can retry it', async () => {
+    vi.doMock('./locales/fr/common.json', () => { throw new Error('offline'); });
+    const fresh = await loadFreshI18n();
+    localStorage.setItem('i18nextLng', 'fr');
+    try {
+      await fresh.initializeI18n();
+    } finally {
+      vi.doUnmock('./locales/fr/common.json');
+    }
+    expect(fresh.default.t('common:save')).toBe('Save');
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('i18nextLng')).toBe('fr');
+    await fresh.changeAppLanguage('fr');
+    expect(fresh.default.t('common:save')).toBe('Enregistrer');
+    expect(document.documentElement.lang).toBe('fr');
+  });
+
+  it('keeps the core namespaces reserved even for unloaded locales', async () => {
+    const fresh = await loadFreshI18n();
+    await expect(fresh.initializeI18n({ zh: { common: { title: 'Notes' } } }))
+      .rejects.toThrow('own namespace');
+  });
+
+  it('loads core translations alongside an extra namespace on a later language switch', async () => {
+    const fresh = await loadFreshI18n();
+    await fresh.initializeI18n({ zh: { notes: { title: '笔记' } } });
+    await fresh.changeAppLanguage('zh');
+    expect(fresh.default.t('notes:title')).toBe('笔记');
+    expect(fresh.default.t('common:save')).toBe('保存');
+  });
+
+  it('loads and applies a locale switched to for the first time', async () => {
+    const fresh = await loadFreshI18n();
     await fresh.initializeI18n();
     expect(fresh.default.language).toBe('en');
     expect(fresh.default.t('common:save')).toBe('Save');

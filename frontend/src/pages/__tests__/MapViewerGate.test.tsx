@@ -1,5 +1,9 @@
-import { render, screen } from '@/test/test-utils';
-import { Route, Routes } from 'react-router';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { act, fireEvent, render, screen } from '@/test/test-utils';
+import { render as renderRouter } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryRouter, RouterProvider, Route, Routes } from 'react-router';
 import { MapViewerGate } from '../MapViewerGate';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMapAccess } from '@/hooks/use-maps';
@@ -7,12 +11,29 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 import { ApiError } from '@/api/client';
 import type { UserResponse } from '@/types/api';
 
+const saveDraft = vi.fn();
+
 // Mimics the real MapBuilderPage: it owns a more specific title once it
 // mounts (there, from the map's own name once loaded).
 vi.mock('../MapBuilderPage', () => ({
-  MapBuilderPage: () => {
+  MapBuilderPage: ({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) => {
     useDocumentTitle('Cached Map Title');
-    return <div data-testid="builder-page" />;
+    const [title, setTitle] = useState('');
+    const [visible, setVisible] = useState(true);
+    useEffect(() => onDirtyChange?.(!!title || !visible), [title, visible, onDirtyChange]);
+    useEffect(() => {
+      function save(e: KeyboardEvent) {
+        if (e.ctrlKey && e.key === 's') saveDraft(title, visible);
+      }
+      window.addEventListener('keydown', save);
+      return () => window.removeEventListener('keydown', save);
+    }, [title, visible]);
+    return (
+      <div data-testid="builder-page">
+        <input aria-label="Map name" value={title} onChange={(e) => setTitle(e.target.value)} />
+        {createPortal(<button onClick={() => setVisible(!visible)}>Toggle layer</button>, document.body)}
+      </div>
+    );
   },
 }));
 
@@ -240,6 +261,108 @@ describe('MapViewerGate', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  async function editedMap() {
+    useAuthStore.setState({ token: 'token', user: mockUser({ roles: ['editor'] }) });
+    const refetch = vi.fn();
+    function access(status?: number) {
+      mockedUseMapAccess.mockReturnValue({
+        data: { can_view: true, can_edit: true },
+        isLoading: false,
+        isError: !!status,
+        error: status ? new ApiError('Failed', status) : null,
+        refetch,
+      } as never);
+    }
+    access();
+    const router = createMemoryRouter([
+      { path: '/maps/:id', element: <MapViewerGate /> },
+      { path: '/away', element: <p>Left the map</p> },
+    ], { initialEntries: ['/maps/map-1'] });
+    renderRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Unsaved title' } });
+    fireEvent.click(screen.getByText('Toggle layer'));
+    return {
+      refetch,
+      router,
+      check(status?: number) {
+        access(status);
+        act(() => useAuthStore.setState((state) => ({ user: state.user && { ...state.user } })));
+      },
+    };
+  }
+
+  it('warns before unloading or navigating away from an inaccessible draft without revealing it', async () => {
+    const { check, router } = await editedMap();
+    check(500);
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    await act(() => router.navigate('/away'));
+    const warning = await screen.findByRole('alertdialog');
+    expect(warning).toHaveTextContent('Unsaved changes');
+    expect(warning).not.toHaveTextContent('Unsaved title');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await act(() => router.navigate('/away'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+    expect(await screen.findByText('Left the map')).toBeVisible();
+  });
+
+  it('hides the draft and disables shortcuts until a failed access check succeeds', async () => {
+    const { check, refetch } = await editedMap();
+    check(500);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Toggle layer' })).toBeNull();
+    expect(document.title).toBe('Map - GeoLens');
+    fireEvent.keyDown(window, { ctrlKey: true, key: 's' });
+    expect(saveDraft).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(refetch).toHaveBeenCalledOnce();
+    check();
+    expect(await screen.findByRole('textbox')).toHaveValue('Unsaved title');
+    fireEvent.keyDown(window, { ctrlKey: true, key: 's' });
+    expect(saveDraft).toHaveBeenCalledWith('Unsaved title', false);
+  });
+
+  it.each([401, 403, 404])('drops the draft on a %s even with cached edit rights', async (status) => {
+    const { check } = await editedMap();
+    check(500);
+    check(status);
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
+    expect(screen.queryByTestId('builder-page')).toBeNull();
+    check();
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+  });
+
+  it('discards an editor’s draft when the signed-in account changes', async () => {
+    const { check } = await editedMap();
+    check(500);
+    act(() => useAuthStore.setState({ user: mockUser({ id: 'other' }) }));
+    check();
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Private' } });
+    act(() => useAuthStore.setState({ user: mockUser() }));
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+  });
+
+  it('ends a hidden draft on logout, even if the same user signs back in', async () => {
+    const { check } = await editedMap();
+    check(500);
+    act(() => useAuthStore.setState({ token: null, user: null }));
+    expect(screen.queryByTestId('builder-page')).toBeNull();
+    act(() => useAuthStore.setState({ token: 'token', user: mockUser({ roles: ['editor'] }) }));
+    check();
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+  });
+
   it('keeps the retry prompt when the access check fails with a 500', () => {
     mockedUseMapAccess.mockReturnValue({
       data: undefined,
@@ -261,22 +384,20 @@ describe('MapViewerGate', () => {
     expect(screen.queryByTestId('public-map-page')).not.toBeInTheDocument();
   });
 
-  describe('optimistic builder-chunk warmup (#1778)', () => {
-    // The dynamic import() this fix adds is cached process-wide by
-    // Vitest/Node's ESM module registry once any test in this file resolves
-    // it (e.g. "loads the builder for editor users" above), so a later
-    // test's own import() call would silently hit that cache and never
-    // re-invoke the mock factory — making call-count assertions order
-    // dependent and unreliable here. The property under test is really a
-    // source-shape one (an effect fires the import independently of the
-    // Suspense render path, gated on the optimistic-editor condition), so
-    // pin it against the source instead of racing the module cache.
-    it('fires the import from a useEffect gated on hasToken && editorFallback, not from the Suspense render branch', async () => {
-      const { readFileSync } = await import('node:fs');
-      const { resolve } = await import('node:path');
-      const source = readFileSync(resolve(__dirname, '../MapViewerGate.tsx'), 'utf-8');
-
-      expect(source).toMatch(/useEffect\(\(\)\s*=>\s*\{[^}]*hasToken\s*&&\s*editorFallback[^}]*import\(['"]\.\/MapBuilderPage['"]\)/s);
-    });
+  it('starts the builder download while access is pending only for editors outside preview', async () => {
+    const assets = await import('@/lib/map-route-assets');
+    const download = vi.spyOn(assets, 'loadBuilderPage');
+    mockedUseMapAccess.mockReturnValue({ isLoading: true } as never);
+    try {
+      for (const [role, suffix] of [['viewer', ''], ['editor', '?preview=viewer'], ['editor', '']] as const) {
+        useAuthStore.setState({ token: 'session', user: mockUser({ roles: [role] }) });
+        const { unmount } = renderRoute('/maps/map-1' + suffix);
+        expect(screen.getByRole('status')).toBeInTheDocument();
+        expect(download).toHaveBeenCalledTimes(role === 'editor' && !suffix ? 1 : 0);
+        unmount();
+      }
+    } finally {
+      download.mockRestore();
+    }
   });
 });

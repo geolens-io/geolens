@@ -2,7 +2,8 @@
   "button": {
     "tooltip": "Ein Problem melden",
     "aria": "Ein Problem melden",
-    "ariaWithCount": "Ein Problem melden ({{count}} Fehler erkannt)"
+    "errors_one": "{{count}} Fehler erkannt",
+    "errors_other": "{{count}} Fehler erkannt"
   },
   "title": "Ein Problem melden",
   "description": "Sagen Sie uns, was schiefgelaufen ist — die technischen Details fügen wir für Sie hinzu.",

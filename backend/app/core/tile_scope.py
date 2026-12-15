@@ -65,6 +65,21 @@ def split_embed_binding(scope: str) -> tuple[str, tuple[uuid.UUID, str] | None]:
     return scope, None
 
 
+def tile_scope_publication_hint(resource: str, scope: str | None) -> int:
+    """Return an untrusted refresh hint for this resource, never proof of access.
+
+    Map clients can send the signed scope without the separate ``pv`` parameter.
+    """
+    if not scope:
+        return 0
+    base, _ = split_embed_binding(scope)
+    raw = base.rpartition(":p")[2]
+    if not (0 < len(raw) <= 10 and raw.isascii() and raw.isdigit()):
+        return 0
+    version = int(raw)
+    return version if base == tile_signature_scope(resource, version) else 0
+
+
 TILE_PUBLICATION_VERSION_PARAM = "pv"
 
 
@@ -96,6 +111,25 @@ def tile_template_query(
     return "?" + urlencode(
         tile_template_params(tile_cache_version, publication_version)
     )
+
+
+def raster_tile_template(dataset_id: uuid.UUID | str) -> str:
+    """The unversioned XYZ template for a raster dataset."""
+    return f"/raster-tiles/{dataset_id}/tiles/{{z}}/{{x}}/{{y}}.png"
+
+
+def versioned_raster_tile_template(
+    dataset_id: uuid.UUID | str,
+    tile_cache_version: int | None,
+    publication_version: int | None,
+    signature: dict[str, str | int] | None = None,
+) -> str:
+    """The raster XYZ template with cache versions and optional signature."""
+    params = {
+        **(signature or {}),
+        **tile_template_params(tile_cache_version, publication_version),
+    }
+    return f"{raster_tile_template(dataset_id)}?{urlencode(params)}"
 
 
 def _vector_tile_params(

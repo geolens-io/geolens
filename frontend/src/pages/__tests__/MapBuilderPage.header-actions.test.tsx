@@ -1,5 +1,6 @@
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
+import { Activity, type ReactNode } from 'react';
+import { usePluginStore } from '@/stores/map-plugin-store';
 import { useParams } from 'react-router';
 import { toast } from 'sonner';
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
@@ -381,6 +382,15 @@ describe('MapBuilderPage header actions', () => {
     rerender(<MapBuilderPage />);
 
     expect(mockSavedFieldsRef.current.plugins).toEqual(['legend']);
+  });
+
+  it('keeps an unsaved plugin toggle when the access gate restores the builder', () => {
+    const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><MapBuilderPage /></Activity>;
+    const { rerender } = render(page('visible'), { route: '/maps/map-1' });
+    act(() => usePluginStore.getState().open('legend'));
+    rerender(page('hidden'));
+    rerender(page('visible'));
+    expect(usePluginStore.getState().activePlugins.has('legend')).toBe(true);
   });
 
   it('titles a map-detail 404 as not found even when the map is cached', () => {

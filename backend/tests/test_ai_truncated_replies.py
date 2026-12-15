@@ -208,7 +208,49 @@ async def test_a_streamed_xml_call_in_a_truncated_round_never_runs(
     executed, out = await _stream(monkeypatch, style, events(f"Querying. {spelling}"))
 
     assert executed == []
-    assert out[-1]["type"] == "done"
+    assert out[-1] == {"type": "done", "explanation": "Querying."}
+    assert all(e.get("text", "") in ("", "Querying.") for e in out)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "<function=",
+        "<tool_call>",
+        "<tool-call>",
+        "<|TOOL_CALL|>",
+        "<tool_call|>",
+        "<tool-call|>",
+        "<|tool_call>",
+        "<|tool-call>",
+    ],
+)
+async def test_truncated_tool_marker_stays_out_of_both_text_events(monkeypatch, marker):
+    prose = "Area < 2 and height <limit."
+    for end in range(1, len(marker)):
+        chunks = _chat_chunks(prose + " " + marker[:end], "length")
+        executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+        assert executed == []
+        assert [e["text"] for e in out if e["type"] == "token"] == [prose]
+        assert out[-1] == {"type": "done", "explanation": prose}
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"), [("Area < 2", "length"), ("Use the symbol <", "stop")]
+)
+async def test_ordinary_less_than_survives_in_chat(monkeypatch, text, reason):
+    _, out = await _stream(monkeypatch, "chat_completions", _chat_chunks(text, reason))
+    assert out[0] == {"type": "token", "text": text}
+    assert out[-1] == {"type": "done", "explanation": text}
+
+
+async def test_xml_cut_off_inside_a_parameter_stays_out_of_chat(monkeypatch):
+    chunks = _chat_chunks("Querying. <tool_call><fun", None)
+    chunks += _chat_chunks("ction=query_data><parameter=question>how many", "length")
+    executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+    assert executed == []
+    assert [e["text"] for e in out if e["type"] == "token"] == ["Querying."]
+    assert out[-1] == {"type": "done", "explanation": "Querying."}
 
 
 @pytest.mark.parametrize(
@@ -488,3 +530,40 @@ async def test_sql_generation_refuses_a_truncated_claude_query(_claude, monkeypa
     sql = await sql_generator.generate_sql(SimpleNamespace(), "how many?", "-- ddl")
 
     assert sql.startswith("-- ERROR:")
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            '<tool_call>{"name":"query_data","arguments":{"question":"how many parks?"}}</tool_call>Done.',
+            "Before. Done.",
+        ),
+        ('<|tool_call|>{"args":3}<|/tool_call|>Done.', "Before. Done."),
+        ("<tool-call><fun", "Before."),
+        ("<tool_call><func", "Before."),
+        ("<tool_call>secret", "Before."),
+    ],
+)
+async def test_wrapped_tool_content_is_never_visible(monkeypatch, payload, expected):
+    chunks = _chat_chunks("Before. " + payload, "stop")
+    executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+    assert executed == []
+    assert [e["text"] for e in out if e["type"] == "token"] == [expected]
+    assert out[-1] == {"type": "done", "explanation": expected}
+
+
+@pytest.mark.parametrize(
+    ("opening", "literal", "closing"),
+    [("", "<tool_call>", ""), ("<tool_call>", "</tool_call>", "private</tool_call>")],
+)
+async def test_tool_arguments_do_not_change_visible_wrappers(
+    monkeypatch, opening, literal, closing
+):
+    question = f"What does {literal} mean?"
+    function = _FUNCTION.replace("how many parks", question)
+    chunks = _chat_chunks(f"Before. {opening}{function}{closing}Done.", "stop")
+    executed, out = await _stream(monkeypatch, "chat_completions", chunks)
+    assert executed == [("query_data", {"question": question})]
+    assert [e["text"] for e in out if e["type"] == "token"] == ["Before. Done."]
+    assert out[-1] == {"type": "done", "explanation": "Before. Done."}

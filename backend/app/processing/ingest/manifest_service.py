@@ -56,7 +56,6 @@ from app.platform.jobs.models import (
 )
 from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
-    KEY_NOT_WRITABLE,
     ManifestEntryRefused,
     attach_unchanged_entry,
     raster_not_replaced_message,
@@ -70,16 +69,13 @@ from app.processing.ingest.manifest_dataset_fields import (
 from app.processing.ingest.manifest_links import describe_results
 from app.processing.ingest.manifest_maps import OTHER_REFUSAL, run_manifest_maps
 from app.processing.ingest.manifest_publication import (
-    changes_only_sharing,
     decide_publication,
-    intent_required_message,
     is_version_2,
     entry_job_metadata,
     judge_update,
     in_flight_job_matches,
     refusing_a_gone_replacement,
     held_job_matches,
-    accepted_run_retried,
     settle_accepted_retry,
 )
 from app.processing.ingest.manifest_reservation import (
@@ -94,6 +90,11 @@ from app.processing.ingest.manifest_reservation import (
     staged_source_is_referenced,
 )
 from app.processing.ingest.publication import WriteAccessRevoked
+from app.processing.ingest.manifest_settlement import (
+    MANIFEST_KEY_NOT_OWNED as MANIFEST_KEY_NOT_OWNED,
+    classify_entry,
+    key_not_owned,
+)
 from app.processing.ingest.manifest_sharing_update import (
     DataChangedDuringPublish,
     needs_import,
@@ -116,7 +117,6 @@ from app.processing.ingest.manifest_sources import (
     prepare_manifest_source,
     publication_to_catalog_fields,
     refuse_used_upload,
-    repeated_entry,
     skip_complete_message,
     _validate_existing_dataset_update,
 )
@@ -577,31 +577,6 @@ async def _admit_staged_source(
     return _StagedManifestSource(file_path=file_path, incoming_bytes=incoming_bytes)
 
 
-# One wording for every refusal of a key the caller doesn't own, so the answer
-# never says whether the key's dataset is visible to the caller.
-MANIFEST_KEY_NOT_OWNED = (
-    "This manifest key belongs to a dataset or apply you don't own. "
-    "Use a different key, or have the dataset transferred to you first."
-)
-
-
-def _key_not_owned() -> ManifestEntryRefused:
-    """A050 with the one wording every not-owned refusal shares."""
-    return ManifestEntryRefused(
-        [
-            ManifestMessage(
-                code=KEY_NOT_WRITABLE,
-                severity="error",
-                message=MANIFEST_KEY_NOT_OWNED,
-                fix=(
-                    "Publish as new with a new key, or ask an admin to transfer "
-                    "the dataset to you."
-                ),
-            )
-        ]
-    )
-
-
 async def _admit_key_dataset(db: AsyncSession, dataset: Any, user: Identity) -> None:
     """Admit the caller to the dataset a manifest key already names.
 
@@ -617,13 +592,13 @@ async def _admit_key_dataset(db: AsyncSession, dataset: Any, user: Identity) -> 
     try:
         await db.refresh(dataset.record, attribute_names=["created_by"])
     except InvalidRequestError as exc:
-        raise _key_not_owned() from exc
+        raise key_not_owned() from exc
     if dataset.record.created_by != user.id:
-        raise _key_not_owned()
+        raise key_not_owned()
     try:
         await check_dataset_write_access(db, dataset, dataset.id, user)
     except HTTPException as exc:
-        raise _key_not_owned() from exc
+        raise key_not_owned() from exc
 
 
 def _skip_result_for_in_flight(
@@ -699,44 +674,17 @@ async def _classify_dataset(
         await expire_stale_manifest_reservations(db, entry.key)
 
     in_flight = await latest_in_flight_manifest_job(db, entry.key)
-    if in_flight is not None:
-        repeated = repeated_entry(entry, fingerprint, in_flight.user_metadata or {})
-        # One refusal either way, so only the submitter of the run an accept
-        # queued learns whether an entry matches someone else's job.
-        if in_flight.created_by != user.id:
-            if repeated is None or not accepted_run_retried(user, fields, in_flight):
-                raise _key_not_owned()
-            classification = "skip_accepted"
-        elif repeated is not None:
-            classification = "skip_in_flight"
-        else:
-            raise ManifestSourceError(
-                "Manifest dataset key already has an in-flight apply"
-            )
-        # An entry without an intent is answered as the run it repeats.
-        entry.publication = repeated.publication
-        return classification, prepared, in_flight, None, fingerprint
-
-    completed = await _latest_completed_manifest_job(db, entry.key)
-    if completed is not None:
-        completed_job, existing_dataset = completed
-        if repeated_entry(entry, fingerprint, completed_job.user_metadata or {}):
-            return (
-                "skip_complete",
-                prepared,
-                completed_job,
-                existing_dataset,
-                fingerprint,
-            )
-        if fields is not None and changes_only_sharing(
-            entry, completed_job.user_metadata or {}
-        ):
-            return "share", prepared, completed_job, existing_dataset, fingerprint
-        return "update", prepared, completed_job, existing_dataset, fingerprint
-
-    if entry.publication is None:
-        raise ManifestEntryRefused([intent_required_message(entry)])
-    return "create", prepared, None, None, fingerprint
+    completed = (
+        await _latest_completed_manifest_job(db, entry.key)
+        if in_flight is None
+        else None
+    )
+    job, existing = completed if completed else (in_flight, None)
+    action, publication = classify_entry(
+        entry, fingerprint, user, fields, job, in_flight=in_flight is not None
+    )
+    entry.publication = publication
+    return action, prepared, job, existing, fingerprint
 
 
 async def _admit_refresh_run(
@@ -780,7 +728,7 @@ async def _admit_refresh_run(
     await db.refresh(dataset, attribute_names=["source_format"])
     await db.refresh(dataset.record, attribute_names=["created_by"])
     if dataset.record.created_by != user.id:
-        raise _key_not_owned()
+        raise key_not_owned()
     try:
         _refuse_publish_key_irreversible_replace(db, dataset)
     except HTTPException as exc:
@@ -804,7 +752,7 @@ async def _lock_rows_to_share(db: AsyncSession, dataset: Any, user: Identity) ->
         raise WriteAccessRevoked from exc
     await db.refresh(dataset.record, attribute_names=["created_by"])
     if dataset.record.created_by != user.id:
-        raise _key_not_owned()
+        raise key_not_owned()
 
 
 async def _fail_unqueued_job(job: IngestJob, exc: BaseException) -> None:
@@ -1378,7 +1326,7 @@ async def _answer_completed(
     data again. None when it must be queued as an update instead
     (``needs_import``)."""
     if existing_dataset is None:
-        raise _key_not_owned()
+        raise key_not_owned()
     await _admit_key_dataset(db, existing_dataset, user)
     if sharing_only and fields is not None:
         try:
@@ -1406,7 +1354,7 @@ async def _answer_completed(
             )
         except InvalidRequestError as exc:
             # Deleted since it was looked up, as ``_admit_key_dataset`` answers.
-            raise _key_not_owned() from exc
+            raise key_not_owned() from exc
     await attach_unchanged_entry(
         db, dataset, user, fields, existing_dataset.id, dry_run=request.dry_run
     )
@@ -1414,6 +1362,7 @@ async def _answer_completed(
         dataset_key=dataset.key,
         action="skip",
         job_id=completed_job.id,
+        unused_upload_id=prepared.upload.job_id if prepared.upload else None,
         dataset_id=completed_job.dataset_id,
         message=skip_complete_message(prepared),
     )

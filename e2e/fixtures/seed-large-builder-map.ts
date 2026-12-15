@@ -78,25 +78,28 @@ export async function createLargeBuilderMap(
   const mapData = (await createRes.json()) as MapCreateResponse;
   const mapId = mapData.id;
 
-  // 2. Add layers sequentially (parallel batch risks hitting rate limits or ordering issues)
   const layerIds: string[] = [];
-  for (let i = 0; i < opts.layerCount; i++) {
-    const layerRes = await request.post(`${BASE_URL}/api/maps/${mapId}/layers/`, {
-      data: { dataset_id: opts.datasetId },
-      headers: authHeaders,
-    });
-    if (!layerRes.ok()) {
-      // Partial success: log and continue rather than failing the whole seeder
-      if (process.env.DEBUG_SEEDER) {
-        console.warn(`seed-large-builder-map: layer ${i + 1}/${opts.layerCount} failed (${layerRes.status()})`);
+  try {
+    // Sequential adds preserve order and avoid a burst of concurrent map writes.
+    for (let i = 0; i < opts.layerCount; i++) {
+      const layerRes = await request.post(`${BASE_URL}/api/maps/${mapId}/layers/`, {
+        data: { dataset_id: opts.datasetId },
+        headers: authHeaders,
+      });
+      if (!layerRes.ok()) {
+        throw new Error(`seed-large-builder-map: layer ${i + 1}/${opts.layerCount} failed (${layerRes.status()})`);
       }
-      continue;
+      const layer = (await layerRes.json()) as LayerAddResponse;
+      layerIds.push(layer.id);
     }
-    const layerData = (await layerRes.json()) as LayerAddResponse;
-    layerIds.push(layerData.id);
+    if (layerIds.some((id) => !id) || new Set(layerIds).size !== opts.layerCount) {
+      throw new Error(`seed-large-builder-map: expected ${opts.layerCount} distinct layer IDs`);
+    }
+    return { mapId, layerIds };
+  } catch (error) {
+    await deleteBuilderMap(request, mapId, opts.authToken);
+    throw error;
   }
-
-  return { mapId, layerIds };
 }
 
 /**
@@ -111,8 +114,6 @@ export async function deleteBuilderMap(
   const headers = authToken ? { Authorization: `Bearer ${authToken}` } : undefined;
   const res = await request.delete(`${BASE_URL}/api/maps/${mapId}`, { headers });
   if (!res.ok() && res.status() !== 404) {
-    if (process.env.DEBUG_SEEDER) {
-      console.warn(`seed-large-builder-map: DELETE /api/maps/${mapId} failed (${res.status()})`);
-    }
+    throw new Error(`seed-large-builder-map: DELETE /api/maps/${mapId} failed (${res.status()})`);
   }
 }

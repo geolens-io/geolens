@@ -1,6 +1,13 @@
+import type { components } from '@/types/api.generated';
 import { exportFilename, exportFormatsFor, isExportFormat } from '@/lib/export-formats';
 
 describe('export formats', () => {
+  it('offers every public export format for geometry', () => {
+    const keys = exportFormatsFor('Polygon').map((format) => format.value);
+    expectTypeOf(keys).toEqualTypeOf<components['schemas']['ExportFormat'][]>();
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it('names a shapefile export as a zip and a parquet export by its extension', () => {
     expect(exportFilename('Manhattan Building Heights', 'shp')).toBe('Manhattan Building Heights.zip');
     expect(exportFilename('Manhattan Building Heights', 'parquet')).toBe('Manhattan Building Heights.parquet');

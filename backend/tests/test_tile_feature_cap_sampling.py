@@ -21,6 +21,7 @@ _CAP = 10
 # gid a gid-ordered cap would keep lies west of lon 0.
 _PER_HALF = 2 * _CAP
 _GEOMETRY = {
+    "LineString": "ST_SetSRID(ST_MakeLine(ST_MakePoint(lon,10), ST_MakePoint(lon + 1,11)),4326)",
     "Point": "ST_SetSRID(ST_MakePoint(lon, 10), 4326)",
     "Polygon": "ST_MakeEnvelope(lon, 10, lon + 1, 11, 4326)",
 }
@@ -163,3 +164,107 @@ async def test_a_tile_under_the_cap_has_no_sampled_header(
     assert cached.status_code == 200
     assert TILE_SAMPLED_HEADER not in rendered.headers
     assert TILE_SAMPLED_HEADER not in cached.headers
+
+
+@pytest.mark.parametrize("cluster", [True, False])
+@pytest.mark.parametrize("geometry", ["Point", "LineString", "Polygon"])
+async def test_dense_sampling_limits_sort_input_without_changing_the_tile(
+    test_db_session, monkeypatch, geometry, cluster
+):
+    """The full sort is the reference even when the row count overstates density."""
+    import json
+
+    monkeypatch.setattr(tile_service, "_TILE_FEATURE_LIMIT", 4)
+    monkeypatch.setattr(tile_service, "_CLUSTER_INPUT_LIMIT", 6)
+    table = await _create_west_first_table(test_db_session, geometry)
+    pool = get_tile_pool()
+    renderer = tile_service.get_cluster_tile if cluster else tile_service.get_tile
+    try:
+        for z, x, y in [(0, 0, 0), (2, 0, 1), (4, 1, 7), (12, 1, 1)]:
+            args = (pool, table, z, x, y, [])
+            reference = await renderer(*args)
+            probe = AsyncMock()
+            probe.fetchrow.side_effect = pool.fetchrow
+            # A stale extent overstates coverage at z4. The second range must
+            # supply the remainder without changing the tile or sampled flag.
+            optimized = await renderer(
+                *args,
+                conn=probe,
+                feature_count=2 * _PER_HALF,
+                bounds=[-157, 10, -135, 11],
+            )
+            assert optimized == reference
+            if z != 0:
+                continue
+            assert optimized is not None and optimized.sampled
+            sql, *params = probe.fetchrow.await_args.args
+            plan = json.loads(
+                await pool.fetchval("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, *params)
+            )[0]["Plan"]
+
+            def source_rows(node):
+                if node.get("Relation Name") == table:
+                    yield node["Actual Rows"] * node["Actual Loops"]
+                for child in node.get("Plans", []):
+                    yield from source_rows(child)
+
+            # The dense case only needs the first part of the hash range.
+            assert 0 < sum(source_rows(plan)) < 2 * _PER_HALF
+    finally:
+        await _drop_table(test_db_session, table)
+
+
+@pytest.mark.parametrize("prefix", ["", "clusters/"])
+async def test_only_dense_tiles_plan_a_second_hash_range(
+    client, test_db_session, monkeypatch, prefix
+):
+    """A large layer can fill a central tile while barely touching its neighbor."""
+    import json
+
+    # Two representative points suffice to inspect the plan chosen from the
+    # catalog's feature count without populating a large table.
+    table = f"density_{uuid.uuid4().hex[:10]}"
+    await test_db_session.execute(
+        text(
+            f'CREATE TABLE "data"."{table}" AS '
+            "SELECT gid, ST_SetSRID(ST_MakePoint(lon,lat),4326) AS geom_4326 "
+            "FROM (VALUES (1,-71.05,42.38), (2,-72.35,41.48)) AS points(gid,lon,lat)"
+        )
+    )
+    await create_dataset(
+        test_db_session,
+        created_by=await get_user_id(test_db_session, "admin"),
+        table_name=table,
+        record_type="vector_dataset",
+        geometry_type="Point",
+        feature_count=500_000,
+        column_info=[],
+        spatial_extent_wkt="POLYGON((-72.4 41.45,-70.2 41.45,-70.2 43.15,-72.4 43.15,-72.4 41.45))",
+    )
+    fetch = AsyncMock(wraps=tile_service._fetch_rendered_tile)
+    monkeypatch.setattr(tile_service, "_fetch_rendered_tile", fetch)
+    monkeypatch.setattr(tile_router, "get_tile_cache", lambda: None)
+
+    def scans(node):
+        return int(node.get("Relation Name") == table) + sum(
+            scans(child) for child in node.get("Plans", [])
+        )
+
+    try:
+        for coord, expected in [
+            ("4/4/5", 2),
+            ("8/77/94", 2),
+            ("8/76/95", 1),
+            ("9/154/189", 1),
+            ("12/1239/1514", 1),
+        ]:
+            response = await client.get(f"/tiles/{prefix}data.{table}/{coord}.pbf")
+            assert response.status_code == 200, coord
+            _, sql, *params = fetch.await_args.args
+            plan = await get_tile_pool().fetchval(
+                "EXPLAIN (FORMAT JSON) " + sql, *params
+            )
+            assert scans(json.loads(plan)[0]["Plan"]) == expected, coord
+    finally:
+        tile_router._evict_dataset_meta(table)
+        await _drop_table(test_db_session, table)

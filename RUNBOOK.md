@@ -71,11 +71,57 @@ caveats below.
 ### What each backup cycle captures
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
-a `staging-*.tar.gz` when the `upload_staging` volume has files. A fresh install
-with no uploads yet has no staging archive, and its backup is still complete. The
-guide's
+a `staging-*.tar.gz` when the `upload_staging` volume holds files to keep.
+Empty directories, cached downloads and temporary files alone do not require
+an archive. A cached download cannot replace the last backup of your source
+files. On S3 and Azure installations, backups still include local
+manifest sources such as `seeds/parcels.geojson`. Keep these in a dedicated
+subdirectory so their names cannot collide with temporary uploads or probes
+in the staging root. Those temporary files can disappear between backups
+without triggering a failure. A fresh install can take a complete backup
+before its first upload.
+The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
+
+If staging previously held files to keep and now has none, the cycle fails.
+The backup service checks older archives for files, including offsite archives
+when uploads are enabled. The backup role needs `s3:GetObject` for those
+archives. If a read fails or an archive is corrupt, the cycle fails and stops
+pruning both local and offsite backups. New dumps can still accumulate. Check
+free space while you restore access or recover the damaged archive. Pruning
+resumes automatically once the service can verify the history.
+
+Retention keeps the latest dump with both globals and a staging archive in
+each local and offsite tier. A newer dump without its files can still appear
+in the listing. Check the timestamps of all three files before choosing a
+restore point.
+
+With `STORAGE_PROVIDER=local`, the dump and the list of expected files share a
+PostgreSQL snapshot. The backup checks the archive for each key the catalog
+stores for datasets, rasters, map images and icons, and story assets. If a
+replacement removes an old key before the archive captures it, the cycle
+fails. Retry after writes settle. The check covers only the paths recorded
+directly in the catalog. For example, it checks the entry JSON for a 3D Tiles
+dataset. You still need to verify the tiles it links to, the contents of
+files replaced in place and any temporary ingest files.
+
+If a readable archive lacks a catalog key, the failed cycle keeps it as
+`partial-staging-<timestamp>.tar.gz` and uploads it when offsite backup is
+enabled. It expires with its dump. Budget space and transfer for the entire
+archive even on failed cycles. Retention still protects the last complete
+set. Use that set for a full restore. To recover newer files, copy the partial
+archive before the next rotation, list it with `tar tzf`, then extract the
+needed paths into an empty directory and verify them before copying them
+back. The restore script skips partial archives.
+
+First check the volume mount and restore any missing files. If you deliberately
+removed the last file or moved all objects to external storage, verify the new
+storage and its backups before running
+`docker compose exec backup touch /backups/.allow-empty-staging`.
+This allows empty staging until the next archive with files to keep.
+Temporary exports leave the acknowledgment in place. A missing file that
+the local catalog references still fails the cycle.
 
 The globals dump is the piece a database-only `pg_dump` can never give back, and
 it is what makes the fresh-cluster role reconstruction in [§ 2](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -245,12 +291,20 @@ self-hosted Docker Compose deployment).
 
 ### Single-tenant least-privilege database runtime role
 
-The default remains backward-compatible: API and worker use `POSTGRES_USER`
-unless the operator explicitly sets `GEOLENS_RUNTIME_DB_ROLE`. New and existing
-single-tenant installs can opt into a dedicated non-superuser login without
-changing the multi-tenant role topology.
+For a fresh prebuilt install with the stock bundled database,
+`scripts/install.sh` generates a separate password for `geolens_app`. The API
+and worker use that login. The installer leaves the connection settings alone
+when it finds an existing `.env`, cannot confirm a new database volume, or
+detects custom database settings. Source builds and manual Compose installs
+can use the six settings in `.env.example` before first boot. On an existing
+volume, follow the adoption steps below.
 
-The credential order is load-bearing:
+If both `GEOLENS_RUNTIME_DB_ROLE` and `DATABASE_URL_OVERRIDE` are empty,
+the API and worker use the bootstrap login for compatibility. Look for
+`Single-tenant database runtime role guard is disabled` in their startup logs.
+That warning also appears for a custom URL without a configured role. Check
+`login_source` to distinguish `POSTGRES_USER` from `DATABASE_URL_OVERRIDE`
+and verify the live sessions below. The multi-tenant role checks are unchanged.
 
 1. `POSTGRES_USER` / `POSTGRES_PASSWORD` remain the bundled database bootstrap,
    reconciliation, backup, and restore identity. Do not put this credential in
@@ -314,11 +368,22 @@ reconciler installs a bounded `SECURITY DEFINER` function, revokes its default
 `PUBLIC` execute grant, and grants it only to the configured runtime role. The
 runtime login never receives catalog ownership or general DDL privileges.
 
+The single-tenant tile pool defaults to the application login. Each tile
+transaction tries `SET LOCAL ROLE geolens_reader`. A failed switch logs a
+warning and leaves the pool login in use. For a separate read-only pool,
+provision a nonprivileged login with explicit database `CONNECT` and membership
+in `geolens_reader`, then set `TILE_DATABASE_URL_OVERRIDE` to its URL. Verify
+the role can read a tile source, cannot write to it and can switch to
+`geolens_reader`. Repeat after a restore. The installer leaves this optional
+login to the operator because it needs its own grants and password rotation.
+
 #### Adopt the single-tenant runtime role on an existing install
 
 `init-db.sh` never reruns on a non-empty PostgreSQL volume. Adoption is therefore
 an explicit maintenance operation, not an Alembic migration or silent startup
-privilege rewrite. Take a verified backup first, then:
+privilege rewrite. Save a private copy of `.env` and verify a backup by
+restoring it to an isolated cluster. Rehearse the steps there first. Replace
+the sample database and migration names with the values for your deployment.
 
 ```bash
 # 1. Generate a credential distinct from POSTGRES_PASSWORD.
@@ -436,10 +501,16 @@ Expect the runtime role for API and worker. `POSTGRES_USER` should appear only
 for this `psql` session and any maintenance client that is running, such as a
 `pg_dump` from the `backup` service; a count above that, from a long-lived
 API or worker connection, means the adoption has not taken effect. Also confirm API and worker are
-healthy. To roll back the connection change, clear `GEOLENS_RUNTIME_DB_ROLE`,
-`GEOLENS_RUNTIME_DB_PASSWORD`, and `MIGRATION_DATABASE_URL_OVERRIDE`, restore
-the previous `DATABASE_URL_OVERRIDE`/migration-toggle values, then recreate API
-and worker. The legacy reconciler also revokes database `CONNECT` from `PUBLIC`
+healthy. Check for `Database runtime role verified` in both logs. Import a
+small file, wait for its job to finish, read the dataset and render a tile.
+Verify the next backup and test a restore before ending maintenance.
+
+To roll back the login change, stop the API and worker. Restore all six
+connection settings from the saved `.env` and recreate `db` with the same
+volume so future restores see the original settings. Start the API and
+worker and verify the live sessions again. If a migration failed, follow
+section 10 before restarting writers. The legacy reconciler also revokes
+database `CONNECT` from `PUBLIC`
 because `geolens_reader` is cluster-global. Before running it with a managed
 legacy app or tile login that differs from `POSTGRES_USER`, explicitly admit
 each required login, for example `GRANT CONNECT ON DATABASE geolens TO
@@ -577,6 +648,17 @@ restore-test instance its own storage, or keep its worker stopped.
 
 ### Canonical restore entry point
 
+**Before restoring an upgraded installation**, copy `scripts/restore.sh` and
+`scripts/lib/common.sh` from the target release into the installation.
+`scripts/upgrade.sh` leaves the existing restore script in place. An older
+script can restart workers without pausing row retention after a logical
+restore. For dumps that include migration 0114, this can delete rows from
+a different table that inherited the saved table identifier.
+
+For a database-only restore, use the command below. If you also need to
+restore files, follow the [full restore procedure](#step-by-step-full-restore-db--object-storage)
+and pass `--keep-stopped` from the start.
+
 ```bash
 ./scripts/restore.sh <dump-file>
 ```
@@ -606,8 +688,16 @@ restore-test instance its own storage, or keep its worker stopped.
    encoding and locale, tablespace, connection limit, comment, database grants,
    and `ALTER DATABASE` and `ALTER ROLE ... IN DATABASE` settings. Then it
    creates the required extensions and schemas there.
-5. Runs `pg_restore --clean --if-exists --no-owner` into that new database. The
-   database being replaced is not touched.
+5. Runs `pg_restore --clean --if-exists --no-owner` into that new database.
+   It assigns the restored database a fresh cache namespace. Redis and Valkey
+   keep unrelated keys, and old entries expire normally. If rotation fails,
+   the script stops before the swap. Dumps without the cache table get a
+   namespace when you migrate them. AI request slots and health alert claims
+   keep their existing Redis keys so replicas share them during an upgrade.
+   For dumps that include migration 0114, it pauses row retention there
+   before the swap. A logical restore can assign a table's old identifier
+   to another table and renumber columns. Earlier dumps get the same
+   protection when migration 0114 runs.
 6. Swaps the restored database in. It first checks that `<db>` is still the
    database it started from, by OID. If not, it renames nothing, drops its
    copy and leaves `<db>` to whatever now holds it. It closes any session still open on the original (the backup
@@ -621,7 +711,9 @@ restore-test instance its own storage, or keep its worker stopped.
    `--no-owner` makes the restore login own every restored relation, so this
    post-restore step is mandatory. It runs after the swap because the runtime
    role's marker names the database it serves.
-8. Restarts `api` and `worker` on exit, but only after steps 5 to 7 succeed.
+8. After steps 5 to 7 succeed, the script restarts only the services that
+   were running before the restore. With `--keep-stopped`, it leaves both
+   `api` and `worker` stopped even on success.
    On any failure (a nonzero `pg_restore` exit, a killed or interrupted
    `docker compose exec`, a Docker CLI failure, a failed reconciliation or
    check, an interrupt or a closed terminal) the script leaves `api` and
@@ -651,10 +743,10 @@ restore-test instance its own storage, or keep its worker stopped.
 9. Runs a post-restore row-count check (`catalog.records`, `catalog.datasets`).
 10. Prints the name and size of the kept `<db>_before_restore_<UTC timestamp>`
     database and the command that drops it.
-11. Auto-detects any sibling `staging-<timestamp>.tar.gz` next to the dump and
-    prints the exact manual object-storage extract command.
+11. With `--keep-stopped`, prints an extraction command only for a sibling
+    `staging-<timestamp>.tar.gz` matching the dump timestamp.
 
-Every command the script prints carries the same `-f` and
+Every Compose command the script prints carries the same `-f` and
 `--project-directory` arguments as its own Compose calls, so it works from any
 directory. Run one restore of a database at a time: two at once can each take
 the other's database for the original.
@@ -673,6 +765,22 @@ not plain SQL, and will fail.
 > **If `catalog.tenants` has rows, `restore.sh` is not the whole recipe.**
 > Deployments with tenant isolation enabled follow the Cloud overlay's own
 > restore runbook instead of this section.
+
+If you restore a logical dump manually, run the following SQL as the database
+owner after migrating through 0114 and before starting the API or workers.
+Physical snapshots and point-in-time recovery preserve the identifiers
+and need no such step.
+
+```sql
+UPDATE catalog.datasets
+SET paused_retention = jsonb_build_object('column', retention_column, 'days', retention_days),
+    retention_column = NULL, retention_days = NULL, retention_table_oid = NULL,
+    retention_column_attnum = NULL, retention_column_type = NULL, retention_confirmation_id = NULL
+WHERE retention_column IS NOT NULL;
+```
+
+After a logical restore, [review paused row retention](UPGRADING.md#review-paused-row-retention)
+before resuming deletions.
 
 ### Role reconstruction after a fresh-cluster restore
 
@@ -768,13 +876,12 @@ $$;
 **Step 2 — restore the dump.**
 
 If `TILE_DATABASE_URL_OVERRIDE` names a separate tile login, admit it to the
-database first. `restore.sh` restarts `api` and `worker` when it exits, the
-reconciler revokes `PUBLIC CONNECT` in every path, and the database on a new
-cluster holds no named grant for that login. The revoke keeps explicit
+database first. The reconciler revokes `PUBLIC CONNECT` in every path,
+and a new cluster has no named grant for that login. The revoke keeps explicit
 per-login grants, so this one survives the restore. The login itself comes back
 with the globals replay in step 1; without one, create it first as a plain
 `LOGIN` role with the password in `TILE_DATABASE_URL_OVERRIDE`. `ON_ERROR_STOP`
-makes a missing login fail here, before `restore.sh` starts the API. With
+makes a missing login fail here, before the restore. With
 `$POSTGRES_USER` and `$POSTGRES_DB` set as in step 1:
 
 ```bash
@@ -786,56 +893,57 @@ SQL
 
 Then run `scripts/restore.sh` as in
 [Step-by-step: full restore](#step-by-step-full-restore-db--object-storage).
-Step 6 of the [canonical entry point](#canonical-restore-entry-point) rebuilds
-the grants and `data.*` ownership a restored dump lacks, and step 7 starts
-`api` and `worker` only after that succeeds.
+Step 7 of the [canonical entry point](#canonical-restore-entry-point) rebuilds
+the grants and `data.*` ownership a restored dump lacks.
 
 ### Step-by-step: full restore (DB + object storage)
 
-With the default backup service, dumps are written to the **`backup_data` named
-volume** at `/backups/daily`, **not** to a host directory. `restore.sh` takes a
-**host file path**, so first copy the chosen dump and its two paired artifacts
-(`staging-<timestamp>.tar.gz`, `globals-<timestamp>.sql`) out of the volume,
-then restore from that copy. Copying all three keeps them siblings on the host,
-which is how `restore.sh` finds them.
+Keep every API replica and worker stopped through extraction. A backup can
+contain both a pending deletion and the files it covers. A worker that starts
+against an empty volume can mark the deletion complete, leaving those files
+behind when you extract the archive.
+
+The default backup service writes to `/backups/daily` in the `backup_data`
+volume. Set `project` to the Compose project name from `docker volume ls` and
+`stamp` to the timestamp you chose in [Finding the dump to restore](#finding-the-dump-to-restore).
+Use an empty host directory. Stop if any command fails.
 
 ```bash
-# 0. Copy the chosen backup out of the backup_data volume to the host.
-#    Replace <project> with your Compose project name (see `docker volume ls`;
-#    the volume is <project>_backup_data) and the timestamp with the one you
-#    picked from "Finding the dump to restore" below.
-#    umask 077: the globals file holds role password verifiers, so the copy
-#    must not be readable by other users on the host either.
-mkdir -p ./restore && chmod 700 ./restore
-docker run --rm \
-  -v <project>_backup_data:/backups:ro \
+# 0. Copy the complete backup set to the host.
+project='<project>'
+stamp='<YYYYmmdd_HHMMSS>'
+# The globals file contains role password verifiers.
+mkdir -m 700 ./restore &&
+docker run --rm -e stamp="$stamp" -e owner="$(id -u):$(id -g)" \
+  -v "${project:?}_backup_data:/backups:ro" \
   -v "$(pwd)/restore":/out \
-  alpine sh -c 'umask 077; \
-                cp /backups/daily/geolens_<YYYYmmdd_HHMMSS>.dump /out/ && \
-                cp /backups/daily/staging-<YYYYmmdd_HHMMSS>.tar.gz /out/ 2>/dev/null; \
-                cp /backups/daily/globals-<YYYYmmdd_HHMMSS>.sql /out/ 2>/dev/null; \
-                ls -lh /out'
-
-# 1. Restore the database from the extracted dump.
-./scripts/restore.sh ./restore/geolens_<YYYYmmdd_HHMMSS>.dump
-
-# 2. Restore the matching object-storage archive into the upload_staging volume.
-#    This step is MANUAL — restore.sh prints the exact command from step 1 output.
-#    Replace <project> with your Compose project name.
-docker run --rm \
-  -v <project>_upload_staging:/staging \
-  -v "$(pwd)/restore":/restore:ro \
-  alpine sh -c 'cd /staging && tar xzf /restore/staging-<YYYYmmdd_HHMMSS>.tar.gz'
+  alpine sh -ec 'umask 077
+                 cd /backups/daily
+                 cp "geolens_${stamp}.dump" "staging-${stamp}.tar.gz" "globals-${stamp}.sql" /out/
+                 chown "$owner" /out/*' &&
+tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
 ```
 
-`restore.sh` auto-detects both siblings (matched by timestamp, in the same
-directory as the dump — here `./restore`). For the staging archive it prints the
-`docker run` line above with the real paths filled in; copy the printed command
-from the restore output rather than hand-editing it. For the globals dump it
-reports, **before** anything destructive runs, which roles the target cluster is
-missing — replay it first if that list is non-empty, following
-[Role reconstruction after a fresh-cluster restore](#role-reconstruction-after-a-fresh-cluster-restore)
-earlier in this section.
+On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
+before restoring the database. Check the target volume name first. Docker
+can create a new volume if you mistype it.
+
+```bash
+docker volume inspect "${project:?}_upload_staging" &&
+./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump" &&
+docker run --rm -i -v "${project:?}_upload_staging:/staging" alpine tar xzf - -C /staging \
+  < "./restore/staging-${stamp:?}.tar.gz"
+```
+
+Verify the extracted files and finish any separate bucket recovery before
+starting services. If the archive is missing or extraction fails, leave the
+writers stopped. Use the matching archive from a complete backup set.
+
+After verification, run the `docker compose start` command printed by
+`restore.sh`. It lists only services that were running before the restore.
+If Compose could not report the previous state, start only the services
+you confirmed were running. On a fresh installation, bring up the stack with
+`docker compose up -d api worker frontend`.
 
 ### Finding the dump to restore
 
@@ -873,9 +981,31 @@ container. **Do not run `restore.sh` when the database is external** — there i
 bundled `db` container to exec into. Restore the database using the provider's
 native tooling.
 
+### Rotate the cache namespace after a manual restore
+
+For a provider restore, clone or manual `pg_restore`, stop every API and worker
+replica and tile seeder. After migrations, run this on the recovered database
+before starting any of them. The bundled `restore.sh` does this automatically.
+
+```sql
+INSERT INTO catalog.cache_generations (name, generation)
+VALUES ('deployment', (floor(random() * 4611686018427387904))::bigint)
+ON CONFLICT (name) DO UPDATE SET generation = EXCLUDED.generation
+RETURNING generation;
+```
+
+Wait for one returned row and a successful commit. A restored counter can
+repeat an earlier version, so skipping rotation can serve another edit's
+tiles or cached downloads. Purge affected public URLs from any external CDN
+separately. Give a test restore its own object storage before running workers.
+
 ### Step-by-step: full restore (managed DB mode)
 
 **Step 1: Restore the database from a provider snapshot or PITR.**
+
+Stop the API, workers and tile seeders first. Keep them stopped until you
+verify the restored files in step 2. Once the database is back,
+[rotate its cache namespace](#rotate-the-cache-namespace-after-a-manual-restore).
 
 | Provider | Documentation entry point |
 |---|---|
@@ -1373,6 +1503,21 @@ it with HTML `200`, which an uptime monitor will happily (and wrongly) accept.
 The bundled Compose healthchecks already probe `/health/live` inside the
 container.
 
+### Pending dataset storage cleanup
+
+A dataset deletion records its cleanup in the same transaction. The API tries
+to remove managed objects after commit. At startup and once a minute the
+worker checks up to 50 due deletions per tenant. A failed or interrupted
+attempt becomes eligible again five minutes after it started. A live reference
+keeps the objects and the pending row.
+
+The worker logs `dataset_storage_cleanup_pending` with the count, oldest age
+in seconds and estimated bytes. The estimate sums known asset sizes at
+deletion. It can omit unmeasured files and include files already removed
+during a partial attempt. If the backlog grows, check worker health and
+storage permissions. A `dataset_storage_cleanup_still_referenced` warning
+means a catalog entry or job still refers to the dataset or its files.
+
 ### Metrics & alerting (Prometheus / Grafana)
 
 The API and the worker each serve their own `/metrics` endpoint
@@ -1418,6 +1563,11 @@ targets just need network reach to `api:8000` and `worker:8001`.
 The alert rules and their thresholds, which are tunable defaults, are in
 [`infra/monitoring/alerts.yml`](infra/monitoring/alerts.yml).
 
+`GeoLensTargetDown` reports a failed scrape per target. If DNS discovery drops
+every worker for two minutes, `GeoLensWorkersMissing` fires even when the API
+is healthy. Check `docker compose ps worker` and the `geolens-worker` job on
+Prometheus's Targets page.
+
 > Under an external pooler (`DB_USE_EXTERNAL_POOLER=true` → SQLAlchemy `NullPool`),
 > the `geolens_db_pool_*` gauges are not emitted and `GeoLensDbPoolSaturated`
 > never fires — pool health is the provider's responsibility there.
@@ -1447,6 +1597,135 @@ traffic shape that once made `GeoLensApiInteractiveLatencyP95` page three times
 in a week. A threshold changed without a matching expectation there fails the
 second command. CI runs both commands in the Monitoring Rules job, so you get
 the same answer on a PR that touches `infra/monitoring/`.
+
+### Sizing a deployment
+
+The quick start allows 8 GB for installation. Production Compose sets memory
+limits totaling 9.625 GiB across its long-running services, plus 256 MiB with
+Valkey. Those limits are ceilings. PostgreSQL can run out of its own 2 GiB
+while the host still has free memory. Each render can use several sorts and
+parallel workers, each with its own memory allowance.
+
+#### Staging example for an 8 GiB host
+
+Start with one API process (`UVICORN_WORKERS=1`), `TILE_POOL_MAX_SIZE=4`,
+one TiTiler worker and one background worker with `WORKER_CONCURRENCY=1`
+on the default queues. Vector and cluster requests share four render slots.
+Raster requests have four separate slots. Each group can queue eight more
+requests for up to two seconds. Each API process also allows four
+simultaneous export conversions.
+
+Identical vector or cluster misses in one process share a render. Only the
+first request needs a slot. Others can wait up to 15 seconds for its bytes,
+allowing two seconds for admission, three for a tile pool connection and
+ten for the tile query. A separate tenant limit adds up to two seconds.
+A full queue or an expired wait returns 429 with `Retry-After: 2`.
+
+Budget one primary key lookup in `catalog.app_settings` per vector or
+cluster request that inherits the tile lifetime, even on a tile cache hit.
+Each API process reads the committed setting directly, so setting it to
+zero takes effect on the next lookup even if cache invalidation fails.
+A dataset override or `ENV_ONLY_CONFIG=true` skips this lookup.
+
+An ARM64 VM with four CPUs, 8 GiB and no swap used
+`DB_MEM_LIMIT=2560m`, `WORKER_MEM_LIMIT=1536m`, `API_MEM_LIMIT=1g` and
+`BACKUP_MEM_LIMIT=1g`. Including TiTiler (1 GiB), Valkey (256 MiB) and the
+frontend (128 MiB), the limits total 7,552 MiB. If all services reach their
+limits together, the remaining 640 MiB falls short of the trial's 768 MiB
+host reserve. Test large raster imports separately before lowering the
+worker limit from its 4 GiB default.
+
+The test used synthetic data with 500,000 points, a 4096 × 4096 raster and
+50,000 linked catalog records. Each run started during a 100,000-point
+import. With the catalog search indexes in place, each cycle requested 12
+distinct cold zoom-10 vector tiles alongside a search and a bounded GeoJSON
+export, then 12 cold cluster tiles and one raster tile. Three runs without
+backups completed all 3,375 requests in 277 seconds. Vector p95 ranged from
+420 to 651 ms and search p95 from 890 to 1,019 ms. The measured 12.2
+requests/s includes waits between bursts. This test didn't measure peak
+throughput.
+
+In three separate runs, a local backup overlapped the import and a burst of
+four requests of each kind. All 60 requests succeeded. Each backup produced
+a fresh dump in 14.4 to 15.3 seconds. These trials did not test restores. Across
+the six runs, the VM had at least 4,002 MiB of headroom at each sample.
+PostgreSQL peaked at 1,903 MiB and 30 clients including the observer. The
+oldest sampled due or running task reached 2.7 seconds. Each run generated
+47.4 to 50.1 MiB of WAL and took about three seconds to confirm an idle queue
+and a ready API after the load stopped.
+
+Smaller limits stopped three other backup trials before dump verification.
+With two API processes, PostgreSQL twice exceeded the test threshold of 85%
+of its 2 GiB limit. With one process and 2.5 GiB for PostgreSQL, the backup
+container reached 87% of its 512 MiB limit and two cluster requests returned
+429. These readings include inactive file cache. The monitor recorded no
+out-of-memory kills or restarts.
+
+#### Choosing a process count
+
+Separate trials without the search indexes capped PostgreSQL and the worker
+at 2 GiB each. The API container had 1 GiB for one process and 2 GiB for
+two or four. These runs repeated bursts of distinct cold tiles for at least
+90 seconds without a refusal. Connection estimates include the worker's
+10 + 3 ORM pool and exclude extra clients.
+
+| API processes | Render slots per process | API pool + overflow per process | Connections | Tiles per burst | Vector p95 |
+|---|---|---|---|---|---|
+| 1 | 4 | 10 + 3 | 46 | 12 | 407 ms |
+| 2 | 4 | 10 + 3 | 71 | 12 | 1,257 ms |
+| 4 | 2 | 2 + 1 | 73 | 4 | 206 ms |
+
+With four processes, bursts of eight and twelve distinct tiles each drew
+a 429 in the first cycle. Twelve simultaneous requests for the same cold
+tile succeeded with both two and four processes, but each process rendered
+its own copy. A single process refused five of 20 distinct cold requests
+in each of two bursts, one vector and one cluster.
+
+Set latency and 429 budgets before testing your densest map at low zoom
+alongside an import, an export and a backup. Repeat with your actual cache
+settings. A zero effective tile lifetime bypasses the vector and cluster
+cache and sends `Cache-Control: no-store`. Stop the trial if the VM or any
+service reaches 85% of its memory limit, or if available host memory drops
+to 768 MiB. Sampling every 200 ms can miss spikes.
+Alert on increases in the cgroup v2 `memory.events` counters `oom` and
+`oom_kill`, and on database restarts. If you cross a threshold, schedule
+backups apart from imports or use a larger host before adding processes.
+
+#### Check connections before adding processes
+
+Run this query against the target PostgreSQL cluster before deploying.
+Replace the values with the proposed number of API processes across all
+replicas, worker processes, concurrent imports per worker, API and worker
+ORM pool sizes including overflow, tile pool size and extra clients.
+If only `TILE_POOL_MIN_SIZE` is set, use the larger of that minimum and four.
+Include other applications, monitoring, backups and any concurrent seed jobs
+in the last number. The query adds two ordinary connections for operations.
+Unlimited overflow (`DB_MAX_OVERFLOW=-1`) has no finite budget. With an
+external pooler, count its server connections and any clients that bypass
+it separately.
+
+```sql
+WITH proposed(api, workers, imports, api_orm, worker_orm, tiles, extra) AS (
+    VALUES (2, 1, 1, 13, 13, 4, 0)
+), budget AS (
+    SELECT api * (api_orm + tiles + 3 + 1 + 4)
+         + workers * (worker_orm + 3 + 1 + 1 + imports) + 2 + extra AS needed,
+           current_setting('max_connections')::int
+         - current_setting('superuser_reserved_connections')::int
+         - COALESCE(current_setting('reserved_connections', true)::int, 0) AS ordinary
+    FROM proposed
+)
+SELECT needed, ordinary, ordinary - needed AS spare FROM budget;
+```
+
+Each API process allows three queue connections, one readiness probe and
+four direct GDAL exports in addition to its pools. A worker allows three
+queue connections, a listener, a probe and one direct GDAL client per import.
+With the bundled settings, one, two and three API processes need 46, 71 and
+96 connections respectively. Only 77 of 80 slots are available to ordinary
+roles. Check role and database limits too. If spare capacity runs out, lower
+pool sizes or process counts and repeat the check. Keep an admin connection
+available and verify that readiness probes still succeed during the trial.
 
 ### API worker memory & recycling
 
@@ -1493,6 +1772,27 @@ to the compose default of 10000 — disabling recycling there means editing the
 only for direct image runs). Recycling caps the blast radius — it does not
 explain what grows. That
 investigation is tracked in #643.
+
+### Repeated export conversions
+
+A fresh cached export needs no conversion slot. After it expires, even a
+conditional HEAD request can require a database query to verify the selection
+before GeoLens can report a stored length or ETag. If all slots are busy,
+retry GET or HEAD after the delay in the 429 response’s `Retry-After` header.
+
+If logs show `export_cache_budget_exhausted`, downloads still work but repeat
+requests can rebuild the file. The cache has an 8 GiB soft limit. Each
+inventory scan stops at 1,000 objects or eight storage pages. If a complete
+scan finds expired files and too little space, the same request can run
+cleanup and scan again.
+
+When a scan reaches either limit, each API process can use the last complete
+cleanup pass to reserve up to 16 MiB and 1,000 new files for up to 15 minutes.
+Concurrent processes can overshoot the byte limit.
+
+Check for `export_cache_sweep_list_failed` if caching stops despite free space.
+New builds trigger periodic cleanup. A cached file stays fresh for 60 seconds.
+Cleanup keeps it for four hours to protect active downloads.
 
 ### Database temp-file ceiling (`temp_file_limit`)
 
@@ -1565,13 +1865,28 @@ only the offending session failed. Two responses:
   ceiling against available disk headroom divided by the peak number of
   spilling processes — concurrent spill-heavy sessions times (1 + parallel
   workers per gather) — not against one query in isolation. In practice the
-  per-user materialize cap keeps analysis at one CTAS per user at a time, so
+  per-user materialize cap allows one analysis job per user at a time, so
   the session count to budget for is the number of simultaneously active
   analysis users plus any ad-hoc sessions.
 
 `log_temp_files = 64MB` logs every spill above 64MB, so temp-file pressure is
 visible in the database logs before it reaches the ceiling — a rising number of
 `temporary file:` log lines is the early-warning signal.
+
+### Analysis output and free space
+
+The 2 GiB output limit applies to each saved analysis. PostgreSQL checks the
+size of the growing table, including TOAST, before each insert. One row can
+take it over the limit. The worker checks again after the last insert and
+after adding the second geometry column and indexes. If any check fails, the
+transaction rolls back. Narrow the input layers or reduce the buffer distance
+before retrying.
+
+Check free space on the database host before running large jobs. Allow room
+for concurrent outputs, table rewrites and index builds, plus WAL, temporary
+files and recovery. The worker may run on another host and cannot reserve
+that space. Use a separate volume or a storage quota if you need a hard
+boundary. PostgreSQL's `temp_file_limit` covers query spills only.
 
 ### Backup service healthcheck
 
@@ -1585,8 +1900,8 @@ docker inspect --format '{{.State.Health.Status}}' $(docker compose ps -q backup
 `healthy` means a backup cycle **fully succeeded recently** — it is not a
 liveness probe. The entrypoint touches `/backups/.last-success` only after
 `pg_dump`, end-to-end verification (`pg_restore -f /dev/null`), the
-object-storage staging archive (when the staging volume is mounted and
-non-empty), and the S3 upload (when `BACKUP_S3_ENABLED=true`) all succeed. The healthcheck fails when
+object-storage staging archive (when staging holds files to keep), and the
+S3 upload (when `BACKUP_S3_ENABLED=true`) all succeed. The healthcheck fails when
 that marker is missing or older than `BACKUP_MAX_AGE_MINUTES` (default `1560`
 minutes = 26 hours, the default daily schedule plus slack). A container whose
 backups quietly stop succeeding therefore turns `unhealthy` roughly one missed
@@ -1639,7 +1954,8 @@ docker compose logs -f backup
 | Log message | Meaning |
 |---|---|
 | `Backup complete: <filename> (<size>)` | `pg_dump` succeeded; dump is in `/backups/daily/` |
-| `Object-storage archive complete: staging-<ts>.tar.gz (<size>)` | `upload_staging` archived alongside the dump |
+| `Verified staging archive: staging-<ts>.tar.gz` | The archive passed verification and can accompany the dump. |
+| `Keeping /backups/daily/partial-staging-<ts>.tar.gz for individual file recovery` | The archive failed the catalog check. Use it for [individual file recovery](#what-each-backup-cycle-captures). |
 | `Backup cycle complete` | Full cycle (dump + staging + S3 if enabled) finished |
 | `ERROR: S3 upload failed for <key>` | Offsite upload failed; cycle returns non-zero |
 | `ERROR: object-storage archive failed — this cycle will be reported as failed` | Staging tar failed; the cycle fails and the service turns `unhealthy` at the next freshness probe |
@@ -1742,28 +2058,23 @@ Determine what was lost:
 # Replace <project> with your Compose project name (see `docker volume ls`).
 docker run --rm -v <project>_backup_data:/backups:ro \
   alpine sh -c 'ls -lt /backups/daily/*.dump'
+```
 
-# Copy the chosen dump and BOTH its paired artifacts out of the volume — the
-# globals dump included, or a fresh-cluster restore has no roles to replay and
-# restore.sh cannot report which ones are missing.
-# umask 077: globals-*.sql holds role password verifiers.
-mkdir -p ./restore && chmod 700 ./restore
-docker run --rm \
-  -v <project>_backup_data:/backups:ro \
-  -v "$(pwd)/restore":/out \
-  alpine sh -c 'umask 077; \
-                cp /backups/daily/geolens_<YYYYmmdd_HHMMSS>.dump /out/ && \
-                cp /backups/daily/staging-<YYYYmmdd_HHMMSS>.tar.gz /out/ 2>/dev/null; \
-                cp /backups/daily/globals-<YYYYmmdd_HHMMSS>.sql /out/ 2>/dev/null; \
-                ls -lh /out'
+Copy the backup set to the host using step 0 of the
+[full restore procedure](#step-by-step-full-restore-db--object-storage).
+For a database-only backup without a staging archive, omit the
+`staging-${stamp}.tar.gz` argument to `cp` and the final `&& tar tzf` check.
+On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
+before restoring the database.
 
+```bash
 # Validate the candidate dump before restoring. Omit the filename to read
 # stdin: PG 18 rejects the literal `-` with `could not open input file "-"`,
 # which reads like a corrupt backup when the dump is fine.
 # `-f /dev/null` reads every data block; `--list` alone would pass a dump
 # truncated after its table of contents.
 docker compose exec -T db \
-  pg_restore -f /dev/null < ./restore/geolens_<YYYYmmdd_HHMMSS>.dump \
+  pg_restore -f /dev/null < "./restore/geolens_${stamp:?}.dump" \
   && echo "candidate dump reads end-to-end"
 ```
 
@@ -1773,8 +2084,7 @@ replace that day's good dump with a dump of the damaged or half-restored
 database, and could prune files while you copy them. Retention keeps the dump named
 in `/backups/.last-good-dump` until a database holding at least half of its
 sampled catalog records replaces it, but a half-restored database can reach
-that. `restore.sh` restarts only
-`api` and `worker`, so it leaves the backup service stopped. Copy out that day's
+that. `restore.sh` leaves the backup service stopped. Copy out that day's
 whole backup set too if the one you plan to restore is older.
 
 If the daily dump is corrupt, fall back to a weekly backup under
@@ -1782,26 +2092,23 @@ If the daily dump is corrupt, fall back to a weekly backup under
 
 ### 3. Restore the database
 
-**Bundled Postgres:** (restore from the copy extracted in step 2 above)
+For bundled Postgres, use the timestamp from step 2.
+If you only need the database, use the [database-only procedure](#canonical-restore-entry-point)
+and skip step 4.
 
 ```bash
-./scripts/restore.sh ./restore/geolens_<YYYYmmdd_HHMMSS>.dump
+./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump"
 ```
 
-**Managed / external Postgres:** restore via the provider snapshot or PITR — see
-[§3](#3-restore--managed--external-postgres-mode).
+For managed Postgres, follow the [provider recovery steps](#step-by-step-full-restore-managed-db-mode).
 
 ### 4. Restore object storage
 
-Extract the matching staging archive (copy the `docker run` command printed by
-`restore.sh`, or construct it from the timestamp):
-
-```bash
-docker run --rm \
-  -v <project>_upload_staging:/staging \
-  -v "$(pwd)/restore":/restore:ro \
-  alpine sh -c 'cd /staging && tar xzf /restore/staging-<YYYYmmdd_HHMMSS>.tar.gz'
-```
+Keep workers and the API stopped. For bundled Postgres, follow the
+[full restore procedure](#step-by-step-full-restore-db--object-storage)
+from archive extraction onward. Verify the restored files before running
+the restart command printed by `restore.sh`. If extraction fails, leave
+the services stopped.
 
 ### 5. Verify row counts and application boot
 
@@ -1939,9 +2246,8 @@ docker compose up -d --wait --scale backup=0
 #    migrated one, and restarts api/worker when done). It keeps the replaced,
 #    empty database as <db>_before_restore_<timestamp>; drop it with the
 #    command it prints.
-#    If the shell that ran step 1 is gone, $DUMP is unset — pick the newest
-#    verified dump explicitly:
-#      ls -t ./backups/pre-upgrade/*.dump | head -1
+#    If the shell that ran step 1 is gone, set DUMP to the pre_pg18_ file
+#    you verified in that step. Other upgrades share this directory.
 # If catalog.tenants has rows, restore.sh is not the whole recipe: follow the
 # Cloud overlay's own restore runbook for this step instead.
 ./scripts/restore.sh "$DUMP"
@@ -2075,22 +2381,49 @@ their own remediation in the error message; neither is auto-coerced.
 
 ## 8. Audit log retention
 
-`catalog.audit_logs` keeps every row by default: every login, dataset mutation,
-share change, and export is a permanent row (see
-`backend/app/modules/audit/router.py`'s module docstring, which already flags
-that the table can reach millions of rows on a busy instance). Two things keep
-it bounded:
+GeoLens keeps committed rows in `catalog.audit_logs` indefinitely by default.
+Ordinary events use best-effort delivery. Each sink gets its own savepoint.
+A rejected primary insert can leave a successful operation without a row.
+A failed extension can leave the primary row intact. Required events, including
+`audit.prune`, share the operation's transaction. If their primary insert
+fails, the operation rolls back. Extension delivery remains best effort.
 
-- Repeat dataset views collapse. A signed-in user opening the same dataset again
-  within 15 minutes of their last `dataset.view` row writes no new row, and
-  emits no event to any other audit sink either.
-- Admin Settings > General has an **Audit log retention (days)** field
-  (`audit_retention_days`). Empty, the default, keeps rows forever. A value of
-  90 or more makes the worker delete rows older than that every six hours, in
-  batches, and record one `audit.prune` event with the count and cutoff. Some
-  compliance regimes require at least a year of audit records, so the field
-  warns below 365 days. The prune deletes rows of every action and does not
-  archive them first, so export the window you care about before you set it.
+The reference [Prometheus rules](infra/monitoring/alerts.yml) monitor
+`geolens_audit_sink_failures_total` on API and worker processes. Route
+`GeoLensPrimaryAuditFailed` to the on-call operator. Check logs with
+`sink_role=primary` and reconcile the action and resource against committed
+data. Route `GeoLensSecondaryAuditFailed` to the extension owner. Check
+`sink_role=secondary` and the sink name before repairing or replaying a
+delivery. An audit-only commit can fail after the database accepted the
+write. For `Audit commit outcome unknown`, check for an existing row or
+extension delivery before retrying. GeoLens does not replay these events.
+
+Restrict fallback logs and copies to audit responders. They include actor IDs
+and IP addresses even after nested credential fields are redacted. Production
+Compose rotates container logs at 50 MB and keeps three files per container.
+Collect them in protected storage before rotation if you need a longer record.
+Set an explicit retention period and delete expired copies there separately.
+The database retention setting has no effect on application logs.
+
+Repeat views by a signed-in user within 15 minutes of their last
+`dataset.view` for the same dataset produce no new row or extension event.
+In Admin Settings > General, leave **Audit log retention (days)** empty to
+keep rows or set `audit_retention_days` to at least 90. The worker runs every
+six hours. It deletes expired rows of every action without archiving them,
+so export what you need first. The field warns below 365 days.
+
+Each nonempty batch commits a required `audit.prune` row alongside the
+deletion. If a later batch fails, earlier batches stay committed. To reconcile
+a run, sum the recorded counts for the same tenant and cutoff before those
+events themselves age out.
+
+```sql
+SELECT tenant_id, details->>'cutoff' AS cutoff,
+       sum((details->>'deleted')::bigint) AS deleted
+FROM catalog.audit_logs
+WHERE action = 'audit.prune'
+GROUP BY tenant_id, details->>'cutoff';
+```
 
 Community also ships bounded CSV/JSON export
 (`GET /admin/audit-logs/export/{format}`, capped at 100,000 rows per request).
@@ -2724,141 +3057,163 @@ otherwise the largest part of an upgrade.
 | Failure | State it leaves behind |
 | --- | --- |
 | Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run. |
-| Cannot stop `api`/`worker` | Aborts before the dump instead of dumping under live writers, and restarts whatever it managed to stop. Database untouched. |
-| Dump fails, is empty, or does not read back | Discards the unusable dump, restarts `api`/`worker` on the previous version, aborts. Database untouched. |
-| Migrations fail | Restarts `api`/`worker` on the previous version, waits to see whether they stay up, prints the rollback recipe, exits non-zero. |
-| New version starts but never becomes healthy | Leaves the new version running and prints the rollback recipe. It does not put the old containers back. |
+| Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. |
+| Docker loses the migration result | Leaves both writers stopped and blocks further attempts. The script prints the Compose project and a status command. |
+| Migration exits non-zero | Leaves both writers stopped, keeps the old pin and prints the rollback instructions. |
+| Full stack startup fails or loses contact with Docker | Keeps the new pin and the lock. Compose may have started `migrate` again or started some writers. Check their status before taking action. |
+| New version starts but never becomes healthy | Leaves the new containers in place and prints the rollback instructions. |
 
-Two consequences are worth knowing before you meet them.
-
-**A failed migration leaves the previous release running against a database that
-may already hold part of the new release's schema.** The script restarts the old
-`api` and `worker` because an instance that is down is worse than one running
-old code, but old code on a partly-migrated schema is not a state to settle
-into. Read `docker compose logs migrate`, then either fix the cause and re-run
-the upgrade, or restore the pre-upgrade dump the script just took. Its path is
-in the rollback recipe the script prints.
-
-That restart can also fail to hold, and the script says so when it does rather
-than reporting a recovery it did not get. The api image runs
-`alembic upgrade heads` on boot, so if the failed migration committed a revision
-the previous image has never seen, that image refuses to start and the restart
-policy loops it. When you see that message, the dump is the way back.
-
-**The `GEOLENS_VERSION` pin in `.env` moves only after the migrations succeed.**
-A failed upgrade leaves the file naming the version you are still running, so
-re-running `scripts/upgrade.sh` retries the upgrade rather than deciding there
-is nothing to do.
-
-The last row of the table is the one case where the script deliberately does not
-act. Once migrations have committed, starting the previous release's containers
-is not a rollback; it is old code on a new schema. Rolling back from there means
-re-pinning the previous version and restoring the dump, in the order under
-"You want out" below.
+The script moves the `GEOLENS_VERSION` pin in `.env` only after Docker confirms
+a successful migration. The old pin alone tells you nothing about the schema.
+For example, on an upgrade from 1.35, migration 0110 can commit revision 0109
+before 0113 refuses a duplicate username. The 1.35 images know only revisions
+through 0108. Starting them on that database can put the API in a restart loop.
 
 ### If the script itself dies mid-way
 
-A closed terminal, a dropped SSH session, or a host reboot can leave the upgrade
-half-finished. The automatic restore lives in the script's own shell, so when
-that shell is gone, put the instance back by hand.
+If you lose the shell or Docker connection, keep both writers stopped until
+you know what happened to the migration.
 
-Run every command below from the install directory, with the Compose files the
-install uses. The examples pass `-f docker-compose.prod.yml`; when `.env` sets
-`COMPOSE_FILE`, leave the `-f` out so Compose reads that list, or pass each file
-in it, and add `--project-directory .` as `scripts/upgrade.sh` does, or the
-commands can reach another Compose project. Export the `COMPOSE_PROJECT_NAME`
-the upgrade ran with first, or `unset COMPOSE_PROJECT_NAME` if it ran without
-one. The rollback the script printed already carries the right flags.
-
-Find out where it got to first:
+Run these commands from the prebuilt install directory. Keep the same
+[staged helpers](UPGRADING.md#stage-the-upgrade-helpers) throughout recovery.
+Read `project=` in `backups/pre-upgrade/rollback.txt` and export that exact
+`COMPOSE_PROJECT_NAME`. If the record is missing, identify the project from
+the upgrade log or the containers' `com.docker.compose.project` labels.
+Use `unset COMPOSE_PROJECT_NAME` only if the installation's default selects
+the original project. Keep all database overrides from the upgrade in effect.
+The commands below use the full `COMPOSE_FILE` list from `.env`.
 
 ```bash
-# Which containers are running, and on which image tag?
-docker compose -f docker-compose.prod.yml ps
-docker compose -f docker-compose.prod.yml images api worker
-
-# What does .env still pin? It only moves once migrations have committed.
+unset COMPOSE_FILE GEOLENS_VERSION
+docker compose --project-directory . ps -a migrate api worker
+docker compose --project-directory . images api worker
 grep '^GEOLENS_VERSION=' .env
-
-# Did the migrate one-shot run, and how did it end?
-docker compose -f docker-compose.prod.yml ps -a migrate
-docker compose -f docker-compose.prod.yml logs --tail 50 migrate
+docker compose --project-directory . logs --tail 50 migrate
 ```
 
-Then take the case that matches.
+The installer and upgrade script share the lock at
+`backups/pre-upgrade/in-progress`. Either script can leave it behind if
+Docker loses the connection while starting the stack. Confirm the original
+script has stopped and check the migration in
+the **same Compose project**. Wait for it to exit. A missing container or an
+unchanged revision cannot rule out an active transaction. If Docker lost the
+container, have the database operator verify that the migration has ended
+before continuing. Keep the writers stopped if the outcome remains unclear.
 
-**`api`/`worker` are stopped and migrate never ran.** Nothing irreversible
-happened. Start the previous release again and re-run the upgrade when you are
-ready:
+Once you have confirmed that neither the script nor the migration is still
+running, remove the stale lock with
+`rmdir backups/pre-upgrade/in-progress` if it exists. Leave `rollback.txt`
+and the dump in place.
+
+**The migration never ran on any attempt.** Confirm the original schema is
+intact. Find the exact source release in the record's `source=` field. If
+there is no record, read the stopped API container's image label using its
+ID from the project status above.
 
 ```bash
-docker compose -f docker-compose.prod.yml up -d --no-deps api worker
+docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "${api_id:?}"
 ```
 
-`--no-deps` is not optional here. `api` declares a dependency on the `migrate`
-one-shot completing successfully, so a plain `up -d` re-runs the migration you
-may be trying to stay clear of.
-
-**`api`/`worker` are stopped and migrate exited non-zero.** Do not assume the
-database is untouched. Alembic runs the batch in a transaction, but a revision
-that does its own commits (anything creating an index `CONCURRENTLY`, for
-instance) can leave both schema changes and an advanced `alembic_version` behind
-when a later revision fails. Read the migrate logs and decide which way to go:
-
-- If the cause is fixable (a full disk, a lock timeout), fix it and re-run
-  `scripts/upgrade.sh`. `alembic upgrade heads` is idempotent, so it resumes.
-- Otherwise restore the pre-upgrade dump, below. Starting the previous release
-  is not a safe substitute: the api image runs `alembic upgrade heads` on boot,
-  so if the failed migration committed a revision the old image does not know,
-  it refuses to start and the restart policy loops it. A stopped instance is the
-  visible symptom; old code silently reading a half-migrated schema is the worse
-  one.
+If the source version is unknown, leave both writers stopped. Otherwise
+set `GEOLENS_VERSION` in `.env` to the exact release and enter that same
+version below, without a leading `v`. The API can run migrations at startup,
+so a floating pin or an exported target could change the database.
+`--no-deps` skips the separate `migrate` service.
 
 ```bash
-docker compose -f docker-compose.prod.yml exec -T db \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT * FROM alembic_version'
+unset GEOLENS_VERSION COMPOSE_FILE
+if read -r -p 'Exact source version (X.Y.Z) ' source_version &&
+   [[ "$source_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  GEOLENS_VERSION="$source_version" docker compose --project-directory . up -d --no-deps api worker
+else
+  echo 'Keep both writers stopped until you know the exact source version.' >&2
+fi
 ```
 
-If that revision is not in the release you were running, the dump is the only
-way back.
+After verifying the writers, archive any rollback record from that attempt.
+The next upgrade needs a fresh dump to include new writes.
 
-**`api`/`worker` are stopped and migrate exited 0.** The schema is already on
-the new release, so finish the upgrade rather than reverting it. Edit the
-`GEOLENS_VERSION=` line in `.env` to the version you were upgrading to, then:
+**The migration failed.** Read the logs. For a bundled database, check which
+revisions committed using the database container's environment.
 
 ```bash
-docker compose -f docker-compose.prod.yml up -d
-docker compose -f docker-compose.prod.yml ps
+docker compose --project-directory . exec -T db \
+  sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM catalog.alembic_version"'
 ```
 
-**You want out.** Restore the pre-upgrade dump. The script writes it to
-`./backups/pre-upgrade/<db>_pre_<old>_to_<new>_<timestamp>.dump` and nothing
-prunes that directory, so the newest file there belongs to this attempt:
+Fix the cause and retry `"$helpers/upgrade.sh" "$target"` with the same
+staged helper and exact target, or roll back as described below. For an
+external database, keep the original backup and include
+`--external-db-backup-taken` on each retry. For a bundled database the
+helper checks the original dump and writes a separate `_retry_` snapshot.
+Even if the revision number did not advance, that snapshot could contain
+changes the old version cannot read.
+
+**The migration exited 0.** Confirm the exit belongs to this upgrade.
+The full stack startup can launch `migrate` a second time. If that command
+failed or was interrupted, check the most recent migration and both writers
+before continuing. A matching version pin alone cannot confirm startup.
+To finish, set `GEOLENS_VERSION` in `.env` to the exact target and start the
+stack in the original project.
 
 ```bash
-ls -t ./backups/pre-upgrade/*.dump | head -1
+unset GEOLENS_VERSION
+docker compose --project-directory . up -d
+docker compose --project-directory . ps -a migrate api worker
 ```
+
+**Roll back.** Read the record the script saved before the first migration
+attempt. Check the project, source release and revision. For the bundled
+database, restore the file named by `dump=` in the same directory. Keep a
+copy of any later writes or account corrections you need to reapply.
+
+```bash
+cat backups/pre-upgrade/rollback.txt
+```
+
+If an older script left no record, identify the initial verified dump from
+the first attempt's log. Check its revision in a separate restore if in doubt.
+File timestamps cannot tell you which schema the old release can read.
 
 Re-pin the previous `GEOLENS_VERSION` in `.env` and run `unset GEOLENS_VERSION`,
 since Compose reads an exported value ahead of `.env`. If the pin was `latest`,
 set the exact version you ran before (the upgrade script prints it): `latest` now
 names the new release.
 Remove the new release's containers with
-`docker compose --project-directory . -f docker-compose.prod.yml rm -sf migrate api worker backup`,
-restore that dump with `scripts/restore.sh` (§2), and bring the stack up with
-`docker compose --project-directory . -f docker-compose.prod.yml up -d`.
-`restore.sh` restarts `api` and `worker`, which starts any new-release
-container it finds, `migrate` included through `depends_on`, and that would
-migrate the restored data forward again; a scheduled backup during the restore
-would dump the upgraded database as the newest backup. `restore.sh` keeps the
-upgraded database as `<db>_before_restore_<timestamp>` and prints the command
-that drops it. `alembic downgrade` is not a supported
-rollback; see §7 for why.
+`docker compose --project-directory . rm -sf migrate api worker backup`.
+Otherwise `restore.sh` can restart a new-release container and migrate the
+restored data forward again.
 
-Restore what the upgrade reported. When it printed a pre-upgrade dump path,
-restore that dump. When it said it took no dump because the database is
-external, stop any other writer to that database after removing the containers,
-then restore it from the backup you took before the upgrade.
+For the bundled database use `"$helpers/restore.sh"` with the recorded dump
+(§2). The staged script keeps the upgraded database as
+`<db>_before_restore_<timestamp>` and prints the command to drop it. For an
+external database the record says `revision=external` and `dump=` is empty.
+Stop any remaining writers and restore your own backup from before the first
+attempt. After a successful restore, run
+`docker compose --project-directory . up -d`. `alembic downgrade` is not a
+supported rollback (§7).
+
+### Close the upgrade
+
+After the upgrade or rollback, check that both writers can reach the
+database. Docker's health checks only test liveness. Both of the following
+commands should print `200`.
+
+```bash
+docker compose --project-directory . exec -T api python -B -c \
+  'import urllib.request; print(urllib.request.urlopen("http://localhost:8000/health/ready", timeout=3).status)'
+docker compose --project-directory . exec -T worker python -B -c \
+  'import urllib.request; print(urllib.request.urlopen("http://localhost:8001/health/ready", timeout=3).status)'
+```
+
+Check that you can open a dataset, then archive the record before starting
+a different upgrade. The original dump and retry snapshots remain on disk
+until you remove them.
+
+```bash
+mv -i backups/pre-upgrade/rollback.txt \
+  "backups/pre-upgrade/rollback_$(date +%Y%m%d_%H%M%S).txt"
+```
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 

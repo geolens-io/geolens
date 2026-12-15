@@ -47,6 +47,7 @@ from app.core.db.tenant_session import defer_async_with_tenant
 from app.core.dependencies import get_db
 from app.core.pointcloud import POINTCLOUD_FILE_TYPE
 from app.core.tiles3d import TILESET_FILE_TYPE
+from app.processing.ingest.fan_out import fan_out_batch, record_fan_out, replay_fan_out
 from app.processing.ingest.layer_guard import (
     known_layer_names as known_layer_names_for,
     reject_option_like_layer_name,
@@ -142,7 +143,7 @@ from app.processing.ingest.validation import (
     UnsafeUploadError,
     validate_file_content,
 )
-from app.platform.catalog_locks import admit_vrt_mutation
+from app.platform.catalog_locks import CatalogLockConflict, admit_vrt_mutation
 from app.platform.jobs.defer_guard import (
     DeferFailed,
     defer_with_orphan_guard,
@@ -1107,26 +1108,22 @@ async def commit_fan_out(
     user: Identity = Depends(require_permission("upload")),
     db: AsyncSession = Depends(get_db),
 ) -> FanOutCommitResponse:
-    """Convert a single pending IngestJob into N independent per-layer ingest tasks.
+    """Queue one import per requested layer of a pending upload.
 
-    For multi-layer sources (e.g. GeoPackage with 2+ layers), this endpoint
-    fans out the original upload into one Procrastinate task per requested
-    layer, each becoming a separate dataset. The original job is marked
-    'fanned_out' (a terminal state).
-
-    Required: original job must be in status='pending'. Each layer_name in
-    the request body must appear in job.user_metadata['all_layers']. Unknown
-    layer names return HTTP 422 with the list of unrecognized names.
-
-    Returns HTTP 202 with per-layer outcomes. Partial success is possible:
-    each layer result carries status='queued' or status='failed' with a
-    user-safe error message. An account at its dataset-count cap gets a 422
-    and nothing is queued.
-
-    Permission: same as POST /ingest/commit/{job_id} — 'upload' capability.
+    A 202 lists each accepted job ID and any layers that failed to queue.
+    Poll the job ID if a queue acknowledgement is lost. An exact repeat of
+    a completed dispatch returns its child IDs without queuing new work.
+    If no layer could be queued, the upload stays pending for another try.
+    Unknown layers and a full dataset quota return 422. Requires upload permission.
     """
     job = await get_job_or_404(db, job_id, user)
-
+    link = resolve_portal_link(request.item_id, request.portal_url)
+    if job.status == "fanned_out":
+        previous = replay_fan_out(job, request)
+        if previous is not None:
+            return FanOutCommitResponse(
+                fan_out_id=job.id, results=previous, origin_link_loss=link.losses
+            )
     if job.status != "pending":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1151,14 +1148,13 @@ async def commit_fan_out(
 
     # A retry after an all-failed dispatch replaces the link a first attempt
     # left on the restored parent rather than adding to it.
-    link = resolve_portal_link(request.item_id, request.portal_url)
     kept = {
         key: value
         for key, value in (job.user_metadata or {}).items()
         if key not in PORTAL_LINK_KEYS
     }
-    if {**kept, **link.fields} != (job.user_metadata or {}):
-        job.user_metadata = {**kept, **link.fields}
+    batch = fan_out_batch(request)
+    job.user_metadata = {**kept, **link.fields, "fan_out_batch": batch}
 
     known_layer_names = known_layer_names_for(job)
 
@@ -1202,12 +1198,10 @@ async def commit_fan_out(
         result = await create_fan_out_jobs(job, layer, db)
         results.append(result)
 
-    # An all-failed dispatch (e.g. a Procrastinate outage) leaves the parent
-    # retryable without a re-upload: a fenced CAS restore to `pending` that
-    # can only undo the flip this request wrote. Partial success keeps the
-    # parent `fanned_out`.
-    queued_count = sum(1 for r in results if r.status == "queued")
-    if queued_count == 0:
+    # Only a confirmed failure of every layer makes the upload retryable.
+    if any(result.status == "queued" for result in results):
+        await record_fan_out(db, job_id, parent_attempt_id, batch, results)
+    else:
         restored = await restore_fan_out_parent_pending(
             db, job, parent_attempt_id=parent_attempt_id
         )
@@ -1223,7 +1217,7 @@ async def commit_fan_out(
             )
 
     return FanOutCommitResponse(
-        fan_out_id=job.id, results=results, origin_link_loss=link.losses
+        fan_out_id=job_id, results=results, origin_link_loss=link.losses
     )
 
 
@@ -1244,9 +1238,10 @@ async def register_table(
     catalog entry. Administrators only.
     """
     from app.modules.catalog.authorization import check_public_visibility_allowed
+    from app.modules.catalog.datasets.domain.service import admit_registrar
 
     await check_public_visibility_allowed(db, user, request.visibility)
-
+    admit_registrar(db, user, request.visibility)
     try:
         dataset = await register_existing_table(db, request, user)
         await db.commit()
@@ -1255,7 +1250,7 @@ async def register_table(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
-    except (HTTPException, DatasetQuotaExceededError):
+    except (HTTPException, DatasetQuotaExceededError, CatalogLockConflict):
         raise
     except Exception:  # broad: metadata extraction involves PostGIS queries that can fail unpredictably
         logger.exception(
@@ -1323,21 +1318,19 @@ async def bulk_register_tables(
     """
     from app.core.db import async_session
 
-    # Gated once for the whole batch: any item requesting public visibility
-    # puts the request through the admin check before any table is registered
-    # (403, not a per-item error, so nothing partial runs).
+    # Refuse a public batch before any item runs. Each item rechecks after waiting.
     from app.modules.catalog.authorization import check_public_visibility_allowed
+    from app.modules.catalog.datasets.domain.service import admit_registrar
 
     if any(item.visibility == "public" for item in request.tables):
         await check_public_visibility_allowed(db, user, "public")
 
     slots = asyncio.Semaphore(_BULK_REGISTER_CONCURRENCY)
 
-    async def _register_one(
-        table_req: BulkRegisterItem,
-    ) -> BulkRegisterResult:
+    async def _register_one(table_req: BulkRegisterItem) -> BulkRegisterResult:
         async with slots, async_session() as task_db:
             try:
+                admit_registrar(task_db, user, table_req.visibility, request_db=db)
                 reg_request = RegisterRequest(
                     table_name=table_req.table_name,
                     title=table_req.title,

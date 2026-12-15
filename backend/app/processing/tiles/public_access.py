@@ -41,15 +41,13 @@ async def public_dataset_cache_scope(
 ) -> str | None:
     """Admit ``user`` to a public, published dataset as the dataset detail route does.
 
-    Returns ``"public"`` when the permission extension admits an anonymous
-    caller, and ``"private"`` when it admits only this signed-in one or the
-    request's session carries an API key. Returns None for an anonymous
-    caller it refuses, whom the caller refuses as it refuses an unseen
-    dataset; a signed-in caller it refuses gets the detail route's 404. ``dataset`` saves a lookup when the caller holds the row,
-    and ``user_roles`` when it holds the caller's roles.
+    Return ``"public"`` when the permission extension admits anonymous readers.
+    An API key or access limited to the signed-in caller requires ``"private"``.
+    On denial, return None to the anonymous caller's guard or raise 404 for a
+    signed-in caller. Supplying ``dataset`` and ``user_roles`` saves lookups.
 
-    The community extension admits everyone to such a dataset, so it is not
-    asked, and a tile costs no query.
+    The community extension admits everyone to such a dataset, so this
+    permission check needs no query.
     """
     permission = get_permission_extension()
     if decides_reads_as_community(permission):

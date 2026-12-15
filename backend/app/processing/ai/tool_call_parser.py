@@ -16,13 +16,31 @@ import re
 _FUNCTION_RE = re.compile(r"<function=(\w+)>(.*?)</function>", re.DOTALL)
 _PARAMETER_RE = re.compile(r"<parameter=(\w+)>(.*?)</parameter>", re.DOTALL)
 
-# Wrapper tags various models emit around function blocks.
-# Matches: <tool_call>, </tool_call>, <|tool_call|>, <|/tool_call|>,
-#          <tool-call>, </tool-call>, and case variants.
+
+def _wrapper_tags(slash: str) -> tuple[str, ...]:
+    return tuple(
+        f"<{left}{slash}tool{separator}call{right}>"
+        for left in ("", "|")
+        for separator in ("_", "-")
+        for right in ("", "|")
+    )
+
+
+_OPEN_WRAPPERS = _wrapper_tags("")
 _TOOL_CALL_WRAPPER_RE = re.compile(
-    r"<\|?/?tool[-_]call\|?>",
-    re.IGNORECASE,
+    "|".join(map(re.escape, _OPEN_WRAPPERS + _wrapper_tags("/"))), re.IGNORECASE
 )
+
+
+def strip_clipped_tool_marker(text: str) -> str:
+    """Drop a token-limited opening tag while preserving ordinary comparisons."""
+    prefix, bracket, tail = text.rpartition("<")
+    suffix = bracket + tail.lower()
+    if bracket and any(
+        marker.startswith(suffix) for marker in ("<function=", *_OPEN_WRAPPERS)
+    ):
+        return prefix.rstrip()
+    return text
 
 
 def _coerce_value(value: str) -> int | float | bool | str:
@@ -45,20 +63,34 @@ def _coerce_value(value: str) -> int | float | bool | str:
     return v
 
 
-def parse_xml_tool_calls(text: str) -> tuple[list[tuple[str, dict]], str]:
+def _outside_wrappers(text: str) -> str:
+    """Omit entire tool wrappers, even when the closing tag never arrived."""
+    parts = []
+    depth = start = 0
+    for tag in _TOOL_CALL_WRAPPER_RE.finditer(text):
+        if not depth:
+            parts.append(text[start : tag.start()])
+        if "/" in tag.group():
+            depth = max(0, depth - 1)
+        else:
+            depth += 1
+        start = tag.end()
+    if not depth:
+        parts.append(text[start:])
+    return "".join(parts)
+
+
+def parse_xml_tool_calls(
+    text: str, *, hide_wrapped_content: bool = False
+) -> tuple[list[tuple[str, dict]], str]:
     """Parse XML-like tool calls from LLM text output.
 
     Returns (tool_calls, cleaned_text) where:
     - tool_calls: list of (tool_name, tool_input_dict) tuples
     - cleaned_text: original text with XML tool blocks removed, trimmed
-
-    Fast-path: if the text contains no ``<function`` marker, returns
-    immediately without running any regex.
     """
-    # Fast path: skip the regex scan when there are no XML tool calls.
-    if "<function" not in text.lower():
-        cleaned = _TOOL_CALL_WRAPPER_RE.sub("", text).strip()
-        return [], cleaned
+    if "<" not in text:
+        return [], text.strip()
 
     tool_calls: list[tuple[str, dict]] = []
 
@@ -74,6 +106,11 @@ def parse_xml_tool_calls(text: str) -> tuple[list[tuple[str, dict]], str]:
 
         tool_calls.append((fn_name, params))
 
-    cleaned = _FUNCTION_RE.sub("", text)
-    cleaned = _TOOL_CALL_WRAPPER_RE.sub("", cleaned).strip()
-    return tool_calls, cleaned
+    # Literal wrapper tags in an argument must not change the visibility
+    # of adjacent prose or other tool payloads.
+    visible = _FUNCTION_RE.sub("", text)
+    if hide_wrapped_content:
+        visible = _outside_wrappers(visible)
+    else:
+        visible = _TOOL_CALL_WRAPPER_RE.sub("", visible)
+    return tool_calls, visible.strip()

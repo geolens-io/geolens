@@ -62,7 +62,9 @@ async def _refresh_pool_metrics() -> None:
 
         db_pool_checkedout.set(pool.checkedout())
         db_pool_checkedin.set(pool.checkedin())
-        db_pool_overflow.set(pool.overflow())
+        # QueuePool counts unopened base slots as negative overflow. They
+        # cannot offset another worker's open overflow connections.
+        db_pool_overflow.set(max(0, pool.overflow()))
         db_pool_size.set(pool.size())
 
     except Exception:  # broad: pool refresh is non-fatal; must not crash the loop

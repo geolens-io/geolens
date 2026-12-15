@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
-import { Route, Navigate, Outlet, useLocation } from 'react-router';
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { Route, Navigate, Outlet, useLocation, useMatch } from 'react-router';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AdminCapabilityRoute, AdminIndexRoute, AdminRoute, AdminSettingsRoute, AdminGroupsRoute } from '@/components/auth/AdminRoute';
 import { LandingFirstGuard } from '@/components/auth/LandingFirstGuard';
@@ -15,6 +15,8 @@ import { SessionExpiredDialog } from '@/components/auth/SessionExpiredDialog';
 import { SessionRestoreNotice } from '@/components/auth/SessionRestoreNotice';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { preload, requires } from '@/lib/route-preload';
+import { loadMapVendor } from '@/lib/map-route-assets';
+import { AssetStartupReady } from '@/components/layout/AssetStartupReady';
 import { embedEntryUrl, isEmbedViewer, isFramed, isFrameableRoute, isSameEmbed } from '@/lib/embed-context';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -63,10 +65,11 @@ const ImportPage = lazy(loadImportPage);
 const loadMapsPage = () =>
   import('./pages/MapsPage').then(m => ({ default: m.MapsPage }));
 const MapsPage = lazy(loadMapsPage);
-const loadMapViewerGate = () =>
-  Promise.all([import('./pages/MapViewerGate'), import('maplibre-gl')]).then(
-    ([m]) => ({ default: m.MapViewerGate }),
-  );
+const loadMapViewerGate = () => {
+  // Start the vendor download without blocking the gate's access request.
+  void loadMapVendor().catch(() => {});
+  return import('./pages/MapViewerGate').then((m) => ({ default: m.MapViewerGate }));
+};
 const MapViewerGate = lazy(loadMapViewerGate);
 const loadStoryPage = () =>
   import('./pages/StoryPage').then(m => ({ default: m.StoryPage }));
@@ -123,6 +126,8 @@ function DocumentReload() {
 
 function RootLayout() {
   const location = useLocation();
+  const mapRoute = useMatch('/maps/:id');
+  const sharedMapRoute = useMatch('/m/:token');
   // The server refuses everything else until the password changes, so the user
   // is kept on the one page that can change it.
   const mustChangePassword = useAuthStore((s) => s.token !== null && s.user?.must_change_password === true);
@@ -139,8 +144,7 @@ function RootLayout() {
     framed && frameable && (entryUrl === null || !isSameEmbed(entryUrl, location.pathname, location.search));
   return (
     <LazyLoadErrorBoundary>
-      {/* Needs router context for the sign-in-returns-to-route action, so it
-          lives here rather than main.tsx. */}
+      {/* Returning to the current route after sign-in needs router context. */}
       <SessionExpiredDialog />
       <SessionRestoreNotice />
       {/* Analysis-job notifier, global so a materialize job that outlives the
@@ -165,6 +169,8 @@ function RootLayout() {
         ) : (
           <Outlet />
         )}
+        {/* Both map routes can commit before the nested canvas loads. */}
+        {((!mapRoute && !sharedMapRoute) || refuseInFrame) && <AssetStartupReady />}
       </Suspense>
     </LazyLoadErrorBoundary>
   );
@@ -189,7 +195,12 @@ function SearchRedirect() {
   return <Navigate to={{ pathname: '/', search, hash }} replace />;
 }
 
-export const appRoutes = (
+export interface AdditionalRoutes {
+  publicRoutes?: ReactNode;
+  protectedRoutes?: ReactNode;
+}
+
+export const createAppRoutes = ({ publicRoutes, protectedRoutes }: AdditionalRoutes = {}) => (
   <Route element={<RootLayout />}>
     <Route element={<BannerShell />}>
       <Route path="/login" element={<LoginPage />} handle={preload(loadLoginPage)} errorElement={<RouteErrorBoundary />} />
@@ -215,6 +226,8 @@ export const appRoutes = (
       <Route path="stories" element={<Navigate to={{ pathname: '/maps', search: '?type=stories' }} replace />} />
       <Route path="maps/:id" element={<MapViewerGate />} handle={preload(loadMapViewerGate)} errorElement={<RouteErrorBoundary />} />
       <Route path="stories/:id" element={<StoryPage />} handle={preload(loadStoryPage)} errorElement={<RouteErrorBoundary />} />
+
+      {publicRoutes}
 
       {/* Protected routes — auth required */}
       <Route element={<ProtectedRoute />} handle={requires('user')} errorElement={<RouteErrorBoundary />}>
@@ -266,8 +279,11 @@ export const appRoutes = (
             <Route path="admin/infrastructure" element={<Navigate to="/admin/overview" replace />} />
           </Route>
         </Route>
+        {protectedRoutes}
       </Route>
       <Route path="*" element={<NotFoundPage />} handle={preload(loadNotFoundPage)} />
     </Route>
   </Route>
 );
+
+export const appRoutes = createAppRoutes();

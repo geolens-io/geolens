@@ -668,19 +668,15 @@ async def test_raster_collection_metadata_is_coverage(
 async def test_raster_collection_metadata_has_tiles_link(
     client: AsyncClient, raster_dataset: Dataset
 ):
-    """(#315) a coverage collection advertises a rel=tiles link so it is not a dead-end."""
     resp = await client.get(f"/collections/{raster_dataset.id}")
     assert resp.status_code == 200
-    data = resp.json()
-    tiles_link = next((link for link in data["links"] if link["rel"] == "tiles"), None)
-    assert tiles_link is not None, "coverage collection must expose a rel=tiles link"
+    (tiles_link,) = _tiles_links(resp.json())
     assert tiles_link["type"] == "image/png"
-    assert f"/raster-tiles/{raster_dataset.id}/tiles/" in tiles_link["href"]
-    # tiles are served at the app origin, not /api (which has no such route)
+    assert tiles_link["href"].endswith(
+        f"/raster-tiles/{raster_dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
+        f"?v={raster_dataset.tile_cache_version}&pv={raster_dataset.publication_version}"
+    )
     assert "/api/raster-tiles/" not in tiles_link["href"]
-    # The advertised template carries the tile cache
-    # version, so a refetching client rolls the shared nginx cache on replace.
-    assert f"?v={raster_dataset.tile_cache_version}" in tiles_link["href"]
 
 
 async def test_collections_list_raster_tiles_link_is_versioned(
@@ -707,9 +703,11 @@ async def test_collections_list_raster_tiles_link_is_versioned(
         entry = next((c for c in page if c["id"] == str(raster_dataset.id)), None)
         offset += 200
     assert entry is not None, "raster fixture dataset absent from /collections"
-    tiles_link = next(link for link in entry["links"] if link["rel"] == "tiles")
-    assert f"/raster-tiles/{raster_dataset.id}/tiles/" in tiles_link["href"]
-    assert f"?v={raster_dataset.tile_cache_version}" in tiles_link["href"]
+    (tiles_link,) = _tiles_links(entry)
+    detail = await client.get(f"/collections/{raster_dataset.id}")
+    assert detail.status_code == 200
+    (detail_tiles_link,) = _tiles_links(detail.json())
+    assert tiles_link["href"] == detail_tiles_link["href"]
 
 
 # ---------------------------------------------------------------------------

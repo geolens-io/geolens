@@ -61,7 +61,9 @@ async def test_the_downgrade_refuses_while_a_database_dataset_exists(
         assert up.returncode == 0, up.stderr
 
 
-async def test_the_round_trip_narrows_and_widens_both_checks(test_db_session) -> None:
+# A session fixture holds an old snapshot that blocks CREATE INDEX CONCURRENTLY.
+@pytest.mark.usefixtures("client")
+async def test_the_round_trip_narrows_and_widens_both_checks() -> None:
     down = run_alembic("downgrade", _BEFORE)
     try:
         assert down.returncode == 0, down.stderr

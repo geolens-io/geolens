@@ -1,4 +1,5 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FolderOpen, Plus, Search } from 'lucide-react';
 import { PageShell } from '@/components/layout/PageShell';
@@ -21,6 +22,9 @@ import { CollectionCreateDialog } from '@/components/collections/CollectionCreat
 import { Pagination } from '@/components/layout/Pagination';
 import { useCollections } from '@/components/collections/hooks/use-collections';
 import { useAuthStore } from '@/stores/auth-store';
+import { queryKeys } from '@/lib/query-keys';
+import type { CollectionFilters } from '@/api/collections';
+import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 const PAGE_SIZE = 20;
@@ -30,62 +34,102 @@ export function CollectionsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'updated_at' | 'created_at' | 'name'>('updated_at');
   const [createOpen, setCreateOpen] = useState(false);
-  const { t, i18n } = useTranslation('collections');
-  // Filtering is client-side because the collections list endpoint takes only
-  // skip/limit, no `search`. The fetch uses the backend maximum (200), so the
-  // name filter covers every collection below that ceiling.
-  const { data, isLoading, error, refetch } = useCollections(0, 200);
+  const { t } = useTranslation('collections');
+  const queryClient = useQueryClient();
+  const pagerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  // A refresh can remove the pager without changing the offset. Check focus before DOM removal.
+  const attachPager = useCallback((pager: HTMLDivElement) => {
+    pagerRef.current = pager;
+    return () => {
+      if (pager.contains(document.activeElement)) headerRef.current?.focus();
+      pagerRef.current = null;
+    };
+  }, []);
+  const pageScrollPending = useRef(false);
+  const search = useDebouncedValue(searchQuery, 300);
+  const filters = useMemo<CollectionFilters>(() => ({
+    search,
+    sort_by: sortBy,
+    sort_dir: sortBy === 'name' ? 'asc' : 'desc',
+  }), [search, sortBy]);
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useCollections(skip, PAGE_SIZE, filters);
+  const searchPending = searchQuery !== search;
+  const loading = isLoading || isPlaceholderData || searchPending;
+  const empty = data?.total === 0 && !search && !loading;
   const isEditor = useAuthStore((s) => s.isEditor());
-  const handlePageChange = useCallback((newOffset: number) => setSkip(newOffset), []);
+  const recoveryOffset = !loading && !isFetching && !error && data && skip > 0 && skip >= data.total
+    ? Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1) * PAGE_SIZE
+    : null;
+  // Leave the current controls mounted through the layout effect's focus handoff.
+  const pagerTotal = recoveryOffset === null ? (data?.total ?? 0) : skip + PAGE_SIZE + 1;
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const pagerHasFocus = active instanceof HTMLElement && pagerRef.current?.contains(active);
+    if (recoveryOffset !== null) {
+      pageScrollPending.current = false;
+      if (pagerHasFocus) headerRef.current?.focus();
+      void queryClient.resetQueries({
+        queryKey: queryKeys.collections.list(recoveryOffset, PAGE_SIZE, filters),
+        exact: true,
+      });
+      setSkip(recoveryOffset);
+    } else if (!loading && !isFetching && pageScrollPending.current) {
+      pageScrollPending.current = false;
+      if (pagerHasFocus && active.matches(':focus-visible')) {
+        active.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+  }, [filters, isFetching, loading, queryClient, recoveryOffset, skip]);
+
+  function handlePageChange(newOffset: number) {
+    pageScrollPending.current = true;
+    setSkip(newOffset);
+  }
+
   useDocumentTitle(t('common:pageTitle.collections'));
-  const currentLanguage = i18n?.language ?? 'en';
-  const nameCollator = useMemo(
-    () => new Intl.Collator(currentLanguage, { numeric: true, sensitivity: 'base' }),
-    [currentLanguage],
-  );
-
-  const filtered = (data?.collections.filter((c) =>
-    c.name.toLowerCase().includes(searchQuery.toLowerCase())
-  ) ?? []).sort((a, b) => {
-    if (sortBy === 'name') return nameCollator.compare(a.name, b.name);
-    const dateA = sortBy === 'created_at' ? a.created_at : a.updated_at;
-    const dateB = sortBy === 'created_at' ? b.created_at : b.updated_at;
-    return new Date(dateB).getTime() - new Date(dateA).getTime();
-  });
-  const totalFiltered = filtered.length;
-  const paged = filtered.slice(skip, skip + PAGE_SIZE);
-
   return (
     <PageShell maxWidth="narrow">
-      <PageHeader
-        title={t('title')}
-        actions={data || isEditor ? (
-          <>
-            {data ? <Badge variant="secondary">{searchQuery ? totalFiltered : data.total}</Badge> : undefined}
-            {/* Hidden when empty: the empty state provides the primary CTA. */}
-            {isEditor && !(data && data.total === 0) && (
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4 me-1" />
-                {t('newCollection')}
-              </Button>
-            )}
-          </>
-        ) : undefined}
-      />
+      <div
+        ref={headerRef}
+        role="group"
+        aria-label={t('title')}
+        tabIndex={-1}
+        className="scroll-mt-20 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
+        <PageHeader
+          title={t('title')}
+          actions={data || isEditor ? (
+            <>
+              {data && !loading ? <Badge variant="secondary">{data.total}</Badge> : undefined}
+              {/* Hidden when empty: the empty state provides the primary CTA. */}
+              {isEditor && !empty && (
+                <Button onClick={() => setCreateOpen(true)}>
+                  <Plus className="h-4 w-4 me-1" />
+                  {t('newCollection')}
+                </Button>
+              )}
+            </>
+          ) : undefined}
+        />
+      </div>
 
       {/* Browse toolbar */}
-      {data && data.total > 0 && (
+      {!empty && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
+              aria-label={t('search.placeholder')}
               placeholder={t('search.placeholder')}
+              maxLength={255}
               value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setSkip(0); }}
+              onChange={(e) => { pageScrollPending.current = false; setSearchQuery(e.target.value); setSkip(0); }}
               className="ps-9"
             />
           </div>
-          <Select value={sortBy} onValueChange={(v) => { setSortBy(v as typeof sortBy); setSkip(0); }}>
+          <Select value={sortBy} onValueChange={(v) => { pageScrollPending.current = false; setSortBy(v as typeof sortBy); setSkip(0); }}>
             <SelectTrigger className="w-[160px]" aria-label={t('sort.label', { defaultValue: 'Sort by' })}>
               <SelectValue />
             </SelectTrigger>
@@ -99,7 +143,7 @@ export function CollectionsPage() {
       )}
 
       {/* Loading state */}
-      {isLoading && (
+      {loading && (
         <div className="space-y-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <CollectionCardSkeleton key={i} />
@@ -113,7 +157,7 @@ export function CollectionsPage() {
       )}
 
       {/* Empty state - no collections at all */}
-      {data && data.total === 0 && (
+      {empty && (
         <EmptyState
           icon={FolderOpen}
           title={t('empty.title')}
@@ -130,32 +174,28 @@ export function CollectionsPage() {
       )}
 
       {/* Empty search results */}
-      {data && data.total > 0 && totalFiltered === 0 && (
+      {!loading && search && data?.total === 0 && (
         <EmptyState
           icon={Search}
           title={t('search.empty')}
           description={t('search.emptyHint')}
-          announceTrigger={searchQuery.trim().toLowerCase()}
+          announceTrigger={search.trim().toLowerCase()}
         />
       )}
 
       {/* Collection cards */}
-      {data && paged.length > 0 && (
+      {!loading && data && data.collections.length > 0 && (
         <div className="space-y-4">
-          {paged.map((collection) => (
+          {data.collections.map((collection) => (
             <CollectionCard key={collection.id} collection={collection} />
           ))}
         </div>
       )}
 
-      {/* Pagination */}
-      {data && totalFiltered > PAGE_SIZE && (
-        <Pagination
-          total={totalFiltered}
-          offset={skip}
-          limit={PAGE_SIZE}
-          onPageChange={handlePageChange}
-        />
+      {!searchPending && pagerTotal > PAGE_SIZE && (
+        <div ref={attachPager}>
+          <Pagination total={pagerTotal} offset={skip} limit={PAGE_SIZE} onPageChange={handlePageChange} />
+        </div>
       )}
 
       {/* Create collection dialog */}

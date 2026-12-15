@@ -32,7 +32,7 @@ from contextlib import asynccontextmanager
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.db.rls import RLS_TABLES
@@ -403,44 +403,115 @@ class TestAdoptionReconstructsOwnership:
     async def test_column_owned_sequence_follows_its_table(
         self, multi_tenant_row_security
     ):
-        """``bigserial``/identity sequences cannot be re-owned directly.
-
-        0019's loop issued ``ALTER SEQUENCE … OWNER TO`` unconditionally, which
-        PostgreSQL rejects for a column-owned sequence.  Adoption skips them and
-        lets the ``ALTER TABLE`` carry them across.
-        """
+        """Restored columns generate IDs for writers without giving readers the sequence."""
         tenant_id, schema, reader, writer = _new_tenant()
         engine = _make_engine()
         try:
             await _seed_restored_tenant(engine, tenant_id, schema)
-            report = await run_adoption(engine, apply=True)
-            assert report.failures == {}, report.failures
-
             async with engine.connect() as conn:
-                owner = (
-                    await conn.execute(
-                        sa.text(
-                            "SELECT pg_get_userbyid(relation.relowner) "
-                            "FROM pg_class AS relation "
-                            "JOIN pg_namespace AS namespace "
-                            "  ON namespace.oid = relation.relnamespace "
-                            "WHERE namespace.nspname = :schema "
-                            "AND relation.relname = 'parcels_id_seq'"
-                        ),
-                        {"schema": schema},
-                    )
-                ).scalar_one()
-                assert owner == writer
+                state = await tenant_ownership_state(conn, tenant_id)
+                # Only the table and view need SELECT, even before the reader exists.
+                assert state.relations_without_reader_select == 2
 
-                reader_usage = (
+            assert (await run_adoption(engine, apply=True)).ok
+            async with engine.begin() as conn:
+                await conn.execute(sa.text(f"SET LOCAL ROLE {writer}"))
+                assert (
+                    await conn.scalar(
+                        sa.text(
+                            f"INSERT INTO {schema}.parcels (name) VALUES ('new') RETURNING id"
+                        )
+                    )
+                    == 2
+                )
+                await conn.execute(sa.text(f"SET LOCAL ROLE {reader}"))
+                assert (
+                    await conn.scalar(
+                        sa.text(f"SELECT name FROM {schema}.parcels WHERE id = 2")
+                    )
+                    == "new"
+                )
+                owner, access = (
                     await conn.execute(
                         sa.text(
-                            "SELECT has_sequence_privilege(:reader, :sequence, 'SELECT')"
+                            "SELECT pg_get_userbyid(relowner), "
+                            "has_sequence_privilege(oid, 'SELECT,USAGE,UPDATE') "
+                            "FROM pg_class WHERE oid = CAST(:seq AS regclass)"
                         ),
-                        {"reader": reader, "sequence": f"{schema}.parcels_id_seq"},
+                        {"seq": f"{schema}.parcels_id_seq"},
                     )
-                ).scalar_one()
-                assert reader_usage is True
+                ).one()
+                assert owner == writer
+                assert not access
+        finally:
+            await _drop_tenant(engine, tenant_id)
+            await engine.dispose()
+
+    @pytest.mark.parametrize("privileges", ["USAGE, SELECT", "SELECT", "USAGE"])
+    async def test_fresh_sequence_and_legacy_reader_grants(
+        self, multi_tenant_row_security, privileges
+    ):
+        """Re-provisioning and adoption agree on the writer's table-only grant."""
+        from app.processing.ingest.metadata import grant_reader_access
+
+        tenant_id, schema, reader, writer = _new_tenant()
+        engine = _make_engine()
+        provision = sa.text(
+            "SELECT catalog.provision_tenant_data_schema(CAST(:id AS uuid))"
+        ).bindparams(id=tenant_id)
+        try:
+            async with AsyncSession(engine) as db, db.begin():
+                await db.execute(
+                    sa.text(
+                        "INSERT INTO catalog.tenants (id, slug, name) "
+                        "VALUES (CAST(:id AS uuid), :slug, 'surveys')"
+                    ),
+                    {"id": tenant_id, "slug": f"surveys-{tenant_id[:8]}"},
+                )
+                await db.execute(provision)
+                await db.execute(sa.text(f"SET LOCAL ROLE {writer}"))
+                await db.execute(
+                    sa.text(
+                        f"CREATE TABLE {schema}.surveys (gid bigserial PRIMARY KEY, "
+                        "ref bigint GENERATED ALWAYS AS IDENTITY)"
+                    )
+                )
+                await db.execute(sa.text(f"CREATE SEQUENCE {schema}.standalone"))
+                await grant_reader_access(db, "surveys", schema=schema, role=reader)
+                await db.execute(sa.text("RESET ROLE"))
+                await db.execute(provision)
+
+            fresh = await _catalog_snapshot(engine, tenant_id)
+            assert (await run_adoption(engine, apply=False)).ok
+            assert (await run_adoption(engine, apply=True)).ok
+            assert await _catalog_snapshot(engine, tenant_id) == fresh
+
+            async with engine.begin() as conn:
+                await conn.execute(sa.text(f"SET LOCAL ROLE {writer}"))
+                for sequence in ("surveys_gid_seq", "surveys_ref_seq", "standalone"):
+                    await conn.execute(
+                        sa.text(
+                            f"GRANT {privileges} ON SEQUENCE {schema}.{sequence} TO {reader}"
+                        )
+                    )
+            async with engine.connect() as conn:
+                state = await tenant_ownership_state(conn, tenant_id)
+                assert state.relations_with_unsafe_acl == 3
+                assert state.relations_without_reader_select == 0
+            assert (await run_adoption(engine, apply=True)).ok
+            async with engine.connect() as conn:
+                access = await conn.scalars(
+                    sa.text(
+                        "SELECT has_sequence_privilege(:role, oid, 'SELECT,USAGE,UPDATE') "
+                        "FROM pg_class WHERE relnamespace = CAST(:schema AS regnamespace) "
+                        "AND relkind = 'S'"
+                    ),
+                    {"schema": schema, "role": reader},
+                )
+                assert access.all() == [False, False, False]
+            repaired = await _catalog_snapshot(engine, tenant_id)
+            assert (await run_adoption(engine, apply=True)).ok
+            assert await _catalog_snapshot(engine, tenant_id) == repaired
         finally:
             await _drop_tenant(engine, tenant_id)
             await engine.dispose()

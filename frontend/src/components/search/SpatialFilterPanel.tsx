@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
+import { BasemapNotice } from '@/components/map/BasemapNotice';
 import { Map as MapGL } from '@vis.gl/react-maplibre';
 import {
   TerraDraw,
@@ -22,12 +24,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useTheme } from '@/components/theme-provider';
 import { useBasemaps } from '@/hooks/use-settings';
 import { useMapLocale } from '@/hooks/use-map-locale';
-import {
-  getThemeBasemap,
-  toMaplibreStyle,
-  FALLBACK_BASEMAP_STYLE_URL,
-  FALLBACK_BASEMAP_STYLE_URL_DARK,
-} from '@/lib/basemap-utils';
+import { getThemeBasemap } from '@/lib/basemap-utils';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { normalizeBboxLongitudes, toFitBounds, type Bbox } from '@/lib/bbox';
 import { randomId } from '@/lib/random-id';
@@ -150,7 +147,7 @@ export function SpatialFilterPanel({
   const { t } = useTranslation('search');
   const mapLocale = useMapLocale();
   const { resolvedTheme } = useTheme();
-  const { data: basemaps } = useBasemaps();
+  const { data: basemaps, isError: basemapsFailed, refetch: reloadBasemaps } = useBasemaps();
 
   const [drawMode, setDrawMode] = useState<DrawMode>('rectangle');
   const [pendingBbox, setPendingBbox] = useState('');
@@ -168,13 +165,9 @@ export function SpatialFilterPanel({
   // applying again must not turn that polygon into its bounding box.
   const restoredPolygonRef = useRef<GeoJSON.Polygon | null>(null);
 
-  const basemapStyle = useMemo(() => {
-    const themeBasemap = getThemeBasemap(basemaps ?? [], resolvedTheme);
-    if (themeBasemap) return toMaplibreStyle(themeBasemap.url, themeBasemap.attribution);
-    return toMaplibreStyle(
-      resolvedTheme === 'dark' ? FALLBACK_BASEMAP_STYLE_URL_DARK : FALLBACK_BASEMAP_STYLE_URL,
-    );
-  }, [basemaps, resolvedTheme]);
+  const { mapStyle, failed, retry } = useRemoteBasemapStyle({
+    entry: open ? getThemeBasemap(basemaps ?? [], resolvedTheme) : undefined,
+  });
 
   const storedPolygon = useMemo(() => parsePolygon(initialGeometry), [initialGeometry]);
 
@@ -443,14 +436,16 @@ export function SpatialFilterPanel({
                 MapLibre labels its canvas "Map". Label the wrapper region
                 instead (same pattern as DatasetMap's shell). */}
             <div
-              className="min-h-[300px] overflow-hidden rounded-lg border"
+              className="relative min-h-[300px] overflow-hidden rounded-lg border"
               role="region"
               aria-label={t('spatial.mapAriaLabel', { defaultValue: 'Search area map' })}
             >
+              {(failed || basemapsFailed) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
               <MapGL
                 initialViewState={savedViewport}
                 style={{ width: '100%', height: 300 }}
-                mapStyle={basemapStyle as string}
+                mapStyle={mapStyle}
+                styleDiffing={false}
                 locale={mapLocale}
                 onLoad={handleMapLoad}
                 onMoveEnd={(e) => {

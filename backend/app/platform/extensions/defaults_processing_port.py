@@ -281,10 +281,9 @@ class DefaultProcessingPort:
 
         return extract_bbox(dataset)
 
-    async def get_records_without_embeddings(self, session, *, force=False):  # type: ignore[no-untyped-def]
+    async def embedding_candidate_statement(self, session, *, force=False):  # type: ignore[no-untyped-def]
         import structlog
         from sqlalchemy import select
-        from sqlalchemy.orm import joinedload, selectinload
 
         from app.modules.catalog.datasets.domain.models import Record
         from app.processing.embeddings.helpers import (
@@ -295,32 +294,15 @@ class DefaultProcessingPort:
         )
         from app.processing.embeddings.models import RecordEmbedding
 
-        stmt = (
-            select(Record)
-            .options(
-                joinedload(Record.keywords),
-                selectinload(Record.translations),
-            )
-            .order_by(Record.created_at)
-        )
+        stmt = select(Record).order_by(Record.created_at, Record.id)
         if not force:
-            # "missing" means "has no vector THIS model can use", not "has
-            # no vector at all": `record_embeddings` is keyed (record_id,
-            # model_name) and semantic search reads only active-model rows,
-            # so an `IS NULL` test would make Generate Missing a no-op after
-            # a model swap.
             model_name = await resolve_embedding_model_name(session)
             if model_name == UNKNOWN_EMBEDDING_MODEL:
-                # Fail closed, the OPPOSITE of what the sentinel does for the
-                # read-only coverage stats: here it would select the whole
-                # catalog and feed a run that embeds every record at
-                # provider-token cost, then fails to insert (rows are stamped
-                # from EMBEDDING_MODEL.get(), NOT NULL). Selecting nothing is
-                # the recoverable error.
+                # An unresolved model would otherwise bill the whole catalog.
                 structlog.stdlib.get_logger(__name__).warning(
                     "backfill_skipped_unresolved_embedding_model"
                 )
-                return []
+                return None
             # "missing" narrows again, to "no vector this CONFIGURATION can
             # use". A model served from a different endpoint is a different vector
             # space, so a row stamped with another configuration is as
@@ -337,7 +319,7 @@ class DefaultProcessingPort:
                 structlog.stdlib.get_logger(__name__).warning(
                     "backfill_skipped_unresolved_embedding_config"
                 )
-                return []
+                return None
             stmt = stmt.where(
                 ~select(RecordEmbedding.id)
                 .where(
@@ -346,7 +328,19 @@ class DefaultProcessingPort:
                 )
                 .exists()
             )
-        result = await session.execute(stmt)
+        return stmt
+
+    async def get_records_without_embeddings(self, session, *, force=False):  # type: ignore[no-untyped-def]
+        from sqlalchemy.orm import joinedload, selectinload
+
+        from app.modules.catalog.datasets.domain.models import Record
+
+        stmt = await self.embedding_candidate_statement(session, force=force)
+        if stmt is None:
+            return []
+        result = await session.execute(
+            stmt.options(joinedload(Record.keywords), selectinload(Record.translations))
+        )
         return list(result.unique().scalars().all())
 
     async def get_datasets_meta_by_ids(self, session, ids):  # type: ignore[no-untyped-def]

@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ApiKeySection } from './ApiKeySection';
+import { roleLabel } from './role-label';
 import { RoleSelect } from './RoleSelect';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -102,7 +103,9 @@ export function UserEditDialog({ user, open, onOpenChange }: UserEditDialogProps
           <div className="space-y-2">
             <Label htmlFor={canEditAuthority ? 'edit-role' : undefined}>{t('userEdit.labels.role')}</Label>
             {!canEditAuthority ? (
-              <p className="text-sm text-muted-foreground">{user.roles.join(', ') || '\u2014'}</p>
+              <p className="text-sm text-muted-foreground">
+                {user.roles.map((role) => roleLabel(t, role)).join(', ') || '\u2014'}
+              </p>
             ) : (
               <RoleSelect id="edit-role" value={role} onChange={setRole} />
             )}

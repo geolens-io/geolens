@@ -1,6 +1,8 @@
 import { test, expect, type Page, getAuthToken } from './helpers/session';
 import { isMapUpdateResponse } from './helpers/maps';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 const TEXT_TYPES = ['character', 'text', 'varchar', 'char'];
@@ -223,6 +225,41 @@ test.describe.serial('Map Builder', () => {
     await waitForBuilder(page);
   });
 
+  test.describe('tablet PNG downloads', () => {
+    test.use({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 2 });
+
+    test('encodes the map and a 200-layer legend within the canvas limits', async ({ page }) => {
+      await page.route(`**/api/maps/${mapId}`, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const layer = json.layers[0];
+        json.layers = Array.from({ length: 200 }, (_, index) => ({
+          ...layer,
+          id: randomUUID(),
+          display_name: `Layer ${index}`,
+          sort_order: index,
+          visible: true,
+          show_in_legend: true,
+        }));
+        await route.fulfill({ response, json });
+      });
+      await page.goto(`/maps/${mapId}`);
+      await waitForBuilder(page);
+      await page.getByRole('button', { name: /more actions/i }).first().click();
+      const ready = page.waitForEvent('download');
+      await page.getByRole('menuitem', { name: 'Download PNG' }).click();
+      const file = await ready;
+      const png = await readFile(await file.path());
+      expect(png.subarray(1, 4).toString()).toBe('PNG');
+      const width = png.readUInt32BE(16);
+      const height = png.readUInt32BE(20);
+      expect(Math.max(width, height)).toBeLessThanOrEqual(16384);
+      expect(width * height).toBeLessThanOrEqual(4096 ** 2);
+      expect(height).toBeGreaterThan(200 * 22);
+      await expect(page.getByText(/smaller PNG/i)).toBeVisible();
+    });
+  });
+
   test('asserts desktop and tablet builder shell states without screenshots', async ({ page }) => {
     for (const viewport of [
       { width: 1440, height: 900, label: 'desktop' },
@@ -256,7 +293,7 @@ test.describe.serial('Map Builder', () => {
         await page.reload();
         await waitForBuilder(page);
 
-        const sidebarWidth = await page.getByTestId('builder-sidebar').evaluate((el) => el.offsetWidth);
+        const sidebarWidth = await page.getByTestId('builder-sidebar').evaluate((el: HTMLElement) => el.offsetWidth);
         expect(sidebarWidth).toBeLessThanOrEqual(470);
       }
     }
@@ -722,60 +759,78 @@ test.describe.serial('Map Builder', () => {
     await page.goto(`/maps/${mapId}`);
     await waitForBuilder(page);
 
-    // Click the body to establish a starting focus point, then use only keyboard
-    await page.locator('body').click();
-
-    // Tab through builder controls and collect focused elements
-    const focusedTags: string[] = [];
-    for (let i = 0; i < 20; i++) {
+    const opener = page.getByRole('button', { name: /^add data$/i });
+    await expect(opener).toBeVisible();
+    let focusedControls = 0;
+    let opened = false;
+    for (let i = 0; i < 20 || (!opened && i < 80); i++) {
       await page.keyboard.press('Tab');
-      const info = await page.evaluate(() => {
+      const focus = await opener.evaluate((button) => {
         const el = document.activeElement;
         if (!el || el === document.body) return null;
-        // Check that the focused element is not inside an [inert] ancestor
-        const inertAncestor = el.closest('[inert]');
-        return {
-          tag: el.tagName.toLowerCase(),
-          role: el.getAttribute('role'),
-          tabindex: el.getAttribute('tabindex'),
-          insideInert: !!inertAncestor,
-        };
+        return { insideInert: !!el.closest('[inert]'), onOpener: el === button };
       });
-      if (info) {
-        expect(info.insideInert).toBe(false);
-        focusedTags.push(info.tag);
+      if (!focus) continue;
+      expect(focus.insideInert).toBe(false);
+      if (i < 20) focusedControls++;
+      if (focus.onOpener && !opened) {
+        await page.keyboard.press('Enter');
+        await closeReadyAddData(page);
+        opened = true;
       }
     }
+    expect(focusedControls).toBeGreaterThanOrEqual(5);
+    expect(opened, 'Tab should reach Add data').toBe(true);
+  });
 
-    // Verify we tabbed through at least 5 focusable elements
-    expect(focusedTags.length).toBeGreaterThanOrEqual(5);
-
-    // Test focus-return after dialog close:
-    // Open the "Add data" dialog via click (only mouse action besides initial body click)
-    const addDataBtn = page.getByRole('button', { name: /add data/i });
-    await expect(addDataBtn).toBeVisible();
-    await addDataBtn.focus();
-    await addDataBtn.click();
-
-    // Wait for dialog to appear
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-
-    // Close via Escape
+  async function closeReadyAddData(page: Page) {
+    const dialog = page.getByRole('dialog', { name: 'Add Dataset' });
+    await expect(dialog.getByRole('textbox', { name: /search datasets/i })).toBeVisible();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(dialog).not.toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: /^add data$/i })).toBeFocused();
+  }
 
-    // Verify focus returned to trigger or at minimum is not inside the closed dialog
-    const postCloseFocus = await page.evaluate(() => {
-      const el = document.activeElement;
-      if (!el || el === document.body) return { tag: 'body', insideDialog: false };
-      const dialogAncestor = el.closest('[role="dialog"]');
-      return {
-        tag: el.tagName.toLowerCase(),
-        insideDialog: !!dialogAncestor,
-      };
+  test('Escape returns focus to Add data after pointer activation', async ({ page }) => {
+    await page.goto(`/maps/${mapId}`);
+    await waitForBuilder(page);
+    await page.getByRole('button', { name: /^add data$/i }).click();
+    await closeReadyAddData(page);
+  });
+
+  test('Escape dismisses a tooltip before the loading Add Dataset dialog', async ({ page }) => {
+    await page.goto(`/maps/${mapId}`);
+    await waitForBuilder(page);
+
+    // Hold the lazy module so the panel cannot finish loading between key presses.
+    let releasePanel!: () => void;
+    const pending = new Promise<void>((resolve) => { releasePanel = resolve; });
+    await page.route(/\/DatasetSearchPanel(?:-[^/?]+)?\.(?:tsx|js)(?:\?.*)?$/, async (route) => {
+      await pending;
+      await route.continue();
     });
-    expect(postCloseFocus.insideDialog).toBe(false);
+    try {
+      const opener = page.getByRole('button', { name: /^add data$/i });
+      await opener.click();
+      const dialog = page.getByRole('dialog', { name: 'Add Dataset' });
+      const loading = dialog.getByRole('status', { name: 'Loading panel' });
+      await expect(loading).toBeVisible();
+
+      await page.getByTestId('settings-cog-btn').hover();
+      const tooltip = page.getByRole('tooltip', { name: 'Settings' });
+      await expect(tooltip).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(tooltip).toHaveCount(0);
+      await expect(loading).toBeVisible();
+
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(opener).toBeFocused();
+    } finally {
+      releasePanel();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
   });
 
   test('popup_config success-path round-trip (FOLLOWUP-01)', async ({ page }) => {

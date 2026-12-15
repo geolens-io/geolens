@@ -807,29 +807,20 @@ def _quote_database_identifier(db_name: str) -> str:
 
 
 def _worker_test_database_name(base_name: str) -> str:
-    """Compose a per-worker, per-session test DB name within PG's 63-char limit.
-
-    Layout: ``{safe_base}_{worker_id}_{8-hex-uuid}``
-
-    The worker_id is read fresh from the ``PYTEST_XDIST_WORKER`` env var so
-    callers (e.g. the regression test) can manipulate the value via
-    ``monkeypatch`` without relying on module-load-time capture. When the
-    env var is unset (sequential pytest, ``-x``, IDE runners), the worker_id
-    defaults to ``"master"`` — this gives the legacy single-session DB its
-    own non-empty namespace token, preventing collisions with concurrent
-    xdist runs against the same Postgres server.
-    """
+    """Give each temporary database its own worker identifier and random suffix."""
     suffix = uuid.uuid4().hex[:8]
     worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
     return f"{_worker_test_database_stem(base_name, worker_id)}_{worker_id}_{suffix}"
 
 
 def _worker_test_database_stem(base_name: str, worker_id: str) -> str:
-    """The base-name part of a generated name, cut to leave room for the suffix."""
-    # Reserve space for `_{worker_id}_{8 hex}` in the 63-char identifier budget.
-    max_base_len = 63 - (len(worker_id) + 8 + 2)
-    safe_base = (base_name or "geolens_test")[:max_base_len].rstrip("_")
-    return safe_base or "geolens"
+    """Keep the entire suffix within PostgreSQL's 63-byte identifier limit."""
+    budget = 63 - len(f"_{worker_id}_00000000".encode())
+    if budget < 1:
+        raise ValueError("Worker identifier leaves no room for a database name")
+    # Truncation can split the last UTF-8 character.
+    prefix = (base_name or "geolens_test").encode()[:budget]
+    return prefix.decode(errors="ignore").rstrip("_") or "geolens"[:budget]
 
 
 def _is_generated_test_database_name(name: str, base_name: str) -> bool:
@@ -939,41 +930,10 @@ def _create_test_db_with_retry(
     sleep_fn=time.sleep,
     backoffs=_CREATE_DB_RETRY_BACKOFFS,
 ) -> None:
-    """DROP + CREATE the per-worker test DB, with retry on transient contention.
+    """Create a fresh database, retrying only transient connection contention.
 
-    Args:
-        make_engine_fn: Zero-arg callable returning a fresh sync SQLAlchemy
-            engine bound to the main DB at AUTOCOMMIT. The caller is
-            responsible for the engine's lifecycle on the first attempt; this
-            helper disposes and recreates the engine on retries so each
-            attempt opens a fresh connection (avoids reusing a connection
-            that was rejected by Postgres).
-        quoted_db_name: Already-quoted-and-escaped identifier (the output of
-            `_quote_database_identifier(db_name)`). Pre-quoting keeps this
-            helper SQL-injection-safe at the call site.
-        sleep_fn: Injected for testability. Production passes `time.sleep`;
-            the regression pin patches this to a no-op so retries do not
-            actually wait.
-        backoffs: Tuple of per-attempt sleep durations (seconds) between
-            failed attempts. Length determines retry budget. The default
-            ``(1.0, 2.0, 4.0)`` waits up to 7s: every worker creates its
-            database as the session starts, so connections refused in that
-            burst get time to free up, and a server that stays saturated
-            still fails setup within seconds.
-
-    Raises:
-        OperationalError: If every attempt raises an OperationalError whose
-            message contains ``"too many clients already"``. Re-raised so
-            setup fails with it instead of running the worker's tests
-            without a database.
-        OperationalError: Re-raised immediately for any other OperationalError
-            (DNS failure, refused connection, authentication, etc.) — the
-            caller decides whether to translate that into a `pytest.skip` or
-            propagate it.
-
-    The helper opens a context-managed connection per attempt and disposes
-    the engine before retrying so the connection pool does not hold any
-    rejected connection past the failure point.
+    A collision or a lost acknowledgement leaves ownership unproven. The
+    caller may tear down the database only after this helper returns.
     """
     last_exc: OperationalError | None = None
     # Budget = 1 initial attempt + len(backoffs) retries.
@@ -982,7 +942,6 @@ def _create_test_db_with_retry(
         engine = make_engine_fn()
         try:
             with engine.connect() as conn:
-                conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_db_name}"))
                 conn.execute(text(f"CREATE DATABASE {quoted_db_name}"))
             return
         except OperationalError as e:
@@ -1683,9 +1642,12 @@ def _skip_if_db_unavailable(request):
     pytest.skip(f"Postgres unreachable: {_db_unavailable_reason}")
 
 
-def _reraise_if_saturated(error: SQLAlchemyError) -> None:
-    """Re-raise ``error`` when the server refused a connection as "too many clients already"."""
-    if "too many clients already" in str(error).lower():
+def _check_setup_error(error: SQLAlchemyError) -> None:
+    """Fail integration workers on any setup error and all runs on saturation."""
+    if (
+        os.environ.get("GEOLENS_REQUIRE_TEST_DB") == "1"
+        or "too many clients already" in str(error).lower()
+    ):
         raise error
 
 
@@ -1749,16 +1711,7 @@ def _cluster_init_lock(
 
 @pytest.fixture(autouse=True, scope="session")
 def _test_db_lifecycle():
-    """Create, migrate, and tear down the test database once per session.
-
-    Uses sync SQLAlchemy because CREATE/DROP DATABASE require AUTOCOMMIT
-    isolation which is simpler with the synchronous driver.
-
-    When the database host is unreachable (e.g. a pure unit-test run outside
-    Docker), DB setup is skipped and `_db_unavailable_reason` is recorded;
-    `_skip_if_db_unavailable` then skips the DB-backed tests individually and
-    everything else runs normally.
-    """
+    """Share one worker database and yield its base name when setup succeeded."""
     # geolens_admin_username has no default (app/core/config.py) and this
     # fixture seeds the ONE fixture admin user under whatever it resolves to
     # (see _ensure_roles_and_admin below). Roughly 1,160 call sites across the
@@ -1774,15 +1727,37 @@ def _test_db_lifecycle():
         "the fixture-seeded admin user. Check GEOLENS_ADMIN_USERNAME in the "
         "test environment."
     )
+    base_name = settings.postgres_db_test
+    if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
+        _prune_orphaned_test_databases_best_effort(base_name)
+    with _temporary_test_database(base_name, allow_offline=True) as ready:
+        yield base_name if ready else None
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _migration_module_database(request, _test_db_lifecycle):
+    """Keep repeated downgrades from exhausting PostgreSQL's column slots."""
+    from tests.alembic_helpers import run_alembic
+
+    # Dropped columns still count toward the table limit. Match the shared
+    # runner by identity because some modules import it under an alias.
+    if _test_db_lifecycle is None or not any(
+        value is run_alembic for value in vars(request.module).values()
+    ):
+        yield
+        return
+    with _temporary_test_database(_test_db_lifecycle):
+        yield
+
+
+@contextmanager
+def _temporary_test_database(base_name: str, *, allow_offline: bool = False):
+    """Point settings and subprocesses at a fresh, fully migrated database."""
     global _db_unavailable_reason
     original_test_db_name = settings.postgres_db_test
-    db_name = _worker_test_database_name(original_test_db_name)
+    db_name = _worker_test_database_name(base_name)
     settings.postgres_db_test = db_name
-    # Also export the per-worker name via the env var so that ANY in-test
-    # ``Settings()`` rebuild (the tenancy tests call ``_reload_settings()`` to flip
-    # GEOLENS_TENANCY_MODE) re-reads the per-worker suffix instead of reverting to
-    # the bare ``geolens_test`` default. Without this, ``settings.test_database_url``
-    # after a reload points at a non-existent DB -> InvalidCatalogNameError.
+    # Tenancy tests rebuild Settings from the environment during a test.
     _original_pg_db_test_env = os.environ.get("POSTGRES_DB_TEST")
     os.environ["POSTGRES_DB_TEST"] = db_name
     should_drop_db = False
@@ -1790,13 +1765,7 @@ def _test_db_lifecycle():
     init_lock = ExitStack()
     try:
         # --- Setup: create test database ---
-        # Saturation is retried and then fails setup, so a worker never runs
-        # without its database; an unreachable host skips only DB-backed tests.
         quoted_db_name = _quote_database_identifier(db_name)
-
-        # One worker is enough, and spares the server a burst of identical scans.
-        if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
-            _prune_orphaned_test_databases_best_effort(original_test_db_name)
 
         def _open_dev_engine():
             return sqlalchemy.create_engine(
@@ -1807,16 +1776,9 @@ def _test_db_lifecycle():
             _create_test_db_with_retry(_open_dev_engine, quoted_db_name)
             should_drop_db = True
         except OperationalError as e:
-            err_msg = str(e).lower()
-            if "too many clients already" in err_msg:
-                # Retry budget exhausted: fail loudly so CI surfaces the real
-                # saturation, instead of masking it as 407 downstream
-                # InvalidCatalogNameError on this worker's tests.
+            if not allow_offline:
                 raise
-            # Truly unreachable host (DNS failure, refused connection, auth
-            # error, etc.). Record it and hand control back: the per-test
-            # `_skip_if_db_unavailable` fixture skips only the DB-backed tests,
-            # so pure unit-test runs outside Docker still execute.
+            _check_setup_error(e)
             _db_unavailable_reason = str(e)
             yield
             return
@@ -1887,7 +1849,9 @@ def _test_db_lifecycle():
                 conn.commit()
         except SQLAlchemyError as e:
             test_engine_sync.dispose()
-            _reraise_if_saturated(e)
+            if not allow_offline:
+                raise
+            _check_setup_error(e)
             # DB is reachable but missing required extensions (for example pgvector).
             # Let DB-light tests run; DB-backed tests will fail when they request DB fixtures.
             init_lock.close()
@@ -1948,9 +1912,14 @@ def _test_db_lifecycle():
         # migration-built schema.) 0008 is idempotent, so enterprise's
         # e002_add_saml_columns remains a no-op-compatible overlap.
 
-        yield
+        yield True
 
     finally:
+        settings.postgres_db_test = original_test_db_name
+        if _original_pg_db_test_env is None:
+            os.environ.pop("POSTGRES_DB_TEST", None)
+        else:
+            os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
         init_lock.close()
         if should_drop_db:
             # --- Teardown: drop the test database ---
@@ -1980,11 +1949,6 @@ def _test_db_lifecycle():
                         ),
                         {"db_name": db_name},
                     )
-                    # 50ms is empirically sufficient for asyncpg-driven
-                    # connection kills on a local PG instance; remote/CI
-                    # deployments may need more, but the next run's
-                    # `DROP DATABASE IF EXISTS` is idempotent so a stale
-                    # connection only delays cleanup, never breaks it.
                     # test-wait: lets killed asyncpg backends exit before the DROP DATABASE below
                     time.sleep(0.05)
                     conn.execute(
@@ -1994,11 +1958,6 @@ def _test_db_lifecycle():
                     )
             finally:
                 teardown_engine.dispose()
-        settings.postgres_db_test = original_test_db_name
-        if _original_pg_db_test_env is None:
-            os.environ.pop("POSTGRES_DB_TEST", None)
-        else:
-            os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
 
 
 _TESTS_DIR = os.path.dirname(os.path.abspath(__file__))

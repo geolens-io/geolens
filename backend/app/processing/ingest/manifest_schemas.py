@@ -892,6 +892,10 @@ class ManifestApplyEntryResult(BaseModel):
             "manifest version 1."
         ),
     )
+    unused_upload_id: uuid.UUID | None = Field(
+        default=None,
+        description="Upload this entry did not use. Only cancel it via /jobs/{job_id}/cancel-upload, which checks it is still unclaimed.",
+    )
 
     # Set when the entry matched a job still queued or running, or a held
     # replacement, whose publication this entry answers for. Not part of the
@@ -976,9 +980,11 @@ class ManifestApplyEntryResult(BaseModel):
     def _leave_out_absent_version_2_fields(
         self, handler: SerializerFunctionWrapHandler
     ):
-        # A version 1 response stays as it was. A version 2 entry sets all of
-        # them, null included, so a client can tell "none" from "not sent".
+        # Omit version 2 fields on version 1 responses and identify a spare
+        # upload only when this entry left one unused.
         data = handler(self)
+        if self.unused_upload_id is None:
+            data.pop("unused_upload_id", None)
         if self.messages is None:
             data.pop("messages", None)
         for name in ("visibility", "links", "groups", "job_pending"):

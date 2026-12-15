@@ -67,6 +67,10 @@ SHIM="$WORK/bin"
 mkdir -p "$SHIM"
 cat > "$SHIM/docker" <<'DOCKER'
 #!/bin/sh
+if [ "$1" = "inspect" ]; then
+  echo 'db|running|False'
+  exit 0
+fi
 if [ "$1" = "compose" ]; then
   shift
   # compose() now also emits `--project-directory VALUE` (see
@@ -74,6 +78,7 @@ if [ "$1" = "compose" ]; then
   # whichever order compose() sends them, before checking the subcommand.
   while [ "$1" = "-f" ] || [ "$1" = "--project-directory" ]; do shift 2; done
   case "$1" in
+    ps) echo cid-db; exit 0 ;;
     stop|start) exit 0 ;;
     exec)
       # Test support: opt-in argv logging so
@@ -866,6 +871,34 @@ for _shell in dash bash; do
     ok "[$_shell, PATH=/usr/bin:/bin] a phantom COMPOSE_FILE name does not shadow .env's own COMPOSE_FILE value in a later \${COMPOSE_FILE} reference"
   else
     bad "[$_shell, PATH=/usr/bin:/bin] COMPOSE_FILE contamination regressed: expected DERIVED=docker-compose.prod.yml-suffix, got: $CONTAM_OUT"
+  fi
+done
+
+# Count how often the shell expands the end of a synthetic file. Adding
+# comments above the record must not copy the entire suffix for every line.
+# Trace only this fixture in an empty environment, after snapshot creation.
+scan_tail_references() {
+  {
+    printf '\357\273\277# header\r\n'
+    awk -v n="$2" 'BEGIN { for (i = 0; i < n; i++) print "# comment" }'
+    printf 'PROBE="start\r\n# keep\r\n\r\nPROBE=inside\r\nscan-tail"'
+  } > "$WORK/scan.input"
+  env -i PATH=/usr/bin:/bin "$1" -eus -- "$FAKE/scripts/lib/common.sh" "$WORK/scan.input" \
+    > "$WORK/scan.out" 2> "$WORK/scan.trace" <<'PROBE' || return 1
+. "$1"
+set -x
+get_env_value PROBE "$2"
+PROBE
+  printf 'start\n# keep\n\nPROBE=inside\nscan-tail' | cmp -s - "$WORK/scan.out" || return 1
+  grep -c 'scan-tail' "$WORK/scan.trace"
+}
+
+for _shell in dash bash; do
+  if short=$(scan_tail_references "$_shell" 8) && long=$(scan_tail_references "$_shell" 128) \
+      && [ "$long" -le "$((2 * short))" ]; then
+    ok "[$_shell] comment padding leaves multiline data intact and tail expansions bounded"
+  else
+    bad "[$_shell] multiline lookup failed or repeatedly copied the tail ($short to ${long:-unknown})"
   fi
 done
 

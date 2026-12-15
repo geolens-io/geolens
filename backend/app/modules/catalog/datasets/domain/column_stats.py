@@ -327,7 +327,7 @@ async def get_column_stats(
         # codeql[py/sql-injection] column passed _validate_identifier and is quoted by quote_ident_for_text; table via _qtable; fractions are computed from an int
         f"SELECT MIN({col_q}::numeric), MAX({col_q}::numeric), "
         f"COUNT({col_q}), AVG({col_q}::numeric), "
-        f"percentile_cont(ARRAY[{fractions_str}]) "
+        f"percentile_cont(ARRAY[{fractions_str}]::double precision[]) "
         f"WITHIN GROUP (ORDER BY {col_q}::numeric), "
         f"stddev_samp({col_q}::numeric) "
         f"FROM {tbl_q} "

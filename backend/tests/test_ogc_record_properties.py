@@ -86,7 +86,7 @@ _DEFAULT_VINTAGE_END = date(2023, 12, 31)
 
 @pytest.mark.anyio
 async def test_record_has_formats_list(client: AsyncClient, test_db_session):
-    """GET a record returns properties.formats as a list of 4 media type strings."""
+    """A vector record lists the media types served by bulk export."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     ds = await _create_enriched_dataset(
@@ -102,7 +102,7 @@ async def test_record_has_formats_list(client: AsyncClient, test_db_session):
     assert len(formats) == 9
     assert "application/geopackage+sqlite3" in formats
     assert "application/geo+json" in formats
-    assert "application/x-shapefile" in formats
+    assert "application/zip" in formats
     assert "text/csv" in formats
     assert "application/vnd.apache.parquet" in formats
     assert "application/vnd.flatgeobuf" in formats
@@ -473,9 +473,7 @@ async def _create_table_dataset(
 async def test_table_record_formats_excludes_shapefile(
     client: AsyncClient, test_db_session
 ):
-    """Table records must NOT advertise application/x-shapefile in formats list.
-    Table records MUST advertise text/csv, application/geopackage+sqlite3,
-    and application/geo+json (three entries exactly)."""
+    """Only CSV is available for bulk export of a non-spatial table."""
     session = test_db_session
     admin_id = await get_user_id(session, "admin")
     ds = await _create_table_dataset(
@@ -488,11 +486,7 @@ async def test_table_record_formats_excludes_shapefile(
     assert "formats" in props
     formats = props["formats"]
     assert isinstance(formats, list)
-    assert "application/x-shapefile" not in formats
-    assert "text/csv" in formats
-    assert "application/geopackage+sqlite3" in formats
-    assert "application/geo+json" in formats
-    assert len(formats) == 3
+    assert formats == ["text/csv"]
 
 
 @pytest.mark.anyio
@@ -510,7 +504,7 @@ async def test_vector_record_formats_includes_shapefile(
     assert resp.status_code == 200
     props = resp.json()["properties"]
     formats = props["formats"]
-    assert "application/x-shapefile" in formats
+    assert "application/zip" in formats
     assert len(formats) == 9
 
 

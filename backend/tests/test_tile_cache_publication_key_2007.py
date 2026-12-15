@@ -14,6 +14,7 @@ template the product emits carries it, so a URL emitted after the transition
 addresses a different entry from one emitted before it.
 """
 
+import asyncio
 import gzip
 import re
 from types import SimpleNamespace
@@ -86,10 +87,10 @@ def _nginx_cache_key(query: str) -> str:
 async def _serve_with_cache(
     client: AsyncClient, url: str, params: dict, stored: dict[str, bytes]
 ) -> tuple[object, str]:
-    """Answer the route's one cache read from ``stored``; report the key it used."""
+    """Serve cached entries and verify both lookups on a miss use the same key."""
     read_keys: list[str] = []
 
-    async def _get(key, z, x, y, cols_key="", label=None):
+    async def _get(key, z, x, y, cols_key="", label=None, *, record_metrics=True):
         read_keys.append(key)
         return stored.get(key)
 
@@ -98,7 +99,8 @@ async def _serve_with_cache(
     cache.generation.return_value = ""
     with patch("app.processing.tiles.router.get_tile_cache", return_value=cache):
         response = await client.get(url, params=params)
-    assert len(read_keys) == 1, read_keys
+    assert read_keys
+    assert read_keys == [read_keys[0]] * (1 if read_keys[0] in stored else 2)
     return response, read_keys[0]
 
 
@@ -143,6 +145,54 @@ class TestTheEdgeKeyHoldsThePublicationVersion:
 
 @pytest.mark.usefixtures("_init_tile_pool_for_tests")
 class TestTheApplicationKeyRollsWithThePublicationVersion:
+    @pytest.mark.parametrize("prefix", ["", "clusters/"])
+    @pytest.mark.parametrize("following", [True, False], ids=["follower", "queued"])
+    async def test_anonymous_waiter_is_refused_after_withdrawal(
+        self, client, admin_auth_header, test_db_session, monkeypatch, prefix, following
+    ):
+        from app.platform.cache.tile_cache import InMemoryTileCacheProvider
+        from app.processing.tiles import admission, router
+
+        dataset = await _make_vector(
+            test_db_session, created_by=await _admin_id(test_db_session)
+        )
+        base = f"/tiles/{prefix}data.{dataset.table_name}"
+        cache = InMemoryTileCacheProvider()
+        budget = admission._RenderBudget(1)
+        monkeypatch.setattr(router, "get_tile_cache", lambda: cache)
+        monkeypatch.setattr(admission, "_vector_renders", budget)
+        monkeypatch.setattr(admission, "_SLOT_WAIT_SECONDS", 30)
+        started, release = asyncio.Event(), asyncio.Event()
+        render = router._render_tile
+
+        async def blocked(**kwargs):
+            entry = await render(**kwargs)
+            started.set()
+            await release.wait()
+            return entry
+
+        renders = AsyncMock(side_effect=blocked)
+        monkeypatch.setattr(router, "_render_tile", renders)
+        try:
+            async with asyncio.timeout(30), asyncio.TaskGroup() as group:
+                leader = group.create_task(client.get(f"{base}/0/0/0.pbf"))
+                await started.wait()
+                z = 0 if following else 1
+                waiter = group.create_task(client.get(f"{base}/{z}/0/0.pbf"))
+                while not (admission._followers if following else budget.waiters):
+                    assert not waiter.done()
+                    await asyncio.sleep(0)  # test-wait: let the request reach admission
+                await _patch_dataset(
+                    client, dataset.id, admin_auth_header, {"visibility": "private"}
+                )
+                release.set()
+            assert leader.result().status_code == 200
+            assert waiter.result().status_code == 404
+            renders.assert_awaited_once()
+        finally:
+            router._evict_dataset_meta(dataset.table_name)
+            await _drop_table(test_db_session, dataset.table_name)
+
     async def test_a_vector_tile_cached_before_an_unpublish_is_not_served_after(
         self, client: AsyncClient, admin_auth_header: dict, test_db_session
     ):

@@ -1,8 +1,6 @@
 """Public maps service facade.
 
-The maps service implementation is split across focused sibling modules while
-this module preserves the stable import path used by routers, admin, dataset,
-embed-token, ProcessingPort, and test callers.
+The split modules share this import path across domains.
 """
 
 from app.modules.catalog.maps.service_crud import (
@@ -42,6 +40,7 @@ from app.modules.catalog.maps.service_history import (
     list_map_history,
     record_map_history_event,
 )
+from app.modules.catalog.maps.service_layer_input import insert_imported_layers
 from app.modules.catalog.maps.service_layers import (
     add_layer,
     bulk_check_dataset_access,
@@ -118,6 +117,7 @@ __all__ = [
     "refuse_map_edit",
     "duplicate_map",
     "add_layer",
+    "insert_imported_layers",
     "apply_layer_diff",
     "remove_layer",
     "remove_layers_bulk",

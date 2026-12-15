@@ -39,7 +39,9 @@ test.describe('Map bookmarks', () => {
       await page.keyboard.press('Enter');
       await expect(page.getByText(/save a map view/i)).toBeVisible();
 
+      await expect(page.getByRole('complementary', { name: 'Bookmarks' })).toBeFocused();
       const add = page.getByRole('button', { name: 'Add current view' });
+      await expect(add).toBeEnabled();
       await add.focus();
       await page.keyboard.press('Enter');
       const first = await readMapCamera(page);

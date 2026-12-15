@@ -141,6 +141,32 @@ export function forgetMapWriteVersion(mapId: string): void {
   openedWhileQueued.delete(key(mapId));
 }
 
+/**
+ * Stop tracking a closed builder. If the same draft resumes, reattach it
+ * to its own writes, including those still queued when it resumes. Calling
+ * adoptMapWriteVersion here would mark it as a fresh visit missing those writes.
+ */
+export function pauseMapWriteVersion(mapId: string): () => void {
+  const k = key(mapId);
+  const tracked = versions.has(k);
+  const version = versions.get(k);
+  const previous = lastSuccess.get(k);
+  const opened = openedWhileQueued.has(k);
+  const openedAt = openedWhileQueued.get(k);
+  forgetMapWriteVersion(mapId);
+  return () => {
+    if (!tracked || versions.has(k)) return;
+    if (opened) {
+      if (tails.has(k)) openedWhileQueued.set(k, openedAt);
+      versions.set(k, openedAt);
+      return;
+    }
+    const latest = lastSuccess.get(k);
+    // A versionless response while hidden must not make the next save unconditional.
+    versions.set(k, latest === previous ? version : latest?.version ?? version);
+  };
+}
+
 /** Run `write` once this tab's earlier writes to `mapId` have settled, giving it
  *  the precondition fixed now, or the one `basis` resolves to, and keep the
  *  version `returned` reads from its result. A write whose session was

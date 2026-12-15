@@ -1,0 +1,49 @@
+name: Review evidence replay
+
+on:
+  pull_request:
+    paths:
+      - '.github/review/**'
+      - '.github/workflows/claude-review*.yml'
+      - '.github/workflows/review-evidence.yml'
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] reads GitHub data from trusted default-branch code
+    types: [enqueued]
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+jobs:
+  tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/review
+
+  replay:
+    name: Replay review evidence (pilot)
+    if: github.event_name != 'pull_request' && vars.REVIEW_EVIDENCE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Validate each approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_IDS: ${{ vars.REVIEWER_IDS }}
+          CODERABBIT_APP_ID: ${{ vars.CODERABBIT_APP_ID }}
+        run: python3 .github/review/evidence.py

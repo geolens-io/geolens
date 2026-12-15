@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tests.repo_paths import repo_root
@@ -31,13 +32,16 @@ def _load_compose(path):
 
 def test_test_cov_uses_writable_staging_data_file_and_cleanup(tmp_path):
     target_match = re.search(
-        r"(?m)^test-cov:\n(?P<recipe>(?:\t[^\n]*(?:\n|$))+)",
+        r"(?m)^test-cov: check-api\n(?P<recipe>(?:\t[^\n]*(?:\n|$))+)",
         MAKEFILE.read_text(encoding="utf-8"),
     )
     assert target_match is not None
     recipe = target_match.group("recipe")
     env_prefix, separator, _pytest_args = recipe.partition(" uv run pytest ")
 
+    assert env_prefix.startswith(
+        "\tdocker compose exec --user appuser --workdir /app/backend api env "
+    ), recipe
     assert separator, recipe
     coverage_match = re.search(r"\bCOVERAGE_FILE=(\S+)", env_prefix)
     assert coverage_match is not None, recipe
@@ -77,7 +81,40 @@ def test_every_publish_scan_blocks_on_vulnerabilities():
     text = PUBLISH_WORKFLOW.read_text()
 
     assert "scan_exit_code" not in text
-    assert text.count("exit-code: '1'") == 2
+    scan = yaml.safe_load(text)["jobs"]["scan"]
+    assert scan["strategy"]["matrix"]["arch"] == ["amd64", "arm64"]
+    assert set(scan["strategy"]["matrix"]["image"]) == {
+        "api",
+        "worker",
+        "frontend",
+        "backup",
+    }
+    steps = scan["steps"]
+    checks = [
+        step
+        for step in steps
+        if step.get("uses", "").startswith("aquasecurity/trivy-action@")
+    ]
+    assert checks
+    for check in checks:
+        assert check["with"]["exit-code"] == "1"
+        assert check["with"]["image-ref"] == "${{ steps.platform.outputs.ref }}"
+        assert "if" not in check and "continue-on-error" not in check
+    sboms = [
+        step
+        for step in steps
+        if step.get("uses", "").startswith("anchore/sbom-action@")
+    ]
+    assert len(sboms) == 2
+    assert all(s["with"]["image"] == "${{ steps.platform.outputs.ref }}" for s in sboms)
+    assert "continue-on-error" not in sboms[-1]
+    attest = next(
+        step
+        for step in steps
+        if step.get("uses", "").startswith("actions/attest-sbom@")
+    )
+    assert attest["with"]["subject-digest"] == "${{ steps.platform.outputs.digest }}"
+    assert "continue-on-error" not in attest
 
 
 def test_backup_base_is_digest_pinned():
@@ -112,6 +149,77 @@ def test_external_base_images_are_digest_pinned():
                 )
             if stage:
                 stages.add(stage)
+
+
+def test_auxiliary_images_are_pinned_and_match_production():
+    prod = _load_compose(PROD_COMPOSE)["services"]
+    dev = _load_compose(DEV_COMPOSE)["services"]
+    for service in ("titiler", "valkey"):
+        image = prod[service]["image"]
+        assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image)
+        assert image == dev[service]["image"]
+
+
+def test_db_upgrades_packages_and_checks_privilege_drop():
+    db = (REPO_ROOT / "db/Dockerfile").read_text()
+    assert "apt-get upgrade -y --no-install-recommends" in db
+    assert "setpriv --reuid=postgres --regid=postgres --init-groups" in db
+    assert "rm /usr/local/bin/gosu" in db
+
+
+@pytest.mark.parametrize("mismatch", ["", "native", "scripts"])
+def test_db_upgrade_keeps_postgis_pair_at_base_version(tmp_path, mismatch):
+    dockerfile = (REPO_ROOT / "db/Dockerfile").read_text().replace("\\\n", "")
+    layer = next(
+        line[4:]
+        for line in dockerfile.splitlines()
+        if line.startswith("RUN ") and "apt-get upgrade" in line
+    )
+    # Run the actual layer with PATH restricted to the package manager
+    # fixtures and a no-op in place of its cleanup command.
+    for tool in ("apt-get", "apt-mark", "dpkg-query", "rm"):
+        command = tmp_path / tool
+        command.write_text("""#!/bin/sh
+set -eu
+case "${0##*/}" in
+  apt-mark)
+    echo "$*" >held ;;
+  apt-get)
+    if [ "$1" = upgrade ] || [ "$1" = install ]; then
+      read -r held <held || exit 1
+      case "$held" in "hold "*) ;; *) exit 1 ;; esac
+      case " $held " in *" postgresql-18-postgis-3 "*) ;; *) exit 1 ;; esac
+      case " $held " in *" postgresql-18-postgis-3-scripts "*) ;; *) exit 1 ;; esac
+      if [ "$1" = install ]; then echo "$*" >installed; fi
+    fi ;;
+  dpkg-query)
+    read -r installed <installed || exit 1
+    case "$installed" in *postgresql-18-pgvector*) ;; *) exit 1 ;; esac
+    case "$MISMATCH:$*" in
+      native:*postgis-3|scripts:*postgis-3-scripts) echo 3.7.0 ;;
+      *) echo "$POSTGIS_VERSION" ;;
+    esac ;;
+esac
+""")
+        command.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/sh", "-c", layer],
+        cwd=tmp_path,
+        env={
+            "PATH": str(tmp_path),
+            "PG_MAJOR": "18",
+            "POSTGIS_MAJOR": "3",
+            "POSTGIS_VERSION": "3.6.4+dfsg-2.pgdg13+1",
+            "MISMATCH": mismatch,
+        },
+        text=True,
+        capture_output=True,
+    )
+    if mismatch:
+        assert result.returncode != 0
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "held").read_text().startswith("unhold ")
 
 
 def test_docker_audit_matrix_is_derived_not_a_second_literal_copy():
@@ -175,7 +283,13 @@ def test_docker_audit_matrix_resolver_pins_match_dockerfile_from_tags():
     report_only = [entry for entry in resolved if entry["enforce"] == "0"]
     assert report_only == [
         {"image": python_image.group(1), "enforce": "0"},
-        {"image": "postgis/postgis:18-3.6", "enforce": "0"},
+        {
+            "image": re.search(
+                r"postgis/postgis:\S+@sha256:[a-f0-9]{64}",
+                (REPO_ROOT / "db/Dockerfile").read_text(),
+            )[0],
+            "enforce": "0",
+        },
     ]
 
 
@@ -396,3 +510,57 @@ def test_forwarded_proto_map_takes_the_first_value_of_a_trusted_chain():
     assert _forwarded_proto("1", "http\t,https") == "http"
     assert _forwarded_proto("1", "httpx") == "scheme"
     assert _forwarded_proto("0", "https, http") == "scheme"
+
+
+def test_production_image_scan_covers_built_database_and_both_auxiliary_platforms():
+    job = _load_compose(DEP_AUDIT_WORKFLOW)["jobs"]["production-images"]
+    matrix = job["strategy"]["matrix"]
+    assert set(matrix["service"]) == {"db", "titiler", "valkey"}
+    assert set(matrix["arch"]) == {"amd64", "arm64"}
+    assert matrix["exclude"] == [{"service": "db", "arch": "arm64"}]
+    steps = job["steps"]
+    run = next(s["run"] for s in steps if s.get("id") == "image")
+    assert "docker build --pull --no-cache" in run and "./db" in run
+    assert "docker-compose.prod.yml" in run and ".services[" in run
+    scan = next(s for s in steps if "trivy-action" in s.get("uses", ""))
+    assert scan["with"]["image-ref"] == "${{ steps.image.outputs.ref }}"
+    assert scan["with"]["exit-code"] == "1"
+    assert "HIGH,CRITICAL" in scan["with"]["severity"]
+    assert "matrix.arch" in scan["env"]["TRIVY_PLATFORM"]
+    assert any("--severity HIGH" in step.get("run", "") for step in steps)
+
+
+def test_unrelated_trivy_targets_cannot_satisfy_dockerfile_coverage(tmp_path):
+    steps = _load_compose(DEP_AUDIT_WORKFLOW)["jobs"]["iac-scan"]["steps"]
+    check = next(s["run"] for s in steps if s.get("id") == "coverage")
+    for first, expected in (("fixture.json", 1), ("db/Dockerfile", 0)):
+        rows = [
+            {"Target": name, "Type": "dockerfile"}
+            for name in ("Dockerfile", "frontend/Dockerfile.dev", first)
+        ]
+        rows.append({"Target": "db/Dockerfile", "Type": "cloudformation"})
+        (tmp_path / "config.json").write_text(json.dumps({"Results": rows}))
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", check],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == expected, result
+        assert "db/Dockerfile" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("service", ["api", "valkey", "minio"])
+def test_effective_compose_policy_rejects_missing_security_option(service):
+    services = _load_compose(PROD_COMPOSE)["services"]
+    del services[service]["security_opt"]
+    result = subprocess.run(
+        [sys.executable, "scripts/check_prod_compose.py", "cloud-dev"],
+        input=json.dumps({"services": services}),
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert f"docker-compose.prod.yml (cloud-dev) {service}" in result.stderr
+    assert "no-new-privileges" in result.stderr

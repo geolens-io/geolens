@@ -59,6 +59,10 @@ def _clean_state():
     with (
         patch("app.platform.extensions.entry_points", return_value=[]),
         patch("app.platform.extensions.bootstrap.init_storage"),
+        patch(
+            "app.platform.extensions.bootstrap.shared_cache_prefix",
+            return_value="geolens:42:",
+        ),
         patch("app.platform.extensions.bootstrap.init_cache"),
         # apply_tenancy_rls_from_engine uses the global engine (created on the
         # main event loop); when tests call asyncio.run(bootstrap(...)) they

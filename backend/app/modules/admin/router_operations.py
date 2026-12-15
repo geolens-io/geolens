@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings as app_settings
 from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
+from app.core.persistent_config import TILE_CACHE_TTL
 from app.modules.admin.schemas import (
     AdminApiKeyCreateRequest,
     AdminApiKeyListItem,
@@ -167,8 +168,7 @@ async def list_api_keys(
     total = (
         await db.execute(select(func.count()).select_from(stmt.subquery()))
     ).scalar_one()
-    # A total order keeps pages stable across refetches; id DESC breaks
-    # same-timestamp created_at ties.
+    # Breaking timestamp ties keeps pages stable across refetches.
     stmt = stmt.order_by(ApiKey.created_at.desc(), ApiKey.id.desc())
     keys = (await db.execute(stmt.offset(skip).limit(limit))).scalars().all()
     return AdminApiKeyListResponse(
@@ -240,9 +240,6 @@ async def get_infrastructure(
     """Return infrastructure configuration, live health status, and OIDC provider connectivity."""
     from app.observability.health.service import check_health, check_oidc_health
 
-    health, oidc_health = await asyncio.gather(
-        check_health(include_errors=True), check_oidc_health(db)
-    )
     config = InfrastructureConfig(
         storage_provider=app_settings.storage_provider,
         cache_provider="redis" if app_settings.redis_url else "memory",
@@ -253,8 +250,11 @@ async def get_infrastructure(
             "external" if app_settings.db_use_external_pooler else "internal"
         ),
         tile_cache="cdn",
-        tile_cache_ttl=app_settings.tile_cache_ttl,
+        tile_cache_ttl=await TILE_CACHE_TTL.get(db),
         cdn_configured=bool(app_settings.cdn_base_url),
+    )
+    health, oidc_health = await asyncio.gather(
+        check_health(include_errors=True), check_oidc_health(db)
     )
     return InfrastructureResponse(
         config=config, health=health["providers"], oidc_providers=oidc_health

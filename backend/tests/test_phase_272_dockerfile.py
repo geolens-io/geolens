@@ -68,12 +68,14 @@ class TestInf06MultiStage:
     def test_uv_kept_in_runtime_with_explanatory_comment(self):
         """Disposition: uv is intentionally kept in runtime; comment must explain."""
         text = DOCKERFILE.read_text()
-        # Two COPY --from=ghcr.io/astral-sh/uv lines (one per stage)
-        copy_count = text.count("COPY --from=ghcr.io/astral-sh/uv")
-        assert copy_count >= 2, (
-            f"Expected uv copied into both builder and runtime stages "
-            f"(got {copy_count} COPY lines)"
+        assert re.search(
+            r"^FROM ghcr\.io/astral-sh/uv:[\d.]+@sha256:[0-9a-f]{64} AS uv$",
+            text,
+            re.MULTILINE,
         )
+        for stage in ("backend-builder", "backend-base"):
+            body = text.split(f" AS {stage}\n", 1)[1].split("\nFROM ", 1)[0]
+            assert "COPY --from=uv /uv /uvx /bin/" in body
         # Comment naming the constraint
         assert "enterprise" in text.lower() and "overlay" in text.lower(), (
             "Dockerfile runtime should comment on the enterprise overlay constraint "

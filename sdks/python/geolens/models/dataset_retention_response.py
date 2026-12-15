@@ -26,12 +26,14 @@ class DatasetRetentionResponse:
         retention (DatasetRetention | None):
         rows_past_cutoff (int | None): On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs
             delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
+        binding_token (None | str | Unset):
         cutoff (datetime.datetime | None | Unset): Rows older than this UTC instant are past retention; for a date
             column it is UTC midnight of the cutoff date. Null when off.
     """
 
     retention: DatasetRetention | None
     rows_past_cutoff: int | None
+    binding_token: None | str | Unset = UNSET
     cutoff: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -46,6 +48,12 @@ class DatasetRetentionResponse:
 
         rows_past_cutoff: int | None
         rows_past_cutoff = self.rows_past_cutoff
+
+        binding_token: None | str | Unset
+        if isinstance(self.binding_token, Unset):
+            binding_token = UNSET
+        else:
+            binding_token = self.binding_token
 
         cutoff: None | str | Unset
         if isinstance(self.cutoff, Unset):
@@ -63,6 +71,8 @@ class DatasetRetentionResponse:
                 "rows_past_cutoff": rows_past_cutoff,
             }
         )
+        if binding_token is not UNSET:
+            field_dict["binding_token"] = binding_token
         if cutoff is not UNSET:
             field_dict["cutoff"] = cutoff
 
@@ -96,6 +106,15 @@ class DatasetRetentionResponse:
 
         rows_past_cutoff = _parse_rows_past_cutoff(d.pop("rows_past_cutoff"))
 
+        def _parse_binding_token(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        binding_token = _parse_binding_token(d.pop("binding_token", UNSET))
+
         def _parse_cutoff(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -116,6 +135,7 @@ class DatasetRetentionResponse:
         dataset_retention_response = cls(
             retention=retention,
             rows_past_cutoff=rows_past_cutoff,
+            binding_token=binding_token,
             cutoff=cutoff,
         )
 

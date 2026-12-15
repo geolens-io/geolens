@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.platform.export_formats import ExportFormat
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -521,89 +522,28 @@ async def _restore_generated_primary(
     return None
 
 
-# Standard distribution templates: (distribution_type, format, url_template, title, protocol, media_type, is_primary)
+_DOWNLOAD_TITLES = {
+    ExportFormat.gpkg: "GeoPackage",
+    ExportFormat.geojson: "GeoJSON",
+    ExportFormat.shp: "Shapefile",
+    ExportFormat.parquet: "GeoParquet",
+    ExportFormat.csv: "CSV",
+    ExportFormat.fgb: "FlatGeobuf",
+    ExportFormat.pmtiles: "PMTiles",
+    ExportFormat.kml: "KML",
+    ExportFormat.kmz: "KMZ",
+}
 _DISTRIBUTION_TEMPLATES = [
     (
         "download",
-        "gpkg",
-        "/datasets/{dataset_id}/export?format=gpkg",
-        "GeoPackage Download",
+        fmt.value,
+        f"/datasets/{{dataset_id}}/export?format={fmt}",
+        f"{title} Download",
         "HTTP",
-        "application/geopackage+sqlite3",
-        True,
-    ),
-    (
-        "download",
-        "geojson",
-        "/datasets/{dataset_id}/export?format=geojson",
-        "GeoJSON Download",
-        "HTTP",
-        "application/geo+json",
-        False,
-    ),
-    (
-        "download",
-        "shp",
-        "/datasets/{dataset_id}/export?format=shp",
-        "Shapefile Download",
-        "HTTP",
-        "application/zip",
-        False,
-    ),
-    (
-        "download",
-        "parquet",
-        "/datasets/{dataset_id}/export?format=parquet",
-        "GeoParquet Download",
-        "HTTP",
-        "application/vnd.apache.parquet",
-        False,
-    ),
-    (
-        "download",
-        "csv",
-        "/datasets/{dataset_id}/export?format=csv",
-        "CSV Download",
-        "HTTP",
-        "text/csv",
-        False,
-    ),
-    (
-        "download",
-        "fgb",
-        "/datasets/{dataset_id}/export?format=fgb",
-        "FlatGeobuf Download",
-        "HTTP",
-        "application/vnd.flatgeobuf",
-        False,
-    ),
-    (
-        "download",
-        "pmtiles",
-        "/datasets/{dataset_id}/export?format=pmtiles",
-        "PMTiles Download",
-        "HTTP",
-        "application/vnd.pmtiles",
-        False,
-    ),
-    (
-        "download",
-        "kml",
-        "/datasets/{dataset_id}/export?format=kml",
-        "KML Download",
-        "HTTP",
-        "application/vnd.google-earth.kml+xml",
-        False,
-    ),
-    (
-        "download",
-        "kmz",
-        "/datasets/{dataset_id}/export?format=kmz",
-        "KMZ Download",
-        "HTTP",
-        "application/vnd.google-earth.kmz",
-        False,
-    ),
+        fmt.media_type,
+    )
+    for fmt, title in _DOWNLOAD_TITLES.items()
+] + [
     (
         "ogc_features",
         "geojson",
@@ -611,7 +551,6 @@ _DISTRIBUTION_TEMPLATES = [
         "OGC API Features",
         "OGC:OAFeat",
         "application/geo+json",
-        False,
     ),
 ]
 
@@ -649,15 +588,13 @@ def _pair_applies(dist_type: str, fmt: str, geometry_type: str | None) -> bool:
     One spelling of the modality filter, so the set a promote inserts and the
     set a demote removes cannot drift apart.
     """
-    if geometry_type is not None:
-        return True
-    return (dist_type == "download" and fmt == "csv") or dist_type == "ogc_features"
+    if dist_type == "download":
+        return ExportFormat(fmt).available_for(geometry_type)
+    return geometry_type is not None or dist_type == "ogc_features"
 
 
-# Which generated row carries ``is_primary``, best first. GeoPackage is what
-# the template table marks primary; CSV is the fallback, both for a modality
-# that generates no GeoPackage row and, on reconcile, when a user's own row
-# already sits at the url the GeoPackage template would have inserted.
+# CSV is primary for tables and when a manually added distribution
+# already owns the GeoPackage URL.
 _PRIMARY_PREFERENCE: tuple[tuple[str, str], ...] = (
     ("download", "gpkg"),
     ("download", "csv"),
@@ -716,25 +653,14 @@ async def generate_distributions(
             .values(protocol=_VECTOR_TILES_PROTOCOL)
         )
 
-    # The template's primary flag yields to whoever already holds it; a
-    # second would violate `uq_record_distribution_primary` and abort the
-    # transaction.
+    # A second primary would violate `uq_record_distribution_primary`.
     record_has_primary = await _record_has_primary(session, record_id)
 
     # Multi-VALUES INSERT rather than one statement per row.
     to_add: list[dict] = []
     primary_pair = _primary_pair(geometry_type)
 
-    for (
-        dist_type,
-        fmt,
-        url_tpl,
-        title,
-        protocol,
-        media_type,
-        _is_primary,
-    ) in _DISTRIBUTION_TEMPLATES:
-        # Non-spatial datasets: only csv download + ogc_features
+    for dist_type, fmt, url_tpl, title, protocol, media_type in _DISTRIBUTION_TEMPLATES:
         if not _pair_applies(dist_type, fmt, geometry_type):
             continue
 

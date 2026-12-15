@@ -96,7 +96,7 @@ from app.modules.catalog.collections.service import (
 )
 from app.modules.catalog.features.service import lock_catalog_rows_for_write
 from app.modules.catalog.maps.service import touch_maps_after_dataset_delete
-from app.modules.catalog.write_recheck import refuse_stale_write
+from app.modules.catalog.write_recheck import expect_caller_row, refuse_stale_write
 from app.modules.catalog.ownership import (
     require_transfer_admin,
     transfer_dataset_owner,
@@ -186,6 +186,7 @@ async def create_empty_dataset_endpoint(
 
     Creates a PostGIS table in the data schema and a catalog record.
     """
+    expect_caller_row(db, user)
     try:
         dataset = await create_empty_dataset(db, body, user)
         await db.commit()
@@ -612,9 +613,9 @@ async def update_dataset_metadata(
         if tile_cache is not None:
             await tile_cache.invalidate_table(dataset.table_name)
     await defer_metadata_embedding(meta, dataset.record_id, dataset_id)
+    await invalidate_catalog_cache()
     await db.refresh(dataset)
     await db.refresh(dataset.record)
-    await invalidate_catalog_cache()
 
     actors_by_id = await _load_actor_identities(
         db,
@@ -646,14 +647,7 @@ _reaps_in_flight: set[asyncio.Task] = set()
 
 
 async def _reap_after_commit(*deletions) -> None:
-    """Remove deleted datasets' objects, once their rows are gone for good.
-
-    Runs after the commit because it's irreversible and the delete's FK
-    cascades can still lose a lock race. A failure orphans objects and
-    can't resurrect a dataset, so it's logged rather than raised. The reap
-    runs in its own shielded task, so cancelling the request doesn't stop
-    it; a worker that dies mid-reap still leaves the rest behind.
-    """
+    """Try immediately. The worker retries if the process exits or storage fails."""
     task = asyncio.create_task(_reap(deletions))
     _reaps_in_flight.add(task)
     task.add_done_callback(_reaps_in_flight.discard)
@@ -661,18 +655,16 @@ async def _reap_after_commit(*deletions) -> None:
 
 
 async def _reap(deletions) -> None:
-    from app.modules.catalog.datasets.domain.service import reap_managed_storage
+    from app.platform.jobs.deleted_storage import reap_dataset_storage
 
     for deletion in deletions:
         try:
-            await reap_managed_storage(
-                list(deletion.storage_prefixes), deletion.tenant_id
-            )
-        except Exception:  # broad: the rows are already gone, so no failure here can be raised at a caller that could act on it
-            logger.exception(
-                "Dataset rows are deleted but their storage was not reaped",
-                table_name=deletion.table_name,
-                prefixes=list(deletion.storage_prefixes),
+            await reap_dataset_storage(deletion.dataset_id)
+        except (
+            Exception
+        ) as exc:  # broad: the delete has committed and the worker will retry
+            logger.warning(
+                "dataset_storage_cleanup_failed", error_type=type(exc).__name__
             )
 
 

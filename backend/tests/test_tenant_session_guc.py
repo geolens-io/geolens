@@ -809,6 +809,36 @@ class TestMultiTenantRuntimeRoleGuard:
             await assert_multi_tenant_runtime_role(conn)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("url", "source"),
+        [(None, "POSTGRES_USER"), ("postgresql://db/geolens", "DATABASE_URL_OVERRIDE")],
+    )
+    async def test_legacy_login_warns_without_querying_or_logging_the_url(
+        self, url, source
+    ):
+        from structlog.testing import capture_logs
+
+        from app.core.config import settings
+        from app.core.db.rls import assert_multi_tenant_runtime_role
+
+        conn = AsyncMock()
+        with (
+            patch("app.core.tenancy.is_multi_tenant", return_value=False),
+            patch.object(settings, "geolens_runtime_db_role", None),
+            patch.object(settings, "database_url_override", url),
+            capture_logs() as records,
+        ):
+            await assert_multi_tenant_runtime_role(conn)
+
+        conn.execute.assert_not_awaited()
+        [record] = records
+        assert record["log_level"] == "warning"
+        assert record["login_source"] == source
+        assert "RUNBOOK.md" in record["remediation"]
+        if url:
+            assert url not in repr(record)
+
+    @pytest.mark.asyncio
     async def test_single_tenant_opt_in_accepts_exact_safe_runtime_login(self):
         from app.core.config import settings
         from app.core.db.rls import assert_multi_tenant_runtime_role

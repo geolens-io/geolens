@@ -105,6 +105,7 @@ _RLS_TABLES = [
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
 ]
 
 # Roles under test (geolens_readonly may be absent in the test DB — handled via
@@ -288,7 +289,8 @@ class TestIso05RolePrivileges:
                                 'catalog.stories'::regclass,
                                 'catalog.story_maps'::regclass,
                                 'catalog.story_assets'::regclass,
-                                'catalog.story_group_grants'::regclass
+                                'catalog.story_group_grants'::regclass,
+                                'catalog.dataset_storage_cleanup'::regclass
                             ])
                             ORDER BY c.relname
                             """

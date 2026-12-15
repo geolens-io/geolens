@@ -430,7 +430,8 @@ export function BulkReviewList({
             ? entry.previewData.layers?.length ?? 0
             : 0;
           const isExpanded = expandedId === entry.id;
-          const canExpand = entry.status === 'preview' || entry.status === 'committing' || entry.status === 'commit-failed';
+          const canExpand = entry.status === 'preview' || entry.status === 'committing'
+            || (entry.status === 'commit-failed' && entry.canRetryFanOut !== false);
 
           return (
             <div
@@ -464,7 +465,7 @@ export function BulkReviewList({
                       {entry.fileName.replace(/\.[^.]+$/, '')}
                       <span className="font-mono font-normal text-muted-foreground">{ext}</span>
                     </span>
-                    {entry.status === 'tracking' && (
+                    {entry.status === 'tracking' && !entry.dispatchUnconfirmed && (
                       <Badge variant="success" className="text-2xs">
                         {t('bulk.committed')}
                       </Badge>
@@ -491,7 +492,11 @@ export function BulkReviewList({
                   )}
                 </button>
                 <div className="flex items-center gap-2">
-                  <StatusPill status={entry.status} />
+                  {entry.dispatchUnconfirmed ? (
+                    <Badge variant="outline">{t('upload.dispatchUnconfirmed')}</Badge>
+                  ) : (
+                    <StatusPill status={entry.status} />
+                  )}
                   <button
                     type="button"
                     onClick={() => onRemove(entry.id)}
@@ -554,7 +559,7 @@ export function BulkReviewList({
                           variant="outline"
                           size="sm"
                           onClick={() => onIngestAllLayers(entry.id)}
-                          disabled={isCommitting || entry.status !== 'preview'}
+                          disabled={isCommitting || (entry.status !== 'preview' && !entry.canRetryFanOut)}
                           data-testid={`ingest-all-layers-${entry.id}`}
                         >
                           <Layers className="me-1 size-3" />

@@ -2,7 +2,7 @@
 # MCP Registry entry `io.github.geolens-io/geolens` described by mcp/server.json).
 #
 # Triggers:
-#   - push a `v*.*.*` tag → publish job queues behind the `publish` environment
+#   - push a GA `vX.Y.Z` tag → publish job queues behind the `publish` environment
 #     and pauses for required-reviewer approval (one click) before publishing.
 #   - workflow_dispatch → same gate; run from a tag ref, which any non-dry run
 #     enforces: `gh workflow run publish-mcp.yml --ref vX.Y.Z`
@@ -24,7 +24,7 @@ name: Publish MCP Server
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -45,7 +45,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write  # for PyPI Trusted Publishing
 
 jobs:
   # Approval checkpoint. This is the ONLY job that targets the `publish`
@@ -57,11 +56,18 @@ jobs:
     if: ${{ !inputs.dry_run }}
     name: Approve release publish
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     environment: publish  # required-reviewer approval gate (see repo Settings → Environments)
     steps:
       - run: echo "Release publish approved (ref ${GITHUB_REF_NAME})"
 
   publish-mcp:
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.upload.outcome == 'success' }}
+      registered: ${{ steps.registry.outcome == 'success' }}
     needs: [gate]
     # Run after approval (gate success) or on a build-only dry run (gate skipped).
     # `!cancelled()` is REQUIRED: without a status-check function the `if` gets an
@@ -83,34 +89,9 @@ jobs:
         with:
           python-version: "3.14"
 
-      # Every publishing run must come from a tag ref, and this is a hard failure
-      # rather than a skipped check: a manual dispatch defaults to the
-      # branch selected in the Actions UI, and the repo sits at the last released
-      # version between bumps, so a branch run would happily publish that branch's
-      # current server.json as metadata for an already-released PyPI artifact.
-      # `make version-check` keeps server.json equal to this pyproject on every
-      # merged commit, so asserting the tag against one of them covers both. Dry
-      # runs are exempt — they only build.
-      - name: Require a tag ref, and assert it matches the package version
+      - name: Require the canonical GA package version
         if: ${{ !inputs.dry_run }}
-        working-directory: mcp
-        run: |
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            echo "::error::publishing requires a tag ref; got ${GITHUB_REF_TYPE} '${GITHUB_REF_NAME}'. Re-run with --ref vX.Y.Z"
-            exit 1
-          fi
-          TAG="${GITHUB_REF_NAME#v}"
-          PKG=$(python - <<'PY'
-          import tomllib
-          with open("pyproject.toml", "rb") as f:
-              print(tomllib.load(f)["project"]["version"])
-          PY
-          )
-          if [ "${TAG}" != "${PKG}" ]; then
-            echo "::error::tag v${TAG} != mcp version ${PKG} — refusing to publish a mismatched version"
-            exit 1
-          fi
-          echo "tag v${TAG} matches mcp version ${PKG}"
+        run: python3 scripts/release_tag.py --package
 
       - name: Build wheel + sdist
         if: ${{ !inputs.registry_only }}
@@ -163,6 +144,7 @@ jobs:
           fi
 
       - name: Publish to PyPI
+        id: upload
         if: ${{ !inputs.dry_run && !inputs.registry_only }}
         working-directory: mcp
         run: uv publish --trusted-publishing automatic
@@ -171,7 +153,7 @@ jobs:
       # publish on purpose: the registry verifies ownership by fetching the
       # published package description and looking for the `mcp-name:` marker in
       # mcp/README.md, so the version named in server.json has to be live on PyPI
-      # first. `login github-oidc` needs the workflow-level `id-token: write` and
+      # first. `login github-oidc` needs the job-level `id-token: write` and
       # no secret — the registry grants `io.github.<repo owner>/*`, which covers
       # this server's name. If this half fails after PyPI succeeded, re-run with
       # `registry_only=true` (see the header) — the PyPI half cannot be replayed.
@@ -203,8 +185,25 @@ jobs:
           mcp-publisher --help > /dev/null
 
       - name: Publish to the MCP Registry
+        id: registry
         if: ${{ !inputs.dry_run }}
         working-directory: mcp
         run: |
           mcp-publisher login github-oidc
           mcp-publisher publish
+
+  verify-mcp:
+    needs: publish-mcp
+    if: ${{ !cancelled() && needs.publish-mcp.outputs.published == 'true' }}
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ github.ref_name }}
+      scope: mcp
+
+  verify-registry:
+    needs: publish-mcp
+    if: ${{ !cancelled() && needs.publish-mcp.outputs.registered == 'true' }}
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ github.ref_name }}
+      scope: registry

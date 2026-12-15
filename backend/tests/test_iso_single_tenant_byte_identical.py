@@ -50,6 +50,7 @@ _RLS_TABLES = [
     "story_maps",
     "story_assets",
     "story_group_grants",
+    "dataset_storage_cleanup",
 ]
 
 
@@ -134,7 +135,8 @@ class TestRlsDisabledInSingleTenant:
                 'catalog.stories'::regclass,
                 'catalog.story_maps'::regclass,
                 'catalog.story_assets'::regclass,
-                'catalog.story_group_grants'::regclass
+                'catalog.story_group_grants'::regclass,
+                'catalog.dataset_storage_cleanup'::regclass
             ])
             ORDER BY relname
             """
@@ -174,7 +176,8 @@ class TestRlsDisabledInSingleTenant:
                 'catalog.stories'::regclass,
                 'catalog.story_maps'::regclass,
                 'catalog.story_assets'::regclass,
-                'catalog.story_group_grants'::regclass
+                'catalog.story_group_grants'::regclass,
+                'catalog.dataset_storage_cleanup'::regclass
             ])
             ORDER BY relname
             """

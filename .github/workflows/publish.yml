@@ -4,40 +4,18 @@ on:
   push:
     tags:
       - "v*.*.*"
-  # Manual trigger to exercise the build + multi-arch Trivy gate on demand.
-  # Default is a SCAN-ONLY dry run (no push) — the amd64 + arm64 images are
-  # built and Trivy-scanned, but the push/SBOM/attest steps are skipped.
-  # push_images=true performs a real manual publish and MUST be run from a tag
-  # ref (the metadata step emits only type=semver tags, which require a semver
-  # Git tag): `gh workflow run publish.yml --ref vX.Y.Z -f push_images=true`.
-  # A guard step below fails fast if push_images=true is dispatched off a branch.
-  # A real publish of either kind first waits for the commit's own checks to
-  # be green (see require-green-commit).
   workflow_dispatch:
     inputs:
       push_images:
-        description: "Real publish to GHCR — REQUIRES a tag ref (--ref vX.Y.Z). Leave false for a scan-only dry run."
+        description: "Stage and smoke digests from a tag. Only a tag push can promote them."
         type: boolean
         default: false
-
-env:
-  REGISTRY: ghcr.io
 
 permissions:
   contents: read
 
 jobs:
-  # Images ship only from a commit whose checks on main passed: the latest
-  # push, merge_group and completed schedule run of each workflow, so a red
-  # run re-run to green passes. Tag-push, workflow_run, dispatch and
-  # Dependabot runs don't test the commit and are left out. A dispatch with
-  # push_images=true publishes the same artifacts as a tag push and is held to
-  # the same rule; the scan-only dry run passes straight through.
-  #
-  # The wait covers a tag created before the commit's checks finish. Prod
-  # Compose Smoke retries its image pull for about 20 minutes from the tag
-  # push and the build takes about 13, so a long wait here turns that smoke
-  # red and it has to be re-run from the tag.
+  # Scheduled failures also block a tag cut, even when the main push passed.
   require-green-commit:
     name: Require green checks on the tagged commit
     runs-on: ubuntu-26.04
@@ -66,11 +44,12 @@ jobs:
               gh api --paginate \
                 "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&per_page=100" \
                 --jq '.workflow_runs[]' |
-                jq -s --arg required "$REQUIRED_WORKFLOWS" '
+                jq -s --arg required "$REQUIRED_WORKFLOWS" --arg sha "$GITHUB_SHA" '
                   def line: "\(.name) (\(.event), attempt \(.run_attempt)): \(.conclusion // .status) \(.html_url)";
                   [ .[]
-                    | select(.event == "push" or .event == "merge_group" or .event == "schedule")
-                    | select(.head_branch == "main" or ((.head_branch // "") | startswith("gh-readonly-queue/main/")))
+                    | select(.head_sha == $sha)
+                    | select(((.event == "push" or .event == "schedule") and .head_branch == "main")
+                             or (.event == "merge_group" and ((.head_branch // "") | startswith("gh-readonly-queue/main/"))))
                     | select(.event != "schedule" or .status == "completed")
                     | .path |= sub("@.*$"; "") ]
                   | group_by([.path, .event]) | map(max_by(.created_at)) as $latest
@@ -78,7 +57,7 @@ jobs:
                       red: [$latest[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure") | line],
                       pending: [$latest[] | select(.status != "completed") | line],
                       missing: [($required | split(" ")[]) as $path
-                        | select([$latest[] | select(.path == $path and .conclusion == "success")] | length == 0)
+                        | select([$latest[] | select(.path == $path and .event != "schedule" and .conclusion == "success")] | length == 0)
                         | $path]
                     }'
             )
@@ -106,12 +85,102 @@ jobs:
             sleep "$POLL_SECONDS"
           done
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: github.event_name == 'push' || inputs.push_images
+        with:
+          persist-credentials: false
+
+      - name: Require the tagged version before staging images
+        if: github.event_name == 'push' || inputs.push_images
+        run: python3 scripts/release_tag.py
+
   publish:
-    name: Build & Push ${{ matrix.image }}
+    name: Build ${{ matrix.image }} by digest
     needs: require-green-commit
     runs-on: ubuntu-26.04
     timeout-minutes: 45
-    # packages: the GHCR push; id-token and attestations: the SBOM attestation.
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            description: "PostGIS-native GIS data catalog API"
+          - image: worker
+            description: "PostGIS-native GIS data catalog worker"
+          - image: frontend
+            description: "PostGIS-native GIS data catalog frontend"
+          - image: backup
+            description: "Automated pg_dump backup service with S3 offload"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+        if: github.event_name == 'push' || inputs.push_images
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: github.event_name == 'push' || inputs.push_images
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        if: github.event_name == 'push' || inputs.push_images
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        if: github.event_name == 'push' || inputs.push_images
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/geolens-${{ matrix.image }}
+          tags: type=semver,pattern={{version}}
+          flavor: latest=false
+          labels: |
+            org.opencontainers.image.title=geolens-${{ matrix.image }}
+            org.opencontainers.image.description=${{ matrix.description }}
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Stage the untagged multi-platform index
+        id: push
+        if: github.event_name == 'push' || inputs.push_images
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: .
+          target: ${{ matrix.image }}
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/geolens-${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GEOLENS_BUILD_SHA=${{ github.sha }}
+          provenance: false
+          sbom: false
+
+      - name: Record the index and both platform digests
+        if: github.event_name == 'push' || inputs.push_images
+        env:
+          IMAGE: ${{ matrix.image }}
+          INDEX: ${{ steps.push.outputs.digest }}
+        run: python3 scripts/release_images.py capture
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: github.event_name == 'push' || inputs.push_images
+        with:
+          name: image-${{ matrix.image }}
+          path: ${{ matrix.image }}.json
+          if-no-files-found: error
+          overwrite: true
+
+  # Re-running a failed inventory reuses the build job's index.
+  scan:
+    name: Scan ${{ matrix.image }} on ${{ matrix.arch }}
+    needs: [require-green-commit, publish]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -120,174 +189,122 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: geolens-api
-            target: api
-            description: "PostGIS-native GIS data catalog API"
-          - image: geolens-worker
-            target: worker
-            description: "PostGIS-native GIS data catalog worker"
-          - image: geolens-frontend
-            target: frontend
-            description: "PostGIS-native GIS data catalog frontend"
-          - image: geolens-backup
-            target: backup
-            description: "Automated pg_dump backup service with S3 offload"
-
+        image: [api, worker, frontend, backup]
+        arch: [amd64, arm64]
+    env:
+      IMAGE: ${{ matrix.image }}
+      ARCH: ${{ matrix.arch }}
+      NAME: ghcr.io/${{ github.repository_owner }}/geolens-${{ matrix.image }}
     steps:
-      # Fail fast (with guidance) if a real manual publish is dispatched off a
-      # branch — type=semver emits no tags there, so the push would otherwise
-      # fail later with a cryptic empty-tags buildx error. Tag pushes and the
-      # scan-only dry run (push_images=false) are unaffected.
-      - name: Require a tag ref for manual publishes
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.push_images == 'true' && github.ref_type != 'tag' }}
-        run: |
-          echo "::error::push_images=true requires a tag ref so metadata-action can emit semver tags. Re-run as: gh workflow run publish.yml --ref vX.Y.Z -f push_images=true"
-          exit 1
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+        if: github.event_name == 'workflow_dispatch' && !inputs.push_images
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: github.event_name == 'workflow_dispatch' && !inputs.push_images
 
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+      - name: Build local scan-only image
+        if: github.event_name == 'workflow_dispatch' && !inputs.push_images
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
         with:
-          registry: ${{ env.REGISTRY }}
+          context: .
+          target: ${{ matrix.image }}
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: geolens-${{ matrix.image }}:scan
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        if: github.event_name == 'push' || inputs.push_images
+        with:
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        if: github.event_name == 'push' || inputs.push_images
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            # `latest` only on a real GA tag — exclude prereleases (a `-rc`/`-beta`
-            # suffix). Otherwise a `v1.4.0-rc.1` push clobbers `:latest` with an
-            # unreleased candidate (same spirit as gating release.yml's
-            # isPrerelease). Fresh `:latest` pulls must track the last GA.
-            type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
-          # --label overrides Dockerfile LABEL, and metadata-action's
-          # defaults derive title from the REPO name, so the explicit
-          # title below keeps each published image from reporting title=geolens
-          # and discarding the per-stage Dockerfile titles. The Dockerfile
-          # LABEL blocks stay: they are the only metadata source on non-publish
-          # build paths (local docker build, compose).
-          labels: |
-            org.opencontainers.image.title=${{ matrix.image }}
-            org.opencontainers.image.description=${{ matrix.description }}
-            org.opencontainers.image.licenses=Apache-2.0
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          name: image-${{ matrix.image }}
 
-      # Gate BOTH published arches on Trivy. `load: true` can only materialize a
-      # single-platform image, so amd64 and arm64 are built + scanned separately
-      # (QEMU is set up above for the arm64 build). The push below ships
-      # linux/amd64,linux/arm64, so each arch must clear the gate first.
-      - name: Build amd64 image for scanning
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
-        with:
-          context: .
-          file: Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64
-          load: true
-          tags: ${{ matrix.image }}:scan-amd64
+      - name: Select the exact platform manifest
+        id: platform
+        env:
+          CANDIDATE: ${{ github.event_name == 'push' || inputs.push_images }}
+        run: |
+          if [ "$CANDIDATE" = true ]; then
+            digest=$(jq -er --arg arch "$ARCH" '.[$arch] | select(test("^sha256:[0-9a-f]{64}$"))' "$IMAGE.json")
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "ref=$NAME@$digest" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=geolens-$IMAGE:scan" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Trivy vulnerability scan (amd64)
+      - name: Trivy vulnerability scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
-          image-ref: ${{ matrix.image }}:scan-amd64
+          image-ref: ${{ steps.platform.outputs.ref }}
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: ".trivyignore.yaml"
 
-      - name: Build arm64 image for scanning
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
-        with:
-          context: .
-          file: Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/arm64
-          load: true
-          tags: ${{ matrix.image }}:scan-arm64
-
-      - name: Trivy vulnerability scan (arm64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-        with:
-          image-ref: ${{ matrix.image }}:scan-arm64
-          format: table
-          exit-code: '1'
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          trivyignores: ".trivyignore.yaml"
-
-      # Push multi-arch images — only on a tag push, or a manual run with
-      # push_images=true. Skipped on the scan-only dry run (both scans above
-      # still execute, so the gate is exercised without publishing).
-      - name: Build and push
-        id: push
-        if: ${{ github.event_name == 'push' || github.event.inputs.push_images == 'true' }}
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
-        with:
-          context: .
-          file: Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # Stamp the exact commit into the image so /api/health can
-          # report it (`build` field). Only the pushed image needs it; the
-          # scan-only builds above stay cache-stable without it.
-          build-args: |
-            GEOLENS_BUILD_SHA=${{ github.sha }}
-          provenance: false
-          sbom: false
-
-      # Generate SBOM from pushed image (only when we actually pushed)
       - name: Generate SBOM
         id: sbom
-        if: ${{ github.event_name == 'push' || github.event.inputs.push_images == 'true' }}
+        if: github.event_name == 'push' || inputs.push_images
         continue-on-error: true
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
-          image: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}:${{ steps.meta.outputs.version }}
-          output-file: sbom-${{ matrix.image }}.spdx.json
+          image: ${{ steps.platform.outputs.ref }}
+          output-file: sbom.spdx.json
           upload-artifact: false
           upload-release-assets: false
 
-      # The action downloads syft on every run, and a corrupt download fails its
-      # checksum after the image is already pushed.
-      - name: Generate SBOM (second try)
-        if: ${{ steps.sbom.outcome == 'failure' }}
+      - name: Retry SBOM for the same digest
+        if: steps.sbom.outcome == 'failure'
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
-          image: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}:${{ steps.meta.outputs.version }}
-          output-file: sbom-${{ matrix.image }}.spdx.json
+          image: ${{ steps.platform.outputs.ref }}
+          output-file: sbom.spdx.json
           upload-artifact: false
           upload-release-assets: false
 
-      # Attest SBOM to the published image (only when we pushed AND repo is public)
-      - name: Attest SBOM
-        if: ${{ (github.event_name == 'push' || github.event.inputs.push_images == 'true') && !github.event.repository.private }}
+      - name: Attest platform SBOM
+        if: (github.event_name == 'push' || inputs.push_images) && !github.event.repository.private
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e  # v4
         with:
-          subject-name: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          sbom-path: sbom-${{ matrix.image }}.spdx.json
+          subject-name: ${{ env.NAME }}
+          subject-digest: ${{ steps.platform.outputs.digest }}
+          sbom-path: sbom.spdx.json
           push-to-registry: true
+
+      - name: Record the checked index
+        if: github.event_name == 'push' || inputs.push_images
+        env:
+          CHECKED: ${{ steps.platform.outputs.digest }}
+        run: |
+          jq -e '.spdxVersion and (.packages | length > 0)' sbom.spdx.json
+          jq --arg checked "$CHECKED" '{index, manifest: $checked}' "$IMAGE.json" > "$IMAGE-$ARCH.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: github.event_name == 'push' || inputs.push_images
+        with:
+          name: image-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ matrix.image }}-${{ matrix.arch }}.json
+          if-no-files-found: error
+          overwrite: true
+
+  smoke:
+    needs: [require-green-commit, scan]
+    if: github.event_name == 'push' || inputs.push_images
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/prod-smoke.yml
+    with:
+      candidate: true
 
   # Build provenance for install.sh, which release.yml attaches to the GitHub
   # Release as install.sh.intoto.jsonl. It is made here, on the tag, because

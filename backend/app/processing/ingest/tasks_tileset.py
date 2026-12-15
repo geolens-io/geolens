@@ -213,11 +213,20 @@ async def _record_failure(
             attempt_id=attempt_uuid,
             lock_and_statement_timeout_ms=JOB_ERROR_WRITE_TIMEOUT_MS,
         ) as (session, _job):
-            await ledger.fail(session, job_uuid, attempt_uuid, reason=exc)
+            landed = await ledger.fail(session, job_uuid, attempt_uuid, reason=exc)
             await session.commit()
     except DBAPIError as write_failure:
         # Swallowed so the caller re-raises the ingest failure, not a timeout.
         log_job_error_write_failure(write_failure, job_id=job_id, task=_TASK)
+        return
+    if landed:
+        await _notify(
+            "ingest_failed",
+            subject="3D Tiles ingest failed",
+            body="3D Tiles ingest job failed.",
+            extra={"job_id": job_id},
+            exc=exc,
+        )
 
 
 @task_app.task(
@@ -389,13 +398,6 @@ async def ingest_tileset(
             await _record_failure(job_uuid, attempt_uuid, exc, job_id=job_id)
         finally:
             final_status = "failed"
-        await _notify(
-            "ingest_failed",
-            subject="3D Tiles ingest failed",
-            body="3D Tiles ingest job failed.",
-            extra={"job_id": job_id},
-            exc=exc,
-        )
         raise
     finally:
         async with cleanup_step("ingest_tileset heartbeat", job_id=job_id):

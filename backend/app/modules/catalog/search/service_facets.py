@@ -69,7 +69,7 @@ async def get_facet_counts(
         .select_from(filtered_cte)
         .join(RecordKeyword, RecordKeyword.record_id == filtered_cte.c.record_id)
         .group_by(RecordKeyword.keyword)
-        .order_by(func.count().desc())
+        .order_by(func.count().desc(), RecordKeyword.keyword.collate("C"))
         .limit(20)
     )
     org_stmt = (
@@ -83,7 +83,7 @@ async def get_facet_counts(
         .join(Record, Record.id == filtered_cte.c.record_id)
         .where(Record.source_organization.isnot(None), Record.source_organization != "")
         .group_by(Record.source_organization)
-        .order_by(func.count().desc())
+        .order_by(func.count().desc(), Record.source_organization.collate("C"))
         .limit(50)
     )
     srid_stmt = (
@@ -92,7 +92,7 @@ async def get_facet_counts(
         .join(Dataset, Dataset.id == filtered_cte.c.dataset_id)
         .where(Dataset.srid.isnot(None))
         .group_by(Dataset.srid)
-        .order_by(func.count().desc())
+        .order_by(func.count().desc(), Dataset.srid)
         .limit(50)
     )
     coll_facet_stmt = (
@@ -112,7 +112,14 @@ async def get_facet_counts(
     )
     groups: dict[str, list[Row]] = defaultdict(list)
     # A UNION ALL keeps no order across or within its branches.
-    for row in sorted(result.all(), key=lambda row: row.count, reverse=True):
+    for row in sorted(
+        result.all(),
+        key=lambda row: (
+            row.facet,
+            -row.count,
+            int(row.value) if row.facet == "srid" else row.value,
+        ),
+    ):
         groups[row.facet].append(row)
 
     return {

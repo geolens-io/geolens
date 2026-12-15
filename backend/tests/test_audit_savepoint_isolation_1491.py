@@ -27,6 +27,7 @@ from datetime import date
 
 import pytest
 import structlog
+from prometheus_client import REGISTRY
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -87,6 +88,18 @@ def _swallowed(captured: list[dict]) -> list[dict]:
     return [r for r in captured if _SWALLOWED in str(r.get("event", ""))]
 
 
+def _failure_counts() -> tuple[float, float]:
+    def count(role):
+        return (
+            REGISTRY.get_sample_value(
+                "geolens_audit_sink_failures_total", {"sink_role": role}
+            )
+            or 0
+        )
+
+    return count("primary"), count("secondary")
+
+
 async def _count_rows(session, action: str) -> int:
     return int(
         (
@@ -115,6 +128,7 @@ async def test_rejected_audit_row_rolls_back_only_itself(test_db_session) -> Non
     poison_action = f"savepoint.poison_{marker}"
     collection_name = f"savepoint-caller-{marker}"
 
+    primary, secondary = _failure_counts()
     with audit_sinks(DefaultAuditSink(), PoisonSink(poison_action)):
         session.add(Collection(name=collection_name, created_by=admin_id))
         assert session.new, (
@@ -153,6 +167,8 @@ async def test_rejected_audit_row_rolls_back_only_itself(test_db_session) -> Non
         assert len(records) == 1, f"expected one suppressed-sink log; got {captured}"
         assert records[0]["log_level"] == "error"
         assert records[0]["sink"] == "PoisonSink"
+        assert _failure_counts() == (primary, secondary + 1)
+        assert records[0]["sink_role"] == "secondary"
         assert records[0]["action"] == good_action
     finally:
         await session.execute(
@@ -508,3 +524,257 @@ async def test_details_none_stays_null(test_db_session) -> None:
             AuditLog.__table__.delete().where(AuditLog.action == action)
         )
         await session.commit()
+
+
+async def test_primary_failure_commits_the_change_and_logs_only_redacted_evidence(
+    test_db_session,
+):
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    marker = uuid.uuid4().hex[:8]
+    name = f"missing-audit-{marker}"
+    action = f"savepoint.primary_{marker}"
+    secret = uuid.uuid4().hex
+    # A missing actor makes the database reject the default sink's INSERT.
+    event = AuditEvent(
+        user_id=uuid.uuid4(),
+        action=action,
+        resource_type="setting",
+        details={"new_value": [{"api_key": secret, "name": name}]},
+    )
+    primary, secondary = _failure_counts()
+    session.add(Collection(name=name, created_by=admin_id))
+    with structlog.testing.capture_logs() as captured:
+        await audit_emit(session, event, sinks=[DefaultAuditSink()])
+    await session.commit()
+    try:
+        assert await session.scalar(
+            select(Collection.id).where(Collection.name == name)
+        )
+        assert await _count_rows(session, action) == 0
+        [record] = _swallowed(captured)
+        assert _failure_counts() == (primary + 1, secondary)
+        assert record["sink_role"] == "primary"
+        assert record["action"] == action
+        assert record["details"]["new_value"] == [
+            {"name": name, "api_key": "[REDACTED]"}
+        ]
+        assert secret not in repr(record)
+        # Exceptions can contain the complete unredacted SQL bind parameters.
+        assert not record.get("exc_info")
+        assert record["error_type"] == "IntegrityError"
+    finally:
+        await session.execute(
+            Collection.__table__.delete().where(Collection.name == name)
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize("path", ["prune", "writable"])
+async def test_cancelled_audit_insert_reports_once_and_propagates(path):
+    from asyncio import CancelledError
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, Mock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.modules.audit.service import prune_audit_logs
+
+    secret = uuid.uuid4().hex
+    cancellation = CancelledError(secret)
+    primary, secondary = _failure_counts()
+    async with AsyncSession() as session:
+        session.commit = AsyncMock()
+        with (
+            structlog.testing.capture_logs() as logs,
+            pytest.raises(CancelledError) as caught,
+        ):
+            if path == "prune":
+                session.execute = AsyncMock(return_value=Mock(rowcount=1))
+                session.flush = AsyncMock(side_effect=cancellation)
+                await prune_audit_logs(
+                    session,
+                    cutoff=datetime.now(timezone.utc),
+                    batch_size=2,
+                    retention_days=90,
+                )
+            else:
+                # The caller's flush succeeds before the sink flush is cancelled.
+                session.flush = AsyncMock(side_effect=[None, cancellation])
+                event = AuditEvent(
+                    user_id=None,
+                    action="setting.update",
+                    resource_type="setting",
+                    details={"new_value": {"api_key": secret}},
+                )
+                await audit_emit(session, event, sinks=[DefaultAuditSink()])
+        assert caught.value is cancellation
+        session.commit.assert_not_awaited()
+
+    assert _failure_counts() == (primary + 1, secondary)
+    [record] = [entry for entry in logs if entry.get("sink_role")]
+    assert record["sink_role"] == "primary"
+    assert record["error_type"] == "CancelledError"
+    assert not record.get("exc_info")
+    assert secret not in repr(logs)
+    if path == "prune":
+        assert record["action"] == "audit.prune"
+        assert record["details"]["deleted"] == 1
+    else:
+        assert record["action"] == "setting.update"
+        assert record["details"]["new_value"]["api_key"] == "[REDACTED]"
+
+
+@pytest.mark.parametrize("stage", ["lookup", "savepoint", "extension", "commit"])
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_durable_audit_failure(monkeypatch, stage, cancel):
+    from unittest.mock import AsyncMock
+
+    import anyio
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import app.core.db as db
+    from app.modules.audit.service import audit_emit_durable
+
+    secret = uuid.uuid4().hex
+    event = AuditEvent(
+        user_id=uuid.uuid4(),
+        action="audit.export",
+        resource_type="audit_log",
+        details={"outcome": "completed", "filters": {"api_key": secret}},
+    )
+
+    async def fail_at_checkpoint(*args):
+        if cancel:
+            await anyio.lowlevel.checkpoint()
+        raise RuntimeError(secret)
+
+    fail = AsyncMock(side_effect=fail_at_checkpoint)
+
+    class Primary(DefaultAuditSink):
+        async def emit(self, session, event):
+            if stage == "savepoint":
+                await fail()
+
+    class Extension:
+        async def emit(self, session, event):
+            if stage == "extension":
+                await fail()
+
+    session = AsyncSession()
+    monkeypatch.setattr(db, "async_session", lambda: session)
+    session.scalar = AsyncMock(
+        side_effect=fail if stage == "lookup" else None, return_value=event.user_id
+    )
+    session.commit = AsyncMock(side_effect=fail if stage == "commit" else None)
+    primary, secondary = _failure_counts()
+    with audit_sinks(Primary(), Extension()), structlog.testing.capture_logs() as logs:
+        if cancel:
+            # test-wait: the export deadline expires at the blocked operation.
+            with anyio.move_on_after(0, shield=True) as deadline:
+                await audit_emit_durable(event)
+            assert deadline.cancelled_caught
+        elif stage in ("lookup", "commit"):
+            with pytest.raises(RuntimeError):
+                await audit_emit_durable(event)
+        else:
+            await audit_emit_durable(event)
+
+    # A cancelled extension rolls back the staged primary write as well.
+    fail.assert_awaited_once()
+    expected = (
+        (primary, secondary + 1)
+        if stage == "extension" and not cancel
+        else (primary + 1, secondary)
+    )
+    assert _failure_counts() == expected
+    [record] = [entry for entry in logs if entry.get("action") == event.action]
+    assert record["details"] == {
+        "outcome": "completed",
+        "filters": {"api_key": "[REDACTED]"},
+    }
+    assert record["error_type"] == ("CancelledError" if cancel else "RuntimeError")
+    assert secret not in repr(logs)
+    assert not record.get("exc_info")
+
+
+@pytest.mark.parametrize("path", ["snapshot", "deferred", "durable"])
+@pytest.mark.parametrize("primary", ["accepted", "absent", "rejected"])
+async def test_audit_only_commit_failure(test_db_session, monkeypatch, path, primary):
+    from unittest.mock import AsyncMock
+
+    import app.core.db as db
+    from app.core.db.read_snapshot import snapshot_session
+    from app.modules.audit.service import audit_emit_durable
+
+    admin = await get_user_id(test_db_session, "admin")
+    marker = uuid.uuid4().hex
+    secret = uuid.uuid4().hex
+    event = AuditEvent(
+        user_id=admin,
+        action=f"commit.{marker}",
+        resource_type="setting",
+        details={"new_value": [{"api_key": secret, "label": marker}]},
+    )
+
+    class Extension:
+        async def emit(self, session, event):
+            session.add(Collection(name=marker, created_by=admin))
+
+    class RejectedPrimary(DefaultAuditSink):
+        async def emit(self, session, event):
+            raise RuntimeError(secret)
+
+    sinks = [Extension()]
+    if primary == "accepted":
+        sinks.append(DefaultAuditSink())
+    elif primary == "rejected":
+        sinks.append(RejectedPrimary())
+    before = _failure_counts()
+    side = db.async_session()
+    failure = RuntimeError(secret)
+    extension_row = select(Collection.id).where(Collection.name == marker)
+
+    async def failed_commit():
+        assert not side.new
+        assert await side.scalar(extension_row)
+        assert await _count_rows(side, event.action) == int(primary == "accepted")
+        raise failure
+
+    commit = AsyncMock(side_effect=failed_commit)
+    monkeypatch.setattr(side, "commit", commit)
+    with audit_sinks(*sinks), structlog.testing.capture_logs() as records:
+        if path == "durable":
+            monkeypatch.setattr(db, "async_session", lambda: side)
+            with pytest.raises(RuntimeError) as caught:
+                await audit_emit_durable(event)
+            assert caught.value is failure
+        else:
+            async with snapshot_session() as snapshot:
+                monkeypatch.setattr(db, "async_session", lambda: side)
+                if path == "deferred":
+                    await snapshot.execute(select(1))
+                    await audit_emit(snapshot, event)
+                    commit.assert_not_awaited()
+                else:
+                    with pytest.raises(RuntimeError) as caught:
+                        await audit_emit(snapshot, event)
+                    assert caught.value is failure
+
+    commit.assert_awaited_once()
+    assert not side.in_transaction()
+    assert not await test_db_session.scalar(extension_row)
+    assert await _count_rows(test_db_session, event.action) == 0
+    assert _failure_counts() == (
+        before[0] + int(primary != "absent"),
+        before[1] + int(primary != "accepted"),
+    )
+    [record] = [r for r in records if r.get("event") == "Audit commit outcome unknown"]
+    assert record["action"] == event.action
+    assert record["sink_role"] == ("primary" if primary == "accepted" else "secondary")
+    assert record["details"]["new_value"] == [
+        {"api_key": "[REDACTED]", "label": marker}
+    ]
+    assert record["error_type"] == "RuntimeError"
+    assert secret not in repr(records)
+    assert not any(r.get("exc_info") for r in records)

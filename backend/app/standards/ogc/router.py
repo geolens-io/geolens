@@ -21,7 +21,7 @@ from app.core.identity import Identity
 from app.core.persistent_config import OGC_ITEMS_MAX_PAGE_SIZE
 from app.core.public_urls import get_public_api_url, get_public_app_url
 from app.core.tenancy import is_multi_tenant
-from app.core.tile_scope import tile_template_query, vector_tile_template
+from app.core.tile_scope import vector_tile_template, versioned_raster_tile_template
 from app.core.statement_timeout import (
     bound_anonymous_reads,
     bound_every_read,
@@ -46,12 +46,10 @@ from app.modules.catalog.features.service import (
     get_feature_by_id,
     get_feature_queryable_columns,
     live_column_names,
-    feature_table_in_snapshot,
     lock_if_feature_ids_unique,
     get_features,
     STREAM_BATCH_BYTES,
     feature_batches,
-    number_matched_headers,
     parse_bbox,
     read_features_json,
 )
@@ -89,6 +87,7 @@ from app.platform.dataset_origin import geolens_owns_table
 from app.platform.http.ranges import if_none_match_matches
 from app.standards.ogc.utils import (
     build_url,
+    items_count_key,
     items_validator_headers,
     link_header_value,
     validate_rfc3339_datetime,
@@ -513,13 +512,8 @@ async def get_dataset_collection(
         # APP origin (/raster-tiles/...), which nginx rewrites to the internal
         # tile proxy; the /api origin has no such route, so use public_app_url.
         public_app_url = await get_public_app_url(db, request=request)
-        # Versioned like every rendered template so a
-        # refetching client stops sharing the unversioned cache entry.
-        raster_tiles_path = (
-            f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-            + tile_template_query(
-                dataset.tile_cache_version, dataset.publication_version
-            )
+        raster_tiles_path = versioned_raster_tile_template(
+            dataset.id, dataset.tile_cache_version, dataset.publication_version
         )
         links.append(
             OGCLink(
@@ -805,22 +799,19 @@ async def get_collection_items(
         10,
         ge=1,
         description=(
-            "Page size for bulk GeoJSON export. The maximum is an "
-            "admin-configurable ceiling (default 5000; Network settings tab, "
-            "`ogc_items_max_page_size`) rather than the 200 used by offset-paged "
-            "list endpoints, because this route pages via the constant-time "
-            "`after_gid` keyset cursor. Per OGC API Features Core "
-            "/req/core/fc-limit-response-1(C) a value above the ceiling is "
-            "clamped to it, not rejected."
+            "Maximum features per page. Values above the admin-configured "
+            "ceiling (`ogc_items_max_page_size`, default 5000) are clamped. "
+            "Keyset pagination avoids scanning skipped rows on indexed unique "
+            "ids. Sorting and counting matches can still require a full scan."
         ),
     ),
     offset: int = Query(
         0,
         ge=0,
         description=(
-            "Legacy offset-based pagination. Prefer `after_gid` keyset cursor "
-            "(via the `next` link) — offset is retained for backward "
-            "compatibility but is O(N) at high values."
+            "Rows to skip. Sorted pages and sources without a guaranteed "
+            "unique feature id use offsets. Follow the `next` link to use "
+            "keyset pagination where available."
         ),
     ),
     startindex: int | None = Query(
@@ -834,9 +825,8 @@ async def get_collection_items(
     after_gid: int | None = Query(
         None,
         description=(
-            "Keyset cursor: returns features with gid > after_gid. The preferred "
-            "pagination path; use the rel=next link for follow-up pages. Not "
-            "accepted with `sortby`, whose pages use `offset`."
+            "Return features with gid > after_gid. Follow the rel=next link "
+            "for subsequent pages. This parameter cannot be combined with `sortby`."
         ),
     ),
     sortby: str | None = Query(
@@ -1049,20 +1039,7 @@ async def get_collection_items(
         k: v for k, v in request.query_params.items() if k not in ogc_reserved
     } or None
 
-    # Pass the cached feature_count so the pagination COUNT(*) is a
-    # constant-time lookup, and honor include_geometry so clients that don't need
-    # geometry avoid the ST_AsGeoJSON cost. With after_gid the service uses keyset
-    # pagination and ignores offset.
-    #
-    # The raster/VRT guard above only covers datasets that never had a backing
-    # table. A genuinely-missing VECTOR table (cold-evicted / partial ingest)
-    # still raises here; mirror list_features and return 503, not an unhandled
-    # 500 that holds a DB connection.
-    #
-    # The CQL2 filter and the sort keys resolve against the live table schema,
-    # the same authority the queryables document publishes, after the
-    # cold-rehydrate seam so a cold table warms (202) instead of misreporting
-    # its columns as unknown queryables.
+    # Resolve against the live table only after a cold table has warmed.
     cql2_where: str | None = None
     cql2_binds: list = []
     sort: list[tuple[str, bool]] = []
@@ -1096,9 +1073,10 @@ async def get_collection_items(
     # owner, which moves no catalog counter, so it gets no validator.
     validators: dict[str, str] = {}
     star = False
-    if geolens_owns_table(
+    managed = geolens_owns_table(
         dataset.source_format, dataset.record.record_type, dataset.origin_ref
-    ):
+    )
+    if managed:
         validators = items_validator_headers(
             request,
             dataset,
@@ -1132,15 +1110,20 @@ async def get_collection_items(
 
     # The page's ids, count and batches come from the snapshot the dataset was
     # last vetted in.
-    table_name, feature_count = dataset.table_name, dataset.feature_count
+    table_name = dataset.table_name
     try:
-        # Sorted pages read their features back by id, so the table must keep
-        # one row per id until the page is read; the check locks it first.
         if sort:
             await _require_sortable_source(db, table_name)
-        # The page's ids come first, so the links are known before the body is
-        # streamed; has_more comes from over-fetching, so a full final page does
-        # not advertise a next link to an empty page.
+            unique_ids = True
+        else:
+            unique_ids = await lock_if_feature_ids_unique(
+                db, table_name, read_only=True
+            )
+            if unique_ids is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Dataset table is temporarily unavailable",
+                )
         page = await get_features(
             db,
             table_name,
@@ -1152,19 +1135,17 @@ async def get_collection_items(
             property_filters=property_filters,
             allowed_columns=allowed_columns,
             include_geometry=include_geometry,
-            cached_feature_count=feature_count,
+            cached_feature_count=dataset.feature_count if managed else None,
+            exact_count=True,
+            count_key=items_count_key(request, dataset, current_tenant_var.get(None))
+            if managed and unique_ids
+            else None,
+            unique_ids=unique_ids,
             cql2_where=cql2_where,
             cql2_binds=cql2_binds,
             ids_only=True,
             sort=sort,
         )
-        # A sorted page checked its table before reading it. An unsorted one
-        # holds the table from this first read on, so it checks here.
-        if not sort and not await feature_table_in_snapshot(db, table_name):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Dataset table is temporarily unavailable",
-            )
         gids = [row["gid"] for row in page.rows]
         if validators and star:
             return Response(
@@ -1178,7 +1159,7 @@ async def get_collection_items(
             has_geometry=has_geometry,
             include_geometry=include_geometry,
             in_given_order=bool(sort),
-            where=page.where,
+            use_cursor=not unique_ids,
         )
         first_batch = await read_batch(batches[0] if batches else [])
     except ValueError as exc:
@@ -1237,21 +1218,15 @@ async def get_collection_items(
         params = {"limit": str(limit), "after_gid": str(after), **active_params}
         return build_url(base_path, base_url=public_api_url) + "?" + urlencode(params)
 
-    # Self link mirrors whichever pagination mode the client requested.
-    if after_gid is not None:
-        self_qs = urlencode(
-            {"limit": str(limit), "after_gid": str(after_gid), **active_params}
-        )
-    else:
-        self_qs = urlencode(
-            {"limit": str(limit), "offset": str(offset), **active_params}
-        )
-    self_params = f"?{self_qs}"
-
+    self_url = (
+        _page_url_keyset(after_gid)
+        if after_gid is not None
+        else _page_url_offset(offset)
+    )
     links = [
         OGCLink(
             rel="self",
-            href=build_url(base_path, base_url=public_api_url) + self_params,
+            href=self_url,
             type="application/geo+json",
         ),
         OGCLink(
@@ -1263,29 +1238,16 @@ async def get_collection_items(
             type="application/json",
         ),
     ]
-    # Emit a keyset `next` link when more rows exist — primary path.
-    # Fall back to offset-based `next`/`prev` for legacy clients only when
-    # the request itself used offset. A sorted page's position is not a gid
-    # cursor, so it pages by offset too.
-    if gids and page.has_more and not sort:
-        next_after_gid = gids[-1]
-        links.append(
-            OGCLink(
-                rel="next",
-                href=_page_url_keyset(next_after_gid),
-                type="application/geo+json",
+    if page.has_more:
+        # Only a unique gid can resume a page without skipping a sibling.
+        href = (
+            _page_url_keyset(gids[-1])
+            if unique_ids and not sort
+            else _page_url_offset(
+                (page.row_offset if page.row_offset is not None else offset) + limit
             )
         )
-    elif after_gid is None and page.has_more:
-        # page.has_more drives the link because numberMatched may be a planner
-        # estimate at or below the number of rows already served.
-        links.append(
-            OGCLink(
-                rel="next",
-                href=_page_url_offset(offset + limit),
-                type="application/geo+json",
-            )
-        )
+        links.append(OGCLink(rel="next", href=href, type="application/geo+json"))
     if after_gid is None and offset > 0:
         links.append(
             OGCLink(
@@ -1306,7 +1268,6 @@ async def get_collection_items(
 
     headers = {
         "Content-Crs": "<http://www.opengis.net/def/crs/OGC/1.3/CRS84>",
-        **number_matched_headers(page.total_is_estimate),
         **validators,
     }
     if link_value := link_header_value(links):

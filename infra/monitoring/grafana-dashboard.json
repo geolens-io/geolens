@@ -175,7 +175,7 @@
       "id": 3,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "reduceOptions": {
           "calcs": [
@@ -192,8 +192,10 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_requests_total[5m])), 1)",
-          "refId": "A"
+          "expr": "(sum(rate(http_requests_total{status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(http_requests_total[5m])) > 0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "API 5xx ratio (5m)",
@@ -594,14 +596,14 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
+        "w": 4,
+        "x": 20,
         "y": 16
       },
       "id": 10,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "reduceOptions": {
           "calcs": [
@@ -618,12 +620,75 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(geolens_tile_cache_hits_total[30m])) / clamp_min(sum(rate(geolens_tile_cache_hits_total[30m])) + sum(rate(geolens_tile_cache_misses_total[30m])), 1)",
-          "refId": "A"
+          "expr": "(sum(rate(geolens_tile_cache_hits_total[30m])) or vector(0)) / (((sum(rate(geolens_tile_cache_hits_total[30m])) or vector(0)) + (sum(rate(geolens_tile_cache_misses_total[30m])) or vector(0))) > 0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Tile cache hit ratio (30m)",
       "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 16,
+        "y": 16
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(rate(geolens_tile_cache_hits_total[30m]))",
+          "refId": "A",
+          "legendFormat": "hits"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(rate(geolens_tile_cache_misses_total[30m]))",
+          "refId": "B",
+          "legendFormat": "misses"
+        }
+      ],
+      "title": "Tile cache lookups per second (30m)",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",
@@ -657,6 +722,6 @@
   "timezone": "",
   "title": "GeoLens \u2014 Overview",
   "uid": "geolens-overview",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

@@ -48,10 +48,10 @@ class TestRasterMetadataTileUrlVersion:
             dataset, asset, is_admin=False, base_url="https://gis.example.com"
         )
 
-        assert "?v=" not in result.connect.tile_url
-        assert "&v=" not in result.connect.tile_url
-        assert "pv=" not in result.connect.tile_url
-        assert "api_key={your_key}" in result.connect.tile_url
+        assert result.connect.tile_url == (
+            f"https://gis.example.com/raster-tiles/{dataset.id}/tiles/"
+            "{z}/{x}/{y}.png?api_key={your_key}"
+        )
 
 
 def _shared_layer() -> SimpleNamespace:
