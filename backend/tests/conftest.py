@@ -20,6 +20,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError, OperationalError, InvalidRequestError
 from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -77,39 +78,53 @@ def _alembic_config_for(database_url: str):
     return config
 
 
-def _make_test_async_engine(test_database_url: str):
-    """Create the async test engine for this worker.
+# Mapper statement caches retain each distinct dialect. The template never
+# serves a test, so its pool carries only the driver's connection setup hooks.
+_test_engine_templates = {}
 
-    xdist workers (PYTEST_XDIST_WORKER != 'master') use NullPool — no idle
-    connections persist between tests, keeping concurrent connection count within
-    max_connections=30 when 16 workers run simultaneously.
 
-    Sequential mode uses the historical (5, 2) QueuePool so request handlers that
-    need multiple concurrent DB connections within a single test still work.
+@pytest.fixture(scope="module", autouse=True)
+def _test_engine_lifetime():
+    yield
+    _test_engine_templates.clear()
 
-    This helper is extracted for direct testability (see test_conftest_pool_sizing.py
-    test_xdist_engine_uses_nullpool / test_sequential_engine_uses_queuepool).
-    """
-    is_xdist = os.environ.get("PYTEST_XDIST_WORKER", "master") != "master"
-    if is_xdist:
-        # Wrap NullPool engine in _RetryingAsyncEngine
-        # so direct engine.connect() / engine.dispose() calls retry on
-        # transient contention. See class docstring above.
-        return _RetryingAsyncEngine(
-            create_async_engine(test_database_url, poolclass=NullPool, echo=False)
-        )
-    pool_size, max_overflow = _derive_test_pool_sizing()
-    # Same wrap for QueuePool sequential branch —
-    # symmetric coverage across both pool types.
-    return _RetryingAsyncEngine(
-        create_async_engine(
-            test_database_url,
-            pool_size=pool_size,
-            max_overflow=max_overflow,
-            pool_timeout=30,
-            echo=False,
+
+def _has_dialect_listeners(dialect):
+    events = dialect.dispatch
+    return any(
+        (
+            events.do_connect,
+            events.do_execute,
+            events.do_execute_no_params,
+            events.do_executemany,
+            events.do_setinputsizes,
+            events.handle_error,
         )
     )
+
+
+def _make_test_async_engine(test_database_url: str):
+    """Give each caller a fresh connection pool and retry listener."""
+    if os.environ.get("PYTEST_XDIST_WORKER", "master") != "master":
+        options = {"poolclass": NullPool}
+    else:
+        pool_size, max_overflow = _derive_test_pool_sizing()
+        options = {
+            "pool_size": pool_size,
+            "max_overflow": max_overflow,
+            "pool_timeout": 30,
+        }
+    key = (create_async_engine, test_database_url, tuple(options.items()))
+    template = _test_engine_templates.get(key)
+    if template is None or _has_dialect_listeners(template.dialect):
+        template = create_async_engine(test_database_url, echo=False, **options)
+        _test_engine_templates.clear()
+        _test_engine_templates[key] = template
+
+    # Disposal keeps engine listeners, and recreating a used pool copies its
+    # listeners. Only the dialect can be shared between clients.
+    engine = sqlalchemy.Engine(template.pool.recreate(), template.dialect, template.url)
+    return _RetryingAsyncEngine(AsyncEngine(engine))
 
 
 def pytest_configure(config):
@@ -1318,33 +1333,11 @@ def _invoke_sleep_in_sync_context(sleep_fn, seconds):
 
 
 def _install_dbapi_connect_retry(sync_engine, sleep_fn, backoffs):
-    """Install a ``do_connect`` event handler on ``sync_engine`` that
-    retries the DBAPI connect call on transient contention.
+    """Install and return the retry listener for removal before dialect reuse.
 
-    This intercepts the LOAD-BEARING surface for the post-commit residual
-    that the session-factory wrapper could not close: SQLAlchemy session machinery
-    routes `bind.connect()` through `sync_engine.dialect.connect(*cargs,
-    **cparams)`, which under asyncpg ultimately invokes
-    `asyncpg.connect(...)`. The `do_connect` event fires BEFORE
-    `dialect.connect()` and accepts an Optional[DBAPIConnection] return
-    value — if non-None, SQLAlchemy uses the returned connection
-    instead of calling `dialect.connect()` itself.
-
-    The handler wraps the entire `dialect.connect()` call (which
-    internally drives `asyncpg.connect()` through the
-    `AsyncAdapt_asyncpg_dbapi` shim) in a retry loop. On transient
-    contention exceptions from the `_TRANSIENT_CONTENTION_EXCEPTIONS`
-    tuple, the loop sleeps via the budget and retries up to
-    `1 + len(backoffs)` total attempts. Non-contention `OperationalError`
-    shapes propagate immediately.
-
-    Returns:
-        The registered ``_retry_do_connect`` handler function. The caller
-        (``_RetryingAsyncEngine.__init__``) stores this reference so
-        ``_RetryingAsyncEngine.dispose()`` can ``event.remove(sync_engine,
-        "do_connect", <handler>)`` it on teardown, preventing listener
-        stacking if a future refactor wraps a shared engine multiple
-        times.
+    Sessions can open connections after commit, outside the session factory's
+    retry loop. The dialect hook covers those connections and returns the DBAPI
+    connection directly. Only transient contention consumes the retry budget.
     """
     from sqlalchemy import event
 
@@ -1506,35 +1499,9 @@ class _RetryingAsyncEngine:
             raise last_exc
 
     async def dispose(self):
-        """Retry-protected version of ``underlying.dispose()``.
-
-        `dispose()` is called at `client` fixture teardown
-        (`conftest.py:959` `await test_engine.dispose()`). While dispose
-        does not acquire NEW connections (it releases existing ones),
-        the asyncpg cleanup path can surface transient errors if the
-        worker is racing the connection ceiling at the moment of
-        dispose. Symmetric with `connect()` retry coverage.
-
-        Before delegating to the
-        underlying dispose, remove the `do_connect` event listener
-        registered by `_install_dbapi_connect_retry` in `__init__`.
-        Without removal, a future refactor wrapping the SAME shared
-        sync engine multiple times would stack listeners — every
-        `do_connect` event would fire each registered handler in turn,
-        compounding the retry budget and silently degrading the
-        production-effective retry contract. Removal happens BEFORE
-        the retry loop so the listener is gone even if the underlying
-        dispose retries / exhausts the budget. Guards against
-        ``_do_connect_handler is None`` (install caught) and
-        ``_sync_engine is None`` (test double without sync_engine
-        accessor) so the no-listener path is a clean no-op.
-        """
+        """Remove the retry listener before disposing the client pool."""
         from sqlalchemy import event
 
-        # Remove the do_connect listener exactly once, before
-        # the underlying dispose runs. Idempotent via the None guard:
-        # repeated dispose() calls do not re-attempt removal because
-        # we clear the refs after a successful remove.
         if self._do_connect_handler is not None and self._sync_engine is not None:
             try:
                 event.remove(
@@ -1542,21 +1509,8 @@ class _RetryingAsyncEngine:
                     "do_connect",
                     self._do_connect_handler,
                 )
-            except Exception:
-                # Conservative narrow: if SQLAlchemy refuses the remove
-                # (e.g., already-removed by a sibling dispose, or test
-                # double mutates between install + remove), do not block
-                # the underlying dispose. The latent risk
-                # guarded against is "future refactor wraps a shared
-                # engine multiple times" — which would manifest as
-                # listener-count > 1 on re-install, not as a remove
-                # failure. Caught broadly here BUT immediately reset
-                # to None below so subsequent dispose() calls don't
-                # re-attempt the remove and produce noisy duplicates.
+            except Exception:  # broad: still dispose the pool if listener removal fails
                 pass
-            # Reset refs so repeat-dispose is a clean no-op and the
-            # wrapper does not retain a stale handler reference that
-            # could be mistakenly re-used.
             object.__setattr__(self, "_do_connect_handler", None)
 
         last_exc: BaseException | None = None
