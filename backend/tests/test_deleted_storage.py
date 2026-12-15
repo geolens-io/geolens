@@ -11,7 +11,18 @@ from app.modules.catalog.datasets.domain.service import delete_dataset
 from app.platform.storage import local, provider
 from app.platform.storage.local import LocalStorageProvider
 from app.processing.raster.models import DatasetAsset
+from tests import conftest
 from tests.factories import create_dataset, get_user_id
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _sweep_database(_test_db_lifecycle):
+    """Earlier deletes in the worker database can fill the sweep's entire batch."""
+    if _test_db_lifecycle is None:
+        yield
+        return
+    with conftest._temporary_test_database(_test_db_lifecycle):
+        yield
 
 
 async def _seed(db, storage):
