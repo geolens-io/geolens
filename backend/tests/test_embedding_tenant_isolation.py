@@ -19,6 +19,7 @@ from app.processing.embeddings import backfill as backfill_module
 from app.processing.embeddings import helpers
 from app.processing.embeddings import service as service_module
 from tests.fixtures.dummy_overlay.tenant_isolation import TenantIsolationSurface
+from tests.session_doubles import mock_async_session
 
 # An admin reads every record, so these reads see only the tenant boundary.
 _ADMIN_SCOPE = {"user": SimpleNamespace(id=uuid.uuid4()), "user_roles": {"admin"}}
@@ -123,7 +124,7 @@ async def test_admin_stats_and_force_delete_are_record_scoped(monkeypatch):
     # have to come back empty, or a MagicMock row reaches the response model.
     stats_result.scalars.return_value.first.return_value = None
     stats_result.scalars.return_value.all.return_value = []
-    stats_session = AsyncMock()
+    stats_session = mock_async_session()
     stats_session.execute.return_value = stats_result
 
     stats = await AdminService(stats_session).get_embedding_stats()
@@ -173,7 +174,7 @@ async def test_admin_stats_and_force_delete_are_record_scoped(monkeypatch):
         "generate_embeddings_batch",
         AsyncMock(return_value=[[1.0] + [0.0] * 1535]),
     )
-    backfill_session = AsyncMock()
+    backfill_session = mock_async_session()
     # The pre-flight also reads the embedding column's
     # declared width off pg_attribute, so a bare AsyncMock hands it a coroutine
     # instead of a number. Return the width the stubbed provider above actually

@@ -23,9 +23,11 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import Select
 
 from app.processing.ingest.schemas import VrtAddSourceRequest, VrtMutationResponse
 from app.modules.catalog.datasets.domain.schemas import RasterMetadata
+from tests.session_doubles import mock_async_session
 
 
 @pytest.fixture(autouse=True)
@@ -86,7 +88,7 @@ def _make_mock_asset(
     return asset
 
 
-def _added_generation(mock_db: AsyncMock):
+def _added_generation(mock_db: MagicMock):
     """The single VrtGeneration the endpoint under test handed to ``db.add``.
 
     The staged member set is the endpoint's whole output now, and
@@ -354,7 +356,7 @@ class TestAddSource:
 
             mock_asset = _make_mock_asset(status="ready")
             mock_db, expected_job_id, mock_create_ingest_job, _existing = (
-                _build_mock_db_success_add(mock_asset, dataset_id)
+                _build_mock_db_success_add(mock_asset, source_id)
             )
             monkeypatch.setattr(
                 vrt_admission, "create_ingest_job", mock_create_ingest_job
@@ -400,7 +402,7 @@ class TestAddSource:
 
             mock_asset = _make_mock_asset(status="ready")
             mock_db, _job_id, mock_create_ingest_job, existing_ids = (
-                _build_mock_db_success_add(mock_asset, dataset_id)
+                _build_mock_db_success_add(mock_asset, source_id)
             )
             monkeypatch.setattr(
                 vrt_admission, "create_ingest_job", mock_create_ingest_job
@@ -695,7 +697,7 @@ class TestMutationSerialization:
 
             mock_asset = _make_mock_asset(status="ready")
             mock_db, _, mock_create_ingest_job, _existing = _build_mock_db_success_add(
-                mock_asset, dataset_id
+                mock_asset, mock_request.source_dataset_id
             )
             monkeypatch.setattr(
                 vrt_admission, "create_ingest_job", mock_create_ingest_job
@@ -1325,7 +1327,6 @@ class TestStagedSourceSetReading:
 # ---------------------------------------------------------------------------
 # Mock DB helpers
 # ---------------------------------------------------------------------------
-# These build the AsyncMock db objects needed by endpoint tests.
 
 
 def _build_mock_db_for_vrt(mock_asset: MagicMock) -> AsyncMock:
@@ -1432,7 +1433,7 @@ def _build_mock_db_for_validation_failure(mock_asset: MagicMock) -> AsyncMock:
 
 
 def _build_mock_db_success_add(
-    mock_asset: MagicMock, dataset_id: uuid.UUID, existing_count: int = 2
+    mock_asset: MagicMock, source_id: uuid.UUID, existing_count: int = 2
 ):
     """DB: Full success path for add_vrt_source.
 
@@ -1440,10 +1441,13 @@ def _build_mock_db_success_add(
     ``existing_ids`` in position order, so a caller can assert the staged set
     is exactly those plus the new source.
     """
-    mock_db = AsyncMock()
+    from app.modules.catalog.datasets.domain.models import Dataset
+
+    mock_db = mock_async_session()
     call_count = [0]
 
     source_asset = _make_mock_source_asset()
+    source_asset.dataset_id = source_id
     existing_assets = [_make_mock_source_asset() for _ in range(existing_count)]
     existing_ids = [asset.dataset_id for asset in existing_assets]
     job_id = uuid.uuid4()
@@ -1473,13 +1477,14 @@ def _build_mock_db_success_add(
         elif n == 5:
             # Load existing source assets
             result_mock.scalars.return_value.all.return_value = existing_assets
-        # There is no 6th query. The MAX(position) lookup and the
-        # link INSERT that followed it are gone — order in the staged set is
-        # the position.
+        elif isinstance(query, Select) and query.selected_columns.contains_column(
+            Dataset.__table__.c.id
+        ):
+            # The source is still visible when access is checked after locking.
+            result_mock.__iter__.return_value = [(source_id,)]
         return result_mock
 
-    mock_db.execute = AsyncMock(side_effect=execute_side_effect)
-    mock_db.commit = AsyncMock()
+    mock_db.execute.side_effect = execute_side_effect
 
     async def mock_create_ingest_job(db, *args, **kwargs):
         return mock_job
@@ -1557,7 +1562,7 @@ def _build_mock_db_success_remove(
 
     Returns (mock_db, expected_job_id, mock_create_ingest_job, remaining_ids).
     """
-    mock_db = AsyncMock()
+    mock_db = mock_async_session()
     call_count = [0]
 
     job_id = uuid.uuid4()
@@ -1580,8 +1585,7 @@ def _build_mock_db_success_remove(
             result_mock.fetchall.return_value = rows
         return result_mock
 
-    mock_db.execute = AsyncMock(side_effect=execute_side_effect)
-    mock_db.commit = AsyncMock()
+    mock_db.execute.side_effect = execute_side_effect
 
     async def mock_create_ingest_job(db, *args, **kwargs):
         return mock_job

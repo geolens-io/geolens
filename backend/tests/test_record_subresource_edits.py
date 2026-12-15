@@ -200,10 +200,12 @@ async def test_the_audit_row_is_written_in_the_edits_transaction(
     # the record's trigger stamps updated_at with clock_timestamp() during the
     # edit. One transaction puts the first before the second, and an audit
     # row written after the edit committed would reverse them.
+    edit_time = (
+        select(Record.updated_at).where(Record.id == record_id).scalar_subquery()
+    )
     audited_at, edited_at = (
         await test_db_session.execute(
-            select(AuditLog.created_at, Record.updated_at).where(
-                Record.id == record_id,
+            select(AuditLog.created_at, edit_time).where(
                 AuditLog.action == "metadata.edit",
                 AuditLog.resource_id == dataset_id,
                 AuditLog.details["keyword"].astext == "same-transaction",

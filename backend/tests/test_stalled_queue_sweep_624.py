@@ -68,7 +68,10 @@ async def test_stalled_jobs_are_failed_not_requeued():
     job = _job(181, task_name="app.processing.ingest.tasks.ingest_service")
     fake = _fake_task_app([job], pruned=[7])
 
-    with patch("app.processing.ingest.tasks.task_app", fake):
+    with (
+        patch("app.processing.ingest.tasks.task_app", fake),
+        patch("app.platform.jobs.sweep.purge_queue_row_args"),
+    ):
         failed = await fail_stalled_queue_jobs()
 
     assert failed == 1
@@ -102,7 +105,10 @@ async def test_unpersisted_job_is_skipped():
     jobs = [_job(None, task_name="unpersisted"), _job(42, task_name="real")]
     fake = _fake_task_app(jobs)
 
-    with patch("app.processing.ingest.tasks.task_app", fake):
+    with (
+        patch("app.processing.ingest.tasks.task_app", fake),
+        patch("app.platform.jobs.sweep.purge_queue_row_args"),
+    ):
         await fail_stalled_queue_jobs()
 
     fake.job_manager.finish_job_by_id_async.assert_awaited_once_with(
@@ -216,6 +222,7 @@ async def test_job_whose_ingest_row_is_still_leasing_is_left_alone():
 
     with (
         patch("app.processing.ingest.tasks.task_app", fake),
+        patch("app.platform.jobs.sweep.purge_queue_row_args"),
         patch(
             "app.platform.jobs.worker._ingest_jobs_still_leasing",
             AsyncMock(return_value={live}),
@@ -285,6 +292,7 @@ async def test_job_with_no_lease_to_read_still_gets_swept():
 
     with (
         patch("app.processing.ingest.tasks.task_app", fake),
+        patch("app.platform.jobs.sweep.purge_queue_row_args"),
         patch(
             "app.platform.jobs.worker._ingest_jobs_still_leasing",
             AsyncMock(return_value=set()),
