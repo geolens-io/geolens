@@ -1726,6 +1726,11 @@ investigation is tracked in #643.
 
 ### Repeated export conversions
 
+A fresh cached export needs no conversion slot. After it expires, even a
+conditional HEAD request can require a database query to verify the selection
+before GeoLens can report a stored length or ETag. If all slots are busy,
+retry GET or HEAD after the delay in the 429 response’s `Retry-After` header.
+
 If logs show `export_cache_budget_exhausted`, downloads still work but repeat
 requests can rebuild the file. The cache has an 8 GiB soft limit. Each
 inventory scan stops at 1,000 objects or eight storage pages. If a complete

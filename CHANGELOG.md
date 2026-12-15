@@ -59,11 +59,12 @@ and releases use semantic versioning.
   reconcile a partial prune and handle fallback logs.
 - The dataset download menu lets you cancel an export. Browsers with a file
   picker that supports streaming write the download directly to the chosen file.
-- When all export slots are busy, uncached GET and HEAD requests return 429
-  with `Retry-After` before counting rows or planning a GeoParquet export.
-  Cached files remain available. Each inventory scan stops at 1,000 objects
-  or eight storage pages. A small, full cache can trigger cleanup and another
-  scan. Larger caches use a limited allowance from the last full cleanup.
+- Fresh cached exports remain available when all export slots are busy.
+  GET and HEAD requests for missing or expired exports return 429 with
+  `Retry-After` before counting rows or planning a GeoParquet export.
+  Each inventory scan stops at 1,000 objects or eight storage pages.
+  A small, full cache can trigger cleanup and another scan. Larger caches
+  use a limited allowance from the last full cleanup.
 - `POST /api/services/stac/import` rolls back the whole batch if the caller
   loses access (401 or 403) or another change keeps the caller's account row
   busy (409). This includes items that succeeded before the final permission

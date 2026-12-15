@@ -5196,6 +5196,56 @@ async def test_a_head_after_the_ttl_describes_unchanged_bytes_without_building(
     assert footer.content == conversions.body[100:200]
 
 
+async def test_expired_parquet_head_needs_a_slot_to_verify_stable_order(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    parquet_conversions,
+    monkeypatch,
+):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.processing.export import parquet
+
+    dataset = await _dataset(test_db_session, "Settled Parquet")
+    url = _parquet_url(dataset.id)
+    probe = await client.get(url, headers=admin_auth_header)
+    assert probe.status_code == 200
+    etag = probe.headers["etag"]
+
+    plan = AsyncMock(wraps=parquet.plan_parquet_export)
+    monkeypatch.setattr(parquet, "plan_parquet_export", plan)
+    slots = asyncio.Semaphore(1)
+    monkeypatch.setattr("app.processing.export.router._conversion_slots", slots)
+    async with slots:
+        fresh = await client.head(url, headers=admin_auth_header)
+        assert fresh.status_code == 200 and fresh.headers["etag"] == etag
+
+        monkeypatch.setattr(artifact_cache, "_ttl_seconds", lambda: 0)
+        for method, headers in (
+            ("HEAD", admin_auth_header),
+            ("HEAD", {**admin_auth_header, "If-None-Match": etag}),
+            ("GET", admin_auth_header),
+        ):
+            busy = await client.request(method, url, headers=headers)
+            assert busy.status_code == 429
+            assert int(busy.headers["retry-after"]) > 0
+        plan.assert_not_awaited()
+
+    settled = await client.head(url, headers=admin_auth_header)
+    plan.assert_awaited_once()
+    assert settled.status_code == 200
+    assert settled.headers["etag"] == etag
+    assert settled.headers["content-length"] == str(len(probe.content))
+
+    plan.return_value = parquet.ParquetExportPlan(["name"], "TRUE", {}, has_gid=False)
+    unordered = await client.head(url, headers=admin_auth_header)
+    assert unordered.status_code == 200
+    assert "etag" not in unordered.headers and "content-length" not in unordered.headers
+    assert parquet_conversions.count == 1
+
+
 @pytest.mark.usefixtures("parquet_conversions")
 async def test_a_head_after_a_change_is_size_less_again(
     client: AsyncClient, admin_auth_header: dict, test_db_session, conversions
