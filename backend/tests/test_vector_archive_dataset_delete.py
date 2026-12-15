@@ -20,7 +20,7 @@ from sqlalchemy import delete, func, select, update
 from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.catalog.datasets.domain.models import Record
-from app.platform.jobs.deleted_storage import sweep_deleted_storage
+from app.platform.jobs.deleted_storage import reap_dataset_storage
 from app.platform.jobs.models import (
     ARCHIVE_PENDING_METADATA_KEY,
     PUBLISH_FOLLOWUPS_FIELD,
@@ -296,7 +296,7 @@ async def test_a_delete_during_the_archive_write_conflicts_until_it_lands(
         )
         assert due == ingest.dataset_id
         await test_db_session.commit()
-        await sweep_deleted_storage()
+        await reap_dataset_storage(due)
         assert await test_db_session.get(DatasetStorageCleanup, due) is None
         assert await store.list(prefix) == []
         assert await store.list(f"vectors/{ingest.dataset_id}/") == []

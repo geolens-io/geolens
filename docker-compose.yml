@@ -332,8 +332,8 @@ services:
       - ./scripts/showcase-121-state.py:/app/scripts/showcase-121-state.py:ro
       - ./scripts/tests:/app/scripts/tests:ro
       - ./sdks:/app/sdks:ro
-      # The probe resolves the load task two levels above /app/tests.
-      - ./tests/load/tasks/search.py:/tests/load/tasks/search.py:ro
+      # /app/tests already holds the backend test suite.
+      - ./tests/load/tasks/search.py:/app/repo-files/tests/load/tasks/search.py:ro
       # api, worker and titiler must see the same files at the fixed /app/staging.
       # Change all three mounts, the migrate tmpfs and the Settings default together.
       - upload_staging:/app/staging

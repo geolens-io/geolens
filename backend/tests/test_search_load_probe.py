@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.modules.catalog.search import service_semantic
 from app.processing.embeddings.models import RecordEmbedding
 from tests.factories import create_dataset, get_user_id
+from tests.repo_paths import repo_root
 
 
 @pytest.mark.anyio
@@ -20,7 +21,10 @@ from tests.factories import create_dataset, get_user_id
 async def test_load_probe_reports_only_verified_hybrid_matches(
     client, admin_auth_header, test_db_session, case
 ):
-    task = Path(__file__).parents[2] / "tests/load/tasks/search.py"
+    root = repo_root(__file__)
+    if root == Path("/app"):
+        root /= "repo-files"
+    task = root / "tests/load/tasks/search.py"
     common = SimpleNamespace(AUTH_HEADERS=admin_auth_header, SEARCH_TERMS=["water"])
     with patch.dict(sys.modules, {"common": common}):
         probe = runpy.run_path(str(task))["search_catalog"]
