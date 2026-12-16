@@ -26,6 +26,15 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- `geolens arcgis migrate` turns a published ArcGIS StoryMap into a GeoLens
+  story, a private draft to review and publish, instead of leaving only
+  `story.md`. Headings start chapters, text and images become blocks, and each
+  map node becomes a scene on its migrated map with the node's extent and layer
+  visibility. What has no equivalent is listed by node type in
+  `story-loss/<item id>.json`. A rerun updates the same story unless it was
+  changed in GeoLens, which the report says. Classic Story Maps still get only
+  `story.md`. The state file moves to version 8, which earlier versions of the
+  CLI refuse.
 
 ### Changed
 

@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import html
 import re
-from urllib.parse import quote
+import unicodedata
 from collections.abc import Callable, Collection, Mapping
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import quote
 
 # Resolves an ArcGIS web map item id to the URL a reader should open: the
 # GeoLens map made from it, or else the ArcGIS item.
@@ -37,41 +38,142 @@ _CONTAINERS = frozenset(
 _SILENT = frozenset({"navigation", "story-theme", "tour-map"})
 _MAX_DEPTH = 32
 _BREAK = "\x00"
+_HARD_BREAK = "\\\n"
+_SPACES = " \t\n\r\f\v\xa0" + _BREAK
+# A zero-width space as a character reference: CommonMark counts it as
+# punctuation beside an emphasis marker, and the reader shows nothing.
+_JOINER = "&#8203;"
+_ESCAPED = re.compile(r"[\\`*_\[\]<]|&(?=#?\w+;)")
+# Text at the start of a line that CommonMark would read as a block.
+_BLOCK_START = re.compile(r"(^|\x00)([-+#>]|\d+(?=[.)]))")
+_STYLES = {"strong": "**", "b": "**", "em": "*", "i": "*"}
+# (Markdown-escaped text, bold, italic, link)
+_Piece = tuple[str, bool, bool, "str | None"]
 
 
 class _Inline(HTMLParser):
-    """Inline HTML of a text node as Markdown."""
+    """Inline HTML of a text node as styled pieces of text."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self.pieces: list[_Piece] = []
+        self._styles: list[str] = []
         self._links: list[str | None] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("strong", "b"):
-            self.parts.append("**")
-        elif tag in ("em", "i"):
-            self.parts.append("*")
+        if tag in _STYLES:
+            self._styles.append(_STYLES[tag])
         elif tag == "a":
-            href = dict(attrs).get("href")
-            self._links.append(href)
-            if href:
-                self.parts.append("[")
+            href = dict(attrs).get("href") or ""
+            # The reader keeps only these; any other link is shown as its text.
+            safe = href.lower().startswith(("http://", "https://", "mailto:"))
+            self._links.append(href if safe else None)
         elif tag == "br":
-            self.parts.append(_BREAK)
+            self._add(_BREAK)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in ("strong", "b"):
-            self.parts.append("**")
-        elif tag in ("em", "i"):
-            self.parts.append("*")
+        if tag in _STYLES and _STYLES[tag] in self._styles:
+            self._styles.remove(_STYLES[tag])
         elif tag == "a" and self._links:
-            href = self._links.pop()
-            if href:
-                self.parts.append(f"]({_link_target(href)})")
+            self._links.pop()
 
     def handle_data(self, data: str) -> None:
-        self.parts.append(data)
+        self._add(escape_markdown(data))
+
+    def _add(self, text: str) -> None:
+        href = self._links[-1] if self._links else None
+        self.pieces.append((text, "**" in self._styles, "*" in self._styles, href))
+
+
+def _merge(pieces: list[_Piece]) -> list[_Piece]:
+    out: list[_Piece] = []
+    for piece in pieces:
+        if out and out[-1][1:] == piece[1:]:
+            out[-1] = (out[-1][0] + piece[0], *piece[1:])
+        elif piece[0]:
+            out.append(piece)
+    return out
+
+
+def _runs(pieces: list[_Piece]) -> list[_Piece]:
+    """Pieces of one style merged, with whitespace at the edges of a bold or
+    italic run left unstyled, so a run of only whitespace has no markers."""
+    split: list[_Piece] = []
+    for text, bold, italic, href in _merge(pieces):
+        core = text.strip(_SPACES)
+        lead = text[: len(text) - len(text.lstrip(_SPACES))]
+        split += [
+            (lead, False, False, href),
+            (core, bold, italic, href),
+            (text[len(lead) + len(core) :], False, False, href),
+        ]
+    return _merge(split)
+
+
+def _punctuation(char: str) -> bool:
+    return bool(char) and unicodedata.category(char)[0] in "PS"
+
+
+def _markers(closes: str, opens: str, before: str, after: str) -> str:
+    """The markers between two characters, with ``_JOINER`` beside them where
+    CommonMark's flanking rules wouldn't let them close or open. The text's
+    ends count as whitespace (``"" in _SPACES``)."""
+    if closes and opens:
+        # One run of asterisks that both closes and opens reads ambiguously.
+        return closes + _JOINER + opens
+    if closes:
+        ok = not _punctuation(before) or after in _SPACES or _punctuation(after)
+        return closes if ok else closes + _JOINER
+    if opens:
+        ok = not _punctuation(after) or before in _SPACES or _punctuation(before)
+        return opens if ok else _JOINER + opens
+    return ""
+
+
+def escape_markdown(text: str) -> str:
+    """*text* with the characters Markdown would read as markup escaped."""
+    return _ESCAPED.sub(lambda m: "\\" + m[0], text)
+
+
+def _write(pieces: list[_Piece]) -> str:
+    """*pieces* as Markdown in one pass, opening and closing a link, bold and
+    italic where the style changes."""
+    out: list[str] = []
+    stack: list[str] = []
+
+    def last() -> str:
+        return out[-1][-1:] if out else ""
+
+    def put(text: str) -> None:
+        if text:
+            out.append(text)
+
+    for text, bold, italic, href in [*_runs(pieces), ("", False, False, None)]:
+        link = f"]({_link_target(href)})" if href else None
+        want = [m for m in (link, "**" if bold else "", "*" if italic else "") if m]
+        keep = 0
+        while keep < len(stack) and stack[keep] in want:
+            keep += 1
+        closes = opens = ""
+        while len(stack) > keep:
+            if (entry := stack.pop()).startswith("]("):
+                put(_markers(closes, "", last(), "]") + entry)
+                closes = ""
+            else:
+                closes += entry
+        for entry in (e for e in want if e not in stack):
+            stack.append(entry)
+            if entry != link:
+                opens += entry
+                continue
+            put(_markers(closes, opens, last(), "["))
+            closes = opens = ""
+            # "![" would start an image.
+            if last() == "!":
+                out[-1] = out[-1][:-1] + "\\!"
+            put("[")
+        put(_markers(closes, opens, last(), text[:1]) + text)
+    return "".join(out)
 
 
 def _link_target(url: str) -> str:
@@ -80,24 +182,32 @@ def _link_target(url: str) -> str:
 
 def inline_markdown(value: Any) -> str:
     """The inline HTML in *value* as Markdown text; tags it doesn't know are
-    dropped and their text kept."""
+    dropped and their text kept, and Markdown characters in the text stay
+    literal."""
     if not isinstance(value, str):
         return ""
     parser = _Inline()
     parser.feed(value)
     parser.close()
-    text = "".join(parser.parts).replace(" ", " ")
-    text = re.sub(r"[ \t]+", " ", text).strip()
-    return text.replace(_BREAK, "\\\n")
+    text = re.sub(r"[ \t\xa0]+", " ", _write(parser.pieces))
+    text = re.sub(r" ?\x00 ?", _BREAK, text).strip(_SPACES)
+    # "1." is escaped after its number, the rest before their character.
+    text = _BLOCK_START.sub(
+        lambda m: m[1] + (m[2] + "\\" if m[2][0].isdigit() else "\\" + m[2]),
+        text,
+    )
+    return text.replace(_BREAK, _HARD_BREAK)
 
 
-def _text_block(data: Mapping[str, Any]) -> str:
+def text_block(data: Mapping[str, Any]) -> str:
+    """A text node's data as one Markdown block; empty when it holds no text."""
     kind = data.get("type")
     text = inline_markdown(data.get("text"))
     if not text:
         return ""
     if kind in _HEADINGS:
-        return f"{'#' * _HEADINGS[kind]} {text}"
+        # A heading is one line, so a break in it becomes a space.
+        return f"{'#' * _HEADINGS[kind]} {text.replace(_HARD_BREAK, ' ')}"
     if kind == "quote":
         return "\n".join(f"> {line}" for line in text.splitlines())
     if kind in ("bullet-list", "numbered-list"):
@@ -141,7 +251,7 @@ class _Story:
         elif kind in _SILENT:
             return
         elif kind == "text":
-            self._add(_text_block(data))
+            self._add(text_block(data))
         elif kind == "image":
             self._image(data)
         elif kind == "webmap":

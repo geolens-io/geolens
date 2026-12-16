@@ -1,0 +1,30 @@
+{
+  "root": "n-root",
+  "nodes": {
+    "n-root": {"type": "story", "children": ["n-cover", "n-intro", "n-img", "n-h", "n-map1", "n-after", "n-map2", "n-timeline", "n-embed", "n-nav"]},
+    "n-cover": {"type": "storycover", "data": {"title": "Open Space", "summary": "How parcels protect water."}},
+    "n-intro": {"type": "text", "data": {"type": "paragraph", "text": "Read the <strong>report</strong> or <a href=\"javascript:alert(1)\">this</a>."}},
+    "n-img": {"type": "image", "data": {"image": "r-photo", "alt": "A lake at dawn", "caption": "Round Valley"}},
+    "n-h": {"type": "text", "data": {"type": "h2", "text": "Waterbodies"}},
+    "n-map1": {"type": "webmap", "data": {
+      "map": "r-map1",
+      "caption": "Conservation map",
+      "extent": {"xmin": -8300000, "ymin": 4900000, "xmax": -8200000, "ymax": 5000000, "spatialReference": {"wkid": 102100, "latestWkid": 3857}},
+      "mapLayers": [{"id": "parcels-op", "title": "Parcels", "visible": false}, {"id": "gone-op", "title": "Gone", "visible": true}]
+    }},
+    "n-after": {"type": "text", "data": {"type": "paragraph", "text": "Streams and lakes."}},
+    "n-map2": {"type": "webmap", "data": {
+      "map": "r-map2",
+      "caption": "Flood zones",
+      "viewpoint": {"rotation": 30, "scale": 72223.819286, "targetGeometry": {"x": -74.5, "y": 40.2, "spatialReference": {"wkid": 4326}}}
+    }},
+    "n-timeline": {"type": "timeline", "data": {}},
+    "n-embed": {"type": "embed", "data": {"title": "Experience", "url": "https://experience.arcgis.com/experience/abc/"}},
+    "n-nav": {"type": "navigation", "data": {"links": []}}
+  },
+  "resources": {
+    "r-photo": {"type": "image", "data": {"resourceId": "photo.jpg", "provider": "item-resource"}},
+    "r-map1": {"type": "webmap", "data": {"itemId": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "itemType": "Web Map"}},
+    "r-map2": {"type": "webmap", "data": {"itemId": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3", "itemType": "Web Map"}}
+  }
+}
