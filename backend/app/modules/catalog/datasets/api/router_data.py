@@ -628,7 +628,7 @@ async def _require_publishable(db: AsyncSession, dataset: DatasetModel) -> None:
     if not result.is_valid:
         error_msgs = [f"{e.field}: {e.message}" for e in result.errors]
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Cannot publish: {'; '.join(error_msgs)}",
         )
 
@@ -680,7 +680,7 @@ async def update_publication_status(
     allowed = await workflow.allowed_transitions(context)
     if target not in allowed:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=WorkflowTransitionDenied(current, target, allowed).detail,
         )
     await check_vrt_audiences_after_change(db, dataset, record_status=target)
@@ -756,7 +756,7 @@ async def set_target_status(
     tgt_idx = status_order.index(target) if target in status_order else -1
     if cur_idx == -1 or tgt_idx == -1:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unknown status value: '{current}' or '{target}'",
         )
 
@@ -782,7 +782,7 @@ async def set_target_status(
         allowed = await workflow.allowed_transitions(context)
         if next_status not in allowed:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=WorkflowTransitionDenied(
                     from_status, next_status, allowed
                 ).detail,

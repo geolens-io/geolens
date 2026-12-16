@@ -497,7 +497,7 @@ async def update_user(
         or body.status in {"suspended", "deactivated"}
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cannot change your own role or disable your own account",
         )
     service = AdminService(db)
@@ -506,7 +506,7 @@ async def update_user(
             user_id, body, current_user_id=current_user.id
         )
     except PendingUserMutationError as exc:
-        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_CONTENT)
     except ValueError as exc:
         _raise_on_error(exc, status.HTTP_409_CONFLICT)
     ip = get_client_ip(request)
@@ -604,7 +604,7 @@ async def reset_user_password(
     try:
         user = await service.reset_user_password(user_id, body.password)
     except ValueError as exc:
-        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_CONTENT)
     ip = get_client_ip(request)
     await audit_emit(
         db,
@@ -656,7 +656,7 @@ async def convert_saml_to_local(
     # 400/403) per the existing convention.
     if user_id == current_user.id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cannot convert your own account; use a different admin account",
         )
 
@@ -668,7 +668,7 @@ async def convert_saml_to_local(
     except ValueError as exc:
         # Every other ValueError (auth_provider mismatch, no SAML linkage) is
         # a 422.
-        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
     ip = get_client_ip(request)
     await audit_emit(

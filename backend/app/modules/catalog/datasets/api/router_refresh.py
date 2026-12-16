@@ -144,7 +144,7 @@ async def _prepare_blocked_refresh_acceptance(
         return None
     if origin_kind not in ("service", "database"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Only service and database refreshes can accept a blocked "
             "publication.",
         )

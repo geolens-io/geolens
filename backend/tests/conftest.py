@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import logging
 import os
 import re
@@ -1321,7 +1322,7 @@ def _invoke_sleep_in_sync_context(sleep_fn, seconds):
         # engine-wrapper layer.
         # test-wait: sync-context back-off between setup retries; asyncio.run cannot nest here
         time.sleep(seconds)
-    elif asyncio.iscoroutinefunction(sleep_fn):
+    elif inspect.iscoroutinefunction(sleep_fn):
         # Test-injected async sleep: drive it via asyncio.run so the
         # body executes and any closure capture is observed. The test
         # pins call `wrapper.connect()` from sync context with no

@@ -118,7 +118,7 @@ def _canonicalize_setting_value(key: str, value: object, cfg: object) -> object:
             value = _validate_setting(key, value)
         except (ValueError, TypeError) as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Validation error for '{key}': {exc}",
             ) from exc
 
@@ -126,7 +126,7 @@ def _canonicalize_setting_value(key: str, value: object, cfg: object) -> object:
         value = cfg._adapter.validate_python(value)
     except PydanticValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Validation error for '{key}': {exc.errors()}",
         ) from exc
 
@@ -135,7 +135,7 @@ def _canonicalize_setting_value(key: str, value: object, cfg: object) -> object:
             value = _validate_setting(key, value)
         except (ValueError, TypeError) as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Validation error for '{key}': {exc}",
             ) from exc
     return value
@@ -268,7 +268,7 @@ async def _detect_dims_for_requested_model(
         return await _probe_embedding_dims_for_model(db, model, requested)
     except EmbeddingUnavailableError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Cannot detect the dimension count for embedding model '{model}': "
                 f"{exc} Send embedding_dims alongside embedding_model to publish "
@@ -337,7 +337,7 @@ async def _refuse_password_lockout(
         enabled = await get_public_providers(db)
     if not enabled:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
         )
 
 
@@ -545,7 +545,7 @@ async def update_settings(
             )
         except ValueError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Validation error for 'story_frame_hosts': {exc}",
             ) from exc
 
@@ -832,7 +832,7 @@ async def detect_embedding_dims(
         dims = await probe_embedding_dimensions(db)
     except EmbeddingUnavailableError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)
         )
     except Exception as e:  # broad: third-party embedding SDK can throw provider-specific errors; map to 502
         raise HTTPException(
@@ -1075,7 +1075,7 @@ async def create_oauth_provider(
         provider = await oauth_service.create_provider(db, body)
     except oauth_service.OAuthProviderConfigurationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except IntegrityError as exc:
@@ -1167,7 +1167,7 @@ async def update_oauth_provider(
             enabled_others = [pid for pid in locked_provider_ids if pid != provider_id]
             if len(enabled_others) == 0:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=(
                         "Cannot disable the last SSO provider while password login is disabled "
                         "— enable another OAuth provider or re-enable password login first"
@@ -1181,7 +1181,7 @@ async def update_oauth_provider(
         provider = await oauth_service.update_provider(db, provider, body)
     except oauth_service.OAuthProviderConfigurationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except IntegrityError as exc:
@@ -1265,7 +1265,7 @@ async def delete_oauth_provider(
             enabled_others = [pid for pid in locked_provider_ids if pid != provider_id]
             if len(enabled_others) == 0:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=(
                         "Cannot delete the last SSO provider while password login is disabled "
                         "— enable another OAuth provider or re-enable password login first"

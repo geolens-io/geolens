@@ -669,7 +669,7 @@ async def export_dataset_endpoint(
             )
         except selection.SelectionTooLargeError as e:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=str(e),
             )
 
