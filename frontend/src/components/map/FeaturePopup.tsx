@@ -7,7 +7,8 @@ import { ChevronLeft, ChevronRight, Copy, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { truncateGraphemes } from '@/lib/text';
 import { splitTextWithUrls, classifyUrl } from '@/lib/popup-rich-text';
-import { formatFeaturePropertyValue, groupsDigits } from '@/lib/feature-property-value';
+import { epochUnitOf, formatFeaturePropertyValue, groupsDigits, type EpochUnit } from '@/lib/feature-property-value';
+import { substitutePopupTemplate } from '@/lib/popup-template';
 import { useAttributes } from '@/components/dataset/hooks/use-dataset';
 import { valueLabelFor, valueLabelsByField, type ValueLabels } from '@/lib/value-labels';
 import { useFeatureRow } from '@/components/map/hooks/use-feature-row';
@@ -22,6 +23,7 @@ export interface FeatureInfo {
         title?: string;
         value_labels?: Record<string, string>;
         semantic_role?: string | null;
+        units?: string | null;
       }[]
     | null;
   /** Dataset whose attribute metadata supplies the row labels; without it
@@ -30,6 +32,9 @@ export interface FeatureInfo {
   /** Already-substituted popup expression output. Rendered as a heading
    *  above the property table when present. */
   title?: string | null;
+  /** The popup expression `title` came from. The popup substitutes it again
+   *  so timestamp columns read the same in the title as in the rows. */
+  titleExpression?: string | null;
   /** Ordered allowlist of property keys to display; null/undefined → fall
    *  back to columnInfo legacy default; [] → render zero rows. */
   visibleFields?: string[] | null;
@@ -179,6 +184,24 @@ export function FeaturePopup({
     return roles;
   }, [attributeList, columnInfoForTitles]);
 
+  const epochUnits = useMemo(() => {
+    const units = new Map<string, EpochUnit>();
+    if (attributeList) {
+      for (const attribute of attributeList.attributes) {
+        const unit = attribute.is_current
+          ? epochUnitOf({ type: attribute.data_type, semantic_role: attribute.semantic_role, units: attribute.units })
+          : null;
+        if (unit) units.set(attribute.field_name, unit);
+      }
+      return units;
+    }
+    for (const column of columnInfoForTitles ?? []) {
+      const unit = epochUnitOf(column);
+      if (unit) units.set(column.name, unit);
+    }
+    return units;
+  }, [attributeList, columnInfoForTitles]);
+
   const formatValue = useCallback(
     (value: unknown, key: string): string =>
       formatFeaturePropertyValue(
@@ -188,8 +211,9 @@ export function FeaturePopup({
         t('featurePopup.booleanFalse'),
         4,
         groupsDigits(semanticRoles.get(key)),
+        epochUnits.get(key) ?? null,
       ) ?? '--',
-    [t, semanticRoles],
+    [t, semanticRoles, epochUnits],
   );
 
   const featureRow = useFeatureRow(
@@ -205,6 +229,13 @@ export function FeaturePopup({
       : feature?.properties),
     [feature?.properties, featureRow],
   );
+  const title = useMemo(() => {
+    const expression = feature?.titleExpression;
+    if (!expression) return feature?.title;
+    return substitutePopupTemplate(expression, properties, (key, value) => (
+      epochUnits.has(key) ? formatValue(value, key) : null
+    ));
+  }, [feature?.titleExpression, feature?.title, properties, epochUnits, formatValue]);
   const awaitingRow = feature?.fetchRow === true && (featureRow.status === 'loading' || featureRow.status === 'error');
   const columnInfo = feature?.columnInfo;
   const visibleFields = feature?.visibleFields;
@@ -246,7 +277,7 @@ export function FeaturePopup({
 
   if (!feature) return null;
 
-  const { layerName, title } = feature;
+  const { layerName } = feature;
 
   const handleCopy = async (key: string, value: unknown) => {
     const text = formatValue(value, key);

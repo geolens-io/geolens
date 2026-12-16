@@ -951,6 +951,7 @@ export const BuilderMap = memo(function BuilderMap({
           columnInfo: layer.dataset_column_info ?? null,
           datasetId: layer.dataset_id,
           title: cfg?.expression ? substitutePopupTemplate(cfg.expression, props) : null,
+          titleExpression: cfg?.expression ?? null,
           visibleFields: cfg?.visible_fields ?? null,
           zoomAtClick: map.getZoom(),
           layerId: layer.id,

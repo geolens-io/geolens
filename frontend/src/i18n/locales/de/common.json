@@ -462,7 +462,8 @@
     "passwordChangeRequired": "Wählen Sie ein neues Passwort, bevor Sie fortfahren.",
     "passwordChangeThrottled": "Zu viele falsche aktuelle Passwörter für dieses Konto. Warten Sie eine Weile und versuchen Sie es dann erneut.",
     "currentPasswordIncorrect": "Das aktuelle Passwort ist falsch.",
-    "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet."
+    "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet.",
+    "epochUnitsNeedTemporalInteger": "Zeitstempel-Einheiten gelten nur für Ganzzahlspalten mit der zeitlichen Rolle."
   },
   "settings": {
     "apiKeys": {

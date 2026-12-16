@@ -38,6 +38,7 @@ const RESULT: AccessibleMapFeatureResult = {
     bounds: [-76.6122, 39.2904, -76.6122, 39.2904],
     properties: [['street_name', 'Fayette Street'], ['lanes', 2]],
     ungroupedKeys: new Set(),
+    epochUnits: new Map(),
     datasetId: 'dataset-1',
     gid: 7,
     columnNames: null,
@@ -83,6 +84,7 @@ describe('AccessibleMapDataPanel', () => {
             ...feature,
             properties: [['year_built', 1952], ['lane_feet', 1952]],
             ungroupedKeys: new Set(['year_built']),
+            epochUnits: new Map(),
           }],
         }}
       />,

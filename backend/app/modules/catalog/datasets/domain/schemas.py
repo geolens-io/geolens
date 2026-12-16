@@ -1481,7 +1481,13 @@ class AttributeMetadataUpdate(BaseModel):
     )
     description: str | None = Field(default=None, max_length=2000)
     units: str | None = Field(
-        default=None, max_length=50, description="Measurement units, e.g. meters, kg"
+        default=None,
+        max_length=50,
+        description=(
+            "Measurement units, e.g. meters, kg. `epoch_seconds` or "
+            "`epoch_milliseconds` marks an integer column with the temporal "
+            "role as a Unix timestamp, shown as a date and time."
+        ),
     )
     semantic_role: SEMANTIC_ROLES | None = Field(
         default=None, description="Column role: geometry, identifier, measure, etc."

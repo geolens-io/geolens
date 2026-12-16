@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatFeaturePropertyValue, groupsDigits } from '../feature-property-value';
+import { epochUnitOf, formatFeaturePropertyValue, groupsDigits } from '../feature-property-value';
 
 describe('formatFeaturePropertyValue', () => {
   it('returns null for null/undefined so callers can render their own empty text', () => {
@@ -58,5 +58,51 @@ describe('formatFeaturePropertyValue', () => {
 
   it('renders plain strings unchanged via String()', () => {
     expect(formatFeaturePropertyValue('hello', 'en', 'True', 'False')).toBe('hello');
+  });
+});
+
+describe('timestamp columns', () => {
+  const MS = 1_700_000_000_000;
+  const stamp = (ms: number) =>
+    new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(ms);
+  const fmt = (value: unknown, epoch: 'seconds' | 'milliseconds' | null) =>
+    formatFeaturePropertyValue(value, 'en', 'True', 'False', 4, false, epoch);
+
+  it('shows a millisecond value as a date and time with its zone', () => {
+    expect(fmt(MS, 'milliseconds')).toBe(stamp(MS));
+    expect(fmt(MS, 'milliseconds')).toMatch(/2023.*\d:\d\d:\d\d/);
+  });
+
+  it('reads seconds and milliseconds differently', () => {
+    expect(fmt(MS / 1000, 'seconds')).toBe(stamp(MS));
+    expect(fmt(MS / 1000, 'milliseconds')).not.toBe(fmt(MS / 1000, 'seconds'));
+  });
+
+  it('leaves an unmarked integer as a number', () => {
+    expect(fmt(MS, null)).toBe(String(MS));
+  });
+
+  it('accepts an int8 that arrives as a string', () => {
+    expect(fmt(String(MS), 'milliseconds')).toBe(stamp(MS));
+  });
+
+  it('falls back to the plain number outside the date range or when not finite', () => {
+    expect(fmt(8.64e15 + 1, 'milliseconds')).toBe((8.64e15 + 1).toLocaleString('en', { useGrouping: false }));
+    expect(fmt(1e13, 'seconds')).toBe((1e13).toLocaleString('en', { useGrouping: false }));
+    expect(fmt(Number.NaN, 'milliseconds')).toBe('NaN');
+    expect(fmt('not a number', 'milliseconds')).toBe('not a number');
+    expect(fmt(null, 'milliseconds')).toBeNull();
+  });
+});
+
+describe('epochUnitOf', () => {
+  it('needs an integer type, the temporal role and an epoch unit', () => {
+    const base = { type: 'bigint', semantic_role: 'temporal', units: 'epoch_milliseconds' };
+    expect(epochUnitOf(base)).toBe('milliseconds');
+    expect(epochUnitOf({ ...base, units: 'epoch_seconds' })).toBe('seconds');
+    expect(epochUnitOf({ ...base, type: 'double precision' })).toBeNull();
+    expect(epochUnitOf({ ...base, semantic_role: 'measure' })).toBeNull();
+    expect(epochUnitOf({ ...base, units: 'seconds' })).toBeNull();
+    expect(epochUnitOf({ ...base, units: null })).toBeNull();
   });
 });

@@ -682,7 +682,11 @@
     "updated": "Attribute updated",
     "updateFailed": "Failed to update attribute",
     "clickToEdit": "Click to edit",
-    "editingDisabled": "Attribute editing is disabled for this deployment."
+    "editingDisabled": "Attribute editing is disabled for this deployment.",
+    "displayAs": "Display {{field}} as",
+    "displayNumber": "Number",
+    "timestampSeconds": "Timestamp (seconds)",
+    "timestampMilliseconds": "Timestamp (milliseconds)"
   },
   "distributions": {
     "title": "Downloads and connections",

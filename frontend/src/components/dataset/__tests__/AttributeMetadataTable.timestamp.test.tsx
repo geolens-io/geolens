@@ -1,0 +1,68 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { render, screen } from '@/test/test-utils';
+import { AttributeMetadataTable } from '../AttributeMetadataTable';
+
+const mutateAsync = vi.fn().mockResolvedValue({});
+beforeEach(() => mutateAsync.mockClear());
+const attribute = (field: string, data_type: string, units: string | null = null) => ({
+  id: field,
+  dataset_id: 'ds-1',
+  field_name: field,
+  data_type,
+  units,
+  title: null,
+  description: null,
+  semantic_role: null,
+  is_current: true,
+  ordinal_position: 1,
+});
+
+vi.mock('@/components/dataset/hooks/use-dataset', () => ({
+  useAttributes: () => ({
+    isLoading: false,
+    data: {
+      attributes: [
+        attribute('time', 'bigint'),
+        attribute('mag', 'double precision'),
+        { ...attribute('stamp', 'bigint', 'epoch_seconds'), semantic_role: 'identifier' },
+        attribute('depth', 'integer', 'metres'),
+      ],
+      total: 4,
+    },
+  }),
+  useUpdateAttribute: () => ({ mutateAsync, isPending: false }),
+}));
+
+describe('AttributeMetadataTable timestamp picker', () => {
+  it('offers the timestamp choice for an integer column only and saves unit and role', async () => {
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
+
+    expect(screen.queryByRole('combobox', { name: /mag/ })).not.toBeInTheDocument();
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: /time/ }),
+      'Timestamp (milliseconds)',
+    );
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      attributeId: 'time',
+      data: { units: 'epoch_milliseconds', semantic_role: 'temporal' },
+    });
+  });
+
+  it('switching back to Number clears only the epoch unit, not the role', async () => {
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: /stamp/ }), 'Number');
+
+    expect(mutateAsync).toHaveBeenCalledWith({ attributeId: 'stamp', data: { units: null } });
+  });
+
+  it('shows a free-text unit as Number and leaves it alone until a choice is made', async () => {
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
+
+    expect(screen.getByRole('combobox', { name: /depth/ })).toHaveValue('');
+    expect(screen.getByText('metres')).toBeInTheDocument();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+});

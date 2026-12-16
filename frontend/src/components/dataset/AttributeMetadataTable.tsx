@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { LoadingState } from '@/components/layout/LoadingState';
 import { Loader2 } from 'lucide-react';
+import { isIntegerColumnType } from '@/lib/feature-property-value';
 import type { AttributeMetadataResponse, AttributeMetadataUpdate } from '@/types/api';
 
 interface AttributeMetadataTableProps {
@@ -55,23 +56,24 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
     [canEdit],
   );
 
+  const save = useCallback(
+    async (attributeId: string, payload: AttributeMetadataUpdate) => {
+      try {
+        await updateAttribute.mutateAsync({ attributeId, data: payload });
+        toast.success(t('attributeMetadata.updated'));
+      } catch {
+        toast.error(t('attributeMetadata.updateFailed'));
+      }
+    },
+    [updateAttribute, t],
+  );
+
   const saveEdit = useCallback(async () => {
     if (!editingCell) return;
     const trimmed = editValue.trim();
-    const payload: AttributeMetadataUpdate = {
-      [editingCell.field]: trimmed || null,
-    };
-    try {
-      await updateAttribute.mutateAsync({
-        attributeId: editingCell.attributeId,
-        data: payload,
-      });
-      toast.success(t('attributeMetadata.updated'));
-    } catch {
-      toast.error(t('attributeMetadata.updateFailed'));
-    }
+    await save(editingCell.attributeId, { [editingCell.field]: trimmed || null });
     setEditingCell(null);
-  }, [editingCell, editValue, updateAttribute, t]);
+  }, [editingCell, editValue, save]);
 
   const cancelEdit = useCallback(() => {
     setEditingCell(null);
@@ -106,6 +108,36 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
     );
   }
 
+  function unitLabel(units: string | null | undefined) {
+    if (units === 'epoch_seconds') return t('attributeMetadata.timestampSeconds');
+    if (units === 'epoch_milliseconds') return t('attributeMetadata.timestampMilliseconds');
+    return units;
+  }
+
+  function isEpoch(units: string | null | undefined) {
+    return units === 'epoch_seconds' || units === 'epoch_milliseconds';
+  }
+
+  function renderTimestampPicker(attr: AttributeMetadataResponse) {
+    if (!canEdit || !isIntegerColumnType(attr.data_type)) return null;
+    const current = isEpoch(attr.units) ? attr.units! : '';
+    return (
+      <select
+        aria-label={t('attributeMetadata.displayAs', { field: attr.field_name })}
+        value={current}
+        onChange={(e) => {
+          const next = e.target.value;
+          void save(attr.id, next ? { units: next, semantic_role: 'temporal' } : { units: null });
+        }}
+        className="mt-1 h-7 min-w-full rounded-md border border-input bg-transparent px-1 text-xs"
+      >
+        <option value="">{t('attributeMetadata.displayNumber')}</option>
+        <option value="epoch_seconds">{t('attributeMetadata.timestampSeconds')}</option>
+        <option value="epoch_milliseconds">{t('attributeMetadata.timestampMilliseconds')}</option>
+      </select>
+    );
+  }
+
   function renderCell(attr: AttributeMetadataResponse, field: EditableField) {
     const isEditing =
       editingCell?.attributeId === attr.id && editingCell?.field === field;
@@ -123,7 +155,7 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
       );
     }
 
-    const value = attr[field];
+    const value = field === 'units' ? unitLabel(attr.units) : attr[field];
     if (canEdit) {
       return (
         <button
@@ -183,7 +215,11 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
               <TableCell className="text-xs text-muted-foreground">
                 {attr.data_type ?? '-'}
               </TableCell>
-              <TableCell>{renderCell(attr, 'units')}</TableCell>
+              <TableCell>
+                {/* The picker already names a timestamp's unit. */}
+                {!(canEdit && isIntegerColumnType(attr.data_type) && isEpoch(attr.units)) && renderCell(attr, 'units')}
+                {renderTimestampPicker(attr)}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>

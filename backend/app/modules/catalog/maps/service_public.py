@@ -85,6 +85,7 @@ from app.modules.embed_tokens.sharing import (
     active_embed_count_subquery,
     get_active_allowed_origins,
 )
+from app.platform.epoch_units import epoch_units_apply
 from app.platform.extensions import (
     RecordAudience,
     RecordAudienceQuery,
@@ -487,6 +488,8 @@ async def _attribute_display_by_dataset(
             AttributeMetadata.field_name,
             AttributeMetadata.title,
             AttributeMetadata.semantic_role,
+            AttributeMetadata.units,
+            AttributeMetadata.data_type,
             func.coalesce(
                 func.octet_length(cast(AttributeMetadata.value_labels, Text)), 0
             ),
@@ -505,7 +508,7 @@ async def _attribute_display_by_dataset(
     display: dict[uuid.UUID, dict[str, dict]] = {}
     label_bytes: dict[uuid.UUID, int] = {}
     labelled: set[tuple[uuid.UUID, str]] = set()
-    for dataset_id, field_name, title, role, size in rows.all():
+    for dataset_id, field_name, title, role, units, data_type, size in rows.all():
         if title:
             display.setdefault(dataset_id, {}).setdefault(field_name, {})["title"] = (
                 title
@@ -515,6 +518,9 @@ async def _attribute_display_by_dataset(
             display.setdefault(dataset_id, {}).setdefault(field_name, {})[
                 "semantic_role"
             ] = role
+            if epoch_units_apply(data_type, role, units):
+                # Other units are free text and stay out of a public response.
+                display[dataset_id][field_name]["units"] = units
         if size:
             labelled.add((dataset_id, field_name))
             label_bytes[dataset_id] = label_bytes.get(dataset_id, 0) + size

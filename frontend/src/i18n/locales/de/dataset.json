@@ -720,7 +720,11 @@
     "updated": "Attribut aktualisiert",
     "updateFailed": "Attribut konnte nicht aktualisiert werden",
     "clickToEdit": "Zum Bearbeiten klicken",
-    "editingDisabled": "Die Attributbearbeitung ist für diese Installation deaktiviert."
+    "editingDisabled": "Die Attributbearbeitung ist für diese Installation deaktiviert.",
+    "displayAs": "{{field}} anzeigen als",
+    "displayNumber": "Zahl",
+    "timestampSeconds": "Zeitstempel (Sekunden)",
+    "timestampMilliseconds": "Zeitstempel (Millisekunden)"
   },
   "distributions": {
     "title": "Downloads und Verbindungen",

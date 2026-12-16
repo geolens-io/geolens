@@ -544,6 +544,7 @@ export type MapLayerResponse = Omit<
         title?: string;
         value_labels?: Record<string, string>;
         semantic_role?: string | null;
+        units?: string | null;
       }[]
     | null;
   dataset_sample_values?: Record<string, unknown[]> | null;
@@ -671,6 +672,7 @@ export type SharedLayerResponse = Omit<
         value_labels?: Record<string, string>;
         semantic_role?: string | null;
         domain_type?: string | null;
+        units?: string | null;
       }[]
     | null;
   filter?: FilterSpecification | null;

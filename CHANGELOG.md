@@ -9,6 +9,13 @@ and releases use semantic versioning.
 
 ### Added
 
+- An integer column can be marked as a Unix timestamp, in seconds or
+  milliseconds, on the dataset's Structure tab. Map popups and their titles
+  then show it as a date and time with its time zone instead of a plain number.
+  The attribute `units` values are `epoch_seconds` and `epoch_milliseconds`, and
+  they need the `temporal` role. Shared and embedded maps show them too: a
+  layer's `column_info` gains a `units` key, only for these two values (an
+  additive change to the shared-map response).
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each

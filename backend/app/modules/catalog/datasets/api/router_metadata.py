@@ -58,6 +58,7 @@ from app.modules.catalog.datasets.domain.service import (
     set_dataset_groups,
 )
 from app.core.dependencies import get_db
+from app.platform.epoch_units import EPOCH_UNITS, epoch_units_apply
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.request_credential import api_key_credential
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE, FORBIDDEN_RESPONSE
@@ -217,6 +218,15 @@ async def update_attribute_endpoint(
     try:
         # exclude_unset, not exclude_none, so an explicit null clears the field
         updates = body.model_dump(exclude_unset=True)
+        if updates.get("units") in EPOCH_UNITS and not epoch_units_apply(
+            attr.data_type,
+            updates.get("semantic_role", attr.semantic_role),
+            updates["units"],
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Timestamp units apply only to integer columns with the temporal role.",
+            )
         if updates:
             # The pair before the attribute row, the order every
             # column DDL holds; attribute-first is an ABBA against them.

@@ -720,7 +720,11 @@
     "updated": "Attribut mis à jour",
     "updateFailed": "Échec de la mise à jour de l'attribut",
     "clickToEdit": "Cliquez pour modifier",
-    "editingDisabled": "La modification des attributs est désactivée pour ce déploiement."
+    "editingDisabled": "La modification des attributs est désactivée pour ce déploiement.",
+    "displayAs": "Afficher {{field}} comme",
+    "displayNumber": "Nombre",
+    "timestampSeconds": "Horodatage (secondes)",
+    "timestampMilliseconds": "Horodatage (millisecondes)"
   },
   "distributions": {
     "title": "Téléchargements et connexions",

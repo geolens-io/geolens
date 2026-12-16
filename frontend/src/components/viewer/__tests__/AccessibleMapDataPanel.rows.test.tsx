@@ -34,6 +34,7 @@ function result(fetchRow: boolean): AccessibleMapFeatureResult {
       bounds: [-76.6, 39.3, -76.6, 39.3],
       properties: [['street_name', 'Fayette Street']],
       ungroupedKeys: new Set(),
+      epochUnits: new Map(),
       datasetId: 'dataset-1',
       gid: 7,
       columnNames: null,
