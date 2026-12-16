@@ -20,6 +20,9 @@ Mirrors ``backend/tests/test_vrt_hardening.py::TestGdalBuildVrtSafeEnv``.
 from contextlib import contextmanager
 from unittest import mock
 
+import numpy as np
+import pytest
+
 
 # The clamp keys/values must match _VRT_SAFE_ENV in
 # backend/app/processing/raster/vrt.py. Re-stated here so a careless
@@ -290,6 +293,64 @@ class TestGdalSafeEnvHelper:
 
         with pytest.raises(ValueError, match="security clamps"):
             gdal_safe_env(extras={"CPL_VSIL_CURL_ALLOWED_EXTENSIONS": "exe"})
+
+    def test_the_driver_skip_cannot_be_overridden(self):
+        from app.processing.raster.vrt import gdal_safe_env
+
+        assert set(gdal_safe_env()["GDAL_SKIP"].split()) == {
+            "netCDF",
+            "HDF4",
+            "HDF4Image",
+            "HDF5",
+            "HDF5Image",
+            "BAG",
+            "GRIB",
+        }
+        with pytest.raises(ValueError, match="security clamps"):
+            gdal_safe_env(extras={"GDAL_SKIP": ""})
+
+    @pytest.mark.parametrize("driver,suffix", [("netCDF", "nc"), ("GRIB", "grb2")])
+    def test_a_gdal_cli_cannot_open_a_skipped_format(self, tmp_path, driver, suffix):
+        import os
+        import shutil
+        import subprocess
+
+        import rasterio
+        import rasterio.shutil
+        from rasterio.transform import from_bounds
+        from app.processing.raster.vrt import gdal_safe_env
+
+        if shutil.which("gdalinfo") is None:
+            pytest.skip("needs a GDAL command line")
+        formats = subprocess.run(
+            ["gdalinfo", "--formats"], capture_output=True, text=True, check=True
+        ).stdout
+        if f"  {driver} " not in formats:
+            pytest.skip(f"this GDAL command line has no {driver} driver")
+        source = tmp_path / "source.tif"
+        with rasterio.open(
+            source,
+            "w",
+            driver="GTiff",
+            width=4,
+            height=4,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4326",
+            transform=from_bounds(0, 0, 4, 4, 4, 4),
+        ) as dst:
+            dst.write(np.full((1, 4, 4), 7, dtype="uint8"))
+        path = tmp_path / f"probe.{suffix}"
+        rasterio.shutil.copy(source, path, driver=driver)
+
+        def gdalinfo(target, env):
+            return subprocess.run(
+                ["gdalinfo", str(target)], capture_output=True, env=env
+            ).returncode
+
+        assert gdalinfo(path, dict(os.environ)) == 0
+        assert gdalinfo(path, gdal_safe_env()) != 0
+        assert gdalinfo(source, gdal_safe_env()) == 0
 
 
 # ---------------------------------------------------------------------------

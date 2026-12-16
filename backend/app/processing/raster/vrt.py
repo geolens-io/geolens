@@ -42,20 +42,30 @@ _VRT_SAFE_ENV: dict[str, str] = {
     "GDAL_HTTP_MAX_RETRY": "3",
 }
 
+# The raster pipeline reads only GeoTIFF and the VRTs it builds, so drivers
+# with a history of parser CVEs are never registered. netCDF-4 and BAG
+# files are HDF5 inside, so all three are listed. GDAL reads GDAL_SKIP once,
+# when a process registers its drivers, so it is set in the subprocess
+# environment: in-process opens run in the probe child, which starts with it.
+_RASTER_DRIVER_SKIP: dict[str, str] = {
+    "GDAL_SKIP": "netCDF HDF4 HDF4Image HDF5 HDF5Image BAG GRIB"
+}
+
 
 def gdal_safe_env(*, extras: dict[str, str] | None = None) -> dict[str, str]:
     """Return os.environ overlaid with the raster-pipeline GDAL safety clamps.
 
     Shared by every GDAL CLI subprocess (gdaladdo, gdalwarp, gdal_translate,
-    gdalbuildvrt). CPL_VSIL_CURL_ALLOWED_EXTENSIONS defends against the
-    /vsicurl/ side-channel; VRT_VIRTUAL_OVERVIEWS blocks implicit remote
-    expansion. No redirect clamp exists as a GDAL option; redirect safety must
+    gdalbuildvrt) and the raster probe child. CPL_VSIL_CURL_ALLOWED_EXTENSIONS
+    defends against the /vsicurl/ side-channel; VRT_VIRTUAL_OVERVIEWS blocks
+    implicit remote expansion; GDAL_SKIP unloads the netCDF, HDF4, HDF5, BAG
+    and GRIB drivers. No redirect clamp exists as a GDAL option; redirect safety must
     be structural (validate URLs, fetch only managed storage).
 
     Args:
         extras: Optional per-call additions. Must not collide with
-            ``_VRT_SAFE_ENV`` keys — raises ``ValueError`` so callers can't
-            silently disable the security clamps.
+            ``_VRT_SAFE_ENV`` or ``GDAL_SKIP`` — raises ``ValueError`` so
+            callers can't silently disable the security clamps.
 
     Returns:
         A new dict suitable for ``subprocess.run(..., env=...)``.
@@ -64,12 +74,12 @@ def gdal_safe_env(*, extras: dict[str, str] | None = None) -> dict[str, str]:
         ValueError: If any key in ``extras`` collides with a security clamp key.
     """
     if extras:
-        overlap = set(extras) & set(_VRT_SAFE_ENV)
+        overlap = set(extras) & (set(_VRT_SAFE_ENV) | set(_RASTER_DRIVER_SKIP))
         if overlap:
             raise ValueError(
                 f"gdal_safe_env: extras may not override security clamps: {overlap}"
             )
-    env = {**os.environ, **_VRT_SAFE_ENV}
+    env = {**os.environ, **_VRT_SAFE_ENV, **_RASTER_DRIVER_SKIP}
     if extras:
         env.update(extras)
     return env
@@ -80,7 +90,8 @@ def gdal_safe_open_env():
 
     ``gdal_safe_env`` clamps subprocess environments only. Built from the
     same ``_VRT_SAFE_ENV`` so the two can't drift. The raster probe child
-    enters it around every read.
+    enters it around every read. It can't carry ``GDAL_SKIP``: drivers are
+    already registered by then, so the child gets that from ``gdal_safe_env``.
     """
     import rasterio
 

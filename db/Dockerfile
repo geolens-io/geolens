@@ -24,11 +24,15 @@ FROM --platform=linux/amd64 postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240f
 
 # PGDG can offer newer extension scripts while holding back their native
 # library. Upgrade the pair only with the digest-pinned PostGIS base.
+# The base still ships an older PostgreSQL minor, so the server comes from this
+# upgrade. The floor fails a build that would install an older server, and
+# raising it changes this layer, so a cached build of it can't be reused.
 RUN postgis="postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}" && \
     apt-get update && \
     apt-mark hold "$postgis" "$postgis-scripts" && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends postgresql-18-pgvector && \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "postgresql-$PG_MAJOR")" ge 18.7 && \
     test "$(dpkg-query -W -f='${Version}' "$postgis")" = "$POSTGIS_VERSION" && \
     test "$(dpkg-query -W -f='${Version}' "$postgis-scripts")" = "$POSTGIS_VERSION" && \
     apt-mark unhold "$postgis" "$postgis-scripts" && \

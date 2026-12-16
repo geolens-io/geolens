@@ -283,6 +283,12 @@ and releases use semantic versioning.
 - Database builds now install Debian security updates and use `setpriv` to
   start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
+- The bundled database moves to PostgreSQL 18.7, and a build that would
+  install an older server fails. An upgrade restarts the database once; see
+  [Upgrading](UPGRADING.md#postgresql-187-in-the-bundled-database) for the
+  optional index rebuild.
+- Raster processing no longer loads GDAL's netCDF, HDF4, HDF5, BAG and GRIB
+  drivers. Only GeoTIFF uploads reach it, so no import changes.
 
 ## [1.37.0] - 2026-12-12
 

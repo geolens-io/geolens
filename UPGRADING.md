@@ -607,6 +607,35 @@ no glibc arena cap. Remove it from `.env`. To keep a cap, set
 `.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
 that list after the base file, separated by a colon, or Compose ignores it.
 
+## PostgreSQL 18.7 in the bundled database
+
+From 1.38 the bundled database runs PostgreSQL 18.7 or later. This is a minor
+update, so the data volume opens as it is, with no dump and restore.
+`scripts/upgrade.sh` rebuilds the `db` image while the app is still serving,
+and restarts the database once during the outage, after the pre-upgrade
+backup. If the build would install an older server, the script stops before
+anything is stopped. If you edited `db/Dockerfile`, the script keeps your
+copy: merge the release's change, then run
+`docker compose build db && docker compose up -d --force-recreate db`. A
+source build needs the same two commands. An external database is yours to
+update.
+
+PostgreSQL 18.7 fixes several bugs that could corrupt indexes. GeoLens creates
+none of the index kinds the release notes say to rebuild: `gist_trgm_ops`
+indexes and B-tree indexes on `bpchar` columns. If you added any yourself,
+`REINDEX` them. Catalog search uses GIN indexes, which a fixed `VACUUM` bug could
+damage. If a search misses records you know match, rebuild them without
+blocking writes:
+
+```bash
+docker compose exec -T db sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "REINDEX SCHEMA CONCURRENTLY catalog"'
+```
+
+GeoLens backups use `pg_dump` and are not affected by the incremental backup
+fixes in this release. If you also take incremental backups with
+`pg_basebackup`, take a new full backup after the upgrade.
+
 ## Review paused row retention
 
 Before migration 0114, stop all workers. Older workers can delete rows by
