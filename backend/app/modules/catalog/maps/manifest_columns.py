@@ -19,6 +19,10 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.modules.catalog.maps.arcgis_webmap.fields import FieldNames
+from app.modules.catalog.maps.publish_vocabulary import (
+    STYLE_METADATA_FIELDS,
+    StyleMetadataKind,
+)
 from app.modules.catalog.maps.schemas import MapLayerInput
 
 Rename = Callable[[str], str]
@@ -33,32 +37,6 @@ _BUILDER_STYLE_VALUE_KEYS = (
     "arrow_color",
     "fill_opacity_saved",
     "outline_width_saved",
-)
-# The style_config paint dictionaries the builder restores as the layer's
-# paint when its render mode changes.
-_SAVED_PAINT_KEYS = ("heatmapPaint", "savedCirclePaint")
-_STYLE_WALKED_KEYS = frozenset({"column", "symbol", "builder", *_SAVED_PAINT_KEYS})
-# The other style_config keys a manifest keeps. None names a column: they hold
-# mode, method and ramp names, the classes' values, colours, sizes and labels.
-_STYLE_NON_COLUMN_KEYS = frozenset(
-    {
-        "mode",
-        "ramp",
-        "classCount",
-        "method",
-        "categories",
-        "breaks",
-        "colors",
-        "target",
-        "sizes",
-        "render_mode",
-        "legendLabel",
-        "reversed",
-        "sizeRange",
-        "sizeLabel",
-        "colorLabel",
-        "nullColor",
-    }
 )
 # The other builder keys the style export or the builder reads. None can name
 # a column: each is read as a number, a flag, an enum or ramp name, a folder
@@ -363,36 +341,40 @@ def expression_icons(style_config: dict[str, Any] | None) -> bool:
     return False
 
 
+def _rename_builder(builder: dict[str, Any], rename: Rename) -> dict[str, Any]:
+    builder = dict(builder)
+    for key in _BUILDER_COLUMN_KEYS:
+        if isinstance(builder.get(key), str) and builder[key]:
+            builder[key] = rename(builder[key])
+    for key in _BUILDER_STYLE_VALUE_KEYS:
+        if key in builder:
+            builder[key] = _style_value(builder[key], rename)
+    if isinstance(builder.get("symbol"), dict):
+        builder["symbol"] = dict(builder["symbol"])
+    return builder
+
+
 def _style_config(style_config: dict[str, Any] | None, rename: Rename) -> Any:
     if style_config is None:
         return None
     renamed = dict(style_config)
-    if isinstance(renamed.get("column"), str) and renamed["column"]:
-        renamed["column"] = rename(renamed["column"])
-    for key in _SAVED_PAINT_KEYS:
-        if isinstance(renamed.get(key), dict):
-            renamed[key] = {
-                prop: _style_value(value, rename)
-                for prop, value in renamed[key].items()
-            }
-    symbol = renamed.get("symbol")
-    if isinstance(symbol, dict):
-        symbol = renamed["symbol"] = dict(symbol)
-    builder = renamed.get("builder")
-    builder_symbol = None
-    if isinstance(builder, dict):
-        builder = renamed["builder"] = dict(builder)
-        for key in _BUILDER_COLUMN_KEYS:
-            if isinstance(builder.get(key), str) and builder[key]:
-                builder[key] = rename(builder[key])
-        for key in _BUILDER_STYLE_VALUE_KEYS:
-            if key in builder:
-                builder[key] = _style_value(builder[key], rename)
-        if isinstance(builder.get("symbol"), dict):
-            builder_symbol = builder["symbol"] = dict(builder["symbol"])
-    _rename_symbols(
-        symbol if isinstance(symbol, dict) else None, builder_symbol, rename
-    )
+    symbol = builder_symbol = None
+    for key, kind in STYLE_METADATA_FIELDS.items():
+        value = style_config.get(key)
+        match kind:
+            case StyleMetadataKind.COLUMN if isinstance(value, str) and value:
+                renamed[key] = rename(value)
+            case StyleMetadataKind.SAVED_PAINT if isinstance(value, dict):
+                renamed[key] = {
+                    prop: _style_value(item, rename) for prop, item in value.items()
+                }
+            case StyleMetadataKind.SYMBOL if isinstance(value, dict):
+                symbol = renamed[key] = dict(value)
+            case StyleMetadataKind.BUILDER if isinstance(value, dict):
+                builder = renamed[key] = _rename_builder(value, rename)
+                if isinstance(builder.get("symbol"), dict):
+                    builder_symbol = builder["symbol"]
+    _rename_symbols(symbol, builder_symbol, rename)
     return renamed
 
 
@@ -482,7 +464,11 @@ def live_styling(layer: MapLayerInput) -> MapLayerInput:
     if style is not None:
         classified = mode not in ("symbol", "heatmap")
         unread = {
-            *_SAVED_PAINT_KEYS,
+            *(
+                key
+                for key, kind in STYLE_METADATA_FIELDS.items()
+                if kind is StyleMetadataKind.SAVED_PAINT
+            ),
             *(() if classified else _CLASSIFICATION),
             *(() if mode == "symbol" else (_SYMBOL_SETTINGS,)),
         }

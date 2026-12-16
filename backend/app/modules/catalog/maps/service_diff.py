@@ -19,6 +19,11 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.core.identity import Identity
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.maps import dashboard_filters
+from app.modules.catalog.maps.service_layer_revision import (
+    coerce_uuid,
+    unreadable_layer_ids,
+    LayerRevision,
+)
 from app.modules.catalog.maps.author_key import map_author_append_orders
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.schemas import (
@@ -46,7 +51,6 @@ from app.modules.catalog.maps.service_shared import (
     _resolve_save_response_metadata,
     generate_default_style,
     normalize_dem_style_config,
-    readable_dataset_ids,
 )
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.extensions import get_catalog_port
@@ -64,27 +68,6 @@ _NULLABLE_PATCH_FIELDS = {
 
 def _cannot_access_layers(dataset_ids: set[uuid.UUID]) -> Exception:
     return PermissionError("Cannot access one or more layer datasets")
-
-
-def _coerce_uuid(value: object) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if isinstance(value, str):
-        try:
-            return uuid.UUID(value)
-        except ValueError:
-            return None
-    return None
-
-
-async def _unreadable_layer_ids(
-    session: AsyncSession, layers: list[MapLayer], user: Identity | None
-) -> set[uuid.UUID]:
-    """Ids of ``layers`` that map reads hide from ``user``; a save leaves them be."""
-    readable = await readable_dataset_ids(
-        session, {layer.dataset_id for layer in layers}, user
-    )
-    return {layer.id for layer in layers if layer.dataset_id not in readable}
 
 
 def _restack(
@@ -305,7 +288,7 @@ async def _apply_layer_diff(
     surviving = [layer for layer in existing_layers if layer.id not in removed_ids]
     # Checking a hidden layer's widgets would name ones this caller can't see.
     refiltered = dashboard_filters.refiltered(surviving, before)
-    if refiltered and await _unreadable_layer_ids(session, refiltered, user):
+    if refiltered and await unreadable_layer_ids(session, refiltered, user):
         raise PermissionError("Cannot access one or more layer datasets")
     await dashboard_filters.refuse_layer_filter_past_limits(
         session, map_obj.dashboard_config, surviving, before
@@ -368,7 +351,7 @@ async def _apply_layer_diff(
 
     if order is not None:
         ordered_set = set(order)
-        hidden_ids = await _unreadable_layer_ids(session, surviving, user)
+        hidden_ids = await unreadable_layer_ids(session, surviving, user)
         listed = [existing_by_id[layer_id] for layer_id in order]
         unlisted = [layer for layer in surviving if layer.id not in ordered_set]
         _restack(
@@ -407,6 +390,7 @@ async def _replace_layers(
     map_id: uuid.UUID,
     layers: list[dict],
     user: Identity,
+    revision: LayerRevision,
     keep_layer_ids: Collection[uuid.UUID] = (),
 ) -> dict[uuid.UUID, uuid.UUID]:
     """Reconcile a map's layers against ``layers`` by id.
@@ -417,7 +401,7 @@ async def _replace_layers(
     builder save keeps the keys a publish manifest gave its layers.
     A stored layer ``layers`` leaves out is kept, in its place in the stack,
     when map reads hide its dataset from ``user`` or it is in
-    ``keep_layer_ids``.
+    ``keep_layer_ids``. A stale set of readable layers raises 409.
     Applies default styles if paint/layout is None. Raises 403 when a dataset
     a row is inserted or repointed onto is gone once the save holds it, what
     a new request would get when ``user`` can no longer edit the map or read
@@ -426,7 +410,7 @@ async def _replace_layers(
     Flushes but does NOT commit.
 
     Returns ``{sent id: new id}`` for the rows this call created from a sent
-    id. An id sent for two new layers is left out, since it names neither.
+    id, leaving out ambiguous ids.
     """
     existing_result = await session.execute(
         select(MapLayer)
@@ -441,13 +425,13 @@ async def _replace_layers(
     new_dataset_ids = [
         layer_data["dataset_id"]
         for layer_data in layers
-        if stored_datasets.get(_coerce_uuid(layer_data.get("id")))
+        if stored_datasets.get(coerce_uuid(layer_data.get("id")))
         != layer_data["dataset_id"]
     ]
     moved_from = [
         stored_datasets[sent_id]
         for layer_data in layers
-        if (sent_id := _coerce_uuid(layer_data.get("id"))) in stored_datasets
+        if (sent_id := coerce_uuid(layer_data.get("id"))) in stored_datasets
         and stored_datasets[sent_id] != layer_data["dataset_id"]
     ]
     gone = await lock_new_layer_datasets(
@@ -472,10 +456,15 @@ async def _replace_layers(
         await session.scalars(select(MapLayer.id).where(MapLayer.map_id == map_id))
     ):
         raise CatalogLockConflict(DATASET_BUSY)
-    requested_ids = {_coerce_uuid(layer_data.get("id")) for layer_data in layers}
+    requested_ids = {coerce_uuid(layer_data.get("id")) for layer_data in layers}
     unrequested = [layer for layer in stored if layer.id not in requested_ids]
-    hidden_ids = await _unreadable_layer_ids(session, unrequested, user)
-    hidden_ids |= {layer.id for layer in unrequested if layer.id in keep_layer_ids}
+    hidden = await revision.check(session, stored, user)
+    hidden_ids = {
+        layer.id
+        for layer in unrequested
+        if layer.id in hidden or layer.id in keep_layer_ids
+    }
+    revision.check_omissions(stored, requested_ids, hidden_ids)
     if len(layers) + len(hidden_ids) > _MAX_LAYERS_PER_MAP:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -505,7 +494,7 @@ async def _replace_layers(
     created: list[tuple[uuid.UUID, MapLayer]] = []
     for layer_data in layers:
         prepared = _prepare_layer_storage(layer_data, ds_meta)
-        raw_id = _coerce_uuid(layer_data.get("id"))
+        raw_id = coerce_uuid(layer_data.get("id"))
         existing = existing_by_id.get(raw_id) if raw_id is not None else None
 
         if existing is not None:

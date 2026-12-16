@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
@@ -17,19 +17,19 @@ from app.modules.catalog.maps.author_key import (
     map_author_key_id,
     map_author_may_change,
 )
-from app.modules.catalog.maps.models import NEXT_MAP_VERSION, Map, MapLayer
+from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.schemas import (
     _MAX_LAYERS_PER_MAP,
     MapLayerInput,
     check_sort_order,
-    split_legacy_builder_paint,
 )
-from app.modules.catalog.maps.service_shared import (
-    _infer_layer_type,
-    generate_default_style,
-    get_dataset_meta,
-    normalize_dem_style_config,
+from app.modules.catalog.maps.service_layer_input import new_layer_values
+from app.modules.catalog.maps.service_layer_reads import (
+    _MAP_BUSY as _MAP_BUSY,
+    record_partial_response,
+    touch_map as touch_map,
 )
+from app.modules.catalog.maps.service_shared import get_dataset_meta
 from app.modules.catalog.write_recheck import (
     admit_writer,
     expect_dataset_read,
@@ -44,8 +44,6 @@ from app.platform.request_credential import api_key_scope_refusal
 
 MAP_WRITE_DENIED = "Not authorized to modify this map"
 
-
-_MAP_BUSY = "Another change to this map is in progress. Retry shortly."
 
 DATASET_BUSY = "A dataset on this map is being changed. Retry shortly."
 
@@ -304,18 +302,6 @@ async def map_updated_at(session: AsyncSession, map_id: uuid.UUID) -> datetime:
     ).scalar_one()
 
 
-async def touch_map(session: AsyncSession, map_id: uuid.UUID) -> None:
-    """Advance the map's ``updated_at`` for a change to its layers, which
-    leaves the map row as it was, so a reader comparing ``updated_at`` and a
-    write naming ``expected_updated_at`` both see the change."""
-    await session.execute(
-        update(Map)
-        .where(Map.id == map_id)
-        .values(updated_at=NEXT_MAP_VERSION)
-        .execution_options(synchronize_session=False)
-    )
-
-
 def _cannot_access_dataset(dataset_ids: set[uuid.UUID]) -> Exception:
     return HTTPException(
         status_code=status.HTTP_403_FORBIDDEN, detail="Cannot access this dataset"
@@ -340,36 +326,13 @@ async def add_layer(
     NOT commit.
     """
     meta = await get_dataset_meta(session, body.dataset_id)
-    record_type = meta.record_type if meta else None
-    geometry_type = meta.geometry_type if meta else None
-
-    # Asked even when the caller names a layer type, so a dataset that cannot
-    # be a layer is refused either way.
-    dataset_layer_type = _infer_layer_type(record_type)
-    resolved_layer_type = body.layer_type or dataset_layer_type
-
-    paint = body.paint
-    layout = body.layout
-    style_config = body.style_config
-    # Raster layers use empty paint/layout (no vector style defaults)
-    if resolved_layer_type == "raster_geolens":
-        if paint is None:
-            paint = {}
-        if layout is None:
-            layout = {}
-    elif paint is None or layout is None:
-        defaults = generate_default_style(geometry_type)
-        if paint is None:
-            paint = defaults["paint"]
-        if layout is None:
-            layout = defaults["layout"]
-        if style_config is None:
-            style_config = defaults.get("style_config")
-
-    paint, style_config = split_legacy_builder_paint(paint, style_config)
-    style_config = normalize_dem_style_config(
-        style_config,
+    values = new_layer_values(
+        map_id,
+        body,
+        record_type=meta.record_type if meta else None,
+        geometry_type=meta.geometry_type if meta else None,
         is_dem=meta.is_dem if meta else None,
+        title=meta.title if meta else None,
     )
     await _admit_layer(session, map_id, expected_updated_at)
     if await lock_new_layer_datasets(session, [body.dataset_id]):
@@ -377,7 +340,6 @@ async def add_layer(
     # The layer's response carries the dataset's columns and sample values.
     expect_dataset_read(session, user, [body.dataset_id], _cannot_access_dataset)
     await recheck_after_locks(session)
-    sort_order = body.sort_order
     if body.sort_order is None or map_author_key_id(session) is not None:
         result = await session.execute(
             select(MapLayer.sort_order)
@@ -388,33 +350,16 @@ async def add_layer(
         highest_sort_order = result.scalar_one_or_none()
         sort_order = 0 if highest_sort_order is None else highest_sort_order + 1
         try:
-            check_sort_order(sort_order)
+            values["sort_order"] = check_sort_order(sort_order)
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
 
-    layer = MapLayer(
-        map_id=map_id,
-        dataset_id=body.dataset_id,
-        sort_order=sort_order,
-        visible=body.visible,
-        opacity=body.opacity,
-        paint=paint,
-        layout=layout,
-        layer_type=resolved_layer_type,
-        # Dialog-added layers POST no display_name; persist the dataset title
-        # so API consumers don't see null.
-        display_name=body.display_name or (meta.title if meta else None),
-        filter=body.filter,
-        label_config=body.label_config,
-        popup_config=body.popup_config.model_dump() if body.popup_config else None,
-        style_config=style_config,
-        show_in_legend=body.show_in_legend,
-    )
+    layer = MapLayer(**values)
     session.add(layer)
-    await touch_map(session, map_id)
     await session.flush()
+    await record_partial_response(session, map_id, expected_updated_at, added=layer.id)
     return layer
 
 
@@ -439,7 +384,9 @@ async def remove_layer(
     # type stub is less specific so mypy can't narrow it here.
     removed = result.rowcount > 0  # type: ignore[attr-defined]
     if removed:
-        await touch_map(session, map_id)
+        await record_partial_response(
+            session, map_id, expected_updated_at, removed=[layer_id]
+        )
     return removed
 
 
@@ -476,16 +423,16 @@ async def remove_layers_bulk(
         (str(lid), "not_found") for lid in layer_ids if lid not in existing_ids
     ]
 
-    if not existing_ids:
-        return [], failed_pairs
-
-    await session.execute(
-        delete(MapLayer).where(
-            MapLayer.map_id == map_id,
-            MapLayer.id.in_(existing_ids),
+    if existing_ids:
+        await session.execute(
+            delete(MapLayer).where(
+                MapLayer.map_id == map_id,
+                MapLayer.id.in_(existing_ids),
+            )
         )
+    await record_partial_response(
+        session, map_id, expected_updated_at, removed=existing_ids
     )
-    await touch_map(session, map_id)
 
     deleted_ids = [str(lid) for lid in layer_ids if lid in existing_ids]
     return deleted_ids, failed_pairs

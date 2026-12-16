@@ -123,6 +123,33 @@ def redis_cache():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key", ["ai:in_flight:user:0", "ai:in_flight:user:1", "health_alert:sent"]
+)
+async def test_mixed_version_replicas_share_claims_but_isolate_cached_answers(
+    redis_cache, key
+):
+    with patch("redis.asyncio.from_url", return_value=redis_cache._client):
+        upgraded = RedisCacheProvider("redis://cache.invalid", prefix="geolens:42:")
+
+    security = key.startswith("ai:")
+    assert await redis_cache.set_if_absent(key, "first", security=security)
+    assert not await upgraded.set_if_absent(key, "second", security=security)
+    assert await upgraded.get(key) == "first"
+    assert await upgraded.compare_and_set(key, "first", "renewed", ttl=60)
+    assert await redis_cache.get(key) == "renewed"
+    assert await upgraded.compare_and_delete(key, "renewed")
+    assert await upgraded.set_if_absent(key, "second", security=security)
+    assert not await redis_cache.compare_and_delete(key, "first")
+    assert await redis_cache.get(key) == "second"
+
+    assert await redis_cache.set_if_absent("embed:token", True, security=True)
+    assert await upgraded.get("embed:token", security=True) is None
+    assert await upgraded.set_if_absent("embed:token", False, security=True)
+    assert await redis_cache.get("embed:token", security=True) is True
+
+
+@pytest.mark.asyncio
 async def test_redis_get_miss(redis_cache):
     assert await redis_cache.get("nonexistent") is None
 

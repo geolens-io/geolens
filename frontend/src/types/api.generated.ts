@@ -4529,17 +4529,22 @@ export interface paths {
         /**
          * Get a map
          * @description Get a single map with its layers.
+         *
+         *     For owners and admins, the server remembers which layers it returned
+         *     at this map timestamp so an older client can omit layers to delete them.
          */
         get: operations["get_map_endpoint_maps__map_id__get"];
         /**
          * Update a map
          * @description Update a map's metadata and/or replace its layers.
          *
-         *     A ``layers`` list replaces the map's layers: every stored layer the caller
-         *     can read when the update runs and doesn't name is deleted, so one that
-         *     became readable after the caller's last read goes too. Layers hidden from
-         *     the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
-         *     deletes only the layers it names.
+         *     Resending a dataset you can no longer read returns 403. Otherwise
+         *     ``expected_layer_ids`` rejects a replacement or dashboard edit with 409
+         *     ``stale_write`` if the readable layers changed. With only
+         *     ``expected_updated_at``, an ambiguous omission returns 409, including
+         *     after an unversioned layer edit. Review a fresh read and retry with
+         *     all its layer IDs, or name the layers to delete in ``removed`` in
+         *     ``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.
          */
         put: operations["update_map_endpoint_maps__map_id__put"];
         post?: never;
@@ -14346,7 +14351,7 @@ export interface components {
             visibility?: components["schemas"]["MapVisibility"] | null;
             /**
              * Layers
-             * @description Full replacement layer list (max 200 layers, counting the hidden layers the save keeps). Every stored layer the caller can read when the update runs and doesn't name is deleted, including one that became readable after the caller last read the map; layers hidden from the caller are kept. PATCH /maps/{map_id}/layers changes only the layers it names and deletes only the ids in `removed`.
+             * @description Replace layers (max 200, including hidden layers). Omitted readable layers are deleted. Naming an unreadable dataset returns 403. An ambiguous omission returns 409. Review a fresh read and send all its IDs in `expected_layer_ids` or use `removed` in PATCH /maps/{map_id}/layers.
              */
             layers?: components["schemas"]["MapLayerInput"][] | null;
             /**
@@ -14364,6 +14369,16 @@ export interface components {
              * @description The map's `updated_at` the caller read. When set and the map has changed since, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
              */
             expected_updated_at?: string | null;
+            /**
+             * Expected Layer Ids
+             * @description All layer IDs from the last read, in any order. After access checks, changes to the readable set return 409 `stale_write` with `layers` or `dashboard_config`.
+             */
+            expected_layer_ids?: string[] | null;
+            /**
+             * Expected Terrain Dataset Id
+             * @description Confirm the DEM to clear. A different visible DEM returns 409.
+             */
+            expected_terrain_dataset_id?: string | null;
         };
         /**
          * MapVisibility

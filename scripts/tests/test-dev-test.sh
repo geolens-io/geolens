@@ -21,7 +21,7 @@ case "$PWD" in */other) echo abc111 ;; *) echo abc222 ;; esac
 GIT
 cat > "$tmp/bin/docker" <<'DOCKER'
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 args = sys.argv[1:]
 if args[:2] == ["context", "inspect"]:
     print(os.getenv("ENDPOINT", "unix:///var/run/docker.sock"))
@@ -30,10 +30,21 @@ elif args[:3] == ["compose", "ps", "-q"]:
         print(args[-1])
 elif args[:2] == ["compose", "exec"]:
     open(os.path.join(os.environ["FIXTURE"], "launched"), "w").close()
-    assert args[2:6] == ["--user", "appuser", "api", "env"]
-    env = args[6:args.index("uv")]
+    assert args[2:8] == ["--user", "appuser", "--workdir", "/app/backend", "api", "env"]
+    env = args[8:args.index("uv")]
+    assert "PYTHONPATH=/app/backend" in env
     assert "TMPDIR=/app/staging/geolens-api-test-venv" in env
     assert "PYTHONPYCACHEPREFIX=/app/staging/geolens-api-test-venv/pycache" in env
+    inherited = {"PROMETHEUS_MULTIPROC_DIR": "/api/metrics", "prometheus_multiproc_dir": "/api/metrics"}
+    effective = subprocess.check_output(["env", *env], env=inherited, text=True)
+    assert not any(line.partition("=")[0] in inherited for line in effective.splitlines())
+    options = args[args.index("pytest") + 1:]
+    if os.environ["TEST_TARGET"] == "test":
+        assert options[options.index("-n") + 1] == "4"
+        assert options[options.index("-p") + 1] == "tests.fail_on_worker_loss"
+    else:
+        assert "-n" not in options and "tests.fail_on_worker_loss" not in options
+    sys.exit(int(os.getenv("EXIT_CODE", "0")))
 elif args[0] == "inspect":
     service = args[-1]
     path, dest, port, host = {
@@ -50,6 +61,8 @@ elif args[0] == "inspect":
     mounts = [{"Type":"bind","Source":f"{root}/{path}","Destination":dest}]
     if service == "api":
         mounts.append({"Type":"bind","Source":f"{root}/backend/tests","Destination":"/app/tests"})
+        backend = os.path.join(root, "other" if os.getenv("WRONG") == "backend" else "backend")
+        mounts.append({"Type":"bind","Source":backend,"Destination":"/app/backend"})
     ports = {f"{port}/tcp":[{"HostIp":"127.0.0.1","HostPort":str(host)}]} if port else {}
     print(json.dumps([mounts, ports]))
 else:
@@ -134,10 +147,13 @@ refuse() {
     exit 1
   fi
 }
+refuse '/app/backend' WRONG=backend make test
 for target in test test-sequential test-cov; do
-  run make "$target"
+  run TEST_TARGET="$target" make "$target"
   [ "$rc" = 0 ] && [ -f "$tmp/launched" ] || { echo "wrong backend test layout for $target"; exit 1; }
 done
+run TEST_TARGET=test EXIT_CODE=1 make test
+[ "$rc" != 0 ] && [ -f "$tmp/launched" ] || { echo "make test lost pytest failure"; exit 1; }
 run make env-test
 grep -qx 'POSTGRES_PORT=15433' .env.test || { echo "wrong host DB port"; exit 1; }
 # shellcheck disable=SC1091 # The generated shell file lives in this fixture.

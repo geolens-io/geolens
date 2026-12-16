@@ -124,6 +124,7 @@
     "published": "故事已发布",
     "discarded": "草稿已放弃",
     "saveFailed": "无法保存草稿",
+    "publishedReadFailed": "故事已发布。无法刷新草稿。请重试以恢复自动保存。",
     "publishFailed": "无法发布故事",
     "discardFailed": "无法放弃草稿",
     "reloadFailed": "无法加载最新草稿",

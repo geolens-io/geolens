@@ -24,8 +24,7 @@ from app.core.db.tenant_session import current_tenant_var
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.tenancy import is_multi_tenant
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
-from app.core.pointcloud import pointcloud_prefix
-from app.core.tiles3d import tileset_prefix
+from app.platform.jobs.deleted_storage import FILE_PREFIXES, queue_storage_cleanup
 from app.platform.dataset_origin import geolens_owns_live_relation, geolens_owns_table
 from app.modules.catalog.datasets.domain.service_previous_version import (
     drop_kept_versions,
@@ -33,14 +32,6 @@ from app.modules.catalog.datasets.domain.service_previous_version import (
 from app.platform.storage.reap import delete_prefix
 
 logger = structlog.stdlib.get_logger(__name__)
-
-# The storage prefix under which each file-stored record type keeps every
-# upload attempt.
-_FILE_PREFIXES = {
-    "tiles3d_dataset": tileset_prefix,
-    "pointcloud_dataset": pointcloud_prefix,
-}
-
 
 __all__ = [
     "DatasetTitleMismatchError",
@@ -60,13 +51,9 @@ class DatasetTitleMismatchError(ValueError):
 
 
 class DatasetDeletion(NamedTuple):
-    """What `delete_dataset` removed, and what the caller must still reap.
+    """A committed deletion can be reaped immediately or by the worker."""
 
-    `storage_prefixes` are GeoLens-managed object prefixes for this dataset;
-    `tenant_id` is the tenant they live under. The caller MUST reap them after
-    its commit, and only after it: nothing here touches object storage.
-    """
-
+    dataset_id: uuid.UUID
     table_name: str
     storage_prefixes: tuple[str, ...]
     tenant_id: str | None
@@ -245,11 +232,11 @@ async def delete_dataset(
     """Delete a dataset's rows: drop the data table (vector) or leave it (raster).
 
     Deleting the record cascades to the dataset via FK. Does NOT commit, and
-    does NOT touch object storage: it returns the prefixes the caller must
-    reap once the delete has COMMITTED. See `DatasetDeletion` for why that
-    order. Raises ValueError if dataset not found, name mismatch, or invalid
-    table name, DependentVrtError if a VRT uses it, and DatasetInSharedMapsError
-    if it would strand one of its owner's shared maps.
+    does NOT touch object storage. The worker can only see the cleanup
+    intent once the deletion commits. Raises ValueError if the dataset is
+    missing, its title differs, or its table name is invalid. A dependent VRT
+    raises DependentVrtError and a stranded shared map raises
+    DatasetInSharedMapsError.
 
     A dataset registered from an existing PostGIS table is
     DETACHED rather than dropped -- the catalog row, grants, tiles, search
@@ -346,30 +333,11 @@ async def delete_dataset(
                         for row in refs
                     ]
                 )
-            prefixes = [f"rasters/{dataset_id}/", f"originals/{dataset_id}/"]
-        else:
-            # VRT: no originals/ prefix -- VRTs are generated, not uploaded.
-            # vrt_source_links cascade-deletes via ON DELETE CASCADE.
-            prefixes = [f"rasters/{dataset_id}/"]
-
-        # These prefixes are returned, not reaped: the caller commits first and
-        # then reaps best-effort, so a reap failure leaves orphaned objects
-        # rather than a catalog row pointing at deleted bytes.
-        # Includes the raster child, which the record delete cascades to. A
-        # replace holds its job row across its upload, so the job rows taken
-        # above keep this delete behind it.
+        # A replacement holds its job row across the upload. Taking the job
+        # rows above keeps the delete behind it.
         await lock_catalog_rows_for_write(session, dataset, with_raster_asset=True)
-
-        storage_prefixes = tuple(prefixes)
-    elif record_type in _FILE_PREFIXES:
-        # Every attempt of a tileset or a point cloud, published or
-        # interrupted, sits under the one prefix; the asset row that points at
-        # the live one cascades with the record.
+    elif record_type in FILE_PREFIXES:
         await lock_catalog_rows_for_write(session, dataset)
-        storage_prefixes = (
-            _FILE_PREFIXES[record_type](dataset_id),
-            f"originals/{dataset_id}/",
-        )
     else:
         # Vector ingest persists originals/{id}/ and
         # vectors/{id}/quicklook_256_<version>.png, so deletion removes both prefixes.
@@ -411,8 +379,6 @@ async def delete_dataset(
         detached += await drop_kept_versions(session, dataset, schema=data_schema)
         # Ahead of the reap, behind the DROP. See the raster branch.
         await lock_catalog_rows_for_write(session, dataset)
-
-        storage_prefixes = (f"originals/{dataset_id}/", f"vectors/{dataset_id}/")
 
     # Asked under the catalog row locks: a map layer added meanwhile needs the
     # dataset row's key-share lock, so it either is visible here or waits and
@@ -470,6 +436,7 @@ async def delete_dataset(
 
     # CASCADE handles dataset deletion; both branches above already hold
     # the pair records-first.
+    storage_prefixes = await queue_storage_cleanup(session, dataset_id, record_type)
     await session.delete(dataset.record)
 
     if record_type not in RASTER_FAMILY_RECORD_TYPES:
@@ -507,6 +474,7 @@ async def delete_dataset(
     )
 
     return DatasetDeletion(
+        dataset_id,
         table_name,
         storage_prefixes,
         tenant_id,

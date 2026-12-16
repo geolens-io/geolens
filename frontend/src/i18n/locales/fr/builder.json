@@ -931,6 +931,7 @@
     "layerSyncFailed": "Échec de la synchronisation de la couche « {{name}} »",
     "renderModeSwitchFailed": "Échec du changement de mode de rendu",
     "exportFailed": "Échec de l'exportation de l'image de la carte",
+    "exportScaled": "La carte a été exportée dans un PNG plus petit pour inclure la légende et les crédits",
     "exportSuccess": "Carte exportée en PNG",
     "mapNowPublic": "La carte est maintenant publique",
     "mapNowPrivate": "La carte est maintenant privée",

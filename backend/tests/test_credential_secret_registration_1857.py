@@ -14,11 +14,10 @@ the real value went unregistered. A new call site fails until it is entered.
 """
 
 import ast
-import pathlib
 
 import pytest
 
-APP_ROOT = pathlib.Path(__file__).resolve().parents[1] / "app"
+from tests.app_modules import iter_app_modules
 
 REGISTER_HELPER = "register_credential_secret"
 HEADER_LINE_BUILDER = "credential_header_line"
@@ -66,14 +65,6 @@ REGISTRATION_POLICY: dict[tuple[str, str], tuple[int, str, str]] = {
         "in the same request's logs",
     ),
 }
-
-
-def _app_modules() -> list[tuple[str, ast.Module]]:
-    modules = []
-    for path in sorted(APP_ROOT.rglob("*.py")):
-        rel = path.relative_to(APP_ROOT).as_posix()
-        modules.append((rel, ast.parse(path.read_text(encoding="utf-8"))))
-    return modules
 
 
 def _annotate_parents(tree: ast.Module) -> None:
@@ -207,7 +198,7 @@ def _collect(
     """
     sites: dict[tuple[str, str], list[tuple[int, str, str]]] = {}
     errors: list[str] = []
-    for rel, tree in modules if modules is not None else _app_modules():
+    for rel, tree in modules if modules is not None else iter_app_modules():
         _annotate_parents(tree)
         register_names = _local_names_for(tree, REGISTER_HELPER)
         builder_names = _local_names_for(tree, HEADER_LINE_BUILDER)

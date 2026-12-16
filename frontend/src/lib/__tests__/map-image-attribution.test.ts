@@ -14,6 +14,7 @@ import {
   drawAttributionOverlay,
   exportCanvasHeightCeiling,
   fitAttributionText,
+  fitExportCanvas,
   measureAttributionBand,
   overlayLineCapacity,
   readRenderedAttribution,
@@ -1485,6 +1486,27 @@ describe('overlayLineCapacity: the documented ceiling', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('fitExportCanvas', () => {
+  const source = { width: 4096, height: 3940 };
+  const fixedHeight = 56 + 32;
+
+  it('keeps full resolution when one credit fits below the map', () => {
+    const layout = fitExportCanvas(makeCtx() as never, source, 1, fixedHeight, ['© Provider']);
+    expect(layout).toMatchObject({ ...source, reduced: false });
+    expect(layout.attributionBand.lines).toEqual(['© Provider']);
+    expect(layout.height + fixedHeight + layout.attributionBand.height).toBe(4068);
+  });
+
+  it('still scales when a short credit would crowd out a wrapped credit', () => {
+    const credits = ['© Provider', 'B'.repeat(1800)];
+    const layout = fitExportCanvas(makeCtx() as never, source, 1, fixedHeight, credits);
+    expect(layout.reduced).toBe(true);
+    expect(layout.attributionBand.lines.join('')).toContain(credits[1]);
+    const totalHeight = layout.height + fixedHeight + layout.attributionBand.height;
+    expect(layout.width * totalHeight).toBeLessThanOrEqual(EXPORT_CANVAS_MAX_AREA);
   });
 });
 

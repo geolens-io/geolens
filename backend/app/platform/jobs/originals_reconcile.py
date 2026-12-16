@@ -95,7 +95,7 @@ async def _catalog_has_datasets(db: AsyncSession) -> bool:
     return bool(await db.scalar(select(exists(select(_dataset_model().id)))))
 
 
-async def _still_referenced(db: AsyncSession, dataset_id: uuid.UUID) -> bool:
+async def dataset_or_job_references_id(db: AsyncSession, dataset_id: uuid.UUID) -> bool:
     """Whether a dataset, or a job that can still write the prefix, names ``dataset_id``.
 
     One fresh statement, so a row committed since the listing counts. A job
@@ -179,7 +179,7 @@ async def _reap_prefix(
         outcome.skipped_recent += 1
         return
     # Outside any try: a database error ends the pass instead of deleting unchecked.
-    if await _still_referenced(db, dataset_id):
+    if await dataset_or_job_references_id(db, dataset_id):
         outcome.skipped_live += 1
         return
     for entry in sorted(entries, key=lambda entry: entry.key):

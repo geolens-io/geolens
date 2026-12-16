@@ -78,6 +78,9 @@ def _decoder_with(monkeypatch, patch: str) -> None:
     _stand_in(
         monkeypatch,
         "import os, runpy, signal, time\n"
+        # NumPy's OpenBLAS threads can spend the one-second CPU budget
+        # during import, before the patched decoder even starts.
+        "os.environ['OPENBLAS_NUM_THREADS'] = '1'\n"
         "import lazrs\n"
         f"{patch}\n"
         "runpy.run_module('app.processing.ingest.pointcloud_decode', run_name='__main__')\n",

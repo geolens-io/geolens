@@ -116,11 +116,13 @@ def sync_detailed(
 
      Update a map's metadata and/or replace its layers.
 
-    A ``layers`` list replaces the map's layers: every stored layer the caller
-    can read when the update runs and doesn't name is deleted, so one that
-    became readable after the caller's last read goes too. Layers hidden from
-    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
-    deletes only the layers it names.
+    Resending a dataset you can no longer read returns 403. Otherwise
+    ``expected_layer_ids`` rejects a replacement or dashboard edit with 409
+    ``stale_write`` if the readable layers changed. With only
+    ``expected_updated_at``, an ambiguous omission returns 409, including
+    after an unversioned layer edit. Review a fresh read and retry with
+    all its layer IDs, or name the layers to delete in ``removed`` in
+    ``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.
 
     Args:
         map_id (UUID):
@@ -156,11 +158,13 @@ def sync(
 
      Update a map's metadata and/or replace its layers.
 
-    A ``layers`` list replaces the map's layers: every stored layer the caller
-    can read when the update runs and doesn't name is deleted, so one that
-    became readable after the caller's last read goes too. Layers hidden from
-    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
-    deletes only the layers it names.
+    Resending a dataset you can no longer read returns 403. Otherwise
+    ``expected_layer_ids`` rejects a replacement or dashboard edit with 409
+    ``stale_write`` if the readable layers changed. With only
+    ``expected_updated_at``, an ambiguous omission returns 409, including
+    after an unversioned layer edit. Review a fresh read and retry with
+    all its layer IDs, or name the layers to delete in ``removed`` in
+    ``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.
 
     Args:
         map_id (UUID):
@@ -191,11 +195,13 @@ async def asyncio_detailed(
 
      Update a map's metadata and/or replace its layers.
 
-    A ``layers`` list replaces the map's layers: every stored layer the caller
-    can read when the update runs and doesn't name is deleted, so one that
-    became readable after the caller's last read goes too. Layers hidden from
-    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
-    deletes only the layers it names.
+    Resending a dataset you can no longer read returns 403. Otherwise
+    ``expected_layer_ids`` rejects a replacement or dashboard edit with 409
+    ``stale_write`` if the readable layers changed. With only
+    ``expected_updated_at``, an ambiguous omission returns 409, including
+    after an unversioned layer edit. Review a fresh read and retry with
+    all its layer IDs, or name the layers to delete in ``removed`` in
+    ``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.
 
     Args:
         map_id (UUID):
@@ -229,11 +235,13 @@ async def asyncio(
 
      Update a map's metadata and/or replace its layers.
 
-    A ``layers`` list replaces the map's layers: every stored layer the caller
-    can read when the update runs and doesn't name is deleted, so one that
-    became readable after the caller's last read goes too. Layers hidden from
-    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
-    deletes only the layers it names.
+    Resending a dataset you can no longer read returns 403. Otherwise
+    ``expected_layer_ids`` rejects a replacement or dashboard edit with 409
+    ``stale_write`` if the readable layers changed. With only
+    ``expected_updated_at``, an ambiguous omission returns 409, including
+    after an unversioned layer edit. Review a fresh read and retry with
+    all its layer IDs, or name the layers to delete in ``removed`` in
+    ``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.
 
     Args:
         map_id (UUID):

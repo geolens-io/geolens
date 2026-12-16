@@ -1,28 +1,17 @@
-"""Regression tests for the conftest test-DB lifecycle.
+"""Worker database naming, ownership and lifecycle."""
 
-Pins:
-- worker_id-aware DB naming under pytest-xdist
-- 63-char PostgreSQL identifier truncation
-- settings.postgres_db_test mutation during the session fixture
-- the test DB actually exists and is reachable after the fixture yields
-
-These tests are the regression net for a run of InvalidCatalogNameError
-errors. If any of them fail, the conftest
-test-DB lifecycle has drifted from the contract.
-
-Pure-unit style for Tests 1-4 (no @pytest.mark.asyncio, no DB I/O); they
-exercise the naming + quoting helpers in isolation. Tests 5-6 implicitly
-depend on the autouse session-scoped ``_test_db_lifecycle`` fixture — they
-connect to the live test DB and assert it is reachable + that the settings
-mutation is in effect during the yield window.
-"""
-
+import os
 import re
+import uuid
+from unittest.mock import MagicMock
 
+import pytest
 import sqlalchemy
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from app.core.config import settings
+from tests import conftest
 from tests.conftest import (
     _is_generated_test_database_name,
     _quote_database_identifier,
@@ -57,12 +46,7 @@ def test_worker_test_database_name_xdist(monkeypatch):
 
 
 def test_worker_test_database_name_truncates_to_63_chars(monkeypatch):
-    """PostgreSQL identifiers cap at 63 chars; the helper MUST respect that.
-
-    A 65-char base name + worker_id + uuid suffix would otherwise blow past
-    the limit and PG would silently truncate, breaking the DROP DATABASE
-    teardown lookup.
-    """
+    """Keep the entire suffix when PostgreSQL's 63-byte limit cuts the base."""
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw15")  # longer worker id
     long_base = "a" * 65
     name = _worker_test_database_name(long_base)
@@ -72,8 +56,52 @@ def test_worker_test_database_name_truncates_to_63_chars(monkeypatch):
     assert re.search(r"_[0-9a-f]{8}$", name), f"uuid suffix missing: {name!r}"
 
 
+def test_multibyte_database_names_keep_distinct_suffixes(monkeypatch):
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    identifiers = iter([uuid.UUID("1" * 32), uuid.UUID("2" * 32)])
+    monkeypatch.setattr(uuid, "uuid4", lambda: next(identifiers))
+    base = "数" * 20
+    names = [_worker_test_database_name(base) for _ in range(2)]
+    assert names == ["数" * 15 + "_master_" + digit * 8 for digit in "12"]
+    for name in names:
+        assert len(name.encode()) <= 63
+        assert _is_generated_test_database_name(name, base)
+
+
+@pytest.mark.parametrize("failure", ["collision", "uncertain", "after_create"])
+def test_only_confirmed_creations_are_cleaned_up(monkeypatch, failure):
+    original = settings.postgres_db_test
+    name = "fixture_master_01234567"
+    monkeypatch.setattr(conftest, "_worker_test_database_name", lambda base: name)
+    engine = MagicMock()
+    monkeypatch.setattr(sqlalchemy, "create_engine", lambda *a, **kw: engine)
+    error_type = ProgrammingError if failure == "collision" else OperationalError
+    error = error_type("CREATE DATABASE", {}, Exception(failure))
+    statements = []
+
+    def execute(statement, *args):
+        sql = str(statement)
+        statements.append(sql)
+        if sql.startswith("CREATE DATABASE") and failure != "after_create":
+            raise error
+
+    engine.connect.return_value.__enter__.return_value.execute.side_effect = execute
+    monkeypatch.setattr(conftest, "_cluster_init_lock", MagicMock(side_effect=error))
+    with pytest.raises(error_type, match=failure):
+        with conftest._temporary_test_database("fixture"):
+            pytest.fail("setup must fail")
+
+    assert settings.postgres_db_test == os.environ["POSTGRES_DB_TEST"] == original
+    assert statements[0] == f'CREATE DATABASE "{name}"'
+    if failure == "after_create":
+        assert "pg_terminate_backend" in statements[1]
+        assert statements[2:] == [f'DROP DATABASE IF EXISTS "{name}"']
+    else:
+        assert len(statements) == 1
+
+
 def test_orphan_sweep_recognises_truncated_long_base_names(monkeypatch):
-    """A name cut to 63 chars must still match the sweep that cleans it up."""
+    """A name cut to 63 bytes must still match the sweep that cleans it up."""
     long_base = "a" * 65
     for worker in ("master", "gw0", "gw15"):
         monkeypatch.setenv("PYTEST_XDIST_WORKER", worker)

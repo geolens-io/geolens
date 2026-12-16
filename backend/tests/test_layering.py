@@ -18,7 +18,9 @@ from __future__ import annotations
 import ast
 import importlib
 import re
+import stat
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -1232,7 +1234,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset
         # lifecycle, and the asset key carries the image's dataset stamp.
-        "backend/app/modules/catalog/maps/service_crud.py": 914,
+        "backend/app/modules/catalog/maps/service_crud.py": 908,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 400,
@@ -1242,25 +1244,25 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
         # stated grants, without writing them.
-        "backend/app/modules/catalog/maps/service_public.py": 1195,
+        "backend/app/modules/catalog/maps/service_public.py": 1187,
         # Record assembly keeps one format and asset branch per record type.
-        "backend/app/modules/catalog/search/service_records.py": 666,
+        "backend/app/modules/catalog/search/service_records.py": 649,
         # Embedding resolution (and its connection release), the vector arm and the RRF
         # merge share one semantic-mode decision.
         "backend/app/modules/catalog/search/service_semantic.py": 606,
         # A layer diff checks a changed filter against the caller's access and its widgets,
         # and stacks a map_author key's added layers on top; a full replace
         # carries a publish manifest's layer keys and the rows it keeps.
-        "backend/app/modules/catalog/maps/service_diff.py": 573,
+        "backend/app/modules/catalog/maps/service_diff.py": 562,
         # A layer write takes the map row, checks the version its caller read,
         # then takes the datasets it adds layers on or moves them from, before
         # any layer row, refusing a move when a layer went during that wait.
-        "backend/app/modules/catalog/maps/service_layers.py": 491,
+        "backend/app/modules/catalog/maps/service_layers.py": 445,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
         # beyond the builder's rounding.
-        "backend/app/modules/catalog/maps/service_update.py": 497,
+        "backend/app/modules/catalog/maps/service_update.py": 496,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
         "backend/app/modules/catalog/datasets/domain/service_relationships.py": 666,
@@ -1403,9 +1405,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
     "backend/app/api/main.py": 1298,
-    # Map request validation and published response contracts share this module,
-    # including the visibility a client that hasn't opted in reads.
-    "backend/app/modules/catalog/maps/schemas.py": 1669,
+    # Map requests and responses share visibility rules. Full saves can name
+    # the readable layers on which the client based its changes.
+    "backend/app/modules/catalog/maps/schemas.py": 1665,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
@@ -1522,26 +1524,26 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1803,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1502,
+    "backend/app/modules/catalog/search/router.py": 1500,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3356,
+    "backend/app/processing/tiles/router.py": 3345,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
     # release and truncated-reply refusal around provider calls and SSE failures.
     "backend/app/processing/ai/service.py": 1016,
     # Record children share ownership, ordering and publication-version invariants.
-    "backend/app/modules/catalog/records/service.py": 875,
+    "backend/app/modules/catalog/records/service.py": 801,
     # Export formats and catalog feeds share visibility, lineage, raster-asset
     # presence and private-artifact authorization.
     "backend/app/modules/catalog/datasets/api/router_export.py": 1644,
     # Artifact selection, atomic publication, range reads and eviction share one cache
     # protocol.
-    "backend/app/processing/export/artifact_cache.py": 624,
+    "backend/app/processing/export/artifact_cache.py": 602,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
     "backend/app/modules/embed_tokens/service.py": 1239,
@@ -2600,29 +2602,37 @@ def test_no_unjustified_broad_except_sites() -> None:
         )
 
 
+def _iter_app_files(path: Path) -> Iterator[Path]:
+    """Surface listing and metadata errors so a partial scan cannot pass."""
+    mode = path.lstat().st_mode
+    if stat.S_ISREG(mode):
+        yield path
+    elif stat.S_ISDIR(mode) and path.name != "__pycache__":
+        for child in sorted(path.iterdir()):
+            yield from _iter_app_files(child)
+
+
 def test_every_parse_qsl_call_bounds_its_field_count() -> None:
     """Runtime query-string parsing must bound field count.
 
-    Service-advertised URLs use bounded_parse_qsl or max_num_fields. Explicit # parse_qs: unbounded sites are limited to redaction of already-bounded input and operator-supplied boot configuration, where raising during cleanup or startup is the wrong contract. Both parse_qs and parse_qsl are scanned."""
-    result = subprocess.run(
-        ["git", "grep", "-n", "-P", r"parse_qsl?\(", "--", "backend/app/"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    Service-advertised URLs use bounded_parse_qsl or max_num_fields. Only
+    redaction of already-bounded input and operator-supplied startup
+    configuration may opt out with an explicit # parse_qs: unbounded marker.
+    """
+    # The container runs this guard against a source tree without a Git index.
+    pattern = re.compile(r"parse_qsl?\(")
+    lines: list[str] = []
+    for path in _iter_app_files(_backend_path("app")):
+        data = path.read_bytes()
+        if b"\0" in data or b"parse_qs" not in data:
+            continue
+        for number, line in enumerate(data.decode("utf-8").splitlines(), 1):
+            if pattern.search(line):
+                lines.append(f"{_repo_style_rel(path)}:{number}:{line}")
 
-    if result.returncode not in (0, 1):
-        pytest.fail(
-            f"git grep failed unexpectedly: rc={result.returncode}\n"
-            f"stderr: {result.stderr}"
-        )
-
-    lines = [line for line in result.stdout.splitlines() if line]
     assert lines, (
         "positive control failed: no `parse_qsl(`/`parse_qs(` call sites "
-        "found at all -- the grep pattern is broken, not that the class is "
-        "closed"
+        "found under backend/app"
     )
 
     violations: list[str] = []

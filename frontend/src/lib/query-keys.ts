@@ -91,7 +91,8 @@ export const queryKeys = {
     detailRoot: ['map'] as const,
     // Under the detail key, so whatever refetches the map refetches its gaps.
     groupGaps: (id: string | undefined) => ['map', id, 'group-gaps'] as const,
-    access: (id: string | undefined) => ['map-access', id] as const,
+    access: (id: string | undefined, userId: string | undefined, sessionEpoch: number) =>
+      ['map-access', id, userId, sessionEpoch] as const,
     stories: (id: string | undefined) => ['map', id, 'stories'] as const,
     history: (mapId: string | undefined, skip: number, limit: number) =>
       ['map-history', mapId, skip, limit] as const,

@@ -27,11 +27,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.geo import extent_to_bbox
 from app.core.identity import Identity
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES
-from app.core.tile_scope import tile_template_query
+from app.core.tile_scope import tile_template_query, versioned_raster_tile_template
 from app.core.text import escape_ilike
 from app.modules.auth.models import User
 from app.modules.catalog.authorization import (
@@ -63,7 +64,7 @@ from app.modules.catalog.maps.sharing_policy import (
     ShareExpirationPresetDays,
     resolve_share_expiration as _resolve_share_expiration,
 )
-from app.modules.catalog.maps.service_crud import get_map, maps_with_dashboards
+from app.modules.catalog.maps.service_crud import maps_with_dashboards
 from app.modules.catalog.maps.service_layers import (
     lock_map_layers,
     lock_maps_for_admin_write,
@@ -625,11 +626,8 @@ def _build_shared_layer_dict(
     """
     is_public = ds_visibility == "public"
     if ds_record_type in RASTER_FAMILY_RECORD_TYPES:
-        # Version the raster template so nginx's $arg_v and $arg_pv cache-key
-        # segments roll the shared tile cache when a replace or a publication
-        # transition bumps either counter.
-        tile_url = f"/raster-tiles/{layer.dataset_id}/tiles/{{z}}/{{x}}/{{y}}.png" + (
-            tile_template_query(ds_tile_version, ds_publication_version)
+        tile_url = versioned_raster_tile_template(
+            layer.dataset_id, ds_tile_version, ds_publication_version
         )
     else:
         # No `/tiles/public/...` route exists: the single `/tiles` catch-all
@@ -724,10 +722,38 @@ async def get_shared_map(
 
     RasterAsset = get_catalog_port().raster_asset_orm_class()
 
-    # Single query: Map metadata + visible layers in one round trip.
+    # Read wide map fields once in the request snapshot, including when no
+    # layers are visible. Private builder notes never cross the connection.
+    map_stmt = (
+        select(Map)
+        .where(Map.id == token_obj.map_id)
+        .options(
+            load_only(
+                Map.name,
+                Map.description,
+                Map.center_lng,
+                Map.center_lat,
+                Map.zoom,
+                Map.bearing,
+                Map.pitch,
+                Map.basemap_style,
+                Map.show_basemap_labels,
+                Map.show_attribute_table,
+                Map.basemap_config,
+                Map.terrain_config,
+                Map.dashboard_config,
+                Map.bookmarks,
+                Map.legend_title,
+                raiseload=True,
+            )
+        )
+    )
+    map_row = await session.scalar(apply_map_visibility_filter(map_stmt, None, False))
+    if map_row is None:
+        return None
+
     base_stmt = (
         select(
-            Map,
             MapLayer,
             Record.title,
             Dataset.geometry_type,
@@ -760,47 +786,13 @@ async def get_shared_map(
     layer_result = await session.execute(stmt)
     layer_rows = list(layer_result.all())
 
-    embed_only_layer_ids: set[uuid.UUID] = set()
-    if embed_scope:
-        # Union in embed-scoped layers the visibility filter excluded. The
-        # join above still requires current map membership/publicity, so this
-        # fails closed even with a valid token.
-        seen_layer_ids = {row[1].id for row in layer_rows}
-        embed_stmt = base_stmt.where(Dataset.id.in_(embed_scope))
-        embed_rows = (await session.execute(embed_stmt)).all()
-        extra_rows = [row for row in embed_rows if row[1].id not in seen_layer_ids]
-        embed_only_layer_ids = {row[1].id for row in extra_rows}
-        if extra_rows:
-            layer_rows = sorted(
-                [*layer_rows, *extra_rows], key=lambda row: row[1].sort_order
-            )
-
-    if not layer_rows:
-        # Missing, not public, or no visible layers: a map-only check tells
-        # "not found" from "empty".
-        map_obj = await get_map(session, token_obj.map_id)
-        if map_obj is None or map_obj.visibility not in ANONYMOUS_MAP_VISIBILITIES:
-            return None
-        # No visible layers means no dataset id is authorized, so the terrain
-        # binding goes too.
-        terrain_config = project_terrain_config(map_obj.terrain_config, ())
-        map_data = {
-            "name": map_obj.name,
-            "description": map_obj.description,
-            **_shared_camera(map_obj),
-            "bearing": map_obj.bearing,
-            "pitch": map_obj.pitch,
-            "basemap_style": map_obj.basemap_style,
-            "show_basemap_labels": map_obj.show_basemap_labels,
-            "show_attribute_table": map_obj.show_attribute_table,
-            "basemap_config": map_obj.basemap_config,
-            "terrain_config": terrain_config,
-            "dashboard_config": render_dashboard(map_obj.dashboard_config, ()),
-            "bookmarks": map_obj.bookmarks or [],
-            "has_non_public_layers": False,
-            "legend_title": map_obj.legend_title,
-        }
-        return map_data, [], allowed_origins, bool(embed_scope)
+    # All layers of a readable dataset are already present. Only a dataset
+    # admitted solely by the token needs its columns restricted.
+    embed_only = embed_scope - {row[0].dataset_id for row in layer_rows}
+    if embed_only:
+        embed_stmt = base_stmt.where(Dataset.id.in_(embed_only))
+        layer_rows.extend((await session.execute(embed_stmt)).all())
+        layer_rows.sort(key=lambda row: (row[0].sort_order, row[0].id))
 
     has_non_public = False
     layers = []
@@ -808,10 +800,9 @@ async def get_shared_map(
     column_info_by_layer: dict[uuid.UUID, list | None] = {}
     exposed: dict[uuid.UUID, set[str]] = {}
     for row in layer_rows:
-        columns = row[5]
-        allowed = readable_columns(
-            row, embed_authorized=row[1].id in embed_only_layer_ids
-        )
+        layer = row[0]
+        columns = row.column_info
+        allowed = readable_columns(row, embed_authorized=layer.dataset_id in embed_only)
         if allowed is not None:
             names = set(allowed)
             columns = [
@@ -819,15 +810,14 @@ async def get_shared_map(
                 for c in columns or []
                 if isinstance(c, dict) and c.get("name") in names
             ]
-        column_info_by_layer[row[1].id] = columns
-        exposed.setdefault(row[1].dataset_id, set()).update(
+        column_info_by_layer[layer.id] = columns
+        exposed.setdefault(layer.dataset_id, set()).update(
             col["name"]
             for col in columns or []
             if isinstance(col, dict) and isinstance(col.get("name"), str)
         )
     attribute_display = await _attribute_display_by_dataset(session, exposed)
     for (
-        _map_obj,
         layer,
         ds_name,
         ds_geom_type,
@@ -874,7 +864,6 @@ async def get_shared_map(
         visible_dataset_ids.add(str(layer.dataset_id))
         layers.append(layer_dict)
 
-    map_row = layer_rows[0][0]  # Map ORM object — same for every row
     terrain_config = project_terrain_config(map_row.terrain_config, visible_dataset_ids)
     map_data = {
         "name": map_row.name,

@@ -267,10 +267,15 @@ services:
     volumes:
       - ./.dockerignore:/app/.dockerignore:ro
       - ./.env.example:/app/.env.example:ro
+      - ./.env.test.example:/app/.env.test.example:ro
       - ./.github:/app/.github:ro
+      - ./.gitignore:/app/.gitignore:ro
+      - ./.gitleaks.toml:/app/.gitleaks.toml:ro
+      - ./.pre-commit-config.yaml:/app/.pre-commit-config.yaml:ro
       - ./CHANGELOG.md:/app/CHANGELOG.md:ro
       - ./CODE_OF_CONDUCT.md:/app/CODE_OF_CONDUCT.md:ro
       - ./Dockerfile:/app/Dockerfile:ro
+      - ./EGRESS.md:/app/EGRESS.md:ro
       - ./Makefile:/app/Makefile:ro
       - ./README.de.md:/app/README.de.md:ro
       - ./README.es.md:/app/README.es.md:ro
@@ -281,7 +286,7 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
       - ./backend:/app/backend:ro
-      - ./backend/tests:/app/tests
+      - ./backend/tests:/app/tests:ro
       - ./cli:/app/cli:ro
       - ./db:/app/db:ro
       - ./deployment:/app/deployment:ro
@@ -291,14 +296,31 @@ services:
       - ./examples:/app/examples:ro
       - ./frontend:/app/frontend:ro
       - ./frontend/src/types/api.ts:/app/frontend/src/types/api.ts:ro
-      # Single files, never all of ./scripts: a directory mount at /app/scripts would
-      # shadow the entrypoints baked from backend/scripts. scripts/lib and
-      # scripts/tests have no baked counterpart.
+      - ./infra/monitoring:/app/infra/monitoring:ro
+      - ./mcp/tests:/app/mcp/tests:ro
+      - ./mcp/uv.lock:/app/mcp/uv.lock:ro
+      - ./package-lock.json:/app/package-lock.json:ro
+      - ./package.json:/app/package.json:ro
+      # CI path checks need the repository's scripts tree on its own.
+      # /app/scripts also holds the image's backend entrypoints, so overlay
+      # only the files and subdirectories the other tests use there.
+      - ./scripts:/app/repo-files/scripts:ro
+      - ./scripts/audit_python.py:/app/scripts/audit_python.py:ro
+      - ./scripts/audit_retention.sh:/app/scripts/audit_retention.sh:ro
+      - ./scripts/backup-entrypoint.sh:/app/scripts/backup-entrypoint.sh:ro
+      - ./scripts/benchmark-shard-capacity.py:/app/scripts/benchmark-shard-capacity.py:ro
       - ./scripts/check_prod_compose.py:/app/scripts/check_prod_compose.py:ro
+      - ./scripts/check_suppressed_alerts.py:/app/scripts/check_suppressed_alerts.py:ro
       - ./scripts/check_version_coherence.py:/app/scripts/check_version_coherence.py:ro
+      - ./scripts/ci_backend_shards.py:/app/scripts/ci_backend_shards.py:ro
+      - ./scripts/dev-test.py:/app/scripts/dev-test.py:ro
+      - ./scripts/env-value.sh:/app/scripts/env-value.sh:ro
       - ./scripts/flatten_openapi_defs.py:/app/scripts/flatten_openapi_defs.py:ro
       - ./scripts/init-db.sh:/app/scripts/init-db.sh:ro
+      - ./scripts/init-test-db.sh:/app/scripts/init-test-db.sh:ro
+      - ./scripts/install.sh:/app/scripts/install.sh:ro
       - ./scripts/lib:/app/scripts/lib:ro
+      - ./scripts/minio-setup.sh:/app/scripts/minio-setup.sh:ro
       - ./scripts/prepare-showcase-tiles3d.py:/app/scripts/prepare-showcase-tiles3d.py:ro
       - ./scripts/release_images.py:/app/scripts/release_images.py:ro
       - ./scripts/release_tag.py:/app/scripts/release_tag.py:ro
@@ -307,10 +329,11 @@ services:
       - ./scripts/seed_showcase_cambridge.py:/app/scripts/seed_showcase_cambridge.py:ro
       - ./scripts/cambridge_trees_webmap.json:/app/scripts/cambridge_trees_webmap.json:ro
       - ./scripts/cambridge_story_assets:/app/scripts/cambridge_story_assets:ro
+      - ./scripts/showcase-121-state.py:/app/scripts/showcase-121-state.py:ro
       - ./scripts/tests:/app/scripts/tests:ro
       - ./sdks:/app/sdks:ro
-      # The probe resolves the load task two levels above /app/tests.
-      - ./tests/load/tasks/search.py:/tests/load/tasks/search.py:ro
+      # /app/tests already holds the backend test suite.
+      - ./tests/load/tasks/search.py:/app/repo-files/tests/load/tasks/search.py:ro
       # api, worker and titiler must see the same files at the fixed /app/staging.
       # Change all three mounts, the migrate tmpfs and the Settings default together.
       - upload_staging:/app/staging

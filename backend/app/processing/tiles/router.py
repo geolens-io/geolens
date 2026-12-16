@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Literal, NamedTuple, NoReturn, TypeVar
-from urllib.parse import parse_qs, quote, urlencode
+from urllib.parse import parse_qs, quote
 
 import httpx
 import structlog
@@ -38,8 +38,8 @@ from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
 from app.core.tile_scope import (
     TILE_PUBLICATION_VERSION_PARAM,
     tile_scope_publication_hint,
-    tile_template_params,
     vector_tile_template,
+    versioned_raster_tile_template,
 )
 from app.modules.auth.dependencies import (
     capability_declined,
@@ -1818,25 +1818,14 @@ def _build_tile_token_for_dataset(
         raster_exp = round_expiry()
         raster_scope = signed_scope(str(dataset.id))
         raster_sig = generate_tile_signature(raster_scope, raster_exp)
-        tile_path = f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-        # `v` and `pv` ride outside the signature (which binds scope+exp only)
-        # and feed nginx's cache-key segments, so a replace or a publication
-        # transition rolls the shared tile cache.
-        query_params: dict[str, Any] = {
-            "sig": raster_sig,
-            "exp": raster_exp,
-            "scope": raster_scope,
-        }
-        query_params.update(
-            tile_template_params(
-                dataset.tile_cache_version, dataset.publication_version
-            )
-        )
-        query = urlencode(query_params)
-
         return RasterTileToken(
             kind="raster",
-            tile_url=f"{tile_path}?{query}",
+            tile_url=versioned_raster_tile_template(
+                dataset.id,
+                dataset.tile_cache_version,
+                dataset.publication_version,
+                signature={"sig": raster_sig, "exp": raster_exp, "scope": raster_scope},
+            ),
             sig=raster_sig,
             exp=raster_exp,
             scope=raster_scope,

@@ -5,7 +5,9 @@
  * together as MapBuilderPage does.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
+import { useQuery } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/query-keys';
 import { useRef } from 'react';
 import { renderHook } from '@/test/test-utils';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
@@ -19,8 +21,8 @@ type MaplibreMap = import('maplibre-gl').Map;
 const mockUpdateMapMutateAsync = vi.fn();
 const mockPatchMapLayersMutateAsync = vi.fn();
 
-vi.mock('@/hooks/use-maps', () => ({
-  useUpdateMap: () => ({ mutateAsync: mockUpdateMapMutateAsync, isPending: false }),
+vi.mock('@/hooks/use-maps', async (importOriginal) => ({
+  useUpdateMap: (await importOriginal<typeof import('@/hooks/use-maps')>()).useUpdateMap,
   usePatchMapLayers: () => ({ mutateAsync: mockPatchMapLayersMutateAsync, isPending: false }),
   useDuplicateMap: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -40,6 +42,7 @@ vi.mock('sonner', () => ({
 
 vi.mock('@/api/maps', () => ({
   getMap: vi.fn(),
+  updateMap: (id: string, data: unknown) => mockUpdateMapMutateAsync({ id, data }),
   uploadThumbnail: vi.fn(() => Promise.resolve()),
   uploadOgImage: vi.fn(() => Promise.resolve()),
 }));
@@ -133,6 +136,91 @@ describe('Builder dashboard edits across a save', () => {
     vi.clearAllMocks();
     __resetThumbnailDebounceForTests();
     mockPatchMapLayersMutateAsync.mockResolvedValue({ id: 'map-1', layers: [] });
+  });
+
+  it('guards a dashboard edit against a layer revealed in the PATCH response', async () => {
+    const { result } = renderHook(({ mapData }) => useCombinedBuilder(mapData), {
+      initialProps: { mapData: mapWith([layerA], 'right', [onA]) },
+    });
+    act(() => result.current.handleDashboardChange({ ...result.current.dashboard, panel: 'bottom' }));
+    act(() => result.current.handlePaintChange(layerA.id, { 'fill-color': '#123456' }));
+    mockPatchMapLayersMutateAsync.mockResolvedValueOnce(mapWith([layerA, layerB], 'right', [onA, onB]));
+    mockUpdateMapMutateAsync.mockResolvedValueOnce({ id: 'map-1' });
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mockPatchMapLayersMutateAsync).toHaveBeenCalledOnce();
+    expect(mockUpdateMapMutateAsync.mock.calls[0][0].data.expected_layer_ids).toEqual([layerA.id]);
+  });
+
+  it('sends a return to the original panel before the previous save is read back and keeps it after a failure', async () => {
+    const original = mapWith([layerA], 'right', [onA]);
+    const { result, rerender } = renderHook(({ mapData }) => useCombinedBuilder(mapData), {
+      initialProps: { mapData: original },
+    });
+    act(() => result.current.handleDashboardChange({ ...result.current.dashboard, panel: 'bottom' }));
+    mockUpdateMapMutateAsync.mockResolvedValueOnce(mapWith([layerA], 'bottom', [onA]));
+    await act(() => result.current.handleSave());
+    expect(result.current.dashboardEdited).toBe(false);
+    expect(result.current.hasUnsavedChanges).toBe(false);
+
+    act(() => result.current.handleDashboardChange({ ...result.current.dashboard, panel: 'right' }));
+    mockUpdateMapMutateAsync.mockRejectedValueOnce(new Error('offline'));
+    await act(() => result.current.handleSave());
+    expect(mockUpdateMapMutateAsync.mock.calls[1][0].data.dashboard_config.panel).toBe('right');
+    expect(result.current.dashboardEdited).toBe(true);
+    expect(result.current.hasUnsavedChanges).toBe(true);
+
+    mockUpdateMapMutateAsync.mockResolvedValueOnce(original);
+    await act(() => result.current.handleSave());
+    expect(mockUpdateMapMutateAsync.mock.calls[2][0].data.dashboard_config.panel).toBe('right');
+    rerender({ mapData: mapWith([layerA], 'right', [onA]) });
+    expect(result.current.dashboard.panel).toBe('right');
+    expect(result.current.dashboardEdited).toBe(false);
+    expect(result.current.hasUnsavedChanges).toBe(false);
+  });
+
+  it('keeps the second save when the first refetch finishes last', async () => {
+    const original = mapWith([layerA], 'right', [onA]);
+    const bottom = mapWith([layerA], 'bottom', [onA]);
+    const slow = deferred<MapResponse>();
+    const latest = deferred<MapResponse>();
+    const read = vi.fn().mockReturnValueOnce(slow.promise).mockReturnValueOnce(latest.promise);
+    const { result } = renderHook(() => {
+      const detail = useQuery({
+        queryKey: queryKeys.maps.detail('map-1'),
+        queryFn: read,
+        initialData: original,
+        staleTime: Infinity,
+      });
+      return { ...useCombinedBuilder(detail.data), fetching: detail.isFetching };
+    });
+
+    mockUpdateMapMutateAsync.mockResolvedValueOnce(bottom).mockResolvedValueOnce(original);
+    act(() => result.current.handleDashboardChange({ ...result.current.dashboard, panel: 'bottom' }));
+    await act(() => result.current.handleSave());
+    expect(read).toHaveBeenCalledOnce();
+    act(() => result.current.handleDashboardChange({ ...result.current.dashboard, panel: 'right' }));
+    await act(() => result.current.handleSave());
+    expect(mockUpdateMapMutateAsync.mock.calls[1][0].data.dashboard_config.panel).toBe('right');
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => latest.resolve(original));
+    await waitFor(() => expect(result.current.fetching).toBe(false));
+    await act(async () => slow.resolve(bottom));
+    expect(result.current.dashboard.panel).toBe('right');
+    expect(result.current.dashboardEdited).toBe(false);
+    expect(result.current.hasUnsavedChanges).toBe(false);
+  });
+
+  it('shows the normalized dashboard the save returned without waiting for a refetch', async () => {
+    const original = mapWith([layerA], 'right', [onA]);
+    const { result } = renderHook(() => useCombinedBuilder(original));
+    act(() => result.current.handleDashboardChange({ ...result.current.dashboard, panel: 'bottom' }));
+    mockUpdateMapMutateAsync.mockResolvedValueOnce({ id: 'map-1', dashboard_config: null });
+    await act(() => result.current.handleSave());
+    expect(result.current.dashboard.widgets).toEqual([]);
+    expect(result.current.dashboardEdited).toBe(false);
   });
 
   it('keeps an edit made between sending the save and its response', async () => {

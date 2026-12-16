@@ -772,12 +772,12 @@ tests:
     name: "db pool overflow in sustained use"
     input_series:
       - series: "geolens_db_pool_overflow"
-        values: "0 0 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3"
+        values: "0 0 2+0x10 0"
     alert_rule_test:
-      - eval_time: 8m
+      - eval_time: 11m
         alertname: GeoLensDbPoolSaturated
         exp_alerts: []
-      - eval_time: 15m
+      - eval_time: 12m
         alertname: GeoLensDbPoolSaturated
         exp_alerts:
           - exp_labels:
@@ -788,6 +788,57 @@ tests:
                 "The base connection pool has been full and using overflow
                 connections for more than 10 minutes. Consider raising the pool
                 size or investigating slow queries."
+      - eval_time: 13m
+        alertname: GeoLensDbPoolSaturated
+        exp_alerts: []
+
+  - interval: 1m
+    name: "dashboard ratios with no traffic, 0.1/s, then 2/s across a cache upgrade"
+    input_series:
+      - series: 'http_requests_total{status="500"}'
+        values: "0+0x30 6+6x29 240+60x29"
+      - series: 'http_requests_total{status="200"}'
+        values: "0+0x60 60+60x29"
+      - series: 'geolens_tile_cache_hits_total{table_name="roads"}'
+        values: "0+0x30 6+6x29 180+0x29"
+      - series: 'geolens_tile_cache_hits_total{provider="redis"}'
+        values: "0+0x60 60+60x29"
+      - series: 'geolens_tile_cache_misses_total{provider="redis"}'
+        values: "0+0x60 60+60x29"
+    promql_expr_test:
+      - expr: &api_ratio '(sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0)) / (sum(rate(http_requests_total[5m])) > 0)'
+        eval_time: 30m
+        exp_samples: []
+      - expr: &cache_ratio '(sum(rate(geolens_tile_cache_hits_total[30m])) or vector(0)) / (((sum(rate(geolens_tile_cache_hits_total[30m])) or vector(0)) + (sum(rate(geolens_tile_cache_misses_total[30m])) or vector(0))) > 0)'
+        eval_time: 30m
+        exp_samples: []
+      - expr: *api_ratio
+        eval_time: 60m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: *cache_ratio
+        eval_time: 60m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: *api_ratio
+        eval_time: 90m
+        exp_samples: [{labels: "{}", value: 0.5}]
+      - expr: *cache_ratio
+        eval_time: 90m
+        exp_samples: [{labels: "{}", value: 0.5}]
+
+  - interval: 1m
+    name: "dashboard ratios before any errors or cache hits"
+    input_series:
+      - series: 'http_requests_total{status="200"}'
+        values: "0+6x30"
+      - series: 'geolens_tile_cache_misses_total{provider="in_memory"}'
+        values: "0+6x30"
+    promql_expr_test:
+      - expr: *api_ratio
+        eval_time: 30m
+        exp_samples: [{labels: "{}", value: 0}]
+      - expr: *cache_ratio
+        eval_time: 30m
+        exp_samples: [{labels: "{}", value: 0}]
 
   - name: Audit failures alert independently for the database and extensions
     interval: 1m

@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { hashKey, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient, type Query, type QueryCache, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { toFitBounds } from '@/lib/bbox';
@@ -24,7 +24,7 @@ import {
 import { deepEqual } from '@/lib/deep-equal';
 import type { MapBasemapConfig, MapBookmark, MapLayerResponse, MapResponse, MapTerrainConfig, StyleConfig } from '@/types/api';
 import { toastMapWriteFailed, type useAddLayer, type useRemoveLayer } from '@/hooks/use-maps';
-import { adoptMapWriteVersion, captureMapWriteBasis, forgetMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
+import { adoptMapWriteVersion, captureMapWriteBasis, pauseMapWriteVersion, mapWriteVersion, sameMapVersion } from '@/lib/builder/map-write-version';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { useBookmarksDraft } from '@/components/builder/hooks/use-bookmarks-draft';
 import { useLayerMapSync } from '@/components/builder/hooks/use-layer-map-sync';
@@ -110,6 +110,24 @@ function loadedSaveFields(mapData: MapResponse): SavedMapFields {
   };
 }
 
+// Activity disconnects the editor while hidden, but a fetch can still
+// finish and reuse the cached dashboard. Keep its version with the query.
+const trackedCaches = new WeakSet<QueryCache>();
+const fetchedVersions = new WeakMap<Query, number>();
+
+function trackMapReads(cache: QueryCache) {
+  if (trackedCaches.has(cache)) return;
+  trackedCaches.add(cache);
+  cache.subscribe((event) => {
+    // A manual patch such as a sharing change also bumps dataUpdateCount.
+    if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+    if (event.query.queryKey[0] !== queryKeys.maps.detailRoot[0]) return;
+    fetchedVersions.set(event.query, event.query.state.dataUpdateCount);
+  });
+}
+
+const EMPTY_BOOKMARKS: MapBookmark[] = [];
+
 const detailDataVersion = (queryClient: QueryClient, id: string | undefined): number =>
   queryClient.getQueryState(queryKeys.maps.detail(id))?.dataUpdateCount ?? 0;
 
@@ -131,9 +149,12 @@ function withoutPendingRemovals(layers: MapLayerResponse[], pending: Set<string>
   return pending.size === 0 ? layers : pruneEmptyFolderGroups(layers.filter((l) => !pending.has(l.id)));
 }
 
-function saveFieldsDiffer(before: MapResponse | undefined, after: MapResponse): boolean {
+function saveFieldsDiffer(before: MapResponse | undefined, after: MapResponse, dashboardRefreshed: boolean): boolean {
   if (!before) return true;
-  return SAVE_FIELDS.some((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+  return SAVE_FIELDS.some((field) => {
+    if (field === 'dashboard_config' && dashboardRefreshed) return false;
+    return JSON.stringify(before[field]) !== JSON.stringify(after[field]);
+  });
 }
 
 export function useBuilderLayers(
@@ -213,14 +234,19 @@ export function useBuilderLayers(
   };
   // A new object per map visit, so a write that settles after the builder
   // left its map, or left and came back, leaves the draft alone.
-  const visit = useMemo(() => ({ mapId }), [mapId]);
-  const visitRef = useRef(visit);
-  visitRef.current = visit;
-  // Leaving the builder ends the visit too.
-  useEffect(() => {
+  const visit = useMemo(() => ({ mapId, pending: [] as Array<() => void> }), [mapId]);
+  const visitRef = useRef<typeof visit | null>(visit);
+  useLayoutEffect(() => {
     visitRef.current = visit;
-    return () => { visitRef.current = { mapId: undefined }; };
+    return () => { visitRef.current = null; };
   }, [visit]);
+
+  // Only the originating visit can replay a completion after access returns.
+  const visitActive = useCallback(() => visitRef.current === visit, [visit]);
+  const whenActive = useCallback((finish: () => void) => {
+    if (visitActive()) finish();
+    else if (!visitRef.current) visit.pending.push(finish);
+  }, [visit, visitActive]);
   const [cameraUnsaved, setCameraUnsaved] = useState<boolean | null>(null);
   const hasUnsavedChanges = hasUnsavedEdits || cameraUnsaved === true;
   // The camera the current map opened at, until the camera leaves it: its
@@ -266,9 +292,6 @@ export function useBuilderLayers(
     () => toast.warning(t('toasts.dashboardChangedElsewhere'), { id: 'dashboard-changed-elsewhere' }),
     [t],
   );
-  const { dashboard, savedDashboard, setDashboard, beginSave: beginDashboardSave, dashboardEdited } =
-    useDashboardDraft(mapData?.dashboard_config, mapId, mapData?.layers, localLayers, warnDashboardChanged);
-  const savedBookmarks = useMemo(() => mapData?.bookmarks ?? [], [mapData?.bookmarks]);
   const [freshLayerId, setFreshLayerId] = useState<string | null>(null);
   const freshLayerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedLayerBaselineRef = useRef<MapLayerResponse[]>([]);
@@ -278,30 +301,36 @@ export function useBuilderLayers(
   // save succeeded, failed or half-failed.
   const saveFenceRef = useRef(new Map<string, number | null>());
   const queryClient = useQueryClient();
-  // The detail query's data version as of its last fetch, counting a refetch
-  // whose data is unchanged. A manual cache write, such as a sharing change
-  // merging audience fields, bumps the version too but refreshes nothing the
-  // fence waits for, so it doesn't count.
-  const fetchedVersionRef = useRef(new Map<string, number>());
+  const cache = queryClient.getQueryCache();
+  const detailHash = hashKey(queryKeys.maps.detail(mapId));
   const detailVersion = useSyncExternalStore(
-    useCallback(
-      (onChange) =>
-        queryClient.getQueryCache().subscribe((event) => {
-          if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
-          const id = event.query.queryKey[1];
-          if (typeof id !== 'string' || event.query.queryHash !== hashKey(queryKeys.maps.detail(id))) return;
-          fetchedVersionRef.current.set(id, event.query.state.dataUpdateCount);
-          onChange();
-        }),
-      [queryClient],
-    ),
-    () => (mapId ? fetchedVersionRef.current.get(mapId) ?? 0 : 0),
+    useCallback((onChange) => {
+      trackMapReads(cache);
+      return cache.subscribe((event) => {
+        if (event.type === 'updated' && event.query.queryHash === detailHash) onChange();
+      });
+    }, [cache, detailHash]),
+    () => {
+      const query = cache.get(detailHash);
+      return query ? fetchedVersions.get(query) ?? 0 : 0;
+    },
   );
+  const countReads = useCallback(() => detailDataVersion(queryClient, mapId), [queryClient, mapId]);
+  const cachedDetail = useCallback(
+    () => queryClient.getQueryData<MapResponse>(queryKeys.maps.detail(mapId)),
+    [queryClient, mapId],
+  );
+  const readDashboard = useCallback(() => cachedDetail()?.dashboard_config, [cachedDetail]);
+  const readBookmarks = useCallback(() => cachedDetail()?.bookmarks ?? EMPTY_BOOKMARKS, [cachedDetail]);
+  const { dashboard, savedDashboard, setDashboard, beginSave: beginDashboardSave, dashboardEdited } =
+    useDashboardDraft(mapData?.dashboard_config, mapId, mapData?.layers, localLayers, warnDashboardChanged,
+      detailVersion, countReads, readDashboard);
   const { bookmarks, bookmarksEdited, setBookmarks, beginSave: beginBookmarksSave } = useBookmarksDraft(
-    savedBookmarks,
+    mapData?.bookmarks ?? EMPTY_BOOKMARKS,
     mapId,
     detailVersion,
-    () => detailDataVersion(queryClient, mapId),
+    countReads,
+    readBookmarks,
   );
   const saveFenced = useCallback((): boolean => {
     const settled = mapId ? saveFenceRef.current.get(mapId) : undefined;
@@ -377,6 +406,8 @@ export function useBuilderLayers(
     isDeleting,
     deletingCount,
   } = useBulkLayerActions({
+    visitActive,
+    whenActive,
     layersRef,
     setLocalLayers,
     setHasUnsavedChanges,
@@ -494,13 +525,22 @@ export function useBuilderLayers(
 
   // Builder writes name a version only while the builder shows their map.
   const openMapId = mapData?.id;
+  const paused = useRef<{ visit: typeof visit; resume: () => void } | null>(null);
   useEffect(() => {
     if (!openMapId) return;
     if (mapWriteVersion(openMapId) === undefined) {
-      adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at, readAt(queryClient, mapDataRef.current));
+      // A permission retry resumes this draft. A newer read while it was
+      // hidden cannot grant it permission to overwrite another editor's work.
+      if (paused.current?.visit === visit) {
+        paused.current.resume();
+      } else {
+        adoptMapWriteVersion(openMapId, mapDataRef.current?.updated_at, readAt(queryClient, mapDataRef.current));
+      }
     }
-    return () => forgetMapWriteVersion(openMapId);
-  }, [openMapId, queryClient]);
+    return () => {
+      paused.current = { visit, resume: pauseMapWriteVersion(openMapId) };
+    };
+  }, [openMapId, queryClient, visit]);
 
   // Clean up the freshLayerId timeout on unmount.
   useEffect(() => () => {
@@ -510,22 +550,24 @@ export function useBuilderLayers(
   // Sync layers from API when they change (after add/remove mutations)
   const apiLayers = mapData?.layers;
   useEffect(() => {
-    if (!apiLayers || !initializedRef.current || saveFenced()) return;
+    // A completed mutation can be newer than the detail still in cache.
+    // Replaying it owns both the rows and the save baseline on this pass.
+    if (!apiLayers || !initializedRef.current || saveFenced() || visit.pending.length) return;
     const fenceLifted = mapId !== undefined && saveFenceRef.current.delete(mapId);
     if (hasUnsavedChanges && !fenceLifted) return;
     const hydrated = hydrateFolderGroupLayers(apiLayers);
     savedLayerBaselineRef.current = hydrated.layers;
     // A dirty map keeps its edits; only the clean check learns the saved layers.
     if (hasUnsavedChanges) return;
-    // The edits now start from this version, so writes name it. Taken as
-    // given, never compared: a transaction that started first can commit last
-    // with an earlier timestamp. Not when another session changed a field Save
-    // writes: this sync refreshes only the layers, so Save would send the old
-    // value under the new version; keeping the old version gets it refused.
+    // A post-save read also refreshes the clean dashboard. If another
+    // field Save writes changed without being reloaded, keep the old
+    // version so the server refuses a write based on stale values.
+    const dashboardRefreshed = fenceLifted && !dashboardEdited;
     if (
       mapData &&
       !sameMapVersion(mapData.updated_at, adoptedUpdatedAtRef.current) &&
-      (sameMapVersion(mapData.updated_at, mapWriteVersion(mapData.id)) || !saveFieldsDiffer(adoptedDetailRef.current, mapData))
+      (sameMapVersion(mapData.updated_at, mapWriteVersion(mapData.id)) ||
+        !saveFieldsDiffer(adoptedDetailRef.current, mapData, dashboardRefreshed))
     ) {
       adoptedUpdatedAtRef.current = mapData.updated_at;
       adoptedDetailRef.current = mapData;
@@ -540,7 +582,11 @@ export function useBuilderLayers(
       ...hydrated.groupMeta,
       ...((mapData as { group_meta?: Record<string, { expanded: boolean }> } | undefined)?.group_meta ?? {}),
     });
-  }, [apiLayers, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced]);
+  }, [apiLayers, dashboardEdited, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced, visit]);
+
+  useEffect(() => {
+    for (const finish of visit.pending.splice(0)) finish();
+  }, [visit]);
 
   // Compute initial view state only once
   const initialViewState = useMemo(() => {
@@ -788,7 +834,6 @@ export function useBuilderLayers(
     // before the mutation so they disappear with the user action. Deduped
     // sources stay for the next syncFromState to prune by reference count.
     removePerLayerCompanions(mapInstanceRef.current, [layerId]);
-    const issuedIn = visitRef.current;
     const acceptedAtStart = acceptedLayersRef.current;
     pendingRemovalsRef.current.add(layerId);
     // Each removal settles on its own promise: a second mutate() call replaces
@@ -797,7 +842,7 @@ export function useBuilderLayers(
     removeLayerMutation.mutateAsync({ mapId, layerId, ...(basis && { basis }) }).finally(() => {
       pendingRemovalsRef.current.delete(layerId);
     }).then(
-      () => {
+      () => whenActive(() => {
         // Keep a stale savedLayerBaselineRef from blocking a React-Query refetch.
         savedLayerBaselineRef.current = savedLayerBaselineRef.current.filter(
           (l) => l.id !== layerId,
@@ -806,30 +851,29 @@ export function useBuilderLayers(
         // doesn't request removal of a row the server already dropped.
         saveBaselineSyncRef.current?.remove([layerId]);
         toast.success(t('toasts.layerRemoved'));
-      },
+      }),
       (err) => {
-        toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed', mapId);
-        // The builder moved to another map; refetch this one when reopened.
-        if (visitRef.current !== issuedIn) {
-          void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
-          return;
-        }
-        // Rollback: re-insert the failed layer. Not previousLayers wholesale:
-        // a concurrent edit (e.g. handleAddDataset onSuccess landing while the
-        // DELETE was in flight) must survive, or the next save diff would ask
-        // the server to DELETE the just-added layer.
-        const restore = layersStillOnServer(
-          new Set([layerId]), previousLayers, acceptedAtStart, acceptedLayersRef.current, saveBaselineSyncRef.current,
-        );
-        setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
-        // Restore terrain_config if the optimistic delete cleared it and
-        // the user hasn't set terrain since.
-        if (clearedTerrainOnRemove) {
-          setLocalTerrainConfig((current) => (current === clearedTerrain ? previousTerrainConfig : current));
-        }
+        if (!visitActive()) void queryClient.invalidateQueries({ queryKey: queryKeys.maps.detail(mapId) });
+        whenActive(() => {
+          toastMapWriteFailed(err, 'builder:toasts.layerRemoveFailed', mapId);
+          // Rollback: re-insert the failed layer. Not previousLayers wholesale:
+          // a concurrent edit (e.g. handleAddDataset onSuccess landing while the
+          // DELETE was in flight) must survive, or the next save diff would ask
+          // the server to DELETE the just-added layer.
+          const restore = layersStillOnServer(
+            new Set([layerId]), previousLayers, acceptedAtStart, acceptedLayersRef.current,
+            savedLayerBaselineRef.current, saveBaselineSyncRef.current,
+          );
+          setLocalLayers((current) => restoreFailedLayers(current, restore.from, restore.ids, deletedFoldersRef.current));
+          // Restore terrain_config if the optimistic delete cleared it and
+          // the user hasn't set terrain since.
+          if (clearedTerrainOnRemove) {
+            setLocalTerrainConfig((current) => (current === clearedTerrain ? previousTerrainConfig : current));
+          }
+        });
       },
     );
-  }, [mapId, mapInstanceRef, removeLayerMutation, localTerrainConfig, saveBaselineSyncRef, t, queryClient]);
+  }, [mapId, mapInstanceRef, removeLayerMutation, localTerrainConfig, saveBaselineSyncRef, t, queryClient, whenActive, visitActive]);
 
   const handleAddDataset = useCallback(
     (
@@ -845,7 +889,7 @@ export function useBuilderLayers(
       addLayerMutation.mutate(
         { mapId, data: { dataset_id: datasetId, sort_order: 0 } },
         {
-          onSuccess: (createdLayer) => {
+          onSuccess: (createdLayer) => whenActive(() => {
             // Optimistically merge every created layer into localLayers and the
             // saved baseline so it appears immediately even while dirty (the
             // apiLayers sync is gated on !hasUnsavedChanges, so otherwise the
@@ -955,11 +999,11 @@ export function useBuilderLayers(
                 freshLayerTimeoutRef.current = null;
               }, 200);
             }
-          },
+          }),
         },
       );
     },
-    [mapId, addLayerMutation, t, saveBaselineSyncRef],
+    [mapId, addLayerMutation, t, saveBaselineSyncRef, whenActive],
   );
   // Adds the entry intent's dataset once. Depends on mapData so the effect
   // re-evaluates once initializedRef is set.
@@ -1044,7 +1088,7 @@ export function useBuilderLayers(
     addLayerMutation.mutate(
       { mapId, data },
       {
-        onSuccess: (createdLayer) => {
+        onSuccess: (createdLayer) => whenActive(() => {
           // The updater stays pure; the useLayoutEffect mirror syncs layersRef
           // from committed state, the one StrictMode-safe place the ref updates.
           setLocalLayers((prev) => {
@@ -1089,10 +1133,10 @@ export function useBuilderLayers(
             }, 200);
           }
           toast.success(t('toasts.layerDuplicated'));
-        },
+        }),
       },
     );
-  }, [addLayerMutation, mapId, t, saveBaselineSyncRef]);
+  }, [addLayerMutation, mapId, t, saveBaselineSyncRef, whenActive]);
 
   const remapLayerIds = useCallback((ids: ReadonlyMap<string, string>) => {
     setLocalLayers((prev) =>
@@ -1237,14 +1281,20 @@ export function useBuilderLayers(
     requestCleanRecheck();
   }, [bulkToggleVisibility, requestCleanRecheck]);
 
-  // Re-read on every identity change and map instance. MapBuilderPage gives
-  // each map its own BuilderMap, which positions it (saved view or a fit) in a
-  // child effect that runs before this one.
+  // The access gate hides the builder before MapLibre destroys its canvas.
+  // Keep the view on this visit so even Save during canvas startup uses it.
   const currentMapId = mapData?.id ?? null;
-  useEffect(() => {
-    const map = mapInstance ?? mapInstanceRef.current;
-    cameraEntryRef.current = { mapId: currentMapId, camera: readMapCamera(map) };
-  }, [currentMapId, mapInstance, mapInstanceRef]);
+  const pausedCamera = useRef<{ visit: typeof visit; camera: BuilderCamera } | null>(null);
+  useLayoutEffect(() => {
+    const ref = mapInstanceRef;
+    return () => {
+      if (ref.current) pausedCamera.current = { visit, camera: readMapCamera(ref.current) };
+    };
+  }, [visit, mapInstanceRef]);
+  const readCamera = useCallback(() => {
+    const paused = pausedCamera.current;
+    return paused?.visit === visit ? paused.camera : readMapCamera(mapInstanceRef.current);
+  }, [visit, mapInstanceRef]);
 
   // moveend is the canonical camera-settled signal (once per gesture, so no
   // debounce). Read through the reactive mapInstance, since a ref flipping
@@ -1275,6 +1325,24 @@ export function useBuilderLayers(
     map.on('moveend', handleMoveEnd);
     return () => { map.off?.('moveend', handleMoveEnd); };
   }, [currentMapId, mapInstance, mapInstanceRef]);
+
+  // Subscribe before restoring because jumpTo fires moveend synchronously.
+  // Only a fresh visit takes the view positioned by BuilderMap as its entry.
+  useEffect(() => {
+    const paused = pausedCamera.current;
+    if (paused?.visit === visit) {
+      const map = mapInstanceRef.current;
+      if (!map) return;
+      const { center_lng, center_lat, zoom, bearing, pitch } = paused.camera;
+      pausedCamera.current = null;
+      if (center_lng != null && center_lat != null && zoom != null) {
+        map.jumpTo({ center: [center_lng, center_lat], zoom, bearing, pitch });
+      }
+      return;
+    }
+    const map = mapInstance ?? mapInstanceRef.current;
+    cameraEntryRef.current = { mapId: currentMapId, camera: readMapCamera(map) };
+  }, [currentMapId, mapInstance, mapInstanceRef, visit]);
 
   // A save publishes the camera it stored into mapData, and a map switch
   // replaces mapData, so the last sample is judged again against the new one.
@@ -1427,6 +1495,7 @@ export function useBuilderLayers(
     groupMeta,
     ephemeralResult,
     initialViewState,
+    readCamera,
     handleToggleVisibility,
     handleMoveUp,
     handleMoveDown,

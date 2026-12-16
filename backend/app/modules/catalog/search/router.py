@@ -59,7 +59,7 @@ from app.standards.ogc.desktop import desktop_entry_gate
 from app.standards.ogc.errors import BAD_REQUEST_RESPONSE, ERROR_RESPONSES_PUBLIC
 from app.core.geo import extent_to_bbox, rollup_bbox, rollup_bbox_columns, shown_extent
 from app.core.public_urls import get_public_api_url, get_public_app_url
-from app.core.tile_scope import tile_template_query
+from app.core.tile_scope import versioned_raster_tile_template
 from app.modules.catalog.search.schemas import (
     FacetCountResponse,
     OGCCollectionMetadataResponse,
@@ -968,10 +968,8 @@ async def list_collections(
                 }
             )
         else:
-            # Versioned like every rendered template, so a refetching client
-            # stops sharing the unversioned cache entry.
-            raster_tiles_path = f"/raster-tiles/{ds.id}/tiles/{{z}}/{{x}}/{{y}}.png" + (
-                tile_template_query(ds.tile_cache_version, ds.publication_version)
+            raster_tiles_path = versioned_raster_tile_template(
+                ds.id, ds.tile_cache_version, ds.publication_version
             )
             links.append(
                 {

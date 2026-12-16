@@ -154,6 +154,37 @@ before resuming replacements on the new version. An old worker can delete
 an original file that a newer worker has just archived. The standard
 `scripts/upgrade.sh` procedure already stops the worker.
 
+**Open map drafts.** Before the upgrade, ask editors to finish any open map edits. For drafts
+that span the upgrade, reopen the map after all API instances have upgraded
+and check the layers before saving. Older API instances cannot record which
+layers an editor saw. A client that sends only `expected_updated_at` can get
+409 `stale_write` when the server cannot tell whether a missing layer was
+visible. If access changed without a change to the map timestamp, reopening
+the map can still leave that conflict in place.
+
+Review the latest map before retrying. Use a client that sends all layer IDs
+from that read in `expected_layer_ids`, including any you intend to remove.
+To remove only a layer, you can also list its ID in `removed` on
+`PATCH /api/maps/{map_id}/layers`. To clear terrain, send the source dataset
+ID from the latest read in `expected_terrain_dataset_id`.
+
+If you monitor tile cache hits or misses, remove `table_name` filters and
+groupings from custom dashboards and alerts before rollout. The counter names
+stay the same. A query like `sum(rate(geolens_tile_cache_hits_total[30m]))`
+includes both versions. Older samples have no `provider` label. After the
+last API process restarts, wait for the longest query window to pass before
+filtering or grouping by `provider` (`redis` or `in_memory`). For the example
+above, wait 30 minutes. Reimport the [Grafana dashboard](infra/monitoring/grafana-dashboard.json)
+for the new lookup rate panel. The ratio panels show no data when traffic stops.
+
+For table-level diagnostics, temporarily set **Log Level** to `DEBUG` under
+**Admin > Settings > General** and save. On installations that already use
+`ENV_ONLY_CONFIG=true`, set `LOG_LEVEL=DEBUG` and recreate the API containers.
+Look for `tile_cache_lookup` in the API logs, then restore the previous log
+level. The logs sample 1% of lookups with a table name matching
+`[a-z][a-z0-9_]{0,62}`. They omit names starting with an underscore, including
+those generated from dataset titles that start with a digit.
+
 Datasets keep their last three previous versions by default, where earlier
 releases kept one, so the database can grow to about three times a replaced
 dataset's size per dataset. Set **Previous versions kept per dataset** to 1
@@ -824,6 +855,15 @@ of `story_group_grants` turns restricted stories private, and the downgrade of
 `map_show_attribute_table` drops the `show_attribute_table` column from maps.
 
 ## Backups and disaster recovery
+
+Migration 0116 adds pending dataset cleanup and a deployment cache namespace.
+Start the upgraded worker to retry interrupted deletions. Before downgrading
+past 0116, let the worker drain `catalog.dataset_storage_cleanup` or the
+downgrade will discard pending retries. After a manual database restore,
+[rotate the cache namespace](RUNBOOK.md#rotate-the-cache-namespace-after-a-manual-restore)
+before restarting the API and workers. For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage)
+with bundled Postgres, run `scripts/restore.sh --keep-stopped <dump-file>`
+and restore the files before starting either service.
 
 The `backup` service runs by default. The
 [Backups & Restore guide](https://docs.getgeolens.com/guides/admin/backups/)

@@ -216,6 +216,9 @@
     "pmtiles": "PMTiles",
     "kml": "KML",
     "kmz": "KMZ",
+    "downloading": "Download läuft…",
+    "savingFile": "Datei wird gespeichert…",
+    "cancelDownload": "Download abbrechen",
     "duckdbHint": "Mit DuckDB abfragen",
     "failed": "Export fehlgeschlagen"
   },

@@ -20,6 +20,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError, OperationalError, InvalidRequestError
 from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -77,39 +78,53 @@ def _alembic_config_for(database_url: str):
     return config
 
 
-def _make_test_async_engine(test_database_url: str):
-    """Create the async test engine for this worker.
+# Mapper statement caches retain each distinct dialect. The template never
+# serves a test, so its pool carries only the driver's connection setup hooks.
+_test_engine_templates = {}
 
-    xdist workers (PYTEST_XDIST_WORKER != 'master') use NullPool — no idle
-    connections persist between tests, keeping concurrent connection count within
-    max_connections=30 when 16 workers run simultaneously.
 
-    Sequential mode uses the historical (5, 2) QueuePool so request handlers that
-    need multiple concurrent DB connections within a single test still work.
+@pytest.fixture(scope="module", autouse=True)
+def _test_engine_lifetime():
+    yield
+    _test_engine_templates.clear()
 
-    This helper is extracted for direct testability (see test_conftest_pool_sizing.py
-    test_xdist_engine_uses_nullpool / test_sequential_engine_uses_queuepool).
-    """
-    is_xdist = os.environ.get("PYTEST_XDIST_WORKER", "master") != "master"
-    if is_xdist:
-        # Wrap NullPool engine in _RetryingAsyncEngine
-        # so direct engine.connect() / engine.dispose() calls retry on
-        # transient contention. See class docstring above.
-        return _RetryingAsyncEngine(
-            create_async_engine(test_database_url, poolclass=NullPool, echo=False)
-        )
-    pool_size, max_overflow = _derive_test_pool_sizing()
-    # Same wrap for QueuePool sequential branch —
-    # symmetric coverage across both pool types.
-    return _RetryingAsyncEngine(
-        create_async_engine(
-            test_database_url,
-            pool_size=pool_size,
-            max_overflow=max_overflow,
-            pool_timeout=30,
-            echo=False,
+
+def _has_dialect_listeners(dialect):
+    events = dialect.dispatch
+    return any(
+        (
+            events.do_connect,
+            events.do_execute,
+            events.do_execute_no_params,
+            events.do_executemany,
+            events.do_setinputsizes,
+            events.handle_error,
         )
     )
+
+
+def _make_test_async_engine(test_database_url: str):
+    """Give each caller a fresh connection pool and retry listener."""
+    if os.environ.get("PYTEST_XDIST_WORKER", "master") != "master":
+        options = {"poolclass": NullPool}
+    else:
+        pool_size, max_overflow = _derive_test_pool_sizing()
+        options = {
+            "pool_size": pool_size,
+            "max_overflow": max_overflow,
+            "pool_timeout": 30,
+        }
+    key = (create_async_engine, test_database_url, tuple(options.items()))
+    template = _test_engine_templates.get(key)
+    if template is None or _has_dialect_listeners(template.dialect):
+        template = create_async_engine(test_database_url, echo=False, **options)
+        _test_engine_templates.clear()
+        _test_engine_templates[key] = template
+
+    # Disposal keeps engine listeners, and recreating a used pool copies its
+    # listeners. Only the dialect can be shared between clients.
+    engine = sqlalchemy.Engine(template.pool.recreate(), template.dialect, template.url)
+    return _RetryingAsyncEngine(AsyncEngine(engine))
 
 
 def pytest_configure(config):
@@ -807,29 +822,20 @@ def _quote_database_identifier(db_name: str) -> str:
 
 
 def _worker_test_database_name(base_name: str) -> str:
-    """Compose a per-worker, per-session test DB name within PG's 63-char limit.
-
-    Layout: ``{safe_base}_{worker_id}_{8-hex-uuid}``
-
-    The worker_id is read fresh from the ``PYTEST_XDIST_WORKER`` env var so
-    callers (e.g. the regression test) can manipulate the value via
-    ``monkeypatch`` without relying on module-load-time capture. When the
-    env var is unset (sequential pytest, ``-x``, IDE runners), the worker_id
-    defaults to ``"master"`` — this gives the legacy single-session DB its
-    own non-empty namespace token, preventing collisions with concurrent
-    xdist runs against the same Postgres server.
-    """
+    """Give each temporary database its own worker identifier and random suffix."""
     suffix = uuid.uuid4().hex[:8]
     worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
     return f"{_worker_test_database_stem(base_name, worker_id)}_{worker_id}_{suffix}"
 
 
 def _worker_test_database_stem(base_name: str, worker_id: str) -> str:
-    """The base-name part of a generated name, cut to leave room for the suffix."""
-    # Reserve space for `_{worker_id}_{8 hex}` in the 63-char identifier budget.
-    max_base_len = 63 - (len(worker_id) + 8 + 2)
-    safe_base = (base_name or "geolens_test")[:max_base_len].rstrip("_")
-    return safe_base or "geolens"
+    """Keep the entire suffix within PostgreSQL's 63-byte identifier limit."""
+    budget = 63 - len(f"_{worker_id}_00000000".encode())
+    if budget < 1:
+        raise ValueError("Worker identifier leaves no room for a database name")
+    # Truncation can split the last UTF-8 character.
+    prefix = (base_name or "geolens_test").encode()[:budget]
+    return prefix.decode(errors="ignore").rstrip("_") or "geolens"[:budget]
 
 
 def _is_generated_test_database_name(name: str, base_name: str) -> bool:
@@ -939,41 +945,10 @@ def _create_test_db_with_retry(
     sleep_fn=time.sleep,
     backoffs=_CREATE_DB_RETRY_BACKOFFS,
 ) -> None:
-    """DROP + CREATE the per-worker test DB, with retry on transient contention.
+    """Create a fresh database, retrying only transient connection contention.
 
-    Args:
-        make_engine_fn: Zero-arg callable returning a fresh sync SQLAlchemy
-            engine bound to the main DB at AUTOCOMMIT. The caller is
-            responsible for the engine's lifecycle on the first attempt; this
-            helper disposes and recreates the engine on retries so each
-            attempt opens a fresh connection (avoids reusing a connection
-            that was rejected by Postgres).
-        quoted_db_name: Already-quoted-and-escaped identifier (the output of
-            `_quote_database_identifier(db_name)`). Pre-quoting keeps this
-            helper SQL-injection-safe at the call site.
-        sleep_fn: Injected for testability. Production passes `time.sleep`;
-            the regression pin patches this to a no-op so retries do not
-            actually wait.
-        backoffs: Tuple of per-attempt sleep durations (seconds) between
-            failed attempts. Length determines retry budget. The default
-            ``(1.0, 2.0, 4.0)`` waits up to 7s: every worker creates its
-            database as the session starts, so connections refused in that
-            burst get time to free up, and a server that stays saturated
-            still fails setup within seconds.
-
-    Raises:
-        OperationalError: If every attempt raises an OperationalError whose
-            message contains ``"too many clients already"``. Re-raised so
-            setup fails with it instead of running the worker's tests
-            without a database.
-        OperationalError: Re-raised immediately for any other OperationalError
-            (DNS failure, refused connection, authentication, etc.) — the
-            caller decides whether to translate that into a `pytest.skip` or
-            propagate it.
-
-    The helper opens a context-managed connection per attempt and disposes
-    the engine before retrying so the connection pool does not hold any
-    rejected connection past the failure point.
+    A collision or a lost acknowledgement leaves ownership unproven. The
+    caller may tear down the database only after this helper returns.
     """
     last_exc: OperationalError | None = None
     # Budget = 1 initial attempt + len(backoffs) retries.
@@ -982,7 +957,6 @@ def _create_test_db_with_retry(
         engine = make_engine_fn()
         try:
             with engine.connect() as conn:
-                conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_db_name}"))
                 conn.execute(text(f"CREATE DATABASE {quoted_db_name}"))
             return
         except OperationalError as e:
@@ -1359,33 +1333,11 @@ def _invoke_sleep_in_sync_context(sleep_fn, seconds):
 
 
 def _install_dbapi_connect_retry(sync_engine, sleep_fn, backoffs):
-    """Install a ``do_connect`` event handler on ``sync_engine`` that
-    retries the DBAPI connect call on transient contention.
+    """Install and return the retry listener for removal before dialect reuse.
 
-    This intercepts the LOAD-BEARING surface for the post-commit residual
-    that the session-factory wrapper could not close: SQLAlchemy session machinery
-    routes `bind.connect()` through `sync_engine.dialect.connect(*cargs,
-    **cparams)`, which under asyncpg ultimately invokes
-    `asyncpg.connect(...)`. The `do_connect` event fires BEFORE
-    `dialect.connect()` and accepts an Optional[DBAPIConnection] return
-    value — if non-None, SQLAlchemy uses the returned connection
-    instead of calling `dialect.connect()` itself.
-
-    The handler wraps the entire `dialect.connect()` call (which
-    internally drives `asyncpg.connect()` through the
-    `AsyncAdapt_asyncpg_dbapi` shim) in a retry loop. On transient
-    contention exceptions from the `_TRANSIENT_CONTENTION_EXCEPTIONS`
-    tuple, the loop sleeps via the budget and retries up to
-    `1 + len(backoffs)` total attempts. Non-contention `OperationalError`
-    shapes propagate immediately.
-
-    Returns:
-        The registered ``_retry_do_connect`` handler function. The caller
-        (``_RetryingAsyncEngine.__init__``) stores this reference so
-        ``_RetryingAsyncEngine.dispose()`` can ``event.remove(sync_engine,
-        "do_connect", <handler>)`` it on teardown, preventing listener
-        stacking if a future refactor wraps a shared engine multiple
-        times.
+    Sessions can open connections after commit, outside the session factory's
+    retry loop. The dialect hook covers those connections and returns the DBAPI
+    connection directly. Only transient contention consumes the retry budget.
     """
     from sqlalchemy import event
 
@@ -1547,35 +1499,9 @@ class _RetryingAsyncEngine:
             raise last_exc
 
     async def dispose(self):
-        """Retry-protected version of ``underlying.dispose()``.
-
-        `dispose()` is called at `client` fixture teardown
-        (`conftest.py:959` `await test_engine.dispose()`). While dispose
-        does not acquire NEW connections (it releases existing ones),
-        the asyncpg cleanup path can surface transient errors if the
-        worker is racing the connection ceiling at the moment of
-        dispose. Symmetric with `connect()` retry coverage.
-
-        Before delegating to the
-        underlying dispose, remove the `do_connect` event listener
-        registered by `_install_dbapi_connect_retry` in `__init__`.
-        Without removal, a future refactor wrapping the SAME shared
-        sync engine multiple times would stack listeners — every
-        `do_connect` event would fire each registered handler in turn,
-        compounding the retry budget and silently degrading the
-        production-effective retry contract. Removal happens BEFORE
-        the retry loop so the listener is gone even if the underlying
-        dispose retries / exhausts the budget. Guards against
-        ``_do_connect_handler is None`` (install caught) and
-        ``_sync_engine is None`` (test double without sync_engine
-        accessor) so the no-listener path is a clean no-op.
-        """
+        """Remove the retry listener before disposing the client pool."""
         from sqlalchemy import event
 
-        # Remove the do_connect listener exactly once, before
-        # the underlying dispose runs. Idempotent via the None guard:
-        # repeated dispose() calls do not re-attempt removal because
-        # we clear the refs after a successful remove.
         if self._do_connect_handler is not None and self._sync_engine is not None:
             try:
                 event.remove(
@@ -1583,21 +1509,8 @@ class _RetryingAsyncEngine:
                     "do_connect",
                     self._do_connect_handler,
                 )
-            except Exception:
-                # Conservative narrow: if SQLAlchemy refuses the remove
-                # (e.g., already-removed by a sibling dispose, or test
-                # double mutates between install + remove), do not block
-                # the underlying dispose. The latent risk
-                # guarded against is "future refactor wraps a shared
-                # engine multiple times" — which would manifest as
-                # listener-count > 1 on re-install, not as a remove
-                # failure. Caught broadly here BUT immediately reset
-                # to None below so subsequent dispose() calls don't
-                # re-attempt the remove and produce noisy duplicates.
+            except Exception:  # broad: still dispose the pool if listener removal fails
                 pass
-            # Reset refs so repeat-dispose is a clean no-op and the
-            # wrapper does not retain a stale handler reference that
-            # could be mistakenly re-used.
             object.__setattr__(self, "_do_connect_handler", None)
 
         last_exc: BaseException | None = None
@@ -1752,14 +1665,7 @@ def _cluster_init_lock(
 
 @pytest.fixture(autouse=True, scope="session")
 def _test_db_lifecycle():
-    """Create, migrate, and tear down the test database once per session.
-
-    Uses sync SQLAlchemy because CREATE/DROP DATABASE require AUTOCOMMIT
-    isolation which is simpler with the synchronous driver.
-
-    Integration workers require a working database. Offline runs can still
-    execute pure tests when the host is unreachable.
-    """
+    """Share one worker database and yield its base name when setup succeeded."""
     # geolens_admin_username has no default (app/core/config.py) and this
     # fixture seeds the ONE fixture admin user under whatever it resolves to
     # (see _ensure_roles_and_admin below). Roughly 1,160 call sites across the
@@ -1775,15 +1681,37 @@ def _test_db_lifecycle():
         "the fixture-seeded admin user. Check GEOLENS_ADMIN_USERNAME in the "
         "test environment."
     )
+    base_name = settings.postgres_db_test
+    if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
+        _prune_orphaned_test_databases_best_effort(base_name)
+    with _temporary_test_database(base_name, allow_offline=True) as ready:
+        yield base_name if ready else None
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _migration_module_database(request, _test_db_lifecycle):
+    """Keep repeated downgrades from exhausting PostgreSQL's column slots."""
+    from tests.alembic_helpers import run_alembic
+
+    # Dropped columns still count toward the table limit. Match the shared
+    # runner by identity because some modules import it under an alias.
+    if _test_db_lifecycle is None or not any(
+        value is run_alembic for value in vars(request.module).values()
+    ):
+        yield
+        return
+    with _temporary_test_database(_test_db_lifecycle):
+        yield
+
+
+@contextmanager
+def _temporary_test_database(base_name: str, *, allow_offline: bool = False):
+    """Point settings and subprocesses at a fresh, fully migrated database."""
     global _db_unavailable_reason
     original_test_db_name = settings.postgres_db_test
-    db_name = _worker_test_database_name(original_test_db_name)
+    db_name = _worker_test_database_name(base_name)
     settings.postgres_db_test = db_name
-    # Also export the per-worker name via the env var so that ANY in-test
-    # ``Settings()`` rebuild (the tenancy tests call ``_reload_settings()`` to flip
-    # GEOLENS_TENANCY_MODE) re-reads the per-worker suffix instead of reverting to
-    # the bare ``geolens_test`` default. Without this, ``settings.test_database_url``
-    # after a reload points at a non-existent DB -> InvalidCatalogNameError.
+    # Tenancy tests rebuild Settings from the environment during a test.
     _original_pg_db_test_env = os.environ.get("POSTGRES_DB_TEST")
     os.environ["POSTGRES_DB_TEST"] = db_name
     should_drop_db = False
@@ -1792,10 +1720,6 @@ def _test_db_lifecycle():
     try:
         # --- Setup: create test database ---
         quoted_db_name = _quote_database_identifier(db_name)
-
-        # One worker is enough, and spares the server a burst of identical scans.
-        if os.environ.get("PYTEST_XDIST_WORKER", "master") in ("master", "gw0"):
-            _prune_orphaned_test_databases_best_effort(original_test_db_name)
 
         def _open_dev_engine():
             return sqlalchemy.create_engine(
@@ -1806,6 +1730,8 @@ def _test_db_lifecycle():
             _create_test_db_with_retry(_open_dev_engine, quoted_db_name)
             should_drop_db = True
         except OperationalError as e:
+            if not allow_offline:
+                raise
             _check_setup_error(e)
             _db_unavailable_reason = str(e)
             yield
@@ -1877,6 +1803,8 @@ def _test_db_lifecycle():
                 conn.commit()
         except SQLAlchemyError as e:
             test_engine_sync.dispose()
+            if not allow_offline:
+                raise
             _check_setup_error(e)
             # DB is reachable but missing required extensions (for example pgvector).
             # Let DB-light tests run; DB-backed tests will fail when they request DB fixtures.
@@ -1938,9 +1866,14 @@ def _test_db_lifecycle():
         # migration-built schema.) 0008 is idempotent, so enterprise's
         # e002_add_saml_columns remains a no-op-compatible overlap.
 
-        yield
+        yield True
 
     finally:
+        settings.postgres_db_test = original_test_db_name
+        if _original_pg_db_test_env is None:
+            os.environ.pop("POSTGRES_DB_TEST", None)
+        else:
+            os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
         init_lock.close()
         if should_drop_db:
             # --- Teardown: drop the test database ---
@@ -1970,11 +1903,6 @@ def _test_db_lifecycle():
                         ),
                         {"db_name": db_name},
                     )
-                    # 50ms is empirically sufficient for asyncpg-driven
-                    # connection kills on a local PG instance; remote/CI
-                    # deployments may need more, but the next run's
-                    # `DROP DATABASE IF EXISTS` is idempotent so a stale
-                    # connection only delays cleanup, never breaks it.
                     # test-wait: lets killed asyncpg backends exit before the DROP DATABASE below
                     time.sleep(0.05)
                     conn.execute(
@@ -1984,11 +1912,6 @@ def _test_db_lifecycle():
                     )
             finally:
                 teardown_engine.dispose()
-        settings.postgres_db_test = original_test_db_name
-        if _original_pg_db_test_env is None:
-            os.environ.pop("POSTGRES_DB_TEST", None)
-        else:
-            os.environ["POSTGRES_DB_TEST"] = _original_pg_db_test_env
 
 
 _TESTS_DIR = os.path.dirname(os.path.abspath(__file__))

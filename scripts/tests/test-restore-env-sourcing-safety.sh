@@ -67,6 +67,10 @@ SHIM="$WORK/bin"
 mkdir -p "$SHIM"
 cat > "$SHIM/docker" <<'DOCKER'
 #!/bin/sh
+if [ "$1" = "inspect" ]; then
+  echo 'db|running|False'
+  exit 0
+fi
 if [ "$1" = "compose" ]; then
   shift
   # compose() now also emits `--project-directory VALUE` (see
@@ -74,6 +78,7 @@ if [ "$1" = "compose" ]; then
   # whichever order compose() sends them, before checking the subcommand.
   while [ "$1" = "-f" ] || [ "$1" = "--project-directory" ]; do shift 2; done
   case "$1" in
+    ps) echo cid-db; exit 0 ;;
     stop|start) exit 0 ;;
     exec)
       # Test support: opt-in argv logging so

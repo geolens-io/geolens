@@ -113,6 +113,25 @@ def tile_template_query(
     )
 
 
+def raster_tile_template(dataset_id: uuid.UUID | str) -> str:
+    """The unversioned XYZ template for a raster dataset."""
+    return f"/raster-tiles/{dataset_id}/tiles/{{z}}/{{x}}/{{y}}.png"
+
+
+def versioned_raster_tile_template(
+    dataset_id: uuid.UUID | str,
+    tile_cache_version: int | None,
+    publication_version: int | None,
+    signature: dict[str, str | int] | None = None,
+) -> str:
+    """The raster XYZ template with cache versions and optional signature."""
+    params = {
+        **(signature or {}),
+        **tile_template_params(tile_cache_version, publication_version),
+    }
+    return f"{raster_tile_template(dataset_id)}?{urlencode(params)}"
+
+
 def _vector_tile_params(
     tile_cache_version: int | None, publication_version: int | None
 ) -> dict[str, int]:

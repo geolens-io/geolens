@@ -124,6 +124,7 @@
     "published": "Story veröffentlicht",
     "discarded": "Entwurf verworfen",
     "saveFailed": "Der Entwurf konnte nicht gespeichert werden",
+    "publishedReadFailed": "Story veröffentlicht. Der Entwurf konnte nicht aktualisiert werden. Versuchen Sie es erneut, um das automatische Speichern fortzusetzen.",
     "publishFailed": "Die Story konnte nicht veröffentlicht werden",
     "discardFailed": "Der Entwurf konnte nicht verworfen werden",
     "reloadFailed": "Der neueste Entwurf konnte nicht geladen werden",

@@ -470,9 +470,17 @@ UPDATE catalog.datasets SET retention_column = 'seen_at', retention_days = 30,
     retention_table_oid = 'data.features'::regclass::oid, retention_column_attnum = 4,
     retention_column_type = 'date', retention_confirmation_id = gen_random_uuid() WHERE id = 1;
 ALTER TABLE data.features ADD COLUMN seen_at date DEFAULT DATE '2001-01-01';
+CREATE TABLE catalog.cache_generations (name text PRIMARY KEY, generation bigint NOT NULL);
+INSERT INTO catalog.cache_generations VALUES ('deployment', 12345), ('settings', 37);
 EOSQL
 take_dump
 run_restore
+if [ "$RC" = "0" ] && [ "$(value geolens "SELECT generation <> 12345 FROM catalog.cache_generations WHERE name = 'deployment'")" = t ] \
+   && [ "$(value geolens "SELECT generation FROM catalog.cache_generations WHERE name = 'settings'")" = 37 ]; then
+    ok "the restored database has a fresh cache namespace with the saved settings counter"
+else
+    bad "restore reused the old cache namespace or damaged a saved counter"; show_output
+fi
 if [ "$RC" = "0" ] && [ "$(value geolens "SELECT retention_column IS NULL AND retention_days IS NULL
         AND retention_table_oid IS NULL AND retention_column_attnum IS NULL AND retention_column_type IS NULL
         AND retention_confirmation_id IS NULL

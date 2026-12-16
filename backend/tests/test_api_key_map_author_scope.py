@@ -107,6 +107,7 @@ _REFUSED_FIELDS: dict[type, set[str]] = {
         "show_basemap_labels",
         "show_attribute_table",
         "terrain_config",
+        "expected_terrain_dataset_id",
         "dashboard_config",
         "bookmarks",
         "visibility",

@@ -21,7 +21,7 @@ from app.core.identity import Identity
 from app.core.persistent_config import OGC_ITEMS_MAX_PAGE_SIZE
 from app.core.public_urls import get_public_api_url, get_public_app_url
 from app.core.tenancy import is_multi_tenant
-from app.core.tile_scope import tile_template_query, vector_tile_template
+from app.core.tile_scope import vector_tile_template, versioned_raster_tile_template
 from app.core.statement_timeout import (
     bound_anonymous_reads,
     bound_every_read,
@@ -512,13 +512,8 @@ async def get_dataset_collection(
         # APP origin (/raster-tiles/...), which nginx rewrites to the internal
         # tile proxy; the /api origin has no such route, so use public_app_url.
         public_app_url = await get_public_app_url(db, request=request)
-        # Versioned like every rendered template so a
-        # refetching client stops sharing the unversioned cache entry.
-        raster_tiles_path = (
-            f"/raster-tiles/{dataset.id}/tiles/{{z}}/{{x}}/{{y}}.png"
-            + tile_template_query(
-                dataset.tile_cache_version, dataset.publication_version
-            )
+        raster_tiles_path = versioned_raster_tile_template(
+            dataset.id, dataset.tile_cache_version, dataset.publication_version
         )
         links.append(
             OGCLink(

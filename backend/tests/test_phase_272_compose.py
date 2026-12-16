@@ -282,17 +282,25 @@ class TestGap022SharedStagingContract:
             )
 
 
-def test_dev_api_can_run_release_workflow_tests(services):
+def test_dev_api_can_run_repository_tests(services):
     api = services["api"]
     mounts = api["volumes"]
     assert all(mount.split(":")[1] != "/app/scripts" for mount in mounts)
+    assert "./backend/tests:/app/tests:ro" in mounts
+    for path in ("scripts", "tests/load/tasks/search.py"):
+        assert f"./{path}:/app/repo-files/{path}:ro" in mounts
     for path in (
         ".github",
+        ".pre-commit-config.yaml",
+        "backend",
         "Makefile",
+        "scripts/benchmark-shard-capacity.py",
         "scripts/check_prod_compose.py",
+        "scripts/check_suppressed_alerts.py",
         "scripts/check_version_coherence.py",
         "scripts/release_images.py",
         "scripts/release_tag.py",
+        "scripts/showcase-121-state.py",
     ):
         assert f"./{path}:/app/{path}:ro" in mounts
 

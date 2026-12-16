@@ -72,6 +72,7 @@ from app.modules.catalog.maps.service import (
     delete_map,
     discard_map_asset_objects,
     get_dataset_meta,
+    insert_imported_layers,
     duplicate_map,
     get_map,
     get_map_with_layers,
@@ -86,6 +87,7 @@ from app.modules.catalog.maps.service import (
     remove_layer,
 )
 from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps import service_layer_reads
 from app.modules.catalog.maps.service_history import readable_map_history
 from app.modules.catalog.maps.sharing import (
     current_image_fingerprint,
@@ -177,11 +179,13 @@ async def create_map_endpoint(
         record_history=True,
         ip_address=request.client.host if request.client else None,
     )
-    await db.commit()
-    await db.refresh(map_obj)
-    return _build_map_response(
+    response = _build_map_response(
         map_obj, [], created_by_username=user.username, include_notes=True
     )
+    if map_obj.terrain_config:
+        await service_layer_reads.remember_map_write(db, response, user.id)
+    await db.commit()
+    return response
 
 
 # Dual-shape decorator, see POST /maps above.
@@ -317,10 +321,6 @@ async def import_map_style_endpoint(
     if imported.basemap_config is not None:
         map_obj.basemap_config = imported.basemap_config
 
-    imported_layer_ids: list[uuid.UUID] = []
-    for layer in imported.layers:
-        layer_obj = await add_layer(db, map_obj.id, layer, user=user)
-        imported_layer_ids.append(layer_obj.id)
     if imported.terrain_config is not None:
         # Read once the import has been judged for the last time: a DEM the
         # caller can't read is left off the map, not refused.
@@ -328,6 +328,7 @@ async def import_map_style_endpoint(
             db, user, imported.terrain_config, refuse=False
         )
 
+    imported_layer_ids = await insert_imported_layers(db, map_obj.id, imported.layers)
     await audit_emit(
         db,
         AuditEvent(
@@ -359,24 +360,14 @@ async def import_map_style_endpoint(
             "layer_ids": [str(layer_id) for layer_id in imported_layer_ids],
         },
     )
-    await db.commit()
-
-    map_obj, layer_tuples, forked_name, owner_username = await get_map_with_layers(
-        db, map_obj.id
-    )
+    map_obj, layers, forked_name, owner = await get_map_with_layers(db, map_obj.id)
     assert map_obj is not None
-    return MapStyleImportResponse(
-        map=await _visible_map_response(
-            db,
-            map_obj,
-            layer_tuples,
-            user,
-            forked_name,
-            owner_username,
-            include_notes=True,
-        ),
-        summary=imported.summary,
+    response = await _visible_map_response(
+        db, map_obj, layers, user, forked_name, owner, include_notes=True
     )
+    await service_layer_reads.remember_map_write(db, response, user.id)
+    await db.commit()
+    return MapStyleImportResponse(map=response, summary=imported.summary)
 
 
 @router.get(
@@ -392,7 +383,11 @@ async def get_map_endpoint(
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> MapResponse:
-    """Get a single map with its layers."""
+    """Get a single map with its layers.
+
+    For owners and admins, the server remembers which layers it returned
+    at this map timestamp so an older client can omit layers to delete them.
+    """
     map_obj, layer_tuples, forked_name, owner_username = await get_map_with_layers(
         db, map_id
     )
@@ -416,8 +411,9 @@ async def get_map_endpoint(
         include_notes=owner_or_admin,
         roles=roles,
     )
-    if owner_or_admin:
+    if owner_or_admin and user is not None:
         response.groups = await map_groups(db, map_id)
+        await service_layer_reads.remember_layer_read(db, response, user.id)
     return response
 
 
@@ -485,11 +481,13 @@ async def update_map_endpoint(
 ) -> MapResponse:
     """Update a map's metadata and/or replace its layers.
 
-    A ``layers`` list replaces the map's layers: every stored layer the caller
-    can read when the update runs and doesn't name is deleted, so one that
-    became readable after the caller's last read goes too. Layers hidden from
-    the caller are kept. ``PATCH /maps/{map_id}/layers`` with ``removed``
-    deletes only the layers it names.
+    Resending a dataset you can no longer read returns 403. Otherwise
+    ``expected_layer_ids`` rejects a replacement or dashboard edit with 409
+    ``stale_write`` if the readable layers changed. With only
+    ``expected_updated_at``, an ambiguous omission returns 409, including
+    after an unversioned layer edit. Review a fresh read and retry with
+    all its layer IDs, or name the layers to delete in ``removed`` in
+    ``PATCH /maps/{map_id}/layers``. Hidden layers and their widgets are kept.
     """
     map_obj = await get_map(db, map_id)
     if map_obj is None:
@@ -515,6 +513,7 @@ async def update_map_endpoint(
         owner_username,
         include_notes=True,
     )
+    await service_layer_reads.remember_map_write(db, response, user.id)
     await db.commit()
     return response
 
@@ -705,6 +704,7 @@ async def patch_map_layers_endpoint(
         owner_username,
         include_notes=True,
     )
+    await service_layer_reads.remember_map_write(db, response, user.id)
     await db.commit()
     return response
 
@@ -794,8 +794,6 @@ async def duplicate_map_endpoint(
             ip_address=request.client.host if request.client else None,
         ),
     )
-    await db.commit()
-
     layers = await _readable_layers(db, layer_tuples, user)
     base_resp = _build_map_response(
         new_map,
@@ -804,6 +802,8 @@ async def duplicate_map_endpoint(
         created_by_username=owner_username,
         include_notes=True,
     )
+    await service_layer_reads.remember_map_write(db, base_resp, user.id)
+    await db.commit()
     return DuplicateMapResponse(
         **base_resp.model_dump(),
         excluded_layer_count=excluded_count,

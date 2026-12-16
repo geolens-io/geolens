@@ -141,6 +141,23 @@ describe('useBookmarksDraft', () => {
     expect(result.current.bookmarksEdited).toBe(false);
   });
 
+  it('retires a saved edit when the next read arrives before the editor renders again', () => {
+    let reads = 0;
+    const { result, rerender } = renderHook(
+      ({ count }) => useBookmarksDraft(LISTS[1], 'map-1', count, () => reads),
+      { initialProps: { count: reads } },
+    );
+    act(() => result.current.setBookmarks(LISTS[2]));
+    let settle!: (ok: boolean) => void;
+    act(() => { settle = result.current.beginSave(result.current.bookmarks); });
+    act(() => {
+      settle(true);
+      rerender({ count: ++reads });
+    });
+    expect(result.current.bookmarks).toEqual(LISTS[1]);
+    expect(result.current.bookmarksEdited).toBe(false);
+  });
+
   it('keeps the edit a failed save was carrying', () => {
     const saved = stored(LISTS[1]);
     const { result } = renderHook(() => useBookmarksDraft(saved, 'map-1', 0, () => 0));

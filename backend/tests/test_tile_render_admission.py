@@ -637,9 +637,9 @@ async def test_internal_recheck_does_not_count_as_a_second_lookup(
 ):
     client, probe, _ = serving
     path = "/tiles/data.roads/0/0/0.pbf"
-    misses = tile_cache_misses.labels(table_name="roads")
+    misses = tile_cache_misses.labels(provider=kind)
     before = misses._value.get()
-    hits = _hits("roads")
+    hits = _hits(kind)
     async with _provider(kind) as cache:
         monkeypatch.setattr(tiles, "get_tile_cache", lambda: cache)
         monkeypatch.setattr(tiles, "_render_tile", AsyncMock(return_value=b""))
@@ -653,10 +653,10 @@ async def test_internal_recheck_does_not_count_as_a_second_lookup(
             probe.side_effect = populate_during_admission
         assert (await client.get(path)).status_code == 204
         assert misses._value.get() == before + 1
-        assert _hits("roads") == hits
+        assert _hits(kind) == hits
         assert (await client.get(path)).status_code == 204
         assert misses._value.get() == before + 1
-        assert _hits("roads") == hits + 1
+        assert _hits(kind) == hits + 1
 
 
 @pytest.mark.parametrize("prefix", ["", "clusters/"])

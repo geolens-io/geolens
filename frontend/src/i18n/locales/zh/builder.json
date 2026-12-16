@@ -931,6 +931,7 @@
     "layerSyncFailed": "图层同步失败：“{{name}}”",
     "renderModeSwitchFailed": "切换渲染模式失败",
     "exportFailed": "导出地图图像失败",
+    "exportScaled": "已缩小导出的 PNG 地图，以容纳图例和来源信息",
     "exportSuccess": "地图已导出为 PNG",
     "mapNowPublic": "地图现已公开",
     "mapNowPrivate": "地图现已设为私有",

@@ -1,6 +1,8 @@
 import { test, expect, type Page, getAuthToken } from './helpers/session';
 import { isMapUpdateResponse } from './helpers/maps';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 const TEXT_TYPES = ['character', 'text', 'varchar', 'char'];
@@ -221,6 +223,41 @@ test.describe.serial('Map Builder', () => {
   test('loads existing map and canvas is visible', async ({ page }) => {
     await page.goto(`/maps/${mapId}`);
     await waitForBuilder(page);
+  });
+
+  test.describe('tablet PNG downloads', () => {
+    test.use({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 2 });
+
+    test('encodes the map and a 200-layer legend within the canvas limits', async ({ page }) => {
+      await page.route(`**/api/maps/${mapId}`, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const layer = json.layers[0];
+        json.layers = Array.from({ length: 200 }, (_, index) => ({
+          ...layer,
+          id: randomUUID(),
+          display_name: `Layer ${index}`,
+          sort_order: index,
+          visible: true,
+          show_in_legend: true,
+        }));
+        await route.fulfill({ response, json });
+      });
+      await page.goto(`/maps/${mapId}`);
+      await waitForBuilder(page);
+      await page.getByRole('button', { name: /more actions/i }).first().click();
+      const ready = page.waitForEvent('download');
+      await page.getByRole('menuitem', { name: 'Download PNG' }).click();
+      const file = await ready;
+      const png = await readFile(await file.path());
+      expect(png.subarray(1, 4).toString()).toBe('PNG');
+      const width = png.readUInt32BE(16);
+      const height = png.readUInt32BE(20);
+      expect(Math.max(width, height)).toBeLessThanOrEqual(16384);
+      expect(width * height).toBeLessThanOrEqual(4096 ** 2);
+      expect(height).toBeGreaterThan(200 * 22);
+      await expect(page.getByText(/smaller PNG/i)).toBeVisible();
+    });
   });
 
   test('asserts desktop and tablet builder shell states without screenshots', async ({ page }) => {

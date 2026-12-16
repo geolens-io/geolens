@@ -11,7 +11,9 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from tests.repo_paths import repo_root
+
+REPO_ROOT = repo_root(__file__)
 PRE_COMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
 HOOK_ID = "no-agent-tag-markers"
 

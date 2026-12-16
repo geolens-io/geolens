@@ -182,6 +182,23 @@ class Map(Base):
     )
 
 
+class MapLayerRead(Base):
+    """The layers present in every view of this map version by one editor."""
+
+    __tablename__ = "map_layer_reads"
+    __table_args__ = {"schema": "catalog"}
+
+    map_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("catalog.maps.id", ondelete="CASCADE"), primary_key=True
+    )
+    # An identity extension may supply an editor without a local account.
+    editor_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    map_version: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    layer_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)))
+    saw_dem: Mapped[bool] = mapped_column(Boolean)
+    partial: Mapped[bool] = mapped_column(Boolean)
+
+
 class MapLayer(Base):
     __tablename__ = "map_layers"
     __table_args__ = (
