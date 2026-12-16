@@ -9,6 +9,13 @@ and releases use semantic versioning.
 
 ### Added
 
+- An admin can choose whether feature popups load images and videos from other
+  sites at once or only after a click (Admin > Settings > General, "Popup
+  Images and Videos"). By default it asks first, with a button that names the
+  host, on public share links and embeds even for signed-in viewers, and
+  whenever the viewer is signed out; signed-in people in the app see images
+  at once as before. `GET /settings/feature-flags/`
+  gains `popup_media_loading`.
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each

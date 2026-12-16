@@ -1,9 +1,27 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@/test/test-utils';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { ApiError } from '@/api/client';
+import { useAuthStore } from '@/stores/auth-store';
 import { FeaturePopup, type FeatureInfo } from '../FeaturePopup';
+
+const flags = vi.hoisted(() => ({ getFeatureFlags: vi.fn() }));
+vi.mock('@/api/settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/settings')>()),
+  getFeatureFlags: flags.getFeatureFlags,
+}));
+
+function setMode(mode: string | 'fail') {
+  if (mode === 'fail') flags.getFeatureFlags.mockRejectedValue(new Error('down'));
+  else flags.getFeatureFlags.mockResolvedValue({ popup_media_loading: mode });
+}
+
+beforeEach(() => {
+  setMode('always');
+  useAuthStore.setState({ token: null });
+  window.history.pushState({}, '', '/');
+});
 
 // ---------------------------------------------------------------------------
 // rich-text / media rendering tests
@@ -43,7 +61,7 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     expect(screen.getByText(/See/)).toBeInTheDocument();
   });
 
-  it('EASY-11 — image URL value renders a decorative <img> with src and lazy loading', () => {
+  it('EASY-11 — image URL value renders a decorative <img> with src and lazy loading', async () => {
     const features: FeatureInfo[] = [
       makeFeature({
         properties: { photo: 'https://example.com/x.jpg' },
@@ -55,6 +73,7 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     );
     // The popup image is decorative (alt=""), so it is not
     // in the a11y tree and getByRole('img') no longer finds it. Query the DOM.
+    await waitFor(() => expect(container.querySelector('img')).not.toBeNull());
     const img = container.querySelector('img')!;
     expect(img).toHaveAttribute('src', 'https://example.com/x.jpg');
     expect(img).toHaveAttribute('alt', '');
@@ -63,7 +82,7 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/x.jpg');
   });
 
-  it('sends no referrer when loading an image from a feature attribute', () => {
+  it('sends no referrer when loading an image from a feature attribute', async () => {
     render(
       <FeaturePopup
         longitude={0}
@@ -77,10 +96,11 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
         onClose={vi.fn()}
       />,
     );
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
     expect(document.querySelector('img')).toHaveAttribute('referrerpolicy', 'no-referrer');
   });
 
-  it('EASY-11 — video URL value renders a <video controls preload=metadata>', () => {
+  it('EASY-11 — video URL value renders a <video controls preload=metadata>', async () => {
     const features: FeatureInfo[] = [
       makeFeature({
         properties: { clip: 'https://example.com/x.mp4' },
@@ -88,8 +108,8 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
       }),
     ];
     render(<FeaturePopup longitude={0} latitude={0} features={features} onClose={vi.fn()} />);
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
     const video = document.querySelector('video');
-    expect(video).not.toBeNull();
     expect(video!.hasAttribute('controls')).toBe(true);
     expect(video).toHaveAttribute('preload', 'metadata');
   });
@@ -859,5 +879,186 @@ describe('FeaturePopup focus restore', () => {
     expect(document.activeElement).toBe(elsewhere);
     ownMap.remove();
     elsewhere.remove();
+  });
+});
+
+
+describe('FeaturePopup: click to load media from other sites', () => {
+  const photo = 'https://cdn.example.org/x.jpg';
+  const clip = 'https://cdn.example.org/x.mp4';
+
+  function renderPopup(url: string) {
+    return render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[makeFeature({ properties: { media: url }, visibleFields: ['media'] })]}
+        onClose={vi.fn()}
+      />,
+    );
+  }
+
+  // The property row is also a button (copy on click); the ask control is the <button>.
+  const askButtons = (name: RegExp) =>
+    screen.queryAllByRole('button', { name }).filter((el) => el.tagName === 'BUTTON');
+  const askButton = async (name: RegExp) => {
+    await waitFor(() => expect(askButtons(name)).toHaveLength(1));
+    return askButtons(name)[0];
+  };
+
+  // Loading the flags also asks, so wait for the setting to settle first;
+  // otherwise a rule that should load media could pass unnoticed.
+  async function expectAsk(name: RegExp) {
+    await waitFor(() => expect(flags.getFeatureFlags).toHaveBeenCalled());
+    await act(async () => {
+      await flags.getFeatureFlags.mock.results.at(-1)?.value.catch(() => {});
+    });
+    await askButton(name);
+    expect(document.querySelector('img')).toBeNull();
+    expect(document.querySelector('video')).toBeNull();
+  }
+
+  it('always mode loads at once', async () => {
+    setMode('always');
+    renderPopup(photo);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+    expect(askButtons(/load image/i)).toHaveLength(0);
+  });
+
+  it('ask mode names the host and loads one item on click', async () => {
+    setMode('ask');
+    useAuthStore.setState({ token: 'jwt' });
+    renderPopup(photo);
+    await expectAsk(/load image from cdn\.example\.org/i);
+    await userEvent.click(await askButton(/load image from cdn\.example\.org/i));
+    expect(document.querySelector('img')).toHaveAttribute('src', photo);
+    expect(document.querySelector('img')).toHaveAttribute('referrerpolicy', 'no-referrer');
+  });
+
+  it('ask mode covers videos too', async () => {
+    setMode('ask');
+    renderPopup(clip);
+    await expectAsk(/load video from cdn\.example\.org/i);
+  });
+
+  it('a click does not carry over to a new popup', async () => {
+    setMode('ask');
+    const first = renderPopup(photo);
+    await userEvent.click(await askButton(/load image/i));
+    first.unmount();
+    renderPopup(photo);
+    await expectAsk(/load image from cdn\.example\.org/i);
+  });
+
+  it('auto mode asks signed-out viewers', async () => {
+    setMode('auto');
+    renderPopup(photo);
+    await expectAsk(/load image from/i);
+  });
+
+  it('auto mode loads at once for a signed-in person in the app', async () => {
+    setMode('auto');
+    useAuthStore.setState({ token: 'jwt' });
+    renderPopup(photo);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+  });
+
+  it('auto mode asks a signed-in person on a public share link', async () => {
+    setMode('auto');
+    useAuthStore.setState({ token: 'jwt' });
+    window.history.pushState({}, '', '/m/abc123');
+    renderPopup(photo);
+    await expectAsk(/load image from/i);
+  });
+
+  it('auto mode asks a signed-in person in an embed', async () => {
+    setMode('auto');
+    useAuthStore.setState({ token: 'jwt' });
+    window.history.pushState({}, '', '/stories/s1/embed');
+    renderPopup(photo);
+    await expectAsk(/load image from/i);
+  });
+
+  it('asks when the setting cannot be read', async () => {
+    setMode('fail');
+    useAuthStore.setState({ token: 'jwt' });
+    renderPopup(photo);
+    await expectAsk(/load image from/i);
+  });
+
+  it('asks when the setting holds an unknown value', async () => {
+    setMode('sometimes');
+    useAuthStore.setState({ token: 'jwt' });
+    renderPopup(photo);
+    await expectAsk(/load image from/i);
+  });
+
+  it('loads media from the site\'s own origin without asking, even in ask mode', async () => {
+    setMode('ask');
+    renderPopup(`${window.location.origin}/media/x.jpg`);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+    expect(askButtons(/load image/i)).toHaveLength(0);
+  });
+
+  it('asks for a same-origin API path, which can redirect to another host', async () => {
+    setMode('ask');
+    renderPopup(`${window.location.origin}/api/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/%61pi/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}//api/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/./api/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/x/../api/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/%2Fapi/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/%2fapi/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/x%2F..%2Fapi/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+    cleanup();
+    renderPopup(`${window.location.origin}/API/datasets/x/download/cog?x=.png`);
+    await expectAsk(/load image from/i);
+  });
+
+  it('shows the whole host on the button so a long name cannot hide its domain', async () => {
+    setMode('ask');
+    const host = `cdn.trusted.example.org.${'a'.repeat(60)}.evil.example`;
+    renderPopup(`https://${host}/x.jpg`);
+    const button = await askButton(/load image from/i);
+    expect(button).toHaveTextContent(`Load image from ${host}`);
+    expect(button.className).toContain('whitespace-normal');
+    expect(button.className).toContain('break-all');
+  });
+
+  it('moves focus to the link after loading', async () => {
+    setMode('ask');
+    renderPopup(photo);
+    await userEvent.click(await askButton(/load image/i));
+    expect(screen.getByRole('link', { name: photo })).toHaveFocus();
+  });
+
+  it('activating the button does not copy the row value', async () => {
+    setMode('ask');
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    renderPopup(photo);
+    await userEvent.click(await askButton(/load image/i));
+    expect(writeText).not.toHaveBeenCalled();
+    cleanup();
+    renderPopup(photo);
+    const button = await askButton(/load image/i);
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(writeText).not.toHaveBeenCalled();
+    expect(document.querySelector('img')).not.toBeNull();
   });
 });

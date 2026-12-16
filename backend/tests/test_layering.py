@@ -1348,7 +1348,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/search/query_params.py": 206,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     "backend/app/modules/admin/router_operations.py": 348,
-    "backend/app/modules/settings/router_public.py": 189,
+    "backend/app/modules/settings/router_public.py": 195,
 }
 
 
@@ -1460,7 +1460,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
-    "backend/app/core/persistent_config.py": 1326,
+    "backend/app/core/persistent_config.py": 1338,
     # Backfill pages share model pinning, cancellation and guarded replacement.
     "backend/app/processing/embeddings/backfill.py": 907,
     # Reupload preview, compatibility (a registered table's refusal included),

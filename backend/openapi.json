@@ -11129,6 +11129,16 @@
             "default": false,
             "title": "Restrict Public Visibility",
             "type": "boolean"
+          },
+          "popup_media_loading": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "ask",
+              "always"
+            ],
+            "title": "Popup Media Loading",
+            "type": "string"
           }
         },
         "title": "FeatureFlagsResponse",
