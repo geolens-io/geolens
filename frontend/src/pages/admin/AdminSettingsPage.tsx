@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, Navigate } from 'react-router';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -54,6 +54,7 @@ const TAB_COMPONENTS: Record<TabKey, React.ComponentType<{
   isSaving: boolean;
   settingsUpdatedAt?: number;
   saveFailed?: boolean;
+  saveError?: unknown;
   onDirtyChange?: (dirty: boolean) => void;
 }>> = {
   general: SettingsGeneralTab,
@@ -88,6 +89,13 @@ export function AdminSettingsPage() {
     ? ALL_TAB_KEYS
     : ALL_TAB_KEYS.filter(t => t !== 'appearance');
   const activeTab = (tab && visibleTabs.includes(tab as TabKey) ? tab : null) as TabKey | null;
+
+  // A failed save belongs to the tab that sent it; the next tab mounts fresh,
+  // so its inputs must not show that save's field errors.
+  const resetUpdate = updateMutation.reset;
+  useEffect(() => {
+    resetUpdate();
+  }, [activeTab, resetUpdate]);
 
   if (!activeTab) {
     return <Navigate to="/admin/settings/general" replace />;
@@ -170,6 +178,7 @@ export function AdminSettingsPage() {
           isSaving={updateMutation.isPending}
           settingsUpdatedAt={dataUpdatedAt}
           saveFailed={updateMutation.isError}
+          saveError={updateMutation.error}
           onDirtyChange={handleDirtyChange}
         />
       </div>

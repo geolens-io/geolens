@@ -15730,6 +15730,31 @@ export interface components {
             shared_maps?: {
                 [key: string]: string;
             }[];
+            /**
+             * Errors
+             * @description One entry per failed field on a request validation error (422), at most 50. Absent on the OGC API, STAC and DCAT routes, and on every other error.
+             */
+            errors?: components["schemas"]["ProblemFieldError"][];
+        };
+        /** ProblemFieldError */
+        ProblemFieldError: {
+            /**
+             * Loc
+             * @description Where the problem is: the request part (`body`, `query`, `path`, `header` or `cookie`), then the declared parameter, field names and list indexes. The path stops before any part the schema doesn't name, such as a dictionary key or an unexpected field.
+             */
+            loc: (string | number)[];
+            /**
+             * Type
+             * @description The pydantic error type, such as `missing` or `string_too_short`.
+             */
+            type: string;
+            /**
+             * Ctx
+             * @description The declared limit the value broke, such as `min_length` or `ge`. Empty when the error has none. Never holds the submitted value.
+             */
+            ctx: {
+                [key: string]: number;
+            };
         };
         /** ProviderHealth */
         ProviderHealth: {

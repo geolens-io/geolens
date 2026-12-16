@@ -198,6 +198,21 @@ describe('apiFetch', () => {
     }
   });
 
+  it('keeps the problem body field errors on the ApiError', async () => {
+    const errors = [{ loc: ['body', 'username'], type: 'missing', ctx: {} }];
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({
+        type: 'about:blank',
+        title: 'Validation Error',
+        status: 422,
+        detail: 'body.username: Field required',
+        errors,
+      }, 422),
+    );
+
+    await expect(apiFetch('/test/')).rejects.toMatchObject({ status: 422, fieldErrors: errors });
+  });
+
   it('localizes a FastAPI 422 detail array without exposing raw JSON', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,

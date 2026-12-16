@@ -19,7 +19,7 @@ vi.mock('../UserEditDialog', async () => {
 
 vi.mock('@/hooks/use-admin', () => ({
   useUserList: (...args: unknown[]) => mockUseUserList(...args),
-  useCreateUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
+  useCreateUser: () => ({ mutateAsync: vi.fn(), reset: vi.fn(), error: null, isPending: false }),
   useApproveUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
   useRejectUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
   useDeactivateUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),

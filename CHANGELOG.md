@@ -26,9 +26,19 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- A 422 for an invalid request, or for an invalid value in `PUT
+  /api/settings/`, now has an `errors` list beside `detail` in its problem
+  document. Each entry gives the field's `loc`, the error `type` and any
+  numeric limits in `ctx`, and never the submitted value. The OGC API, STAC and
+  DCAT error bodies don't change, and clients that ignore the new member keep
+  working. `detail` changes only for settings, as described under Security. The
+  Create User form and the AI settings tab mark the fields the server refused.
 
 ### Changed
 
+- Saving or importing a rate limit, the OGC page size or the upload size limit
+  now refuses `true`, `false` and fractions such as `50.5`. Before, they were
+  turned into whole numbers. Values already saved keep working.
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.
@@ -280,6 +290,11 @@ and releases use semantic versioning.
 
 ### Security
 
+- A refused `PUT /api/settings/` value no longer appears in the 422 `detail`.
+  The detail still starts with `Validation error for '<key>': `. After that it
+  gives pydantic's message without the input, the validator's own sentence
+  when that sentence never quotes the value, or `invalid value.`. Permission
+  matrix refusals no longer name the custom role.
 - Database builds now install Debian security updates and use `setpriv` to
   start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
