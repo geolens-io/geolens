@@ -64,12 +64,12 @@ from app.processing.ingest.tasks_common import (
     _bind_task_log_context,
     _current_tenant_schema,
     _finalize_ingest,
-    _install_reupload_table,
     _job_phase_session,
     _write_reupload_catalog,
     cleanup_step,
     task_app,
 )
+from app.processing.ingest.tasks_reupload_install import _install_reupload_table
 from app.processing.ingest.tasks_reupload import (
     RefreshPublicationFenceError,
     _LiveComparison,

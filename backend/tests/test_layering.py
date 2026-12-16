@@ -1425,9 +1425,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # honours, plus settling the archive flags of jobs that owe no follow-up.
     "backend/app/processing/ingest/publish_followups.py": 1477,
     # What every ingest strategy shares: the task app, job lifecycle and phase
-    # sessions, finalization, the reupload table swap and catalog write, and
-    # the manifest fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1501,
+    # sessions, finalization, the reupload catalog write, and the manifest
+    # fields every replacement applies.
+    "backend/app/processing/ingest/tasks_common.py": 1283,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's

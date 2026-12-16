@@ -42,7 +42,7 @@ HAND_QUOTED_ALLOWLIST: dict[str, int] = {
     "app/processing/ingest/metadata_geometry.py": 1,
     "app/processing/ingest/metadata_sql.py": 1,
     "app/processing/ingest/tasks_arcgis.py": 1,
-    "app/processing/ingest/tasks_common.py": 2,
+    "app/processing/ingest/tasks_reupload_install.py": 2,
     "app/processing/ingest/tasks_vector.py": 1,
     "app/processing/tiles/responses.py": 1,
     "app/processing/tiles/service.py": 4,
