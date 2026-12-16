@@ -167,8 +167,9 @@ def test_db_upgrades_packages_and_checks_privilege_drop():
     assert "rm /usr/local/bin/gosu" in db
 
 
+@pytest.mark.parametrize("server", ["18.6-1.pgdg13+2", "18.7-1.pgdg13+5"])
 @pytest.mark.parametrize("mismatch", ["", "native", "scripts"])
-def test_db_upgrade_keeps_postgis_pair_at_base_version(tmp_path, mismatch):
+def test_db_upgrade_keeps_postgis_pair_at_base_version(tmp_path, mismatch, server):
     dockerfile = (REPO_ROOT / "db/Dockerfile").read_text().replace("\\\n", "")
     layer = next(
         line[4:]
@@ -196,12 +197,23 @@ case "${0##*/}" in
     read -r installed <installed || exit 1
     case "$installed" in *postgresql-18-pgvector*) ;; *) exit 1 ;; esac
     case "$MISMATCH:$*" in
+      *:*postgresql-18) echo "$SERVER_VERSION" ;;
       native:*postgis-3|scripts:*postgis-3-scripts) echo 3.7.0 ;;
       *) echo "$POSTGIS_VERSION" ;;
     esac ;;
 esac
 """)
         command.chmod(0o755)
+    # Only the upstream part of a Debian version matters for these fixtures.
+    dpkg = tmp_path / "dpkg"
+    dpkg.write_text(f"""#!{sys.executable}
+import sys
+flag, left, op, right = sys.argv[1:]
+assert flag == "--compare-versions" and op == "ge"
+def key(version): return tuple(map(int, version.split("-")[0].split(".")))
+sys.exit(key(left) < key(right))
+""")
+    dpkg.chmod(0o755)
     result = subprocess.run(
         ["/bin/sh", "-c", layer],
         cwd=tmp_path,
@@ -211,11 +223,12 @@ esac
             "POSTGIS_MAJOR": "3",
             "POSTGIS_VERSION": "3.6.4+dfsg-2.pgdg13+1",
             "MISMATCH": mismatch,
+            "SERVER_VERSION": server,
         },
         text=True,
         capture_output=True,
     )
-    if mismatch:
+    if mismatch or server.startswith("18.6"):
         assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stderr
