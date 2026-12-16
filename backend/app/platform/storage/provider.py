@@ -4,7 +4,7 @@ import builtins
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator, BinaryIO, Protocol
+from typing import AsyncIterator, BinaryIO, Callable, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,7 @@ class StoredObject:
     last_modified: datetime
 
 
+@runtime_checkable
 class StorageProvider(Protocol):
     """Provider-agnostic file storage interface."""
 
@@ -209,9 +210,7 @@ class StorageProvider(Protocol):
 _storage: StorageProvider | None = None
 
 
-def init_storage() -> None:
-    """Initialize the storage provider singleton. Called once at startup."""
-    global _storage
+def _build_configured_provider() -> StorageProvider:
     from app.core.config import reveal, settings
 
     if settings.storage_provider == "s3":
@@ -219,7 +218,7 @@ def init_storage() -> None:
 
         if not settings.s3_bucket:
             raise RuntimeError("storage_provider='s3' but s3_bucket is not configured")
-        _storage = S3StorageProvider(
+        provider = S3StorageProvider(
             bucket=settings.s3_bucket,
             endpoint=settings.s3_endpoint,
             region=settings.s3_region,
@@ -239,7 +238,7 @@ def init_storage() -> None:
         # connection_string takes precedence over account_url+key
         # inside AzureBlobStorageProvider. reveal() here is passed straight
         # to the SDK and never logged.
-        _storage = AzureBlobStorageProvider(
+        provider = AzureBlobStorageProvider(
             container=settings.azure_storage_container,
             connection_string=reveal(settings.azure_storage_connection_string),
             account_url=settings.azure_storage_account_url,
@@ -248,7 +247,60 @@ def init_storage() -> None:
     else:
         from app.platform.storage.local import LocalStorageProvider
 
-        _storage = LocalStorageProvider(base_dir=settings.upload_staging_dir)
+        provider = LocalStorageProvider(base_dir=settings.upload_staging_dir)
+    return provider
+
+
+#: Takes the provider built from settings and returns the one to use: the same
+#: object, a wrapper around it, or a replacement.
+StorageProviderFactory = Callable[[StorageProvider], StorageProvider]
+
+
+def _qualname(factory: object) -> str:
+    # Not repr(): a partial or bound method would print its arguments, which
+    # can include credentials.
+    return getattr(factory, "__qualname__", type(factory).__qualname__)
+
+
+def init_storage() -> None:
+    """Initialize the storage provider singleton. Called once at startup.
+
+    Builds the provider from settings, then lets a registered
+    ``storage_provider_factory`` extension wrap or replace it. A factory that
+    raises, or returns something that isn't a ``StorageProvider``, stops
+    start-up. Callers load extensions first.
+
+    What the factory returns must:
+
+    * implement every provider method itself: the check looks at the class, so
+      a ``__getattr__`` proxy is rejected;
+    * keep the configured bucket or base path and the same object keys, because
+      raster reads (GDAL, TiTiler) build their paths from settings and bypass
+      the provider.
+
+    The server-side copy in staging checks for the S3 or local provider class,
+    so a wrapper takes the general copy path. The artifact cache looks up
+    ``prune_empty_dirs`` on the provider, so a wrapper that doesn't expose it
+    loses directory pruning.
+    """
+    global _storage
+    from app.platform.extensions import get_storage_provider_factory
+
+    provider = _build_configured_provider()
+    factory = get_storage_provider_factory()
+    if factory is not None:
+        try:
+            provider = factory(provider)
+        except Exception as exc:  # broad: an extension factory can raise anything; fail start-up with its name
+            raise RuntimeError(
+                f"storage_provider_factory {_qualname(factory)} failed: {exc}"
+            ) from exc
+        if not isinstance(provider, StorageProvider):
+            raise RuntimeError(
+                f"storage_provider_factory {_qualname(factory)} returned "
+                f"{type(provider).__qualname__}, which is not a StorageProvider"
+            )
+    _storage = provider
 
 
 def get_storage() -> StorageProvider:

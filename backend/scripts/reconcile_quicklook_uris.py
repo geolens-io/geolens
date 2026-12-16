@@ -145,6 +145,7 @@ async def reconcile(
 async def main() -> None:
     from app.core.config import settings
     from app.core.tenancy import is_multi_tenant
+    from app.platform.extensions import load_extensions
     from app.platform.storage import init_storage
 
     if is_multi_tenant():
@@ -161,6 +162,7 @@ async def main() -> None:
     if dry_run:
         print("Running in dry-run mode — no database changes will be committed.")
 
+    load_extensions()
     init_storage()
 
     engine = create_async_engine(settings.database_url, pool_size=2)

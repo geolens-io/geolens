@@ -274,6 +274,7 @@ class TestSingleSlotKeySet:
                 "connectors",
                 "data_serving",
                 "scheduled_refresh_lifecycle",
+                "storage_provider_factory",
             }
         )
         assert SINGLE_SLOT_KEYS == expected, (
