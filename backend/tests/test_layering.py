@@ -1246,7 +1246,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them.
         "backend/app/modules/catalog/maps/service_public.py": 1187,
         # Record assembly keeps one format and asset branch per record type.
-        "backend/app/modules/catalog/search/service_records.py": 649,
+        "backend/app/modules/catalog/search/service_records.py": 651,
         # Embedding resolution (and its connection release), the vector arm and the RRF
         # merge share one semantic-mode decision.
         "backend/app/modules/catalog/search/service_semantic.py": 606,
@@ -1274,7 +1274,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
-        "backend/app/modules/catalog/datasets/domain/service_query.py": 791,
+        "backend/app/modules/catalog/datasets/domain/service_query.py": 793,
         # Delete decides drop or detach for the live relation under its lock.
         "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 545,
         # Chat splits retain tool execution, per-call access and result-serialization
@@ -1406,8 +1406,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # mapping stays here because this module is already reviewed for embed tokens.
     "backend/app/api/main.py": 1298,
     # Map requests and responses share visibility rules. Full saves can name
-    # the readable layers on which the client based its changes.
-    "backend/app/modules/catalog/maps/schemas.py": 1665,
+    # the readable layers on which the client based its changes, and the
+    # creator fields say when an anonymous caller gets null.
+    "backend/app/modules/catalog/maps/schemas.py": 1676,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
@@ -1502,13 +1503,13 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2082,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2097,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
-    "backend/app/processing/analysis/tasks.py": 1442,
+    "backend/app/processing/analysis/tasks.py": 1441,
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
@@ -1516,15 +1517,16 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, the image
     # upload's recheck of its stamp and clearing of a stale legacy sibling, and
-    # the map version layer writes check and return.
-    "backend/app/modules/catalog/maps/router.py": 1445,
+    # the map version layer writes check and return, each passing the caller
+    # whose session decides whether the creator is named.
+    "backend/app/modules/catalog/maps/router.py": 1450,
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
     "backend/app/modules/catalog/features/router.py": 1803,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1500,
+    "backend/app/modules/catalog/search/router.py": 1502,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,

@@ -1130,8 +1130,13 @@ class MapResponse(BaseModel):
         default=None, description="Source map UUID if this is a fork"
     )
     forked_from_name: str | None = None
-    created_by: uuid.UUID | None
-    created_by_username: str | None = None
+    created_by: uuid.UUID | None = Field(
+        description="The creating account's id. Null for an anonymous caller."
+    )
+    created_by_username: str | None = Field(
+        default=None,
+        description="The creating account's name. Null for an anonymous caller.",
+    )
     created_at: datetime
     updated_at: datetime
     layers: list[MapLayerResponse]
@@ -1373,10 +1378,16 @@ class MapSummaryResponse(BaseModel):
         default=False,
         description="True when the map shows you at least one dashboard widget.",
     )
-    created_by_username: str | None = None
+    created_by_username: str | None = Field(
+        default=None,
+        description="The creating account's name. Null for an anonymous caller.",
+    )
     created_at: datetime
     updated_at: datetime
-    created_by: uuid.UUID | None = None
+    created_by: uuid.UUID | None = Field(
+        default=None,
+        description="The creating account's id. Null for an anonymous caller.",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 

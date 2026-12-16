@@ -48,7 +48,10 @@ class OGCRecordProperties(BaseModel):
     keywords: list[str]
     created: datetime | None = None
     updated: datetime | None = None
-    updated_by_display: str | None = None
+    updated_by_display: str | None = Field(
+        default=None,
+        description="The last editing account's name. Null for an anonymous caller.",
+    )
     never_edited: bool = False
     crs: str | None = None
     record_type: str = "vector_dataset"

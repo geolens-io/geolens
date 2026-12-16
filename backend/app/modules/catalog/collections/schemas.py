@@ -46,7 +46,9 @@ class CollectionResponse(BaseModel):
     id: uuid.UUID
     name: str
     description: str | None
-    created_by: uuid.UUID | None
+    created_by: uuid.UUID | None = Field(
+        description="The creating account's id. Null for an anonymous caller."
+    )
     created_at: datetime
     updated_at: datetime
     dataset_count: int

@@ -29,6 +29,17 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Anonymous readers no longer see which accounts created or edited public
+  content. For a caller with no session or API key, `created_by`,
+  `updated_by`, `last_edited_by_display`, `created_by_username` and
+  `updated_by_display` are null on datasets, catalog records, collections,
+  maps (shared links and embeds included) and stories, and
+  `created_by_display` never gives a name (`Restricted user`, or `Unknown` or
+  `System` as before). Lineage sentences that analysis tools write no longer
+  name the account (`..., created on <date>.`), and migration 0119 removes the
+  name from existing ones that still read as generated. Signed-in users and API
+  keys see the fields as before. Contacts, attribution and organizations typed
+  into the metadata are unchanged.
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.

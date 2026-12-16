@@ -48,6 +48,7 @@ from app.modules.catalog.collections.service import (
     update_collection,
 )
 from app.modules.catalog.datasets.domain.helpers import dataset_to_response
+from app.modules.catalog.sources.provenance import shows_account_identity
 from app.modules.catalog.datasets.domain.schemas import DatasetListResponse
 from app.core.dependencies import get_db
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE, FORBIDDEN_RESPONSE
@@ -58,13 +59,15 @@ router = APIRouter(
 
 
 def _collection_to_response(
-    collection, dataset_count: int, extent_data: dict
+    collection, dataset_count: int, extent_data: dict, viewer: Identity | None
 ) -> CollectionResponse:
+    """``created_by`` is null for a viewer who may not see account identity
+    (``shows_account_identity``)."""
     return CollectionResponse(
         id=collection.id,
         name=collection.name,
         description=collection.description,
-        created_by=collection.created_by,
+        created_by=collection.created_by if shows_account_identity(viewer) else None,
         created_at=collection.created_at,
         updated_at=collection.updated_at,
         dataset_count=dataset_count,
@@ -134,6 +137,7 @@ async def create_collection_endpoint(
         collection,
         dataset_count=0,
         extent_data={"extent_bbox": None, "temporal_start": None, "temporal_end": None},
+        viewer=user,
     )
 
 
@@ -194,7 +198,10 @@ async def list_collections_endpoint(
     default_extent = {"extent_bbox": None, "temporal_start": None, "temporal_end": None}
     responses = [
         _collection_to_response(
-            coll, count_map.get(coll.id, 0), extent_map.get(coll.id, default_extent)
+            coll,
+            count_map.get(coll.id, 0),
+            extent_map.get(coll.id, default_extent),
+            user,
         )
         for coll in collections
     ]
@@ -239,6 +246,7 @@ async def get_collection_endpoint(
         collection,
         count_map.get(collection_id, 0),
         extent_map.get(collection_id, default_extent),
+        user,
     )
 
 
@@ -300,6 +308,7 @@ async def update_collection_endpoint(
         collection,
         count_map.get(collection_id, 0),
         extent_map.get(collection_id, default_extent),
+        user,
     )
 
 
@@ -504,6 +513,7 @@ async def get_collection_datasets_endpoint(
             dataset_to_response(
                 d,
                 actors_by_id=actor_map,
+                viewer=user,
                 vrt_extents=vrt_extents,
                 lineage_summary=lineage[d.record_id],
                 # per-row, same reasoning as the plain dataset list.

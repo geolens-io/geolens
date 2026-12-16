@@ -31,6 +31,7 @@ from app.modules.catalog.sources.provenance import (
     UNKNOWN_ACTOR_LABEL,
     derive_last_edited,
     resolve_actor,
+    shows_account_identity,
 )
 from app.core.geo import (
     extent_to_bbox,
@@ -163,6 +164,7 @@ def dataset_to_response(
     derived_from: dict | None = None,
     lineage_summary: str | None = None,
     can_view_provenance: bool = False,
+    viewer: Identity | None = None,
 ) -> DatasetResponse:
     """Convert a Dataset ORM object to a DatasetResponse schema.
 
@@ -171,11 +173,17 @@ def dataset_to_response(
     resolve it via ``can_view_dataset_provenance`` in ``authorization.py``;
     it defaults to False so a forgetful call site redacts rather than leaks.
 
+    ``viewer`` is the requester. With none, the creator and last editor are
+    left out (``shows_account_identity``): their ids and the last editor's
+    name are null and the creator shows as the restricted label. It defaults
+    to None for the same reason as ``can_view_provenance``.
+
     ``vrt_extents`` is the requester's ``visible_vrt_extents``; a VRT it
     leaves out shows no extent (``shown_extent``).
     """
     record = dataset.record
-    actor_map = actors_by_id or {}
+    shows_actors = shows_account_identity(viewer)
+    actor_map = (actors_by_id or {}) if shows_actors else {}
 
     created_user = actor_map.get(record.created_by) if record.created_by else None
     updated_user = actor_map.get(record.updated_by) if record.updated_by else None
@@ -307,11 +315,11 @@ def dataset_to_response(
         ),
         quality_statement=dataset.quality_statement,
         visibility=record.visibility,
-        created_by=record.created_by,
+        created_by=record.created_by if shows_actors else None,
         created_by_display=created_by_display,
         created_at=record.created_at,
         updated_at=record.updated_at,
-        last_edited_by_display=last_edited.display,
+        last_edited_by_display=last_edited.display if shows_actors else None,
         last_edited_at=last_edited.timestamp,
         collections=collections,
         record_status=record.record_status,
@@ -331,7 +339,7 @@ def dataset_to_response(
         theme_category=record.theme_category,
         owner_org=record.owner_org,
         published_at=record.published_at,
-        updated_by=record.updated_by,
+        updated_by=record.updated_by if shows_actors else None,
         record_type=record_type,
         raster=raster_metadata,
         tileset=tileset,

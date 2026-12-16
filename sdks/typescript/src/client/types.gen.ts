@@ -3036,6 +3036,8 @@ export type CollectionResponse = {
     description: string | null;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**
@@ -5149,10 +5151,14 @@ export type DatasetResponse = {
     visibility: string;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**
      * Created By Display
+     *
+     * The creating account's name, or a label in its place: 'Unknown' when none is recorded, 'System' for automation, and 'Restricted user' when the name can't be shown. An anonymous caller never gets a name.
      */
     created_by_display: string;
     /**
@@ -5165,6 +5171,8 @@ export type DatasetResponse = {
     updated_at: string;
     /**
      * Last Edited By Display
+     *
+     * The last editing account's name. Null for an anonymous caller.
      */
     last_edited_by_display?: string | null;
     /**
@@ -5229,6 +5237,8 @@ export type DatasetResponse = {
     published_at?: string | null;
     /**
      * Updated By
+     *
+     * The last editing account's id. Null for an anonymous caller.
      */
     updated_by?: string | null;
     /**
@@ -5909,10 +5919,14 @@ export type DuplicateMapResponse = {
     forked_from_name?: string | null;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**
      * Created By Username
+     *
+     * The creating account's name. Null for an anonymous caller.
      */
     created_by_username?: string | null;
     /**
@@ -9754,10 +9768,14 @@ export type MapResponse = {
     forked_from_name?: string | null;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**
      * Created By Username
+     *
+     * The creating account's name. Null for an anonymous caller.
      */
     created_by_username?: string | null;
     /**
@@ -10030,6 +10048,8 @@ export type MapSummaryResponse = {
     has_dashboard?: boolean;
     /**
      * Created By Username
+     *
+     * The creating account's name. Null for an anonymous caller.
      */
     created_by_username?: string | null;
     /**
@@ -10042,6 +10062,8 @@ export type MapSummaryResponse = {
     updated_at: string;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by?: string | null;
 };
@@ -11066,6 +11088,8 @@ export type OgcRecordProperties = {
     updated?: string | null;
     /**
      * Updated By Display
+     *
+     * The last editing account's name. Null for an anonymous caller.
      */
     updated_by_display?: string | null;
     /**
@@ -15256,6 +15280,8 @@ export type StoryDraftResponse = {
     visibility: StoredStoryVisibility;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**
@@ -15419,6 +15445,8 @@ export type StoryResponse = {
     visibility: StoredStoryVisibility;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**
@@ -15547,6 +15575,8 @@ export type StorySummary = {
     visibility: StoredStoryVisibility;
     /**
      * Created By
+     *
+     * The creating account's id. Null for an anonymous caller.
      */
     created_by: string | null;
     /**

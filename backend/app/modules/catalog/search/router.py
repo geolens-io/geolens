@@ -291,6 +291,7 @@ async def _handle_search(
             preferred_languages=preferred_languages,
             lineage_summary=lineage[d.record_id],
             vrt_extents=vrt_extents,
+            viewer=user,
         )
         for d in datasets
     ]
@@ -1395,6 +1396,7 @@ async def get_collection_item(
         vrt_extents=await visible_vrt_extents(
             db, [record_id] if rec_type == "vrt_dataset" else [], user, user_roles
         ),
+        viewer=user,
     )
     return JSONResponse(
         content=content,

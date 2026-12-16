@@ -98,6 +98,7 @@ async def patch_map_endpoint(
         created_by_username=owner_username,
         include_notes=True,
         stored_images_readable=await _stored_images_readable(db, map_obj, user),
+        viewer=user,
     )
     await service_layer_reads.remember_map_write(db, response, user.id)
     await db.commit()

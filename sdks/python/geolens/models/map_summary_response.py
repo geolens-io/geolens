@@ -35,8 +35,8 @@ class MapSummaryResponse:
         thumbnail_url (None | str | Unset):
         thumbnail_updated_at (datetime.datetime | None | Unset):
         has_dashboard (bool | Unset): True when the map shows you at least one dashboard widget. Default: False.
-        created_by_username (None | str | Unset):
-        created_by (None | Unset | UUID):
+        created_by_username (None | str | Unset): The creating account's name. Null for an anonymous caller.
+        created_by (None | Unset | UUID): The creating account's id. Null for an anonymous caller.
     """
 
     id: UUID

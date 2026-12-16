@@ -5073,6 +5073,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "created_at": {
@@ -8701,9 +8702,11 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "created_by_display": {
+            "description": "The creating account's name, or a label in its place: 'Unknown' when none is recorded, 'System' for automation, and 'Restricted user' when the name can't be shown. An anonymous caller never gets a name.",
             "title": "Created By Display",
             "type": "string"
           },
@@ -8726,6 +8729,7 @@
                 "type": "null"
               }
             ],
+            "description": "The last editing account's name. Null for an anonymous caller.",
             "title": "Last Edited By Display"
           },
           "last_edited_at": {
@@ -8878,6 +8882,7 @@
                 "type": "null"
               }
             ],
+            "description": "The last editing account's id. Null for an anonymous caller.",
             "title": "Updated By"
           },
           "data_revision": {
@@ -10192,6 +10197,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "created_by_username": {
@@ -10203,6 +10209,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's name. Null for an anonymous caller.",
             "title": "Created By Username"
           },
           "created_at": {
@@ -17106,6 +17113,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "created_by_username": {
@@ -17117,6 +17125,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's name. Null for an anonymous caller.",
             "title": "Created By Username"
           },
           "created_at": {
@@ -17613,6 +17622,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's name. Null for an anonymous caller.",
             "title": "Created By Username"
           },
           "created_at": {
@@ -17635,6 +17645,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           }
         },
@@ -19339,6 +19350,7 @@
                 "type": "null"
               }
             ],
+            "description": "The last editing account's name. Null for an anonymous caller.",
             "title": "Updated By Display"
           },
           "never_edited": {
@@ -26605,6 +26617,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "published_at": {
@@ -26869,6 +26882,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "published_at": {
@@ -27104,6 +27118,7 @@
                 "type": "null"
               }
             ],
+            "description": "The creating account's id. Null for an anonymous caller.",
             "title": "Created By"
           },
           "published_at": {
