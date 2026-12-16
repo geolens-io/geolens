@@ -27,9 +27,10 @@ vi.mock('@/components/dataset/hooks/use-dataset', () => ({
         attribute('mag', 'double precision'),
         { ...attribute('stamp', 'bigint', 'epoch_seconds'), semantic_role: 'temporal' },
         { ...attribute('stale', 'bigint', 'epoch_seconds'), semantic_role: 'identifier' },
+        { ...attribute('recoded', 'bigint', 'epoch_seconds'), semantic_role: 'measure' },
         attribute('depth', 'integer', 'metres'),
       ],
-      total: 5,
+      total: 6,
     },
   }),
   useUpdateAttribute: () => ({ mutateAsync, isPending: false }),
@@ -73,5 +74,11 @@ describe('AttributeMetadataTable timestamp picker', () => {
     expect(screen.queryByRole('combobox', { name: /stale/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('epoch_seconds').length).toBeGreaterThan(0);
     expect(screen.getByRole('combobox', { name: /stamp/ })).toHaveValue('epoch_seconds');
+  });
+
+  it('shows Number when the units are a timestamp but the role is not temporal', () => {
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
+
+    expect(screen.getByRole('combobox', { name: /recoded/ })).toHaveValue('');
   });
 });
