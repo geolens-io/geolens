@@ -15,6 +15,7 @@ from starlette.datastructures import Headers
 
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var
+from tests.stale_settlers import isolate_mock_sweep
 
 
 TENANT_A = "00000000-0000-0000-0000-000000000001"
@@ -457,6 +458,7 @@ async def test_cleanup_and_retention_reaper_delete_only_tenant_key(
         side_effect=[*empty_scalars, deleted, survivors, artifact_rows, post_expiry]
     )
 
+    isolate_mock_sweep(monkeypatch)
     with _tenant_mode(monkeypatch, "multi_tenant", TENANT_A):
         await fail_stale_jobs(db)
 

@@ -20,23 +20,15 @@ import pytest
 
 from app.modules.catalog.datasets.domain.service import DependentVrtError
 from app.platform.storage.provider import StoredObject
+from tests.session_doubles import mock_async_session
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-#
-# Every mocked session below overrides ``add`` with a plain MagicMock.
-# ``AsyncSession.add`` is synchronous, so an un-overridden AsyncMock turns
-# delete_dataset's retired-name write (#1443) into an un-awaited coroutine
-# that records nothing and raises a RuntimeWarning at garbage-collection.
-#
-# Each also needs ``execute`` to return a result object, not a
-# coroutine: the acquisition reads the stored extent, and on a bare AsyncMock
-# ``result.first()`` is a coroutine. ``_mock_session()`` defines that shape.
 
 
-def _mock_session() -> AsyncMock:
+def _mock_session() -> MagicMock:
     """An AsyncSession stand-in shaped for delete_dataset's real statements.
 
     ``first()`` returns None, which reads as "this record has no stored
@@ -46,10 +38,8 @@ def _mock_session() -> AsyncMock:
     result = MagicMock()
     result.first = MagicMock(return_value=None)
     result.scalar = MagicMock(return_value=None)
-    session = AsyncMock()
-    session.add = MagicMock()
-    session.delete = AsyncMock()
-    session.execute = AsyncMock(return_value=result)
+    session = mock_async_session()
+    session.execute.return_value = result
     return session
 
 
@@ -112,9 +102,8 @@ class TestDeleteGuard:
         mock_result = MagicMock()
         mock_result.all.return_value = [mock_row]
 
-        mock_session = AsyncMock()
-        mock_session.add = MagicMock()
-        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session = mock_async_session()
+        mock_session.execute.return_value = mock_result
 
         with patch(
             "app.modules.catalog.datasets.domain.service.get_dataset",
@@ -144,10 +133,8 @@ class TestDeleteGuard:
         mock_result = MagicMock()
         mock_result.all.return_value = []
 
-        mock_session = AsyncMock()
-        mock_session.add = MagicMock()
-        mock_session.execute = AsyncMock(return_value=mock_result)
-        mock_session.delete = AsyncMock()
+        mock_session = mock_async_session()
+        mock_session.execute.return_value = mock_result
 
         mock_storage = AsyncMock()
         mock_storage.list = AsyncMock(return_value=[])
@@ -187,9 +174,8 @@ class TestDeleteGuard:
         mock_result = MagicMock()
         mock_result.all.return_value = mock_rows
 
-        mock_session = AsyncMock()
-        mock_session.add = MagicMock()
-        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session = mock_async_session()
+        mock_session.execute.return_value = mock_result
 
         with patch(
             "app.modules.catalog.datasets.domain.service.get_dataset",
@@ -328,9 +314,8 @@ async def test_delete_dataset_fails_closed_without_multi_tenant_context(monkeypa
     mock_dataset = _make_mock_dataset("vector_dataset", "Tenant vector")
     no_dependants = MagicMock()
     no_dependants.all.return_value = []
-    mock_session = AsyncMock()
-    mock_session.add = MagicMock()
-    mock_session.execute = AsyncMock(return_value=no_dependants)
+    mock_session = mock_async_session()
+    mock_session.execute.return_value = no_dependants
 
     token = current_tenant_var.set(None)
     try:
@@ -479,10 +464,8 @@ class TestVrtDeletion:
         mock_storage.iter_object_pages = _pages_of(fake_list)
         mock_storage.delete = AsyncMock()
 
-        mock_session = AsyncMock()
-        mock_session.add = MagicMock()
-        mock_session.execute = AsyncMock(return_value=mock_vrt_result)
-        mock_session.delete = AsyncMock()
+        mock_session = mock_async_session()
+        mock_session.execute.return_value = mock_vrt_result
 
         with patch(
             "app.modules.catalog.datasets.domain.service.get_dataset",
