@@ -74,7 +74,7 @@ describe('StoryNavBar', () => {
     const { unmount } = render(<StoryNavBar {...props} collapsed={false} />);
     const list = screen.getByRole('list');
     expect(list).toHaveClass('overflow-x-auto', '[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]');
-    expect(list).toHaveClass('story-floating-scroll', 'pb-2');
+    expect(list).toHaveClass('story-floating-scroll', 'py-1');
 
     list.scrollLeft = 300;
     fireEvent.scroll(list);
