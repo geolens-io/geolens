@@ -210,12 +210,12 @@ test.describe('story navigation bar', () => {
       return {
         overflowing: el.scrollWidth - el.clientWidth,
         vertical: el.scrollHeight - el.clientHeight,
-        clear: buttons.every((button) => button.top >= top - 0.5 && button.bottom <= bottom + 0.5),
+        clear: buttons.every((button) => button.top >= top + 3 && button.bottom <= bottom - 3),
       };
     });
     expect(strip.overflowing, 'The nine chapter tabs overflow the strip').toBeGreaterThan(0);
     expect(strip.vertical, 'The strip scrolls only sideways').toBeLessThanOrEqual(1);
-    expect(strip.clear, 'The tabs sit inside the strip rather than under its scrollbar').toBe(true);
+    expect(strip.clear, "The tabs keep at least 3px clear of the strip's top and bottom").toBe(true);
 
     const last = nav.getByRole('button', { name: 'Gonville & Caius College' });
     await last.click();
