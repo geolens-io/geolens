@@ -513,12 +513,15 @@ class ManifestMap(_ManifestBaseModel):
             "basemap, bookmarks and its keyed layers' paint, layout, style, labels, "
             "popup, filter, opacity, visible flag and name. `replace` always "
             "does. `keep` never does, and keeps keyed layers the manifest no "
-            "longer lists. `replace_if_unedited` does unless styling it would "
-            "write was edited in GeoLens since the last publish that replaced "
-            "it, and answers info A070 when it keeps it. A view or basemap "
-            "edit counts only when the manifest sends a `view` or "
-            "`basemap_style` that would overwrite it, and a bookmarks edit "
-            "only when it sends `bookmarks`. A kept layer the manifest points "
+            "longer lists. `replace_if_unedited` keeps all of it, with info "
+            "A070, when the layers' styling was edited in GeoLens since the "
+            "last publish that replaced it. Otherwise it applies the layers' "
+            "styling but keeps a view, basemap or bookmarks edited in GeoLens "
+            "since the last publish that wrote them, with info A075 for each, "
+            "until a `replace` publish writes them. A view or basemap edit "
+            "counts only when the manifest sends a `view` or `basemap_style` "
+            "that would overwrite it, and a bookmarks edit only when it sends "
+            "`bookmarks`. A kept layer the manifest points "
             "at another dataset moves to it and keeps its styling when that "
             "fits there: by the datasets' sharing rules, everyone who can "
             "read the new dataset can read the old one, the same geometry "
@@ -548,9 +551,10 @@ class ManifestMap(_ManifestBaseModel):
         description=(
             "A PNG or JPEG data URI, stored as the map's thumbnail once the "
             "map is written, with the thumbnail upload's checks, when the "
-            "manifest's styling is applied. A publish that keeps the styling "
-            "leaves the map's thumbnail as it is unless it moves a layer to "
-            "another dataset, which clears it. One the storage step "
+            "manifest's styling is applied and no view or basemap is kept "
+            "(info A075). Otherwise the map's thumbnail stays as it is unless "
+            "the publish moves a layer to another dataset, which clears it. "
+            "One the storage step "
             "refuses or can't store is warning A072, and the map stays "
             "published."
         ),
@@ -791,12 +795,17 @@ class ManifestMessage(BaseModel):
         default=None,
         description="The map layer key the message is about. Left out otherwise.",
     )
+    part: Literal["view", "basemap", "bookmarks"] | None = Field(
+        default=None,
+        description="The part of the map's styling an A075 kept. Left out otherwise.",
+    )
 
     @model_serializer(mode="wrap")
-    def _leave_out_absent_layer(self, handler: SerializerFunctionWrapHandler):
+    def _leave_out_absent_keys(self, handler: SerializerFunctionWrapHandler):
         data = handler(self)
-        if self.layer is None:
-            data.pop("layer", None)
+        for key in ("layer", "part"):
+            if getattr(self, key) is None:
+                data.pop(key, None)
         return data
 
 
@@ -1057,8 +1066,9 @@ class ManifestMapResult(BaseModel):
     styling: Literal["applied", "kept"] | None = Field(
         default=None,
         description=(
-            "`applied` when the manifest's styling replaced the map's, `kept` "
-            "when the map kept its own. Null for a map in error."
+            "`applied` when the manifest's layer styling replaced the map's, "
+            "even where info A075 names a view, basemap or bookmarks kept; "
+            "`kept` when the map kept its own. Null for a map in error."
         ),
     )
     groups: list[str] = Field(
