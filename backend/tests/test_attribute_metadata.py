@@ -704,6 +704,46 @@ class TestTimestampUnits:
         )
         assert resp.status_code == 422
 
+    async def test_epoch_units_checked_against_the_role_seen_under_the_lock(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        monkeypatch,
+    ):
+        ds, attr = await self._attr(
+            client, admin_auth_header, test_db_session, "pop_2020"
+        )
+        first = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"semantic_role": "temporal"},
+            headers=admin_auth_header,
+        )
+        assert first.status_code == 200
+
+        from app.modules.catalog.features import service as features_service
+
+        real_lock = features_service.lock_catalog_rows_for_write
+
+        async def lock_then_change_role(db, dataset):
+            await real_lock(db, dataset)
+            await db.execute(
+                update(AttributeMetadata)
+                .where(AttributeMetadata.id == uuid.UUID(attr["id"]))
+                .values(semantic_role="measure")
+                .execution_options(synchronize_session=False)
+            )
+
+        monkeypatch.setattr(
+            features_service, "lock_catalog_rows_for_write", lock_then_change_role
+        )
+        resp = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"units": "epoch_seconds"},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 422
+
     async def test_epoch_units_refused_on_a_non_integer_column(
         self,
         client: AsyncClient,

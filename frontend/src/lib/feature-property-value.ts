@@ -1,9 +1,5 @@
 export type EpochUnit = 'seconds' | 'milliseconds';
 
-const EPOCH_UNIT_NAMES: Record<string, EpochUnit> = {
-  epoch_seconds: 'seconds',
-  epoch_milliseconds: 'milliseconds',
-};
 const INTEGER_TYPES = new Set(['smallint', 'integer', 'bigint']);
 /** JavaScript dates stop at 8.64e15 ms either side of 1970. */
 const MAX_DATE_MS = 8.64e15;
@@ -24,7 +20,9 @@ export function epochUnitOf(column: {
 }): EpochUnit | null {
   if (column.semantic_role !== 'temporal' || !column.units) return null;
   if (!isIntegerColumnType(column.type)) return null;
-  return EPOCH_UNIT_NAMES[column.units] ?? null;
+  if (column.units === 'epoch_seconds') return 'seconds';
+  if (column.units === 'epoch_milliseconds') return 'milliseconds';
+  return null;
 }
 
 function formatEpoch(value: unknown, locale: string, unit: EpochUnit): string | null {

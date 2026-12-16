@@ -569,11 +569,14 @@ export function useUpdateAttribute(datasetId: string | undefined) {
   return useMutation({
     mutationFn: ({ attributeId, data }: { attributeId: string; data: AttributeMetadataUpdate }) =>
       updateAttribute(datasetId!, attributeId, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) });
-      // Attribute metadata changes can affect validation warnings.
-      qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) });
-    },
+    // Returned so the mutation stays pending until the refetch lands; the
+    // timestamp picker is disabled meanwhile so saves cannot overlap.
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) }),
+        // Attribute metadata changes can affect validation warnings.
+        qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) }),
+      ]),
   });
 }
 

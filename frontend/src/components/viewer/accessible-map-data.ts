@@ -151,6 +151,7 @@ export function toAccessibleMapFeatures(
   colsOnly = false,
 ): AccessibleMapFeatureResult {
   const unique = new Map<string, AccessibleMapFeature>();
+  const titleOf = new Map<string, () => string | null>();
 
   for (const feature of renderedFeatures) {
     const layer = resolveLayer(feature.layer.id);
@@ -171,15 +172,20 @@ export function toAccessibleMapFeatures(
     }
 
     const layerEpochUnits = epochUnits(layer);
+    if (layer.popup_config?.enabled !== false && layer.popup_config?.expression) {
+      const expression = layer.popup_config.expression;
+      // Formatting builds an Intl.DateTimeFormat per value, so it waits for the capped list.
+      titleOf.set(identity, () =>
+        substitutePopupTemplate(expression, properties, (key, value) => {
+          const unit = layerEpochUnits.get(key);
+          return unit ? formatFeaturePropertyValue(value, i18n.language, '', '', 4, true, unit) : null;
+        }),
+      );
+    }
     unique.set(identity, {
       key: identity,
       layerName,
-      title: layer.popup_config?.enabled !== false && layer.popup_config?.expression
-        ? substitutePopupTemplate(layer.popup_config.expression, properties, (key, value) => {
-          const unit = layerEpochUnits.get(key);
-          return unit ? formatFeaturePropertyValue(value, i18n.language, '', '', 4, true, unit) : null;
-        })
-        : null,
+      title: null,
       clusterCount: clusterCount(properties),
       geometryType: feature.geometry?.type ?? layer.geometry_type ?? 'Unknown',
       bounds,
@@ -201,8 +207,10 @@ export function toAccessibleMapFeatures(
   }
 
   const all = [...unique.values()];
+  const features = all.slice(0, Math.max(0, limit));
+  for (const feature of features) feature.title = titleOf.get(feature.key)?.() ?? null;
   return {
-    features: all.slice(0, Math.max(0, limit)),
+    features,
     total: all.length,
     truncated: all.length > limit,
   };

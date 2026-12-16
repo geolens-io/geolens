@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MapGeoJSONFeature } from 'maplibre-gl';
 import type { SharedLayerResponse } from '@/types/api';
 import { formatMapDataValue, toAccessibleMapFeatures } from '../accessible-map-data';
@@ -74,6 +74,27 @@ describe('toAccessibleMapFeatures', () => {
     expect(result.features[0].title).toBe(`${shown} / 25`);
     expect(formatMapDataValue(ms, 'en', 'T', 'F', false, 'milliseconds')).toBe(shown);
     expect(formatMapDataValue(ms, 'en', 'T', 'F', false)).toBe(String(ms));
+  });
+
+  it('formats timestamp titles only for the items kept under the cap', () => {
+    const layer = makeLayer({
+      column_info: [{ name: 'time', type: 'bigint', semantic_role: 'temporal', units: 'epoch_seconds' }],
+      popup_config: { enabled: true, expression: '{time}', visible_fields: null },
+    });
+    const features = [1, 2, 3, 4, 5].map((id) =>
+      makeFeature({ id, properties: { time: 1_700_000_000 + id } }),
+    );
+    const formatter = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      const result = toAccessibleMapFeatures(features, () => layer, 2);
+
+      expect(result.total).toBe(5);
+      expect(result.features).toHaveLength(2);
+      expect(result.features[0].title).not.toBeNull();
+      expect(formatter).toHaveBeenCalledTimes(2);
+    } finally {
+      formatter.mockRestore();
+    }
   });
 
   it('provides a de-duplicated geometry and public-attribute alternative', () => {

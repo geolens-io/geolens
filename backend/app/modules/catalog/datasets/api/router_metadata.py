@@ -218,19 +218,22 @@ async def update_attribute_endpoint(
     try:
         # exclude_unset, not exclude_none, so an explicit null clears the field
         updates = body.model_dump(exclude_unset=True)
-        if updates.get("units") in EPOCH_UNITS and not epoch_units_apply(
-            attr.data_type,
-            updates.get("semantic_role", attr.semantic_role),
-            updates["units"],
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Timestamp units apply only to integer columns with the temporal role.",
-            )
         if updates:
             # The pair before the attribute row, the order every
             # column DDL holds; attribute-first is an ABBA against them.
             await lock_catalog_rows_for_write(db, dataset)
+            # Re-read under the lock: a role or type change committed while
+            # this request waited decides whether epoch units still apply.
+            await db.refresh(attr)
+            if updates.get("units") in EPOCH_UNITS and not epoch_units_apply(
+                attr.data_type,
+                updates.get("semantic_role", attr.semantic_role),
+                updates["units"],
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Timestamp units apply only to integer columns with the temporal role.",
+                )
             attr = await update_attribute(db, attribute_id, **updates)
             dataset.record.updated_by = user.id
             await audit_emit(

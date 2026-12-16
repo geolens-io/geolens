@@ -104,5 +104,7 @@ describe('epochUnitOf', () => {
     expect(epochUnitOf({ ...base, semantic_role: 'measure' })).toBeNull();
     expect(epochUnitOf({ ...base, units: 'seconds' })).toBeNull();
     expect(epochUnitOf({ ...base, units: null })).toBeNull();
+    expect(epochUnitOf({ ...base, units: 'constructor' })).toBeNull();
+    expect(epochUnitOf({ ...base, units: 'toString' })).toBeNull();
   });
 });

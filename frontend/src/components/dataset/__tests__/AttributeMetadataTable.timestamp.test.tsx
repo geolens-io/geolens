@@ -4,7 +4,11 @@ import { render, screen } from '@/test/test-utils';
 import { AttributeMetadataTable } from '../AttributeMetadataTable';
 
 const mutateAsync = vi.fn().mockResolvedValue({});
-beforeEach(() => mutateAsync.mockClear());
+let mockPending = false;
+beforeEach(() => {
+  mutateAsync.mockClear();
+  mockPending = false;
+});
 const attribute = (field: string, data_type: string, units: string | null = null) => ({
   id: field,
   dataset_id: 'ds-1',
@@ -33,7 +37,7 @@ vi.mock('@/components/dataset/hooks/use-dataset', () => ({
       total: 6,
     },
   }),
-  useUpdateAttribute: () => ({ mutateAsync, isPending: false }),
+  useUpdateAttribute: () => ({ mutateAsync, isPending: mockPending }),
 }));
 
 describe('AttributeMetadataTable timestamp picker', () => {
@@ -80,5 +84,12 @@ describe('AttributeMetadataTable timestamp picker', () => {
     render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
 
     expect(screen.getByRole('combobox', { name: /recoded/ })).toHaveValue('');
+  });
+
+  it('locks the picker while a save and refetch are pending', () => {
+    mockPending = true;
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
+
+    expect(screen.getByRole('combobox', { name: /stamp/ })).toBeDisabled();
   });
 });
