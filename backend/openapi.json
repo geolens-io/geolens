@@ -2172,6 +2172,83 @@
         "title": "ArcgisWebmapImportResponse",
         "type": "object"
       },
+      "ArchiveHoldResponse": {
+        "description": "Where a published job's archive of its original stands.\n\n``held``: kept, with its staged upload, for an operator to review, with\n``reason`` the review reason. ``owed``: the archive is owed and the\nstale-job sweep retries it. ``archived``: this request confirmed the\narchive, so the upload is no longer kept for it. ``released``: an\nadministrator accepted that the original may be lost, with ``reason`` the\nreview reason the job had. ``not_held``: the job holds nothing, as after\na confirmed archive. ``already`` is True when the request found this state\nand wrote nothing.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "held",
+              "owed",
+              "archived",
+              "released",
+              "not_held"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "upload_readable": {
+            "default": false,
+            "description": "On a release: storage could still read the staged upload when it was released, so GeoLens will delete it.",
+            "title": "Upload Readable",
+            "type": "boolean"
+          },
+          "already": {
+            "default": false,
+            "title": "Already",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "ArchiveHoldResponse",
+        "type": "object"
+      },
+      "ArchiveReleaseRequest": {
+        "properties": {
+          "confirm_title": {
+            "description": "Must match the title of the job's dataset to confirm the release",
+            "maxLength": 500,
+            "title": "Confirm Title",
+            "type": "string"
+          },
+          "readable_upload_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `token` of a 409 `upload_readable` answer, to release an upload storage can still read and no retry can archive. It names the readable files as they were then; when any of them changed, the release gets 409 `upload_readable` again with the current files.",
+            "title": "Readable Upload Token"
+          }
+        },
+        "required": [
+          "confirm_title"
+        ],
+        "title": "ArchiveReleaseRequest",
+        "type": "object"
+      },
       "AttributeMetadataListResponse": {
         "properties": {
           "attributes": {
@@ -32794,6 +32871,304 @@
           }
         ],
         "summary": "List all ingest jobs",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/admin/jobs/{job_id}/archive/release": {
+      "post": {
+        "description": "Accept that a held job's original may be lost, and stop keeping its upload.\n\n`confirm_title` must be the dataset's title (400 `title_mismatch`). The\nrequest deletes nothing and changes nothing else about the dataset. Once\nit commits, the stale-job sweep and the retention purge stop keeping the\njob's staged upload and delete it as they would any other job's. Audited\nas `job.archive_release`.\n\nStorage is checked first. A whole archive under the job's key is\nconfirmed instead, answering `archived`. An upload a retry could archive\ngets 409 `original_readable`. Any other upload storage can still read\ngets 409 `upload_readable` with its `locations`, each saying whether the\ncleanup sweeps delete it, and a `token`; send that token back as\n`readable_upload_token` to release it. A token that no longer matches the\nfiles gets 409 `upload_readable` again. A job not held for review answers its\nstate with `already` true, or 409 `archive_owed` while its archive is\nowed. A store or filesystem that can't say whether a file is there gets\n503 `archive_storage_unavailable`; a staging volume that isn't mounted\nlooks empty, so check the mount before releasing an `original_missing`\njob.",
+        "operationId": "release_job_archive_admin_jobs__job_id__archive_release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchiveReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveHoldResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Bad request \u2014 invalid query parameters or payload"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Forbidden \u2014 caller lacks access to this resource"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Conflict \u2014 resource state prevents the operation"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service unavailable \u2014 the database could not serve the request"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ],
+        "summary": "Release the staged upload of a job held for review",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/admin/jobs/{job_id}/archive/retry": {
+      "post": {
+        "description": "Owe the archive of a job held for review again, and try it now.\n\nOnly when the job's row names the archive key and its staged upload, or a\nwhole archive, is there; otherwise the job stays held, unchanged. Answers\nthe job's archive state, with `already` true when nothing changed: a job\nno longer held answers `not_held` or `released`, and one whose archive is\nowed answers `owed`. After the archive runs the job answers `archived`, or\n`owed` when the copy failed; 404 when the job or its dataset went\nmeanwhile. A store that can't answer gets 503\n`archive_storage_unavailable`.",
+        "operationId": "retry_job_archive_admin_jobs__job_id__archive_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveHoldResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Bad request \u2014 invalid query parameters or payload"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Forbidden \u2014 caller lacks access to this resource"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Conflict \u2014 resource state prevents the operation"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service unavailable \u2014 the database could not serve the request"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ],
+        "summary": "Retry the archive of a job held for review",
         "tags": [
           "Admin"
         ]

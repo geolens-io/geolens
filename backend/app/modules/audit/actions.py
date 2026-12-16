@@ -74,6 +74,8 @@ AUDIT_ACTIONS: frozenset[str] = frozenset(
         # User-requested cancel of a pending/running ingest job (imports,
         # refreshes, analysis, embedding backfill). Emitted by the cancel
         # endpoint in platform/jobs/router.py.
+        "job.archive_release",
+        "job.archive_retry",
         "job.cancel",
         "job.cleanup_stale",
         "job.retry",

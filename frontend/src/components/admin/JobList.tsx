@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { startAgainPath } from '@/components/import/start-again';
+import { JobArchiveHold } from './JobArchiveHold';
 import { DataTablePagination } from './DataTablePagination';
 import { SortableColumnHeader, type SortDirection } from './SortableColumnHeader';
 import { DataTableSearch } from './DataTableSearch';
@@ -499,6 +500,7 @@ export function JobList() {
                                   </Link>
                                 </Button>
                               )}
+                              <JobArchiveHold job={job} />
                               {job.user_metadata && (
                                 <div className="mb-2">
                                   <p className="mb-1 text-xs font-medium text-muted-foreground">

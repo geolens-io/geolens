@@ -6,6 +6,8 @@ import {
   listUsers,
   listUserNames,
   listAdminJobs,
+  releaseJobArchive,
+  retryJobArchive,
   listAuditLogs,
   createUser,
   updateUser,
@@ -182,6 +184,36 @@ export function useCancelAdminJob() {
     onError: (err) => {
       logger.error('[useCancelAdminJob]', err);
       toast.error(i18n.t('admin:errors.cancelJobFailed'));
+    },
+  });
+}
+
+/** Retry the archive of a job held for review; the caller reads the outcome from the response. */
+export function useRetryJobArchive() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: string) => retryJobArchive(jobId),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.admin.allJobs });
+    },
+  });
+}
+
+/** Release the staged upload of a job held for review; refusals are shown in the dialog. */
+export function useReleaseJobArchive() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      jobId,
+      confirmTitle,
+      readableUploadToken,
+    }: {
+      jobId: string;
+      confirmTitle: string;
+      readableUploadToken?: string;
+    }) => releaseJobArchive(jobId, confirmTitle, readableUploadToken),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.admin.allJobs });
     },
   });
 }

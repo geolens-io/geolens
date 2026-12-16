@@ -221,6 +221,57 @@
     "reviewState": {
       "awaiting": "等待审核",
       "resolved": "已审核"
+    },
+    "archive": {
+      "held": "原始文件尚未归档，因此 GeoLens 仍保留此作业暂存的上传文件。{{reason}}",
+      "putBack": "如需重试，请将原始文件放回作业记录的位置：先以其他名称复制进去，再重命名到位，这样 GeoLens 不会归档不完整的文件。",
+      "released": "管理员在审核后释放了此作业暂存的上传文件。{{reason}}",
+      "releasedReadable": "管理员在审核后释放了此作业暂存的上传文件，尽管当时存储仍可读取该文件。{{reason}}",
+      "reasons": {
+        "archive_unknown": "GeoLens 无法从作业中判断其归档应放在哪里，因此任何重试都无法归档该上传文件。",
+        "original_missing": "GeoLens 在作业记录的位置既没有找到上传文件，也没有找到归档。",
+        "archive_unverified": "已有归档，但可能不完整。",
+        "other": "无法确认归档。"
+      },
+      "retry": "重试归档",
+      "retrying": "正在重试...",
+      "retryFailed": "无法重试归档。",
+      "retryResult": {
+        "archived": "原始文件已归档。",
+        "owed": "归档复制失败。GeoLens 会自动重试。",
+        "held": "没有任何变化：GeoLens 仍无法从作业记录的位置归档该上传文件。",
+        "released": "此上传文件已被释放。",
+        "not_held": "此作业已不再保留上传文件。"
+      },
+      "releaseOpen": "释放上传文件...",
+      "release": {
+        "title": "释放暂存的上传文件？",
+        "description": "“{{name}}”的原始文件尚未归档。{{reason}} 释放现在不会删除任何内容，也不会更改数据集的其他任何内容。它允许每五分钟运行一次的清理任务从下一次运行起删除此作业暂存的上传文件，并允许保留期清理稍后移除该作业。已归档的内容仍随数据集保留。",
+        "mountCheck": "在释放 GeoLens 未找到上传文件的作业之前，请先确认上传暂存卷已挂载且可读取。未挂载的卷看起来是空的。",
+        "confirmPrompt": "输入数据集名称以确认：",
+        "confirm": "释放上传文件",
+        "releasing": "正在释放...",
+        "readableTitle": "上传文件仍然存在",
+        "readableDescription": "GeoLens 仍可读取“{{name}}”暂存的上传文件，但任何重试都无法归档它。释放后，GeoLens 将不再保留下列文件。如果你可能还需要它们，请先复制。",
+        "readableLocation": "仍可读取的文件：",
+        "readableConfirm": "释放并删除上传文件",
+        "done": "上传文件已释放。",
+        "readable": "上传文件已释放。清理任务会删除其覆盖范围内的文件。",
+        "archived": "已找到并确认归档。未释放任何内容。",
+        "notHeld": "此作业已不再保留上传文件。未释放任何内容。",
+        "deletedByCleanup": "即将进行的清理会删除此文件，且无法恢复。",
+        "keptByCleanup": "清理任务不一定会删除此文件。如果不再需要，请自行删除。"
+      },
+      "errors": {
+        "title_mismatch": "名称与数据集标题不一致。",
+        "original_readable": "上传文件仍可读取。请改为重试归档。",
+        "archive_owed": "归档待完成并会自动重试，因此没有可释放的内容。",
+        "archive_storage_unavailable": "存储无法确认上传文件或归档是否存在。未做任何更改，请稍后再试。",
+        "failed": "无法释放上传文件。",
+        "datasetLoad": "无法加载数据集名称。请关闭此对话框后重试。",
+        "upload_changed": "列出文件后，这些文件已发生变化。请检查列表并重新输入名称。"
+      },
+      "retryTimedOut": "GeoLens 未能及时响应。归档复制可能仍在进行，请几分钟后再查看此作业。"
     }
   },
   "audit": {

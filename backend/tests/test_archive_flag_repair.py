@@ -124,6 +124,18 @@ def _touched(calls, *ids) -> list[str]:
     ]
 
 
+def _before_each_read(monkeypatch, storage, hook) -> None:
+    """Await ``hook(key)`` before each ``exists`` and ``size`` call on ``storage``."""
+    for name in ("exists", "size"):
+        real = getattr(storage, name)
+
+        async def _read(checked, _real=real):
+            await hook(checked)
+            return await _real(checked)
+
+        monkeypatch.setattr(storage, name, _read)
+
+
 async def _adopt_and_run() -> None:
     """One sweep owes a flagged job's archive again, and the next runs it."""
     await run_owed_publish_followups()
@@ -239,7 +251,6 @@ async def test_an_owed_archive_with_no_upload_backs_off_while_the_store_cannot_a
     """An unreadable store decides nothing, and the job waits out the capped delay."""
     job_id, _, record_id, key = await _owing_archive(test_db_session, file_path=None)
     try:
-        real_exists = raster_storage.exists
         outage = [True]
         checks: list[str] = []
 
@@ -247,9 +258,8 @@ async def test_an_owed_archive_with_no_upload_backs_off_while_the_store_cannot_a
             checks.append(checked)
             if outage:
                 raise RuntimeError("the object store timed out")
-            return await real_exists(checked)
 
-        monkeypatch.setattr(raster_storage, "exists", _unreadable)
+        _before_each_read(monkeypatch, raster_storage, _unreadable)
         await run_owed_publish_followups()
         await run_owed_publish_followups()
 
@@ -604,15 +614,13 @@ async def test_a_store_that_cannot_answer_decides_nothing_until_it_can(
         await _set_path(job_id, str(staging / f"{job_id}_roads.gpkg"))
         key = f"originals/{dataset_id}/{job_id}_roads.gpkg"
         await raster_storage.put(key, b"original")
-        real_exists = raster_storage.exists
         outage = [True]
 
         async def _unreadable(checked):
             if outage:
                 raise RuntimeError("the object store timed out")
-            return await real_exists(checked)
 
-        monkeypatch.setattr(raster_storage, "exists", _unreadable)
+        _before_each_read(monkeypatch, raster_storage, _unreadable)
         await run_owed_publish_followups()
 
         metadata = await _stored_metadata(job_id)
@@ -644,14 +652,12 @@ async def test_a_job_the_store_cannot_decide_leaves_room_for_the_others(
         await _set_path(stuck_id, str(staging / f"{stuck_id}_roads.gpkg"))
         await _set_path(ready_id, str(_stage(staging, ready_id)))
         stuck_key = f"originals/{stuck_dataset}/{stuck_id}_roads.gpkg"
-        real_exists = raster_storage.exists
 
         async def _undecided(checked):
             if checked == stuck_key:
                 raise RuntimeError("the object store timed out")
-            return await real_exists(checked)
 
-        monkeypatch.setattr(raster_storage, "exists", _undecided)
+        _before_each_read(monkeypatch, raster_storage, _undecided)
         monkeypatch.setattr(publish_followups, "_SWEEP_BATCH", 1)
 
         async def _ready_reached() -> bool:
@@ -764,13 +770,11 @@ async def test_a_dataset_deleted_while_its_flag_is_decided_owes_nothing(
         await raster_storage.put(
             f"originals/{dataset_id}/{job_id}_roads.gpkg", b"original"
         )
-        real_exists = raster_storage.exists
 
         async def _deleted_meanwhile(checked):
             await _delete_dataset(dataset_id, record_id)
-            return await real_exists(checked)
 
-        monkeypatch.setattr(raster_storage, "exists", _deleted_meanwhile)
+        _before_each_read(monkeypatch, raster_storage, _deleted_meanwhile)
         await run_owed_publish_followups()
 
         metadata = await _stored_metadata(job_id)

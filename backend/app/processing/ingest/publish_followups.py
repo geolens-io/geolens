@@ -20,6 +20,7 @@ is marked for review otherwise.
 
 from __future__ import annotations
 
+import stat
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -105,6 +106,9 @@ _REAPS_STAGED_UPLOAD = "reaps_staged_upload"
 _SUPERSEDED_KEYS = "superseded_keys"
 _SUPERSEDED_COG = SUPERSEDED_COG_ITEM
 _STORAGE_ITEMS = (_ARCHIVE_KEY, _REAPS_STAGED_UPLOAD, _SUPERSEDED_KEYS, _SUPERSEDED_COG)
+# Set beside the archive item when an object under its key may hold part of
+# the upload, so the next attempt writes the archive whatever storage holds.
+_ARCHIVE_REWRITE = "archive_rewrite"
 _CATALOG_CACHE = "catalog_cache"
 _TILE_CACHE = "tile_cache"
 _EMBEDDING = "embedding"
@@ -261,8 +265,25 @@ def _in_staging_dir(path: str) -> bool:
     )
 
 
+def staged_file_size(path: Path) -> int | None:
+    """The size of the regular file at ``path``, or None when there is none; raises when the filesystem can't tell.
+
+    ``Path.is_file()`` reads a directory it may not search, an I/O error or a
+    stale mount as no file, and a file wrongly called missing may be deleted.
+    """
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return info.st_size if stat.S_ISREG(info.st_mode) else None
+
+
 async def _note_archive_failure(
-    job_uuid: uuid.UUID, attempt_id: str, error: str
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    error: str,
+    *,
+    owed_key: str | None = None,
 ) -> None:
     """Flag the job's archive as failed with ``error``; never raises.
 
@@ -270,7 +291,10 @@ async def _note_archive_failure(
     ``attempt_id`` owns the job and the archive-pending mark is still there,
     since another run may have made the archive meanwhile. Edits the stored
     metadata in place, since writing back a copy could restore a record a
-    concurrent claim has cleared.
+    concurrent claim has cleared. With ``owed_key``, for a copy of an upload
+    that changed while it was read, it lands while the record still owes that
+    archive, marks it pending again, and marks the record so the next attempt
+    rewrites the archive.
     """
     import app.core.db as db_module
 
@@ -278,6 +302,16 @@ async def _note_archive_failure(
     flag = func.jsonb_build_object(
         "archive_failed", true(), "archive_error", error[:500]
     )
+    flagged = func.coalesce(stored, text("'{}'::jsonb")).op("||")(flag)
+    ours = stored.has_key(ARCHIVE_PENDING_METADATA_KEY)
+    if owed_key is not None:
+        record = stored[PUBLISH_FOLLOWUPS_FIELD]
+        ours = record[_ARCHIVE_KEY].astext == owed_key
+        pending = func.jsonb_build_object(ARCHIVE_PENDING_METADATA_KEY, true())
+        rewrite = literal([PUBLISH_FOLLOWUPS_FIELD, _ARCHIVE_REWRITE], ARRAY(Text))
+        flagged = func.jsonb_set(
+            flagged.op("||")(pending), rewrite, text("'true'::jsonb")
+        )
     async with cleanup_step("archive outcome", job_id=str(job_uuid)):
         async with db_module.async_session() as session:
             await session.execute(
@@ -285,13 +319,9 @@ async def _note_archive_failure(
                 .where(
                     IngestJob.id == job_uuid,
                     IngestJob.attempt_id == uuid.UUID(attempt_id),
-                    stored.has_key(ARCHIVE_PENDING_METADATA_KEY),
+                    ours,
                 )
-                .values(
-                    user_metadata=func.coalesce(stored, text("'{}'::jsonb")).op("||")(
-                        flag
-                    )
-                )
+                .values(user_metadata=flagged)
                 .execution_options(synchronize_session=False)
             )
             await session.commit()
@@ -348,6 +378,32 @@ async def _lock_owed_archive(
     )
 
 
+class _UploadChanged(Exception):
+    """The upload's size or modification time changed while it was copied; its argument says whether this attempt wrote the copy."""
+
+
+async def _delete_own_copy(
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    dataset_id: uuid.UUID,
+    archive_key: str,
+    *,
+    job_id: str,
+) -> None:
+    """Delete the archive this attempt just wrote, holding the job's row while the archive is still owed; never raises."""
+    import app.core.db as db_module
+    from app.platform.storage import get_storage
+    from app.platform.storage.titiler_url import resolve_current_storage_key
+
+    async with cleanup_step("changed upload's archive", job_id=job_id):
+        async with db_module.async_session() as session:
+            held = await _lock_owed_archive(
+                session, job_uuid, attempt_id, dataset_id, archive_key
+            )
+            if held is not None:
+                await get_storage().delete(resolve_current_storage_key(archive_key))
+
+
 async def _archive_upload(
     job_uuid: uuid.UUID,
     attempt_id: str,
@@ -357,6 +413,7 @@ async def _archive_upload(
     local_copy: str | None = None,
     *,
     failed_before: bool = False,
+    rewrite: bool = False,
 ) -> bool:
     """Whether ``archive_key`` holds the upload's original, archiving it now if not.
 
@@ -369,9 +426,11 @@ async def _archive_upload(
     ``local_copy`` when the caller holds one, and otherwise the way its task
     did, through ``resolve_file_path``, but never a local file outside the
     staging directory. Writes only through ``_lock_owed_archive``, and
-    otherwise leaves the job as it is. Any other failure flags the job's
-    archive as failed; the caller clears the flags when it confirms the
-    archive.
+    otherwise leaves the job as it is. A copy of an upload that changed while
+    it was read is deleted, and the next attempt, with ``rewrite``, writes the
+    archive again whatever is under its key. Any other
+    failure flags the job's archive as failed; the caller clears the flags
+    when it confirms the archive.
     """
     import app.core.db as db_module
     from app.platform.storage import get_storage
@@ -383,7 +442,7 @@ async def _archive_upload(
     downloaded = False
     size: int | None = None
     try:
-        if not failed_before and await get_storage().exists(
+        if not (failed_before or rewrite) and await get_storage().exists(
             resolve_current_storage_key(archive_key)
         ):
             return True
@@ -402,8 +461,9 @@ async def _archive_upload(
                 "The staged upload is outside the upload staging directory.",
             )
             return False
-        size = Path(local).stat().st_size
-        if await _stored_size(archive_key) == size:
+        before = Path(local).stat()
+        size = before.st_size
+        if not rewrite and await _stored_size(archive_key) == size:
             return True
         async with db_module.async_session() as session:
             job = await _lock_owed_archive(
@@ -417,10 +477,29 @@ async def _archive_upload(
                 log_message="Failed to archive re-uploaded file to storage",
                 archive_name=archive_key.rsplit("/", 1)[-1],
             )
-        return archived or await _archived_as(archive_key, size)
+        after = Path(local).stat()
+        if (after.st_size, after.st_mtime_ns) != (size, before.st_mtime_ns):
+            # Still being written, as by a copy back into place. A same-size
+            # copy would pass the next attempt's size check, so it goes.
+            raise _UploadChanged(archived)
+        return archived or (not rewrite and await _archived_as(archive_key, size))
+    except _UploadChanged as changed:
+        structlog.get_logger().warning("staged_upload_changed", job_id=job_id)
+        if changed.args[0]:
+            await _delete_own_copy(
+                job_uuid, attempt_id, dataset_id, archive_key, job_id=job_id
+            )
+        await _note_archive_failure(
+            job_uuid,
+            attempt_id,
+            "The staged upload changed while it was archived.",
+            owed_key=archive_key,
+        )
+        return False
     except Exception as exc:  # broad: an unreadable upload or store keeps the upload
         measured = size is not None
-        if (measured or not failed_before) and await _archived_as(archive_key, size):
+        trusted = not rewrite and (measured or not failed_before)
+        if trusted and await _archived_as(archive_key, size):
             return True
         structlog.get_logger().warning("staged_upload_archive_failed", job_id=job_id)
         await _note_archive_failure(job_uuid, attempt_id, str(exc))
@@ -520,9 +599,11 @@ async def _confirm_archive(job_uuid: uuid.UUID, attempt_id: str) -> bool:
     metadata = IngestJob.user_metadata
     for flag in ("archive_failed", "archive_error", ARCHIVE_PENDING_METADATA_KEY):
         metadata = metadata.op("-")(literal(flag, Text))
-    path = literal([PUBLISH_FOLLOWUPS_FIELD, _ARCHIVE_KEY], ARRAY(Text))
+    for item in (_ARCHIVE_KEY, _ARCHIVE_REWRITE):
+        path = literal([PUBLISH_FOLLOWUPS_FIELD, item], ARRAY(Text))
+        metadata = metadata.op("#-")(path)
     try:
-        await _write_record(job_uuid, attempt_id, metadata.op("#-")(path))
+        await _write_record(job_uuid, attempt_id, metadata)
     except Exception:  # broad: the archive stays owed and a later attempt confirms it
         structlog.get_logger().warning(
             "archive_not_confirmed", job_id=str(job_uuid), exc_info=True
@@ -577,11 +658,9 @@ async def _review_archive_of_no_upload(
     answer leaves the item owed.
     """
     import app.core.db as db_module
-    from app.platform.storage import get_storage
-    from app.platform.storage.titiler_url import resolve_current_storage_key
 
     try:
-        in_place = await get_storage().exists(resolve_current_storage_key(archive_key))
+        in_place = await _stored_size(archive_key) is not None
     except Exception:  # broad: an unreadable store leaves the archive owed
         return False
     if in_place and not failed_before:
@@ -790,6 +869,7 @@ async def _settle_storage_items(
             record[_ARCHIVE_KEY],
             local_copy,
             failed_before=failed_before,
+            rewrite=bool(record.get(_ARCHIVE_REWRITE)),
         )
         and await _confirm_archive(job_uuid, attempt_id)
     ):
@@ -1331,14 +1411,11 @@ async def _review_reason(row, key: str | None) -> str | None:
     With the upload gone, an object there doesn't vouch for an archive that
     failed, since the failed write may have left it truncated.
     """
-    from app.platform.storage import get_storage
-    from app.platform.storage.titiler_url import resolve_current_storage_key
-
     if key is None:
         return "archive_unknown"
-    if Path(row.file_path).is_file():
+    if staged_file_size(Path(row.file_path)) is not None:
         return None
-    if not await get_storage().exists(resolve_current_storage_key(key)):
+    if await _stored_size(key) is None:
         return "original_missing"
     if (row.user_metadata or {}).get("archive_failed") is not None:
         return "archive_unverified"

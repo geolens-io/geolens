@@ -176,6 +176,10 @@ ARCHIVE_PENDING_METADATA_KEY = "archive_pending"
 # Why a row holding an unarchived original can't have its archive owed again.
 # The row keeps its flags, and its upload, for an operator to review.
 ARCHIVE_REVIEW_METADATA_KEY = "archive_review"
+# Set when an administrator released a job's hold, accepting that its
+# original may be lost: the review reason it had, and whether storage could
+# still read the upload then.
+ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"
@@ -274,6 +278,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "collision_warning",
         "archive_failed",
         ARCHIVE_REVIEW_METADATA_KEY,
+        ARCHIVE_RELEASED_METADATA_KEY,
     }
 )
 

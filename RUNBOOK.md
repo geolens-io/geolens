@@ -2870,8 +2870,9 @@ original, so GeoLens holds on to it. The job's metadata carries
 `archive_pending` from the moment the dataset publishes until the archive is
 confirmed, and `archive_failed` with an `archive_error` message once an
 attempt has failed. To see them, open **Admin > Jobs**, find the import job and
-expand its row: the **User Metadata** block lists `archive_failed` and, for a
-job GeoLens has stopped retrying, `archive_review` (below). `archive_pending`
+expand its row: the **User Metadata** block lists `archive_failed`, for a
+job GeoLens has stopped retrying `archive_review` (below), and for a job an
+administrator released `archive_released`. `archive_pending`
 and `archive_error` are internal and not shown there; the query below reads
 them from the database.
 
@@ -2887,7 +2888,57 @@ administrator calls `POST /api/jobs/cleanup/stale/`. The first retry is due
 five minutes after a failed attempt. The delay then doubles (10, 20, 40, 80 and
 160 minutes) until it reaches four hours, and from then on the archive is
 retried every four hours. There is no attempt limit, so an archive that keeps
-failing is retried for as long as the job holds its upload.
+failing is retried for as long as the job holds its upload, including an
+upload that has gone missing: GeoLens never takes a missing file for a lost
+one, so it keeps retrying until the file is back.
+
+An owed archive can't be released, and a release answers `archive_owed`.
+When a job stays owed, check the bucket and the staging mount first: an
+unmounted staging volume or a wrong bucket makes every upload look missing.
+Then put the upload back where `file_path` says, as step 4 under Recovering
+describes, and the next attempt archives it. A job whose upload is gone for
+good stays owed and keeps being retried, and a release answers
+`archive_owed`.
+
+Use the step below only once you have confirmed the upload is gone for good,
+not just unreadable: an unmounted volume or a wrong bucket looks the same
+(see the warning under Recovering). It stops owing the archive and marks the
+job `original_missing`, so the release in the app then applies with all its
+checks. Open `psql` with
+`docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"` and run:
+
+```sql
+\set job '<job-id>'
+BEGIN;
+SELECT id, status, dataset_id, file_path,
+       user_metadata -> 'publish_followups' ->> 'archive_key' AS owed_archive,
+       user_metadata ->> 'archive_review' AS review
+  FROM catalog.ingest_jobs
+ WHERE id = :'job'
+   FOR UPDATE;
+UPDATE catalog.ingest_jobs
+   SET user_metadata = (user_metadata #- '{publish_followups,archive_key}'
+                                      #- '{publish_followups,archive_rewrite}')
+       || jsonb_build_object('archive_failed', true,
+                             'archive_error', 'The staged upload is lost.',
+                             'archive_review', 'original_missing')
+ WHERE id = :'job'
+   AND status = 'complete'
+   AND user_metadata -> 'publish_followups' ? 'archive_key'
+   AND NOT user_metadata ? 'archive_review';
+```
+
+The `SELECT` should show one `complete` job with an `owed_archive` and no
+`review`, and the `UPDATE` should report `UPDATE 1`. Then type `COMMIT;`, or
+`ROLLBACK;` if either differs, and release the job from **Admin > Jobs**.
+
+A copy that runs while the upload is still being written, for example while
+you copy a file back into place, is not taken for the archive: when the
+file's size or modification time changes during the copy, the attempt fails
+with `The staged upload changed while it was archived.`, the copy it wrote
+is deleted, and the next attempt copies the file again, even when that
+delete failed. A copy that starts after a partial file stopped growing
+can't be caught this way, so put files back as described under Recovering.
 
 Each retry first compares any object already at the archive key with the
 staged upload. An object of the same size counts as the archive and nothing is
@@ -2930,7 +2981,8 @@ one:
 - Otherwise the job keeps its flags and its upload. GeoLens writes the reason
   to `archive_review` in the job's metadata, where the admin Jobs page shows
   it, and logs `archive_needs_review` once with the job ID, the dataset ID and
-  the reason. The job is not checked again.
+  the reason. GeoLens doesn't check the job again; an administrator retries
+  or releases it, as described under Recovering.
   - `archive_unknown`: the job doesn't show where its original belongs. Every
     upload staged in object storage lands here: most earlier imports from
     object storage named the archive after a temporary download that no job
@@ -2944,7 +2996,10 @@ one:
     upload is gone and an earlier archive attempt failed, so GeoLens can't tell
     whether the object is complete. Compare it with any copy you hold before
     relying on it.
-- If storage can't answer, the job is left for a later sweep.
+- If storage can't answer, the job is left for a later sweep. A staging
+  directory GeoLens can't read counts as not answering. A volume that isn't
+  mounted at all looks like an empty directory, so a missing mount marks jobs
+  `original_missing`: check the mount before acting on that reason.
 
 To list the jobs still holding an upload:
 
@@ -2975,11 +3030,96 @@ SQL
 2. Don't delete a held job's staged upload by hand. Until its archive exists it
    may be the only copy of what the user uploaded.
 3. A job with an `archive_review` reason is held, with its upload, until an
-   operator acts on it. GeoLens does not retry or release it by itself. To keep
-   the original somewhere safe, copy the file its `file_path` names: in the
-   `upload_staging` volume on local storage, or that key in your bucket on
-   object storage. Deleting the dataset also ends the hold, together with the
-   dataset's data.
+   administrator acts on it. GeoLens does not retry or release it by itself.
+   Open **Admin > Jobs**, expand the job's row and use **Retry archive** or
+   **Release upload**, described below. To keep the original somewhere safe
+   first, copy the file its `file_path` names: in the `upload_staging` volume
+   on local storage, or that key in your bucket on object storage. Deleting
+   the dataset also ends the hold, together with the dataset's data.
+4. To put an original back for a retry, copy it into the staging directory
+   under another name first, then rename it to the name `file_path` records.
+   A rename within one volume is atomic, so the sweep and a retry never see a
+   partial file under the recorded name.
+
+#### Retrying or releasing a held job
+
+Both actions need the `manage_users` permission (administrators by default)
+and write access to the job's dataset. The dataset's owner can't take them,
+because the hold protects the deployment's copy of the original rather than
+the dataset. Both are recorded in the audit log, as `job.archive_retry` and
+`job.archive_release`, with the job, the dataset, the review reason and the
+uploaded file's name. The API routes are
+`POST /api/admin/jobs/<job-id>/archive/retry` and
+`POST /api/admin/jobs/<job-id>/archive/release`.
+
+**Retry** applies the sweep's rule again, now. When the upload is back in the
+staging directory under the name the job records, or a whole archive is at
+its archive key, the archive is owed again and run at once. The job then
+answers `archived`, or `owed` if the copy failed, in which case it follows the
+retry schedule above and is no longer under review. Otherwise nothing changes
+and the job stays held with its reason. So the way out of `original_missing`
+or `archive_unverified` is to put the original back at the job's `file_path`,
+as step 4 above describes, and retry. The copy runs inside the request, so a
+large file can outlast a proxy's timeout: the page then says the copy may
+still be running, and the job's row shows the outcome once it finishes.
+
+**Release** accepts that the original may be lost. The administrator types the
+dataset's exact title. GeoLens then checks storage again:
+
+- If a whole archive is at the job's archive key, it confirms the archive
+  instead of releasing anything.
+- If the upload is back where the job records it, so that a retry could
+  archive it, the release is refused (`original_readable`). Retry instead.
+- If the upload can be read but no retry can archive it (`archive_unknown`,
+  for example an upload staged in object storage), the release is refused
+  with `upload_readable`. The answer lists every readable copy (the local
+  path, the staging key, the presigned upload the job owns), says for each
+  whether the cleanup sweeps delete it, and carries a `token`. The dialog
+  shows the list and asks for the title again, with a **Release and delete
+  upload** button; through the API, send the token back as
+  `"readable_upload_token"`. If any listed file changed in the meantime, the
+  release is refused again with the current list. The token compares each
+  file's size and modification time, so a replacement of the same size that
+  keeps the old modification time passes it. Copy the upload first if
+  you need it.
+- If the staging directory or storage can't say whether a file is there,
+  nothing changes (`archive_storage_unavailable`). Only an answer that the
+  file doesn't exist counts as missing.
+
+Before releasing an `original_missing` job, check that the upload staging
+volume is mounted and readable. A volume that isn't mounted looks empty, so
+GeoLens can't tell it from a missing file, and once released the file is
+deleted when the volume comes back.
+
+On S3, a missing bucket also answers "not found", so a wrong bucket name
+makes every upload and archive look missing: check the bucket before
+releasing. A bucket policy that doesn't grant `s3:ListBucket` answers 403
+for a missing key instead of 404; GeoLens then reads every missing upload as
+storage not answering, so those jobs can't be released until the policy
+allows listing.
+
+A release removes the job's archive flags and review reason, records
+`archive_released` with the reason and whether the upload could still be
+read, and changes nothing else about the dataset. Repeating it answers the
+same. The request itself deletes nothing. From then on nothing keeps the
+upload for this job, so:
+
+- the local staging sweep, part of the five-minute stale-job sweep, deletes a
+  local upload in the staging directory whose name starts with a job ID once
+  the job ended more than `STAGING_ORPHAN_MIN_AGE_SECONDS` ago (default a day)
+  and no other job still needs the file;
+- the object-storage staging reconciliation in the same sweep deletes a
+  `staging/` upload on the same terms;
+- the presigned upload a job naming no upload owns is deleted by the job's
+  owed upload delete at its next due retry (at most four hours away), or by
+  the post-expiry sweep;
+- the retention purge deletes the job after `INGEST_JOBS_RETENTION_DAYS`,
+  unless it is its dataset's newest complete job, and deletes the job's staged
+  upload with it.
+
+Nothing under `originals/<dataset-id>/` is deleted, including an
+`archive_unverified` object; it stays until the dataset is deleted. An upload
+outside the staging directory is never deleted by these sweeps.
 
 ### Interaction with backups
 
