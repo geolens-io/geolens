@@ -29,6 +29,14 @@ and releases use semantic versioning.
 
 ### Changed
 
+- GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
+  already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
+  so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
+  the file outside their area. Readers that ignore the covering show it as an
+  extra column. Exports of up to a million features whose rows take up to
+  about 1 GB in the database are written in spatial order rather than the
+  dataset's order, which makes them slower to build; views and foreign tables
+  keep the dataset's order. Files use zstd compression instead of Snappy.
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.

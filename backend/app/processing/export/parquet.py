@@ -5,12 +5,20 @@ Parquet; this module writes GeoParquet 1.1 directly from PostGIS via
 pyarrow instead, WKB-encoding geometry and attaching the ``geo`` metadata
 key DuckDB/GeoPandas/QGIS read.
 
+The file is laid out for readers that fetch byte ranges (DuckDB, GDAL over
+HTTP): rows are in spatial order (for selections within
+``_SPATIAL_ORDER_MAX_ROWS`` and ``_SPATIAL_ORDER_MAX_BYTES``), each row
+carries a ``bbox`` covering struct whose per-row-group min/max statistics let
+a reader skip row groups outside its window, row groups hold at most
+``_BATCH_MAX_ROWS`` rows, and pages are zstd-compressed.
+
 Output is always EPSG:4326 (OGC:CRS84); the router rejects a non-4326
 ``target_crs`` for parquet, so no reprojection is needed here.
 """
 
 import asyncio
 import json
+import math
 import os
 import shutil
 import sys
@@ -57,15 +65,45 @@ _BATCH_MAX_BYTES = 32 * 1024 * 1024
 # SQLAlchemy's asyncpg cursor reads 50 per round trip whatever is asked.
 _FETCH_ROWS = 50
 
+_COMPRESSION = "zstd"
+
+# Bounds on a selection sorted into spatial order. The sort runs inside the
+# first fetch, under one statement timeout, and spills about as many bytes of
+# temp disk on the database server as the selected rows occupy in the table
+# (420 MB for a million small polygons). Wide rows can reach that size well
+# before the row limit, so the table's size per row bounds it too.
+_SPATIAL_ORDER_MAX_ROWS = 1_000_000
+_SPATIAL_ORDER_MAX_BYTES = 1024 * 1024 * 1024
+
+# Batch keys for the covering's four values. PostgreSQL identifiers can't hold
+# NUL, so no attribute column can share one.
+_BBOX_FIELDS = ("xmin", "ymin", "xmax", "ymax")
+_BBOX_KEYS = tuple(f"\0bbox.{field}" for field in _BBOX_FIELDS)
+_BBOX_TYPE = pa.struct([(field, pa.float64()) for field in _BBOX_FIELDS])
+
 
 # geom_4326 is always 2D (it backs rendering), so a Z or M source is read from
 # ``geom`` and reprojected. A table with no geometry ``geom``, or one without
 # a usable SRID, keeps the render geometry.
-_RENDER_WKB_SQL = "ST_AsBinary(geom_4326)"
-_SOURCE_WKB_SQL = (
-    "CASE WHEN ST_Zmflag(geom) > 0 AND ST_SRID(geom) > 0 "
-    "THEN ST_AsBinary(ST_Transform(ST_CurveToLine(geom), 4326)) "
-    f"ELSE {_RENDER_WKB_SQL} END"
+_RENDER_GEOM_SQL = "t.geom_4326"
+_SOURCE_GEOM_SQL = (
+    "CASE WHEN ST_Zmflag(t.geom) > 0 AND ST_SRID(t.geom) > 0 "
+    "THEN ST_Transform(ST_CurveToLine(t.geom), 4326) "
+    f"ELSE {_RENDER_GEOM_SQL} END"
+)
+# The covering and the WKB read the one geometry the file holds, which for a Z
+# source is ``geom`` and can differ from a registered table's geom_4326 until
+# its next refresh. OFFSET 0 keeps PostgreSQL from inlining the subquery and
+# evaluating the transform once per reference. The output is named ``geom``
+# because no filter can name that column (get_column_info leaves it out), so
+# an unqualified name in the WHERE clause can't become ambiguous.
+_OUT_GEOM_JOIN = "CROSS JOIN LATERAL (SELECT {} AS geom OFFSET 0) o"
+_OUT_SQL = (
+    "ST_XMin(o.geom)",
+    "ST_YMin(o.geom)",
+    "ST_XMax(o.geom)",
+    "ST_YMax(o.geom)",
+    "ST_AsBinary(o.geom)",
 )
 
 
@@ -73,23 +111,27 @@ class ExportTooLargeError(Exception):
     """Raised when a parquet export's selection exceeds _MAX_EXPORT_FEATURES."""
 
 
-def _geo_metadata(primary_column: str) -> dict:
+def _geo_metadata(primary_column: str, bbox_column: str | None = None) -> dict:
     """GeoParquet 1.1 file-level metadata for a given geometry column name.
 
     crs omitted => defaults to OGC:CRS84, which is exactly how PostGIS stores
-    geom_4326 (x=lon, y=lat).
+    geom_4326 (x=lon, y=lat). ``bbox_column`` is declared as the geometry's
+    bbox covering.
     """
+    column: dict = {
+        "encoding": "WKB",
+        # Empty list = "geometry types not advertised" per the spec;
+        # avoids a second pass to collect distinct types.
+        "geometry_types": [],
+    }
+    if bbox_column is not None:
+        column["covering"] = {
+            "bbox": {field: [bbox_column, field] for field in _BBOX_FIELDS}
+        }
     return {
         "version": "1.1.0",
         "primary_column": primary_column,
-        "columns": {
-            primary_column: {
-                "encoding": "WKB",
-                # Empty list = "geometry types not advertised" per the spec;
-                # avoids a second pass to collect distinct types.
-                "geometry_types": [],
-            }
-        },
+        "columns": {primary_column: column},
     }
 
 
@@ -120,6 +162,37 @@ def _geometry_column_name(attr_names: list[str]) -> str:
         candidate = f"geom_wkb_{i}"
         i += 1
     return candidate
+
+
+def _bbox_column_name(attr_names: list[str]) -> str:
+    """Pick the covering column name, avoiding a user column named ``bbox``.
+
+    Compared without case, since DuckDB and OGR match names that way.
+    """
+    taken = {name.casefold() for name in attr_names}
+    if "bbox" not in taken:
+        return "bbox"
+    candidate = "geom_bbox"
+    i = 1
+    while candidate in taken:
+        candidate = f"geom_bbox_{i}"
+        i += 1
+    return candidate
+
+
+def _bbox_array(geom: "pa.Array", cols: dict[str, list]) -> "pa.Array":
+    """The covering struct from a batch's four bbox lists.
+
+    GeoParquet 1.1 gives a row a box if and only if it has a geometry, so an
+    empty geometry, which PostGIS gives no bounds, gets NaN bounds.
+    """
+    values = [
+        pa.array(cols[key], type=pa.float64()).fill_null(float("nan"))
+        for key in _BBOX_KEYS
+    ]
+    return pa.StructArray.from_arrays(
+        values, fields=list(_BBOX_TYPE), mask=geom.is_null()
+    )
 
 
 def _as_text(value: object) -> str:
@@ -234,9 +307,12 @@ def build_geoparquet_table(
     """Build a GeoParquet-annotated Arrow table from columnar Python values.
 
     WKB geometry lives in ``geom_col`` (renamed off "geometry" only when a
-    user attribute claims that name). A column listed in ``column_types`` is
-    built as that type; the others are inferred from their values. A column
-    pyarrow can't build falls back to string so the export still succeeds.
+    user attribute claims that name). When ``cols`` carries the four
+    ``_BBOX_KEYS`` lists, they become a ``bbox`` struct column (renamed the
+    same way) declared as the geometry's covering. A column listed in
+    ``column_types`` is built as that type; the others are inferred from their
+    values. A column pyarrow can't build falls back to string so the export
+    still succeeds.
     Pure/DB-free, unit-testable.
     """
     arrays: dict[str, "pa.Array"] = {}
@@ -258,10 +334,14 @@ def build_geoparquet_table(
         ):
             arrays[name] = _text(cols[name])
     arrays[geom_col] = pa.array(geom, type=pa.binary())
+    bbox_col = None
+    if all(key in cols for key in _BBOX_KEYS):
+        bbox_col = _bbox_column_name(attr_names)
+        arrays[bbox_col] = _bbox_array(arrays[geom_col], cols)
 
     table = pa.table(arrays)
     return table.replace_schema_metadata(
-        {b"geo": json.dumps(_geo_metadata(geom_col)).encode("utf-8")}
+        {b"geo": json.dumps(_geo_metadata(geom_col, bbox_col)).encode("utf-8")}
     )
 
 
@@ -378,24 +458,26 @@ class _GeoParquetWriter:
         if not target.equals(self._writer.schema):
             self._writer.close()
             self._start_segment(target)
-        self._writer.write_table(_conform(table, target))
+        self._writer.write_table(
+            _conform(table, target), row_group_size=_BATCH_MAX_ROWS
+        )
 
     def _start_segment(self, schema: pa.Schema) -> None:
         path = f"{self._path}.{len(self._segments)}.part"
         self._segments.append(path)
-        self._writer = pq.ParquetWriter(path, schema)
+        self._writer = pq.ParquetWriter(path, schema, compression=_COMPRESSION)
 
     def close(self) -> None:
         if self._writer is None:
             # An empty selection still yields a valid file carrying the geo metadata.
             empty = build_geoparquet_table(
                 [],
-                {name: [] for name in self._attr_names},
+                {name: [] for name in [*self._attr_names, *_BBOX_KEYS]},
                 self._attr_names,
                 self._geom_col,
                 self._column_types,
             )
-            pq.write_table(empty, self._path)
+            pq.write_table(empty, self._path, compression=_COMPRESSION)
             return
         self._writer.close()
         schema = self._writer.schema
@@ -403,7 +485,7 @@ class _GeoParquetWriter:
             os.replace(self._segments[0], self._path)
             return
         # The last segment's schema holds every earlier one.
-        with pq.ParquetWriter(self._path, schema) as output:
+        with pq.ParquetWriter(self._path, schema, compression=_COMPRESSION) as output:
             for segment in self._segments:
                 with pq.ParquetFile(segment) as source:
                     for i in range(source.num_row_groups):
@@ -433,6 +515,8 @@ class ParquetExportPlan(NamedTuple):
     # Whether where_sql holds a caller's filter, whose string literals need
     # read_filter_strings_as_rendered in each transaction that runs it.
     filtered: bool = False
+    # Whether the rows are small enough in number and size to sort spatially.
+    spatial_order: bool = False
 
 
 async def plan_parquet_export(
@@ -532,7 +616,40 @@ async def plan_parquet_export(
         json_columns,
         "gid" in udt_names,
         filtered=where is not None,
+        spatial_order=0 < count <= _SPATIAL_ORDER_MAX_ROWS
+        and await _estimated_bytes(db, table_name, schema, count)
+        <= _SPATIAL_ORDER_MAX_BYTES,
     )
+
+
+async def _estimated_bytes(
+    db: AsyncSession, table_name: str, schema: str, rows: int
+) -> float:
+    """The table bytes ``rows`` of its rows occupy, from the size per row.
+
+    Catalog reads only; a partitioned table is sized by its leaf partitions.
+    Infinite when the size is unknown: a view or a foreign table (also as a
+    partition) stores nothing PostgreSQL can measure. Statistics older than
+    the table's growth overstate the size per row, the safe way.
+    """
+    size, reltuples, measurable = (
+        await db.execute(
+            text(
+                "SELECT sum(pg_table_size(s.oid))::float8, "
+                "sum(greatest(s.reltuples, 0))::float8, "
+                "bool_and(s.relkind IN ('r', 'm')) "
+                "FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "JOIN pg_class s ON s.oid = c.oid AND c.relkind <> 'p' "
+                "  OR s.oid IN (SELECT relid FROM pg_partition_tree(c.oid) "
+                "               WHERE isleaf) "
+                "WHERE n.nspname = :schema AND c.relname = :table"
+            ).bindparams(schema=schema, table=table_name)
+        )
+    ).one()
+    if not measurable or not size:
+        return math.inf
+    return size * rows / max(reltuples, rows, 1)
 
 
 def _approx_bytes(value: object) -> int:
@@ -628,6 +745,19 @@ async def _write_batches(
     await _run_in_thread(sink, sink.close)
 
 
+async def _set_local_statement_timeout(db: AsyncSession, value: str) -> str:
+    """Set ``statement_timeout`` until the transaction ends; return the old value."""
+    previous = (
+        await db.execute(text("SELECT current_setting('statement_timeout')"))
+    ).scalar_one()
+    await db.execute(
+        text("SELECT set_config('statement_timeout', :value, true)").bindparams(
+            value=value
+        )
+    )
+    return previous
+
+
 async def export_parquet(
     db: AsyncSession,
     table_name: str,
@@ -648,9 +778,12 @@ async def export_parquet(
     Rows are written in bounded batches, so memory does not grow with the
     selection.
 
-    ordered: read rows by ``gid`` (the plan must have one), so unchanged data
-        always writes the same bytes; a heap scan's order can move with an
-        UPDATE or a synchronized scan.
+    ordered: order by ``gid`` (the plan must have one), after the spatial
+        order when the plan chose it, so a heap scan's order, or the order a
+        sort meets equal geometries in, can't move the bytes with an UPDATE
+        or a synchronized scan. Unchanged data writes the same bytes unless
+        the plan's choice flips: it reads the table's size statistics, which
+        VACUUM and ANALYZE change, and the PostGIS version sets the order.
     deadline: ``time.monotonic()`` stamp for the whole request. Reuses
         ``export_subprocess_timeout_seconds`` since an unindexed table can
         stream past the edge-proxy window with nothing else to stop it. None
@@ -660,18 +793,23 @@ async def export_parquet(
 
     # Attribute columns are selected directly (not via to_jsonb) so the async
     # driver returns native Python values and Arrow infers real types; json
-    # columns come back as their JSON text. Geometry is selected last and read
-    # positionally, so a user column sharing the WKB alias can't shadow it.
+    # columns come back as their JSON text. The covering's four values and
+    # then the geometry follow the attributes and are read positionally, so a
+    # user column sharing an alias can't shadow them.
     select_parts = []
     for name in attr_names:
-        ident = quote_ident_for_text(name)
+        ident = f"t.{quote_ident_for_text(name)}"
         select_parts.append(
             f"to_json({ident})::text" if name in json_columns else ident
         )
-    geom_idx = len(attr_names)
-    from_sql = f"FROM {_qtable(table_name, schema=schema)} t WHERE {where_sql}"
-    if ordered:
-        from_sql += " ORDER BY t.gid"
+    select_parts.extend(_OUT_SQL)
+    geom_idx = len(select_parts) - 1
+    order_by = ["t.gid"] if ordered else []
+    if plan.spatial_order:
+        # PostGIS orders geometry along a Hilbert curve, so nearby features
+        # land in the same row groups and the covering's statistics stay tight.
+        order_by.insert(0, "o.geom NULLS LAST")
+    order_sql = f" ORDER BY {', '.join(order_by)}" if order_by else ""
 
     exports_root = ensure_staging_ready(
         os.path.join(settings.upload_staging_dir, "exports")
@@ -701,14 +839,30 @@ async def export_parquet(
             # until the transaction ends, and a false filter reads no rows.
             await db.execute(text(f"SELECT 1 FROM {quoted} WHERE false"))
         state = await probe_geom_4326(db, table_name, schema=schema)
-        wkb_sql = _SOURCE_WKB_SQL if state.source_is_geometry else _RENDER_WKB_SQL
-        sql = f"SELECT {', '.join([*select_parts, wkb_sql])} {from_sql}"
+        geom_sql = _SOURCE_GEOM_SQL if state.source_is_geometry else _RENDER_GEOM_SQL
+        sql = (
+            f"SELECT {', '.join(select_parts)} FROM {quoted} t "
+            f"{_OUT_GEOM_JOIN.format(geom_sql)} WHERE {where_sql}{order_sql}"
+        )
         sink.declare(
             await _declared_column_types(
                 db, table_name, schema, attr_names, json_columns
             )
         )
-        await _write_batches(sink, db, sql, params, attr_names, geom_idx)
+        previous_timeout = None
+        if plan.spatial_order:
+            # The sort finishes inside the first fetch, so the per-statement
+            # timeout, which a streamed read meets once per fetch, would bound
+            # the whole read. The wait_for below bounds it instead.
+            previous_timeout = await _set_local_statement_timeout(
+                db, f"{int(row_stream_timeout * 1000)}ms"
+            )
+        await _write_batches(
+            sink, db, sql, params, [*attr_names, *_BBOX_KEYS], geom_idx
+        )
+        if previous_timeout is not None:
+            # A failure leaves it to the transaction, which the caller ends.
+            await _set_local_statement_timeout(db, previous_timeout)
 
     row_stream_timeout = export_subprocess_timeout_seconds(deadline)
     try:
