@@ -287,7 +287,7 @@ and releases use semantic versioning.
   install an older server fails. An upgrade restarts the database once; see
   [Upgrading](UPGRADING.md#postgresql-187-in-the-bundled-database) for the
   optional index rebuild.
-- Raster processing no longer loads GDAL's netCDF, HDF4, HDF5, BAG and GRIB
+- Raster processing no longer loads GDAL's netCDF, HDF4, GRIB and HDF5-based
   drivers. Only GeoTIFF uploads reach it, so no import changes.
 
 ## [1.37.0] - 2026-12-12

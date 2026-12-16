@@ -43,12 +43,13 @@ _VRT_SAFE_ENV: dict[str, str] = {
 }
 
 # The raster pipeline reads only GeoTIFF and the VRTs it builds, so drivers
-# with a history of parser CVEs are never registered. netCDF-4 and BAG
-# files are HDF5 inside, so all three are listed. GDAL reads GDAL_SKIP once,
-# when a process registers its drivers, so it is set in the subprocess
-# environment: in-process opens run in the probe child, which starts with it.
+# with a history of parser CVEs are never registered. netCDF-4, BAG and
+# the nautical chart formats are HDF5 inside, so their drivers are listed too.
+# GDAL reads GDAL_SKIP once, when a process registers its drivers, so it is set
+# in the subprocess environment: in-process opens run in the probe child, which
+# starts with it.
 _RASTER_DRIVER_SKIP: dict[str, str] = {
-    "GDAL_SKIP": "netCDF HDF4 HDF4Image HDF5 HDF5Image BAG GRIB"
+    "GDAL_SKIP": "netCDF HDF4 HDF4Image HDF5 HDF5Image BAG S102 S104 S111 GRIB"
 }
 
 
@@ -58,8 +59,8 @@ def gdal_safe_env(*, extras: dict[str, str] | None = None) -> dict[str, str]:
     Shared by every GDAL CLI subprocess (gdaladdo, gdalwarp, gdal_translate,
     gdalbuildvrt) and the raster probe child. CPL_VSIL_CURL_ALLOWED_EXTENSIONS
     defends against the /vsicurl/ side-channel; VRT_VIRTUAL_OVERVIEWS blocks
-    implicit remote expansion; GDAL_SKIP unloads the netCDF, HDF4, HDF5, BAG
-    and GRIB drivers. No redirect clamp exists as a GDAL option; redirect safety must
+    implicit remote expansion; GDAL_SKIP unloads the netCDF, HDF4, GRIB and
+    HDF5-based drivers. No redirect clamp exists as a GDAL option; redirect safety must
     be structural (validate URLs, fetch only managed storage).
 
     Args:

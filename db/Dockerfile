@@ -32,7 +32,9 @@ RUN postgis="postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}" && \
     apt-mark hold "$postgis" "$postgis-scripts" && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends postgresql-18-pgvector && \
-    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "postgresql-$PG_MAJOR")" ge 18.7 && \
+    server="$(dpkg-query -W -f='${Version}' "postgresql-$PG_MAJOR")" && \
+    { dpkg --compare-versions "$server" ge 18.7 || \
+      { echo "PostgreSQL $server is older than 18.7; refresh the package mirror" >&2; exit 1; }; } && \
     test "$(dpkg-query -W -f='${Version}' "$postgis")" = "$POSTGIS_VERSION" && \
     test "$(dpkg-query -W -f='${Version}' "$postgis-scripts")" = "$POSTGIS_VERSION" && \
     apt-mark unhold "$postgis" "$postgis-scripts" && \

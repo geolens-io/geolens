@@ -304,6 +304,9 @@ class TestGdalSafeEnvHelper:
             "HDF5",
             "HDF5Image",
             "BAG",
+            "S102",
+            "S104",
+            "S111",
             "GRIB",
         }
         with pytest.raises(ValueError, match="security clamps"):

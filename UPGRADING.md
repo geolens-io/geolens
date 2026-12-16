@@ -617,15 +617,17 @@ backup. If the build would install an older server, the script stops before
 anything is stopped. If you edited `db/Dockerfile`, the script keeps your
 copy: merge the release's change, then run
 `docker compose build db && docker compose up -d --force-recreate db`. A
-source build needs the same two commands. An external database is yours to
-update.
+source build needs the same two commands. The steps the script prints for a
+source build stop the api and worker first, so if that build fails, they stay
+stopped until you fix the package mirror and build again. An external
+database is yours to update.
 
 PostgreSQL 18.7 fixes several bugs that could corrupt indexes. GeoLens creates
 none of the index kinds the release notes say to rebuild: `gist_trgm_ops`
 indexes and B-tree indexes on `bpchar` columns. If you added any yourself,
 `REINDEX` them. Catalog search uses GIN indexes, which a fixed `VACUUM` bug could
-damage. If a search misses records you know match, rebuild them without
-blocking writes:
+damage. If a search misses records you know match, or returns ones that
+don't, rebuild them without blocking writes:
 
 ```bash
 docker compose exec -T db sh -c \
