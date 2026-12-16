@@ -34,6 +34,7 @@ import socketserver
 import subprocess
 import threading
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 from unittest.mock import AsyncMock, patch
@@ -900,8 +901,11 @@ def test_a_schema_sqlite_will_not_parse_is_left_to_the_driver(tmp_path, declarat
     take the open-failure message away from the code that words it carefully.
     """
     path = _database_with_external_source(tmp_path, "/x", declaration=declaration)
-    with pytest.raises(sqlite3.DatabaseError):
-        connection = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    uri = f"file:{path}?mode=ro&immutable=1"
+    with (
+        pytest.raises(sqlite3.DatabaseError),
+        closing(sqlite3.connect(uri, uri=True)) as connection,
+    ):
         connection.execute("SELECT name FROM sqlite_master").fetchall()
 
     validate_content_directives(str(path), "upload.gpkg")
@@ -980,13 +984,11 @@ def test_a_geopackage_whose_layer_name_has_a_space_passes(tmp_path):
         timeout=120,
     )
     assert result.returncode == 0 and out.exists(), result.stderr
-    import sqlite3 as _sqlite3
 
-    schema = (
-        _sqlite3.connect(out)
-        .execute("SELECT sql FROM sqlite_master WHERE sql LIKE '%VIRTUAL%'")
-        .fetchall()
-    )
+    with closing(sqlite3.connect(out)) as connection:
+        schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE sql LIKE '%VIRTUAL%'"
+        ).fetchall()
     assert any(" " in row[0] for row in schema), (
         "this GDAL did not produce a quoted index name, so the case this test "
         "exists for was not exercised"
