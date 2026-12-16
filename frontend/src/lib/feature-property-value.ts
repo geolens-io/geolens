@@ -4,7 +4,7 @@ const EPOCH_UNIT_NAMES: Record<string, EpochUnit> = {
   epoch_seconds: 'seconds',
   epoch_milliseconds: 'milliseconds',
 };
-const INTEGER_TYPES = new Set(['smallint', 'integer', 'bigint', 'int2', 'int4', 'int8']);
+const INTEGER_TYPES = new Set(['smallint', 'integer', 'bigint']);
 /** JavaScript dates stop at 8.64e15 ms either side of 1970. */
 const MAX_DATE_MS = 8.64e15;
 

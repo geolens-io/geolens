@@ -15,7 +15,8 @@ and releases use semantic versioning.
   The attribute `units` values are `epoch_seconds` and `epoch_milliseconds`, and
   they need the `temporal` role. Shared and embedded maps show them too: a
   layer's `column_info` gains a `units` key, only for these two values (an
-  additive change to the shared-map response).
+  additive change to the shared-map response and to a map's layers in the
+  builder response).
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each

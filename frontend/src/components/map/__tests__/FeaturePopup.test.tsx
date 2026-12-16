@@ -902,6 +902,26 @@ describe('FeaturePopup — timestamp columns', () => {
     expect(screen.getByRole('button', { name: /Updated/ })).toHaveTextContent(String(MS));
   });
 
+  it('reads the mark from column_info when the attributes are not readable', () => {
+    mockUseAttributes.mockReturnValue({ data: undefined });
+    render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[
+          makeFeature({
+            datasetId: 'ds-1',
+            columnInfo: [{ name: 'time', type: 'bigint', semantic_role: 'temporal', units: 'epoch_milliseconds' }],
+            properties: { time: MS },
+            visibleFields: ['time'],
+          }),
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /Time/ })).toHaveTextContent(stamp(MS));
+  });
+
   it('reads seconds and milliseconds differently', () => {
     renderQuake([attribute('time', 'epoch_seconds'), attribute('updated', null)]);
     expect(screen.getByRole('button', { name: /Time/ })).not.toHaveTextContent(stamp(MS));

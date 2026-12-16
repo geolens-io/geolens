@@ -111,6 +111,17 @@ describe('AccessibleMapDataPanel rows', () => {
     expect(screen.queryByText('Gid')).not.toBeInTheDocument();
   });
 
+  it('shows a fetched timestamp field as a date', () => {
+    const marked = result(true);
+    marked.features[0].epochUnits = new Map([['time', 'milliseconds']]);
+    mockUseDatasetRows.mockReturnValue({ data: { rows: [{ gid: 7, time: 1_700_000_000_000 }] } });
+    render(
+      <AccessibleMapDataPanel layers={[LAYER]} visibleLayers={new Set(['layer-1'])} featureResult={marked} onRefresh={vi.fn()} />,
+    );
+    open();
+    expect(screen.getByText(new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(1_700_000_000_000))).toBeInTheDocument();
+  });
+
   it('hides the control once the server refuses the read', () => {
     mockUseDatasetRows.mockReturnValue({ data: undefined, isError: true, error: new ApiError('no', 403) });
     render(panel(true));

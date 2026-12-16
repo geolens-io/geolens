@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { LoadingState } from '@/components/layout/LoadingState';
 import { Loader2 } from 'lucide-react';
-import { isIntegerColumnType } from '@/lib/feature-property-value';
+import { epochUnitOf, isIntegerColumnType } from '@/lib/feature-property-value';
 import type { AttributeMetadataResponse, AttributeMetadataUpdate } from '@/types/api';
 
 interface AttributeMetadataTableProps {
@@ -108,19 +108,24 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
     );
   }
 
-  function unitLabel(units: string | null | undefined) {
-    if (units === 'epoch_seconds') return t('attributeMetadata.timestampSeconds');
-    if (units === 'epoch_milliseconds') return t('attributeMetadata.timestampMilliseconds');
-    return units;
+  // The mark counts only with an integer type and the temporal role, as in the popups.
+  function epochOf(attr: AttributeMetadataResponse) {
+    return epochUnitOf({ type: attr.data_type, semantic_role: attr.semantic_role, units: attr.units });
   }
 
-  function isEpoch(units: string | null | undefined) {
-    return units === 'epoch_seconds' || units === 'epoch_milliseconds';
+  function unitLabel(attr: AttributeMetadataResponse) {
+    const epoch = epochOf(attr);
+    if (epoch === 'seconds') return t('attributeMetadata.timestampSeconds');
+    if (epoch === 'milliseconds') return t('attributeMetadata.timestampMilliseconds');
+    return attr.units;
   }
 
   function renderTimestampPicker(attr: AttributeMetadataResponse) {
+    // An id column keeps its role: choosing a timestamp would replace it.
     if (!canEdit || !isIntegerColumnType(attr.data_type)) return null;
-    const current = isEpoch(attr.units) ? attr.units! : '';
+    if (attr.semantic_role === 'identifier' || attr.semantic_role === 'foreign_key') return null;
+    const epoch = epochOf(attr);
+    const current = epoch ? `epoch_${epoch}` : '';
     return (
       <select
         aria-label={t('attributeMetadata.displayAs', { field: attr.field_name })}
@@ -155,7 +160,7 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
       );
     }
 
-    const value = field === 'units' ? unitLabel(attr.units) : attr[field];
+    const value = field === 'units' ? unitLabel(attr) : attr[field];
     if (canEdit) {
       return (
         <button
@@ -217,7 +222,7 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
               </TableCell>
               <TableCell>
                 {/* The picker already names a timestamp's unit. */}
-                {!(canEdit && isIntegerColumnType(attr.data_type) && isEpoch(attr.units)) && renderCell(attr, 'units')}
+                {!(canEdit && epochOf(attr)) && renderCell(attr, 'units')}
                 {renderTimestampPicker(attr)}
               </TableCell>
             </TableRow>

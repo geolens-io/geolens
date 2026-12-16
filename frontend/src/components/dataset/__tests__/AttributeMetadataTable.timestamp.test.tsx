@@ -25,10 +25,11 @@ vi.mock('@/components/dataset/hooks/use-dataset', () => ({
       attributes: [
         attribute('time', 'bigint'),
         attribute('mag', 'double precision'),
-        { ...attribute('stamp', 'bigint', 'epoch_seconds'), semantic_role: 'identifier' },
+        { ...attribute('stamp', 'bigint', 'epoch_seconds'), semantic_role: 'temporal' },
+        { ...attribute('stale', 'bigint', 'epoch_seconds'), semantic_role: 'identifier' },
         attribute('depth', 'integer', 'metres'),
       ],
-      total: 4,
+      total: 5,
     },
   }),
   useUpdateAttribute: () => ({ mutateAsync, isPending: false }),
@@ -64,5 +65,13 @@ describe('AttributeMetadataTable timestamp picker', () => {
     expect(screen.getByRole('combobox', { name: /depth/ })).toHaveValue('');
     expect(screen.getByText('metres')).toBeInTheDocument();
     expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('offers no picker for an id column and shows its units text', () => {
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
+
+    expect(screen.queryByRole('combobox', { name: /stale/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText('epoch_seconds').length).toBeGreaterThan(0);
+    expect(screen.getByRole('combobox', { name: /stamp/ })).toHaveValue('epoch_seconds');
   });
 });
