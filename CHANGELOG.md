@@ -26,6 +26,18 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
+  a service copy restored from a version kept before 1.27, as `--as-upload`
+  does for an upload. It refuses one whose recorded service is missing, lacks
+  a URL or layer, or is of another type than the dataset's format.
+  `--kept-versions` covers such a version that is still kept and was never
+  restored, whose table a delete or pruning left in the database: it records
+  the format of each kept version 1 whose one `dataset.create` audit event
+  names a format, lists the rest with the reason, and changes nothing without
+  `--apply`. `--as-upload` and `--as-service` now also refuse a dataset
+  restored from version 1 whose `dataset.create` event records no format, as
+  a registration's does. `UPGRADING.md` has steps for an upload replaced on
+  1.22 and restored before 1.27, which no command can check.
 
 ### Changed
 
