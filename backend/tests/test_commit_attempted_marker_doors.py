@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from collections.abc import Iterator
 
 import pytest
 from sqlalchemy.exc import (
@@ -34,9 +35,7 @@ from sqlalchemy.exc import (
 )
 
 from app.platform.jobs.models import COMMIT_ATTEMPTED_METADATA_KEY
-
-BACKEND_ROOT = pathlib.Path(__file__).resolve().parents[1]
-APP_ROOT = BACKEND_ROOT / "app"
+from tests.app_modules import APP_ROOT, iter_app_modules
 
 GUARD = "defer_with_orphan_guard"
 DEFER = "defer_async_with_tenant"
@@ -52,11 +51,9 @@ def _called_name(node: ast.Call) -> str | None:
     return None
 
 
-def _parsed_modules() -> list[tuple[pathlib.Path, ast.Module]]:
-    return [
-        (path, ast.parse(path.read_text(encoding="utf-8")))
-        for path in sorted(APP_ROOT.rglob("*.py"))
-    ]
+def _parsed_modules() -> Iterator[tuple[pathlib.Path, ast.Module]]:
+    for rel, tree in iter_app_modules():
+        yield APP_ROOT / rel, tree
 
 
 def _parent_map(tree: ast.Module) -> dict[ast.AST, ast.AST]:

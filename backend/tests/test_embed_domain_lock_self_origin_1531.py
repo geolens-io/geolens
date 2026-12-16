@@ -457,16 +457,14 @@ class TestUnresolvableSelfOriginFailsClosed:
 
     @pytest.mark.anyio
     async def test_a_mock_database_does_not_leak_a_typeerror(self, monkeypatch):
-        """The concrete shape that regressed: a unit test passing an AsyncMock
-        db reaches _load_public_url_overrides on a cold public-URL cache. That
-        used to escape as `TypeError: 'coroutine' object is not iterable` and
-        was masked whenever an earlier test had primed the module-global cache,
-        making the whole suite order-dependent."""
+        """A cold cache must fail closed when the URL query returns a malformed result."""
         from app.core import public_urls
 
-        # Restore the REAL lookup over the autouse fake, and clear the
-        # module-global 60s cache so it actually queries. Priming that cache is
-        # exactly what used to mask this.
+        db = AsyncMock()
+        result = MagicMock()
+        result.all.side_effect = TypeError("Malformed public URL rows")
+        db.execute.return_value = result
+        monkeypatch.setattr(public_urls.settings, "env_only_config", False)
         monkeypatch.setattr(
             embed_service,
             "get_configured_public_app_url",
@@ -476,10 +474,11 @@ class TestUnresolvableSelfOriginFailsClosed:
         public_urls.invalidate_public_url_cache()
         try:
             origins = await embed_service._resolve_self_origins(
-                AsyncMock(), _make_request(referer=SHELL_REFERER)
+                db, _make_request(referer=SHELL_REFERER)
             )
         finally:
             public_urls.invalidate_public_url_cache()
+        result.all.assert_called_once_with()
         assert origins == set()
 
 

@@ -1346,6 +1346,7 @@ async def test_recovery_never_adopts_a_claim_another_request_made(
 
     [result] = response.results
     assert result.action == "error"
+    assert result.message == "connection reset"
     queue.assert_not_awaited()
     job = await _row(test_db_session, upload_id)
     assert job.status == "running"

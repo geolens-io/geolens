@@ -736,14 +736,18 @@ async def test_threaded_delivery_keeps_ownership_until_the_send_terminates(
     )
     monkeypatch.setattr(events_mod, "notify", notifications.notify)
     monkeypatch.setattr(smtplib, "SMTP", TrackedSMTP)
-    monkeypatch.setattr(health_svc, "HEALTH_ALERT_DELIVERY_TIMEOUT", 0.2)
-    monkeypatch.setattr(health_svc, "HEALTH_ALERT_CLAIM_SECS", 0.7)
+    # The send has to reach the DATA gate before this deadline, so it leaves
+    # room for a loaded runner. The lease outlasts the deadline and its abort.
+    monkeypatch.setattr(health_svc, "HEALTH_ALERT_DELIVERY_TIMEOUT", 2)
+    monkeypatch.setattr(health_svc, "HEALTH_ALERT_CLAIM_SECS", 3)
     monkeypatch.setattr(health_svc, "HEALTH_ALERT_RETRY_SECS", 0.05)
 
-    with SMTPTransport(data=True, fail=fail_after_send) as transport:
+    # The peer holds its gate past the lease, so only the abort can end the send.
+    with SMTPTransport(data=True, fail=fail_after_send, fail_safe=10) as transport:
         transport.configure(monkeypatch)
         first = await health_svc.claim_health_alert(["database"])
         assert first is not None and first.shared
+        lease_expiry = get_cache()._store[health_svc._HEALTH_ALERT_KEY][1]
         sent_at = time.monotonic()
         task = asyncio.create_task(
             health_svc._deliver_health_alert(
@@ -751,7 +755,7 @@ async def test_threaded_delivery_keeps_ownership_until_the_send_terminates(
             )
         )
         try:
-            gated = await asyncio.to_thread(transport.data.wait, 1)
+            gated = await asyncio.to_thread(transport.data.wait, 2)
             assert gated, (
                 "the first send never reached the DATA gate: "
                 f"{time.monotonic() - sent_at:.3f}s after it started against a "
@@ -764,7 +768,7 @@ async def test_threaded_delivery_keeps_ownership_until_the_send_terminates(
             # Pass the original lease while the peer is gated. A hard abort must
             # have joined the first worker before the next replica can acquire.
             # test-wait: passes the first lease's expiry while the peer is held at the DATA gate
-            await asyncio.sleep(0.75)
+            await asyncio.sleep(lease_expiry - time.monotonic() + 0.05)
             first_finished = task.done()
             live_before_successor = active
             # Only the first send's deadline is under test; on a loaded runner

@@ -8,7 +8,7 @@ is exercised through ``UploadedSource`` in ``test_uploaded_source.py``.
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from rasterio.crs import CRS
@@ -115,7 +115,10 @@ async def test_stale_purge_reaps_the_presigned_staging_object():
         _staged_presigned_keys=(staging_key,),
     )
 
-    with patch("app.platform.storage.get_storage", return_value=storage):
+    with (
+        patch("app.platform.storage.get_storage", return_value=storage),
+        patch("app.platform.jobs.attempt_tables.reap_settled_attempt_tables"),
+    ):
         reaped = await jobs_router._reap_committed_staged_paths(outcome)
 
     deleted = {call.args[0] for call in storage.delete.await_args_list}
@@ -145,7 +148,10 @@ async def test_a_failed_staging_sweep_is_counted_not_raised():
         _staged_presigned_keys=(f"staging/{job_id}/roads.geojson",),
     )
 
-    with patch("app.platform.storage.get_storage", return_value=storage):
+    with (
+        patch("app.platform.storage.get_storage", return_value=storage),
+        patch("app.platform.jobs.attempt_tables.reap_settled_attempt_tables"),
+    ):
         reaped = await jobs_router._reap_committed_staged_paths(outcome)
 
     assert reaped.staged_cleanup_failures == 1
@@ -993,7 +999,7 @@ class TestPostExpirySweep:
                 + 100
             ),
         )
-        storage = AsyncMock()
+        storage = AsyncMock(iter_object_pages=MagicMock())
         monkeypatch.setattr(
             "app.platform.storage.get_storage", lambda: storage, raising=True
         )
@@ -1098,7 +1104,7 @@ class TestPostExpirySweep:
         )
         await test_db_session.commit()
 
-        storage = AsyncMock()
+        storage = AsyncMock(iter_object_pages=MagicMock())
         monkeypatch.setattr(
             "app.platform.storage.get_storage", lambda: storage, raising=True
         )

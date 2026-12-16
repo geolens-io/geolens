@@ -24,10 +24,9 @@ What these tests hold down:
   deciding whether a buffer's argument is safe is the failure to avoid.
 """
 
-from unittest.mock import AsyncMock
-
 import pytest
 import sqlglot
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.platform.analysis_sql import MAX_BUFFER_METERS, render_geodesic_buffer
 from app.platform.sandbox import SandboxError
@@ -644,7 +643,9 @@ async def test_generate_sql_expands_before_it_returns(monkeypatch):
     monkeypatch.setattr(sg, "LLM_MODEL_LIGHT", _Setting("test-model"))
     monkeypatch.setattr(sg, "get_ai_provider", lambda _name: _FakeProvider())
 
-    sql = await sg.generate_sql(AsyncMock(), "buffer the stations by 500 m", "-- ddl")
+    sql = await sg.generate_sql(
+        AsyncSession(), "buffer the stations by 500 m", "-- ddl"
+    )
 
     assert "geolens_buffer" not in sql
     assert sql == (

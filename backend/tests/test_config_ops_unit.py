@@ -605,6 +605,8 @@ async def test_import_result_and_audit_report_exact_account_link_deletions(
         caller_is_enterprise=False,
     )
     db = AsyncMock()
+    db.execute.return_value = MagicMock()
+    db.execute.return_value.scalar_one_or_none.return_value = None
 
     with (
         patch(

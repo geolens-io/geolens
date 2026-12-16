@@ -47,7 +47,8 @@ def oauth_test_client():
     app.dependency_overrides[get_db] = _noop_get_db
     tc = TestClient(app)  # NOTE: no `with` — skip lifespan
     try:
-        yield tc
+        with patch("app.api.middleware.body_limit._refresh_limit_cache"):
+            yield tc
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(original_overrides)
@@ -92,9 +93,8 @@ def test_global_referrer_policy_unchanged_on_health(oauth_test_client: TestClien
     do NOT regress the global default — non-OAuth routes still receive
     `strict-origin-when-cross-origin` from the middleware.
     """
-    resp = oauth_test_client.get("/health")
-    # /health may be 200 or 503 depending on DB reachability, but
-    # the security headers are set unconditionally by the middleware.
+    with patch("app.observability.health.service._check_database"):
+        resp = oauth_test_client.get("/health")
     assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin", (
         f"non-OAuth route referrer-policy was {resp.headers.get('referrer-policy')!r}; "
         f"expected 'strict-origin-when-cross-origin'."

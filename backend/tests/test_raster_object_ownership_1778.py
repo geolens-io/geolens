@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.stale_settlers import isolate_mock_sweep
+
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
@@ -135,6 +137,8 @@ class TestUnpublishedStorageKeys:
         storage = MagicMock()
         storage.delete = AsyncMock()
         with (
+            patch("app.platform.jobs.attempt_tables.reap_settled_attempt_tables"),
+            patch("app.platform.jobs.sweep._clear_settled_artifact_records"),
             patch("app.platform.storage.get_storage", return_value=storage),
             patch(
                 "app.platform.jobs.sweep._live_referenced_storage_keys",
@@ -430,6 +434,7 @@ class TestIdenticalReplacementKeepsTheLiveAsset:
         storage = MagicMock()
         storage.delete = AsyncMock()
         with (
+            patch("app.platform.jobs.sweep._clear_settled_artifact_records"),
             patch("app.platform.storage.get_storage", return_value=storage),
             patch(
                 "app.platform.jobs.sweep._live_referenced_storage_keys",
@@ -623,6 +628,7 @@ class TestAttemptScopedReplaceKeys:
         storage = MagicMock()
         storage.delete = AsyncMock()
         with (
+            patch("app.platform.jobs.sweep._clear_settled_artifact_records"),
             patch("app.platform.storage.get_storage", return_value=storage),
             # Neither set is referenced yet: the stale attempt rolled back and
             # the new one has not committed its pointer.
@@ -899,6 +905,7 @@ class TestRetentionPurgeIsTheLastOwner:
 
         monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
         purged_job_id = uuid.uuid4()
+        isolate_mock_sweep(monkeypatch)
         mock_db = _mock_db_for_fail_stale(
             running_rows=[],
             purged_rows=[
@@ -950,6 +957,7 @@ class TestRetentionPurgeIsTheLastOwner:
         from app.platform.jobs.sweep import fail_stale_jobs
 
         monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
+        isolate_mock_sweep(monkeypatch)
         mock_db = _mock_db_for_fail_stale(
             running_rows=[],
             purged_rows=[
@@ -1105,6 +1113,7 @@ class TestReapScalesAndStaysRetryable:
         from app.platform.jobs.sweep import fail_stale_jobs
 
         monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
+        isolate_mock_sweep(monkeypatch)
         mock_db = _mock_db_for_fail_stale(
             running_rows=[],
             purged_rows=[

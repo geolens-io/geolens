@@ -12,6 +12,7 @@ Each test is marked with the bug ID it exercises.
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -178,41 +179,40 @@ class TestBug009ValidateBeforeSideEffects:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def mock_db(monkeypatch):
+    from app.core import persistent_config
+    from app.processing.embeddings import service as embeddings
+
+    # Cache generation reads can reseed missing rows. That repair, post-commit
+    # effects and the overwrite lock all open connections outside the session.
+    monkeypatch.setattr(persistent_config, "_get_cache_safe", lambda: None)
+    monkeypatch.setattr(persistent_config, "_sync_rate_limit_cache", {})
+    monkeypatch.setattr(persistent_config, "apply_side_effects_batch", AsyncMock())
+    monkeypatch.setattr(
+        embeddings, "embedding_change_lock", lambda _needed, **_kwargs: nullcontext()
+    )
+
+    db = AsyncMock(spec=AsyncSession)
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = None
+    result.scalars.return_value.all.return_value = []
+    result.all.return_value = []
+    db.execute.return_value = result
+    return db
+
+
 class TestBug010AtomicImport:
-    """import_config must be all-or-nothing: a validation failure on any key
-    rolls back everything so zero keys are applied."""
+    """A settings import commits all valid changes together or none at all."""
 
     @pytest.mark.anyio
-    async def test_partial_invalid_import_applies_nothing(self):
-        """An import where one key is invalid leaves ZERO keys applied.
-
-        Pre-fix: per-key commit loop applies valid keys then raises on
-        invalid key → partial state.
-        Post-fix: pre-validate all, then single commit → atomic.
-        """
-        from app.platform.config_ops.service import import_config
+    async def test_partial_invalid_import_applies_nothing(self, mock_db):
         from app.platform.config_ops.exceptions import ConfigValidationError
+        from app.platform.config_ops.service import import_config
 
-        # Build a session mock that tracks set() calls
-        mock_db = AsyncMock(spec=AsyncSession)
-        mock_db.execute = AsyncMock(
-            return_value=MagicMock(scalar_one_or_none=lambda: None)
-        )
-        mock_db.commit = AsyncMock()
-        mock_db.rollback = AsyncMock()
+        data = {"settings": {"ai_enabled": True, "login_rate_limit": 99999}}
 
-        # Mixed payload: one valid key + one invalid key
-        # login_rate_limit=5 is valid; login_rate_limit=999999 is invalid (>1000)
-        data = {
-            "settings": {
-                "ai_enabled": True,  # valid bool
-                "login_rate_limit": 99999,  # invalid — exceeds max allowed
-            }
-        }
-
-        # We verify atomicity by checking that on validation failure the
-        # function raises ConfigValidationError WITHOUT committing.
-        with pytest.raises((ConfigValidationError, Exception)):
+        with pytest.raises(ConfigValidationError):
             await import_config(
                 db=mock_db,
                 data=data,
@@ -221,54 +221,34 @@ class TestBug010AtomicImport:
                 ip_address=None,
             )
 
-        # On failure, commit must NOT have been called (nothing was persisted)
         mock_db.commit.assert_not_called()
 
     @pytest.mark.anyio
-    async def test_fully_valid_import_commits_once(self):
-        """A fully valid import applies all keys and commits exactly once."""
+    async def test_fully_valid_import_commits_once(self, mock_db):
         from app.platform.config_ops.service import import_config
 
-        # We need a real DB session to properly test the full path.
-        # Use a minimal mock that satisfies the ORM calls.
-        mock_db = AsyncMock(spec=AsyncSession)
+        data = {"settings": {"ai_enabled": True, "login_rate_limit": 5}}
 
-        # Make execute return an empty result (no existing rows)
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_result.scalars.return_value.all.return_value = []
-        mock_result.all.return_value = []
-        mock_db.execute = AsyncMock(return_value=mock_result)
-        mock_db.commit = AsyncMock()
-        mock_db.rollback = AsyncMock()
-
-        data = {
-            "settings": {
-                "ai_enabled": True,
-            }
-        }
-
-        # Patch PersistentConfig.set to avoid actual DB writes
-        with patch(
-            "app.core.persistent_config.PersistentConfig.set",
-            new_callable=AsyncMock,
-        ):
-            with patch(
+        with (
+            patch(
+                "app.core.persistent_config.PersistentConfig.set",
+                new_callable=AsyncMock,
+            ),
+            patch(
                 "app.core.persistent_config.PersistentConfig.reset",
                 new_callable=AsyncMock,
-            ):
-                await import_config(
-                    db=mock_db,
-                    data=data,
-                    mode="merge",
-                    user_id=uuid.uuid4(),
-                    ip_address=None,
-                )
+            ),
+        ):
+            result = await import_config(
+                db=mock_db,
+                data=data,
+                mode="merge",
+                user_id=uuid.uuid4(),
+                ip_address=None,
+            )
 
-        # Commit should have been called (data was applied)
-        assert mock_db.commit.call_count >= 1, (
-            "BUG-010 regression: valid import must commit"
-        )
+        assert result.settings_applied == 2
+        mock_db.commit.assert_awaited_once_with()
 
 
 # ---------------------------------------------------------------------------
@@ -282,7 +262,7 @@ class TestBug011EditionGatedImport:
 
     @pytest.mark.anyio
     async def test_community_skips_enterprise_key_applies_allowed(
-        self, community_edition
+        self, community_edition, mock_db
     ):
         """A caller without restricted access importing a restricted key
         (branding.show_badge) plus an allowed key (ai_enabled) must:
@@ -295,15 +275,6 @@ class TestBug011EditionGatedImport:
         Post-fix (skip-not-reject): allowed keys apply, restricted keys skip.
         """
         from app.platform.config_ops.service import import_config
-
-        mock_db = AsyncMock(spec=AsyncSession)
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_result.scalars.return_value.all.return_value = []
-        mock_result.all.return_value = []
-        mock_db.execute = AsyncMock(return_value=mock_result)
-        mock_db.commit = AsyncMock()
-        mock_db.rollback = AsyncMock()
 
         # branding.show_badge is on the restricted "branding" tab;
         # ai_enabled is on the "ai" tab, which is allowed.
@@ -353,7 +324,7 @@ class TestBug011EditionGatedImport:
 
     @pytest.mark.anyio
     async def test_community_overwrite_does_not_reset_enterprise_keys(
-        self, community_edition
+        self, community_edition, mock_db
     ):
         """OVERWRITE-mode regression (Codex P2 on PR #248): a caller without
         restricted access importing in overwrite mode must NOT reset restricted keys.
@@ -371,15 +342,6 @@ class TestBug011EditionGatedImport:
         from app.core.persistent_config import _registry
         from app.core.persistent_config import ENTERPRISE_ONLY_TABS
         from app.platform.config_ops.service import dry_run_import, import_config
-
-        mock_db = AsyncMock(spec=AsyncSession)
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_result.scalars.return_value.all.return_value = []
-        mock_result.all.return_value = []
-        mock_db.execute = AsyncMock(return_value=mock_result)
-        mock_db.commit = AsyncMock()
-        mock_db.rollback = AsyncMock()
 
         reset_keys: list[str] = []
 
@@ -420,18 +382,11 @@ class TestBug011EditionGatedImport:
         assert reset_keys, "overwrite mode should still reset allowed non-imported keys"
 
     @pytest.mark.anyio
-    async def test_enterprise_can_import_enterprise_key(self, enterprise_edition):
+    async def test_enterprise_can_import_enterprise_key(
+        self, enterprise_edition, mock_db
+    ):
         """An enterprise-edition caller importing a branding key must succeed."""
         from app.platform.config_ops.service import import_config
-
-        mock_db = AsyncMock(spec=AsyncSession)
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_result.scalars.return_value.all.return_value = []
-        mock_result.all.return_value = []
-        mock_db.execute = AsyncMock(return_value=mock_result)
-        mock_db.commit = AsyncMock()
-        mock_db.rollback = AsyncMock()
 
         data = {
             "settings": {
