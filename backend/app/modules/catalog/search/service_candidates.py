@@ -19,6 +19,7 @@ from app.modules.catalog.authorization import (
     visible_extent_match,
 )
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
+from app.modules.catalog.search.attention import needs_attention_clause
 from app.modules.catalog.search.service_filters import (
     SearchFilters,
     _apply_common_filters,
@@ -39,7 +40,7 @@ def _apply_search_only_filters(
     """Apply filters that belong to /search but NOT to /facets.
 
     Handles record_type, record_ids, external_ids, date_from, date_to,
-    vintage_start, vintage_end, and cql2_filter. Spatial / keyword / org /
+    vintage_start, vintage_end, needs_attention and cql2_filter. Spatial / keyword / org /
     srid filters are already applied via _apply_common_filters and stay shared.
     """
     if filters.record_type:
@@ -67,6 +68,8 @@ def _apply_search_only_filters(
         stmt = stmt.where(Record.temporal_start >= filters.vintage_start)
     if filters.vintage_end:
         stmt = stmt.where(Record.temporal_end <= filters.vintage_end)
+    if filters.needs_attention:
+        stmt = stmt.where(needs_attention_clause(user, user_roles))
 
     # CQL2 structured filter (applied AFTER visibility + facets)
     if filters.cql2_filter:

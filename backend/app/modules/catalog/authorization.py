@@ -25,11 +25,13 @@ from sqlalchemy import (
     cast,
     column,
     exists,
+    false,
     func,
     literal,
     or_,
     select,
     table,
+    true,
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -710,6 +712,21 @@ async def check_dataset_write_access(
 
 
 DATASET_WRITE_DENIED = "Only the dataset owner or an admin may modify this dataset."
+
+
+def dataset_write_clause(
+    user: Identity | None, user_roles: set[str], record_cls: Any
+) -> ColumnElement[bool]:
+    """The owner-or-admin half of :func:`check_dataset_write_access` in SQL.
+
+    Narrows a statement :func:`apply_visibility_filter` already filtered, so
+    together they admit what the guard admits. It checks no visibility itself.
+    """
+    if user is None:
+        return false()
+    if "admin" in user_roles:
+        return true()
+    return record_cls.created_by == user.id
 
 
 async def lock_dataset_rows_for_write(
