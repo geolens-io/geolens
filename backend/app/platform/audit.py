@@ -53,12 +53,26 @@ class AuditEvent:
     ip_address: str | None = None
 
 
+# The details key holding a feature edit's old and new property values. Only
+# the dataset's owner and administrators may read them, so a reader drops the
+# key unless it has decided otherwise.
+PROPERTY_VALUES_KEY = "property_values"
+
+
+def without_property_values(details: dict | None) -> dict | None:
+    """``details`` without a feature edit's old and new property values."""
+    if not isinstance(details, dict) or PROPERTY_VALUES_KEY not in details:
+        return details
+    return {key: value for key, value in details.items() if key != PROPERTY_VALUES_KEY}
+
+
 def _event_fields(event: AuditEvent) -> dict:
     """Preserve evidence without exposing credentials nested in event details.
 
     Settings changes can carry API keys inside the old and new values.
     Redact them before passing the event to the logger so protection
-    holds even when the standard log processors are disabled.
+    holds even when the standard log processors are disabled. Feature
+    property values are dataset content, which logs never carry.
     """
     return {
         "action": event.action,
@@ -66,7 +80,7 @@ def _event_fields(event: AuditEvent) -> dict:
         "resource_id": str(event.resource_id) if event.resource_id else None,
         "user_id": str(event.user_id) if event.user_id else None,
         "ip_address": event.ip_address,
-        "details": redact_nested(event.details),
+        "details": redact_nested(without_property_values(event.details)),
     }
 
 

@@ -635,6 +635,18 @@ Before a logical database restore, replace `scripts/restore.sh` and
 can restart workers with retention still active. Follow
 [the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
 
+## Feature edit values in the audit log
+
+From 1.38, each feature edit's audit entry keeps the old and new value of
+every property it changed, up to 1 KB each. Only the dataset's owner and
+administrators can read them. Audit retention is off by default, so these
+values are kept with the rest of the audit log until an administrator sets
+**Audit Log Retention (days)** (`audit_retention_days`) under Settings →
+General. They stay after the feature, its dataset or the editing account is
+deleted, and after row retention removes the feature. Set audit retention if
+you rely on row retention to bound personal data. An extension audit sink
+receives the values too.
+
 ## Accounts whose names differ only in case
 
 The 1.37 upgrade stops when two accounts have user names or emails that differ

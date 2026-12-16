@@ -15,6 +15,7 @@ import datetime
 
 if TYPE_CHECKING:
     from ..models.audit_log_response_details_type_0 import AuditLogResponseDetailsType0
+    from ..models.property_values import PropertyValues
 
 
 T = TypeVar("T", bound="AuditLogResponse")
@@ -34,6 +35,10 @@ class AuditLogResponse:
         created_at (datetime.datetime):
         username (None | str | Unset):
         resource_name (None | str | Unset):
+        property_values (None | PropertyValues | Unset): Old and new values of the properties a feature edit changed.
+            Only the dataset's current owner and administrators receive them. Audit retention is off by default, so they are
+            kept until an administrator sets audit_retention_days, including after the feature, its dataset or the editing
+            account is deleted.
     """
 
     id: UUID
@@ -46,12 +51,14 @@ class AuditLogResponse:
     created_at: datetime.datetime
     username: None | str | Unset = UNSET
     resource_name: None | str | Unset = UNSET
+    property_values: None | PropertyValues | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.audit_log_response_details_type_0 import (
             AuditLogResponseDetailsType0,
         )
+        from ..models.property_values import PropertyValues
 
         id = str(self.id)
 
@@ -94,6 +101,14 @@ class AuditLogResponse:
         else:
             resource_name = self.resource_name
 
+        property_values: dict[str, Any] | None | Unset
+        if isinstance(self.property_values, Unset):
+            property_values = UNSET
+        elif isinstance(self.property_values, PropertyValues):
+            property_values = self.property_values.to_dict()
+        else:
+            property_values = self.property_values
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -112,6 +127,8 @@ class AuditLogResponse:
             field_dict["username"] = username
         if resource_name is not UNSET:
             field_dict["resource_name"] = resource_name
+        if property_values is not UNSET:
+            field_dict["property_values"] = property_values
 
         return field_dict
 
@@ -120,6 +137,7 @@ class AuditLogResponse:
         from ..models.audit_log_response_details_type_0 import (
             AuditLogResponseDetailsType0,
         )
+        from ..models.property_values import PropertyValues
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -200,6 +218,23 @@ class AuditLogResponse:
 
         resource_name = _parse_resource_name(d.pop("resource_name", UNSET))
 
+        def _parse_property_values(data: object) -> None | PropertyValues | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                property_values_type_0 = PropertyValues.from_dict(data)
+
+                return property_values_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | PropertyValues | Unset, data)
+
+        property_values = _parse_property_values(d.pop("property_values", UNSET))
+
         audit_log_response = cls(
             id=id,
             user_id=user_id,
@@ -211,6 +246,7 @@ class AuditLogResponse:
             created_at=created_at,
             username=username,
             resource_name=resource_name,
+            property_values=property_values,
         )
 
         audit_log_response.additional_properties = d

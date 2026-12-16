@@ -7890,6 +7890,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** @description Old and new values of the properties a feature edit changed. Only the dataset's current owner and administrators receive them. Audit retention is off by default, so they are kept until an administrator sets audit_retention_days, including after the feature, its dataset or the editing account is deleted. */
+            property_values?: components["schemas"]["PropertyValues"] | null;
         };
         /**
          * BackfillEstimate
@@ -15730,6 +15732,49 @@ export interface components {
             shared_maps?: {
                 [key: string]: string;
             }[];
+        };
+        /**
+         * PropertyValueChange
+         * @description One property a feature edit changed, in the database's text form.
+         */
+        PropertyValueChange: {
+            /** Field */
+            field: string;
+            /**
+             * Old
+             * @description The value before the edit; null for none.
+             */
+            old: string | null;
+            /**
+             * New
+             * @description The value after the edit; null for none.
+             */
+            new: string | null;
+            /**
+             * Old Cut
+             * @description The old value was longer than 1 KB and is cut short.
+             * @default false
+             */
+            old_cut: boolean;
+            /**
+             * New Cut
+             * @description The new value was longer than 1 KB and is cut short.
+             * @default false
+             */
+            new_cut: boolean;
+        };
+        /**
+         * PropertyValues
+         * @description The old and new values a feature edit's history entry keeps.
+         */
+        PropertyValues: {
+            /** Changes */
+            changes: components["schemas"]["PropertyValueChange"][];
+            /**
+             * Omitted
+             * @description Changed properties whose values were left out because the entry reached its size limit.
+             */
+            omitted?: string[];
         };
         /** ProviderHealth */
         ProviderHealth: {

@@ -1521,7 +1521,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
-    "backend/app/modules/catalog/features/router.py": 1803,
+    "backend/app/modules/catalog/features/router.py": 1810,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1500,
@@ -1560,8 +1560,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # probe exempts a geom_4326 generated with one of registration's two
     # expressions, since it runs only PostGIS functions on geom, and only
     # when every function the expression depends on is built in or an
-    # extension's.
-    "backend/app/modules/catalog/features/service.py": 2114,
+    # extension's. Updates read the old values of the columns they write
+    # under the same row lock as the prior envelope, compared and cut in SQL.
+    "backend/app/modules/catalog/features/service.py": 2167,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,
