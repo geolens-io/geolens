@@ -37,6 +37,7 @@ format only where the dataset's creation recorded it.
 from __future__ import annotations
 
 import uuid
+from asyncio import CancelledError
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -182,9 +183,30 @@ async def _unproven(session: AsyncSession, dataset: Any, *, schema: str) -> str 
     return None
 
 
+async def _audit_emit_required(session: AsyncSession, event: Any) -> None:
+    """Write ``event``'s audit row in the caller's transaction, or raise so the change it records rolls back.
+
+    As ``app.modules.audit.service.audit_emit_required``, which processing may not import.
+    """
+    from app.platform.audit import (
+        audit_emit,
+        extension_audit_sinks,
+        report_audit_failure,
+    )
+    from app.platform.extensions.defaults_extensions import DefaultAuditSink
+
+    try:
+        await DefaultAuditSink().emit(session, event)
+        await session.flush()
+    except (Exception, CancelledError) as exc:  # broad: report before rollback
+        report_audit_failure(event, exc)
+        raise
+    await audit_emit(session, event, sinks=extension_audit_sinks())
+
+
 async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> str:
     """Bind one candidate as registered and commit, or roll back and say why not."""
-    from app.platform.audit import AuditEvent, audit_emit
+    from app.platform.audit import AuditEvent
     from app.platform.extensions import get_processing_port
     from app.processing.ingest.tasks_restore import bind_registered
 
@@ -213,7 +235,7 @@ async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> 
     managed = await is_analysis_output(session, dataset.record_id)
     bind_registered(dataset, live, managed=managed)
     # The command runs on no one's behalf, so the event has no user.
-    await audit_emit(
+    await _audit_emit_required(
         session,
         AuditEvent(
             user_id=None,
@@ -397,6 +419,13 @@ def _service_refusal(dataset: Any) -> BindResult | None:
             f"The service the dataset records has no usable {source.missing}. "
             "It is left as it is.",
         )
+    # A refresh queries an ArcGIS layer by its id; layer 0 is stored as "0".
+    if source.service_type == "arcgis_featureserver" and not source.layer_id:
+        return BindResult(
+            "service_reference_missing",
+            "The service the dataset records has no usable layer_id. "
+            "It is left as it is.",
+        )
     if source.service_type != dataset.source_format:
         return BindResult(
             "service_reference_disagrees",
@@ -475,9 +504,9 @@ async def _migrated_root(
                 BindResult(
                     "chain_broken",
                     f"Version {number}, which the live data was restored from, "
-                    "has no version row. Versions an upload replaced on 1.22 and "
-                    "restored before 1.27 have none, and GeoLens has nothing to "
-                    "check them against.",
+                    f"has no version row, as for {_BOUND_AS[origin]} replaced on "
+                    "1.22 and restored before 1.27. UPGRADING.md shows how to "
+                    "check such a dataset by hand.",
                 ),
             )
         if root.source_format is not None:
@@ -506,7 +535,11 @@ async def _migrated_root(
         )
     if root.version_number == 1:
         _, reason = await _created_format(session, dataset.id)
-        if reason == REGISTERED_AT_CREATION:
+        # An analysis registers the output it made, so its creation records no
+        # format either, yet GeoLens made that table.
+        if reason == REGISTERED_AT_CREATION and not await is_analysis_output(
+            session, dataset.record_id
+        ):
             return (
                 live,
                 root,
@@ -542,15 +575,23 @@ async def _migrated_root(
 
 
 def _consequences(
-    dataset: Any, live: Any, root: Any, *, schema: str, origin: str
+    dataset: Any,
+    live: Any,
+    root: Any,
+    *,
+    schema: str,
+    origin: str,
+    source_format: str,
+    from_creation: bool,
 ) -> str:
-    """What recording the live version as ``origin`` means, for the operator who answers for it."""
+    """What recording the live version as ``origin`` in ``source_format`` means, for the operator who answers for it."""
     relation = f"{schema}.{dataset.table_name}"
-    source_format = dataset.source_format
     if origin == "upload":
         bound_as = f"a {source_format!r} upload"
         format_note = (
-            f"{source_format!r} is the format of the file that replaced "
+            f"{source_format!r} is the format the dataset's creation recorded. "
+            if from_creation
+            else f"{source_format!r} is the format of the file that replaced "
             "that version, the only one the dataset records. "
         )
         new_data = "replacing its data"
@@ -625,7 +666,7 @@ async def _bind_restored(
     apply: bool,
     origin: str,
 ) -> BindResult:
-    from app.platform.audit import AuditEvent, audit_emit
+    from app.platform.audit import AuditEvent
 
     dataset = await _dataset_to_bind(session, dataset_id)
     if dataset is None:
@@ -648,12 +689,23 @@ async def _bind_restored(
     if refusal is not None:
         await session.rollback()
         return refusal
-    change = _consequences(dataset, live, root, schema=schema, origin=origin)
+    created_format, unchecked = None, ""
+    if root.version_number == 1:
+        created_format, reason = await _created_format(session, dataset.id)
+        unchecked = _CREATION_UNCHECKED.get(reason, "")
+    if origin != "upload" or classify_origin(created_format) != "upload":
+        created_format = None
+    source_format = created_format or dataset.source_format
+    change = _consequences(
+        dataset,
+        live,
+        root,
+        schema=schema,
+        origin=origin,
+        source_format=source_format,
+        from_creation=created_format is not None,
+    )
     if not apply:
-        unchecked = ""
-        if root.version_number == 1:
-            _, reason = await _created_format(session, dataset.id)
-            unchecked = _CREATION_UNCHECKED.get(reason, "")
         await session.rollback()
         warning = _NOT_YOURS.format(relation=f"{schema}.{dataset.table_name}")
         return BindResult("would_bind", f"Would record {change}{unchecked}{warning}")
@@ -664,12 +716,12 @@ async def _bind_restored(
             "AND source_format IS NULL"
         ),
         {
-            "format": dataset.source_format,
+            "format": source_format,
             "id": dataset.id,
             "number": live.version_number,
         },
     )
-    await audit_emit(
+    await _audit_emit_required(
         session,
         AuditEvent(
             user_id=None,
@@ -682,13 +734,13 @@ async def _bind_restored(
                 "restored_from_version": live.restored_from_version,
                 # The row the decision rested on, past any chain of restores.
                 "migrated_version": root.version_number,
-                f"as_{origin}": dataset.source_format,
+                f"as_{origin}": source_format,
             },
         ),
     )
     await session.commit()
     logger.info(f"restored_binding_bound_as_{origin}", dataset_id=str(dataset.id))
-    return BindResult("bound", f"Recorded {change}")
+    return BindResult("bound", f"Recorded {change}{unchecked}")
 
 
 async def bind_as_upload(
@@ -701,8 +753,10 @@ async def bind_as_upload(
     no source, no measured facts and no uploader, and is not dated at the
     record's creation as a row GeoLens wrote from a registered dataset is.
     Refuses version 1 when the dataset's creation recorded no format, as a
-    registration records. Otherwise the rows can't show the version wasn't an
-    operator's table; that is the operator's answer. Without ``apply`` it says
+    registration records, unless the dataset is an analysis output. Otherwise the rows can't show the version wasn't an
+    operator's table; that is the operator's answer. The format it records
+    is the upload format the creation event names for version 1, else the
+    dataset's own. Without ``apply`` it says
     what it would do and changes nothing. With it, the change runs under the
     job and catalog row locks a restore and a delete take, records a
     ``dataset.binding_repair`` audit event with no user and commits. Running
@@ -728,14 +782,18 @@ async def bind_as_service(
     )
 
 
-# A kept version migration 0088 wrote, oldest first, past a (dataset, version) key.
+# A kept version migration 0088 wrote, or a kept restore of one that copied its
+# missing format, oldest first, past a (dataset, version) key.
 _MIGRATED_KEPT = text(
     f"""
-    SELECT v.dataset_id, v.version_number, v.kept_table, d.record_id
+    SELECT v.dataset_id, v.version_number, v.kept_table, v.restored_from_version,
+        d.record_id
     FROM catalog.dataset_versions v
     JOIN catalog.datasets d ON d.id = v.dataset_id
     JOIN catalog.records r ON r.id = d.record_id
-    WHERE v.kept_table IS NOT NULL AND {_MIGRATION_ROW}
+    WHERE v.kept_table IS NOT NULL
+      AND (({_MIGRATION_ROW})
+        OR (v.source_format IS NULL AND v.restored_from_version IS NOT NULL))
       AND r.record_type = ANY(CAST(:types AS text[]))
       AND (v.dataset_id, v.version_number) > (:after_id, :after_number)
     ORDER BY v.dataset_id, v.version_number
@@ -745,6 +803,13 @@ _MIGRATED_KEPT = text(
 
 STAMPED = "stamped"
 WOULD_STAMP = "would_stamp"
+# A kept restore whose chain doesn't reach a registration. It is listed, never
+# stamped: its row records an uploader and the version it came from, so it is
+# not the bare row the evidence was gathered for.
+RESTORED_COPY = "restored_copy"
+# An analysis output's kept version 1: GeoLens made the table, but a version
+# row has no format that says so.
+ANALYSIS_OUTPUT = "analysis_output"
 
 
 @dataclass
@@ -787,6 +852,10 @@ async def _kept_format(
     if row.version_number != 1:
         return None, "not_first_version"
     source_format, reason = await _created_format(session, row.dataset_id)
+    if reason == REGISTERED_AT_CREATION and await is_analysis_output(
+        session, row.record_id
+    ):
+        return None, ANALYSIS_OUTPUT
     if reason is not None:
         return None, reason
     kind = await relation_kind(session, schema, row.kept_table)
@@ -814,7 +883,7 @@ async def _stamp_one(
     session: AsyncSession, row: Any, *, schema: str, apply: bool
 ) -> tuple[str, str | None]:
     """Stamp one kept version and commit, or roll back and say why not."""
-    from app.platform.audit import AuditEvent, audit_emit
+    from app.platform.audit import AuditEvent
 
     source_format, reason = await _kept_format(session, row, schema=schema)
     if reason is not None or not apply:
@@ -839,7 +908,7 @@ async def _stamp_one(
         {"format": source_format, "id": row.dataset_id, "number": row.version_number},
     )
     # The command runs on no one's behalf, so the event has no user.
-    await audit_emit(
+    await _audit_emit_required(
         session,
         AuditEvent(
             user_id=None,
@@ -858,6 +927,19 @@ async def _stamp_one(
     return STAMPED, source_format
 
 
+async def _kept_outcome(
+    session: AsyncSession, row: Any, *, schema: str, apply: bool
+) -> tuple[str | None, str | None]:
+    """One kept row's outcome and its format, or ``(None, None)`` for a restore of a registered version, which is the operator's table and isn't listed."""
+    if row.restored_from_version is None:
+        return await _stamp_one(session, row, schema=schema, apply=apply)
+    registered = await restores_a_registration(
+        session, row.dataset_id, row.version_number
+    )
+    await session.rollback()
+    return (None, None) if registered else (RESTORED_COPY, None)
+
+
 async def stamp_migrated_kept_versions(
     session: AsyncSession, *, schema: str, apply: bool, batch_size: int = BATCH_SIZE
 ) -> KeptVersionReport:
@@ -868,11 +950,12 @@ async def stamp_migrated_kept_versions(
     with, and the ``dataset.create`` audit event records that import's
     format, or none for a registration; a row is stamped only when that event
     is there, agrees with itself and names a format, and the kept table is a
-    table. Every other row is left and reported by reason. Without ``apply``
-    nothing changes. With it, each row is stamped in a transaction of its
-    own, under the job and catalog row locks a restore and a delete take,
-    read again under them, with a ``dataset.binding_repair`` audit event and
-    no user.
+    table. A kept restore of such a version is listed as ``restored_copy``
+    and never stamped, and an analysis output's as ``analysis_output``. Every
+    other row is left and reported by reason. Without ``apply`` nothing
+    changes. With it, each row is stamped in a transaction of its own, under
+    the job and catalog row locks a restore and a delete take, read again
+    under them, with a ``dataset.binding_repair`` audit event and no user.
     """
     report = KeptVersionReport(applied=apply)
     after: tuple[uuid.UUID, int] = (uuid.UUID(int=0), 0)
@@ -890,9 +973,8 @@ async def stamp_migrated_kept_versions(
         ).all()
         await session.rollback()
         for row in batch:
-            report.checked += 1
             try:
-                outcome, source_format = await _stamp_one(
+                outcome, source_format = await _kept_outcome(
                     session, row, schema=schema, apply=apply
                 )
             except Exception:  # broad: one kept version must not stop the rest
@@ -901,6 +983,9 @@ async def stamp_migrated_kept_versions(
                     "kept_version_stamp_failed", dataset_id=str(row.dataset_id)
                 )
                 outcome, source_format = ERROR, None
+            if outcome is None:
+                continue
+            report.checked += 1
             if outcome in (STAMPED, WOULD_STAMP):
                 report.stamped.append(
                     (row.dataset_id, row.version_number, source_format)

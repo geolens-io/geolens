@@ -450,3 +450,27 @@ async def test_a_dataset_whose_repair_raises_does_not_stop_the_rest(
     finally:
         await _drop_all(session, one[1], *one[2])
         await _drop_all(session, two[1], *two[2])
+
+
+async def test_a_repair_whose_audit_insert_fails_changes_nothing_and_runs_again(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """The binding and its audit row commit together: a failed insert leaves the binding, and a rerun repairs it."""
+    from tests.test_restored_upload_binding import _audit_insert_fails_for
+
+    session = test_db_session
+    dataset, table, kept = await _restored_under_upload(
+        client, admin_auth_header, session, "repair_audit"
+    )
+    try:
+        with _audit_insert_fails_for(dataset.id):
+            assert _outcome(await _repair(), dataset.id) == "error"
+        await session.rollback()
+        binding = await _binding(session, dataset.id)
+        assert (binding.source_format, binding.origin_ref) == ("geojson", _UPLOAD_REF)
+        assert await _audits(session, dataset.id, "dataset.binding_repair") == []
+
+        assert _outcome(await _repair(), dataset.id) == "repaired"
+        assert len(await _audits(session, dataset.id, "dataset.binding_repair")) == 1
+    finally:
+        await _drop_all(session, table, *kept)

@@ -12,9 +12,11 @@ from tests.test_previous_version_2590 import (
     _names,
     _relation_exists,
     _replace,
+    _restore,
     _seed,
 )
 from tests.test_registered_relation_versions import (
+    _FOLLOWUPS,
     _audits,
     _delete_the_jobs_made,  # noqa: F401
     _drop_all,
@@ -26,9 +28,12 @@ from tests.test_registered_relation_versions import (
 )
 from tests.test_restored_upload_binding import (
     _AS_MIGRATION_0088_WROTE_IT,
+    HELD_ROWS,
+    _audit_insert_fails_for,
     _created_with,
     _delete,
     _run_command,
+    _upload_restored_from_a_migrated_version,
     _version_formats,
 )
 
@@ -251,8 +256,9 @@ async def test_a_later_kept_version_is_left(
         await _cleanup(session, dataset)
 
 
+@pytest.mark.parametrize("held", sorted(HELD_ROWS))
 async def test_a_held_dataset_is_left_as_locked(
-    client: AsyncClient, test_db_session
+    client: AsyncClient, test_db_session, held: str
 ) -> None:
     """--apply gives up on a dataset another change holds, and the exit status asks for a rerun."""
     from app.processing.ingest.restored_bindings import exit_status
@@ -260,10 +266,8 @@ async def test_a_held_dataset_is_left_as_locked(
     session = test_db_session
     dataset = await _kept_upload(session, _created_with("'geojson'"))
     try:
-        await session.execute(
-            text("SELECT 1 FROM catalog.datasets WHERE id = :id FOR UPDATE"),
-            {"id": dataset.id},
-        )
+        locked = await session.execute(text(HELD_ROWS[held]), {"id": dataset.id})
+        assert locked.all()
         report = await _stamp(apply=True)
         await session.rollback()
         assert _outcome(report, dataset.id) == "locked"
@@ -358,3 +362,141 @@ async def test_the_command_changes_nothing_without_apply(
         assert (await _version_formats(session, dataset.id))[1] == "wfs"
     finally:
         await _cleanup(session, dataset)
+
+
+async def test_an_analysis_outputs_kept_version_is_left_with_its_own_reason(
+    client: AsyncClient, test_db_session
+) -> None:
+    """Its creation records no format, as a registration's does, but it is named as an analysis output."""
+    from tests.test_restored_analysis_output import _analysis_output
+
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dataset = await _analysis_output(session, "kept_analysis")
+    kept = _kept_names(dataset, 1, 2)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await session.execute(_AS_MIGRATION_0088_WROTE_IT, {"id": dataset.id})
+        await session.commit()
+        before = await _version_formats(session, dataset.id)
+
+        for apply in (False, True):
+            assert _outcome(await _stamp(apply=apply), dataset.id) == "analysis_output"
+        assert await _version_formats(session, dataset.id) == before
+        assert await _audits(session, dataset.id, "dataset.binding_repair") == []
+    finally:
+        await _drop_all(session, dataset.table_name, *kept)
+
+
+@pytest.mark.usefixtures("_replaced_before_the_refusal")
+@pytest.mark.parametrize("version_1_row", ["kept", "gone"])
+async def test_a_kept_restore_of_a_migrated_version_is_listed_and_not_stamped(
+    client: AsyncClient, test_db_session, admin_auth_header, version_1_row: str
+) -> None:
+    """A restored copy replaced again is listed as restored_copy, whether or not version 1 still has a row."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    dataset = await _upload_restored_from_a_migrated_version(
+        client, admin_auth_header, session
+    )
+    try:
+        await session.execute(text(_created_with("'geojson'")), {"id": dataset.id})
+        if version_1_row == "gone":
+            await session.execute(
+                text(
+                    "DELETE FROM catalog.dataset_versions "
+                    "WHERE dataset_id = :id AND version_number = 1"
+                ),
+                {"id": dataset.id},
+            )
+        await session.commit()
+        await _replace(session, dataset, admin_id, ["london"])
+        await session.commit()
+        before = await _version_formats(session, dataset.id)
+        assert before[3] is None
+
+        for apply in (False, True):
+            report = await _stamp(apply=apply)
+            assert (dataset.id, 3) in [
+                (skipped_id, number)
+                for skipped_id, number, _ in report.skipped.get("restored_copy", [])
+            ]
+        assert await _version_formats(session, dataset.id) == before
+        assert await _audits(session, dataset.id, "dataset.binding_repair") == []
+    finally:
+        await _cleanup(session, dataset)
+
+
+@pytest.mark.usefixtures("_replaced_before_the_refusal")
+async def test_a_kept_restore_of_a_registered_version_is_not_listed(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    """A restore of a registration is the operator's table, which a delete leaves as it should."""
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    table = _name("kept_restored_registered")
+    await _operator_table(session, table)
+    dataset = await _register(client, admin_auth_header, table)
+    kept = _kept_names(dataset, 1, 2, 3)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await _restore(client, admin_auth_header, session, dataset, 1, **_FOLLOWUPS)
+        await session.rollback()
+        await _replace(session, dataset, admin_id, ["london"])
+        await session.commit()
+        assert (await _version_formats(session, dataset.id))[3] is None
+
+        for apply in (False, True):
+            assert _outcome(await _stamp(apply=apply), dataset.id) is None
+    finally:
+        await _drop_all(session, table, *kept)
+
+
+async def test_the_stamp_pages_past_one_batch(
+    client: AsyncClient, test_db_session
+) -> None:
+    """Every kept version is stamped when there are more than fit in a batch."""
+    import app.core.db as db_module
+    from app.processing.ingest.restored_bindings import stamp_migrated_kept_versions
+
+    session = test_db_session
+    datasets = [
+        await _kept_upload(session, _created_with("'geojson'")) for _ in range(3)
+    ]
+    try:
+        async with db_module.async_session() as other:
+            report = await stamp_migrated_kept_versions(
+                other, schema="data", apply=True, batch_size=2
+            )
+        for dataset in datasets:
+            assert _outcome(report, dataset.id) == "stamped"
+            assert (await _version_formats(session, dataset.id))[1] == "geojson"
+    finally:
+        for dataset in datasets:
+            await _cleanup(session, dataset)
+
+
+async def test_a_stamp_whose_audit_insert_fails_is_rolled_back_and_the_rest_go_on(
+    client: AsyncClient, test_db_session
+) -> None:
+    """The failed stamp writes nothing and is reported as error, with exit status 1, and a rerun stamps it."""
+    from app.processing.ingest.restored_bindings import exit_status
+
+    session = test_db_session
+    failing = await _kept_upload(session, _created_with("'geojson'"))
+    other = await _kept_upload(session, _created_with("'geojson'"))
+
+    try:
+        with _audit_insert_fails_for(failing.id):
+            report = await _stamp(apply=True)
+        assert _outcome(report, failing.id) == "error"
+        assert _outcome(report, other.id) == "stamped"
+        assert exit_status(report) == 1
+        assert (await _version_formats(session, failing.id))[1] is None
+        assert await _audits(session, failing.id, "dataset.binding_repair") == []
+
+        assert _outcome(await _stamp(apply=True), failing.id) == "stamped"
+        assert (await _version_formats(session, failing.id))[1] == "geojson"
+    finally:
+        await _cleanup(session, failing)
+        await _cleanup(session, other)

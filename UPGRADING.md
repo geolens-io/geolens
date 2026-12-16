@@ -463,8 +463,10 @@ docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_binding
 
 The command prints what it would change and changes nothing. A dry run that
 passes means only that nothing GeoLens recorded contradicts an upload. Run it
-again with `--apply` to record the dataset's live data as an upload. The
-format it records is the one the dataset carries, which is the format of the
+again with `--apply` to record the dataset's live data as an upload. For
+data restored from version 1, from 1.38 it records the upload format that
+the dataset's one `dataset.create` audit event names, if it names one.
+Otherwise it records the one the dataset carries, which is the format of the
 file that replaced the version, not necessarily the one first uploaded. From
 then on GeoLens treats the table as its own:
 
@@ -496,10 +498,11 @@ The command refuses, with the reason, and exits with status 1 when:
   from the dataset, as it records a registered table's version;
 - from 1.38, the version it was restored from is version 1, and a
   `dataset.create` audit event of the dataset records no format, as a
-  registration does. When there is no such event to check, the dry run says
-  so;
-- the version it was restored from has no row at all. An upload replaced on
-  1.22 and restored before 1.27 is in this state; see below;
+  registration does. An analysis output's event records none either, and
+  GeoLens made its table, so it isn't refused. When there is no single event
+  with a format to check, the command says so;
+- the version it was restored from has no row at all. An upload or service
+  copy replaced on 1.22 and restored before 1.27 is in this state; see below;
 - nothing holds the dataset's table name, or a view or foreign table does.
 
 Each change records a `dataset.binding_repair` audit event, and running it
@@ -532,6 +535,13 @@ a table. It leaves the rest:
   and the `dataset.delete` audit event lists it under `detached_relations`
   (`dataset.previous_version_detached` names it for a version delete or
   pruning);
+- `analysis_output`: an analysis created the dataset, so GeoLens made the
+  kept table, but a kept version has no format that says so. Drop the table
+  yourself after deleting the dataset or the version, as above;
+- `restored_copy`: the kept version was itself restored from a version the
+  upgrade recorded this way, or from one with no row. The command doesn't
+  stamp it. If a GeoLens import created that data, drop its table yourself
+  after deleting the dataset or the version, as above;
 - `not_first_version`: nothing on record says where a later version came
   from;
 - `relation_missing`, `relation_not_table`: nothing, or a view or foreign
@@ -542,8 +552,9 @@ status 1 when another change held a dataset or changed its kept version during
 the run (`locked`, `changed`), or when a stamp failed (`error`); run it again
 to pick those up. Running it again changes nothing it already stamped.
 
-An upload replaced on 1.22 and restored before 1.27 has no row for the version
-it was restored from, so `--as-upload` refuses it as `chain_broken`, and
+An upload or service copy replaced on 1.22 and restored before 1.27 has no row
+for the version it was restored from, so `--as-upload` and `--as-service`
+refuse it as `chain_broken`, and
 nothing GeoLens checks tells its table from one you registered. You can check
 it by hand in `psql`. First see which version the live data was restored from,
 and how the dataset was created:
@@ -567,17 +578,26 @@ registered: leave it as it is. If there is no event, GeoLens has no record,
 and only you know whether you created the table in the database.
 
 For an import, take a backup, make sure no import, refresh or restore of the
-dataset is running, and record the dataset's format on its live version with
-the statement below. It checks the same things itself, so it changes nothing
+dataset is running, and record the format the `dataset.create` event names on
+its live version with the statement below. It checks the same things itself, so it changes nothing
 unless the live row has no format, was restored from version 1, no row for
 version 1 exists, and the dataset has exactly one `dataset.create` event and
 that event names a format. It records a `dataset.binding_repair` audit event,
 as the commands do.
 
 ```sql
-WITH recorded AS (
-  UPDATE catalog.dataset_versions v SET source_format = d.source_format
-  FROM catalog.datasets d
+WITH created AS (
+  SELECT min(a.details->>'source_format') AS source_format
+  FROM catalog.audit_logs a
+  WHERE a.action = 'dataset.create' AND a.resource_type = 'dataset'
+    AND a.resource_id = '<dataset_id>'
+  HAVING count(*) = 1 AND count(*) FILTER (
+    WHERE jsonb_typeof(a.details->'source_format') = 'string'
+      AND a.details->>'source_format' <> ''
+  ) = 1
+), recorded AS (
+  UPDATE catalog.dataset_versions v SET source_format = c.source_format
+  FROM catalog.datasets d, created c
   WHERE d.id = '<dataset_id>' AND v.dataset_id = d.id
     AND v.version_number = d.current_version AND v.source_format IS NULL
     AND v.restored_from_version = 1 AND d.source_format IS NOT NULL
@@ -585,16 +605,7 @@ WITH recorded AS (
       SELECT 1 FROM catalog.dataset_versions o
       WHERE o.dataset_id = d.id AND o.version_number = 1
     )
-    AND (
-      SELECT count(*) = 1 AND count(*) FILTER (
-        WHERE jsonb_typeof(a.details->'source_format') = 'string'
-          AND a.details->>'source_format' <> ''
-      ) = 1
-      FROM catalog.audit_logs a
-      WHERE a.action = 'dataset.create' AND a.resource_type = 'dataset'
-        AND a.resource_id = d.id
-    )
-  RETURNING v.dataset_id, v.version_number, d.table_name, d.source_format
+  RETURNING v.dataset_id, v.version_number, d.table_name, v.source_format
 )
 INSERT INTO catalog.audit_logs
   (id, action, resource_type, resource_id, details, created_at)
@@ -609,7 +620,10 @@ FROM recorded;
 
 It should report `INSERT 0 1`; `INSERT 0 0` means a check failed and nothing
 changed. From then on GeoLens treats the table as its own, as after
-`--as-upload`.
+`--as-upload`. The statement covers only data restored straight from version
+1: for data restored from a restore, such as version 5 from version 3 from
+version 1, it also reports `INSERT 0 0`, and the dataset stays as it is, so
+deleting it leaves its table in the database.
 
 From 1.36, registering a view, materialized view or foreign table whose `gid`
 repeats, or is missing on a row, is refused, and a refresh flags such a

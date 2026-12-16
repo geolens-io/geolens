@@ -261,22 +261,72 @@ async def test_a_service_copy_is_bound_and_a_delete_then_drops_its_table(
         await _cleanup(session, dataset)
 
 
-async def test_an_upload_whose_creation_recorded_its_format_is_bound(
-    client: AsyncClient, test_db_session, admin_auth_header
+# Each: the format the creation recorded, and the one --as-upload records for
+# data restored from version 1 of a dataset a GeoJSON file replaced.
+_CREATED_AS = {
+    "a_shapefile": ("'shapefile'", "shapefile"),
+    "a_service_copy": ("'wfs'", "geojson"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_CREATED_AS))
+async def test_an_upload_is_bound_with_the_upload_format_it_was_created_with(
+    client: AsyncClient, test_db_session, admin_auth_header, case: str
 ) -> None:
-    """A creation that recorded a file's format contradicts nothing."""
+    """The creation's upload format is recorded rather than the replacement's; any other format leaves the dataset's own."""
     session = test_db_session
+    created, recorded = _CREATED_AS[case]
     dataset = await _upload_restored_from_a_migrated_version(
         client, admin_auth_header, session
     )
     try:
-        await session.execute(text(_created_with("'geojson'")), {"id": dataset.id})
+        await session.execute(text(_created_with(created)), {"id": dataset.id})
         await session.commit()
         dry = await _bind(dataset.id, apply=False)
         assert dry.outcome == "would_bind", dry.message
         assert "was not there to check" not in dry.message
+        assert f"as a {recorded!r} upload" in dry.message
         result = await _bind(dataset.id, apply=True)
         assert result.outcome == "bound", result.message
+        assert await _live_format(session, dataset.id) == recorded
+        [audit] = await _audits(session, dataset.id, "dataset.binding_repair")
+        assert audit.details["as_upload"] == recorded
+    finally:
+        await _cleanup(session, dataset)
+
+
+def _audit_insert_fails_for(dataset_id):
+    """Make the ``audit_logs`` insert of ``dataset_id``'s events raise."""
+    from app.modules.audit import service
+
+    real = service.log_action
+
+    async def log_action(session, **fields):
+        if fields.get("resource_id") == dataset_id:
+            raise RuntimeError("audit insert failed")
+        return await real(session, **fields)
+
+    return patch.object(service, "log_action", log_action)
+
+
+@pytest.mark.parametrize("origin", ["upload", "service"])
+async def test_a_failed_audit_insert_leaves_the_version_to_bind_again(
+    client: AsyncClient, test_db_session, admin_auth_header, origin: str
+) -> None:
+    """The format and its audit row commit together: when the insert fails nothing is recorded, and a rerun binds."""
+    session = test_db_session
+    dataset = await _upload_restored_from_a_migrated_version(
+        client, admin_auth_header, session, origin
+    )
+    try:
+        with _audit_insert_fails_for(dataset.id), pytest.raises(RuntimeError):
+            await _bind(dataset.id, apply=True, origin=origin)
+        assert await _live_format(session, dataset.id) is None
+        assert await _audits(session, dataset.id, "dataset.binding_repair") == []
+
+        result = await _bind(dataset.id, apply=True, origin=origin)
+        assert result.outcome == "bound", result.message
+        assert len(await _audits(session, dataset.id, "dataset.binding_repair")) == 1
     finally:
         await _cleanup(session, dataset)
 
@@ -306,7 +356,7 @@ _CREATION_NOTES = {
 async def test_the_dry_run_says_why_the_creation_record_was_not_checked(
     client: AsyncClient, test_db_session, admin_auth_header, case: str
 ) -> None:
-    """A missing, repeated or formatless creation record is named as such; one with a format adds no note."""
+    """The dry run and the change name a missing, repeated or formatless creation record; one with a format adds no note."""
     session = test_db_session
     formats, note = _CREATION_NOTES[case]
     dataset = await _upload_restored_from_a_migrated_version(
@@ -322,11 +372,12 @@ async def test_the_dry_run_says_why_the_creation_record_was_not_checked(
             await session.execute(text(statement), {"id": dataset.id})
         await session.commit()
 
-        dry = await _bind(dataset.id, apply=False)
-        assert dry.outcome == "would_bind", dry.message
         notes = [text_ for _, text_ in _CREATION_NOTES.values() if text_]
-        expected = [text_ for text_ in notes if text_ in dry.message]
-        assert expected == ([note] if note else []), dry.message
+        for apply, outcome in ((False, "would_bind"), (True, "bound")):
+            result = await _bind(dataset.id, apply=apply)
+            assert result.outcome == outcome, result.message
+            shown = [text_ for text_ in notes if text_ in result.message]
+            assert shown == ([note] if note else []), result.message
     finally:
         await _cleanup(session, dataset)
 
@@ -478,6 +529,14 @@ _NOT_A_RECORDED_SERVICE = {
         ],
         "service_reference_missing",
     ),
+    "arcgis_without_a_layer": (
+        [
+            "UPDATE catalog.datasets SET source_format = 'arcgis_featureserver', "
+            "origin_ref = origin_ref || jsonb_build_object("
+            "'service_type', 'arcgis_featureserver', 'layer_id', '') WHERE id = :id"
+        ],
+        "service_reference_missing",
+    ),
     "another_service_type": (
         [
             "UPDATE catalog.datasets SET origin_ref = origin_ref || "
@@ -531,10 +590,39 @@ async def test_a_dataset_not_restored_from_a_migrated_version_is_refused(
             result = await _bind(dataset.id, apply=apply, origin=origin)
             assert result.outcome == outcome.format(origin=origin), result.message
             assert result.message
+            if case == "root_row_missing":
+                assert "UPGRADING.md shows how to check" in result.message
         assert await _version_formats(session, dataset.id) == before
         assert await _audits(session, dataset.id, "dataset.binding_repair") == []
     finally:
         await _drop_all(session, table, f"{table}_moved")
+        await _cleanup(session, dataset)
+
+
+@pytest.mark.parametrize("layer_id", [0, "0"])
+async def test_a_copy_of_arcgis_layer_0_is_bound(
+    client: AsyncClient, test_db_session, admin_auth_header, layer_id
+) -> None:
+    """ArcGIS layer 0, stored as a number or as "0", is a layer to copy from."""
+    session = test_db_session
+    dataset = await _upload_restored_from_a_migrated_version(
+        client, admin_auth_header, session, "service"
+    )
+    try:
+        await session.execute(
+            text(
+                "UPDATE catalog.datasets SET source_format = 'arcgis_featureserver', "
+                "origin_ref = origin_ref || jsonb_build_object('service_type', "
+                "'arcgis_featureserver', 'layer_id', CAST(:layer AS jsonb)) "
+                "WHERE id = :id"
+            ),
+            {"id": dataset.id, "layer": json.dumps(layer_id)},
+        )
+        await session.commit()
+        result = await _bind(dataset.id, apply=True, origin="service")
+        assert result.outcome == "bound", result.message
+        assert await _live_format(session, dataset.id) == "arcgis_featureserver"
+    finally:
         await _cleanup(session, dataset)
 
 
@@ -577,20 +665,26 @@ async def test_an_unknown_dataset_is_not_found(client: AsyncClient) -> None:
         assert result.outcome == "not_found", result.message
 
 
+# A dataset's rows another change can hold, as a restore or delete takes them.
+HELD_ROWS = {
+    "dataset": "SELECT 1 FROM catalog.datasets WHERE id = :id FOR UPDATE",
+    "jobs": "SELECT 1 FROM catalog.ingest_jobs WHERE dataset_id = :id FOR UPDATE",
+}
+
+
+@pytest.mark.parametrize("held", sorted(HELD_ROWS))
 async def test_a_held_dataset_answers_locked_and_changes_nothing(
-    client: AsyncClient, test_db_session, admin_auth_header
+    client: AsyncClient, test_db_session, admin_auth_header, held: str
 ) -> None:
-    """--apply takes the dataset's row lock like a restore or delete and gives up
-    without writing; a dry run takes no lock, so it still answers."""
+    """--apply takes the dataset's job and row locks like a restore or delete and
+    gives up without writing; a dry run takes no lock, so it still answers."""
     session = test_db_session
     dataset = await _upload_restored_from_a_migrated_version(
         client, admin_auth_header, session
     )
     try:
-        await session.execute(
-            text("SELECT 1 FROM catalog.datasets WHERE id = :id FOR UPDATE"),
-            {"id": dataset.id},
-        )
+        locked = await session.execute(text(HELD_ROWS[held]), {"id": dataset.id})
+        assert locked.all()
         result = await _bind(dataset.id, apply=True)
         assert result.outcome == "locked", result.message
         dry = await _bind(dataset.id, apply=False)
@@ -793,23 +887,28 @@ _NO_VERSION_1_ROW = (
     "DELETE FROM catalog.dataset_versions WHERE dataset_id = :id AND version_number = 1"
 )
 
-# Each: what the record holds, and whether the documented statement records the format.
+# Each: what the record holds, and the format the documented statement records, if any.
 _CASE_3_RECORDS = {
-    "an_import": ([_NO_VERSION_1_ROW, _created_with("'geojson'")], True),
-    "version_1_has_a_row": ([_created_with("'geojson'")], False),
-    "no_create_event": ([_NO_VERSION_1_ROW], False),
-    "created_as_a_registration": ([_NO_VERSION_1_ROW, _created_with("NULL")], False),
+    "an_import": ([_NO_VERSION_1_ROW, _created_with("'geojson'")], "geojson"),
+    # Created from a shapefile, then replaced from a GeoJSON file.
+    "an_import_of_another_format": (
+        [_NO_VERSION_1_ROW, _created_with("'shapefile'")],
+        "shapefile",
+    ),
+    "version_1_has_a_row": ([_created_with("'geojson'")], None),
+    "no_create_event": ([_NO_VERSION_1_ROW], None),
+    "created_as_a_registration": ([_NO_VERSION_1_ROW, _created_with("NULL")], None),
     "created_with_an_empty_format": (
         [_NO_VERSION_1_ROW, _created_with("''")],
-        False,
+        None,
     ),
     "created_twice": (
         [_NO_VERSION_1_ROW, _created_with("'geojson'"), _created_with("'geojson'")],
-        False,
+        None,
     ),
     "one_create_event_a_registration": (
         [_NO_VERSION_1_ROW, _created_with("'geojson'"), _created_with("NULL")],
-        False,
+        None,
     ),
     "not_restored_from_version_1": (
         [
@@ -818,7 +917,7 @@ _CASE_3_RECORDS = {
             "UPDATE catalog.dataset_versions SET restored_from_version = 2 "
             "WHERE dataset_id = :id AND version_number = 3",
         ],
-        False,
+        None,
     ),
 }
 
@@ -829,7 +928,7 @@ async def test_the_documented_case_3_statement_records_only_an_import(
 ) -> None:
     """The UPGRADING.md statement records the format, with an audit event, only when the record shows an import."""
     session = test_db_session
-    statements, records = _CASE_3_RECORDS[case]
+    statements, recorded = _CASE_3_RECORDS[case]
     dataset = await _upload_restored_from_a_migrated_version(
         client, admin_auth_header, session
     )
@@ -842,24 +941,22 @@ async def test_the_documented_case_3_statement_records_only_an_import(
             "<dataset_id>", str(dataset.id)
         )
         result = await session.execute(text(documented))
-        assert result.rowcount == int(records)
+        assert result.rowcount == int(recorded is not None)
         await session.commit()
         # A second run finds the live row already recorded.
         again = await session.execute(text(documented))
         assert again.rowcount == 0
         await session.commit()
 
-        assert await _live_format(session, dataset.id) == (
-            "geojson" if records else None
-        )
+        assert await _live_format(session, dataset.id) == recorded
         audits = await _audits(session, dataset.id, "dataset.binding_repair")
-        assert len(audits) == int(records)
-        if records:
+        assert len(audits) == int(recorded is not None)
+        if recorded:
             assert audits[0].details == {
                 "relation": f"data.{dataset.table_name}",
                 "version_number": 3,
                 "restored_from_version": 1,
-                "recorded_format": "geojson",
+                "recorded_format": recorded,
             }
             await _delete(client, admin_auth_header, session, dataset)
             assert not await _relation_exists(session, dataset.table_name)
@@ -898,3 +995,44 @@ async def test_the_documented_case_3_statement_leaves_a_restored_registered_tabl
         assert await _names(session, table) == ["New York"]
     finally:
         await _drop_all(session, table, *kept)
+
+
+@pytest.mark.usefixtures("_replaced_before_the_refusal")
+@pytest.mark.parametrize("analysis", [True, False])
+async def test_only_an_analysis_output_is_bound_when_its_creation_recorded_no_format(
+    client: AsyncClient, test_db_session, admin_auth_header, analysis: bool
+) -> None:
+    """An analysis output is bound and a delete drops its table; an operator's registration is refused and a delete leaves its rows."""
+    from tests.test_restored_analysis_output import _analysis_output
+
+    session = test_db_session
+    admin_id = await get_user_id(session, "admin")
+    if analysis:
+        dataset = await _analysis_output(session, "as_upload_analysis")
+    else:
+        table = _name("as_upload_created_registered")
+        await _operator_table(session, table)
+        dataset = await _register(client, admin_auth_header, table)
+    kept = _kept_names(dataset, 1, 2, 3)
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        await session.execute(_AS_MIGRATION_0088_WROTE_IT, {"id": dataset.id})
+        await session.commit()
+        await _restore(client, admin_auth_header, session, dataset, 1, **_FOLLOWUPS)
+        await session.rollback()
+
+        for apply, bound in ((False, "would_bind"), (True, "bound")):
+            result = await _bind(dataset.id, apply=apply)
+            expected = bound if analysis else "registered_at_creation"
+            assert result.outcome == expected, result.message
+        assert await _live_format(session, dataset.id) == (
+            "geojson" if analysis else None
+        )
+
+        await _delete(client, admin_auth_header, session, dataset)
+        if analysis:
+            assert not await _relation_exists(session, dataset.table_name)
+        else:
+            assert await _names(session, dataset.table_name) == ["New York"]
+    finally:
+        await _drop_all(session, dataset.table_name, *kept)
