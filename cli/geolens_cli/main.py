@@ -81,6 +81,12 @@ class AppState:
 
     output: _output.Formatter
     config: _config.AppConfig
+    # Set when config.toml exists but cannot be parsed. The error is
+    # deferred: commands that never need the stored default (offline
+    # `schema`, `logout` with an instance override) still run, and the
+    # diagnostic surfaces only where the default is needed or the file
+    # would be overwritten (see active_instance() and login()).
+    config_error: Optional[_config.ConfigFileCorrupt] = None
     instance_override: Optional[str] = None
     json_mode: bool = False
     verbose: bool = False
@@ -104,6 +110,13 @@ class AppState:
                 # so downstream login/sdk surface the original error instead of
                 # this resolver swallowing it.
                 return raw
+        if self.config_error is not None:
+            exc = self.config_error
+            self.output.error(
+                f"{exc.path} is corrupt ({exc.detail}). Fix or move the "
+                "file, then try again."
+            )
+            raise typer.Exit(EXIT_GENERIC) from exc
         return self.config.instance
 
     def sdk(self):
@@ -209,17 +222,20 @@ def root(
     # process never inherits this command's formatter.
     token = set_error_output(fmt)
     ctx.call_on_close(lambda: reset_error_output(token))
+    # A malformed config.toml must not block commands that do not need
+    # the stored default, so keep the parse error on the state instead
+    # of failing here; active_instance() and login() surface it where
+    # the default is needed or the file would be overwritten.
+    config_error = None
     try:
         cfg = _config.load_config()
     except _config.ConfigFileCorrupt as exc:
-        fmt.error(
-            f"{exc.path} is corrupt ({exc.detail}). Fix or move the "
-            "file, then try again."
-        )
-        raise typer.Exit(EXIT_GENERIC) from exc
+        cfg = _config.AppConfig()
+        config_error = exc
     ctx.obj = AppState(
         output=fmt,
         config=cfg,
+        config_error=config_error,
         instance_override=instance,
         json_mode=json_,
         verbose=verbose,
@@ -860,6 +876,17 @@ def login(
     which avoids the secret appearing in argv or shell history.
     """
     state: AppState = ctx.obj
+
+    # Login rewrites config.toml, so a malformed one stops it here,
+    # before any credential is stored, instead of being overwritten
+    # without naming the problem.
+    if state.config_error is not None:
+        exc = state.config_error
+        state.output.error(
+            f"{exc.path} is corrupt ({exc.detail}). Fix or move the "
+            "file, then try again."
+        )
+        raise typer.Exit(EXIT_GENERIC) from exc
 
     try:
         instance = _config.normalize_instance_url(instance_url)

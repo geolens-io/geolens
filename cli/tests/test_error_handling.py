@@ -118,3 +118,69 @@ def test_corrupt_config_toml_is_reported_by_the_cli(runner, tmp_xdg_home, mock_k
     assert "is corrupt" in payload["error"]
     assert str(path) in payload["error"]
     assert "No instance configured" not in result.output
+
+
+def _write_corrupt_config() -> tuple:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not = [valid")
+    return path, path.read_bytes()
+
+
+@pytest.mark.parametrize("override", ["flag", "env"])
+def test_logout_override_works_with_a_corrupt_config(
+    runner, tmp_xdg_home, mock_keyring, monkeypatch, override
+):
+    # A malformed config.toml must not block logging out of an instance
+    # named by --instance or GEOLENS_INSTANCE: the stored default is
+    # never needed, the server session is still revoked, the selected
+    # credential is cleared and the file is left exactly as it was.
+    monkeypatch.delenv("GEOLENS_INSTANCE", raising=False)
+    monkeypatch.delenv("GEOLENS_TOKEN", raising=False)
+    instance = "https://prod.example.com/api"
+    result = runner.invoke(app, ["login", instance, "--token", "tok-prod"])
+    assert result.exit_code == 0, result.output
+    assert mock_keyring.get(("geolens", instance)) == "tok-prod"
+
+    path, before = _write_corrupt_config()
+    calls = []
+
+    class _Resp:
+        status_code = 204
+
+    monkeypatch.setattr(
+        "geolens.api.auth.logout_current_session_auth_logout_session_post"
+        ".sync_detailed",
+        lambda **kw: calls.append(kw) or _Resp(),
+    )
+    if override == "flag":
+        result = runner.invoke(app, ["--instance", instance, "logout"])
+    else:
+        result = runner.invoke(app, ["logout"], env={"GEOLENS_INSTANCE": instance})
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert mock_keyring.get(("geolens", instance)) is None
+    assert path.read_bytes() == before
+
+
+def test_offline_schema_works_with_a_corrupt_config(
+    runner, tmp_xdg_home, mock_keyring
+):
+    path, before = _write_corrupt_config()
+    result = runner.invoke(app, ["schema"])
+    assert result.exit_code == 0, result.output
+    assert "$defs" in json.loads(result.output)
+    assert path.read_bytes() == before
+
+
+def test_login_refuses_to_overwrite_a_corrupt_config(
+    runner, tmp_xdg_home, mock_keyring
+):
+    path, before = _write_corrupt_config()
+    result = runner.invoke(
+        app, ["login", "https://prod.example.com/api", "--token", "tok"]
+    )
+    assert result.exit_code == 1, result.output
+    assert "is corrupt" in result.output
+    assert mock_keyring == {}
+    assert path.read_bytes() == before

@@ -92,13 +92,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- The CLI reports network and server errors as a JSON error object under
-  `--json` (with credential masking applied), treats a corrupt
-  `config.toml` as corrupt instead of "No instance configured", and
-  refuses an empty `--token`/`--api-key` instead of prompting. The MCP
-  server reports a non-JSON success response (for example a proxy login
-  page) as "Could not reach GeoLens API" instead of a JSON decode error.
-  The CLI wheel no longer depends on structlog.
+- Handled SDK errors in the CLI are reported as a JSON error object
+  under `--json`, with any configured credential mask applied.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first
