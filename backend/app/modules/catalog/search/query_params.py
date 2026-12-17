@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import date
 from typing import Literal
 
@@ -204,3 +205,28 @@ class SearchQueryParams(BaseModel):
             else None,
         }
         return {key: value for key, value in optional.items() if value}
+
+
+class DatasetSearchQueryParams(SearchQueryParams):
+    """``/search/datasets/`` parameters; OGC API Records takes none of these."""
+
+    needs_attention: bool = Query(
+        False,
+        description=(
+            "List only datasets the caller can edit whose source is missing or "
+            "inaccessible or overdue for a refresh, or whose latest refresh "
+            "failed or was blocked. Each result then carries attention_reasons. "
+            "Anonymous callers get no results."
+        ),
+    )
+
+    def to_filters(self) -> SearchFilters:
+        """Add ``needs_attention`` to the shared filters."""
+        return replace(super().to_filters(), needs_attention=self.needs_attention)
+
+    def active_pagination_params(self) -> dict[str, str | list[str]]:
+        """Keep ``needs_attention`` on the pagination links."""
+        params = super().active_pagination_params()
+        if self.needs_attention:
+            params["needs_attention"] = "true"
+        return params

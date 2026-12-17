@@ -83,7 +83,9 @@
     "noKeywords": "暂无关键词",
     "clearKeywords": "全部清除",
     "keywordsCount": "关键词（{{count, number}}）",
-    "sheetDescription": "无需离开搜索页面即可细化结果。"
+    "sheetDescription": "无需离开搜索页面即可细化结果。",
+    "needsAttention": "需要处理",
+    "needsAttentionHint": "您可编辑的数据集中，来源缺失、无法访问或已逾期更新，或最近一次刷新失败或被阻止的数据集。"
   },
   "collection": {
     "datasetCount_one": "{{count, number}} 个数据集",
@@ -233,5 +235,17 @@
     "details": "详情",
     "updated": "更新时间",
     "collections": "集合"
+  },
+  "attention": {
+    "label": "需要处理",
+    "reasons": {
+      "source_missing": "来源缺失",
+      "source_inaccessible": "来源无法访问",
+      "source_overdue": "刷新已逾期",
+      "refresh_failed": "最近一次刷新失败",
+      "refresh_blocked": "最近一次刷新被阻止"
+    },
+    "openSource": "查看来源",
+    "openSourceFor": "查看来源：{{title}}"
   }
 }

@@ -74,6 +74,7 @@ describe('StoryNavBar', () => {
     const { unmount } = render(<StoryNavBar {...props} collapsed={false} />);
     const list = screen.getByRole('list');
     expect(list).toHaveClass('overflow-x-auto', '[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]');
+    expect(list).toHaveClass('story-floating-scroll', 'py-1');
 
     list.scrollLeft = 300;
     fireEvent.scroll(list);
@@ -94,5 +95,6 @@ describe('StoryNavBar', () => {
     render(<StoryNavBar {...props} collapsed />);
     await userEvent.setup().click(screen.getByRole('button', { name: /chapters/i }));
     expect(screen.getByRole('list').className).not.toContain('mask-image');
+    expect(screen.getByRole('list').className).not.toContain('story-floating-scroll');
   });
 });

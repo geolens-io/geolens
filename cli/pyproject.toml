@@ -32,7 +32,6 @@ dependencies = [
   "PyYAML>=6.0.0,<7.0.0",
   "tomli_w>=1.0.0,<2.0.0",
   "platformdirs>=4.0.0,<5.0.0",
-  "structlog>=25.0.0,<26.0.0",
   # 1.27.0 is the first SDK whose service preview and file commits take
   # item_id and portal_url; `geolens arcgis migrate` sends them.
   "geolens>=1.27.0,<2.0.0",

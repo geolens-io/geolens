@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.platform.catalog_locks import CatalogLockConflict
-from app.processing.ingest import tasks_common
+from app.processing.ingest import tasks_reupload_install
 
 from tests.factories import get_user_id
 from tests.test_feature_lock_order_1847 import _await_lock_wait
@@ -154,7 +154,9 @@ class TestSwapLockTimeoutScope:
     ) -> None:
         """A holder past the DDL budget is waited out, not answered with a conflict."""
         stub, staging = swap_target
-        monkeypatch.setattr(tasks_common, "_SWAP_FIRST_TIMEOUT", _TEST_SWAP_TIMEOUT)
+        monkeypatch.setattr(
+            tasks_reupload_install, "_SWAP_FIRST_TIMEOUT", _TEST_SWAP_TIMEOUT
+        )
         import app.core.db as db_module
 
         async with (
