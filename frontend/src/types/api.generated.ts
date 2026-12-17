@@ -11647,6 +11647,12 @@ export interface components {
              * @default false
              */
             restrict_public_visibility: boolean;
+            /**
+             * Popup Media Loading
+             * @default auto
+             * @enum {string}
+             */
+            popup_media_loading: "auto" | "ask" | "always";
         };
         /** FeatureListConfig */
         FeatureListConfig: {

@@ -6488,6 +6488,10 @@ export type FeatureFlagsResponse = {
      * Restrict Public Visibility
      */
     restrict_public_visibility?: boolean;
+    /**
+     * Popup Media Loading
+     */
+    popup_media_loading?: 'auto' | 'ask' | 'always';
 };
 
 /**

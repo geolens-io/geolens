@@ -11,6 +11,9 @@ import { formatFeaturePropertyValue, groupsDigits } from '@/lib/feature-property
 import { useAttributes } from '@/components/dataset/hooks/use-dataset';
 import { valueLabelFor, valueLabelsByField, type ValueLabels } from '@/lib/value-labels';
 import { useFeatureRow } from '@/components/map/hooks/use-feature-row';
+import { useFeatureFlags } from '@/hooks/use-settings';
+import { useAuthStore } from '@/stores/auth-store';
+import { isFrameableRoute } from '@/lib/embed-context';
 
 export interface FeatureInfo {
   properties: Record<string, unknown>;
@@ -422,6 +425,112 @@ export function FeaturePopup({
   );
 }
 
+function mediaHost(srcUrl: string): string {
+  try {
+    return new URL(srcUrl).host;
+  } catch {
+    return srcUrl;
+  }
+}
+
+/**
+ * Whether the server would route this path under /api/. The server decodes
+ * percent-escapes, merges repeated slashes and resolves dot segments before
+ * routing, so the check does the same: a decoded %2F or `..` can still end up
+ * at the API.
+ */
+function routesToApi(pathname: string): boolean {
+  const kept: string[] = [];
+  for (const segment of decodeURIComponent(pathname).split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') kept.pop();
+    else kept.push(segment);
+  }
+  return kept[0]?.toLowerCase() === 'api' && kept.length > 1;
+}
+
+/** Whether media at `srcUrl` waits for a click, per the site's popup_media_loading setting. */
+function useMediaNeedsClick(srcUrl: string): boolean {
+  const { data, isError } = useFeatureFlags();
+  const signedIn = useAuthStore((s) => Boolean(s.token));
+  try {
+    const url = new URL(srcUrl, window.location.href);
+    // An /api/ path can answer with a redirect to a host the dataset's
+    // publisher chose, so it counts as another site.
+    const apiPath = routesToApi(url.pathname);
+    if (url.origin === window.location.origin && !apiPath) return false;
+  } catch {
+    return true;
+  }
+  // A failed refresh keeps the last value cached, so an error counts as unread.
+  const mode = isError ? undefined : data?.popup_media_loading;
+  if (mode === 'always') return false;
+  // An unread or unknown setting asks, so a failed request never loads media early.
+  if (mode !== 'auto') return true;
+  return !signedIn || isFrameableRoute(window.location.pathname);
+}
+
+function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string }) {
+  const { t } = useTranslation('builder');
+  const needsClick = useMediaNeedsClick(srcUrl);
+  // The popup keeps this component when Next shows another feature with the
+  // same field, so a click allows only the URL it was made for.
+  const [allowedUrl, setAllowedUrl] = useState<string | null>(null);
+  const mediaRef = useRef<HTMLSpanElement>(null);
+
+  // The button unmounts on click; move focus to the link beside the media so
+  // keyboard and screen-reader users keep their place in the popup.
+  useEffect(() => {
+    if (allowedUrl) mediaRef.current?.parentElement?.querySelector('a')?.focus();
+  }, [allowedUrl]);
+
+  if (needsClick && allowedUrl !== srcUrl) {
+    const host = mediaHost(srcUrl);
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        // A long host wraps so its real domain at the end stays visible.
+        className="h-auto max-w-full whitespace-normal break-all py-1 text-start"
+        onClick={(e) => {
+          e.stopPropagation();
+          setAllowedUrl(srcUrl);
+        }}
+        // Keep the property row's copy shortcut from taking the key press.
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+        }}
+      >
+        {t(kind === 'image' ? 'popup.loadImageFrom' : 'popup.loadVideoFrom', { host })}
+      </Button>
+    );
+  }
+
+  return (
+    <span ref={mediaRef} className="contents">
+      {kind === 'image' ? (
+    // A plain image avoids requiring CORS from hosts whose pixels are never
+    // read through a canvas. The thumbnail has no derivable caption, so
+    // an empty alt keeps screen readers from announcing its raw URL.
+    <img
+      src={srcUrl}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      className="max-h-32 max-w-full rounded-sm object-contain"
+    />
+  ) : (
+    // The page policy has no media-src, so a video on another host stays
+    // empty; the link below is how the reader still reaches it.
+    // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
+    <video src={srcUrl} controls preload="metadata" className="max-h-32 max-w-full rounded-sm" />
+      )}
+    </span>
+  );
+}
+
 function ValueDisplay({
   value,
   formatValue,
@@ -453,29 +562,7 @@ function ValueDisplay({
     if (kind === 'image' || kind === 'video') {
       return (
         <span className="block space-y-1">
-          {kind === 'image' ? (
-            // A plain image avoids requiring CORS from hosts whose pixels are never
-            // read through a canvas. The thumbnail has no derivable caption, so
-            // an empty alt keeps screen readers from announcing its raw URL.
-            <img
-              src={srcUrl}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="max-h-32 max-w-full rounded-sm object-contain"
-            />
-          ) : (
-            // The page policy has no media-src, so a video on another host stays
-            // empty; the link below is how the reader still reaches it.
-            // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
-            <video
-              src={srcUrl}
-              controls
-              preload="metadata"
-              className="max-h-32 max-w-full rounded-sm"
-            />
-          )}
+          <PopupMedia kind={kind} srcUrl={srcUrl} />
           <a
             href={srcUrl}
             target="_blank"

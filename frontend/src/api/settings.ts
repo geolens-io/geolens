@@ -69,6 +69,8 @@ interface FeatureFlags {
   require_metadata_for_publish: boolean;
   // When true, only admins may set `visibility: public`.
   restrict_public_visibility: boolean;
+  // Whether popups ask before loading media from other sites: 'auto' | 'ask' | 'always'.
+  popup_media_loading: string;
 }
 
 export async function getFeatureFlags(): Promise<FeatureFlags> {

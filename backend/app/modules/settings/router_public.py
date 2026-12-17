@@ -14,6 +14,7 @@ from app.core.persistent_config import (
     ENABLE_DATASET_EDITING,
     ENABLED_PLUGINS,
     MAP_DEFAULTS,
+    POPUP_MEDIA_LOADING,
     PRIVACY_URL,
     REQUIRE_METADATA_FOR_PUBLISH,
     RESTRICT_PUBLIC_VISIBILITY,
@@ -26,6 +27,7 @@ from app.modules.settings.schemas import (
     BrandingResponse,
     EditionInfoResponse,
     FeatureFlagsResponse,
+    POPUP_MEDIA_LOADING_MODES,
     MapDefaultsResponse,
 )
 
@@ -72,7 +74,11 @@ async def get_feature_flags(
     db: AsyncSession = Depends(get_db),
 ) -> FeatureFlagsResponse:
     """Return public feature flags (no auth required)."""
+    popup_media = await POPUP_MEDIA_LOADING.get(db)
     return FeatureFlagsResponse(
+        popup_media_loading=popup_media
+        if popup_media in POPUP_MEDIA_LOADING_MODES
+        else "ask",
         enable_dataset_editing=await ENABLE_DATASET_EDITING.get(db),
         require_metadata_for_publish=await REQUIRE_METADATA_FOR_PUBLISH.get(db),
         restrict_public_visibility=await RESTRICT_PUBLIC_VISIBILITY.get(db),
