@@ -84,7 +84,7 @@ function ValueChangeItem({ change }: { change: PropertyValueChange }) {
         <summary className="w-fit cursor-pointer rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {t('changeHistory.showFullValues')}
         </summary>
-        <p className="whitespace-pre-wrap">{sentence(false)}</p>
+        <p>{sentence(false)}</p>
       </details>
     </li>
   );
@@ -97,7 +97,7 @@ function PropertyValueList({ values }: { values: PropertyValues }) {
   return (
     <ul
       aria-label={t('changeHistory.valuesLabel')}
-      className="space-y-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+      className="space-y-0.5 whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]"
     >
       {values.changes.map((change) => (
         <ValueChangeItem key={change.field} change={change} />

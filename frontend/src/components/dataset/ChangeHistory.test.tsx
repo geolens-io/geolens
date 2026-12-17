@@ -176,6 +176,30 @@ describe('ChangeHistory', () => {
     expect(disclosure).toHaveTextContent(`note changed from “a” to “${long}…” (cut short)`);
   });
 
+  it('keeps line breaks and repeated spaces in a changed value', () => {
+    vi.mocked(useDatasetHistory).mockReturnValue({
+      data: {
+        logs: [
+          {
+            id: 'log-6',
+            action: 'feature.update',
+            username: 'ada',
+            created_at: '2026-10-10T12:00:00Z',
+            details: { gid: 7 },
+            property_values: {
+              changes: [{ field: 'note', old: 'a  b', new: 'a\nb', old_cut: false, new_cut: false }],
+            },
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useDatasetHistory>);
+    render(<ChangeHistory datasetId="dataset-1" />);
+
+    expect(screen.getByRole('list', { name: 'Changed values' })).toHaveClass('whitespace-pre-wrap');
+  });
+
   it('shows no value list when the entry carries none', () => {
     renderAction('feature.update', { gid: 7, property_fields: ['status'] });
     expect(screen.queryByRole('list', { name: 'Changed values' })).not.toBeInTheDocument();
