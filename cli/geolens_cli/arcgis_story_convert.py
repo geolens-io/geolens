@@ -22,7 +22,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .arcgis_item_metadata import html_to_text
-from .arcgis_story_markdown import escape_markdown, inline_markdown, text_block
+from .arcgis_story_markdown import (
+    _link_target,
+    escape_markdown,
+    inline_markdown,
+    text_block,
+)
 
 # The stories API's limits (backend stories and widgets schemas).
 MAX_CHAPTERS = 200
@@ -300,7 +305,8 @@ class _Converter:
                 self._lose(node_id, kind, "unsupported", detail)
             for ref in self._referenced(data):
                 self.walk(ref, depth + 1)
-        for child in node.get("children") or []:
+        children = node.get("children")
+        for child in children if isinstance(children, list) else []:
             self.walk(str(child), depth + 1)
 
     def _referenced(self, value: Any, depth: int = 0) -> list[str]:
@@ -414,7 +420,7 @@ class _Converter:
                 )
                 self._markdown(
                     node_id,
-                    f"[{escape_markdown(caption) or 'Image'}]({src.replace(')', '%29')})",
+                    f"[{escape_markdown(caption) or 'Image'}]({_link_target(src)})",
                 )
             else:
                 self._lose(

@@ -338,3 +338,24 @@ def test_a_story_of_only_a_cover_keeps_one_chapter():
     result = _converted(_covered({"title": "Open Space", "summary": "About it."}))
 
     assert [c.title for c in result.chapters] == ["Open Space"]
+
+
+def test_children_that_are_not_a_list_are_skipped():
+    data = {"root": "r", "nodes": {"r": {"type": "story", "children": 5}}}
+
+    assert _converted(data).chapters is not None
+
+
+def test_an_external_image_url_is_encoded_like_a_link():
+    data = {
+        "root": "r",
+        "nodes": {
+            "r": {"type": "story", "children": ["i"]},
+            "i": {"type": "image", "data": {"image": "res", "caption": "C"}},
+        },
+        "resources": {"res": {"data": {"src": "https://x.org/a b(1).png"}}},
+    }
+
+    [block] = _converted(data).chapters[-1].blocks
+
+    assert block.text == "[C](https://x.org/a%20b%281%29.png)"

@@ -45,7 +45,7 @@ _SPACES = " \t\n\r\f\v\xa0" + _BREAK
 _JOINER = "&#8203;"
 _ESCAPED = re.compile(r"[\\`*_\[\]<]|&(?=#?\w+;)")
 # Text at the start of a line that CommonMark would read as a block.
-_BLOCK_START = re.compile(r"(^|\x00)([-+#>]|\d+(?=[.)]))")
+_BLOCK_START = re.compile(r"(^|\x00)([-+#>~]|\d+(?=[.)]))")
 _STYLES = {"strong": "**", "b": "**", "em": "*", "i": "*"}
 # (Markdown-escaped text, bold, italic, link)
 _Piece = tuple[str, bool, bool, "str | None"]

@@ -206,6 +206,7 @@ def test_an_image_missing_from_the_saved_set_becomes_a_comment():
             r"a \*b\* c\_d \`e\` \[f\] \<g> \&copy; \\",
         ),
         ("line<br>", "line"),
+        ("~~~<br>code", "\\~~~\\\ncode"),
         (
             "- one<br>+ two<br># three<br>&gt; four<br>1. five",
             "\\- one\\\n\\+ two\\\n\\# three\\\n\\> four\\\n1\\. five",
