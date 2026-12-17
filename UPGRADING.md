@@ -452,9 +452,10 @@ like one you registered: replacing the dataset's data is refused with
 table in the database. An upload's version kept on 1.23 or later records its
 format and restores as an upload.
 
-From 1.37, if such a dataset is an upload, you can tell GeoLens so. First check
-that a GeoLens import created its table: you didn't create that table in the database
-and register it. GeoLens can't check this for you. Then run:
+From 1.37, if such a dataset is an upload, you can tell GeoLens so, and from
+1.38 also if it is a copy of a service. First check that a GeoLens import
+created its table: you didn't create that table in the database and register
+it. GeoLens can't check this for you. Then, for an upload, run:
 
 ```bash
 docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings --as-upload <dataset_id>
@@ -462,8 +463,10 @@ docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_binding
 
 The command prints what it would change and changes nothing. A dry run that
 passes means only that nothing GeoLens recorded contradicts an upload. Run it
-again with `--apply` to record the dataset's live data as an upload. The
-format it records is the one the dataset carries, which is the format of the
+again with `--apply` to record the dataset's live data as an upload. For
+data restored from version 1, from 1.38 it records the upload format that
+the dataset's one `dataset.create` audit event names, if it names one.
+Otherwise it records the one the dataset carries, which is the format of the
 file that replaced the version, not necessarily the one first uploaded. From
 then on GeoLens treats the table as its own:
 
@@ -477,19 +480,156 @@ then on GeoLens treats the table as its own:
 If the table was in fact one you registered, a delete drops it, and a
 replacement keeps it only until pruning or a version delete drops it.
 
+For a dataset copied from a WFS, OGC API Features or ArcGIS feature service,
+run the same command with `--as-service <dataset_id>` instead. It records the
+dataset's service type, and it also refuses unless the dataset still records
+the service it was copied from, with a URL and a layer, and that service's
+type is the dataset's format. From then on a refresh from the service keeps
+the table as a previous version, as a replacement does.
+
 The command refuses, with the reason, and exits with status 1 when:
 
-- the dataset isn't bound as an upload;
+- the dataset isn't bound as an upload, or for `--as-service` as a service
+  copy;
+- for `--as-service`, the service it records is missing, lacks a URL or a
+  layer, or is of another type than the dataset's format;
 - its live data wasn't restored from a kept version;
 - the version it was restored from records a format, or GeoLens recorded it
   from the dataset, as it records a registered table's version;
-- the version it was restored from has no row at all. An upload replaced on
-  1.22 and restored before 1.27 is in this state, and the command can't help
-  with it;
+- from 1.38, the version it was restored from is version 1, and a
+  `dataset.create` audit event of the dataset records no format, as a
+  registration does. An analysis output's event records none either, and
+  GeoLens made its table, so it isn't refused. When there is no single event
+  with a format to check, the command says so;
+- the version it was restored from has no row at all. An upload or service
+  copy replaced on 1.22 and restored before 1.27 is in this state; see below;
 - nothing holds the dataset's table name, or a view or foreign table does.
 
 Each change records a `dataset.binding_repair` audit event, and running it
 again changes nothing.
+
+A version the upgrade recorded this way that is still kept, and was never
+restored, has the same gap: deleting the dataset, pruning or deleting that
+version leaves its table in the database. Version 1 holds the data the dataset
+was created with, and the dataset's `dataset.create` audit event records the
+format of that import, or none for a registration. From 1.38, to record
+those formats, run:
+
+```bash
+docker compose exec api /app/.venv/bin/python -m scripts.repair_restored_bindings --kept-versions
+```
+
+It lists each such kept version it would stamp with a format, and each it
+leaves, with the reason, and changes nothing. Run it again with `--apply` to
+record the formats. It stamps only a kept version 1 whose dataset has exactly
+one `dataset.create` event, that event names a format, and whose kept table is
+a table. It leaves the rest:
+
+- `registered_at_creation`: an event records no format, as a registration
+  does, so the kept table is yours, and a delete leaves it, as it should;
+- `create_audit_missing`, `create_audit_repeated`,
+  `create_audit_unrecorded`: no single event says how the dataset was created,
+  which audit retention, or a dataset created before 1.10, leaves. If you know
+  a GeoLens import created that version, drop its table yourself after
+  deleting the dataset or the version. The command prints each table's name,
+  and the `dataset.delete` audit event lists it under `detached_relations`
+  (`dataset.previous_version_detached` names it for a version delete or
+  pruning);
+- `analysis_output`: an analysis created the dataset, so GeoLens made the
+  kept table, but a kept version has no format that says so. Drop the table
+  yourself after deleting the dataset or the version, as above;
+- `restored_copy`: the kept version was itself restored from a version the
+  upgrade recorded this way, or from one with no row. The command doesn't
+  stamp it. If a GeoLens import created that data, drop its table yourself
+  after deleting the dataset or the version, as above;
+- `not_first_version`: nothing on record says where a later version came
+  from;
+- `relation_missing`, `relation_not_table`: nothing, or a view or foreign
+  table, holds the kept name.
+
+Each stamp records a `dataset.binding_repair` audit event. It exits with
+status 1 when another change held a dataset or changed its kept version during
+the run (`locked`, `changed`), or when a stamp failed (`error`); run it again
+to pick those up. Running it again changes nothing it already stamped.
+
+An upload or service copy replaced on 1.22 and restored before 1.27 has no row
+for the version it was restored from, so `--as-upload` and `--as-service`
+refuse it as `chain_broken`, and
+nothing GeoLens checks tells its table from one you registered. You can check
+it by hand in `psql`. First see which version the live data was restored from,
+and how the dataset was created:
+
+```sql
+SELECT v.version_number, v.restored_from_version, v.source_format
+FROM catalog.datasets d
+JOIN catalog.dataset_versions v
+  ON v.dataset_id = d.id AND v.version_number = d.current_version
+WHERE d.id = '<dataset_id>';
+
+SELECT created_at, details->>'source_format' AS created_as
+FROM catalog.audit_logs
+WHERE action = 'dataset.create' AND resource_id = '<dataset_id>';
+```
+
+If the live row records no format, was restored from version 1, and the one
+`dataset.create` event names a format such as `geojson` or `wfs`, a GeoLens
+import created that data. If an event names no format, the dataset was
+registered: leave it as it is. If there is no event, GeoLens has no record,
+and only you know whether you created the table in the database.
+
+For a file import, take a backup, make sure no import, refresh or restore of the
+dataset is running, and record the format the `dataset.create` event names on
+its live version with the statement below. It checks the same things itself, so it changes nothing
+unless the live row has no format, was restored from version 1, no row for
+version 1 exists, and the dataset has exactly one `dataset.create` event and
+that event names a file format. It records a `dataset.binding_repair` audit event,
+as the commands do. When the event names a service (`wfs`,
+`arcgis_featureserver` or `ogcapi_features`), the statement changes nothing,
+and neither command applies: both refuse a dataset whose version 1 has no
+row. Leave it as it is, or import the service again as a new
+dataset. GeoLens made the old table, so drop it yourself after deleting the
+old dataset, as above.
+
+```sql
+WITH created AS (
+  SELECT min(a.details->>'source_format') AS source_format
+  FROM catalog.audit_logs a
+  WHERE a.action = 'dataset.create' AND a.resource_type = 'dataset'
+    AND a.resource_id = '<dataset_id>'
+  HAVING count(*) = 1 AND count(*) FILTER (
+    WHERE jsonb_typeof(a.details->'source_format') = 'string'
+      AND a.details->>'source_format' NOT IN ('', 'wfs',
+        'arcgis_featureserver', 'ogcapi_features', 'created', 'stac', 'database')
+  ) = 1
+), recorded AS (
+  UPDATE catalog.dataset_versions v SET source_format = c.source_format
+  FROM catalog.datasets d, created c
+  WHERE d.id = '<dataset_id>' AND v.dataset_id = d.id
+    AND v.version_number = d.current_version AND v.source_format IS NULL
+    AND v.restored_from_version = 1 AND d.source_format IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM catalog.dataset_versions o
+      WHERE o.dataset_id = d.id AND o.version_number = 1
+    )
+  RETURNING v.dataset_id, v.version_number, d.table_name, v.source_format
+)
+INSERT INTO catalog.audit_logs
+  (id, action, resource_type, resource_id, details, created_at)
+SELECT gen_random_uuid(), 'dataset.binding_repair', 'dataset', dataset_id,
+  jsonb_build_object(
+    'relation', 'data.' || table_name, 'version_number', version_number,
+    'restored_from_version', 1, 'recorded_format', source_format
+  ),
+  now()
+FROM recorded;
+```
+
+It should report `INSERT 0 1`; `INSERT 0 0` means a check failed and nothing
+changed. From then on GeoLens treats the table as its own, as after
+`--as-upload`. The statement covers only data restored straight from version
+1: for data restored from a restore, such as version 5 from version 3 from
+version 1, it also reports `INSERT 0 0`, and the dataset stays as it is, so
+deleting it leaves its table in the database.
 
 From 1.36, registering a view, materialized view or foreign table whose `gid`
 repeats, or is missing on a row, is refused, and a refresh flags such a
@@ -637,6 +777,13 @@ docker compose exec -T db sh -c \
 GeoLens backups use `pg_dump` and are not affected by the incremental backup
 fixes in this release. If you also take incremental backups with
 `pg_basebackup`, take a new full backup after the upgrade.
+
+## Lineage of analysis outputs
+
+Before migration 0119, stop all workers. Migration 0119 removes the account
+name from the lineage sentence of each existing analysis output, and an older
+worker still running afterwards writes the name into the outputs it finishes.
+`scripts/upgrade.sh` already stops the API and worker.
 
 ## Review paused row retention
 

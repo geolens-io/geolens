@@ -29,6 +29,14 @@ class ActorIdentity(Protocol):
     email: str | None
 
 
+def shows_account_identity(viewer: object | None) -> bool:
+    """Whether a response may name, or give the id of, the accounts that
+    created or changed what it describes. Anonymous readers get neither;
+    metadata an editor typed in (contacts, attribution, organization) is not
+    account identity and is unaffected."""
+    return viewer is not None
+
+
 @dataclass(frozen=True)
 class LastEditedProjection:
     """Derived last-edited state used by API serializers."""

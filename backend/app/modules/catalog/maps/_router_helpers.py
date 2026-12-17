@@ -40,6 +40,7 @@ from app.modules.catalog.maps.service import (
 from app.modules.catalog.maps.sharing import StoredImage, readable_stored_images
 from app.modules.catalog.maps.dashboard import render_dashboard
 from app.modules.catalog.maps.style_json import project_terrain_config
+from app.modules.catalog.sources.provenance import shows_account_identity
 from app.modules.catalog.write_recheck import expect_dataset_read
 from app.platform.extensions import get_permission_extension
 from app.platform.extensions.reader_theme import current_reader_theme
@@ -346,11 +347,15 @@ def _build_map_response(
     include_notes: bool,
     terrain_dataset_ids: set[str] | None = None,
     stored_images_readable: frozenset[str] = frozenset(),
+    viewer: Identity | None = None,
 ) -> MapResponse:
     """Build the map response.
 
     Notes are private to the map's owner and administrators, so pass
     ``include_notes`` only for one of them.
+
+    With no ``viewer`` the creator's id and username are null
+    (``shows_account_identity``).
 
     The thumbnail and OG image URLs are set only for the columns in
     ``stored_images_readable`` (see ``_stored_images_readable``).
@@ -364,6 +369,7 @@ def _build_map_response(
     if terrain_dataset_ids is not None:
         terrain_config = project_terrain_config(terrain_config, terrain_dataset_ids)
     thumbnail_url = og_image_url = None
+    shows_creator = shows_account_identity(viewer)
     if "thumbnail_uri" in stored_images_readable:
         thumbnail_url = f"/maps/{map_obj.id}/thumbnail/"
     if "og_image_uri" in stored_images_readable:
@@ -392,8 +398,8 @@ def _build_map_response(
         og_image_url=og_image_url,
         forked_from_id=map_obj.forked_from,
         forked_from_name=forked_from_name,
-        created_by=map_obj.created_by,
-        created_by_username=created_by_username,
+        created_by=map_obj.created_by if shows_creator else None,
+        created_by_username=created_by_username if shows_creator else None,
         created_at=map_obj.created_at,
         updated_at=map_obj.updated_at,
         layers=layers,
@@ -445,6 +451,7 @@ async def _visible_map_response(
         forked_from_name=forked_from_name,
         created_by_username=created_by_username,
         include_notes=include_notes,
+        viewer=user,
         terrain_dataset_ids=await terrain_dataset_ids_visible_to(
             db, map_obj.terrain_config, [layer.dataset_id for layer in layers], user
         ),

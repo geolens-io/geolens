@@ -24,9 +24,20 @@ from app.modules.catalog.maps.style_json import (
     DEFAULT_FILL_COLOR,
     DEFAULT_STROKE_COLOR,
 )
+from app.modules.catalog.sources.provenance import shows_account_identity
 from app.platform.extensions import get_catalog_port
 
 logger = structlog.stdlib.get_logger(__name__)
+
+
+def map_creator_fields(
+    map_obj: Map, username: str | None, viewer: Identity | None
+) -> dict:
+    """A map summary's ``created_by`` and ``created_by_username``: both null
+    for a viewer who may not see account identity (``shows_account_identity``)."""
+    if not shows_account_identity(viewer):
+        return {"created_by": None, "created_by_username": None}
+    return {"created_by": map_obj.created_by, "created_by_username": username}
 
 
 class DatasetMeta(NamedTuple):

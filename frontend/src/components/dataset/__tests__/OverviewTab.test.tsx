@@ -20,8 +20,9 @@ vi.mock('@/hooks/use-ai-availability', () => ({
 vi.mock('@/hooks/use-ai-metadata', () => ({
   useSummaryDraft: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+let mockSignedIn = false;
 vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => false,
+  useAuthStore: () => mockSignedIn,
 }));
 vi.mock('@/components/dataset/RelatedDatasets', () => ({ RelatedDatasets: () => null }));
 vi.mock('@/components/dataset/UsedInMaps', () => ({ UsedInMaps: () => null }));
@@ -104,6 +105,27 @@ describe('OverviewTab reuse details', () => {
 
     render(<OverviewTab dataset={makeDataset()} {...props} />);
     expect(screen.queryByRole('heading', { name: '3D Tiles tileset' })).not.toBeInTheDocument();
+  });
+});
+
+describe('OverviewTab maintainer row', () => {
+  afterEach(() => {
+    mockSignedIn = false;
+  });
+
+  it('names the maintainer to a signed-in reader', () => {
+    mockSignedIn = true;
+    renderOverview(makeDataset({ created_by_display: 'mapper42' }));
+
+    expect(screen.getByText('Maintainer')).toBeInTheDocument();
+    expect(screen.getByText('mapper42')).toBeInTheDocument();
+  });
+
+  it('leaves the row out for an anonymous reader', () => {
+    renderOverview(makeDataset({ created_by_display: 'Restricted user' }));
+
+    expect(screen.queryByText('Maintainer')).not.toBeInTheDocument();
+    expect(screen.queryByText('Restricted user')).not.toBeInTheDocument();
   });
 });
 

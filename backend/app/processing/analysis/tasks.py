@@ -1328,7 +1328,6 @@ async def _materialize(
                 session,
                 new_record_id=dataset.record_id,
                 source_dataset_id=dataset_id,
-                user_id=user_id,
                 operation=operation,
                 source_filter=source_filter,
                 params={
