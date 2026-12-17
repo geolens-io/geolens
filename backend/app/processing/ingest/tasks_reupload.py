@@ -85,7 +85,6 @@ from app.processing.ingest.tasks_common import (
     _bind_task_log_context,
     _current_tenant_schema,
     _detect_and_override_geometry,
-    _install_reupload_table,
     _run_service_import_with_wfs_fallback,
     _write_reupload_catalog,
     apply_manifest_replacement,
@@ -93,6 +92,7 @@ from app.processing.ingest.tasks_common import (
     resolve_service_type,
     task_app,
 )
+from app.processing.ingest.tasks_reupload_install import _install_reupload_table
 from app.processing.ingest.tasks_staging import (
     StagingResult,
     original_archive_key,

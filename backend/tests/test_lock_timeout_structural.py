@@ -23,8 +23,8 @@ _ALLOWED = {
     "platform/jobs/heartbeat.py",
     "platform/jobs/ledger.py",
     "processing/ingest/publication.py",
-    "processing/ingest/tasks_common.py",
     "processing/ingest/tasks_postgis_refresh.py",
+    "processing/ingest/tasks_reupload_install.py",
     "processing/ingest/tasks_vrt.py",
 }
 
