@@ -20866,6 +20866,14 @@
             },
             "title": "Shared Maps",
             "type": "array"
+          },
+          "errors": {
+            "description": "One entry per failed field on a request validation error (422), at most 50. Absent on the OGC API, STAC and DCAT routes, and on every other error.",
+            "items": {
+              "$ref": "#/components/schemas/ProblemFieldError"
+            },
+            "title": "Errors",
+            "type": "array"
           }
         },
         "required": [
@@ -20874,6 +20882,52 @@
           "detail"
         ],
         "title": "ProblemDetail",
+        "type": "object"
+      },
+      "ProblemFieldError": {
+        "properties": {
+          "loc": {
+            "description": "Where the problem is: the request part (`body`, `query`, `path`, `header` or `cookie`), then the declared parameter, field names and list indexes. The path stops before any part the schema doesn't name, such as a dictionary key or an unexpected field.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "type": {
+            "description": "The pydantic error type, such as `missing` or `string_too_short`.",
+            "title": "Type",
+            "type": "string"
+          },
+          "ctx": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "description": "The declared limit the value broke, such as `min_length` or `ge`. Empty when the error has none. Never holds the submitted value.",
+            "title": "Ctx",
+            "type": "object"
+          }
+        },
+        "required": [
+          "loc",
+          "type",
+          "ctx"
+        ],
+        "title": "ProblemFieldError",
         "type": "object"
       },
       "PropertyValueChange": {

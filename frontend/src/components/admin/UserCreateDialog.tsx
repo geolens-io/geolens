@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { useCreateUser } from '@/hooks/use-admin';
+import { ApiError } from '@/api/client';
+import { describeFieldErrors } from '@/lib/error-map';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -29,15 +31,51 @@ export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) 
   const [role, setRole] = useState('viewer');
 
   const createUser = useCreateUser();
+  const fieldLabels = {
+    username: t('userCreate.labels.username'),
+    email: t('userCreate.labels.email'),
+    password: t('userCreate.labels.password'),
+  };
+  const fieldErrors = describeFieldErrors(
+    createUser.error instanceof ApiError ? createUser.error.fieldErrors : undefined,
+    fieldLabels,
+  );
+  // Focus the first field the server refused, once its message is rendered,
+  // so a screen reader reads the label and the message tied to it.
+  const firstInvalidField = Object.keys(fieldLabels).find(
+    (field) => fieldErrors.fields[field],
+  );
+  useEffect(() => {
+    if (firstInvalidField) document.getElementById(`create-${firstInvalidField}`)?.focus();
+  }, [createUser.error, firstInvalidField]);
+  const showSummary =
+    createUser.error && (fieldErrors.unmatched || Object.keys(fieldErrors.fields).length === 0);
 
+  function fieldProps(field: string) {
+    return fieldErrors.fields[field]
+      ? { 'aria-invalid': true, 'aria-describedby': `create-${field}-error` }
+      : {};
+  }
+
+  function fieldMessage(field: string) {
+    const message = fieldErrors.fields[field];
+    return message ? (
+      <p id={`create-${field}-error`} className="text-sm text-destructive">
+        {message}
+      </p>
+    ) : null;
+  }
+
+  const resetCreateUser = createUser.reset;
   useEffect(() => {
     if (open) {
+      resetCreateUser();
       setUsername('');
       setEmail('');
       setPassword('');
       setRole('viewer');
     }
-  }, [open]);
+  }, [open, resetCreateUser]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -71,7 +109,9 @@ export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) 
               required
               minLength={3}
               placeholder={t('userCreate.placeholders.username')}
+              {...fieldProps('username')}
             />
+            {fieldMessage('username')}
           </div>
           <div className="space-y-2">
             <Label htmlFor="create-email">{t('userCreate.labels.email')}</Label>
@@ -82,7 +122,9 @@ export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) 
               onChange={(e) => setEmail(e.target.value)}
               required
               placeholder={t('userCreate.placeholders.email')}
+              {...fieldProps('email')}
             />
+            {fieldMessage('email')}
           </div>
           <div className="space-y-2">
             <Label htmlFor="create-password">{t('userCreate.labels.password')}</Label>
@@ -93,13 +135,15 @@ export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) 
               required
               minLength={8}
               placeholder={t('userCreate.placeholders.password')}
+              {...fieldProps('password')}
             />
+            {fieldMessage('password')}
           </div>
           <div className="space-y-2">
             <Label htmlFor="create-role">{t('userCreate.labels.role')}</Label>
             <RoleSelect id="create-role" value={role} onChange={setRole} />
           </div>
-          {createUser.error && (
+          {showSummary && (
             <p className="text-sm text-destructive">
               {createUser.error instanceof Error ? createUser.error.message : t('userCreate.error')}
             </p>

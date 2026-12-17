@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Info, Loader2, XCircle, AlertTriangle, Zap } from 'lucide-react';
 import { SettingsFormActions } from './SettingsFormActions';
@@ -37,6 +37,8 @@ import { useEdition } from '@/hooks/use-edition';
 import { detectEmbeddingDims } from '@/api/settings';
 import type { ClaudePlatform, SettingItem } from '@/api/settings';
 import { probeAIStatus } from '@/api/admin';
+import { ApiError } from '@/api/client';
+import { describeFieldErrors } from '@/lib/error-map';
 import type { AIProbeCheck, AIProbeReport } from '@/types/api';
 
 interface TabProps {
@@ -47,7 +49,13 @@ interface TabProps {
   isSaving: boolean;
   settingsUpdatedAt?: number;
   saveFailed?: boolean;
+  /** The failed save's error, whose field errors mark the inputs they name. */
+  saveError?: unknown;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Fields whose refusal a discard or reset retired. The page holds them so
+   *  they stay retired when the tab remounts. */
+  dismissedFieldKeys?: readonly string[];
+  onDismissFieldErrors?: (keys: readonly string[]) => void;
 }
 
 // Product names, so they stay untranslated.
@@ -70,8 +78,51 @@ const AI_FIELDS = [
   { key: 'embedding_dims', defaultValue: '0', coerce: String },
 ] as const;
 
-export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange }: TabProps) {
+// Setting keys with a text or number input, and that input's id.
+const FIELD_INPUT_IDS = {
+  max_ai_tokens_per_user_per_day: 'max-ai-tokens-per-day',
+  llm_model: 'llm-model',
+  openai_base_url: 'openai-base-url',
+  embedding_model: 'embedding-model',
+  embedding_base_url: 'embedding-base-url',
+  embedding_dims: 'embedding-dims',
+} as const;
+type FieldKey = keyof typeof FIELD_INPUT_IDS;
+
+export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, saveError, onDirtyChange, dismissedFieldKeys = [], onDismissFieldErrors }: TabProps) {
   const { t } = useTranslation('admin');
+  const fieldLabels: Record<FieldKey, string> = {
+    max_ai_tokens_per_user_per_day: t('ai.labels.maxAiTokensPerDay'),
+    llm_model: t('ai.labels.model'),
+    openai_base_url: t('ai.labels.openaiBaseUrl'),
+    embedding_model: t('ai.labels.embeddingModel'),
+    embedding_base_url: t('ai.labels.embeddingBaseUrl'),
+    embedding_dims: t('ai.labels.embeddingDims'),
+  };
+  const { fields: fieldErrors } = describeFieldErrors(
+    saveError instanceof ApiError ? saveError.fieldErrors : undefined,
+    Object.fromEntries(
+      Object.entries(fieldLabels).map(([key, label]) => [`settings.${key}`, label]),
+    ),
+  );
+  const fieldError = (key: FieldKey) =>
+    dismissedFieldKeys.includes(key) ? undefined : fieldErrors[`settings.${key}`];
+  const invalidProps = (key: FieldKey) =>
+    fieldError(key)
+      ? { 'aria-invalid': true, 'aria-describedby': `${FIELD_INPUT_IDS[key]}-error` }
+      : {};
+  const invalidMessage = (key: FieldKey) =>
+    fieldError(key) ? (
+      <p id={`${FIELD_INPUT_IDS[key]}-error`} className="text-sm text-destructive">
+        {fieldError(key)}
+      </p>
+    ) : null;
+  // After a refused save, focus the first field the server named so a screen
+  // reader reads its label and the message tied to it.
+  const firstInvalidField = (Object.keys(FIELD_INPUT_IDS) as FieldKey[]).find(fieldError);
+  useEffect(() => {
+    if (firstInvalidField) document.getElementById(FIELD_INPUT_IDS[firstInvalidField])?.focus();
+  }, [saveError, firstInvalidField]);
   const { can } = usePermissions();
   const canManageUsers = can('manage_users');
   // The shared useAIStatusReader hook keeps ai-status surfaces from drifting
@@ -101,7 +152,23 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
     backfillJob.data?.status === 'running' ||
     Boolean(embeddingStats?.current_run);
 
-  const { values, setters, dirty, hasDirty, discard, onReset } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { values, setters, dirty, hasDirty, discard: discardDraft, onReset: resetField } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const discard = () => {
+    discardDraft();
+    onDismissFieldErrors?.(Object.keys(FIELD_INPUT_IDS));
+  };
+  const valuesRef = useRef(values);
+  valuesRef.current = values;
+  const onReset = async (key: string) => {
+    const sent = (values as Record<string, unknown>)[key];
+    const succeeded = await resetField(key);
+    // A field edited after the reset was sent holds a draft the server never
+    // saw, so its refusal stands.
+    if (succeeded === true && (valuesRef.current as Record<string, unknown>)[key] === sent) {
+      onDismissFieldErrors?.([key]);
+    }
+    return succeeded;
+  };
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
   const [probe, setProbe] = useState<AIProbeReport | null>(null);
@@ -358,7 +425,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
             value={maxAiTokensPerDay}
             onChange={(e) => setters.max_ai_tokens_per_user_per_day(Number(e.target.value))}
             disabled={envOnly}
+            {...invalidProps('max_ai_tokens_per_user_per_day')}
           />
+          {invalidMessage('max_ai_tokens_per_user_per_day')}
         </div>
       </div>
 
@@ -392,11 +461,15 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
           disabled={envOnly}
           className="max-w-sm"
           placeholder={llmProvider === 'anthropic' ? 'claude-sonnet-5-5' : 'gpt-4o'}
+          {...invalidProps('llm_model')}
         />
+        {invalidMessage('llm_model')}
         <p className="text-sm text-muted-foreground">{t('ai.modelDescription')}</p>
       </div>
 
-      {llmProvider === 'openai_compatible' && (
+      {/* A refused base URL stays on screen after the provider changes, so the
+          admin can reach and fix the field the server named. */}
+      {(llmProvider === 'openai_compatible' || fieldError('openai_base_url')) && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Label htmlFor="openai-base-url">{t('ai.labels.openaiBaseUrl')}</Label>
@@ -410,7 +483,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
             disabled={envOnly}
             placeholder="https://api.openai.com/v1"
             className="max-w-md"
+            {...invalidProps('openai_base_url')}
           />
+          {invalidMessage('openai_base_url')}
           <p className="text-sm text-muted-foreground">{t('ai.baseUrlDescription')}</p>
         </div>
       )}
@@ -452,7 +527,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
               disabled={envOnly}
               className="max-w-sm"
               placeholder="text-embedding-3-small"
+              {...invalidProps('embedding_model')}
             />
+            {invalidMessage('embedding_model')}
             <p className="text-sm text-muted-foreground">{t('ai.embeddingModelDescription')}</p>
           </div>
 
@@ -470,7 +547,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
               disabled={envOnly}
               placeholder="https://api.openai.com/v1"
               className="max-w-md"
+              {...invalidProps('embedding_base_url')}
             />
+            {invalidMessage('embedding_base_url')}
             <p className="text-sm text-muted-foreground">{t('ai.embeddingBaseUrlDescription')}</p>
           </div>
 
@@ -488,6 +567,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
                 disabled={envOnly}
                 className="w-32 font-mono tabular-nums"
                 min={1}
+                {...invalidProps('embedding_dims')}
               />
               <Button
                 variant="outline"
@@ -503,6 +583,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
                 {t('ai.detectDims')}
               </Button>
             </div>
+            {invalidMessage('embedding_dims')}
             <p className="text-sm text-muted-foreground">{t('ai.embeddingDimsAutoDescription')}</p>
             {/* Dimension change warning when embeddings exist */}
             {embeddingStats && widthChangeWipesEmbeddings && (

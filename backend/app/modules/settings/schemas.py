@@ -359,47 +359,29 @@ class NotificationTestResponse(BaseModel):
 
 
 def validate_login_rate_limit(v: Any) -> int:
-    v = int(v)
-    if v < 1 or v > 1000:
-        raise ValueError("login_rate_limit must be between 1 and 1000")
-    return v
+    return _validate_bounded_int(v, "login_rate_limit", 1, 1000)
 
 
 def validate_global_rate_limit(v: Any) -> int:
-    v = int(v)
-    if v < 1 or v > 1000:
-        raise ValueError("global_rate_limit must be between 1 and 1000")
-    return v
+    return _validate_bounded_int(v, "global_rate_limit", 1, 1000)
 
 
 def validate_ogc_items_max_page_size(v: Any) -> int:
     # Upper bound guards against a mis-set value that would let an anonymous
     # request build an unbounded FeatureCollection in memory.
-    v = int(v)
-    if v < 1 or v > 100_000:
-        raise ValueError("ogc_items_max_page_size must be between 1 and 100000")
-    return v
+    return _validate_bounded_int(v, "ogc_items_max_page_size", 1, 100_000)
 
 
 def validate_semantic_search_rate_limit(v: Any) -> int:
-    v = int(v)
-    if v < 1 or v > 1000:
-        raise ValueError("semantic_search_rate_limit must be between 1 and 1000")
-    return v
+    return _validate_bounded_int(v, "semantic_search_rate_limit", 1, 1000)
 
 
 def validate_basemap_proxy_rate_limit(v: Any) -> int:
-    v = int(v)
-    if v < 1 or v > 1000:
-        raise ValueError("basemap_proxy_rate_limit must be between 1 and 1000")
-    return v
+    return _validate_bounded_int(v, "basemap_proxy_rate_limit", 1, 1000)
 
 
 def validate_upload_max_size(v: Any) -> int:
-    v = int(v)
-    if v < 1 or v > 10000:
-        raise ValueError("max_size_mb must be between 1 and 10000")
-    return v
+    return _validate_bounded_int(v, "max_size_mb", 1, 10000)
 
 
 def validate_upload_extensions(v: Any) -> str:
@@ -454,7 +436,11 @@ def _normalize_absolute_url(v: Any) -> str:
     if not stripped:
         raise ValueError("Value must not be empty")
 
-    parsed = urlsplit(stripped)
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        # urlsplit's own message quotes the netloc, userinfo included.
+        raise ValueError("Value must be an absolute http(s) URL") from None
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("Value must be an absolute http(s) URL")
     if parsed.query or parsed.fragment:

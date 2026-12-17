@@ -41,6 +41,8 @@ export class ApiError extends Error {
   unconfirmed?: boolean;
   /** How long the server asked the caller to wait, from a 429's or 503's Retry-After. */
   retryAfterMs?: number;
+  /** The problem document's per-field `errors` on a request validation failure. */
+  fieldErrors?: unknown[];
 
   constructor(message: string, status: number, body?: unknown) {
     super(message);
@@ -445,7 +447,7 @@ async function apiFetchResponse(
   if (!response.ok) {
     let detailRaw: unknown = undefined;
 
-    let body: { detail?: unknown; code?: unknown } | undefined;
+    let body: { detail?: unknown; code?: unknown; errors?: unknown } | undefined;
     try {
       body = await response.json();
     } catch {
@@ -467,6 +469,7 @@ async function apiFetchResponse(
       detailRaw,
     );
     if (response.status === 429 || response.status === 503) error.retryAfterMs = retryAfterMs(response);
+    if (Array.isArray(body?.errors)) error.fieldErrors = body.errors;
     throw error;
   }
 

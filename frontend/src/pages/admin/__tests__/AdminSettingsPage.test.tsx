@@ -85,7 +85,7 @@ describe('AdminSettingsPage', () => {
     mockUseParams.mockReset();
 
     mockUseConfigMode.mockReturnValue({ data: { env_only: false } });
-    mockUseUpdateSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    mockUseUpdateSettings.mockReturnValue({ mutate: vi.fn(), reset: vi.fn(), isPending: false });
     mockUseResetSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
     mockUseEdition.mockReturnValue({ isEnterprise: false });
   });

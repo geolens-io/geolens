@@ -47,6 +47,13 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- A 422 for an invalid request, or for an invalid value in `PUT
+  /api/settings/`, now has an `errors` list beside `detail` in its problem
+  document. Each entry gives the field's `loc`, the error `type` and any
+  numeric limits in `ctx`, and never the submitted value. The OGC API, STAC and
+  DCAT error bodies don't change, and clients that ignore the new member keep
+  working. `detail` changes only for settings, as described under Security. The
+  Create User form and the AI settings tab mark the fields the server refused.
 - An administrator can retry or release, from **Admin > Jobs**, an import whose
   original GeoLens couldn't archive and kept for review. Retry archives the
   upload once it is back. Release, after typing the dataset's title, stops
@@ -95,6 +102,9 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Saving or importing a rate limit, the OGC page size or the upload size limit
+  now refuses `true`, `false` and fractions such as `50.5`. Before, they were
+  turned into whole numbers. Values already saved keep working.
 - Anonymous readers no longer see which accounts created or edited public
   content. For a caller with no session or API key, `created_by`,
   `updated_by`, `last_edited_by_display`, `created_by_username` and
@@ -382,6 +392,11 @@ and releases use semantic versioning.
 
 ### Security
 
+- A refused `PUT /api/settings/` value no longer appears in the 422 `detail`.
+  The detail still starts with `Validation error for '<key>': `. After that it
+  gives pydantic's message without the input, the validator's own sentence
+  when that sentence never quotes the value, or `invalid value.`. Permission
+  matrix refusals no longer name the custom role.
 - Database builds now install Debian security updates and use `setpriv` to
   start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.

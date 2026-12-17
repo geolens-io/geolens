@@ -341,9 +341,11 @@ def _standards_aware_openapi(
     # ``responses={..., "model": ...}`` shortcut, which also advertises an
     # application/json body that the runtime never returns.
     schemas = schema.setdefault("components", {}).setdefault("schemas", {})
-    schemas["ProblemDetail"] = ProblemDetail.model_json_schema(
+    problem_schema = ProblemDetail.model_json_schema(
         ref_template="#/components/schemas/{model}"
     )
+    schemas.update(problem_schema.pop("$defs", {}))
+    schemas["ProblemDetail"] = problem_schema
 
     # SSE is framed text at the HTTP layer, while each ``data`` field carries
     # one of these JSON payloads. The streaming operations reference the DTOs
