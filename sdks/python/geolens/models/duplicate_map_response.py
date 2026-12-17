@@ -45,7 +45,7 @@ class DuplicateMapResponse:
         visibility (MapVisibility): Who may read a map. A response names `restricted` only to a client
             that sends `X-GeoLens-Map-Visibility: restricted`; any other client
             reads a restricted map as `private`.
-        created_by (None | UUID):
+        created_by (None | UUID): The creating account's id. Null for an anonymous caller.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         layers (list[MapLayerResponse]):
@@ -62,7 +62,7 @@ class DuplicateMapResponse:
         og_image_url (None | str | Unset):
         forked_from_id (None | Unset | UUID): Source map UUID if this is a fork
         forked_from_name (None | str | Unset):
-        created_by_username (None | str | Unset):
+        created_by_username (None | str | Unset): The creating account's name. Null for an anonymous caller.
         plugins (list[str] | None | Unset):
         legend_title (None | str | Unset):
         groups (list[GroupRef] | None | Unset): The sharing groups the map is shared with, by name. Set on the detail

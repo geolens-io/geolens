@@ -72,6 +72,7 @@ from app.modules.catalog.maps.service_layers import (
 from app.modules.catalog.maps.service_shared import (
     LayerRow,
     _extract_dem_vertical_units,
+    map_creator_fields,
     readable_dataset_ids,
 )
 from app.modules.catalog.write_recheck import recheck_after_locks
@@ -1148,7 +1149,7 @@ async def get_maps_for_dataset(
                 "thumbnail_updated_at": map_obj.thumbnail_updated_at,
                 "layer_count": row[1],
                 "has_dashboard": map_obj.id in dashboards,
-                "created_by_username": row[2],
+                **map_creator_fields(map_obj, row[2], user),
                 "created_at": map_obj.created_at,
                 "updated_at": map_obj.updated_at,
             }

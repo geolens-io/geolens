@@ -70,6 +70,7 @@ from app.modules.catalog.maps.service_shared import (
     LayerRow,
     _fetch_layer_rows_ordered,
     _resolve_save_response_metadata,
+    map_creator_fields,
 )
 from app.platform.catalog_locks import REQUEST_LOCK_TIMEOUT, bounded_row_lock
 
@@ -370,7 +371,8 @@ async def list_maps(
     - layer_count counts only the layers whose dataset map reads show the caller,
       and has_dashboard is true when such a read shows a dashboard widget.
 
-    Returns (list of dicts with map fields + layer_count + created_by_username, total).
+    Returns (list of dicts with map fields + layer_count + created_by_username, total);
+    the creator is null for an anonymous caller (``map_creator_fields``).
     """
     user_id = user.id if user is not None else None
     if owned_only and user_id is None:
@@ -463,8 +465,7 @@ async def list_maps(
                 "thumbnail_updated_at": map_obj.thumbnail_updated_at,
                 "layer_count": len(shown.get(map_obj.id, [])),
                 "has_dashboard": map_obj.id in dashboards,
-                "created_by": map_obj.created_by,
-                "created_by_username": row[1],
+                **map_creator_fields(map_obj, row[1], user),
                 "created_at": map_obj.created_at,
                 "updated_at": map_obj.updated_at,
             }

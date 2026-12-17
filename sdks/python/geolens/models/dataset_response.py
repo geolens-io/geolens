@@ -48,8 +48,10 @@ class DatasetResponse:
         feature_count (int | None):
         source_filename (None | str):
         visibility (str): Access level: private, restricted, internal, public
-        created_by (None | UUID):
-        created_by_display (str):
+        created_by (None | UUID): The creating account's id. Null for an anonymous caller.
+        created_by_display (str): The creating account's name, or a label in its place: 'Unknown' when none is recorded,
+            'System' for automation, and 'Restricted user' when the name can't be shown. An anonymous caller never gets a
+            name.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         srid (int | None | Unset): Current EPSG SRID of stored geometry
@@ -111,7 +113,7 @@ class DatasetResponse:
             nothing has been refreshed yet. Advisory only; never blocks an operation. Distinct from the quality score's own
             freshness, which measures quality_detail.computed_at rather than the source. Default: 'unknown'.
         quality_statement (None | str | Unset):
-        last_edited_by_display (None | str | Unset):
+        last_edited_by_display (None | str | Unset): The last editing account's name. Null for an anonymous caller.
         last_edited_at (datetime.datetime | None | Unset):
         collections (list[CollectionRef] | None | Unset):
         record_status (str | Unset): Lifecycle status. Deliberately not pinned to an enum: the values come from the
@@ -128,7 +130,7 @@ class DatasetResponse:
         theme_category (list[str] | None | Unset): ISO topic category codes
         owner_org (None | str | Unset): Owning organization name
         published_at (datetime.datetime | None | Unset):
-        updated_by (None | Unset | UUID):
+        updated_by (None | Unset | UUID): The last editing account's id. Null for an anonymous caller.
         data_revision (int | None | Unset): Counts writes to the dataset's features and columns. Owner and admin only;
             null for other readers.
         record_type (str | Unset): Record type: 'vector_dataset' (spatial features), 'raster_dataset' (single COG),
