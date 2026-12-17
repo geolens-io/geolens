@@ -17,6 +17,13 @@ and releases use semantic versioning.
   layer's `column_info` gains a `units` key, only for these two values (an
   additive change to the shared-map response and to a map's layers in the
   builder response).
+- An admin can choose whether feature popups load images and videos from other
+  sites at once or only after a click (Admin > Settings > General, "Popup
+  Images and Videos"). By default it asks first, with a button that names the
+  host, on public share links and embeds even for signed-in viewers, and
+  whenever the viewer is signed out; signed-in people in the app see images
+  at once as before. `GET /settings/feature-flags/`
+  gains `popup_media_loading`.
 - An extension can register a `storage_provider_factory` that receives the
   storage provider built from settings and returns the one to use, so it can wrap
   or replace it. Start-up stops if the factory raises or returns something that
@@ -40,6 +47,14 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- A feature edit's entry in the dataset's history keeps the old and new value
+  of each property it changed, up to 1 KB each, with a cut value marked. Only
+  the dataset's owner and administrators see them, in the history panel and in
+  the new `property_values` field of `GET /api/datasets/{id}/history` and
+  `GET /api/admin/audit-logs/`. The admin audit export carries them in
+  `details`. Audit retention is off by default, so the values are kept until an
+  administrator sets it, including after the feature, its dataset or the
+  editing account is deleted. `UPGRADING.md` names the setting.
 - The catalog has a Needs attention filter for signed-in users. It lists the
   datasets you can edit whose source is missing, unreachable or overdue for a
   refresh, or whose latest refresh failed or was blocked, says why for each,
@@ -48,6 +63,17 @@ and releases use semantic versioning.
 
 ### Changed
 
+- A map republished from a desktop GIS with the default `styling:
+  replace_if_unedited` no longer keeps all of its styling because someone
+  moved the map, changed its basemap or edited its bookmarks in GeoLens. The
+  layers' styling from the desktop app applies, and the view, basemap or
+  bookmarks saved in GeoLens stay, each named by a new info message `A075`
+  whose new `part` field says `view`, `basemap` or `bookmarks`, on every later
+  publish until one with `styling: replace` writes them. The result's
+  `styling` reads `applied` in that case: it now speaks for the layers'
+  styling, and `A075` names any view, basemap or bookmarks kept. While the
+  view or basemap is kept, the map keeps its thumbnail. A
+  layer styling edit in GeoLens still keeps all the map's styling (`A070`).
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.
