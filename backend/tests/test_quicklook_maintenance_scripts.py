@@ -7,6 +7,11 @@ import pytest
 from app.core.config import settings
 
 
+@pytest.fixture(autouse=True)
+def _no_extension_loading(monkeypatch):
+    monkeypatch.setattr("app.platform.extensions.load_extensions", lambda: None)
+
+
 @pytest.fixture
 def multi_tenant(monkeypatch):
     monkeypatch.setattr(settings, "geolens_tenancy_mode", "multi_tenant")

@@ -42,6 +42,7 @@ from app.modules.catalog.maps.service import (
 from app.modules.catalog.maps.sharing import captured_fingerprint
 from app.modules.catalog.write_recheck import system_write
 from app.platform.catalog_locks import CatalogLockConflict
+from app.platform.extensions import load_extensions
 from app.platform.storage.provider import init_storage
 
 _BATCH_SIZE = 500
@@ -152,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    load_extensions()
     init_storage()
 
     async def _run() -> SweepReport:
