@@ -555,3 +555,138 @@ class TestExportStacRoundTrip:
         # in main.py:474-476). The CLI's strict raster/vector branching
         # is unit-tested separately in cli/tests/test_export_stac.py.
         assert result.exit_code in (1, 2), result.output
+
+
+class TestStoryMapDocumentRoundTrip:
+    """A story document `geolens arcgis migrate` writes reads back from the
+    real routes with the same `shape`, which a lost save's adoption relies
+    on, and a later update at the read revision goes through."""
+
+    @staticmethod
+    def _sync(map1: str, layer: str, map2: str):
+        from types import SimpleNamespace
+
+        from geolens_cli.arcgis_migrate_state import ItemState
+        from geolens_cli.arcgis_migrate_stories import _Sync
+        from geolens_cli.arcgis_story_convert import convert_storymap
+
+        data = json.loads(
+            (_CLI_PATH / "tests/fixtures/arcgis_story/storymap_scenes.json").read_text()
+        )
+        # Spaces the server might trim, which would make the shapes differ.
+        data["nodes"]["n-intro"]["data"]["text"] = (
+            "  Read   the <strong>report</strong>.  "
+        )
+        data["nodes"]["n-img"]["data"]["alt"] = "  A lake   at dawn "
+        conversion = convert_storymap(data, "c2" * 16)
+        sync = object.__new__(_Sync)
+        sync.chapters = conversion.chapters
+        sync.losses = []
+        sync.block_images = {
+            b.id: "sha" for c in sync.chapters for b in c.blocks if b.kind == "image"
+        }
+        sync.unreadable = set()
+        sync._views = {}
+        sync.link = lambda item_id: f"https://example.test/{item_id}"
+        sync.ctx = SimpleNamespace(
+            items={
+                "b1" * 16: ItemState(
+                    status="done", map_id=map1, layer_ids={"parcels-op": layer}
+                ),
+                "b3" * 16: ItemState(status="done", map_id=map2),
+            }
+        )
+        return sync
+
+    @pytest.mark.anyio
+    async def test_cli_story_document_round_trips_and_updates(
+        self, client, admin_auth_header, test_db_session
+    ) -> None:
+        import uuid
+
+        from geolens.models.story_draft_response import StoryDraftResponse
+        from geolens.models.story_response import StoryResponse
+        from geolens_cli.arcgis_migrate_stories import shape
+
+        from tests.factories import create_dataset, create_user
+        from tests.test_stories import _story
+        from tests.test_story_assets import _uploaded
+
+        owner, owner_id = await create_user(client, admin_auth_header, "editor")
+        maps = []
+        for _ in range(2):
+            made = await client.post(
+                "/maps/", json={"name": f"rt-{uuid.uuid4().hex[:8]}"}, headers=owner
+            )
+            assert made.status_code == 201, made.text
+            maps.append(made.json()["id"])
+        dataset = await create_dataset(test_db_session, created_by=uuid.UUID(owner_id))
+        await test_db_session.commit()
+        added = await client.post(
+            f"/maps/{maps[0]}/layers",
+            json={"dataset_id": str(dataset.id)},
+            headers=owner,
+        )
+        assert added.status_code == 201, added.text
+        layer = added.json()["id"]
+        story = await _story(
+            client, owner, title="Open Space", summary="arcgis-storymap:x"
+        )
+        fresh = StoryDraftResponse.from_dict(
+            (await client.get(f"/stories/{story['id']}/draft", headers=owner)).json()
+        )
+        # An untouched story, as adopting a lost create checks it.
+        assert fresh.revision == 1 and fresh.updated_at == fresh.created_at
+        asset = (await _uploaded(client, owner, story["id"]))["id"]
+
+        sync = self._sync(maps[0], layer, maps[1])
+        document = sync._document(lambda sha: asset)
+        sync._fit(document, report=False)
+        assert any(
+            c.get("scene", {}).get("layer_visibility") for c in document["chapters"]
+        )
+
+        put = await client.put(
+            f"/stories/{story['id']}/draft",
+            json={"revision": story["revision"], "document": document},
+            headers=owner,
+        )
+        assert put.status_code == 200, put.text
+        saved = StoryDraftResponse.from_dict(put.json())
+        got = await client.get(f"/stories/{story['id']}/draft", headers=owner)
+        found = StoryDraftResponse.from_dict(got.json())
+
+        assert shape(found.document.to_dict()) == shape(document), json.dumps(
+            got.json()["document"], indent=1
+        )[:4000]
+        assert shape(saved.document.to_dict()) == shape(document)
+        assert found.revision == saved.revision == story["revision"] + 1
+        assert found.updated_at.isoformat() == saved.updated_at.isoformat()
+
+        # The marker summary's replacement: its updated_at is what a GET reads.
+        patched = await client.patch(
+            f"/stories/{story['id']}", json={"summary": "Real summary"}, headers=owner
+        )
+        assert patched.status_code == 200, patched.text
+        after = StoryDraftResponse.from_dict(
+            (await client.get(f"/stories/{story['id']}/draft", headers=owner)).json()
+        )
+        assert (
+            StoryResponse.from_dict(patched.json()).updated_at.isoformat()
+            == after.updated_at.isoformat()
+        )
+
+        # A later run's update: the StoryMap's text changed.
+        sync.chapters[1].blocks[1].text = "Streams, lakes and wetlands."
+        changed = sync._document(lambda sha: asset)
+        update = await client.put(
+            f"/stories/{story['id']}/draft",
+            json={"revision": after.revision, "document": changed},
+            headers=owner,
+        )
+        assert update.status_code == 200, update.text
+        final = StoryDraftResponse.from_dict(
+            (await client.get(f"/stories/{story['id']}/draft", headers=owner)).json()
+        )
+        assert shape(final.document.to_dict()) == shape(changed)
+        assert final.revision == after.revision + 1

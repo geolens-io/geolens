@@ -99,13 +99,14 @@ class TestMaterializedProvenance:
         assert record.derived_from["params"]["distance_meters"] == 100
         assert record.derived_from["created_at"]
 
-        # The sentence names the operation, the source, the parameter and the
-        # actor -- the four things that make it readable without the JSON.
+        # The sentence names the operation, the source and the parameter, and
+        # never the account that ran it.
         assert record.lineage_summary is not None
         assert record.lineage_summary.startswith("Buffered from")
         assert source_record.title in record.lineage_summary
         assert "100 m" in record.lineage_summary
-        assert "admin" in record.lineage_summary
+        assert "admin" not in record.lineage_summary
+        assert ", created on " in record.lineage_summary
 
     async def test_keywords_inherit_as_child_rows_with_their_type(
         self, test_db_session: AsyncSession
@@ -230,7 +231,6 @@ class TestMaterializedProvenance:
                 operation="buffer",
                 source_title="Parcels",
                 params={"distance_meters": distance},
-                actor="admin",
                 created_at=datetime(2026, 7, 31),
             )
             assert expected in sentence, f"{distance!r} rendered as {sentence!r}"
@@ -244,12 +244,11 @@ class TestMaterializedProvenance:
             operation="clip",
             source_title="Parcels",
             params={"mask_source": "layer", "mask_dataset_id": str(uuid.uuid4())},
-            actor="admin",
             created_at=datetime(2026, 7, 31),
             mask_title="Flood Zone",
         )
         assert sentence == (
-            'Clipped from "Parcels" to "Flood Zone", created by admin on 2026-07-31.'
+            'Clipped from "Parcels" to "Flood Zone", created on 2026-07-31.'
         )
 
     def test_every_operation_names_its_second_layer(self):
@@ -292,11 +291,10 @@ class TestMaterializedProvenance:
                 operation=operation,
                 source_title="Points",
                 params=params,
-                actor="admin",
                 created_at=datetime(2026, 7, 31),
                 **titles,
             )
-            assert sentence == (f"{expected}, created by admin on 2026-07-31."), (
+            assert sentence == (f"{expected}, created on 2026-07-31."), (
                 f"{operation} with {params!r} rendered as {sentence!r}"
             )
             # The fallback is what these branches exist to avoid.
@@ -324,7 +322,6 @@ class TestMaterializedProvenance:
                 "join_dataset_id": "x",
                 "join_fields": ["parcel_owner", "assessed_value"],
             },
-            actor="admin",
             created_at=datetime(2026, 7, 31),
             join_title="Parcels Registry",
         )
@@ -347,7 +344,6 @@ class TestMaterializedProvenance:
                 operation=operation,
                 source_title="Points",
                 params=params,
-                actor="admin",
                 created_at=datetime(2026, 7, 31),
             )
             assert "another layer" in sentence, operation
@@ -809,7 +805,6 @@ async def _published_clip_output(
         operation="clip",
         source_title=source_title,
         params=params,
-        actor="owner",
         created_at=created_at,
         mask_title=mask_title,
     )

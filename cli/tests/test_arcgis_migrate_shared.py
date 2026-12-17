@@ -763,8 +763,10 @@ def test_the_released_cli_refuses_a_state_file_this_version_writes(
     state = MigrationState(path, PORTAL, GEOLENS_INSTANCE, str)
     state.items[A1] = ItemState(status="exists", shared={"0": PARCELS})
     state.save()
-    assert json.loads(path.read_text())["schema_version"] == "7"
-    monkeypatch.setattr(state_mod, "_READABLE_VERSIONS", ("1", "2", "3", "4", "5", "6"))
+    assert json.loads(path.read_text())["schema_version"] == "8"
+    monkeypatch.setattr(
+        state_mod, "_READABLE_VERSIONS", ("1", "2", "3", "4", "5", "6", "7")
+    )
 
     with pytest.raises(StateError):
         MigrationState.load(path, PORTAL, GEOLENS_INSTANCE, str)

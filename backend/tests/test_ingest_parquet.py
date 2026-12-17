@@ -497,6 +497,12 @@ class TestParquetRoundTrip:
             info = await run_ogrinfo(file_path)
             assert info["srid"] == 4326
             assert info["feature_count"] == 3
+            # The export's bbox covering is index metadata, not an attribute.
+            assert [c["name"] for c in info["columns"]] == [
+                "pop",
+                "name",
+                "observed_at",
+            ]
 
             await load_parquet_to_postgis(
                 file_path,
@@ -536,6 +542,15 @@ class TestParquetRoundTrip:
             )
         ).scalar_one()
         assert "nextval" in str(gid_default)
+        columns = (
+            await test_db_session.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'data' AND table_name = :t"
+                ).bindparams(t=ingested_table)
+            )
+        ).scalars()
+        assert "bbox" not in set(columns)
 
     @pytest.mark.anyio
     @pytest.mark.parametrize(

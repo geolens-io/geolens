@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -405,6 +405,22 @@ def bytes_follow_key(
             dataset.source_format, dataset.record.record_type, dataset.origin_ref
         )
     )
+
+
+def with_row_order(
+    chosen: ArtifactSelection, parquet_plan: ParquetExportPlan | None
+) -> ArtifactSelection:
+    """``chosen`` stored one folder deeper per parquet row order.
+
+    The plan picks spatial order from table statistics, which no keyed field
+    follows, so unchanged rows can export in either order. A build publishes
+    in its order's folder and an expired artifact is vouched for only from
+    the current order's folder. A lookup by ``chosen.key`` still lists both.
+    """
+    if parquet_plan is None:
+        return chosen
+    order = "spatial" if parquet_plan.spatial_order else "plain"
+    return replace(chosen, key=f"{chosen.key}/{order}")
 
 
 def bare_satisfiable_range(

@@ -599,11 +599,23 @@ class DatasetResponse(BaseModel):
     visibility: str = Field(
         description="Access level: private, restricted, internal, public"
     )
-    created_by: uuid.UUID | None
-    created_by_display: str
+    created_by: uuid.UUID | None = Field(
+        description="The creating account's id. Null for an anonymous caller."
+    )
+    created_by_display: str = Field(
+        description=(
+            "The creating account's name, or a label in its place: 'Unknown' "
+            "when none is recorded, 'System' for automation, and 'Restricted "
+            "user' when the name can't be shown. An anonymous caller never "
+            "gets a name."
+        )
+    )
     created_at: datetime
     updated_at: datetime
-    last_edited_by_display: str | None = None
+    last_edited_by_display: str | None = Field(
+        default=None,
+        description="The last editing account's name. Null for an anonymous caller.",
+    )
     last_edited_at: datetime | None = None
     collections: list["CollectionRef"] | None = None
     # ISO governance fields
@@ -640,7 +652,10 @@ class DatasetResponse(BaseModel):
     )
     owner_org: str | None = Field(default=None, description="Owning organization name")
     published_at: datetime | None = None
-    updated_by: uuid.UUID | None = None
+    updated_by: uuid.UUID | None = Field(
+        default=None,
+        description="The last editing account's id. Null for an anonymous caller.",
+    )
     data_revision: int | None = Field(
         default=None,
         description=(

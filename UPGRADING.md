@@ -638,6 +638,13 @@ GeoLens backups use `pg_dump` and are not affected by the incremental backup
 fixes in this release. If you also take incremental backups with
 `pg_basebackup`, take a new full backup after the upgrade.
 
+## Lineage of analysis outputs
+
+Before migration 0119, stop all workers. Migration 0119 removes the account
+name from the lineage sentence of each existing analysis output, and an older
+worker still running afterwards writes the name into the outputs it finishes.
+`scripts/upgrade.sh` already stops the API and worker.
+
 ## Review paused row retention
 
 Before migration 0114, stop all workers. Older workers can delete rows by

@@ -185,6 +185,7 @@ async def get_datasets_list(
         dataset_to_response(
             d,
             actors_by_id=actors_by_id,
+            viewer=user,
             raster_asset=raster_assets_by_dataset_id.get(d.id),
             is_admin=is_admin,
             source_count=source_counts.get(d.id),
@@ -293,6 +294,7 @@ async def get_dataset_detail(
         dataset,
         collections=collections_data,
         actors_by_id=actors_by_id,
+        viewer=user,
         raster_asset=raster_asset,
         tileset_asset=tileset_asset,
         pointcloud_asset=pointcloud_asset,

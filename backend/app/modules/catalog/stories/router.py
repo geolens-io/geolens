@@ -28,6 +28,7 @@ from app.modules.catalog.link_preview import (
     site_card_image_url,
 )
 from app.modules.catalog.maps.sharing import get_share_card_image_url
+from app.modules.catalog.sources.provenance import shows_account_identity
 from app.modules.catalog.stories.assets import (
     commit_pruning,
     discard_story_asset_objects,
@@ -103,13 +104,15 @@ _REACH_CONFLICT = {
 }
 
 
-def _summary(story: Story, can_edit: bool) -> dict:
+def _summary(story: Story, can_edit: bool, viewer: Identity | None) -> dict:
+    """The fields every story response shares; ``created_by`` is null for a
+    viewer who may not see account identity (``shows_account_identity``)."""
     return {
         "id": story.id,
         "title": story.title,
         "summary": story.summary,
         "visibility": story.visibility,
-        "created_by": story.created_by,
+        "created_by": story.created_by if shows_account_identity(viewer) else None,
         "published_at": story.published_at,
         "cover_asset_id": story.cover_asset_id,
         "created_at": story.created_at,
@@ -150,7 +153,7 @@ async def _draft_response(
     db: AsyncSession, story: Story, user: Identity, roles: set[str]
 ) -> StoryDraftResponse:
     return StoryDraftResponse(
-        **_summary(story, True),
+        **_summary(story, True, user),
         revision=story.draft_revision,
         document=await render_for(db, story.draft, user, roles),
         groups=await story_groups(db, story.id),
@@ -196,7 +199,7 @@ async def list_stories_endpoint(
     return StoryListResponse(
         stories=[
             StorySummary(
-                **_summary(s, can_edit_story(s, user, roles)), chapter_count=count
+                **_summary(s, can_edit_story(s, user, roles), user), chapter_count=count
             )
             for s, count in stories
         ],
@@ -306,7 +309,7 @@ async def get_story_endpoint(
         else None
     )
     return StoryResponse(
-        **_summary(story, can_edit_story(story, user, roles)),
+        **_summary(story, can_edit_story(story, user, roles), user),
         document=document,
         reader_theme=current_reader_theme(),
     )
@@ -525,7 +528,7 @@ async def update_story_endpoint(
         else None
     )
     return StoryResponse(
-        **_summary(story, True),
+        **_summary(story, True, user),
         document=document,
         reader_theme=current_reader_theme(),
     )
@@ -591,7 +594,7 @@ async def publish_story_endpoint(
     await commit_pruning(db, story, released=released)
     await db.refresh(story)
     return StoryResponse(
-        **_summary(story, True),
+        **_summary(story, True, user),
         document=await render_for(db, story.published, user, roles),
         reader_theme=current_reader_theme(),
     )

@@ -82,6 +82,15 @@ def _rows(count: int) -> list[tuple]:
     return [(i, f"name-{i}", b"\x01\x02") for i in range(count)]
 
 
+# export_parquet's query selects the covering's xmin, ymin, xmax, ymax between
+# the attributes and the geometry.
+_BOX = (0.0, 0.0, 1.0, 1.0)
+
+
+def _export_rows(count: int) -> list[tuple]:
+    return [(i, f"name-{i}", *_BOX, b"\x01\x02") for i in range(count)]
+
+
 @pytest.fixture
 def staging(monkeypatch, tmp_path):
     monkeypatch.setattr(
@@ -157,7 +166,7 @@ class TestExportStreams:
         sees at most one batch, and the cursor is only a batch further along."""
         monkeypatch.setattr(export_parquet_module, "_BATCH_MAX_ROWS", 10)
         monkeypatch.setattr(export_parquet_module, "_FETCH_ROWS", 5)
-        cursor = _Cursor(_rows(25))
+        cursor = _Cursor(_export_rows(25))
         seen: list[tuple[int, int]] = []
         real_write = _GeoParquetWriter.write
 
@@ -196,7 +205,7 @@ class TestExportStreams:
         monkeypatch.setattr(_GeoParquetWriter, "write", _slow_write)
         task = asyncio.create_task(
             export_parquet(
-                _FakeDb(_Cursor(_rows(3))),
+                _FakeDb(_Cursor(_export_rows(3))),
                 "roads",
                 "Roads",
                 schema="data",
@@ -223,7 +232,7 @@ class TestExportStreams:
 
         with pytest.raises(OSError, match="disk full"):
             await export_parquet(
-                _FakeDb(_Cursor(_rows(3))),
+                _FakeDb(_Cursor(_export_rows(3))),
                 "roads",
                 "Roads",
                 schema="data",
@@ -278,7 +287,7 @@ class TestExportStreams:
         names = [f"c{i}" for i in range(10)]
         # Each row gives one more column its first value, so each starts a segment.
         rows = [
-            tuple(k if j == k else None for j in range(10)) + (b"\x01",)
+            tuple(k if j == k else None for j in range(10)) + (*_BOX, b"\x01")
             for k in range(10)
         ]
         with pytest.raises(export_parquet_module.ExportError, match="timed out"):
@@ -305,7 +314,7 @@ class TestExportStreams:
 
         table = pq.read_table(path)
         assert table.num_rows == 0
-        assert table.column_names == ["pop", "name", "geometry"]
+        assert table.column_names == ["pop", "name", "geometry", "bbox"]
         assert b"geo" in table.schema.metadata
 
 
@@ -496,7 +505,7 @@ class TestFileSchemaStaysStable:
         monkeypatch.setattr(export_parquet_module, "_BATCH_MAX_ROWS", batch_rows)
 
         path, _filename, _media_type = await export_parquet(
-            _FakeDb(_Cursor([(value, b"\x01") for value in values])),
+            _FakeDb(_Cursor([(value, *_BOX, b"\x01") for value in values])),
             "roads",
             "Roads",
             schema="data",

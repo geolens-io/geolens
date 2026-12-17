@@ -47,6 +47,15 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- `geolens arcgis migrate` turns a published ArcGIS StoryMap into a GeoLens
+  story, a private draft to review and publish, instead of leaving only
+  `story.md`. Headings start chapters, text and images become blocks, and each
+  map node becomes a scene on its migrated map with the node's extent and layer
+  visibility. What has no equivalent is listed by node type in
+  `story-loss/<item id>.json`. A rerun updates the same story unless it was
+  changed in GeoLens, which the report says. Classic Story Maps still get only
+  `story.md`. The state file moves to version 8, which earlier versions of the
+  CLI refuse.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -63,6 +72,25 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Anonymous readers no longer see which accounts created or edited public
+  content. For a caller with no session or API key, `created_by`,
+  `updated_by`, `last_edited_by_display`, `created_by_username` and
+  `updated_by_display` are null on datasets, catalog records, collections,
+  maps (shared links and embeds included) and stories, and
+  `created_by_display` never gives a name (`Restricted user`, or `Unknown` or
+  `System` as before). Lineage sentences that analysis tools write no longer
+  name the account (`..., created on <date>.`), and migration 0119 removes the
+  name from existing ones that still read as generated. Signed-in users and API
+  keys see the fields as before. Contacts, attribution and organizations typed
+  into the metadata are unchanged.
+- GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
+  already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
+  so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
+  the file outside their area. Readers that ignore the covering show it as an
+  extra column. Exports of up to a million features whose rows take up to
+  about 1 GB in the database are written in spatial order rather than the
+  dataset's order, which makes them slower to build; views and foreign tables
+  keep the dataset's order. Files use zstd compression instead of Snappy.
 - A map republished from a desktop GIS with the default `styling:
   replace_if_unedited` no longer keeps all of its styling because someone
   moved the map, changed its basemap or edited its bookmarks in GeoLens. The

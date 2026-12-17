@@ -681,6 +681,7 @@ async def export_dataset_endpoint(
         bytes_follow_key = selection.bytes_follow_key(
             dataset, where=where, parquet_plan=parquet_plan
         )
+        chosen = selection.with_row_order(chosen, parquet_plan)
         del dataset
         # Detached first, so the build's re-check judges the caller as loaded
         # before it, not as reloaded after.
