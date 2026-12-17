@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from app.core.record_types import DATASET_RECORD_TYPES
+
 
 @dataclass(frozen=True)
 class ColumnType:
@@ -79,8 +81,7 @@ def check_column_name(name: str) -> str:
 # fmt: off
 GEOMETRY_TYPES = ("POINT", "LINESTRING", "POLYGON", "MULTIPOINT", "MULTILINESTRING",
                   "MULTIPOLYGON", "GEOMETRYCOLLECTION", "GEOMETRY")
-DatasetKind = Literal["vector_dataset", "raster_dataset", "vrt_dataset", "table",
-                      "tiles3d_dataset", "pointcloud_dataset"]
+DatasetKind = Literal[DATASET_RECORD_TYPES]
 UpdateFrequency = Literal["continual", "daily", "weekly", "monthly", "quarterly",
                           "biannually", "annually", "asNeeded", "irregular",
                           "notPlanned", "unknown"]

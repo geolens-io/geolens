@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.core.record_types import is_raster_family
+
 from app.modules.workspace.package import (
     _DATASET_KINDS,
     _FILE_ROLES,
@@ -31,8 +33,6 @@ from app.modules.workspace.package import (
     _problem,
     _Ref,
 )
-
-_DEM_KINDS = ("raster_dataset", "vrt_dataset")
 
 
 def _as_uuid(value: Any) -> UUID | None:
@@ -106,7 +106,7 @@ class _Check:
             "datasets": set(kinds),
             # Mosaics are built from rasters only; terrain also takes a mosaic.
             "rasters": {id_ for id_, kind in kinds.items() if kind == "raster_dataset"},
-            "terrain": {id_ for id_, kind in kinds.items() if kind in _DEM_KINDS},
+            "terrain": {id_ for id_, kind in kinds.items() if is_raster_family(kind)},
             "records": set(self.records),
             "maps": {map_.id for map_ in self.of(MapObject)},
             "own": set(),
