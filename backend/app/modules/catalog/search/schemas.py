@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
@@ -35,6 +36,16 @@ class OGCRasterBand(BaseModel):
         if "nodata" not in self.model_fields_set:
             data.pop("nodata", None)
         return data
+
+
+# Why the Needs attention filter listed a dataset; see attention.py.
+AttentionReason = Literal[
+    "source_missing",
+    "source_inaccessible",
+    "source_overdue",
+    "refresh_failed",
+    "refresh_blocked",
+]
 
 
 class OGCRecordProperties(BaseModel):
@@ -107,6 +118,14 @@ class OGCRecordProperties(BaseModel):
         description=(
             "healthy, missing, inaccessible, or unknown. 'unknown' means "
             "never probed, or an origin kind with nothing to probe."
+        ),
+    )
+    attention_reasons: list[AttentionReason] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Why the dataset needs attention, on /search/datasets/ results "
+            "requested with needs_attention=true; absent otherwise."
         ),
     )
     last_checked_at: datetime | None = Field(

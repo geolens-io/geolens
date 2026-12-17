@@ -45,6 +45,7 @@ from app.modules.catalog.datasets.domain.models import (
 )
 from app.core.dependencies import get_db
 from app.core.db.sqlstate import is_query_canceled
+from app.modules.catalog.search.attention import attach_attention_reasons
 from app.modules.catalog.search.router_saved import router as saved_search_router
 from app.standards.ogc.filtering import (
     build_queryables_response,
@@ -68,6 +69,7 @@ from app.modules.catalog.search.schemas import (
     OGCRecordLink,
 )
 from app.modules.catalog.search.query_params import (
+    DatasetSearchQueryParams,
     SearchQueryParams,
     parse_spatial_params,
 )
@@ -262,6 +264,8 @@ async def _handle_search(
             detail="Invalid spatial filter geometry",
         )
     datasets, total = dataset_page.datasets, dataset_page.total
+    if filters.needs_attention:
+        await attach_attention_reasons(db, datasets)
 
     (
         stac_assets_by_dataset,
@@ -297,10 +301,11 @@ async def _handle_search(
     ]
 
     # The catalog's own text search adds up to five collections to page 0.
-    # Records lists none: a collection has no record item URL.
+    # Records lists none, since a collection has no record item URL, and the
+    # Needs attention filter lists only datasets.
     page0_collection_cap = 5
     collections_in_scope = bool(
-        not page_collections
+        not (page_collections or filters.needs_attention)
         and params.q
         and params.q.strip()
         and not params.collection_id
@@ -634,7 +639,7 @@ async def search_facets_endpoint(
 async def search_datasets_endpoint(
     request: Request,
     response: Response,
-    params: Annotated[SearchQueryParams, Query()],
+    params: Annotated[DatasetSearchQueryParams, Query()],
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> OGCFeatureCollectionResponse:

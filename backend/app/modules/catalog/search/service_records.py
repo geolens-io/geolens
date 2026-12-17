@@ -572,6 +572,9 @@ def dataset_to_ogc_record(
             raster_meta=raster_meta,
         ),
     }
+    # Set only by the catalog's Needs attention filter.
+    if (reasons := getattr(dataset, "_attention_reasons", None)) is not None:
+        ogc_record["properties"]["attention_reasons"] = reasons
 
     if raster_meta and record_type in RASTER_FAMILY_RECORD_TYPES:
         if raster_meta.get("epsg") is not None:

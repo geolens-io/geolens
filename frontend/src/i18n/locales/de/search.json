@@ -83,7 +83,9 @@
     "filtersLabel": "Filter",
     "locationApplied": "Ein Kartenbereich schränkt derzeit die Ergebnisse ein.",
     "spatialResultCount": "{{count, number}} im ausgewählten Bereich anzeigen",
-    "updateLocation": "Kartenbereich aktualisieren"
+    "updateLocation": "Kartenbereich aktualisieren",
+    "needsAttention": "Handlungsbedarf",
+    "needsAttentionHint": "Datensätze, die Sie bearbeiten können, deren Quelle fehlt, nicht erreichbar oder überfällig ist oder deren letzte Aktualisierung fehlgeschlagen ist oder blockiert wurde."
   },
   "collection": {
     "datasetCount_one": "{{count, number}} Datensatz",
@@ -233,5 +235,17 @@
     "details": "Details",
     "updated": "Aktualisiert",
     "collections": "Sammlungen"
+  },
+  "attention": {
+    "label": "Handlungsbedarf",
+    "reasons": {
+      "source_missing": "Quelle fehlt",
+      "source_inaccessible": "Quelle nicht erreichbar",
+      "source_overdue": "Aktualisierung überfällig",
+      "refresh_failed": "Letzte Aktualisierung fehlgeschlagen",
+      "refresh_blocked": "Letzte Aktualisierung blockiert"
+    },
+    "openSource": "Quelle prüfen",
+    "openSourceFor": "Quelle prüfen: {{title}}"
   }
 }

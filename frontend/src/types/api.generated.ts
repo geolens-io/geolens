@@ -15226,6 +15226,11 @@ export interface components {
              */
             source_health: string;
             /**
+             * Attention Reasons
+             * @description Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
+             */
+            attention_reasons?: ("source_missing" | "source_inaccessible" | "source_overdue" | "refresh_failed" | "refresh_blocked")[] | null;
+            /**
              * Last Checked At
              * @description Last time GeoLens contacted the origin, whether the attempt succeeded or failed.
              */
@@ -45956,6 +45961,8 @@ export interface operations {
                 geometry?: string | null;
                 /** @description Filter by collection membership */
                 collection_id?: string | null;
+                /** @description List only datasets the caller can edit whose source is missing or inaccessible or overdue for a refresh, or whose latest refresh failed or was blocked. Each result then carries attention_reasons. Anonymous callers get no results. */
+                needs_attention?: boolean;
             };
             header?: never;
             path?: never;

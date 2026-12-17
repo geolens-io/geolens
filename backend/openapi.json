@@ -19580,6 +19580,28 @@
             "title": "Source Health",
             "type": "string"
           },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "source_missing",
+                    "source_inaccessible",
+                    "source_overdue",
+                    "refresh_failed",
+                    "refresh_blocked"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.",
+            "title": "Attention Reasons"
+          },
           "last_checked_at": {
             "anyOf": [
               {
@@ -69187,6 +69209,18 @@
               ],
               "description": "Filter by collection membership",
               "title": "Collection Id"
+            }
+          },
+          {
+            "description": "List only datasets the caller can edit whose source is missing or inaccessible or overdue for a refresh, or whose latest refresh failed or was blocked. Each result then carries attention_reasons. Anonymous callers get no results.",
+            "in": "query",
+            "name": "needs_attention",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "List only datasets the caller can edit whose source is missing or inaccessible or overdue for a refresh, or whose latest refresh failed or was blocked. Each result then carries attention_reasons. Anonymous callers get no results.",
+              "title": "Needs Attention",
+              "type": "boolean"
             }
           }
         ],
