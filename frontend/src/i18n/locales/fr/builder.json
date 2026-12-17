@@ -485,7 +485,9 @@
     "noFieldsSelected": "Aucun champ sélectionné (seul le titre s'affichera)",
     "noColumns": "Cette couche n'a pas de colonnes inspectables.",
     "mediaHint": "Les URL et images dans les valeurs de champ s'affichent automatiquement sous forme de liens et aperçus.",
-    "showFullValue": "Afficher la valeur complète"
+    "showFullValue": "Afficher la valeur complète",
+    "loadImageFrom": "Charger l'image depuis {{host}}",
+    "loadVideoFrom": "Charger la vidéo depuis {{host}}"
   },
   "dataDriven": {
     "title": "Style piloté par les données",

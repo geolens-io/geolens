@@ -58,6 +58,7 @@ from app.modules.catalog.authorization import (
 from app.modules.catalog.datasets.domain.service import get_dataset
 from app.modules.embed_tokens.service import validate_embed_token_access
 from app.core.dependencies import get_db
+from app.modules.catalog.features.history_values import property_values_detail
 from app.modules.catalog.features.idempotency import (
     IDEMPOTENCY_ATTEMPT_HEADER,
     IDEMPOTENCY_ATTEMPT_MAX,
@@ -95,6 +96,7 @@ from app.modules.catalog.features.schemas import (
     inline_json_schema,
 )
 from app.modules.catalog.features.service import (
+    PropertyChanges,
     NUMBER_MATCHED_HEADER,
     Bounds,
     FeatureBatchError,
@@ -569,6 +571,7 @@ class _Repeat(NamedTuple):
     row_xmin: int | None
     # An append-only key's answer, the feature's id alone.
     masked: bool = False
+    property_changes: PropertyChanges = ()
 
 
 async def _settle_repeat(
@@ -638,6 +641,7 @@ async def _settle_repeat(
         keyed.id,
         attempt,
         await current_row_version(db, dataset.table_name, keyed.gid),
+        property_changes=written.property_changes,
     )
 
 
@@ -674,6 +678,7 @@ async def _finish_repeat(
                     "gid": repeat.row["gid"],
                     "geometry_updated": True,
                     "property_fields": sorted((body.properties or {}).keys()),
+                    **property_values_detail(repeat.property_changes),
                     **api_key_audit_details(db),
                 },
             ),
@@ -1471,6 +1476,7 @@ async def replace_single_feature(
             details={
                 "gid": row["gid"],
                 "property_fields": sorted((row.get("properties") or {}).keys()),
+                **property_values_detail(written.property_changes),
                 **api_key_audit_details(db),
             },
         ),
@@ -1596,6 +1602,7 @@ async def patch_single_feature(
                 "gid": row["gid"],
                 "geometry_updated": body.geometry is not None,
                 "property_fields": sorted((body.properties or {}).keys()),
+                **property_values_detail(written.property_changes),
                 **api_key_audit_details(db),
             },
         ),
