@@ -112,4 +112,4 @@ def check_geometry_type(value: str) -> str:
     # The importer writes it into DDL, so only the ASCII spellings pass.
     if not (value.isascii() and value.upper() in GEOMETRY_TYPES):
         raise ValueError("geometry_type isn't one the datasets table accepts")
-    return value
+    return value.upper()

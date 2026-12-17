@@ -174,7 +174,7 @@ def _objects() -> dict[str, dict]:
     vector = _dataset(VECTOR, VECTOR_RECORD, "vector_dataset")
     vector["table"] = {
         "srid": 2263,
-        "geometry_type": "MultiPolygon",
+        "geometry_type": "MULTIPOLYGON",
         "dimensions": "XY",
         "key": "gid",
         "key_type": "integer",
@@ -1389,6 +1389,10 @@ def test_system_column_names_fail(name):
 
 def test_a_geometry_type_passes_in_any_case():
     assert _problems(_package(_set(V, "table", "geometry_type", "point"))) == set()
+
+
+def test_a_geometry_type_comes_back_in_the_spelling_the_table_accepts():
+    assert column_types.check_geometry_type("MultiPolygon") == "MULTIPOLYGON"
 
 
 def test_a_table_holds_at_most_1597_columns():
