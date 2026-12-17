@@ -2603,7 +2603,7 @@ jobs:
       && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-26.04
     needs: [backend-lint, backend-test, frontend-lint, frontend-test, security-scan]
-    # A clean run takes about 27 minutes. Playwright's CI globalTimeout stops
+    # A clean run takes about 25 minutes. Playwright's CI globalTimeout stops
     # the main suite at 30, so failing specs that each burn their retries
     # still reach the failure summary below. The cap also covers a slow setup:
     # the browser install alone may take 13 minutes.
@@ -2620,8 +2620,10 @@ jobs:
 
       - uses: ./.github/actions/setup-browser
 
+      # The accessibility job runs these two specs in the same nightly, and
+      # its result reaches the same report.
       - name: Run E2E tests
-        run: npx playwright test
+        run: npx playwright test '^(?!.*/(accessibility|keyboard-nav)\.spec\.ts)'
 
       # The default config does not cover the builder-hardening suite, so
       # it needs its own step. Chromium projects only: the runner
@@ -2857,8 +2859,9 @@ jobs:
         run: uv run pytest tests/evals/ -v --tb=short
 
   # ---- E2E / A11Y trigger matrix ----
-  # nightly cron ("0 7 * * *") + workflow_dispatch → e2e-test (full npx playwright test
-  #                                                  + builder-hardening chromium suite)
+  # nightly cron ("0 7 * * *") + workflow_dispatch → e2e-test (npx playwright test without the
+  #                                                  accessibility job's specs, then the
+  #                                                  builder-hardening chromium suite)
   # release tag push (v*)                         → prod-smoke.yml (e2e:smoke:audit against
   #                                                  published images), gates release.yml via
   #                                                  workflow_run on "Prod Compose Smoke"

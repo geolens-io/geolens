@@ -265,9 +265,10 @@ Known limits (accepted trade-offs, same posture as the Rule-1 guard):
 from __future__ import annotations
 
 import ast
-from pathlib import Path, PurePosixPath
+from collections.abc import Iterable
+from pathlib import PurePosixPath
 
-APP_ROOT = Path(__file__).resolve().parent.parent / "app"
+from tests.app_modules import iter_app_modules
 
 # The GDAL CLI executables the codebase is KNOWN to spawn today —
 # documentation, not the detection predicate. A
@@ -597,14 +598,6 @@ _POLICY_NEEDS_DRIVER_ALLOWLIST = {STAGED_UPLOAD}
 _POLICY_KINDS = {STAGED_UPLOAD, OTHER_INPUT}
 VECTOR_CLI_TOOLS = ("ogrinfo", "ogr2ogr")
 MIN_VECTOR_CLI_ARGV_SITES = 6
-
-
-def _app_modules() -> list[tuple[str, ast.Module]]:
-    modules = []
-    for path in sorted(APP_ROOT.rglob("*.py")):
-        rel = path.relative_to(APP_ROOT).as_posix()
-        modules.append((rel, ast.parse(path.read_text(encoding="utf-8"))))
-    return modules
 
 
 def _annotate_parents(tree: ast.Module) -> None:
@@ -1520,7 +1513,7 @@ def _blank_justification_violations(allowlist_name: str, allowlist: dict) -> lis
     return violations
 
 
-def _scan_rasterio_calls(modules: list[tuple[str, ast.Module]]):
+def _scan_rasterio_calls(modules: Iterable[tuple[str, ast.Module]]):
     """Walk every module once, returning the raw per-site accounting the
     rasterio checks judge: (unwrapped_counts, unwrapped_lines, remote_sites,
     env_counts, env_lines, unclassified, total_open_calls)."""
@@ -1582,7 +1575,7 @@ def _scan_rasterio_calls(modules: list[tuple[str, ast.Module]]):
 
 
 def _collect_rasterio_violations(
-    modules: list[tuple[str, ast.Module]],
+    modules: Iterable[tuple[str, ast.Module]],
     open_allowlist: dict[tuple[str, str], tuple[int, str]],
     env_allowlist: dict[tuple[str, str], tuple[int, str]],
 ) -> tuple[list[str], int]:
@@ -2733,7 +2726,7 @@ def _iter_argv_sites(rel: str, tree: ast.Module):
 
 
 def _collect_gdal_cli_violations(
-    modules: list[tuple[str, ast.Module]],
+    modules: Iterable[tuple[str, ast.Module]],
     allowlist: dict[tuple[str, str, str], tuple[int, str]],
 ) -> tuple[list[str], int]:
     """Return (violations, total GDAL CLI argv count).
@@ -2828,7 +2821,7 @@ def _collect_gdal_cli_violations(
 
 def test_rasterio_open_sites_are_wrapped_or_allowlisted():
     violations, total_open_calls = _collect_rasterio_violations(
-        _app_modules(), RASTERIO_OPEN_ALLOWLIST, RASTERIO_ENV_ALLOWLIST
+        iter_app_modules(), RASTERIO_OPEN_ALLOWLIST, RASTERIO_ENV_ALLOWLIST
     )
     assert not violations, "\n".join(violations)
     assert total_open_calls >= MIN_RASTERIO_OPEN_SITES, (
@@ -2888,7 +2881,7 @@ def _argv_has_helper_credit(
     return False
 
 
-def _iter_vector_cli_argv_sites(modules: list[tuple[str, ast.Module]]):
+def _iter_vector_cli_argv_sites(modules: Iterable[tuple[str, ast.Module]]):
     """Yield (rel, function, tool, argv node, enclosing scope) per vector argv.
 
     Same detection as ``_collect_gdal_cli_violations`` -- through the shared
@@ -2907,7 +2900,7 @@ def _iter_vector_cli_argv_sites(modules: list[tuple[str, ast.Module]]):
 
 
 def _collect_vector_driver_violations(
-    modules: list[tuple[str, ast.Module]],
+    modules: Iterable[tuple[str, ast.Module]],
     policy: dict[tuple[str, str, str], tuple[int, str, str | None, str]],
 ) -> tuple[list[str], int]:
     """Return (violations, total vector CLI argv count)."""
@@ -3029,7 +3022,7 @@ def test_policy_naming_an_unknown_env_helper_reports_instead_of_raising():
     assert typo not in SUBPROCESS_ENV_HELPERS
     policy[key] = (count, kind, typo, why)
 
-    violations, _total = _collect_vector_driver_violations(_app_modules(), policy)
+    violations, _total = _collect_vector_driver_violations(iter_app_modules(), policy)
 
     named = [v for v in violations if typo in v]
     assert len(named) == 1, (
@@ -3061,7 +3054,7 @@ def test_vector_gdal_argv_restricts_input_drivers():
     gap in one survivable.
     """
     violations, total = _collect_vector_driver_violations(
-        _app_modules(), VECTOR_CLI_DRIVER_POLICY
+        iter_app_modules(), VECTOR_CLI_DRIVER_POLICY
     )
     assert not violations, "\n".join(violations)
     assert total >= MIN_VECTOR_CLI_ARGV_SITES, (
@@ -3440,7 +3433,7 @@ def test_positional_argv_is_seen_by_the_vector_driver_policy():
 
 def test_gdal_cli_argv_uses_safe_env_or_is_allowlisted():
     violations, total_argv_sites = _collect_gdal_cli_violations(
-        _app_modules(), GDAL_CLI_CALL_ALLOWLIST
+        iter_app_modules(), GDAL_CLI_CALL_ALLOWLIST
     )
     assert not violations, "\n".join(violations)
     assert total_argv_sites >= MIN_GDAL_CLI_ARGV_SITES, (
@@ -5933,7 +5926,7 @@ def _egress_block(node: ast.AST, rel: str) -> tuple[ast.AsyncWith, str] | None:
 
 
 def _collect_service_egress_violations(
-    modules: list[tuple[str, ast.Module]],
+    modules: Iterable[tuple[str, ast.Module]],
 ) -> tuple[list[str], int]:
     """Return (violations, the (module, function) of each service env call).
 
@@ -5986,7 +5979,7 @@ def _collect_service_egress_violations(
 
 
 def test_service_gdal_subprocesses_run_inside_the_egress_proxy():
-    violations, sites = _collect_service_egress_violations(_app_modules())
+    violations, sites = _collect_service_egress_violations(iter_app_modules())
     assert not violations, "\n".join(violations)
     assert sorted(sites) == sorted(SERVICE_ENV_SITES), (
         f"{SAFE_SERVICE_ENV_HELPER} is called from {sorted(sites)}; "
@@ -6059,7 +6052,7 @@ def _tail_names_mssqlspatial(tail: list[ast.expr]) -> bool:
 
 
 def _collect_database_env_violations(
-    modules: list[tuple[str, ast.Module]],
+    modules: Iterable[tuple[str, ast.Module]],
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Return (violations, the (module, function) of each database env call).
 
@@ -6103,7 +6096,7 @@ def _collect_database_env_violations(
 
 
 def test_database_gdal_subprocesses_name_mssqlspatial():
-    violations, sites = _collect_database_env_violations(_app_modules())
+    violations, sites = _collect_database_env_violations(iter_app_modules())
     assert not violations, "\n".join(violations)
     assert sorted(sites) == sorted(DATABASE_ENV_SITES), (
         f"{SAFE_DATABASE_ENV_HELPER} is called from {sorted(sites)}; "

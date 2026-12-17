@@ -1786,8 +1786,7 @@ class TestCleanupStaleJobs:
         async def record_audit(db, event):
             db.pending.append(event)
 
-        async def fail_durable(_event):
-            raise RuntimeError("audit database unavailable")
+        fail_durable = AsyncMock(side_effect=RuntimeError("audit database unavailable"))
 
         outcome = StaleCleanupOutcome(
             pending_failed=1,
@@ -1807,12 +1806,24 @@ class TestCleanupStaleJobs:
         monkeypatch.setattr(audit_service, "audit_emit_durable", fail_durable)
         monkeypatch.setattr(jobs_router, "fail_stale_jobs", cleanup)
         monkeypatch.setattr(jobs_router, "_reap_committed_staged_paths", reap)
-        # The post-expiry staging sweep runs beside the
-        # reaper on this path; stub it out so the fake session is not queried.
+        # Post-commit cleanup can touch storage and open sessions outside the fake.
         monkeypatch.setattr(
             jobs_router,
             "_sweep_expired_presigned_staging",
             AsyncMock(return_value=outcome),
+        )
+        monkeypatch.setattr(
+            jobs_router, "reconcile_orphaned_staging_objects", AsyncMock()
+        )
+        monkeypatch.setattr(jobs_router, "reconcile_orphaned_originals", AsyncMock())
+        monkeypatch.setattr(jobs_router, "reconcile_orphaned_quicklooks", AsyncMock())
+        monkeypatch.setattr(
+            "app.processing.ingest.publish_followups.run_owed_publish_followups",
+            AsyncMock(return_value=0),
+        )
+        monkeypatch.setattr(
+            "app.processing.raster.vrt_members.reclaim_retained_cogs",
+            AsyncMock(return_value=0),
         )
         error_logs = []
         monkeypatch.setattr(
@@ -1830,6 +1841,8 @@ class TestCleanupStaleJobs:
         assert result.total_cleaned == 1
         cleanup.assert_awaited_once_with(db, commit=False, detailed=True)
         reap.assert_awaited_once_with(outcome)
+        fail_durable.assert_awaited_once()
+        assert fail_durable.await_args.args[0].details["outcome"] == "completed"
         assert [event.details["outcome"] for event in db.committed] == [
             "requested",
             "database_committed",

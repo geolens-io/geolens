@@ -352,7 +352,7 @@ def _unsatisfiable(
     if etag is not None:
         headers["etag"] = etag
     return HTTPException(
-        status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+        status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
         detail="Requested range not satisfiable",
         headers=headers,
     )

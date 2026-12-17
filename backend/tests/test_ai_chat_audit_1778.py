@@ -20,12 +20,12 @@ import json
 import pathlib
 import uuid as _uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from tests.ai_tool_doubles import read_on_the_given_session
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.processing.ai.chat_service as chat_service
 import app.processing.ai.service as ai_service
@@ -287,7 +287,7 @@ class TestTokenUsageOnFailureExits:
         user = SimpleNamespace(id=_uuid.uuid4())
         with pytest.raises(ValueError):
             await ai_service.generate_map_from_prompt(
-                AsyncMock(), user, set(), "make a map", port=SimpleNamespace()
+                AsyncSession(), user, set(), "make a map", port=SimpleNamespace()
             )
         assert len(recorded.calls) == 1
         assert recorded.calls[0]["subsystem"] == "map_generation"
@@ -315,7 +315,7 @@ class TestTokenUsageOnFailureExits:
         user = SimpleNamespace(id=_uuid.uuid4())
         with pytest.raises(ToolLoopExhaustedError):
             await chat_service.chat_edit_map(
-                AsyncMock(),
+                AsyncSession(),
                 user,
                 set(),
                 "recolour the parks",
@@ -356,7 +356,7 @@ class TestTokenUsageOnFailureExits:
         events = [
             evt
             async for evt in ai_service.stream_generate_map(
-                AsyncMock(), user, set(), "make a map", port=SimpleNamespace()
+                AsyncSession(), user, set(), "make a map", port=SimpleNamespace()
             )
         ]
         assert [e["type"] for e in events] == ["error"]
@@ -643,7 +643,7 @@ class TestStreamGenerateMapErrorText:
         return [
             evt
             async for evt in ai_service.stream_generate_map(
-                AsyncMock(), user, set(), "prompt", port=SimpleNamespace()
+                AsyncSession(), user, set(), "prompt", port=SimpleNamespace()
             )
         ]
 

@@ -1481,7 +1481,7 @@ async def raster_tile_proxy(
             or not (0 <= eff_pmin < eff_pmax <= 100)
         ):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     "pmin/pmax must satisfy 0 <= pmin < pmax <= 100; "
                     f"got pmin={eff_pmin}, pmax={eff_pmax}"
@@ -1490,7 +1490,7 @@ async def raster_tile_proxy(
     if stretch == "stddev" and sigma is not None:
         if not math.isfinite(eff_sigma) or not (eff_sigma > 0):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"sigma must be > 0; got sigma={eff_sigma}",
             )
 
@@ -1603,7 +1603,7 @@ async def _fetch_raster_tile(
     # bypasses it.
     if colormap_name is not None and colormap_name not in _ALLOWED_COLORMAPS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"colormap_name must be one of: {sorted(_ALLOWED_COLORMAPS)}",
         )
 
