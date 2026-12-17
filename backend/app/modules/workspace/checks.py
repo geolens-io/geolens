@@ -99,6 +99,9 @@ class _Check:
         self.left_out = left_out
         self.records = {dataset.record_id: dataset for dataset in datasets}
         kinds = {dataset.id: dataset.kind for dataset in datasets}
+        maps = {map_.id for map_ in self.of(MapObject)}
+        # The report only excuses an object the package doesn't hold.
+        self.held = set(kinds) | maps
         self.targets: dict[str, set[Any]] = {
             "users": {f"u:{u.id}" for file in self.of(UsersFile) for u in file.users},
             "groups": {f"g:{g.id}" for f in self.of(GroupsFile) for g in f.groups},
@@ -108,7 +111,7 @@ class _Check:
             "rasters": {id_ for id_, kind in kinds.items() if kind == "raster_dataset"},
             "terrain": {id_ for id_, kind in kinds.items() if is_raster_family(kind)},
             "records": set(self.records),
-            "maps": {map_.id for map_ in self.of(MapObject)},
+            "maps": maps,
             "own": set(),
         }
         for path, obj in self.objects.items():
@@ -162,7 +165,7 @@ class _Check:
             elif role not in entry.roles:
                 self.fail("wrong_role", where, path)
         elif value not in self.targets[ref.kind]:
-            if not (ref.left_out and value in self.left_out):
+            if not (ref.left_out and value in self.left_out and value not in self.held):
                 self.fail("missing_reference", where, path)
 
     def summary(self) -> None:

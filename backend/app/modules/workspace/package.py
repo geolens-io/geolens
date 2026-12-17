@@ -519,7 +519,7 @@ class RecordFacts(_Model):
     update_frequency: pg.UpdateFrequency | None
     usage_constraints: str | None = _text(_LONG)
     access_constraints: str | None = _text(_LONG)
-    theme_category: list[Annotated[str, _text(_LONG)]] | None
+    theme_category: list[Annotated[str, _text(_LONG)]] | None = Field(fail_fast=True)
     sensitivity_classification: pg.Sensitivity | None
     # The server has no cap on these, but a record with over 1,000 of one is
     # hand-crafted, and each entry is a model held in the planning job.

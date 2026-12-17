@@ -985,6 +985,16 @@ def test_left_out_excuses_only_scene_terrain_and_mosaic():
     }
 
 
+def test_left_out_never_excuses_an_object_the_package_holds():
+    def edit(objects):
+        objects[f"objects/datasets/{MOSAIC}.json"]["mosaic"]["members"] = [VECTOR]
+
+    problems = _problems(_package(edit), frozenset({UUID(VECTOR)}))
+    assert problems == {
+        ("missing_reference", f"objects/datasets/{MOSAIC}.json", "/mosaic/members/0")
+    }
+
+
 def test_derived_from_and_forked_from_may_point_outside():
     def edit(objects):
         objects[f"objects/datasets/{VECTOR}.json"]["record"]["derived_from"] = {
@@ -1088,6 +1098,16 @@ def test_a_long_list_reports_only_its_first_bad_entry(model, field, data):
     with pytest.raises(ValidationError) as caught:
         model.model_validate_json(data, strict=True)
     assert {error["loc"][:2] for error in caught.value.errors()} == {(field, 0)}
+
+
+def test_a_long_theme_category_reports_only_its_first_bad_entry():
+    data = b'{"theme_category":[' + b"1," * 999 + b"1]}"
+    with pytest.raises(ValidationError) as caught:
+        package.RecordFacts.model_validate_json(data, strict=True)
+    errors = [
+        e["loc"][:2] for e in caught.value.errors() if e["loc"][0] == "theme_category"
+    ]
+    assert errors == [("theme_category", 0)]
 
 
 def test_a_long_flat_list_is_checked_in_little_memory():
