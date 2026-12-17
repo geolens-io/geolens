@@ -1,4 +1,5 @@
-import { render, screen } from '@/test/test-utils';
+import userEvent from '@testing-library/user-event';
+import { render, screen, within } from '@/test/test-utils';
 import { useDatasetHistory } from '@/components/dataset/hooks/use-dataset';
 import { ChangeHistory } from '@/components/dataset/ChangeHistory';
 
@@ -105,6 +106,103 @@ describe('ChangeHistory', () => {
     expect(screen.getByText('Format: GPKG')).toBeInTheDocument();
     expect(screen.queryByText(/bbox|target/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/example\.test|secret/)).not.toBeInTheDocument();
+  });
+
+  it('reads out old and new values in plain words, marking empty, missing and cut values', () => {
+    vi.mocked(useDatasetHistory).mockReturnValue({
+      data: {
+        logs: [
+          {
+            id: 'log-4',
+            action: 'feature.update',
+            username: 'ada',
+            created_at: '2026-10-10T12:00:00Z',
+            details: { gid: 7, property_fields: ['note', 'status', 'text'] },
+            property_values: {
+              changes: [
+                { field: 'note', old: '', new: null, old_cut: false, new_cut: false },
+                { field: 'status', old: 'pending', new: 'approved', old_cut: false, new_cut: false },
+                { field: 'text', old: 'short', new: 'long', old_cut: false, new_cut: true },
+              ],
+              omitted: ['a', 'b'],
+            },
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useDatasetHistory>);
+    render(<ChangeHistory datasetId="dataset-1" />);
+
+    const list = screen.getByRole('list', { name: 'Changed values' });
+    expect(list).toHaveTextContent('status changed from “pending” to “approved”');
+    expect(list).toHaveTextContent('note changed from (empty) to (no value)');
+    expect(list).toHaveTextContent('text changed from “short” to “long…” (cut short)');
+    expect(list).toHaveTextContent('2 more changed properties were not recorded');
+  });
+
+  it('shortens a long value and keeps the full kept text behind a disclosure', async () => {
+    const long = `${'é'.repeat(300)}end`;
+    vi.mocked(useDatasetHistory).mockReturnValue({
+      data: {
+        logs: [
+          {
+            id: 'log-5',
+            action: 'feature.update',
+            username: 'ada',
+            created_at: '2026-10-10T12:00:00Z',
+            details: { gid: 7 },
+            property_values: {
+              changes: [{ field: 'note', old: 'a', new: long, old_cut: false, new_cut: true }],
+            },
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useDatasetHistory>);
+    const user = userEvent.setup();
+    render(<ChangeHistory datasetId="dataset-1" />);
+
+    const item = screen.getByRole('listitem');
+    const toggle = within(item).getByText('Show full values');
+    const disclosure = toggle.closest('details');
+    expect(disclosure).not.toHaveAttribute('open');
+    expect(item.childNodes[0].textContent).toBe(
+      `note changed from “a” to “${'é'.repeat(120)}……” (cut short)`,
+    );
+    await user.click(toggle);
+    expect(disclosure).toHaveAttribute('open');
+    expect(disclosure).toHaveTextContent(`note changed from “a” to “${long}…” (cut short)`);
+  });
+
+  it('keeps line breaks and repeated spaces in a changed value', () => {
+    vi.mocked(useDatasetHistory).mockReturnValue({
+      data: {
+        logs: [
+          {
+            id: 'log-6',
+            action: 'feature.update',
+            username: 'ada',
+            created_at: '2026-10-10T12:00:00Z',
+            details: { gid: 7 },
+            property_values: {
+              changes: [{ field: 'note', old: 'a  b', new: 'a\nb', old_cut: false, new_cut: false }],
+            },
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useDatasetHistory>);
+    render(<ChangeHistory datasetId="dataset-1" />);
+
+    expect(screen.getByRole('list', { name: 'Changed values' })).toHaveClass('whitespace-pre-wrap');
+  });
+
+  it('shows no value list when the entry carries none', () => {
+    renderAction('feature.update', { gid: 7, property_fields: ['status'] });
+    expect(screen.queryByRole('list', { name: 'Changed values' })).not.toBeInTheDocument();
   });
 
   it('lists only the populated keys, without values, for other events', () => {

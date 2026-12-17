@@ -485,7 +485,9 @@
     "noFieldsSelected": "未选择任何字段（将只显示标题）",
     "noColumns": "此图层没有可查看的列。",
     "mediaHint": "字段值中的 URL 和图片会自动渲染为链接和预览。",
-    "showFullValue": "显示完整值"
+    "showFullValue": "显示完整值",
+    "loadImageFrom": "从 {{host}} 加载图片",
+    "loadVideoFrom": "从 {{host}} 加载视频"
   },
   "dataDriven": {
     "title": "数据驱动样式",
