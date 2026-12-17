@@ -239,8 +239,8 @@
   "attention": {
     "label": "需要处理",
     "reasons": {
-      "source_missing": "来源缺失",
-      "source_inaccessible": "来源无法访问",
+      "source_missing": "数据源缺失",
+      "source_inaccessible": "数据源无法访问",
       "source_overdue": "刷新已逾期",
       "refresh_failed": "最近一次刷新失败",
       "refresh_blocked": "最近一次刷新被阻止"

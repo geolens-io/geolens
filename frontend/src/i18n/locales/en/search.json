@@ -240,7 +240,7 @@
     "label": "Needs attention",
     "reasons": {
       "source_missing": "Source missing",
-      "source_inaccessible": "Source unreachable",
+      "source_inaccessible": "Source inaccessible",
       "source_overdue": "Refresh overdue",
       "refresh_failed": "Latest refresh failed",
       "refresh_blocked": "Latest refresh blocked"
