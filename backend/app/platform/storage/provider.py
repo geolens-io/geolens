@@ -267,8 +267,9 @@ def init_storage() -> None:
 
     Builds the provider from settings, then lets a registered
     ``storage_provider_factory`` extension wrap or replace it. A factory that
-    raises, or returns something that isn't a ``StorageProvider``, stops
-    start-up. Callers load extensions first.
+    raises, or returns something that isn't a ``StorageProvider`` instance,
+    stops start-up. The error names the factory and the exception type but not
+    the exception text, which can carry a secret; the traceback chains it. Callers load extensions first.
 
     What the factory returns must:
 
@@ -293,9 +294,10 @@ def init_storage() -> None:
             provider = factory(provider)
         except Exception as exc:  # broad: an extension factory can raise anything; fail start-up with its name
             raise RuntimeError(
-                f"storage_provider_factory {_qualname(factory)} failed: {exc}"
+                f"storage_provider_factory {_qualname(factory)} failed "
+                f"with {type(exc).__qualname__}"
             ) from exc
-        if not isinstance(provider, StorageProvider):
+        if isinstance(provider, type) or not isinstance(provider, StorageProvider):
             raise RuntimeError(
                 f"storage_provider_factory {_qualname(factory)} returned "
                 f"{type(provider).__qualname__}, which is not a StorageProvider"

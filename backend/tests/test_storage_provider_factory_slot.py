@@ -81,7 +81,29 @@ def test_factory_that_raises_stops_startup() -> None:
 
     _extensions["storage_provider_factory"] = factory
 
-    with pytest.raises(RuntimeError, match="no credentials"):
+    with pytest.raises(
+        RuntimeError, match="factory .* failed with ValueError"
+    ) as excinfo:
+        provider_module.init_storage()
+    assert isinstance(excinfo.value.__cause__, ValueError)
+    assert provider_module._storage is None
+
+
+def test_error_does_not_echo_exception_text() -> None:
+    def factory(built):
+        raise ValueError("postgres://user:SENTINEL@host/db")
+
+    _extensions["storage_provider_factory"] = factory
+
+    with pytest.raises(RuntimeError) as excinfo:
+        provider_module.init_storage()
+    assert "SENTINEL" not in str(excinfo.value)
+
+
+def test_factory_returning_a_class_stops_startup() -> None:
+    _extensions["storage_provider_factory"] = lambda built: type(built)
+
+    with pytest.raises(RuntimeError, match="not a StorageProvider"):
         provider_module.init_storage()
     assert provider_module._storage is None
 
