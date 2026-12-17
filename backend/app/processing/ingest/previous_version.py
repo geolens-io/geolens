@@ -1,6 +1,6 @@
 """The checks and catalog stamp around a dataset's kept previous versions.
 
-The swap in ``tasks_common.install_candidate_table`` calls the checks before
+The swap in ``tasks_reupload_install.install_candidate_table`` calls the checks before
 it renames anything; the replacement and restore writes call the stamp.
 """
 

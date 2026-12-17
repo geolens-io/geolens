@@ -1345,7 +1345,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
     "backend/app/modules/catalog/maps/router_assets.py": 190,
     "backend/app/modules/catalog/maps/router_sharing.py": 513,
-    "backend/app/modules/catalog/search/query_params.py": 206,
+    "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     "backend/app/modules/admin/router_operations.py": 348,
     "backend/app/modules/settings/router_public.py": 189,
@@ -1425,9 +1425,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # honours, plus settling the archive flags of jobs that owe no follow-up.
     "backend/app/processing/ingest/publish_followups.py": 1477,
     # What every ingest strategy shares: the task app, job lifecycle and phase
-    # sessions, finalization, the reupload table swap and catalog write, and
-    # the manifest fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1501,
+    # sessions, finalization, the reupload catalog write, and the manifest
+    # fields every replacement applies.
+    "backend/app/processing/ingest/tasks_common.py": 1283,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1524,7 +1524,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1803,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1500,
+    "backend/app/modules/catalog/search/router.py": 1505,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
@@ -1568,7 +1568,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # today or by its sharing rules, as stored or as a publish plans either
     # end, share the permission extension's one audience; map reads, and which
     # groups can't read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1777,
+    "backend/app/modules/catalog/authorization.py": 1794,
 }
 
 

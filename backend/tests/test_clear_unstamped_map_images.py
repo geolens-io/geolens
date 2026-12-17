@@ -191,6 +191,7 @@ def test_command_exits_1_when_a_map_was_skipped(monkeypatch, capsys):
     async def _skipping(session, *, dry_run=False):
         return sweep.SweepReport(maps_checked=1, skipped=[held])
 
+    monkeypatch.setattr(sweep, "load_extensions", lambda: None)
     monkeypatch.setattr(sweep, "init_storage", lambda: None)
     monkeypatch.setattr(sweep, "clear_unstamped_images", _skipping)
 

@@ -55,9 +55,9 @@ from app.platform.source_geometry_columns import (
 from app.processing.ingest.tasks_common import (
     _bind_task_log_context,
     _current_tenant_schema,
-    install_candidate_table,
     task_app,
 )
+from app.processing.ingest.tasks_reupload_install import install_candidate_table
 from app.processing.ingest.tasks_reupload import (
     _REGISTERED_TABLE_REFUSAL,
     RegisteredTableReplaceRefused,

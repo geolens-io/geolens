@@ -34,6 +34,22 @@ def credentials_path() -> Path:
     return _config_dir() / "credentials.toml"
 
 
+class ConfigFileCorrupt(Exception):
+    """Raised by ``AppConfig.load()`` when config.toml exists but cannot
+    be read or parsed.
+
+    Returning an empty config instead made a corrupt file
+    indistinguishable from a fresh install, so every command reported
+    "No instance configured" and pointed at login, which would then
+    overwrite the file without ever naming the real problem.
+    """
+
+    def __init__(self, path: Path, detail: str) -> None:
+        super().__init__(f"config file at {path} is corrupt: {detail}")
+        self.path = path
+        self.detail = detail
+
+
 @dataclass
 class AppConfig:
     instance: Optional[str] = None
@@ -46,13 +62,21 @@ class AppConfig:
             return cls()
         try:
             data = tomllib.loads(path.read_text())
-        except tomllib.TOMLDecodeError:
-            return cls()
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
+            raise ConfigFileCorrupt(path, str(exc)) from exc
         default = data.get("default", {})
-        return cls(
-            instance=default.get("instance"),
-            username=default.get("username"),
-        )
+        if not isinstance(default, dict):
+            raise ConfigFileCorrupt(path, "[default] is not a table")
+        instance = default.get("instance")
+        username = default.get("username")
+        if not all(
+            value is None or isinstance(value, str)
+            for value in (instance, username)
+        ):
+            raise ConfigFileCorrupt(
+                path, "instance and username must be strings"
+            )
+        return cls(instance=instance, username=username)
 
 
 def load_config() -> AppConfig:

@@ -250,8 +250,8 @@ async def bootstrap(*, app: "FastAPI | None" = None) -> EditionInfo:
 
     Performs IN ORDER: load extensions; fail loud if GEOLENS_EDITION=enterprise
     but no overlay loaded; resolve + log the edition; include
-    extension routers (API mode only); init storage (after extensions, so
-    overlay storage providers register first); S3 health probe; billing
+    extension routers (API mode only); init storage (after extensions, so a
+    registered ``storage_provider_factory`` can wrap or replace the provider); S3 health probe; billing
     extensions' ``on_startup(app)`` dispatch (API mode only); init cache;
     init the binary tile cache (in-memory fallback is API-only).
 
@@ -290,7 +290,7 @@ async def bootstrap(*, app: "FastAPI | None" = None) -> EditionInfo:
         for ext_router in get_extension_routers():
             app.include_router(ext_router)
 
-    # After extensions, so provider overlays register first.
+    # After extensions, so a registered storage_provider_factory is seen.
     init_storage()
 
     if settings.storage_provider == "s3":

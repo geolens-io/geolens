@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen } from '@/test/test-utils';
+import { act, fireEvent, render, screen, within } from '@/test/test-utils';
 import { FilterPanel } from '../FilterPanel';
 import { useSearchStore } from '@/stores/search-store';
+import { useAuthStore } from '@/stores/auth-store';
 
 // Mock useFacets to return known counts
 const mockFacets = {
@@ -25,6 +26,21 @@ vi.mock('../BboxMapPicker', () => ({
 describe('FilterPanel', () => {
   afterEach(() => {
     useSearchStore.getState().resetFilters();
+  });
+
+  it('offers Needs attention in the rail to signed-in users only, with a removable chip', () => {
+    useAuthStore.setState({ token: null });
+    const { unmount } = render(<FilterPanel totalResults={1} desktopLayout="rail" />);
+    expect(screen.queryByRole('checkbox', { name: 'Needs attention' })).not.toBeInTheDocument();
+    unmount();
+
+    useAuthStore.setState({ token: 'token' });
+    render(<FilterPanel totalResults={1} desktopLayout="rail" />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Needs attention' }));
+    const rail = within(screen.getByTestId('search-filter-rail'));
+    fireEvent.click(rail.getByRole('button', { name: 'Remove Needs attention filter' }));
+    expect(useSearchStore.getState().needs_attention).toBe(false);
+    useAuthStore.setState({ token: null });
   });
 
   it('renders badge text with counts from useFacets', () => {
