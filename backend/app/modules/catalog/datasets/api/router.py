@@ -202,6 +202,7 @@ async def create_empty_dataset_endpoint(
     return dataset_to_response(
         dataset,
         actors_by_id=actors_by_id,
+        viewer=user,
         base_url=await get_dataset_service_url(db, request=request),
         # Access-checked prose. A dataset created here has no
         # provenance to redact, and the helper says so without a query.
@@ -628,6 +629,7 @@ async def update_dataset_metadata(
     response = dataset_to_response(
         dataset,
         actors_by_id=actors_by_id,
+        viewer=user,
         vrt_extents=await visible_vrt_extents(db, [dataset_id], user, user_roles),
         base_url=await get_dataset_service_url(db, request=request),
         # "owner of the output" does not imply access to what

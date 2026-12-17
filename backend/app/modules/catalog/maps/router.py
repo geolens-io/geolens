@@ -180,7 +180,11 @@ async def create_map_endpoint(
         ip_address=request.client.host if request.client else None,
     )
     response = _build_map_response(
-        map_obj, [], created_by_username=user.username, include_notes=True
+        map_obj,
+        [],
+        created_by_username=user.username,
+        include_notes=True,
+        viewer=user,
     )
     if map_obj.terrain_config:
         await service_layer_reads.remember_map_write(db, response, user.id)
@@ -801,6 +805,7 @@ async def duplicate_map_endpoint(
         forked_from_name=forked_name,
         created_by_username=owner_username,
         include_notes=True,
+        viewer=user,
     )
     await service_layer_reads.remember_map_write(db, base_resp, user.id)
     await db.commit()

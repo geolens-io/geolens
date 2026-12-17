@@ -9031,7 +9031,10 @@ export interface components {
             name: string;
             /** Description */
             description: string | null;
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
             /**
              * Created At
@@ -10633,9 +10636,15 @@ export interface components {
              * @description Access level: private, restricted, internal, public
              */
             visibility: string;
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
-            /** Created By Display */
+            /**
+             * Created By Display
+             * @description The creating account's name, or a label in its place: 'Unknown' when none is recorded, 'System' for automation, and 'Restricted user' when the name can't be shown. An anonymous caller never gets a name.
+             */
             created_by_display: string;
             /**
              * Created At
@@ -10647,7 +10656,10 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Last Edited By Display */
+            /**
+             * Last Edited By Display
+             * @description The last editing account's name. Null for an anonymous caller.
+             */
             last_edited_by_display?: string | null;
             /** Last Edited At */
             last_edited_at?: string | null;
@@ -10692,7 +10704,10 @@ export interface components {
             owner_org?: string | null;
             /** Published At */
             published_at?: string | null;
-            /** Updated By */
+            /**
+             * Updated By
+             * @description The last editing account's id. Null for an anonymous caller.
+             */
             updated_by?: string | null;
             /**
              * Data Revision
@@ -11179,9 +11194,15 @@ export interface components {
             forked_from_id?: string | null;
             /** Forked From Name */
             forked_from_name?: string | null;
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
-            /** Created By Username */
+            /**
+             * Created By Username
+             * @description The creating account's name. Null for an anonymous caller.
+             */
             created_by_username?: string | null;
             /**
              * Created At
@@ -14085,9 +14106,15 @@ export interface components {
             forked_from_id?: string | null;
             /** Forked From Name */
             forked_from_name?: string | null;
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
-            /** Created By Username */
+            /**
+             * Created By Username
+             * @description The creating account's name. Null for an anonymous caller.
+             */
             created_by_username?: string | null;
             /**
              * Created At
@@ -14289,7 +14316,10 @@ export interface components {
              * @default false
              */
             has_dashboard: boolean;
-            /** Created By Username */
+            /**
+             * Created By Username
+             * @description The creating account's name. Null for an anonymous caller.
+             */
             created_by_username?: string | null;
             /**
              * Created At
@@ -14301,7 +14331,10 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by?: string | null;
         };
         /** MapUpdate */
@@ -15118,7 +15151,10 @@ export interface components {
             created?: string | null;
             /** Updated */
             updated?: string | null;
-            /** Updated By Display */
+            /**
+             * Updated By Display
+             * @description The last editing account's name. Null for an anonymous caller.
+             */
             updated_by_display?: string | null;
             /**
              * Never Edited
@@ -18397,7 +18433,10 @@ export interface components {
             /** Summary */
             summary: string | null;
             visibility: components["schemas"]["StoredStoryVisibility"];
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
             /**
              * Published At
@@ -18516,7 +18555,10 @@ export interface components {
             /** Summary */
             summary: string | null;
             visibility: components["schemas"]["StoredStoryVisibility"];
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
             /**
              * Published At
@@ -18623,7 +18665,10 @@ export interface components {
             /** Summary */
             summary: string | null;
             visibility: components["schemas"]["StoredStoryVisibility"];
-            /** Created By */
+            /**
+             * Created By
+             * @description The creating account's id. Null for an anonymous caller.
+             */
             created_by: string | null;
             /**
              * Published At

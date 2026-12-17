@@ -54,7 +54,7 @@ class OGCRecordProperties:
         type_ (str | Unset):  Default: 'dataset'.
         created (datetime.datetime | None | Unset):
         updated (datetime.datetime | None | Unset):
-        updated_by_display (None | str | Unset):
+        updated_by_display (None | str | Unset): The last editing account's name. Null for an anonymous caller.
         never_edited (bool | Unset):  Default: False.
         crs (None | str | Unset):
         record_type (str | Unset):  Default: 'vector_dataset'.
