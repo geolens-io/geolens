@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, Navigate } from 'react-router';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -56,6 +56,8 @@ const TAB_COMPONENTS: Record<TabKey, React.ComponentType<{
   saveFailed?: boolean;
   saveError?: unknown;
   onDirtyChange?: (dirty: boolean) => void;
+  dismissedFieldKeys?: readonly string[];
+  onDismissFieldErrors?: (keys: readonly string[]) => void;
 }>> = {
   general: SettingsGeneralTab,
   auth: SettingsAuthTab,
@@ -90,12 +92,24 @@ export function AdminSettingsPage() {
     : ALL_TAB_KEYS.filter(t => t !== 'appearance');
   const activeTab = (tab && visibleTabs.includes(tab as TabKey) ? tab : null) as TabKey | null;
 
-  // A failed save belongs to the tab that sent it; the next tab mounts fresh,
-  // so its inputs must not show that save's field errors.
-  const resetUpdate = updateMutation.reset;
-  useEffect(() => {
-    resetUpdate();
-  }, [activeTab, resetUpdate]);
+  // A save keeps running when the admin changes tab, so Save stays disabled
+  // there. Its error belongs to the tab that sent it only.
+  const [sentFromTab, setSentFromTab] = useState<TabKey | null>(null);
+  const errorTab = sentFromTab === activeTab;
+  // Retired field refusals are tied to the error object they came from, and
+  // live here so they stay retired when the tab remounts.
+  const [dismissed, setDismissed] = useState<{ error: unknown; keys: readonly string[] }>({
+    error: undefined,
+    keys: [],
+  });
+  const dismissFieldErrors = useCallback(
+    (keys: readonly string[]) =>
+      setDismissed((prev) => ({
+        error: updateMutation.error,
+        keys: [...(prev.error === updateMutation.error ? prev.keys : []), ...keys],
+      })),
+    [updateMutation.error],
+  );
 
   if (!activeTab) {
     return <Navigate to="/admin/settings/general" replace />;
@@ -104,6 +118,7 @@ export function AdminSettingsPage() {
   const envOnly = configMode?.env_only ?? allSettings?.env_only ?? false;
 
   function handleSave(changes: Record<string, unknown>) {
+    setSentFromTab(activeTab);
     return updateMutation.mutateAsync(changes).then(
       () => true,
       () => false,
@@ -177,8 +192,10 @@ export function AdminSettingsPage() {
           onReset={handleReset}
           isSaving={updateMutation.isPending}
           settingsUpdatedAt={dataUpdatedAt}
-          saveFailed={updateMutation.isError}
-          saveError={updateMutation.error}
+          saveFailed={errorTab && updateMutation.isError}
+          saveError={errorTab ? updateMutation.error : undefined}
+          dismissedFieldKeys={dismissed.error === updateMutation.error ? dismissed.keys : []}
+          onDismissFieldErrors={dismissFieldErrors}
           onDirtyChange={handleDirtyChange}
         />
       </div>

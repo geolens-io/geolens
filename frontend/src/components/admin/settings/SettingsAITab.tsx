@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Info, Loader2, XCircle, AlertTriangle, Zap } from 'lucide-react';
 import { SettingsFormActions } from './SettingsFormActions';
@@ -52,6 +52,10 @@ interface TabProps {
   /** The failed save's error, whose field errors mark the inputs they name. */
   saveError?: unknown;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Fields whose refusal a discard or reset retired. The page holds them so
+   *  they stay retired when the tab remounts. */
+  dismissedFieldKeys?: readonly string[];
+  onDismissFieldErrors?: (keys: readonly string[]) => void;
 }
 
 // Product names, so they stay untranslated.
@@ -85,7 +89,7 @@ const FIELD_INPUT_IDS = {
 } as const;
 type FieldKey = keyof typeof FIELD_INPUT_IDS;
 
-export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, saveError, onDirtyChange }: TabProps) {
+export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, saveError, onDirtyChange, dismissedFieldKeys = [], onDismissFieldErrors }: TabProps) {
   const { t } = useTranslation('admin');
   const fieldLabels: Record<FieldKey, string> = {
     max_ai_tokens_per_user_per_day: t('ai.labels.maxAiTokensPerDay'),
@@ -101,7 +105,8 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
       Object.entries(fieldLabels).map(([key, label]) => [`settings.${key}`, label]),
     ),
   );
-  const fieldError = (key: FieldKey) => fieldErrors[`settings.${key}`];
+  const fieldError = (key: FieldKey) =>
+    dismissedFieldKeys.includes(key) ? undefined : fieldErrors[`settings.${key}`];
   const invalidProps = (key: FieldKey) =>
     fieldError(key)
       ? { 'aria-invalid': true, 'aria-describedby': `${FIELD_INPUT_IDS[key]}-error` }
@@ -147,7 +152,23 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
     backfillJob.data?.status === 'running' ||
     Boolean(embeddingStats?.current_run);
 
-  const { values, setters, dirty, hasDirty, discard, onReset } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { values, setters, dirty, hasDirty, discard: discardDraft, onReset: resetField } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const discard = () => {
+    discardDraft();
+    onDismissFieldErrors?.(Object.keys(FIELD_INPUT_IDS));
+  };
+  const valuesRef = useRef(values);
+  valuesRef.current = values;
+  const onReset = async (key: string) => {
+    const sent = (values as Record<string, unknown>)[key];
+    const succeeded = await resetField(key);
+    // A field edited after the reset was sent holds a draft the server never
+    // saw, so its refusal stands.
+    if (succeeded === true && (valuesRef.current as Record<string, unknown>)[key] === sent) {
+      onDismissFieldErrors?.([key]);
+    }
+    return succeeded;
+  };
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
   const [probe, setProbe] = useState<AIProbeReport | null>(null);
@@ -446,7 +467,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
         <p className="text-sm text-muted-foreground">{t('ai.modelDescription')}</p>
       </div>
 
-      {llmProvider === 'openai_compatible' && (
+      {/* A refused base URL stays on screen after the provider changes, so the
+          admin can reach and fix the field the server named. */}
+      {(llmProvider === 'openai_compatible' || fieldError('openai_base_url')) && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Label htmlFor="openai-base-url">{t('ai.labels.openaiBaseUrl')}</Label>

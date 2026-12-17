@@ -1,7 +1,20 @@
-import { render, screen } from '@/test/test-utils';
+import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
 import type { SettingItem } from '@/api/settings';
-import { SettingsAITab } from '../SettingsAITab';
+import { useState, type ComponentProps } from 'react';
+import { SettingsAITab as Tab } from '../SettingsAITab';
+
+function SettingsAITab(props: ComponentProps<typeof Tab>) {
+  const [keys, setKeys] = useState<readonly string[]>([]);
+  return (
+    <Tab
+      {...props}
+      dismissedFieldKeys={keys}
+      onDismissFieldErrors={(more) => setKeys((prev) => [...prev, ...more])}
+    />
+  );
+}
 
 vi.mock('@/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/client')>();
@@ -57,5 +70,94 @@ describe('SettingsAITab field errors', () => {
       <SettingsAITab settings={settings} envOnly={false} onSave={vi.fn()} onReset={vi.fn()} isSaving={false} />,
     );
     expect(document.querySelector('[aria-invalid]')).toBeNull();
+  });
+
+  const refusedUrl = () =>
+    refusal([{ loc: ['body', 'settings', 'openai_base_url'], type: 'value_error', ctx: {} }]);
+
+  it('retires the refusal when the draft is discarded', async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsAITab
+        settings={[
+          ...settings,
+          { key: 'openai_base_url', value: 'https://a.test', source: 'overridden', label: 'URL' },
+        ]}
+        envOnly={false}
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+        isSaving={false}
+        saveFailed
+        saveError={refusedUrl()}
+      />,
+    );
+    const input = screen.getByLabelText('OpenAI-Compatible Base URL');
+    await user.type(input, 'x');
+    await user.click(screen.getByRole('button', { name: /discard/i }));
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('retires the refusal when the field is reset', async () => {
+    const user = userEvent.setup();
+    const onReset = vi.fn().mockResolvedValue(true);
+    render(
+      <SettingsAITab
+        settings={[
+          ...settings,
+          { key: 'openai_base_url', value: 'https://a.test', source: 'overridden', label: 'URL' },
+        ]}
+        envOnly={false}
+        onSave={vi.fn()}
+        onReset={onReset}
+        isSaving={false}
+        saveFailed
+        saveError={refusedUrl()}
+      />,
+    );
+    const input = screen.getByLabelText('OpenAI-Compatible Base URL');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    await waitFor(() => expect(input).not.toHaveAttribute('aria-invalid'));
+  });
+
+  it('keeps the refused field on screen after the provider changes', () => {
+    render(
+      <SettingsAITab
+        settings={[{ key: 'llm_provider', value: 'anthropic', source: 'default', label: 'LLM Provider' }]}
+        envOnly={false}
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+        isSaving={false}
+        saveFailed
+        saveError={refusedUrl()}
+      />,
+    );
+    expect(screen.getByLabelText('OpenAI-Compatible Base URL')).toHaveFocus();
+  });
+
+  it('keeps the refusal when the field was edited after the reset was sent', async () => {
+    const user = userEvent.setup();
+    let finish!: (ok: boolean) => void;
+    const onReset = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    render(
+      <SettingsAITab
+        settings={[
+          ...settings,
+          { key: 'openai_base_url', value: 'https://a.test', source: 'overridden', label: 'URL' },
+        ]}
+        envOnly={false}
+        onSave={vi.fn()}
+        onReset={onReset}
+        isSaving={false}
+        saveFailed
+        saveError={refusedUrl()}
+      />,
+    );
+    const input = screen.getByLabelText('OpenAI-Compatible Base URL');
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    await user.type(input, 'x');
+    finish(true);
+    await waitFor(() => expect(onReset).toHaveBeenCalled());
+    expect(input).toHaveAttribute('aria-invalid', 'true');
   });
 });
