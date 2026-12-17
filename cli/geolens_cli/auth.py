@@ -17,25 +17,23 @@ Storage backends:
 from __future__ import annotations
 
 import hashlib
-import sys
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
 
 import keyring
-import structlog
 import tomli_w
 import tomllib
 from keyring.errors import KeyringError, NoKeyringError
 
 from . import config as _config
 
-# Unconfigured structlog prints every log call to stdout, which would corrupt
-# the one JSON document a --json command promises there. Send this module's
-# logger to stderr instead, once, at import time. (_sdk_helpers.py uses stdlib
-# logging for the same reason.)
-structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=sys.stderr))
-log = structlog.get_logger()
+# Stdlib logging, not structlog: this module only needs a stderr logger,
+# and a logger with no handler configured stays off stdout, so a warning
+# can never corrupt the one JSON document a --json command promises
+# there. (_sdk_helpers.py uses stdlib logging for the same reason.)
+log = logging.getLogger(__name__)
 SERVICE = "geolens"
 
 
@@ -172,7 +170,7 @@ def store_bearer_token(instance: str, token: str, *, no_keyring: bool = False) -
             keyring.set_password(SERVICE, _keyring_account_token(instance), token)
             return "keyring"
         except KeyringError as exc:
-            log.warning("keyring_unavailable_falling_back_to_file", error=str(exc))
+            log.warning("keyring_unavailable_falling_back_to_file error=%s", exc)
     _set_credential_field(instance, "bearer_token", token)
     return "file"
 
@@ -184,7 +182,7 @@ def store_api_key(instance: str, api_key: str, *, no_keyring: bool = False) -> s
             keyring.set_password(SERVICE, _keyring_account_api_key(instance), api_key)
             return "keyring"
         except KeyringError as exc:
-            log.warning("keyring_unavailable_falling_back_to_file", error=str(exc))
+            log.warning("keyring_unavailable_falling_back_to_file error=%s", exc)
     _set_credential_field(instance, "api_key", api_key)
     return "file"
 
@@ -219,7 +217,7 @@ def store_refresh_token(
                 )
             return "keyring"
         except KeyringError as exc:
-            log.warning("keyring_unavailable_falling_back_to_file", error=str(exc))
+            log.warning("keyring_unavailable_falling_back_to_file error=%s", exc)
     _set_credential_field(instance, "refresh_token", refresh)
     if bearer_token is not None:
         _set_credential_field(
@@ -409,7 +407,7 @@ def _rewrite_refresh_fingerprint(
             )
             return
         except KeyringError as exc:
-            log.warning("keyring_unavailable_falling_back_to_file", error=str(exc))
+            log.warning("keyring_unavailable_falling_back_to_file error=%s", exc)
     _set_credential_field(instance, "refresh_fingerprint", fingerprint)
 
 
@@ -468,7 +466,7 @@ def _discard_unpaired_refresh_token(instance: str) -> None:
     except CredentialsFileCorrupt:
         return
     except OSError as exc:
-        log.warning("stale_refresh_token_file_cleanup_failed", error=str(exc))
+        log.warning("stale_refresh_token_file_cleanup_failed error=%s", exc)
 
 
 # ---------- Secrets outside a GeoLens instance ----------
@@ -485,7 +483,7 @@ def store_secret(account: str, value: str) -> str:
     try:
         keyring.set_password(SERVICE, account, value)
     except KeyringError as exc:
-        log.warning("keyring_unavailable_falling_back_to_file", error=str(exc))
+        log.warning("keyring_unavailable_falling_back_to_file error=%s", exc)
         _set_credential_field(account, _SECRET_FIELD, value)
         return "file"
     # A file copy is read first, so one that can't be removed is overwritten.
@@ -493,7 +491,7 @@ def store_secret(account: str, value: str) -> str:
         try:
             _set_credential_field(account, _SECRET_FIELD, value)
         except (CredentialsFileCorrupt, OSError) as exc:
-            log.warning("secret_file_cleanup_failed", error=str(exc))
+            log.warning("secret_file_cleanup_failed error=%s", exc)
     return "keyring"
 
 
@@ -544,7 +542,7 @@ def _delete_file_secret(account: str) -> bool:
     try:
         _clear_credential_section(account)
     except (CredentialsFileCorrupt, OSError) as exc:
-        log.warning("secret_file_cleanup_failed", error=str(exc))
+        log.warning("secret_file_cleanup_failed error=%s", exc)
         return False
     return True
 
@@ -868,7 +866,7 @@ def _restore_credentials(instance: str, snapshot: _CredentialSnapshot) -> None:
             else:
                 keyring.set_password(SERVICE, account, value)
         except (KeyringError, OSError) as exc:
-            log.warning("credential_restore_failed", account=account, error=str(exc))
+            log.warning("credential_restore_failed account=%s error=%s", account, exc)
 
     try:
         data = _read_credentials_file()
@@ -883,7 +881,7 @@ def _restore_credentials(instance: str, snapshot: _CredentialSnapshot) -> None:
             if path.exists():
                 path.unlink()
     except (CredentialsFileCorrupt, OSError) as exc:
-        log.warning("credential_restore_failed", account="file", error=str(exc))
+        log.warning("credential_restore_failed account=file error=%s", exc)
 
 
 def _delete_stale_credentials(
@@ -968,9 +966,10 @@ def _delete_stale_credentials(
         data = _read_credentials_file()
     except CredentialsFileCorrupt as exc:
         log.warning(
-            "stale_credential_file_cleanup_skipped_corrupt_file",
-            path=str(exc.path),
-            error=exc.detail,
+            "stale_credential_file_cleanup_skipped_corrupt_file "
+            "path=%s error=%s",
+            exc.path,
+            exc.detail,
         )
         return
     section = data.get(instance)
@@ -1200,9 +1199,9 @@ def try_refresh(instance: str) -> Optional[str]:
         # A read failure proves nothing; the pairing may be valid. Never
         # delete on an unknown, just decline to refresh this time.
         log.warning(
-            "refresh_pairing_check_skipped_unreadable",
-            member=exc.kind,
-            error=exc.detail,
+            "refresh_pairing_check_skipped_unreadable member=%s error=%s",
+            exc.kind,
+            exc.detail,
         )
         return None
 
@@ -1230,7 +1229,7 @@ def try_refresh(instance: str) -> Optional[str]:
         body = RefreshRequest(refresh_token=refresh)
         resp = refresh_auth_refresh_post.sync_detailed(client=sdk.client, body=body)
     except Exception as exc:  # network or unexpected SDK error (incl. timeout)
-        log.warning("refresh_failed", error=str(exc))
+        log.warning("refresh_failed error=%s", exc)
         return None
     if int(resp.status_code) != 200:
         return None
@@ -1285,12 +1284,10 @@ def try_refresh(instance: str) -> Optional[str]:
                 )
     except Exception as exc:
         log.warning(
-            "refresh_rotated_but_not_stored",
-            error=str(exc),
-            hint=(
-                "the server rotated this session but the new credentials "
-                "could not be saved locally -- run `geolens login` again"
-            ),
+            "refresh_rotated_but_not_stored error=%s: the server rotated "
+            "this session but the new credentials could not be saved "
+            "locally -- run `geolens login` again",
+            exc,
         )
         return None
     # The rotation asked for the keyring and landed in the file, so the refresh
@@ -1310,6 +1307,6 @@ def try_refresh(instance: str) -> Optional[str]:
             _set_credential_field(instance, _ACTIVE_KIND_FIELD, "bearer")
         except Exception as exc:
             log.warning(
-                "active_kind_marker_write_failed_after_refresh", error=str(exc)
+                "active_kind_marker_write_failed_after_refresh error=%s", exc
             )
     return new_access

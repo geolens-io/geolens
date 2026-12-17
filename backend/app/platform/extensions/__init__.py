@@ -53,6 +53,7 @@ from app.platform.extensions.scheduled_refresh import (
 )
 
 if TYPE_CHECKING:
+    from app.platform.storage.provider import StorageProviderFactory
     from app.core.catalog_port import CatalogPort
     from app.core.identity import IdentityExtension
     from app.core.processing_port import ProcessingPort
@@ -92,6 +93,7 @@ SINGLE_SLOT_KEYS: frozenset[str] = frozenset(
         "connectors",
         "data_serving",
         "scheduled_refresh_lifecycle",
+        "storage_provider_factory",
     }
 )
 
@@ -329,6 +331,15 @@ def get_scheduled_refresh_lifecycle() -> ScheduledRefreshLifecycle:
     if ext is None:
         return DefaultScheduledRefreshLifecycle()
     return ext  # type: ignore[return-value]
+
+
+def get_storage_provider_factory() -> "StorageProviderFactory | None":
+    """Return the registered storage provider factory, or None.
+
+    The factory receives the provider built from settings and returns the one
+    to use, so an extension can wrap or replace it.
+    """
+    return _extensions.get("storage_provider_factory")  # type: ignore[return-value]
 
 
 def get_data_serving_extension() -> "DataServingExtension":

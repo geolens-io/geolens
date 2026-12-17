@@ -24,6 +24,7 @@ import { RecordTypeBadge } from './RecordTypeBadge';
 import { KeywordFacetPicker } from './KeywordFacetPicker';
 import { SaveSearchButton } from './SavedSearches';
 import { useSearchStore } from '@/stores/search-store';
+import { NeedsAttentionFilter } from './NeedsAttention';
 import { useResetOnEpoch } from '@/hooks/use-reset-on-epoch';
 import { useAuthStore } from '@/stores/auth-store';
 import { useCatalogSummary, useFacets } from '@/components/search/hooks/use-search';
@@ -97,6 +98,7 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
   const selectedKeywords = useSearchStore((s) => s.keywords);
   const geometry = useSearchStore((s) => s.geometry);
   const q = useSearchStore((s) => s.q);
+  const needsAttention = useSearchStore((s) => s.needs_attention);
   const resetEpoch = useSearchStore((s) => s.resetEpoch);
   const token = useAuthStore((s) => s.token);
 
@@ -126,10 +128,10 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
   };
 
   const hasActiveFilters =
-    geometryType !== '' || bbox !== '' || dateFrom !== '' || dateTo !== '' || recordType !== '' || collectionId !== '' || sourceOrganization !== '' || srid !== '' || datetime !== '' || selectedKeywords.length > 0;
+    geometryType !== '' || bbox !== '' || dateFrom !== '' || dateTo !== '' || recordType !== '' || collectionId !== '' || sourceOrganization !== '' || srid !== '' || datetime !== '' || selectedKeywords.length > 0 || needsAttention;
   const hasToolbarChanges = hasActiveFilters || sortBy !== 'relevance';
   const hasSearchState = hasToolbarChanges || q !== '';
-  const activeFilterCount = [geometryType, bbox, dateFrom || dateTo, recordType, collectionId, sourceOrganization, srid, datetime, selectedKeywords.length > 0 ? 'kw' : ''].filter(Boolean).length;
+  const activeFilterCount = [geometryType, bbox, dateFrom || dateTo, recordType, collectionId, sourceOrganization, srid, datetime, selectedKeywords.length > 0 ? 'kw' : '', needsAttention].filter(Boolean).length;
   const activeGeomLabel = geometryType ? getGeometryTypeLabel(t, geometryType) : null;
   const showsTableToggle = counts.table !== undefined;
   const showsTiles3dToggle = counts.tiles3d_dataset !== undefined;
@@ -249,6 +251,12 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
 
         {hasActiveFilters && (
           <div className="flex flex-wrap items-center gap-2">
+            {needsAttention && (
+              <FilterChip
+                label={t('filters.needsAttention')}
+                onRemove={() => useSearchStore.getState().setFilter('needs_attention', false)}
+              />
+            )}
             {recordType && (
               <FilterChip
                 label={getRecordTypeLabel(recordType)}
@@ -352,6 +360,7 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
           </SheetHeader>
 
           <div className="space-y-5 overflow-y-auto px-4 pb-6">
+          <NeedsAttentionFilter />
           <div className="space-y-2">
             <label className="text-sm font-medium text-foreground">
               {t('filters.type', { defaultValue: 'Type' })}
