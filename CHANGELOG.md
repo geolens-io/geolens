@@ -48,6 +48,15 @@ and releases use semantic versioning.
   title is released by typing its id. An upload that changes while its archive is
   kept is archived again. New routes:
   `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
+- `geolens arcgis migrate` turns a published ArcGIS StoryMap into a GeoLens
+  story, a private draft to review and publish, instead of leaving only
+  `story.md`. Headings start chapters, text and images become blocks, and each
+  map node becomes a scene on its migrated map with the node's extent and layer
+  visibility. What has no equivalent is listed by node type in
+  `story-loss/<item id>.json`. A rerun updates the same story unless it was
+  changed in GeoLens, which the report says. Classic Story Maps still get only
+  `story.md`. The state file moves to version 8, which earlier versions of the
+  CLI refuse.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -64,6 +73,14 @@ and releases use semantic versioning.
 
 ### Changed
 
+- GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
+  already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
+  so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
+  the file outside their area. Readers that ignore the covering show it as an
+  extra column. Exports of up to a million features whose rows take up to
+  about 1 GB in the database are written in spatial order rather than the
+  dataset's order, which makes them slower to build; views and foreign tables
+  keep the dataset's order. Files use zstd compression instead of Snappy.
 - A map republished from a desktop GIS with the default `styling:
   replace_if_unedited` no longer keeps all of its styling because someone
   moved the map, changed its basemap or edited its bookmarks in GeoLens. The
