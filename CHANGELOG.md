@@ -204,6 +204,25 @@ and releases use semantic versioning.
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the
   fade masks at the strip ends still show there are more chapters.
+- A `config.toml` that isn't valid TOML, has the wrong shape or can't be read
+  now stops any command that needs the stored default instance with exit code
+  1 and names the file. `--instance` and `GEOLENS_INSTANCE` still work, and
+  `geolens login` refuses to replace the file. Before, invalid TOML was read as
+  no config (exit 2 or 3, and `login` replaced it), most other cases ended in a
+  traceback, and a non-string `username` was ignored.
+- Network errors such as an undecodable body or too many redirects exit 4
+  instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
+  prompting.
+- `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
+  report and as a warning in text mode, after a server error, a read timeout
+  or a connection lost once the request was sent, instead of `uncancelled_uploads`.
+  The server may still be using them, so they are not cancelled. If the
+  connection never opened, the uploads are cancelled as after a refusal.
+- MCP tools report a success status whose body isn't JSON as an error naming
+  the API path, instead of a JSON decode error. Map tools also say the change
+  may have been made, and what to check before trying again, after a non-JSON
+  success, a 500, 502 or 504, or a timeout or dropped connection once the
+  request was sent.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first

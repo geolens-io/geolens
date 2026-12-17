@@ -116,9 +116,10 @@ class Stack:
             return httpx.Response(404, json={"detail": f"no route {key}"})
         answer = self.routes[key]
         status, body, *headers = answer(request) if callable(answer) else answer
-        return httpx.Response(
-            status, json=body, headers=headers[0] if headers else None
-        )
+        extra = headers[0] if headers else None
+        if isinstance(body, str):
+            return httpx.Response(status, text=body, headers=extra)
+        return httpx.Response(status, json=body, headers=extra)
 
     def api(self, headers=None) -> GeoLensAPI:
         http = httpx.Client(
@@ -189,6 +190,122 @@ def _patched_layer(stack: Stack) -> dict:
 
 
 # --- create_map / set_camera / set_basemap ---
+
+HTML_ANSWER = "<html><body>proxy login</body></html>"
+
+
+def _assert_may_have_been_written(excinfo, path, status="201"):
+    message = str(excinfo.value)
+    assert "Could not reach" not in message
+    assert status in message and path in message
+    assert "may have been made" in message
+    if path == "/maps/":
+        assert "list your maps to see whether it was created" in message
+    else:
+        assert "check the map" in message
+
+
+def test_create_map_answered_201_with_html_says_the_map_may_exist():
+    stack = Stack({("POST", "/api/maps/"): (201, HTML_ANSWER)})
+
+    with pytest.raises(RuntimeError) as excinfo:
+        stack.api().create_map("Parks")
+
+    _assert_may_have_been_written(excinfo, "/maps/")
+    assert [(m, p) for m, p, _ in stack.writes()] == [("POST", "/api/maps/")]
+
+
+def _raise(exc):
+    def handler(request):
+        raise exc
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        httpx.ReadTimeout("timed out"),
+        httpx.ReadError("reset"),
+        httpx.RemoteProtocolError("Server disconnected"),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+@pytest.mark.parametrize("target", ["create_map", "add_layer"])
+def test_a_write_with_no_answer_after_it_was_sent_may_have_been_made(exc, target):
+    routes = _layer_routes()
+    stack = Stack(routes)
+    api = stack.api()
+    api._http = httpx.Client(
+        base_url="https://geolens.example.com/api",
+        headers={"X-Api-Key": AUTHOR_KEY},
+        transport=httpx.MockTransport(
+            lambda r: (stack.handler(r) if r.method == "GET" else _raise(exc)(r))
+        ),
+    )
+
+    with pytest.raises(RuntimeError) as excinfo:
+        if target == "create_map":
+            api.create_map("Parks")
+        else:
+            api.add_layer(MAP, DS)
+
+    path = "/maps/" if target == "create_map" else f"/maps/{MAP}/layers"
+    assert "was sent but no answer arrived" in str(excinfo.value)
+    assert type(exc).__name__ in str(excinfo.value)
+    _assert_may_have_been_written(excinfo, path, status="no answer")
+
+
+@pytest.mark.parametrize(
+    "exc", [httpx.ConnectError("refused"), httpx.ConnectTimeout("t")]
+)
+def test_a_write_that_never_connected_still_says_it_could_not_reach_the_api(exc):
+    stack = Stack({})
+    api = stack.api()
+    api._http = httpx.Client(
+        base_url="https://geolens.example.com/api",
+        headers={"X-Api-Key": AUTHOR_KEY},
+        transport=httpx.MockTransport(
+            lambda r: stack.handler(r) if r.method == "GET" else _raise(exc)(r)
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="Could not reach GeoLens API"):
+        api.create_map("Parks")
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_a_gateway_error_on_a_write_says_the_change_may_have_been_made(status):
+    stack = Stack({("POST", "/api/maps/"): (status, "<html>Gateway</html>")})
+
+    with pytest.raises(RuntimeError) as excinfo:
+        stack.api().create_map("Parks")
+
+    _assert_may_have_been_written(excinfo, "/maps/", status=str(status))
+
+
+@pytest.mark.parametrize("status", [503])
+def test_an_api_error_on_a_write_is_not_called_a_possible_write(status):
+    stack = Stack({("POST", "/api/maps/"): (status, {"detail": "nope"})})
+
+    with pytest.raises(RuntimeError) as excinfo:
+        stack.api().create_map("Parks")
+
+    assert "may have been made" not in str(excinfo.value)
+
+
+def test_add_layer_answered_201_with_html_says_the_layer_may_exist():
+    routes = _layer_routes()
+    routes[("POST", f"/api/maps/{MAP}/layers")] = (201, HTML_ANSWER)
+    stack = Stack(routes)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        stack.api().add_layer(MAP, DS)
+
+    _assert_may_have_been_written(excinfo, f"/maps/{MAP}/layers")
+    assert [(m, p) for m, p, _ in stack.writes()] == [
+        ("POST", f"/api/maps/{MAP}/layers")
+    ]
 
 
 def test_create_map_sends_only_name_and_description_and_returns_its_url():

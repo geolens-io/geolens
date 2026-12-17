@@ -26,7 +26,7 @@ If `geolens apply --wait` stops after the server accepts a manifest, save the sh
 
 With `--json`, the report shows `accepted: true` and `ok: false` if a job fails or the CLI stops during a follow-up step. A failed job has `final_status: "failed"` in its `results` entry. Only a failed or interrupted follow-up step adds `failed_stage` and `exit_code` to the report. For example, if you interrupt upload cleanup, `failed_stage` is `cleanup` and `exit_code` is `130`.
 
-After a sharing change or an unchanged import, the CLI asks the server to cancel spare uploads. The server checks that each upload is still unclaimed. The report lists uploads the server may still need under `kept_uploads`. The CLI lists cancellations it couldn't confirm under `uncancelled_uploads`. An older server may lack the cleanup endpoint, or the server may refuse cancellation if another apply has claimed the upload. Check each job before cancelling it yourself.
+After a sharing change or an unchanged import, the CLI asks the server to cancel spare uploads. The server checks that each upload is still unclaimed. The report lists uploads the server may still need under `kept_uploads`. The CLI lists cancellations it couldn't confirm under `uncancelled_uploads`. An older server may lack the cleanup endpoint, or the server may refuse cancellation if another apply has claimed the upload. Check each job before cancelling it yourself. After a server error, a read timeout or a connection lost once the request was sent, the CLI cancels nothing and lists every upload it made under `kept_uploads`. If the connection never opened, it cancels the uploads as after a refusal.
 
 ## Migrate from ArcGIS
 

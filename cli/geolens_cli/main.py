@@ -12,6 +12,7 @@ from __future__ import annotations
 import getpass
 import json
 import math
+from collections.abc import Sequence
 from contextlib import redirect_stderr
 from dataclasses import dataclass
 from io import StringIO
@@ -113,8 +114,7 @@ class AppState:
         if self.config_error is not None:
             exc = self.config_error
             self.output.error(
-                f"{exc.path} is corrupt ({exc.detail}). Fix or move the "
-                "file, then try again."
+                f"{exc.problem}. Fix or move the file, then try again."
             )
             raise typer.Exit(EXIT_GENERIC) from exc
         return self.config.instance
@@ -459,23 +459,51 @@ def _fail_manifest_apply(
     failed: list[Any],
     *,
     printed: bool = False,
+    kept: Sequence[Any] = (),
 ) -> None:
     """Report a failure before any entry ran, as one JSON payload or an error line.
 
-    ``printed`` means the message is already on stderr.
+    ``printed`` means the message is already on stderr. ``kept`` lists uploads
+    left in place because the server may be using them.
     """
     if state.json_mode:
         state.output.json(
             {
                 "cancelled_uploads": [str(job_id) for job_id in cancelled],
                 "error": message,
+                "kept_uploads": [str(job_id) for job_id in kept],
                 "ok": False,
                 "uncancelled_uploads": [str(job_id) for job_id in failed],
             }
         )
-    elif not printed:
-        state.output.error(message)
+    else:
+        _warn_kept_uploads(state, kept)
+        if not printed:
+            state.output.error(message)
     raise typer.Exit(exit_code)
+
+
+def _request_was_sent(exc: typer.Exit) -> bool:
+    import httpx
+
+    return isinstance(
+        exc.__context__, (httpx.ReadError, httpx.RemoteProtocolError)
+    )
+
+
+def _connect_failed(exc: typer.Exit) -> bool:
+    import httpx
+
+    return isinstance(exc.__context__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def _warn_kept_uploads(state: "AppState", kept: Sequence[Any]) -> None:
+    if kept and not state.json_mode:
+        state.output.warn(
+            "Kept upload(s) the server may still be using; check their "
+            "jobs in the GeoLens web app before cancelling them: "
+            + ", ".join(str(job_id) for job_id in kept)
+        )
 
 
 def _cancel_manifest_uploads(
@@ -669,6 +697,7 @@ def apply_manifest_command(
                 {
                     "error": str(exc),
                     "guidance": _manifest_apply.build_apply_timeout_message(exc),
+                    "kept_uploads": [str(job_id) for job_id in created_uploads],
                     "ok": False,
                     "path": str(path),
                     # The timeout in effect when this fired: the computed
@@ -683,6 +712,7 @@ def apply_manifest_command(
                 }
             )
         else:
+            _warn_kept_uploads(state, created_uploads)
             status = _manifest_apply.report_apply_timeout(
                 sdk.client, payload, exc, state.output
             )
@@ -692,14 +722,55 @@ def apply_manifest_command(
                 )
         raise typer.Exit(exc.exit_code)
     except _manifest_apply.ManifestApplyRequestError as exc:
-        # A server error may still have used the uploads; any other refusal
-        # did not.
-        cancelled, failed = [], []
-        if exc.exit_code != EXIT_SERVER:
+        # A server error may still have used the uploads, so they are kept
+        # and reported; any other refusal did not use them.
+        cancelled, failed, kept_here = [], [], []
+        if exc.exit_code == EXIT_SERVER:
+            kept_here = list(created_uploads)
+        else:
             cancelled, failed = _cancel_manifest_uploads(
                 state, sdk.client, list(created_uploads)
             )
-        _fail_manifest_apply(state, exc.message, exc.exit_code, cancelled, failed)
+        _fail_manifest_apply(
+            state, exc.message, exc.exit_code, cancelled, failed, kept=kept_here
+        )
+    except typer.Exit as exc:
+        if created_uploads and _request_was_sent(exc):
+            # A connection lost after the request went out may have reached
+            # the server.
+            _fail_manifest_apply(
+                state,
+                f"Network error: {type(exc.__context__).__name__}",
+                exc.exit_code,
+                [],
+                [],
+                printed=True,
+                kept=list(created_uploads),
+            )
+        if created_uploads and _connect_failed(exc):
+            # The server never saw the request, so the uploads are spare. One
+            # failed cancel ends the attempt: the host is likely still down.
+            cancelled: list[Any] = []
+            failed: list[Any] = []
+            for index, job_id in enumerate(created_uploads):
+                if not _manifest_upload.cancel_upload(client=sdk.client, job_id=job_id):
+                    failed = list(created_uploads[index:])
+                    break
+                cancelled.append(job_id)
+            if failed and not state.json_mode:
+                state.output.warn(
+                    "Could not cancel unused upload(s): "
+                    + ", ".join(str(job_id) for job_id in failed)
+                )
+            _fail_manifest_apply(
+                state,
+                f"Network error: {type(exc.__context__).__name__}",
+                exc.exit_code,
+                cancelled,
+                failed,
+                printed=True,
+            )
+        raise
 
     active_client = sdk.client
     followup_failure = 0
@@ -755,12 +826,7 @@ def apply_manifest_command(
                     "Unconfirmed upload cancellations: "
                     + ", ".join(str(job_id) for job_id in uncancelled)
                 )
-        if kept and not state.json_mode:
-            state.output.warn(
-                "Kept upload(s) the server may still be using; check their "
-                "jobs in the GeoLens web app before cancelling them: "
-                + ", ".join(str(job_id) for job_id in kept)
-            )
+        _warn_kept_uploads(state, kept)
 
     report = _manifest_apply.apply_report_payload(path, response)
     if followup_failure:
@@ -883,8 +949,7 @@ def login(
     if state.config_error is not None:
         exc = state.config_error
         state.output.error(
-            f"{exc.path} is corrupt ({exc.detail}). Fix or move the "
-            "file, then try again."
+            f"{exc.problem}. Fix or move the file, then try again."
         )
         raise typer.Exit(EXIT_GENERIC) from exc
 

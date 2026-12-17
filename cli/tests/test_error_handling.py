@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from http import HTTPStatus
 from types import SimpleNamespace
 
@@ -184,3 +185,40 @@ def test_login_refuses_to_overwrite_a_corrupt_config(
     assert "is corrupt" in result.output
     assert mock_keyring == {}
     assert path.read_bytes() == before
+
+
+def test_an_unreadable_config_is_reported_as_unreadable(
+    runner, tmp_xdg_home, mock_keyring
+):
+    if os.geteuid() == 0:
+        pytest.skip("root reads any file")
+    path = config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[default]\ninstance = 'https://x.example/api'\n")
+    path.chmod(0)
+    try:
+        result = runner.invoke(app, ["--json", "whoami"])
+    finally:
+        path.chmod(0o600)
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.stderr)["error"]
+    assert "could not be read" in error
+    assert "corrupt" not in error
+    assert error.count(str(path)) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['default = "x"\n', "[default]\ninstance = 5\n"],
+    ids=["default-not-a-table", "instance-not-a-string"],
+)
+def test_a_wrong_type_config_is_reported_by_the_cli(
+    runner, tmp_xdg_home, mock_keyring, text
+):
+    path = config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    result = runner.invoke(app, ["--json", "whoami"])
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.stderr)["error"]
+    assert "is corrupt" in error and str(path) in error
