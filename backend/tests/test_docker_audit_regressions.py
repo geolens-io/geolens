@@ -160,6 +160,21 @@ def test_auxiliary_images_are_pinned_and_match_production():
         assert image == dev[service]["image"]
 
 
+def test_every_outside_compose_image_is_digest_pinned():
+    own = re.compile(
+        r"\$\{REGISTRY:-ghcr\.io\}/\$\{IMAGE_OWNER:-geolens-io\}/geolens-[a-z]+"
+        r":\$\{GEOLENS_VERSION:-latest\}"
+    )
+    for path in (DEV_COMPOSE, PROD_COMPOSE):
+        for name, service in _load_compose(path)["services"].items():
+            image = service.get("image")
+            if image is None or own.fullmatch(image):
+                continue
+            assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image), (
+                f"{path.name} {name}: pin {image} as image:tag@sha256:<index digest>"
+            )
+
+
 def test_db_upgrades_packages_and_checks_privilege_drop():
     db = (REPO_ROOT / "db/Dockerfile").read_text()
     assert "apt-get upgrade -y --no-install-recommends" in db
