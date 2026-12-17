@@ -82,7 +82,9 @@ class TestBothWritersAreDistinguishableByErrorCode:
         )
         await test_db_session.commit()
 
-        assert await sweep_abandoned_refresh_runs(test_db_session) == 1
+        assert (
+            await sweep_abandoned_refresh_runs(test_db_session, job_ids=[job.id]) == 1
+        )
         await test_db_session.commit()
         await test_db_session.refresh(run)
 
@@ -100,7 +102,9 @@ class TestBothWritersAreDistinguishableByErrorCode:
         )
         await test_db_session.commit()
 
-        assert await sweep_abandoned_refresh_runs(test_db_session) == 0
+        assert (
+            await sweep_abandoned_refresh_runs(test_db_session, job_ids=[job.id]) == 0
+        )
         await test_db_session.commit()
 
         stored = (
