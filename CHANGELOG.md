@@ -46,6 +46,20 @@ and releases use semantic versioning.
   DCAT error bodies don't change, and clients that ignore the new member keep
   working. `detail` changes only for settings, as described under Security. The
   Create User form and the AI settings tab mark the fields the server refused.
+- `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
+  a service copy restored from a version kept before 1.27, as `--as-upload`
+  does for an upload. It refuses one whose recorded service is missing, lacks
+  a URL or layer, or is of another type than the dataset's format.
+  `--kept-versions` covers such a version that is still kept and was never
+  restored, whose table a delete or pruning left in the database: it records
+  the format of each kept version 1 whose one `dataset.create` audit event
+  names a format, lists the rest with the reason, and changes nothing without
+  `--apply`. `--as-upload` and `--as-service` now also refuse a dataset
+  restored from version 1 whose `dataset.create` event records no format, as
+  a registration's does, unless an analysis created it, and `--as-upload`
+  records the upload format that event names instead of the replacement's.
+  `UPGRADING.md` has steps for an upload replaced on 1.22 and restored before
+  1.27, which no command can check.
 - `geolens arcgis migrate` turns a published ArcGIS StoryMap into a GeoLens
   story, a private draft to review and publish, instead of leaving only
   `story.md`. Headings start chapters, text and images become blocks, and each
