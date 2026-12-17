@@ -9,6 +9,13 @@ and releases use semantic versioning.
 
 ### Added
 
+- An admin can choose whether feature popups load images and videos from other
+  sites at once or only after a click (Admin > Settings > General, "Popup
+  Images and Videos"). By default it asks first, with a button that names the
+  host, on public share links and embeds even for signed-in viewers, and
+  whenever the viewer is signed out; signed-in people in the app see images
+  at once as before. `GET /settings/feature-flags/`
+  gains `popup_media_loading`.
 - An extension can register a `storage_provider_factory` that receives the
   storage provider built from settings and returns the one to use, so it can wrap
   or replace it. Start-up stops if the factory raises or returns something that
@@ -32,6 +39,14 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- A feature edit's entry in the dataset's history keeps the old and new value
+  of each property it changed, up to 1 KB each, with a cut value marked. Only
+  the dataset's owner and administrators see them, in the history panel and in
+  the new `property_values` field of `GET /api/datasets/{id}/history` and
+  `GET /api/admin/audit-logs/`. The admin audit export carries them in
+  `details`. Audit retention is off by default, so the values are kept until an
+  administrator sets it, including after the feature, its dataset or the
+  editing account is deleted. `UPGRADING.md` names the setting.
 - The catalog has a Needs attention filter for signed-in users. It lists the
   datasets you can edit whose source is missing, unreachable or overdue for a
   refresh, or whose latest refresh failed or was blocked, says why for each,
@@ -51,6 +66,14 @@ and releases use semantic versioning.
   name from existing ones that still read as generated. Signed-in users and API
   keys see the fields as before. Contacts, attribution and organizations typed
   into the metadata are unchanged.
+- GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
+  already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
+  so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
+  the file outside their area. Readers that ignore the covering show it as an
+  extra column. Exports of up to a million features whose rows take up to
+  about 1 GB in the database are written in spatial order rather than the
+  dataset's order, which makes them slower to build; views and foreign tables
+  keep the dataset's order. Files use zstd compression instead of Snappy.
 - A map republished from a desktop GIS with the default `styling:
   replace_if_unedited` no longer keeps all of its styling because someone
   moved the map, changed its basemap or edited its bookmarks in GeoLens. The

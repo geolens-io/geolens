@@ -454,6 +454,9 @@ from .feature_collection_create import FeatureCollectionCreate
 from .feature_create import FeatureCreate
 from .feature_create_properties_type_0 import FeatureCreatePropertiesType0
 from .feature_flags_response import FeatureFlagsResponse
+from .feature_flags_response_popup_media_loading import (
+    FeatureFlagsResponsePopupMediaLoading,
+)
 from .feature_list_config import FeatureListConfig
 from .feature_list_config_sort import FeatureListConfigSort
 from .feature_list_widget import FeatureListWidget
@@ -913,6 +916,8 @@ from .probe_response import ProbeResponse
 from .problem_detail import ProblemDetail
 from .problem_detail_detail_type_1 import ProblemDetailDetailType1
 from .problem_detail_shared_maps_item import ProblemDetailSharedMapsItem
+from .property_value_change import PropertyValueChange
+from .property_values import PropertyValues
 from .provider_health import ProviderHealth
 from .quality_detail import QualityDetail
 from .quality_statement_draft_response import QualityStatementDraftResponse
@@ -1557,6 +1562,7 @@ __all__ = (
     "FeatureCreate",
     "FeatureCreatePropertiesType0",
     "FeatureFlagsResponse",
+    "FeatureFlagsResponsePopupMediaLoading",
     "FeatureListConfig",
     "FeatureListConfigSort",
     "FeatureListWidget",
@@ -1870,6 +1876,8 @@ __all__ = (
     "ProblemDetail",
     "ProblemDetailDetailType1",
     "ProblemDetailSharedMapsItem",
+    "PropertyValueChange",
+    "PropertyValues",
     "ProviderHealth",
     "QualityDetail",
     "QualityStatementDraftResponse",

@@ -1245,7 +1245,9 @@ async def test_a_cached_parquet_probe_does_not_replan_per_range(
 
     async def _counted_plan(*args, **kwargs):
         plans["count"] += 1
-        return SimpleNamespace(columns=["gid"], where=None, bbox=None, has_gid=False)
+        return SimpleNamespace(
+            columns=["gid"], where=None, bbox=None, has_gid=False, spatial_order=False
+        )
 
     async def _fake_export(*args, **kwargs):
         directory = os.path.join(root, uuid.uuid4().hex)
@@ -5244,6 +5246,48 @@ async def test_expired_parquet_head_needs_a_slot_to_verify_stable_order(
     assert unordered.status_code == 200
     assert "etag" not in unordered.headers and "content-length" not in unordered.headers
     assert parquet_conversions.count == 1
+
+
+async def test_an_expired_parquet_head_vouches_only_for_the_current_row_order(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    parquet_conversions,
+    monkeypatch,
+):
+    """Statistics can flip the plan's row order with the rows unchanged, and
+    then the stored artifact no longer describes what a GET would build."""
+    from app.processing.export import parquet
+
+    spatial = {"order": True}
+
+    async def _plan(db, table_name, *, schema, bbox=None, where=None):
+        return parquet.ParquetExportPlan(
+            ["name"], "TRUE", {}, has_gid=True, spatial_order=spatial["order"]
+        )
+
+    monkeypatch.setattr(parquet, "plan_parquet_export", _plan)
+    dataset = await _dataset(test_db_session, "Parquet Row Order")
+    url = _parquet_url(dataset.id)
+    probe = await client.get(url, headers=admin_auth_header)
+    assert probe.status_code == 200
+    etag = probe.headers["etag"]
+
+    monkeypatch.setattr(artifact_cache, "_ttl_seconds", lambda: 0)
+    same_order = await client.head(
+        url, headers={**admin_auth_header, "If-None-Match": etag}
+    )
+    assert same_order.status_code == 304
+
+    spatial["order"] = False
+    head = await client.head(url, headers=admin_auth_header)
+    revalidated = await client.head(
+        url, headers={**admin_auth_header, "If-None-Match": etag}
+    )
+    assert parquet_conversions.count == 1, "a HEAD must never build"
+    assert head.status_code == 200
+    assert "etag" not in head.headers and "content-length" not in head.headers
+    assert revalidated.status_code == 200
 
 
 @pytest.mark.usefixtures("parquet_conversions")

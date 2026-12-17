@@ -33,7 +33,11 @@ from app.platform.catalog_locks import (
     bump_tile_cache_version_on,
 )
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
-from app.modules.audit.schemas import AuditLogListResponse, AuditLogResponse
+from app.modules.audit.schemas import (
+    AuditLogListResponse,
+    AuditLogResponse,
+    stored_property_values,
+)
 from app.modules.audit.service import (
     AuditEvent,
     audit_emit,
@@ -1018,8 +1022,9 @@ async def get_dataset_history(
             detail="Dataset not found",
         )
 
-    # Visibility check. Full actor/detail history is owner/admin-only; public
-    # readers keep the event timeline without PII or internal metadata.
+    # Visibility check. Full actor/detail history, with feature edits' old and
+    # new values, is for the current owner and admins; everyone else keeps the
+    # event timeline without PII, values or internal metadata.
     user_roles = await check_dataset_access_or_anonymous(db, dataset, dataset_id, user)
     can_view_full_history = bool(
         user and (dataset.record.created_by == user.id or "admin" in user_roles)
@@ -1047,6 +1052,9 @@ async def get_dataset_history(
                 details=log.details if can_view_full_history else None,
                 ip_address=log.ip_address if can_view_full_history else None,
                 created_at=log.created_at,
+                property_values=stored_property_values(log.details)
+                if can_view_full_history
+                else None,
             )
             for log in logs
         ],

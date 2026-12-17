@@ -1537,6 +1537,10 @@ export type AuditLogResponse = {
      * Created At
      */
     created_at: string;
+    /**
+     * Old and new values of the properties a feature edit changed. Only the dataset's current owner and administrators receive them. Audit retention is off by default, so they are kept until an administrator sets audit_retention_days, including after the feature, its dataset or the editing account is deleted.
+     */
+    property_values?: PropertyValues | null;
 };
 
 /**
@@ -6502,6 +6506,10 @@ export type FeatureFlagsResponse = {
      * Restrict Public Visibility
      */
     restrict_public_visibility?: boolean;
+    /**
+     * Popup Media Loading
+     */
+    popup_media_loading?: 'auto' | 'ask' | 'always';
 };
 
 /**
@@ -11898,6 +11906,60 @@ export type ProblemDetail = {
     shared_maps?: Array<{
         [key: string]: string;
     }>;
+};
+
+/**
+ * PropertyValueChange
+ *
+ * One property a feature edit changed, in the database's text form.
+ */
+export type PropertyValueChange = {
+    /**
+     * Field
+     */
+    field: string;
+    /**
+     * Old
+     *
+     * The value before the edit; null for none.
+     */
+    old: string | null;
+    /**
+     * New
+     *
+     * The value after the edit; null for none.
+     */
+    new: string | null;
+    /**
+     * Old Cut
+     *
+     * The old value was longer than 1 KB and is cut short.
+     */
+    old_cut?: boolean;
+    /**
+     * New Cut
+     *
+     * The new value was longer than 1 KB and is cut short.
+     */
+    new_cut?: boolean;
+};
+
+/**
+ * PropertyValues
+ *
+ * The old and new values a feature edit's history entry keeps.
+ */
+export type PropertyValues = {
+    /**
+     * Changes
+     */
+    changes: Array<PropertyValueChange>;
+    /**
+     * Omitted
+     *
+     * Changed properties whose values were left out because the entry reached its size limit.
+     */
+    omitted?: Array<string>;
 };
 
 /**

@@ -32,6 +32,7 @@ from app.modules.audit.schemas import (
     ColumnDdlEntry,
     ColumnDdlFeedResponse,
     SortDirection,
+    stored_property_values,
 )
 from app.modules.audit.service import (
     AuditEvent,
@@ -177,7 +178,11 @@ class _AuditExportStream:
                         yield row, names.get((row.resource_type, row.resource_id))
 
     async def csv_generator(self) -> AsyncGenerator[str, None]:
-        """Yield hardened CSV chunks and record the actual emitted row count."""
+        """Yield hardened CSV chunks and record the actual emitted row count.
+
+        Both exports are admin-only archives, so each row's details keep a
+        feature edit's old and new values.
+        """
         row_count = 0
         try:
             buf = io.StringIO()
@@ -341,6 +346,7 @@ async def list_audit_logs(
                 details=log.details,
                 ip_address=log.ip_address,
                 created_at=log.created_at,
+                property_values=stored_property_values(log.details),
             )
             for log in logs
         ],
