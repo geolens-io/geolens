@@ -451,7 +451,7 @@ function routesToApi(pathname: string): boolean {
 
 /** Whether media at `srcUrl` waits for a click, per the site's popup_media_loading setting. */
 function useMediaNeedsClick(srcUrl: string): boolean {
-  const { data } = useFeatureFlags();
+  const { data, isError } = useFeatureFlags();
   const signedIn = useAuthStore((s) => Boolean(s.token));
   try {
     const url = new URL(srcUrl, window.location.href);
@@ -462,7 +462,8 @@ function useMediaNeedsClick(srcUrl: string): boolean {
   } catch {
     return true;
   }
-  const mode = data?.popup_media_loading;
+  // A failed refresh keeps the last value cached, so an error counts as unread.
+  const mode = isError ? undefined : data?.popup_media_loading;
   if (mode === 'always') return false;
   // An unread or unknown setting asks, so a failed request never loads media early.
   if (mode !== 'auto') return true;
@@ -472,16 +473,18 @@ function useMediaNeedsClick(srcUrl: string): boolean {
 function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string }) {
   const { t } = useTranslation('builder');
   const needsClick = useMediaNeedsClick(srcUrl);
-  const [clicked, setClicked] = useState(false);
+  // The popup keeps this component when Next shows another feature with the
+  // same field, so a click allows only the URL it was made for.
+  const [allowedUrl, setAllowedUrl] = useState<string | null>(null);
   const mediaRef = useRef<HTMLSpanElement>(null);
 
   // The button unmounts on click; move focus to the link beside the media so
   // keyboard and screen-reader users keep their place in the popup.
   useEffect(() => {
-    if (clicked) mediaRef.current?.parentElement?.querySelector('a')?.focus();
-  }, [clicked]);
+    if (allowedUrl) mediaRef.current?.parentElement?.querySelector('a')?.focus();
+  }, [allowedUrl]);
 
-  if (needsClick && !clicked) {
+  if (needsClick && allowedUrl !== srcUrl) {
     const host = mediaHost(srcUrl);
     return (
       <Button
@@ -492,7 +495,7 @@ function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string 
         className="h-auto max-w-full whitespace-normal break-all py-1 text-start"
         onClick={(e) => {
           e.stopPropagation();
-          setClicked(true);
+          setAllowedUrl(srcUrl);
         }}
         // Keep the property row's copy shortcut from taking the key press.
         onKeyDown={(e) => {

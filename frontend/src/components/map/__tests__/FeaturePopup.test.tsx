@@ -1,6 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { ApiError } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -948,6 +949,47 @@ describe('FeaturePopup: click to load media from other sites', () => {
     first.unmount();
     renderPopup(photo);
     await expectAsk(/load image from cdn\.example\.org/i);
+  });
+
+  it('a click allows only its own URL, so Next asks again for another host', async () => {
+    setMode('ask');
+    render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[
+          makeFeature({ properties: { media: photo }, visibleFields: ['media'] }),
+          makeFeature({ properties: { media: 'https://other.example.net/y.jpg' }, visibleFields: ['media'] }),
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(await askButton(/load image from cdn\.example\.org/i));
+    expect(document.querySelector('img')).toHaveAttribute('src', photo);
+    await userEvent.click(screen.getByRole('button', { name: /next/i }));
+    await expectAsk(/load image from other\.example\.net/i);
+  });
+
+  it('asks again when a refresh of the setting fails after it read always', async () => {
+    setMode('always');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <FeaturePopup
+          longitude={0}
+          latitude={0}
+          features={[makeFeature({ properties: { media: photo }, visibleFields: ['media'] })]}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+    setMode('fail');
+    await act(async () => {
+      await client.refetchQueries();
+    });
+    await askButton(/load image from cdn\.example\.org/i);
+    expect(document.querySelector('img')).toBeNull();
   });
 
   it('auto mode asks signed-out viewers', async () => {
